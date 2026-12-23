@@ -34,11 +34,9 @@ var selfPath = func() (string, error) { return setup.Executable(os.Args[0]) }
 // this machine has not, writes the service env file, and installs and starts atcd's service.
 func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atcd setup", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	name := flags.String("name", "", "the machine name, when it is not the short host name")
-	if err := flags.Parse(args); err != nil {
-		_, _ = fmt.Fprintf(stderr, "atcd: setup: %v\n%s", err, usage)
-		return setup.ExitUsage
+	if code, done := setup.ParseFlags(flags, "atcd setup [--name <machine>] [<join-string>]", args, stdout, stderr); done {
+		return code
 	}
 	if flags.NArg() > 1 {
 		_, _ = fmt.Fprintf(stderr, "atcd: setup takes at most one join string\n%s", usage)
@@ -55,6 +53,15 @@ func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	if *name != "" && !protocol.ValidMachineName(*name) {
 		_, _ = fmt.Fprintf(stderr, "atcd: setup: --name %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens\n", *name)
 		return setup.ExitUsage
+	}
+	if joinString != "" {
+		if _, err := protocol.ParseJoinString(joinString); err != nil {
+			_, _ = fmt.Fprintf(stderr, "atcd: setup: %v\n", err)
+			return setup.ExitUsage
+		}
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	if err := installMachine(ctx, *name, joinString, stdout); err != nil {
 		_, _ = fmt.Fprintf(stderr, "atcd: setup: %v\n", err)
@@ -173,11 +180,16 @@ func serviceEnv(host *setup.Host, paths daemon.Paths) (*setup.EnvFile, error) {
 // with --purge also its service env file and its state.
 func teardownMachine(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atcd teardown", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	purge := flags.Bool("purge", false, "also remove the service env file and atcd's state")
-	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
+	if code, done := setup.ParseFlags(flags, "atcd teardown [--purge]", args, stdout, stderr); done {
+		return code
+	}
+	if flags.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "atcd: teardown takes only --purge\n%s", usage)
 		return setup.ExitUsage
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	host, err := setup.NewHost()
 	if err != nil {

@@ -122,7 +122,23 @@ func TestServeSettlesTheTimeZone(t *testing.T) {
 		}
 	})
 
-	t.Run("refused when days were counted", func(t *testing.T) {
+	t.Run("unset machine zone falls back to UTC", func(t *testing.T) {
+		dbURL := storetest.DatabaseURL(t)
+		r, err := serveOnce(t, dbURL, nil, console.WithMachineZone(func() string { return "Local" }))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.stop(t); err != nil {
+			t.Fatal(err)
+		}
+		if zone, _ := storedZone(t, dbURL); zone != "UTC" {
+			t.Fatalf("zone %q", zone)
+		}
+	})
+
+	// An upgraded database: daily rollups from a release before phase A, which counted days in America/New_York,
+	// and no zone stored. The console starts, stores that zone and logs it; the machine's zone is not used.
+	t.Run("an upgraded database keeps the zone its days were counted in", func(t *testing.T) {
 		dbURL := storetest.DatabaseURL(t)
 		st, err := store.Open(t.Context(), dbURL)
 		if err != nil {
@@ -134,13 +150,29 @@ func TestServeSettlesTheTimeZone(t *testing.T) {
 		st.Close()
 		storetest.Exec(t, dbURL, `INSERT INTO usage_daily (machine_id, provider, day, model, source, updated_at)
 			VALUES ('m', 'claude', '2026-12-01', 'opus', 'rollup', 1)`)
-		_, err = serveOnce(t, dbURL, nil, tokyo)
-		if !errors.Is(err, console.ErrConfig) || !strings.Contains(err.Error(), console.EnvTimeZone) ||
-			!strings.Contains(err.Error(), "America/New_York") {
-			t.Fatalf("error = %v", err)
+		logs := &logBuffer{}
+		r, err := serveOnce(t, dbURL, nil, tokyo, console.WithLogger(testLogger(logs)))
+		if err != nil {
+			t.Fatalf("the console did not start: %v", err)
 		}
-		if zone, _ := storedZone(t, dbURL); zone != "" {
-			t.Fatalf("a zone was stored: %q", zone)
+		if err := r.stop(t); err != nil {
+			t.Fatal(err)
+		}
+		zone, by := storedZone(t, dbURL)
+		if zone != console.UpgradeTimeZone || by != store.SystemActor.ID || !strings.Contains(logs.String(), "America/New_York") {
+			t.Fatalf("stored zone %q by %q, log %s", zone, by, logs.String())
+		}
+		// The next start reads the stored zone and writes nothing.
+		r, err = serveOnce(t, dbURL, nil, tokyo)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := r.stop(t); err != nil {
+			t.Fatal(err)
+		}
+		var events int
+		if err := storetest.Scan(t, dbURL, "SELECT count(*) FROM events WHERE type = 'console.settings_changed'", nil, &events); err != nil || events != 1 {
+			t.Fatalf("settings events = %d (%v), want 1", events, err)
 		}
 	})
 }

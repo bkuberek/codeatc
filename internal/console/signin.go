@@ -52,7 +52,7 @@ func (c *Console) postSession(w http.ResponseWriter, r *http.Request, owner Owne
 		return err
 	}
 	c.log.Info("owner signed in", "login", owner.Login)
-	http.SetCookie(w, c.sessionCookie(sessionToken, SessionTTL))
+	http.SetCookie(w, c.sessionCookie(r, sessionToken, SessionTTL))
 	if form {
 		http.Redirect(w, r, "/", http.StatusSeeOther)
 		return nil
@@ -145,16 +145,16 @@ func (c *Console) signOut(w http.ResponseWriter, r *http.Request, owner Owner) e
 	if err := c.st.DeleteOwnerSession(r.Context(), owner.sessionDigest); err != nil {
 		return err
 	}
-	http.SetCookie(w, c.sessionCookie("", -1))
+	http.SetCookie(w, c.sessionCookie(r, "", -1))
 	c.log.Info("owner signed out", "login", owner.Login)
 	return nil
 }
 
 // sessionCookie is the cookie of a session: Secure (whenever the console is served over https), HttpOnly and
 // SameSite=Strict, for the lifetime of the session. A negative ttl clears it.
-func (c *Console) sessionCookie(token string, ttl time.Duration) *http.Cookie {
+func (c *Console) sessionCookie(r *http.Request, token string, ttl time.Duration) *http.Cookie {
 	cookie := &http.Cookie{
-		Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: c.cfg.SecureCookie(),
+		Name: SessionCookie, Value: token, Path: "/", HttpOnly: true, Secure: c.cfg.SecureCookieFor(r),
 		SameSite: http.SameSiteStrictMode,
 	}
 	if ttl < 0 {

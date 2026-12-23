@@ -62,7 +62,11 @@ func Serve(ctx context.Context, cfg Config, opts ...Option) error {
 	for _, warning := range cfg.Warnings {
 		o.logger.Warn(warning)
 	}
-	o.logger.Info("atc-tower started", "version", version.Version, "listen", ln.Addr().String(), "base_url", cfg.BaseURL,
+	base := cfg.BaseURL
+	if base == "" {
+		base = "from each request's Host (" + EnvBaseURL + " is unset)"
+	}
+	o.logger.Info("atc-tower started", "version", version.Version, "listen", ln.Addr().String(), "base_url", base,
 		"mode", cfg.Mode, "access", cfg.Access)
 	return c.Run(ctx, ln)
 }

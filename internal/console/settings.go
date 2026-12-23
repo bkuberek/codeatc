@@ -47,10 +47,25 @@ func (c SettingsChange) Has(key string) bool {
 	return false
 }
 
-// NoZoneButDaysCounted refuses a start with no zone stored, none in the environment, and days counted. Setup
-// gives the same message.
-const NoZoneButDaysCounted = "the time zone is not set and this console has counted days before: set " +
-	EnvTimeZone + " to the zone they were counted in (releases before this one used America/New_York) and start it again"
+// UpgradeTimeZone is the zone every release before phase A counted its days in. A database whose daily rollup has
+// counted days and that stores no zone comes from such a release, so the console keeps that zone: days already
+// rolled up must not move (deployment.md, "atc-tower serve", step 4).
+const UpgradeTimeZone = "America/New_York"
+
+// DefaultZone is the zone a console stores when none is stored and ATC_TOWER_TIME_ZONE is unset, told whether the
+// daily rollup has counted days: UpgradeTimeZone when it has, else machine, the machine's zone, when it is one
+// time_zone takes, else UTC.
+func DefaultZone(machine string) func(daysCounted bool) string {
+	return func(daysCounted bool) string {
+		if daysCounted {
+			return UpgradeTimeZone
+		}
+		if (&store.Queries{}).CheckTimeZone(context.Background(), machine) != nil {
+			return "UTC"
+		}
+		return machine
+	}
+}
 
 // settleSettings reads the runtime settings into the store's memory and settles the time zone, at start and
 // before the console listens (deployment.md, "atc-tower serve", step 4). A failure that the environment must
@@ -90,24 +105,19 @@ func settleSettings(ctx context.Context, cfg Config, st *store.Store, o options)
 		o.logger.Info("the time zone is stored from "+EnvTimeZone, "zone", zone)
 		return nil
 	}
-	counted, err := st.DaysCounted(ctx)
-	if err != nil {
-		return fmt.Errorf("read the daily rollup: %w", err)
-	}
-	if counted {
-		return fmt.Errorf("%w: %s", ErrConfig, NoZoneButDaysCounted)
-	}
-	zone := o.machineZone()
-	if err := st.CheckTimeZone(ctx, zone); err != nil {
-		if !errors.Is(err, store.ErrInvalid) {
-			return fmt.Errorf("check the time zone: %w", err)
-		}
-		zone = "UTC"
-	}
-	if zone, err = st.SettleTimeZone(ctx, zone); err != nil {
+	zone, stored, counted, err := st.SettleTimeZoneByDefault(ctx, DefaultZone(o.machineZone()))
+	switch {
+	case err != nil:
 		return fmt.Errorf("store the time zone: %w", err)
+	case !stored:
+		// Another process stored one meanwhile.
+	case counted:
+		o.logger.Warn("the time zone was not set and this database holds daily rollups from a release before phase A, "+
+			"which counted days in "+UpgradeTimeZone+": stored that zone, which can no longer change", "zone", zone)
+	default:
+		o.logger.Warn("the time zone was not set: stored this machine's; change it in Settings before the first night, "+
+			"or set "+EnvTimeZone+" before the first start", "zone", zone)
 	}
-	o.logger.Warn("the time zone was not set: using this machine's; change it in Settings before the first night", "zone", zone)
 	return nil
 }
 
@@ -161,15 +171,18 @@ type SettingDefaults struct {
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
 type BootstrapInfo struct {
-	Mode    string `json:"mode"`
-	Access  string `json:"access"`
+	Mode   string `json:"mode"`
+	Access string `json:"access"`
+	// BaseURL is ATC_TOWER_BASE_URL, or, when it is unset, the address the request was sent to (Config.BaseURLFor).
 	BaseURL string `json:"base_url"`
-	Version string `json:"version"`
+	// BaseURLSet says whether ATC_TOWER_BASE_URL is set.
+	BaseURLSet bool   `json:"base_url_set"`
+	Version    string `json:"version"`
 }
 
 // getSettings answers the runtime settings from memory.
 func (c *Console) getSettings(w http.ResponseWriter, r *http.Request, _ Owner) error {
-	resp, err := c.settingsResponse(r.Context())
+	resp, err := c.settingsResponse(r)
 	if err != nil {
 		return err
 	}
@@ -177,7 +190,9 @@ func (c *Console) getSettings(w http.ResponseWriter, r *http.Request, _ Owner) e
 	return nil
 }
 
-func (c *Console) settingsResponse(ctx context.Context) (SettingsResponse, error) {
+func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
+	ctx := r.Context()
+	base, _ := c.cfg.BaseURLFor(r)
 	s, set, err := c.st.SettingsState(ctx)
 	if err != nil {
 		return SettingsResponse{}, err
@@ -193,7 +208,7 @@ func (c *Console) settingsResponse(ctx context.Context) (SettingsResponse, error
 			DefaultWorkerCap: def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers,
 		},
-		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: c.cfg.BaseURL, Version: version.Version},
+		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version},
 	}
 	// The machine a coordinator with no machine of its own would start on now, which the start reads anyway.
 	m, err := c.st.DefaultCoordinatorMachine(ctx)

@@ -669,6 +669,15 @@ type ProjectRepository struct {
 	RepoURL       string `json:"repo_url"`
 	DefaultBranch string `json:"default_branch"`
 	Home          bool   `json:"home"`
+	// Checkouts are the paths the owner set for the repository on a machine, as the owner's API lists them; a machine
+	// with none takes the default below its home. Never null.
+	Checkouts []ProjectCheckout `json:"checkouts"`
+}
+
+// ProjectCheckout is a repository's checkout path on one machine, by the machine's name.
+type ProjectCheckout struct {
+	Machine string `json:"machine"`
+	Path    string `json:"path"`
 }
 
 // ProjectCoordinator is the project's coordinator setting and its current session.

@@ -531,6 +531,35 @@ func TestAutonomousLaunchesAndLimits(t *testing.T) {
 	}
 }
 
+// atc_project lists each repository's checkout paths, by machine, as the owner's API does; a repository with none
+// lists an empty array, never null.
+func TestTheProjectViewListsTheCheckouts(t *testing.T) {
+	r := newRig(t)
+	alpha, _ := r.machine("alpha"), r.machine("beta")
+	r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "git@github.com:example/lyra.git"}, {"repo_url": "git@github.com:example/lyra-website.git"}}})
+	if got := r.do(http.MethodPut, "/v1/projects/lyra/repositories/lyra-website/checkouts/beta", map[string]string{"path": "/srv/lyra/site"}); got.status != http.StatusOK {
+		t.Fatalf("set checkout = %d %s", got.status, got.body)
+	}
+	settings, err := alpha.client.LabProject(t.Context(), protocol.LabProjectRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner}, Project: "lyra"})
+	if err != nil || len(settings.Repositories) != 2 {
+		t.Fatalf("project = %+v, %v", settings, err)
+	}
+	bySlug := map[string]protocol.ProjectRepository{}
+	for _, repo := range settings.Repositories {
+		bySlug[repo.Slug] = repo
+	}
+	if got := bySlug["lyra-website"].Checkouts; len(got) != 1 || got[0] != (protocol.ProjectCheckout{Machine: "beta", Path: "/srv/lyra/site"}) {
+		t.Errorf("lyra-website's checkouts = %+v", got)
+	}
+	raw, err := json.Marshal(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bySlug["lyra"].Checkouts == nil || !strings.Contains(string(raw), `"checkouts":[]`) || strings.Contains(string(raw), `"checkouts":null`) {
+		t.Errorf("a repository with no checkout: %s", raw)
+	}
+}
+
 // A supervised project's launch waits for the owner, who approves it from the inbox; the coordinator is told.
 func TestSupervisedLaunchWaitsForApproval(t *testing.T) {
 	r := newRig(t)

@@ -51,11 +51,19 @@ Setup takes these flags, all optional:
 | `--listen ADDR` | `127.0.0.1:8741` | The loopback address and port the console listens on |
 | `--data-dir DIR` | `~/.local/share/atc-tower` | The directory of the console's files: the database, its backups, and the files of messages |
 | `--database-url URL` | SQLite in the data directory | A `postgres://` URL, or `sqlite:///absolute/path` for a SQLite file elsewhere |
-| `--time-zone ZONE` | The machine's zone | The zone the console counts days in, an IANA name such as `America/Chicago`. Setup stores it once; later you change it in Settings |
+| `--time-zone ZONE` | The machine's zone | The console's time zone, an IANA name such as `America/Chicago` ([Time zone](#time-zone)). Setup stores it once; later you change it in Settings |
 | `--machine NAME` | The short host name | The machine's name in the console: a lowercase letter, then up to 31 letters, digits, or hyphens. Required when the host name does not give one, for example a host name that starts with a digit |
 | `--new-token` | off | Make a new owner token (see [Replace the owner token](#replace-the-owner-token)) |
 
 Setup checks every flag before it writes anything, with the console's own configuration rules. A wrong value exits with status 2 and names the flag or the variable it sets, never the value.
+
+## Time zone
+
+The console's time zone sets where each day of usage starts and ends (the daily totals, the usage page and its 7- and 30-day views), when the nightly backup and cleanup run (03:30), and when schedules fire. No variable is required:
+
+- **The default.** The first start stores one zone and logs it, and setup prints it: `--time-zone` (or `ATC_TOWER_TIME_ZONE` for a console started by hand), else `America/New_York` for a database upgraded from a release before phase A that has counted days, else the machine's zone (`TZ`, else `/etc/localtime`), else `UTC`.
+- **Seeing it.** The Settings page, the usage page, and `GET /v1/settings`.
+- **Changing it.** In the Settings page, until the first night's count at 03:30. A change moves the day boundaries from then on and the next run of each repeating schedule. Once a day is counted, the zone is fixed and the page refuses a change: counted days keep the zone they were counted in. Setting `--time-zone` or `ATC_TOWER_TIME_ZONE` later changes nothing.
 
 ## What setup does and writes
 

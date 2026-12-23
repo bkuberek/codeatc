@@ -3,6 +3,59 @@
 // api.js (console-api.md, "Projects, approvals and switches").
 (function (root) {
   'use strict';
+
+  // --- the checkout dialog's logic, which node tests ---
+
+  // machineHome is a machine's home directory, from the volumes of its last report: the absolute path of the one with
+  // the home role (store.Machine.Home). Empty when the report names none.
+  function machineHome(m) {
+    var report = m && m.report;
+    if (typeof report === 'string') { try { report = JSON.parse(report); } catch (e) { report = null; } }
+    var volumes = (report && report.machine && report.machine.volumes) || [];
+    for (var i = 0; i < volumes.length; i++) {
+      var v = volumes[i];
+      if ((v.roles || []).indexOf('home') >= 0 && typeof v.path === 'string' && v.path.charAt(0) === '/') return v.path.replace(/\/+$/, '') || '/';
+    }
+    return '';
+  }
+
+  // defaultCheckoutPath is where a repository is checked out on a machine with no path of its own:
+  // ~/development/<owner>/<repo> from its URL (store.DefaultCheckoutPath), below the machine's home. Empty when the URL
+  // names no owner and repository, or the machine's home is not known.
+  function defaultCheckoutPath(repoURL, home) {
+    var p = String(repoURL || '').trim();
+    var scheme = p.indexOf('://');
+    if (scheme >= 0) {
+      var rest = p.slice(scheme + 3), slash = rest.indexOf('/');
+      p = slash >= 0 ? rest.slice(slash) : '';
+      p = p.split(/[?#]/)[0];
+    } else if (p.lastIndexOf(':') >= 0) {
+      p = p.slice(p.lastIndexOf(':') + 1);
+    }
+    p = p.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '').replace(/\/+$/, '');
+    var parts = p.split('/');
+    if (parts.length < 2 || !parts[parts.length - 1] || !parts[parts.length - 2] || !home) return '';
+    return home + '/development/' + parts[parts.length - 2] + '/' + parts[parts.length - 1];
+  }
+
+  // checkoutPrefill is what the checkout dialog shows for a machine: the path set for it, else blank with the default
+  // path as the placeholder.
+  function checkoutPrefill(r, machines, machineId) {
+    var set = (r.checkouts || []).filter(function (c) { return c.machine_id === machineId; })[0];
+    var m = (machines || []).filter(function (x) { return x.id === machineId; })[0];
+    var def = defaultCheckoutPath(r.repo_url, machineHome(m));
+    return { path: set ? set.path : '', placeholder: def || '/home/user/development/owner/repo' };
+  }
+
+  // checkoutMachine is the machine the dialog opens on: the first that has a path set, else the first.
+  function checkoutMachine(r, machines) {
+    var withPath = (machines || []).filter(function (m) { return (r.checkouts || []).some(function (c) { return c.machine_id === m.id; }); })[0];
+    return (withPath || (machines || [])[0] || {}).id || '';
+  }
+
+  var X = { machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
+
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
   var h = U.h;
 
@@ -273,13 +326,30 @@
   }
 
   // checkoutDialog sets where a repository is checked out on a machine; a blank path brings back the default.
+  // It opens on the first machine with a path set, shows that path, and fills the path again when the machine changes;
+  // the placeholder is the default path on the chosen machine.
   function checkoutDialog(p, r, machines) {
+    var machine = checkoutMachine(r, machines);
+    var first = checkoutPrefill(r, machines, machine);
+    var path = h('input', { type: 'text', 'aria-label': 'Path', placeholder: first.placeholder, autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false' });
+    path.value = first.path;
     return UI.form({
       title: 'Checkout of ' + r.slug,
       submit: 'Save',
       fields: [
-        { name: 'machine', label: 'Machine', type: 'select', required: true, options: machines.map(function (m) { return [m.id, m.name]; }) },
-        { name: 'path', label: 'Path', placeholder: '/home/user/development/owner/repo', help: 'An absolute path. Blank: the default, ~/development/<owner>/<repo> from the URL.' },
+        { name: 'machine', label: 'Machine', type: 'select', required: true, value: machine, options: machines.map(function (m) { return [m.id, m.name]; }) },
+        {
+          name: 'path', label: 'Path', type: 'custom', node: path, get: function () { return path.value; },
+          help: 'An absolute path. Blank: the default, ~/development/<owner>/<repo> from the URL.',
+          mount: function (form) {
+            form.addEventListener('change', function (e) {
+              if (!e.target || e.target.name !== 'machine') return;
+              var next = checkoutPrefill(r, machines, e.target.value);
+              path.value = next.path;
+              path.placeholder = next.placeholder;
+            });
+          },
+        },
       ],
       onSubmit: function (v) {
         var path = v.path.trim();
@@ -781,4 +851,4 @@
   }
 
   root.LabProjects ={ projectsView: projectsView, projectView: projectView };
-})(window);
+})(typeof window !== 'undefined' ? window : globalThis);

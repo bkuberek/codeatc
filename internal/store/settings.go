@@ -444,6 +444,45 @@ func (s *Store) SettleTimeZone(ctx context.Context, zone string) (string, error)
 	return settled, nil
 }
 
+// SettleTimeZoneByDefault stores a time zone when none is stored, in one transaction under the time zone's lock:
+// pick chooses it, told whether the daily rollup has counted days (usage_daily holds a rollup row), and must
+// return a zone that passed CheckTimeZone. A stored zone is never changed, and pick is then not called. It returns
+// the zone the console has, whether this call stored it, and whether days were counted (false when it stored
+// nothing). Like SettleTimeZone it writes console.settings_changed by the system actor and runs no hook.
+func (s *Store) SettleTimeZoneByDefault(ctx context.Context, pick func(daysCounted bool) string) (zone string, stored, counted bool, err error) {
+	err = s.InTx(ctx, func(tx *Tx) error {
+		if err := tx.lockTimeZone(ctx); err != nil {
+			return err
+		}
+		have, err := tx.storedSettings(ctx, []string{SettingTimeZone})
+		if err != nil {
+			return err
+		}
+		if raw, ok := have[SettingTimeZone]; ok {
+			return json.Unmarshal(raw, &zone)
+		}
+		if counted, err = tx.DaysCounted(ctx); err != nil {
+			return err
+		}
+		zone = pick(counted)
+		if err := validateZoneName(zone); err != nil {
+			return err
+		}
+		if err := tx.SetSetting(ctx, SettingTimeZone, zone, SystemActor.ID); err != nil {
+			return err
+		}
+		stored = true
+		return tx.emit(ctx, SystemActor, "console.settings_changed", Subject{SubjectConsole, ConsoleSubjectID},
+			map[string]any{"changed": map[string]any{SettingTimeZone: zone}})
+	})
+	if err != nil {
+		return "", false, false, err
+	}
+	settled := zone
+	s.storeSettings(func(v *Settings) { v.TimeZone = settled }, map[string]bool{SettingTimeZone: true})
+	return zone, stored, counted, nil
+}
+
 // lockTimeZone takes the advisory lock that a change of time_zone shares with the daily rollup, for the rest of
 // the transaction.
 func (q *Queries) lockTimeZone(ctx context.Context) error {

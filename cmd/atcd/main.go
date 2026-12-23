@@ -35,6 +35,8 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/pricing"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/version"
 )
 
@@ -77,14 +79,8 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, adjust fu
 		return daemon.ExitJoinRefused
 	}
 	switch args[0] {
-	case "run", "join", "setup", "teardown":
-		if err := moveOldDirs(stderr); err != nil {
-			return fail(stderr, &daemon.ExitError{Code: daemon.ExitFailure, Err: err})
-		}
-	}
-	switch args[0] {
 	case "run":
-		return runDaemon(ctx, args[1:], stderr, adjust)
+		return runDaemon(ctx, args[1:], stdout, stderr, adjust)
 	case "join":
 		return joinMachine(ctx, args[1:], stdout, stderr)
 	case "setup":
@@ -104,6 +100,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, adjust fu
 	}
 	_, _ = fmt.Fprintf(stderr, "atcd: unknown command %q\n%s", args[0], usage)
 	return daemon.ExitJoinRefused
+}
+
+// migrate moves the old directories once a command has read its command line and starts its work: never for a
+// version, a help, or a command line that is refused (deployment.md, "Old directories"). A failure is said on stderr
+// and returns atcd's exit status; 0 means go on.
+func migrate(stderr io.Writer) int {
+	if err := moveOldDirs(stderr); err != nil {
+		return fail(stderr, &daemon.ExitError{Code: daemon.ExitFailure, Err: err})
+	}
+	return daemon.ExitOK
 }
 
 // moveOldDirs moves atcd's directories from before the rename to CodeATC to their new paths, leaving a link at
@@ -128,10 +134,17 @@ func fail(stderr io.Writer, err error) int {
 }
 
 // runDaemon is `atcd run`.
-func runDaemon(ctx context.Context, args []string, stderr io.Writer, adjust func(*daemon.Config)) int {
+func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer, adjust func(*daemon.Config)) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		_, _ = io.WriteString(stdout, "usage: atcd run\n\nrun takes no flags: it reads ATCD_STATE_DIR, ATCD_OTLP_ADDR, ATCD_LOG_LEVEL and the metrics variables from the environment.\n")
+		return daemon.ExitOK
+	}
 	if len(args) > 0 {
 		_, _ = fmt.Fprintf(stderr, "atcd: run takes no arguments\n%s", usage)
 		return daemon.ExitJoinRefused
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	level, err := logLevel(compat.Getenv(envLogLevel))
 	if err != nil {
@@ -226,16 +239,20 @@ func logLevel(text string) (slog.Level, error) {
 // joinMachine is `atcd join`.
 func joinMachine(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atcd join", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	name := flags.String("name", "", "the machine name, when it is not the short host name")
-	if err := flags.Parse(args); err != nil {
-		_, _ = fmt.Fprintf(stderr, "atcd: %v\n%s", err, usage)
-		return daemon.ExitJoinRefused
+	if code, done := setup.ParseFlags(flags, "atcd join [--name <machine>] <join-string>", args, stdout, stderr); done {
+		return code
 	}
 	joinString, err := joinStringOf(flags.Args(), compat.Getenv(envJoin))
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "atcd: %v\n%s", err, usage)
 		return daemon.ExitJoinRefused
+	}
+	if _, err := protocol.ParseJoinString(joinString); err != nil {
+		return fail(stderr, &daemon.ExitError{Code: daemon.ExitJoinRefused, Err: err})
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	paths, err := daemon.DefaultPaths()
 	if err != nil {

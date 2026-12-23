@@ -392,6 +392,9 @@ func projectText(p protocol.ProjectSettings) string {
 			home = ", home"
 		}
 		fmt.Fprintf(&b, "repository   %s: %s (%s%s)\n", r.Slug, r.RepoURL, r.DefaultBranch, home)
+		for _, c := range r.Checkouts {
+			fmt.Fprintf(&b, "  checkout   %s: %s\n", c.Machine, c.Path)
+		}
 	}
 	if len(p.Repositories) == 0 {
 		b.WriteString("repository   -\n")

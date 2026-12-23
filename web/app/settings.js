@@ -112,7 +112,7 @@
 
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
-        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Days of usage are counted in this zone. It cannot change once the first day is counted.' })),
+        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Days of usage, the nightly backup and schedules follow this zone. The first start chose it (ATC_TOWER_TIME_ZONE, else the zone of earlier days, else this machine\'s). It can change until the first night\'s count at 03:30; counted days keep their zone, so it is fixed after that.' })),
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),
@@ -153,7 +153,9 @@
     function thisConsolePanel(state) {
       var c = state.console || {};
       return UI.panel('This console', h('div', null,
-        UI.facts([['Mode', c.mode], ['Access', c.access], ['Base URL', c.base_url], ['Version', c.version]]),
+        UI.facts([['Mode', c.mode], ['Access', c.access],
+          ['Base URL', c.base_url_set || !c.base_url ? c.base_url : c.base_url + ' (from this request; ATC_TOWER_BASE_URL is unset)'],
+          ['Version', c.version]]),
         h('p', { class: 'note', text: 'These are set in the console\'s environment, and change only when it restarts.' })));
     }
 

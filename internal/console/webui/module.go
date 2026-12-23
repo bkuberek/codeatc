@@ -78,9 +78,9 @@ var _ console.Module = (*Module)(nil)
 // Register adds the module's routes and takes over the home page.
 func (m *Module) Register(r *console.Routes) error {
 	m.worker = bytes.ReplaceAll(m.worker, []byte(accessMark), []byte(r.Config().Access))
-	terminal := TerminalCSP(r.Config().Origin())
+	cfg := r.Config()
 	r.Home(page("index.html", PageCSP))
-	r.Owner("GET "+PathTerminal, page("terminal.html", terminal))
+	r.Owner("GET "+PathTerminal, pageFor("terminal.html", func(req *http.Request) string { return TerminalCSP(cfg.OriginFor(req)) }))
 	r.Owner("GET "+PathWorker, m.serveWorker)
 	r.Owner("GET "+PathAppUI+"{file}", serveDir(app.Files, ".", appFile))
 	r.Identity("GET "+PathBrand+"{file}", serveDir(app.Files, ".", brandFile))
@@ -152,6 +152,15 @@ func vendorFile(name string) bool {
 		return true
 	}
 	return false
+}
+
+// pageFor is page with a policy that depends on the request: the terminal's names the console's own WebSocket origin,
+// which comes from the request when no base URL is configured.
+func pageFor(name string, csp func(*http.Request) string) console.OwnerHandler {
+	return func(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
+		w.Header().Set("Content-Security-Policy", csp(r))
+		return writeFile(w, app.Files, name)
+	}
 }
 
 func page(name, csp string) console.OwnerHandler {

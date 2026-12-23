@@ -68,9 +68,13 @@ cd "$repo"
 for cmd in atc-tower atcd atc; do
 	CGO_ENABLED=0 go build -o "$bin/$cmd" "./cmd/$cmd"
 done
-# The fake agent CLI stands in for Claude Code and Codex.
-CGO_ENABLED=0 go build -o "$tools/claude" ./internal/daemon/terminal/testdata/fakecli
-cp "$tools/claude" "$tools/codex"
+# The fake agent CLI stands in for Claude Code and Codex. It runs under its own file name, with the provider's as
+# its argv[0], so that session discovery never takes it for a real session (internal/fakeagent).
+CGO_ENABLED=0 go build -o "$bin/atc-fake-agent" ./internal/daemon/terminal/testdata/fakecli
+for name in claude codex; do
+	printf '#!/bin/bash\nexport FAKEAGENT_DIR="%s"\nexec -a %s "%s" "$@"\n' "$tools" "$name" "$bin/atc-fake-agent" >"$tools/$name"
+	chmod 755 "$tools/$name"
+done
 export PATH="$tools:$PATH"
 export ATCD_OTLP_ADDR="127.0.0.1:$otlp"
 unset ATCD_JOIN ATCD_STATE_DIR TMUX_TMPDIR

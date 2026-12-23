@@ -5,7 +5,7 @@
 // Latin subset of each variable font, under the SIL Open Font License 1.1, whose text is beside each font), the web
 // app manifest and the service worker. The UI is vanilla JavaScript with no build step and no inline script, style
 // or handler, and loads nothing from outside the console. Tests of the pure functions of util.js, termsize.js, selection.js, override.js, markdown.js, files.js, requests.js, schedules.js,
-// stats.js, work.js, folders.js, roles.js and browse.js run with `node --test web/app`.
+// stats.js, work.js, folders.js, roles.js, browse.js and projects.js run with `node --test web/app`.
 package app
 
 import "embed"

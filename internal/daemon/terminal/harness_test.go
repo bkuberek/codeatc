@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/terminal"
+	"github.com/bkuberek/codeatc/internal/fakeagent"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
@@ -304,8 +304,8 @@ func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 	}
 	r.codexHome = filepath.Join(r.home, ".codex")
 	r.envFile = filepath.Join(r.home, ".config", "atcd", "env")
-	copyExecutable(t, filepath.Join(r.bin, "claude"))
-	copyExecutable(t, filepath.Join(r.bin, "codex"))
+	installFake(t, r.bin, "claude")
+	installFake(t, r.bin, "codex")
 	tmuxPath, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Fatal(err)
@@ -400,21 +400,11 @@ func (r *rig) record() fakeRecord {
 	return rec
 }
 
-func copyExecutable(t *testing.T, path string) {
+// installFake installs the fake CLI in dir under a provider's name, as a wrapper that runs it under its own file name,
+// so that no real atcd on the machine takes it for a session (fakeagent).
+func installFake(t *testing.T, dir, name string) {
 	t.Helper()
-	src, err := os.Open(fakeCLIPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		t.Fatal(err)
-	}
-	if err := dst.Close(); err != nil {
+	if _, err := fakeagent.Install(fakeCLIPath, dir, name); err != nil {
 		t.Fatal(err)
 	}
 }

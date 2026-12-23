@@ -20,9 +20,13 @@ func (c *Console) createJoinToken(w http.ResponseWriter, r *http.Request, owner 
 	if err := req.Validate(); err != nil {
 		return protocol.Invalid("%s", err)
 	}
+	base, err := c.cfg.BaseURLFor(r)
+	if err != nil {
+		return protocol.Invalid("%s", err)
+	}
 	id, secret := c.st.NewID(), protocol.NewSecret()
 	token := protocol.JoinToken(id, secret)
-	joinString, err := protocol.JoinString{ConsoleURL: c.cfg.BaseURL, Token: token}.Encode()
+	joinString, err := protocol.JoinString{ConsoleURL: base, Token: token}.Encode()
 	if err != nil {
 		return err
 	}

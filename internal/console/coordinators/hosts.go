@@ -185,13 +185,22 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	if err != nil {
 		return out, err
 	}
+	checkouts, err := m.checkoutsBySlug(ctx, p, names)
+	if err != nil {
+		return out, err
+	}
 	for _, r := range repos {
 		if r.Home {
 			out.RepoURL, out.DefaultBranch = r.RepoURL, r.DefaultBranch
 		}
-		out.Repositories = append(out.Repositories, protocol.ProjectRepository{
+		pr := protocol.ProjectRepository{
 			Slug: r.Slug, Name: r.Name, RepoURL: r.RepoURL, DefaultBranch: r.DefaultBranch, Home: r.Home,
-		})
+			Checkouts: checkouts[r.Slug],
+		}
+		if pr.Checkouts == nil {
+			pr.Checkouts = []protocol.ProjectCheckout{}
+		}
+		out.Repositories = append(out.Repositories, pr)
 	}
 	views, err := m.folderViews(ctx, []string{p.ID}, names)
 	if err != nil {
@@ -248,5 +257,29 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		return out, err
 	}
 	out.PendingApprovals = len(pending)
+	return out, nil
+}
+
+// checkoutsBySlug are the explicit checkout paths of each repository of a project, by the repository's slug, with
+// the machines by name, as the owner's API lists them (repositoryView).
+func (m *Module) checkoutsBySlug(ctx context.Context, p store.Project, names map[string]string) (map[string][]protocol.ProjectCheckout, error) {
+	list, err := m.st.ListRepositories(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := map[string][]protocol.ProjectCheckout{}
+	for _, r := range list {
+		checkouts, err := m.st.ListRepositoryCheckouts(ctx, r.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, c := range checkouts {
+			machine := names[c.MachineID]
+			if machine == "" {
+				machine = c.MachineID
+			}
+			out[r.Slug] = append(out[r.Slug], protocol.ProjectCheckout{Machine: machine, Path: c.Path})
+		}
+	}
 	return out, nil
 }

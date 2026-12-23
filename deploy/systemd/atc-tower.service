@@ -9,7 +9,8 @@
 #   ATC_TOWER_OWNER_TOKEN_HASH   the SHA-256 of the owner token, as lowercase hex
 #   ATC_TOWER_OWNER_LOGIN        the owner's Tailscale login name, in email format
 #
-# and may hold ATC_TOWER_BASE_URL, which defaults to https://console.example.ts.net. The console listens on 127.0.0.1:8741,
+# and may hold ATC_TOWER_BASE_URL (for example https://console.example.ts.net); unset, the console takes its address from
+# each request's Host and X-Forwarded-Proto, which tailscale serve sends. The console listens on 127.0.0.1:8741,
 # which `tailscale serve` publishes over HTTPS on the tailnet.
 #
 # docs/specs/deployment.md, "Service units" and "Commands and defaults", says what each line is for.

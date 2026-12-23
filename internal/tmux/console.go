@@ -439,6 +439,21 @@ func (c *Console) Signal(ctx context.Context, name string, signal Signal) error 
 	return nil
 }
 
+// HasSession says whether the server holds a session of this name or ID. No server running holds none.
+func (c *Console) HasSession(ctx context.Context, name string) (bool, error) {
+	if err := c.validSession(name); err != nil {
+		return false, err
+	}
+	_, err := c.run(ctx, "has-session", "-t", sessionTarget(name))
+	switch {
+	case err == nil:
+		return true, nil
+	case errors.Is(err, ErrNotFound):
+		return false, nil
+	}
+	return false, err
+}
+
 // Close removes a session and ends its process. A session that is not there is not an error, because a
 // stop is safe to repeat. A last session's end takes the server with it.
 func (c *Console) Close(ctx context.Context, name string) error {

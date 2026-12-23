@@ -46,13 +46,18 @@ type fakeRecord struct {
 
 // fakeCLI is the main of the fake CLI, and returns its exit status.
 func fakeCLI(name string, args []string) int {
-	exe, _ := os.Executable()
+	// The directory it is installed in: the wrapper's (internal/fakeagent), else its own.
+	dir := os.Getenv("FAKEAGENT_DIR")
+	if dir == "" {
+		exe, _ := os.Executable()
+		dir = filepath.Dir(exe)
+	}
 	switch {
 	case len(args) == 1 && args[0] == "--version":
 		fmt.Printf("%s 9.9.9 (fake)\n", name)
 		return 0
 	case len(args) == 2 && (args[0] == "auth" || args[0] == "login") && args[1] == "status":
-		if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "signed-out")); err == nil {
+		if _, err := os.Stat(filepath.Join(dir, "signed-out")); err == nil {
 			return 1
 		}
 		return 0

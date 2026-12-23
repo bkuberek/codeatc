@@ -38,6 +38,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/webui"
 	"github.com/bkuberek/codeatc/internal/console/work"
 	"github.com/bkuberek/codeatc/internal/demo/actor"
+	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/version"
 )
@@ -53,7 +54,7 @@ const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
        atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep] [--verbose]
        atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE]
                                [--machine NAME] [--new-token]
-       atc-tower setup console --base-url URL [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
+       atc-tower setup console [--base-url URL] [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
                                [--data-dir DIR] [--database-url URL] [--time-zone ZONE] [--machine NAME]
                                [--new-token]
        atc-tower teardown [--purge]
@@ -62,7 +63,8 @@ setup local installs the console and atcd on this machine as user services (syst
 it writes ~/.config/atc-tower/env with a new owner token's digest, prepares the database, starts the console,
 runs atcd setup, and prints the owner token once and the address to sign in at. Run again, it repairs what is
 missing and changes nothing that works; --new-token makes a new owner token. setup console installs the console
-half of a fleet and prints a join string for the first machine (--machine, the short host name by default).
+half of a fleet and, with --base-url, prints a join string for the first machine (--machine, the short host name
+by default); without it, the console takes its address from each request and the Machines page makes join strings.
 teardown stops and removes the services; --purge also removes the env files and the console's and atcd's files,
 and never drops a Postgres database.
 
@@ -82,10 +84,14 @@ serve reads its configuration from the environment:
                                 fleet mode, local in local mode)
   ATC_TOWER_OWNER_LOGIN       the owner's login: the Tailscale login name, required with tailscale
                                 access; the OS user by default with local access
-  ATC_TOWER_BASE_URL          the console's public URL: required in fleet mode; in local mode
+  ATC_TOWER_BASE_URL          the console's public URL (optional): unset with tailscale access, each
+                                request's Host and X-Forwarded-Proto give it; with local access
                                 http://` + console.DefaultLocalHost + `: and the listen port
   ATC_TOWER_LISTEN            loopback address to listen on (default ` + console.DefaultListen + `)
   ATC_TOWER_DATA_DIR          the directory of the console's files (default ~/.local/share/atc-tower)
+  ATC_TOWER_TIME_ZONE         an IANA zone stored on the first start only (optional; default: the
+                                machine's zone, or America/New_York for a database with daily
+                                rollups from before phase A); later, change it in Settings
 `
 
 func main() {
@@ -107,31 +113,36 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	switch args[0] {
-	case "serve", "setup", "teardown", "db":
+	// The old directories move only once a command has read its command line and starts its work: never for a
+	// version, a help, or a command line that is refused (deployment.md, "Old directories").
+	migrate := func() error {
 		if err := moveOldDirs(getenv, stderr); err != nil {
 			fmt.Fprintf(stderr, "atc-tower: %v\n", err)
-			return exitFatal
+			return err
 		}
+		return nil
 	}
 	switch args[0] {
 	case "version", "-version", "--version":
 		fmt.Fprintln(stdout, version.String("atc-tower"))
 		return exitOK
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(stdout, usage)
+		return exitOK
 	case "db":
-		return dbCommand(ctx, args[1:], stdout, stderr)
+		return dbCommand(ctx, args[1:], stdout, stderr, migrate)
 	case "demo":
 		return demoCommand(ctx, args[1:], stdout, stderr)
 	case "setup":
-		return setupCommand(ctx, args[1:], stdout, stderr)
+		return setupCommand(ctx, args[1:], stdout, stderr, migrate)
 	case "teardown":
-		return teardownCommand(ctx, args[1:], stdout, stderr)
+		return teardownCommand(ctx, args[1:], stdout, stderr, migrate)
 	case "serve":
 		if len(args) > 1 {
 			fmt.Fprintln(stderr, "atc-tower: serve takes no arguments: it reads its configuration from the environment")
 			return exitUsage
 		}
-		return serve(ctx, getenv, stderr, opts)
+		return serve(ctx, getenv, stderr, opts, migrate)
 	}
 	fmt.Fprintf(stderr, "atc-tower: unknown command %q\n\n%s", args[0], usage)
 	return exitUsage
@@ -154,7 +165,15 @@ func moveOldDirs(getenv func(string) string, stderr io.Writer) error {
 
 // serve runs the console until ctx ends. Its errors are written to stderr and never hold a secret: the
 // configuration errors name the variable and not its value.
-func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, opts []console.Option) int {
+func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, opts []console.Option, migrate func() error) int {
+	if _, err := console.LoadConfig(getenv); err != nil {
+		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
+		return exitUsage
+	}
+	if migrate() != nil {
+		return exitFatal
+	}
+	// Read again after the move: the default SQLite file is found in the data directory, which may have just moved.
 	cfg, err := console.LoadConfig(getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
@@ -184,18 +203,28 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, op
 
 // dbCommand runs `atc-tower db copy --from URL --to URL` (deployment.md, "The other commands"). It never prints a
 // URL, which can hold a password.
-func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("db copy", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
+	fs := flag.NewFlagSet("atc-tower db copy", flag.ContinueOnError)
 	from := fs.String("from", "", "the source database URL")
 	to := fs.String("to", "", "the destination database URL")
+	const synopsis = "atc-tower db copy --from URL --to URL"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		fmt.Fprint(stdout, setup.FlagUsage(fs, synopsis))
+		return exitOK
+	}
 	if len(args) == 0 || args[0] != "copy" {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 || *from == "" || *to == "" {
+	if code, done := setup.ParseFlags(fs, synopsis, args[1:], stdout, stderr); done {
+		return code
+	}
+	if fs.NArg() > 0 || *from == "" || *to == "" {
 		fmt.Fprintln(stderr, "atc-tower: db copy needs --from URL and --to URL, and nothing else")
 		return exitUsage
+	}
+	if migrate() != nil {
+		return exitFatal
 	}
 	src, err := store.Open(ctx, *from)
 	if err != nil {
