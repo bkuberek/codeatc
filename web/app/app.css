@@ -903,11 +903,22 @@ a.version:hover { color: var(--ink); }
 .session-list.as-radar .sort-control { display: none; }
 .radar-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
 @media (min-width: 1000px) {
-  .radar-layout { grid-template-columns: min(calc(100% - 296px), max(340px, calc(100dvh - 340px))) 280px; justify-content: center; }
+  .radar-layout { grid-template-columns: min(calc(100% - 296px), max(340px, calc(100dvh - 290px))) 280px; justify-content: center; }
   .radar-layout .radar-frame { width: 100%; }
 }
 .radar { margin: 0; }
-.radar-frame { position: relative; width: min(100%, max(340px, calc(100dvh - 340px))); margin: 0 auto; }
+.radar-frame { position: relative; width: min(100%, max(340px, calc(100dvh - 290px))); margin: 0 auto; }
+.radar-full { position: absolute; top: 10px; right: 10px; z-index: 3; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 8px; border: 1px solid #26344f; background: rgba(7, 11, 20, .72); color: #c9d3e6; cursor: pointer; }
+.radar-full:hover { color: #fff; border-color: #3a4b6c; }
+.radar-full:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.radar-full svg { width: 18px; height: 18px; }
+/* Full screen: the frame fills the screen (the Fullscreen API), or covers the window where only video may go full
+   screen; the scope is the largest square that fits. */
+.radar-frame.radar-max { position: fixed; inset: 0; z-index: 1000; width: auto; margin: 0; display: grid; place-items: center; background: var(--night); padding: max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left)); }
+.radar-frame.radar-max .radar-scope { width: min(calc(100vw - 24px), calc(100dvh - 24px)); border: 0; }
+.radar-frame.radar-max .radar-scope:focus-visible { box-shadow: none; }
+.radar-frame.radar-max .radar-full { position: fixed; top: max(14px, env(safe-area-inset-top)); right: max(14px, env(safe-area-inset-right)); }
+html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 .radar-scope { position: relative; aspect-ratio: 1 / 1; width: 100%; border-radius: var(--radius); background: var(--night); border: 1px solid var(--ink-700); outline: none; touch-action: manipulation; }
 .radar-scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .radar-scope:focus-visible { box-shadow: 0 0 0 3px var(--focus); }

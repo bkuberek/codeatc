@@ -174,7 +174,44 @@
     }, canvas, options, card);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
     var caption = h('figcaption', { class: 'radar-caption' });
-    var node = h('figure', { class: 'radar' }, h('div', { class: 'radar-frame' }, box, empty), caption);
+    // Full screen: the frame takes the whole screen through the Fullscreen API, or, where a browser offers it only to
+    // video (iOS Safari), covers the window. The button, F on the scope, and Escape (or the browser's own exit) leave it.
+    var fullButton = h('button', { class: 'radar-full', type: 'button' });
+    var frameEl = h('div', { class: 'radar-frame' }, box, empty, fullButton);
+    var node = h('figure', { class: 'radar' }, frameEl, caption);
+    function isFull() { return frameEl.classList.contains('radar-max'); }
+    function labelFull() {
+      var full = isFull();
+      U.clear(fullButton);
+      if (root.LabUI && root.LabUI.icon) fullButton.appendChild(root.LabUI.icon(full ? 'shrink' : 'expand'));
+      fullButton.setAttribute('aria-label', full ? 'Exit full screen' : 'Full screen');
+      fullButton.title = full ? 'Exit full screen (F or Esc)' : 'Full screen (F)';
+      fullButton.setAttribute('aria-pressed', full ? 'true' : 'false');
+    }
+    function setFull(on) {
+      frameEl.classList.toggle('radar-max', on);
+      root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
+      labelFull();
+      W = 0; resize(); redraw();
+    }
+    function toggleFull() {
+      var d = root.document;
+      if (isFull()) {
+        if (d.fullscreenElement === frameEl && d.exitFullscreen) d.exitFullscreen().catch(function () { setFull(false); });
+        else setFull(false);
+        return;
+      }
+      if (frameEl.requestFullscreen) {
+        frameEl.requestFullscreen({ navigationUI: 'hide' }).then(function () { setFull(true); }, function () { setFull(true); });
+      } else setFull(true);
+      box.focus({ preventScroll: true });
+    }
+    function onFullscreenChange() { if (root.document.fullscreenElement !== frameEl && isFull() && !root.document.documentElement.classList.contains('radar-maxed')) setFull(false); }
+    function onDocKey(e) { if (e.key === 'Escape' && isFull() && !root.document.fullscreenElement && !active) { e.preventDefault(); setFull(false); } }
+    fullButton.addEventListener('click', toggleFull);
+    root.document.addEventListener('fullscreenchange', onFullscreenChange);
+    root.document.addEventListener('keydown', onDocKey);
+    labelFull();
     var ctx = canvas.getContext('2d');
     var bg = root.document.createElement('canvas');
     var W = 0, dpr = 1, R = 0, C = 0, T = 0;
@@ -526,6 +563,7 @@
         // first button would take it and close the dialog).
         case 'Enter': case ' ': if (byId[active]) { e.preventDefault(); pressed = active; } return;
         case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
+        case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
       }
       e.preventDefault();
@@ -594,6 +632,9 @@
       attached: function () { W = 0; resize(); resume(); },
       stop: function () {
         stopped = true; pause();
+        if (isFull()) { if (root.document.fullscreenElement === frameEl && root.document.exitFullscreen) root.document.exitFullscreen().catch(function () {}); setFull(false); }
+        root.document.removeEventListener('fullscreenchange', onFullscreenChange);
+        root.document.removeEventListener('keydown', onDocKey);
         if (ro) ro.disconnect();
         if (io) io.disconnect();
         root.document.removeEventListener('visibilitychange', onVisibility);
