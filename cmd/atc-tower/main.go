@@ -38,6 +38,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/webui"
 	"github.com/bkuberek/codeatc/internal/console/work"
 	"github.com/bkuberek/codeatc/internal/demo/actor"
+	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/version"
 )
@@ -198,15 +199,22 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, op
 // dbCommand runs `atc-tower db copy --from URL --to URL` (deployment.md, "The other commands"). It never prints a
 // URL, which can hold a password.
 func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
-	fs := flag.NewFlagSet("db copy", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := flag.NewFlagSet("atc-tower db copy", flag.ContinueOnError)
 	from := fs.String("from", "", "the source database URL")
 	to := fs.String("to", "", "the destination database URL")
+	const synopsis = "atc-tower db copy --from URL --to URL"
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		fmt.Fprint(stdout, setup.FlagUsage(fs, synopsis))
+		return exitOK
+	}
 	if len(args) == 0 || args[0] != "copy" {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 || *from == "" || *to == "" {
+	if code, done := setup.ParseFlags(fs, synopsis, args[1:], stdout, stderr); done {
+		return code
+	}
+	if fs.NArg() > 0 || *from == "" || *to == "" {
 		fmt.Fprintln(stderr, "atc-tower: db copy needs --from URL and --to URL, and nothing else")
 		return exitUsage
 	}

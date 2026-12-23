@@ -65,17 +65,30 @@ type setupOptions struct {
 	given map[string]bool
 }
 
-// parseSetup reads the command line of `atc-tower setup local|console`. Its errors exit with status 2.
-func parseSetup(args []string) (setupOptions, error) {
+// said is a command line that ParseFlags answered itself (a help, or a flag it refused): the command ends with
+// its status and says nothing more.
+type said struct{ code int }
+
+func (s *said) Error() string { return fmt.Sprintf("exit status %d", s.code) }
+
+// setupSynopsis is the usage line of `atc-tower setup`.
+const setupSynopsis = "atc-tower setup local [flags] | atc-tower setup console [flags]"
+
+// parseSetup reads the command line of `atc-tower setup local|console`. Its errors exit with status 2; -h prints
+// the usage and the flags and exits 0.
+func parseSetup(args []string, stdout, stderr io.Writer) (setupOptions, error) {
+	if len(args) > 0 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help" || args[0] == "help") {
+		_, _ = fmt.Fprintf(stdout, "usage: %s\n\nRun `atc-tower setup local -h` or `atc-tower setup console -h` for the flags of each.\n", setupSynopsis)
+		return setupOptions{}, &said{code: setup.ExitOK}
+	}
 	if len(args) == 0 || (args[0] != setupLocal && args[0] != setupConsole) {
 		return setupOptions{}, setup.Usagef("setup is `setup local` or `setup console`")
 	}
 	o := setupOptions{kind: args[0], given: map[string]bool{}}
 	fs := flag.NewFlagSet("atc-tower setup "+o.kind, flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	fs.StringVar(&o.listen, "listen", console.DefaultListen, "the loopback address the console listens on")
 	fs.StringVar(&o.dataDir, "data-dir", "", "the directory of the console's files")
-	fs.StringVar(&o.databaseURL, "database-url", "", "a postgres:// URL, or sqlite:///absolute/path")
+	fs.StringVar(&o.databaseURL, "database-url", "", "a Postgres URL, or sqlite:///absolute/path")
 	fs.StringVar(&o.timeZone, "time-zone", "", "the console's time zone, an IANA name")
 	fs.StringVar(&o.machine, "machine", "", "the name of this machine (local) or of the first machine (console)")
 	fs.BoolVar(&o.newToken, "new-token", false, "make a new owner token")
@@ -84,8 +97,8 @@ func parseSetup(args []string) (setupOptions, error) {
 		fs.StringVar(&o.accessName, "access", access.NameTailscale, "tailscale or local")
 		fs.StringVar(&o.ownerLogin, "owner-login", "", "the owner's login")
 	}
-	if err := fs.Parse(args[1:]); err != nil {
-		return o, setup.Usagef("%v", err)
+	if code, done := setup.ParseFlags(fs, "atc-tower setup "+o.kind+" [flags]", args[1:], stdout, stderr); done {
+		return o, &said{code: code}
 	}
 	if fs.NArg() > 0 {
 		return o, setup.Usagef("setup %s takes flags only, not %q", o.kind, fs.Arg(0))
@@ -120,7 +133,11 @@ func parseSetup(args []string) (setupOptions, error) {
 
 // setupCommand is `atc-tower setup local|console`.
 func setupCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
-	o, err := parseSetup(args)
+	o, err := parseSetup(args, stdout, stderr)
+	var answered *said
+	if errors.As(err, &answered) {
+		return answered.code
+	}
 	if err == nil {
 		if migrate() != nil {
 			return setup.ExitFailure
@@ -680,9 +697,11 @@ func sleep(ctx context.Context, d time.Duration) error {
 // teardownCommand is `atc-tower teardown [--purge]` (deployment.md, Teardown).
 func teardownCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
 	fs := flag.NewFlagSet("atc-tower teardown", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
 	purge := fs.Bool("purge", false, "also remove the env file and the console's files")
-	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
+	if code, done := setup.ParseFlags(fs, "atc-tower teardown [--purge]", args, stdout, stderr); done {
+		return code
+	}
+	if fs.NArg() > 0 {
 		fmt.Fprintln(stderr, "atc-tower: teardown takes only --purge")
 		return setup.ExitUsage
 	}

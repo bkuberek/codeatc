@@ -81,6 +81,40 @@ func TestSetupChecksEverythingBeforeItWrites(t *testing.T) {
 	}
 }
 
+// -h on setup and teardown prints the usage and the flags and exits 0; a wrong flag prints them too and exits 2
+// (deployment.md, "Exit statuses of setup and teardown").
+func TestSetupAndTeardownAnswerHelp(t *testing.T) {
+	box := setupSandbox(t)
+	tests := []struct {
+		args   []string
+		code   int
+		stdout string
+		stderr string
+	}{
+		{[]string{"setup", "-h"}, 0, "setup local -h", ""},
+		{[]string{"setup", "local", "-h"}, 0, "-time-zone", ""},
+		{[]string{"setup", "local", "--help"}, 0, "-new-token", ""},
+		{[]string{"setup", "console", "-h"}, 0, "-base-url", ""},
+		{[]string{"teardown", "-h"}, 0, "-purge", ""},
+		{[]string{"db", "copy", "-h"}, 0, "-from", ""},
+		{[]string{"demo", "-h"}, 0, "-seed", ""},
+		{[]string{"setup", "local", "--bogus"}, 2, "", "-machine"},
+		{[]string{"teardown", "--bogus"}, 2, "", "-purge"},
+	}
+	for _, tt := range tests {
+		code, stdout, stderr := invoke(t, environ(nil), tt.args...)
+		if code != tt.code || !strings.Contains(stdout, tt.stdout) || !strings.Contains(stderr, tt.stderr) {
+			t.Errorf("%q: exit %d, stdout %q, stderr %q", tt.args, code, stdout, stderr)
+		}
+		if strings.Contains(stdout+stderr, "flag: help requested") {
+			t.Errorf("%q: %q", tt.args, stdout+stderr)
+		}
+	}
+	if calls := box.SystemdCalls(t); len(calls) != 0 {
+		t.Errorf("a help called systemctl: %q", calls)
+	}
+}
+
 // A unit setup did not write is never replaced, and setup says so before it writes anything.
 func TestSetupLeavesAUnitItDidNotWrite(t *testing.T) {
 	box := setupSandbox(t)

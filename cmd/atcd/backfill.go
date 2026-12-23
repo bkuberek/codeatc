@@ -12,6 +12,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/daemon"
 	metrics "github.com/bkuberek/codeatc/internal/daemon/usage"
+	"github.com/bkuberek/codeatc/internal/setup"
 )
 
 var compactDay = regexp.MustCompile(`^\d{8}$`)
@@ -22,15 +23,13 @@ var compactDay = regexp.MustCompile(`^\d{8}$`)
 // each row by its key. It never runs unless the owner asks for it.
 func runBackfill(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atcd backfill", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	since := flags.String("since", "", "first day, YYYYMMDD (default: all history)")
 	until := flags.String("until", "", "last day, YYYYMMDD (default: today)")
 	provider := flags.String("provider", "", "claude or codex (default: both)")
 	dryRun := flags.Bool("dry-run", false, "run ccusage and print the rows, but post nothing")
 	command := flags.String("ccusage", "", "the absolute path of ccusage (default: $"+envCcusage+", then the tool directories)")
-	if err := flags.Parse(args); err != nil {
-		_, _ = fmt.Fprintf(stderr, "atcd: %v\n%s", err, usage)
-		return daemon.ExitJoinRefused
+	if code, done := setup.ParseFlags(flags, "atcd backfill [flags]", args, stdout, stderr); done {
+		return code
 	}
 	if flags.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "atcd: backfill takes no arguments\n%s", usage)

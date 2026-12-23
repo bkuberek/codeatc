@@ -299,9 +299,9 @@ The manager is chosen by the operating system: launchd on macOS, systemd on Linu
 
 | Status | Meaning |
 |---|---|
-| 0 | Done, or nothing to do |
+| 0 | Done, or nothing to do; also `-h` or `--help`, which prints the usage line and the flags on standard output |
 | 1 | A tool, a binary or the service manager failed, a file is not setup's, the database could not be prepared, or the console did not answer; for `atcd setup`, also the statuses of `atcd join` (1, 2 and 3) |
-| 2 | The command line or a value is wrong, or the time zone setup needs and has not got |
+| 2 | The command line or a value is wrong; an unknown flag or a bad value prints the error, the usage line and the flags on standard error, as Go's `flag` package does |
 
 ### Tests
 

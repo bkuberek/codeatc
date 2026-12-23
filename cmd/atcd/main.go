@@ -36,6 +36,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/pricing"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/version"
 )
 
@@ -79,7 +80,7 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, adjust fu
 	}
 	switch args[0] {
 	case "run":
-		return runDaemon(ctx, args[1:], stderr, adjust)
+		return runDaemon(ctx, args[1:], stdout, stderr, adjust)
 	case "join":
 		return joinMachine(ctx, args[1:], stdout, stderr)
 	case "setup":
@@ -133,7 +134,11 @@ func fail(stderr io.Writer, err error) int {
 }
 
 // runDaemon is `atcd run`.
-func runDaemon(ctx context.Context, args []string, stderr io.Writer, adjust func(*daemon.Config)) int {
+func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer, adjust func(*daemon.Config)) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "-help" || args[0] == "--help") {
+		_, _ = io.WriteString(stdout, "usage: atcd run\n\nrun takes no flags: it reads ATCD_STATE_DIR, ATCD_OTLP_ADDR, ATCD_LOG_LEVEL and the metrics variables from the environment.\n")
+		return daemon.ExitOK
+	}
 	if len(args) > 0 {
 		_, _ = fmt.Fprintf(stderr, "atcd: run takes no arguments\n%s", usage)
 		return daemon.ExitJoinRefused
@@ -234,11 +239,9 @@ func logLevel(text string) (slog.Level, error) {
 // joinMachine is `atcd join`.
 func joinMachine(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atcd join", flag.ContinueOnError)
-	flags.SetOutput(io.Discard)
 	name := flags.String("name", "", "the machine name, when it is not the short host name")
-	if err := flags.Parse(args); err != nil {
-		_, _ = fmt.Fprintf(stderr, "atcd: %v\n%s", err, usage)
-		return daemon.ExitJoinRefused
+	if code, done := setup.ParseFlags(flags, "atcd join [--name <machine>] <join-string>", args, stdout, stderr); done {
+		return code
 	}
 	joinString, err := joinStringOf(flags.Args(), compat.Getenv(envJoin))
 	if err != nil {

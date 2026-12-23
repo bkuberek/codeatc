@@ -169,6 +169,25 @@ func TestVersionAndHelp(t *testing.T) {
 	if status, stdout, _ := atcd(t, "help"); status != 0 || !strings.Contains(stdout, "atcd run") {
 		t.Errorf("help: status %d, stdout %q", status, stdout)
 	}
+	// Each command's -h prints its usage and flags and exits 0; a wrong flag prints them on stderr and exits 2.
+	for _, tt := range []struct {
+		args         []string
+		status       int
+		stdout, errs string
+	}{
+		{[]string{"setup", "-h"}, 0, "-name", ""},
+		{[]string{"teardown", "--help"}, 0, "-purge", ""},
+		{[]string{"join", "-h"}, 0, "-name", ""},
+		{[]string{"backfill", "-h"}, 0, "-dry-run", ""},
+		{[]string{"run", "-h"}, 0, "usage: atcd run", ""},
+		{[]string{"setup", "--bogus"}, 2, "", "-name"},
+		{[]string{"teardown", "--bogus"}, 2, "", "-purge"},
+	} {
+		status, stdout, stderr := atcd(t, tt.args...)
+		if status != tt.status || !strings.Contains(stdout, tt.stdout) || !strings.Contains(stderr, tt.errs) || strings.Contains(stdout+stderr, "help requested") {
+			t.Errorf("%q: status %d, stdout %q, stderr %q", tt.args, status, stdout, stderr)
+		}
+	}
 }
 
 // fakeSampler measures a machine that is well, without running anything.
