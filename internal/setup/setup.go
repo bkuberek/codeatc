@@ -27,7 +27,7 @@ const (
 	// ExitFailure is a tool, a binary or the service manager that failed, a file that is not setup's, a database
 	// that could not be prepared, or a console that did not answer.
 	ExitFailure = 1
-	// ExitUsage is a wrong command line or value, or a time zone setup needs and has not got.
+	// ExitUsage is a wrong command line or value.
 	ExitUsage = 2
 )
 

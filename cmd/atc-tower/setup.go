@@ -561,8 +561,9 @@ func (in *installer) openDatabase(ctx context.Context) (*store.Store, error) {
 	}
 }
 
-// settleTimeZone stores the time zone when none is: --time-zone, else the machine's. A stored zone is never
-// changed.
+// settleTimeZone stores the time zone when none is: --time-zone, else the console's default (America/New_York for a
+// database with daily rollups from a release before phase A, else the machine's zone, else UTC). A stored zone is
+// never changed.
 func (in *installer) settleTimeZone(ctx context.Context, st *store.Store) error {
 	if _, err := st.LoadSettings(ctx, in.cfg.Mode == console.ModeLocal); err != nil {
 		return setup.Failf("read the settings: %v", err)
@@ -578,25 +579,23 @@ func (in *installer) settleTimeZone(ctx context.Context, st *store.Store) error 
 		}
 		return nil
 	}
-	zone := in.o.timeZone
-	if zone == "" {
-		counted, err := st.DaysCounted(ctx)
+	if in.o.timeZone != "" {
+		zone, err := st.SettleTimeZone(ctx, in.o.timeZone)
 		if err != nil {
-			return setup.Failf("read the daily rollup: %v", err)
+			return setup.Failf("store the time zone: %v", err)
 		}
-		if counted {
-			return setup.Usagef("%s; give the zone to setup with --time-zone", console.NoZoneButDaysCounted)
-		}
-		zone = console.MachineZone()
-		if st.CheckTimeZone(ctx, zone) != nil {
-			zone = "UTC"
-		}
+		fmt.Fprintf(in.stdout, "the console's time zone is %s\n", zone)
+		return nil
 	}
-	zone, err = st.SettleTimeZone(ctx, zone)
-	if err != nil {
+	zone, _, counted, err := st.SettleTimeZoneByDefault(ctx, console.DefaultZone(console.MachineZone()))
+	switch {
+	case err != nil:
 		return setup.Failf("store the time zone: %v", err)
+	case counted:
+		fmt.Fprintf(in.stdout, "the console's time zone is %s, the zone its earlier release counted days in\n", zone)
+	default:
+		fmt.Fprintf(in.stdout, "the console's time zone is %s; change it in Settings before the first night if it is wrong\n", zone)
 	}
-	fmt.Fprintf(in.stdout, "the console's time zone is %s; change it in Settings before the first night if it is wrong\n", zone)
 	return nil
 }
 

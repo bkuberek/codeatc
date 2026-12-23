@@ -336,3 +336,39 @@ func TestLocalRegistrationFillsAllowedMachines(t *testing.T) {
 		t.Fatalf("actor = %s", last.ActorKind)
 	}
 }
+
+// SettleTimeZoneByDefault picks the zone once, told whether days were counted, stores it with one event, and never
+// changes a stored zone.
+func TestSettleTimeZoneByDefault(t *testing.T) {
+	f := newFixture(t)
+	var told []bool
+	pick := func(counted bool) string {
+		told = append(told, counted)
+		if counted {
+			return "America/New_York"
+		}
+		return "Asia/Tokyo"
+	}
+	zone, stored, counted, err := f.SettleTimeZoneByDefault(f.ctx, pick)
+	if err != nil || zone != "Asia/Tokyo" || !stored || counted || len(told) != 1 || told[0] {
+		t.Fatalf("first settle = %q %v %v %v, told %v", zone, stored, counted, err, told)
+	}
+	if s, _ := f.GetSettings(f.ctx); s.TimeZone != "Asia/Tokyo" {
+		t.Fatalf("the memory copy = %q", s.TimeZone)
+	}
+	zone, stored, _, err = f.SettleTimeZoneByDefault(f.ctx, pick)
+	if err != nil || zone != "Asia/Tokyo" || stored || len(told) != 1 {
+		t.Fatalf("second settle = %q %v %v, told %v", zone, stored, err, told)
+	}
+	if evs, _ := f.EventsOfType(f.ctx, "console.settings_changed", 0, 10); len(evs) != 1 {
+		t.Fatalf("events = %d", len(evs))
+	}
+	// A zone the pick gets wrong stores nothing.
+	g := newFixture(t)
+	if _, _, _, err := g.SettleTimeZoneByDefault(g.ctx, func(bool) string { return "Local" }); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("Local = %v", err)
+	}
+	if s, _ := g.GetSettings(g.ctx); s.TimeZone != "" {
+		t.Fatalf("stored %q", s.TimeZone)
+	}
+}
