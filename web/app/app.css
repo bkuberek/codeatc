@@ -84,16 +84,17 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 .live-dot.reconnecting, .live-dot.connecting { background: var(--warn); }
 .live-dot.closed { background: var(--bad); }
 
-/* shell: the sections on a desk, a row of tabs under the top bar with Beacon under the current one */
-.nav { display: flex; gap: 2px; overflow-x: auto; padding: 0 max(calc(var(--gutter) - 6px), var(--safe-right)) 0 max(calc(var(--gutter) - 6px), var(--safe-left)); border-bottom: 1px solid var(--line); background: color-mix(in srgb, var(--bar) 86%, transparent); -webkit-backdrop-filter: saturate(1.6) blur(16px); backdrop-filter: saturate(1.6) blur(16px); position: sticky; top: var(--topbar-h); z-index: 19; scrollbar-width: none; overscroll-behavior-x: contain; }
+/* shell: the sections on a desk, in the top bar's one row after the brand, with Beacon under the current one. Below 1400px the
+   labels collapse to icons (each link has a title); a phone has the tab bar instead. */
+.nav { display: flex; flex: 0 1 auto; min-width: 0; align-self: stretch; align-items: center; padding: 0 3px; gap: 2px; margin-left: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .nav::-webkit-scrollbar { display: none; }
-.nav a { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; min-height: 44px; color: var(--muted); font-size: 14px; font-weight: 550; text-decoration: none; white-space: nowrap; border-radius: var(--radius-xs) var(--radius-xs) 0 0; transition: color .15s; }
+.nav a { position: relative; flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 0 10px; min-height: 44px; color: var(--muted); font-size: 14px; font-weight: 550; text-decoration: none; white-space: nowrap; border-radius: var(--radius-xs) var(--radius-xs) 0 0; transition: color .15s; }
 .nav a .icon { width: 18px; height: 18px; }
 .nav a:hover { color: var(--ink); }
 .nav a.active { color: var(--ink); }
-.nav a.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -1px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+.nav a.active::after { content: ""; position: absolute; left: 8px; right: 8px; bottom: -6px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
 .nav a.active .icon { color: var(--accent-ink); }
-.nav a:focus-visible { outline-offset: -2px; }
+.nav a:focus-visible { outline-offset: 0; }
 .nav-badge { background: var(--bad); color: var(--on-bad); border-radius: 10px; font-size: 11px; line-height: 16px; min-width: 18px; text-align: center; padding: 1px 6px; font-weight: 650; font-variant-numeric: tabular-nums; }
 .view { max-width: clamp(1100px, 92vw, 1680px); margin: 0 auto; padding: 20px max(var(--gutter), var(--safe-right)) 56px max(var(--gutter), var(--safe-left)); outline: none; }
 .view.entering { animation: view-in .22s var(--ease-out); }
@@ -835,3 +836,13 @@ a.version { text-decoration: underline dotted; text-underline-offset: 3px; }
 a.version:hover { color: var(--ink); }
 .sheet-version { font-family: var(--font-mono); }
 @media (max-width: 720px) { .app-footer { display: none; } }
+
+@media (min-width: 721px) {
+  .topbar { border-bottom: 1px solid var(--line); }
+}
+@media (min-width: 721px) and (max-width: 1399px) {
+  .nav a { padding: 0 11px; }
+  .nav a .nav-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .nav a .icon { width: 20px; height: 20px; }
+  .nav a .nav-badge { position: absolute; top: 5px; right: 0; min-width: 16px; font-size: 10px; line-height: 14px; padding: 1px 4px; }
+}

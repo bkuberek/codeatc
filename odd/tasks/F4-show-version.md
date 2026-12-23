@@ -16,3 +16,7 @@ The console's version shows in a quiet footer on a desk, under "Signed in as" in
 
 - `web/app/version.test.js`: link rule, comparison, badge, build line.
 - `internal/integration/browser/version_test.go`: desk and phone, light and dark.
+
+## Addition: one-row header
+
+The desk header was two rows (brand and account, then the sections). The sections now sit in the top bar after the brand: one row of 56px, labels collapsed to icons with tooltips below 1400px, the phone layout below 721px. `internal/integration/browser/header_test.go` checks 1440, 1280 and 1024 px in both themes.

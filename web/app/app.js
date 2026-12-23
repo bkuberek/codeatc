@@ -55,21 +55,20 @@
     var up = null;
     var back = h('button', { class: 'bar-back', type: 'button', 'aria-label': 'Back', onclick: goBack }, UI.icon('back'));
     var title = h('div', { class: 'bar-title' });
-    app.appendChild(h('header', { class: 'topbar' },
-      back,
-      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' }, UI.brandMark(28), UI.brandWordmark()),
-      title, h('span', { class: 'grow' }), liveDot, login,
-      h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
-
-    // --- the navigation of a desk ---
+    // --- the navigation of a desk: on the row of the top bar, after the brand ---
     var nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, NAV.map(function (n) {
       var badge = h('span', { class: 'nav-badge hidden' });
       badges[n[2]] = [badge];
-      var a = h('a', { href: n[0] }, UI.icon(n[2]), h('span', { text: n[1] }), badge);
+      var a = h('a', { href: n[0], title: n[1] }, UI.icon(n[2]), h('span', { class: 'nav-label', text: n[1] }), badge);
       navLinks[n[2]] = a;
       return a;
     }));
-    app.appendChild(nav);
+    app.appendChild(h('header', { class: 'topbar' },
+      back,
+      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' }, UI.brandMark(28), UI.brandWordmark()),
+      title, nav, h('span', { class: 'grow' }), liveDot, login,
+      h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
+
     app.appendChild(main);
     // A quiet footer with the console's version, on a desk; a phone has it in the More menu.
     var footer = h('footer', { class: 'app-footer' });
@@ -134,7 +133,7 @@
         counts.inbox = r.unread || 0;
         setBadge('inbox', counts.inbox);
         var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
-        navLinks.inbox.title = tip;
+        navLinks.inbox.title = 'Inbox, ' + tip;
         tabLinks.inbox.title = tip;
       }, function () { setBadge('inbox', 0); });
       // The badge of Approvals and of More is the launch approvals pending plus the requests at the owner
