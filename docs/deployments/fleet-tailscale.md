@@ -29,7 +29,7 @@ The owner's Tailscale login in the examples is `owner@example.com`.
 - macOS or Linux. On Linux, a systemd user session: you are logged in, or lingering is on (see [Keep the services running after logout](./local.md#keep-the-services-running-after-logout)).
 - tmux.
 - Claude Code (`claude`), Codex (`codex`), or both, signed in on that machine. CodeATC never copies a login between machines.
-- The binaries `atc-tower`, `atcd` and `atc` in one directory on your `PATH`, installed from a release archive, by hand or with mise (a Homebrew tap and an install script are planned, not yet published) ([deployment.md, "Releases"](../specs/deployment.md#releases)). Only the console machine runs `atc-tower`.
+- The binaries `atc-tower`, `atcd` and `atc` in one directory on your `PATH`, installed with Homebrew (`brew trust bkuberek/tap`, then `brew install bkuberek/tap/codeatc`), from a release archive, or with mise (an install script is planned) ([deployment.md, "Releases"](../specs/deployment.md#releases)). Only the console machine runs `atc-tower`.
 
 Run every command below as yourself, not as root, except `tailscale serve`.
 

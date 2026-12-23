@@ -13,7 +13,7 @@ The machine needs:
 - macOS or Linux. On Linux, a systemd user session: you are logged in, or lingering is on (see [Keep the services running after logout](#keep-the-services-running-after-logout)).
 - tmux.
 - Claude Code (`claude`), Codex (`codex`), or both. Setup refuses to run without at least one, and warns when one of them is missing.
-- The three binaries `atc-tower`, `atcd`, and `atc` in one directory on your `PATH`, for example installed by mise or Homebrew.
+- The three binaries `atc-tower`, `atcd`, and `atc` in one directory on your `PATH`, for example installed with Homebrew (`brew trust bkuberek/tap`, then `brew install bkuberek/tap/codeatc`) or by mise.
 
 Setup looks for tmux and the agent CLIs on your `PATH`, then in `~/.local/share/mise/shims`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `/usr/bin`, and `/bin`, the same places `atcd` looks.
 

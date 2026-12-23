@@ -11,7 +11,7 @@
   <a href="https://github.com/bkuberek/codeatc/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bkuberek/codeatc?sort=semver&display_name=tag&color=4DE3C1&labelColor=1A2640"></a>
   <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/github/license/bkuberek/codeatc?color=8D9BB8&labelColor=1A2640"></a>
   <a href="go.mod"><img alt="Go version from go.mod" src="https://img.shields.io/github/go-mod/go-version/bkuberek/codeatc?logo=go&logoColor=white&color=7AA2FF&labelColor=1A2640"></a>
-  <a href="packaging/README.md#the-homebrew-formula"><img alt="Homebrew: brew install bkuberek/tap/codeatc" src="https://img.shields.io/badge/brew-bkuberek%2Ftap%2Fcodeatc-FFB547?logo=homebrew&logoColor=white&labelColor=1A2640"></a>
+  <a href="#install"><img alt="Homebrew: brew install bkuberek/tap/codeatc" src="https://img.shields.io/badge/brew-bkuberek%2Ftap%2Fcodeatc-FFB547?logo=homebrew&logoColor=white&labelColor=1A2640"></a>
   <a href="https://codeatc.com"><img alt="Website: codeatc.com" src="https://img.shields.io/badge/website-codeatc.com-4DE3C1?labelColor=1A2640"></a>
 </p>
 
@@ -72,6 +72,15 @@ Local mode is for a machine with one user account: every account on a machine ca
 
 Install the three binaries into one directory on your `PATH`. Use one of these methods:
 
+- **Homebrew** (macOS and Linux):
+
+  ```bash
+  brew trust bkuberek/tap
+  brew install bkuberek/tap/codeatc
+  ```
+
+  Homebrew installs from a third-party tap only after you trust it, so run `brew trust bkuberek/tap` once first. This installs `atc-tower`, `atcd` and `atc`, plus the `lab` link to `atc`. Upgrade with `brew upgrade codeatc`.
+
 - **Release archive.** Each release on the [releases page](https://github.com/bkuberek/codeatc/releases) has a `codeatc_<version>_<os>_<arch>.tar.gz` archive for `darwin` and `linux`, on `amd64` and `arm64`, and a `checksums.txt`. Check the archive against `checksums.txt`, then unpack `atc-tower`, `atcd` and `atc` into a directory on your `PATH`.
 - **`go install`.** With Go 1.26.12 or later:
 
@@ -85,7 +94,7 @@ Install the three binaries into one directory on your `PATH`. Use one of these m
 
 - **From source.** Clone the repository and run `make build`. The binaries are in `bin/`.
 
-A Homebrew tap and an install script at `codeatc.com/install.sh` are planned. Neither is available yet.
+An install script at `codeatc.com/install.sh` is planned.
 
 ## Quick start: local mode
 

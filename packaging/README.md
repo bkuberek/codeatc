@@ -2,7 +2,14 @@
 
 How CodeATC reaches a machine without a build: a Homebrew formula and an install script. Both install the release archives that GoReleaser builds ([deployment.md, "Releases"](../docs/specs/deployment.md#releases)).
 
-**The release workflow publishes the formula.** Each release commits it to the owner's `homebrew-tap` repository ([versioning.md](../docs/specs/versioning.md#the-homebrew-tap)). `https://codeatc.com/install.sh` is not served yet, and the owner publishes it. Until a release exists, neither channel has anything to install.
+**The release workflow publishes the formula.** Each release commits it to the owner's `homebrew-tap` repository ([versioning.md](../docs/specs/versioning.md#the-homebrew-tap)). To install from it, trust the tap once, then install by the formula's full name:
+
+```bash
+brew trust bkuberek/tap
+brew install bkuberek/tap/codeatc
+```
+
+`https://codeatc.com/install.sh` is not served yet, and the owner publishes it.
 
 | File | What it is |
 |---|---|
