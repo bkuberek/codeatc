@@ -627,7 +627,8 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 }
 
 /* the Stats panel of a machine's and a project's page (console-api.md, "Stats in the UI"): the .stats tiles and the
-   .chart boxes of usage.css; the charts and tables in columns at least 420 px wide on a desk, one column on a phone */
+   .chart boxes of usage.css, each chart and table a card; columns of at least 420 px (300 px for the rows of three) on a
+   desk, one column on a phone */
 .stats-head { flex-wrap: wrap; justify-content: flex-start; }
 .stats-head h2 { margin-right: auto; }
 .stats-ranges { display: inline-flex; gap: 4px; }
@@ -638,10 +639,22 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .stats-panel .stats { margin: 10px 0 4px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
 .stats-panel .stat.marked { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
 .stats-panel .stat-value { font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
-.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 4px 18px; min-width: 0; }
+.stats-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 14px; min-width: 0; margin-top: 14px; }
+.stats-grid-3 { grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); }
 .stats-grid > * { min-width: 0; }
-.stats-block h3, .stats-subtitle { font-size: 13px; color: var(--muted); font-weight: 600; margin: 14px 0 4px; }
+/* Each chart and table is a card of its own, so a row of them reads as one and a short one leaves no loose gap. */
+.stats-panel .stats-grid > .chart, .stats-panel .stats-block { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.stats-panel .stats-block.full { margin-top: 14px; }
+.stats-panel .chart-title, .stats-block h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
 .stats-block .chart { margin: 0; }
+.stats-block .table { margin: 0; }
+.stats-resources { margin-top: 22px; }
+.stats-section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.stats-subtitle { font-size: 13px; font-weight: 650; margin: 0; }
+.stats-section-head .note { margin: 0; }
+.stats-panel .stat-value { overflow-wrap: normal; }
+.stat-main { white-space: nowrap; }
+.stat-of { font-size: 13px; font-weight: 500; color: var(--muted); white-space: nowrap; }
 .stats-error { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
 .stats-error .error { margin: 0; }
 .stats-show-all { display: none; }
@@ -653,6 +666,7 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
   .stats-ranges .tab { flex: 1; padding: 8px 0; text-align: center; }
   .stats-panel .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .stats-panel .stat-value { font-size: 18px; }
+  .stats-panel .stats-grid > .chart, .stats-panel .stats-block { padding: 10px; }
   .stats-grid { grid-template-columns: minmax(0, 1fr); }
   .stats-collapsed table.rows tbody tr:nth-child(n+6) { display: none; }
   .stats-collapsed .stats-show-all { display: inline-block; }
