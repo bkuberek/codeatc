@@ -141,18 +141,16 @@
     };
   }
 
-  // pathText shows plain text (a message's body) with its code spans that name a file as links, the rest as text.
+  // pathText shows plain text (a message's body) with its code spans that name a file as links, its URLs as links that
+  // open in a new tab (markdown.js, linkText), and the rest as text. Without ctx a code span stays text.
   function pathText(text, ctx) {
-    var U = root.LabUtil, h = U.h;
-    var frag = root.document.createDocumentFragment();
-    var link = codeLink(ctx);
-    codeSpans(text).forEach(function (part) {
-      if (!part.code) { frag.appendChild(root.document.createTextNode(part.text)); return; }
-      var el = h('code', { text: part.text });
-      var out = link(part.text, el);
-      frag.appendChild(out === el ? root.document.createTextNode('`' + part.text + '`') : out);
-    });
-    return frag;
+    var link = ctx ? codeLink(ctx) : null;
+    return root.LabMarkdown.linkFragment(text, root.document, { code: function (span) {
+      if (!link) return null;
+      var el = root.LabUtil.h('code', { text: span });
+      var out = link(span, el);
+      return out === el ? null : out;
+    } });
   }
 
   // --- the panel ---

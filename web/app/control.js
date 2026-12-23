@@ -50,10 +50,10 @@
       ].concat(LL.optionsFacts({ add_dirs: req.add_dirs, codex_config: req.codex_config }))).concat([
         ['Asked by', a.requested_by_lane_id ? UI.link('#/sessions/' + a.requested_by_lane_id, 'coordinator ' + U.shortId(a.requested_by_lane_id)) : ''],
         ['Decided', a.decided_at ? U.clock(a.decided_at) + (a.decided_by ? ' by ' + a.decided_by : '') : ''],
-        ['Note', a.note],
+        ['Note', a.note ? h('span', null, root.LabMarkdown.linkFragment(a.note, null, null)) : ''],
         ['Session', a.resulting_lane_id ? UI.link('#/sessions/' + a.resulting_lane_id, U.shortId(a.resulting_lane_id)) : ''],
       ])),
-      req.prompt ? h('details', { 'data-key': 'prompt-' + a.id }, h('summary', { text: 'Opening prompt (' + U.bytes(req.prompt.length) + ')' }), h('div', { class: 'body', text: req.prompt })) : null,
+      req.prompt ? h('details', { 'data-key': 'prompt-' + a.id }, h('summary', { text: 'Opening prompt (' + U.bytes(req.prompt.length) + ')' }), h('div', { class: 'body' }, root.LabMarkdown.linkFragment(req.prompt, null, null))) : null,
       pending ? h('footer', { class: 'btn-row' },
         h('button', { class: 'btn primary', type: 'button', text: 'Approve', onclick: function () { UI.run(API.decideApproval(a.id, true, ''), 'Approved. The launch is on its way.').then(function (r) { if (r) onChange(); }); } }),
         h('button', { class: 'btn danger-text', type: 'button', text: 'Deny', onclick: function () { denyDialog(a).then(function (r) { if (r) { UI.toast('Denied.'); onChange(); } }); } })) : null);

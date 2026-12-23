@@ -267,3 +267,126 @@ test('the code hook wraps an inline code span, and leaves fenced code alone', ()
   assert.deepStrictEqual(seen, ['docs/design.html']);
   assert.strictEqual(doc.created.filter((e) => e.tag === 'a').length, 1);
 });
+
+// --- links in plain text (a message's body): linkText ---
+
+// the fake document does not flatten a fragment that is appended, as a real one does
+const flat = (frag) => frag.children.flatMap((c) => (c.tag === '#fragment' ? flat(c) : [c]));
+const links = (src) => M.linkText(src).filter((n) => n.tag === 'a').map((n) => n.href);
+const shownText = (src) => M.linkText(src).map((n) => (n.tag === '#text' ? n.text : plain(n))).join('');
+
+test('plain text: a bare http or https URL is a link, and the text around it is kept', () => {
+  const t = M.linkText('see https://example.com/a?b=1#c now');
+  assert.deepStrictEqual(t.map((n) => n.tag), ['#text', 'a', '#text']);
+  assert.strictEqual(t[1].href, 'https://example.com/a?b=1#c');
+  assert.strictEqual(plain(t[1]), 'https://example.com/a?b=1#c');
+  assert.strictEqual(t[0].text + t[2].text, 'see  now');
+});
+
+test('plain text: a bare www. host gets https and shows as written', () => {
+  const t = M.linkText('go to www.example.com/x.');
+  assert.strictEqual(t[1].href, 'https://www.example.com/x');
+  assert.strictEqual(plain(t[1]), 'www.example.com/x');
+  assert.strictEqual(t[2].text, '.');
+  assert.deepStrictEqual(links('awww.example.com and www.'), []);
+});
+
+test('plain text: trailing punctuation and quotes are not part of the URL', () => {
+  for (const tail of ['.', ',', ';', ':', '!', '?', '"', "'", '?!', '.)']) {
+    const t = M.linkText('(x) https://example.com/p' + tail + ' more');
+    assert.strictEqual(t.find((n) => n.tag === 'a').href, 'https://example.com/p', JSON.stringify(tail));
+  }
+});
+
+test('plain text: a closing parenthesis ends the URL only when it is unbalanced', () => {
+  assert.deepStrictEqual(links('(see https://example.com/a)'), ['https://example.com/a']);
+  assert.deepStrictEqual(links('https://en.example.org/wiki/Go_(language)'), ['https://en.example.org/wiki/Go_(language)']);
+  assert.deepStrictEqual(links('(https://en.example.org/wiki/Go_(language))'), ['https://en.example.org/wiki/Go_(language)']);
+  assert.strictEqual(shownText('(https://example.com/a)'), '(https://example.com/a)');
+});
+
+test('plain text: [text](url) is a link, with its text, and <url> too', () => {
+  const t = M.linkText('read [the docs](https://example.com/docs) or <https://example.org/x>');
+  const a = t.filter((n) => n.tag === 'a');
+  assert.deepStrictEqual(a.map((n) => n.href), ['https://example.com/docs', 'https://example.org/x']);
+  assert.strictEqual(plain(a[0]), 'the docs');
+  assert.deepStrictEqual(links('[x](javascript:alert(1)) [y](data:text/html,hi) [z](/relative)'), []);
+  assert.strictEqual(shownText('[x](javascript:alert(1))'), '[x](javascript:alert(1))');
+});
+
+test('plain text: only http and https become links', () => {
+  const src = 'javascript:alert(1) data:text/html,<b>x</b> file:///etc/passwd ftp://example.com vbscript:x https://u:p@example.com/ https://';
+  assert.deepStrictEqual(links(src), []);
+  assert.strictEqual(shownText(src), src);
+  assert.deepStrictEqual(links('JAVASCRIPT:alert(1) HTTPS://Example.com/A'), ['https://example.com/A']);
+});
+
+test('plain text: URLs inside code spans and fenced blocks stay text', () => {
+  assert.deepStrictEqual(links('run `curl https://example.com/a` now'), []);
+  assert.deepStrictEqual(links('```\nhttps://example.com/a\nwww.example.com\n```\nbut https://example.com/b'), ['https://example.com/b']);
+  assert.strictEqual(shownText('`https://example.com`'), '`https://example.com`');
+  assert.deepStrictEqual(links('`a` https://example.com/c `b`'), ['https://example.com/c']);
+});
+
+test('plain text: the code hook answers a node for a single-backtick span, and only for that', () => {
+  const seen = [];
+  const t = M.linkText('`a/b.go` and ``c/d.go`` and `x\ny`', { code: (s) => { seen.push(s); return s === 'a/b.go' ? { fake: true } : null; } });
+  assert.deepStrictEqual(seen, ['a/b.go']);
+  assert.strictEqual(t[0].tag, '#dom');
+  assert.strictEqual(t.slice(1).map((n) => n.text).join(''), ' and ``c/d.go`` and `x\ny`');
+});
+
+test('plain text: HTML-looking text and markdown stay inert text', () => {
+  const src = '<script>alert(1)</script> <img src=x onerror=alert(1)> **bold** _it_ # not a heading\n- not a list';
+  const t = M.linkText(src);
+  assert.deepStrictEqual(t.map((n) => n.tag), ['#text']);
+  assert.strictEqual(t[0].text, src);
+  const doc = fakeDocument();
+  const frag = M.linkFragment('<b onclick=x>https://example.com/<i></b>', doc);
+  assert.ok(flat(frag).some((c) => c.tag === 'a'));
+  assert.ok(!doc.created.some((e) => e.tag === 'b' || e.tag === 'i'), 'no element is made from the text');
+});
+
+test('plain text: a link in a URL that carries markup characters keeps them in the href, not in the page', () => {
+  const t = M.linkText('https://example.com/a"onmouseover="x');
+  assert.strictEqual(t[0].tag, 'a');
+  assert.ok(!/"/.test(t[0].href), 'the quote is encoded: ' + t[0].href);
+});
+
+test('plain text: a very long URL is still one link, and a very long run of text is not scanned twice', () => {
+  const long = 'https://example.com/' + 'a'.repeat(1500);
+  assert.deepStrictEqual(links(long), [long]);
+  const over = 'https://example.com/' + 'a'.repeat(5000);
+  assert.strictEqual(shownText(over), over, 'an over-long URL is cut into link and text, and nothing is lost');
+  const start = Date.now();
+  M.linkText('[' .repeat(20000) + 'h'.repeat(20000) + '`'.repeat(5000));
+  assert.ok(Date.now() - start < 2000, 'pathological text is read in bounded time');
+});
+
+test('plain text: build gives each link target=_blank, rel and a title with the whole URL, and no host suffix', () => {
+  const doc = fakeDocument();
+  const long = 'https://example.com/' + 'a'.repeat(300);
+  const frag = M.linkFragment('go ' + long + ' and [here](https://example.org/q)', doc);
+  const a = flat(frag).filter((c) => c.tag === 'a');
+  assert.strictEqual(a.length, 2);
+  for (const el of a) {
+    assert.strictEqual(el.attrs.target, '_blank');
+    assert.strictEqual(el.attrs.rel, 'noopener noreferrer');
+    assert.strictEqual(el.attrs.title, el.attrs.href);
+  }
+  assert.strictEqual(a[0].attrs.title, long);
+  assert.ok(!a[0].children.some((c) => c.attrs && c.attrs.class === 'md-host'), 'a bare URL does not repeat its host');
+  assert.ok(a[1].children.some((c) => c.attrs && c.attrs.class === 'md-host'), 'a link with its own text shows its host');
+});
+
+test('markdown: a bare www. host is a link too, and markdown links open in a new tab', () => {
+  const t = M.parse('see www.example.com/x, and [a](https://example.org) not [b](javascript:x)');
+  const a = findAll(t, 'a');
+  assert.deepStrictEqual(a.map((n) => n.href), ['https://www.example.com/x', 'https://example.org/']);
+  const doc = fakeDocument();
+  const built = M.build(t, doc);
+  const els = doc.created.filter((e) => e.tag === 'a');
+  assert.ok(els.length === 2 && els.every((e) => e.attrs.target === '_blank' && e.attrs.rel === 'noopener noreferrer'));
+  assert.deepStrictEqual(findAll(M.parse('`https://example.com` www.example.com'), 'a').map((n) => n.href), ['https://www.example.com/']);
+  assert.ok(built);
+});

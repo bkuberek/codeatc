@@ -510,7 +510,8 @@ body.offline-page { display: grid; place-items: center; min-height: 100vh; min-h
 .md pre { margin: 0 0 8px; padding: 8px 10px; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; overflow: auto; max-height: 24rem; }
 .md pre code { padding: 0; background: none; white-space: pre; }
 .md blockquote { margin: 0 0 8px; padding: 2px 12px; border-left: 3px solid var(--line); color: var(--muted); }
-.md a { overflow-wrap: anywhere; }
+.md a, a.md-link { overflow-wrap: anywhere; word-break: break-all; }
+a.md-link { color: var(--link); }
 .md-host { color: var(--muted); font-size: 12px; font-weight: normal; }
 
 /* owner requests on the Approvals page (requests.js) */
