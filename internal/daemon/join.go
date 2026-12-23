@@ -31,6 +31,8 @@ type JoinOptions struct {
 	Timing Timing
 	// Dial builds the client of a console. The default is link.New.
 	Dial func(link.ServerLink) (link.Link, error)
+	// OS and Arch replace this host's in the registration. Only the demo sets them (demo.md, "Machines").
+	OS, Arch string
 }
 
 // JoinResult says what `atcd join` did, without any secret.
@@ -79,7 +81,7 @@ func Join(ctx context.Context, opts JoinOptions) (JoinResult, error) {
 	}
 	request := protocol.RegisterRequest{
 		JoinToken: joinString.Token, MachineID: protocol.NewULID(), Name: name,
-		OS: runtime.GOOS, Arch: runtime.GOARCH, LabdVersion: orDefault(opts.Version, version.Version),
+		OS: orDefault(opts.OS, runtime.GOOS), Arch: orDefault(opts.Arch, runtime.GOARCH), LabdVersion: orDefault(opts.Version, version.Version),
 	}
 	if err := request.Validate(); err != nil {
 		return JoinResult{}, &ExitError{Code: ExitJoinRefused, Err: err}

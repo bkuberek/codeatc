@@ -4,6 +4,7 @@
 //	atc-tower setup local|console ...    install and start the console's user service (and atcd's, for local)
 //	atc-tower teardown [--purge]         stop and remove them
 //	atc-tower db copy --from URL --to URL
+//	atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep]
 //	atc-tower version                    print the version
 //
 // serve takes no flags (deployment.md, "Commands and defaults"): the service unit runs exactly
@@ -36,6 +37,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/console/webui"
 	"github.com/bkuberek/codeatc/internal/console/work"
+	"github.com/bkuberek/codeatc/internal/demo/actor"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/version"
 )
@@ -48,6 +50,7 @@ const (
 )
 
 const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
+       atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep] [--verbose]
        atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE]
                                [--machine NAME] [--new-token]
        atc-tower setup console --base-url URL [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
@@ -62,6 +65,10 @@ missing and changes nothing that works; --new-token makes a new owner token. set
 half of a fleet and prints a join string for the first machine (--machine, the short host name by default).
 teardown stops and removes the services; --purge also removes the env files and the console's and atcd's files,
 and never drops a Postgres database.
+
+demo runs a product demo (docs/specs/demo.md): a console on a throwaway SQLite database at
+http://codeatc.localhost:18741, six invented machines and fake agents acting out a scripted story, all under one
+directory (default atc-demo in the temporary directory) that it removes when it stops. It prints the owner token.
 
 db copy copies the console's database to another backend, or to another database of the same backend, with the
 console stopped. Each URL is a postgres:// URL or sqlite:///absolute/path. The destination must hold no row.
@@ -82,6 +89,10 @@ serve reads its configuration from the environment:
 `
 
 func main() {
+	// The demo's fake agents are links to this binary under names of their own (demo.md, "Agent actors").
+	if actor.Is(os.Args[0]) {
+		os.Exit(actor.Main(os.Args[0], os.Args[1:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
 	stop()
@@ -109,6 +120,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		return exitOK
 	case "db":
 		return dbCommand(ctx, args[1:], stdout, stderr)
+	case "demo":
+		return demoCommand(ctx, args[1:], stdout, stderr)
 	case "setup":
 		return setupCommand(ctx, args[1:], stdout, stderr)
 	case "teardown":

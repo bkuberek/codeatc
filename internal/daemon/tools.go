@@ -47,6 +47,10 @@ type Prober struct {
 	Timeout time.Duration
 	// Run runs a command. The default starts a process.
 	Run RunFunc
+	// Names maps a tool to the executable that stands for it, such as claude to atc-demo-claude. A tool with no
+	// entry is found under its own name. Only the demo sets it (demo.md, "Agent actors"), so that its fake agents
+	// never carry the names session discovery looks for.
+	Names map[string]string
 
 	found toolpath.Cache
 }
@@ -102,7 +106,12 @@ func (b *limitedBuffer) Bytes() []byte { return b.buf.Bytes() }
 
 // Lookup returns the path of an executable of the tool directories. It remembers where it found a tool and
 // looks again when that path stops working.
-func (p *Prober) Lookup(name string) (string, bool) { return p.found.Find(p.Dirs, name) }
+func (p *Prober) Lookup(name string) (string, bool) {
+	if alias, ok := p.Names[name]; ok {
+		name = alias
+	}
+	return p.found.Find(p.Dirs, name)
+}
 
 var versionPattern = regexp.MustCompile(`\d+\.\d+(?:\.\d+)?(?:[-+][0-9A-Za-z.\-]+)?[a-z]?`)
 

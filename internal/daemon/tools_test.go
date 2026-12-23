@@ -164,3 +164,16 @@ func TestExecRunPassesToolDirsAsPath(t *testing.T) {
 		t.Fatalf("result = %q (%v)", result.Output, err)
 	}
 }
+
+func TestProberFindsAToolUnderTheNameItStandsFor(t *testing.T) {
+	dir := t.TempDir()
+	script(t, dir, "atc-demo-claude", `case "$1" in --version) echo "2.1.300 (Claude Code)";; auth) exit 0;; esac`)
+	p := &Prober{Dirs: []string{dir}, Timeout: 5 * time.Second, Names: map[string]string{protocol.ProviderClaude: "atc-demo-claude"}}
+	claude := p.Provider(context.Background(), protocol.ProviderClaude)
+	if !claude.Present || claude.Version != "2.1.300" || claude.Path != filepath.Join(dir, "atc-demo-claude") {
+		t.Fatalf("claude = %+v", claude)
+	}
+	if _, ok := p.Lookup(protocol.ProviderCodex); ok {
+		t.Fatal("a tool with no name of its own and no executable was found")
+	}
+}

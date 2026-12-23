@@ -87,6 +87,9 @@ func (h *Handler) Bind(ctx context.Context, host daemon.HandlerHost) error {
 	}
 
 	h.tmuxEnv = h.baseEnvironment(ctx, false).list()
+	if h.cfg.TmuxTmpDir != "" {
+		h.tmuxEnv = append(h.tmuxEnv, "TMUX_TMPDIR="+h.cfg.TmuxTmpDir)
+	}
 	if path, ok := h.cfg.Prober.Lookup(tmux.Binary); ok {
 		console, err := tmux.NewConsole(tmux.Options{Env: h.tmuxEnv, Binary: path, SocketName: h.cfg.SocketName})
 		if err != nil {

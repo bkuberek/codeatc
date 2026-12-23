@@ -18,7 +18,11 @@ import (
 // unset, so this is the directory its shells and session discovery use (terminal.md, "tmux sockets"). It is not
 // os.TempDir(), which on macOS is a per-user directory that tmux does not use.
 func (h *Handler) socketPath() string {
-	return filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), h.cfg.SocketName)
+	dir := "/tmp"
+	if h.cfg.TmuxTmpDir != "" {
+		dir = h.cfg.TmuxTmpDir
+	}
+	return filepath.Join(dir, fmt.Sprintf("tmux-%d", os.Getuid()), h.cfg.SocketName)
 }
 
 // recoverSocket brings back a tmux socket that macOS's cleanup of /tmp deleted while the server kept running:

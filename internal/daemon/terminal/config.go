@@ -123,6 +123,10 @@ type Config struct {
 	// never starts (deployment.md, "Old tmux socket"). The default is tmux.LegacyConsoleSocket when SocketName is
 	// the default too, and none otherwise, so that a test with a disposable socket never reads the real one.
 	LegacySocketName string
+	// TmuxTmpDir, when set, is the TMUX_TMPDIR of the managed server, so that its socket is
+	// <TmuxTmpDir>/tmux-<uid>/<SocketName> rather than under /tmp. Only the demo sets it (demo.md, "Isolation"):
+	// atcd itself runs with TMUX_TMPDIR unset.
+	TmuxTmpDir string
 	// Discovery is told of each managed launch. It may be nil.
 	Discovery Discovery
 	// Prober finds tmux and the provider CLIs and asks whether they are signed in. The default looks where
