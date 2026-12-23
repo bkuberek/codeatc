@@ -1,0 +1,46 @@
+'use strict';
+// Run with `node --test web/app`.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const P = require('./projects.js');
+
+const report = (home) => ({ machine: { volumes: [{ path: '/data', roles: ['worktrees'] }, { path: home, roles: ['home', 'worktrees'] }] } });
+const machines = [
+  { id: 'MA', name: 'alpha', report: report('/home/user') },
+  { id: 'MB', name: 'beta', report: JSON.stringify(report('/Users/user/')) },
+  { id: 'MC', name: 'gamma' },
+];
+const repo = {
+  slug: 'site', repo_url: 'git@github.com:example/repo.git',
+  checkouts: [{ machine_id: 'MB', machine: 'beta', path: '/Users/user/src/repo' }],
+};
+
+test('the home is the absolute path of the volume with the home role, from an object or a JSON report', () => {
+  assert.equal(P.machineHome(machines[0]), '/home/user');
+  assert.equal(P.machineHome(machines[1]), '/Users/user');
+  assert.equal(P.machineHome(machines[2]), '');
+  assert.equal(P.machineHome({ report: { machine: { volumes: [{ path: 'relative', roles: ['home'] }] } } }), '');
+});
+
+test('the default path is ~/development/<owner>/<repo> from the URL, as the store computes it', () => {
+  assert.equal(P.defaultCheckoutPath('git@github.com:example/repo.git', '/home/user'), '/home/user/development/example/repo');
+  assert.equal(P.defaultCheckoutPath('https://github.com/example/repo', '/home/user'), '/home/user/development/example/repo');
+  assert.equal(P.defaultCheckoutPath('https://github.com/example/repo.git/', '/home/user'), '/home/user/development/example/repo');
+  assert.equal(P.defaultCheckoutPath('ssh://git@host:22/group/sub/repo.git', '/h'), '/h/development/sub/repo');
+  assert.equal(P.defaultCheckoutPath('/srv/git/repo.git', '/h'), '/h/development/git/repo');
+  assert.equal(P.defaultCheckoutPath('repo', '/h'), '');
+  assert.equal(P.defaultCheckoutPath('git@github.com:example/repo.git', ''), '');
+});
+
+test('the dialog opens on the machine with a path set, and shows that path', () => {
+  assert.equal(P.checkoutMachine(repo, machines), 'MB');
+  assert.deepEqual(P.checkoutPrefill(repo, machines, 'MB'), { path: '/Users/user/src/repo', placeholder: '/Users/user/development/example/repo' });
+  // No checkout at all: the first machine.
+  assert.equal(P.checkoutMachine({ checkouts: [] }, machines), 'MA');
+});
+
+test('another machine is filled again: blank, with its default path as the placeholder', () => {
+  assert.deepEqual(P.checkoutPrefill(repo, machines, 'MA'), { path: '', placeholder: '/home/user/development/example/repo' });
+  // A machine whose home is not known keeps the generic placeholder.
+  assert.deepEqual(P.checkoutPrefill(repo, machines, 'MC'), { path: '', placeholder: '/home/user/development/owner/repo' });
+});
