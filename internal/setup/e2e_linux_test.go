@@ -21,6 +21,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/fakeagent"
 	"github.com/bkuberek/codeatc/internal/setup/setuptest"
 )
 
@@ -39,8 +40,14 @@ func TestSetupLocalRunsTheConsoleAndLabdAndTeardownLeavesNothing(t *testing.T) {
 	bin := filepath.Join(box.Dir, "bin")
 	build(t, bin+"/atc-tower", "../../cmd/atc-tower")
 	build(t, bin+"/atcd", "../../cmd/atcd")
-	build(t, box.Tools+"/claude", "../daemon/terminal/testdata/fakecli")
-	copyFile(t, box.Tools+"/claude", box.Tools+"/codex")
+	// The fake agent CLI runs under its own file name, so that no real atcd on the machine takes it for a session.
+	fake := filepath.Join(box.Dir, "atc-fake-agent")
+	build(t, fake, "../daemon/terminal/testdata/fakecli")
+	for _, name := range []string{"claude", "codex"} {
+		if _, err := fakeagent.Install(fake, box.Tools, name); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	port := freePort(t, 18000)
 	otlp := freePort(t, port+1)
@@ -194,17 +201,6 @@ func build(t *testing.T, out, pkg string) {
 	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if raw, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", pkg, err, raw)
-	}
-}
-
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	raw, err := os.ReadFile(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(to, raw, 0o755); err != nil {
-		t.Fatal(err)
 	}
 }
 

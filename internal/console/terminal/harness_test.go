@@ -25,6 +25,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/daemon"
 	dterm "github.com/bkuberek/codeatc/internal/daemon/terminal"
+	"github.com/bkuberek/codeatc/internal/fakeagent"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -497,8 +498,11 @@ func (m *machine) start(timing dterm.Timing) {
 			m.e.t.Fatal(err)
 		}
 	}
+	// The fake runs under its own file name, so that no real atcd on the machine takes it for a session (fakeagent).
 	for _, name := range []string{"claude", "codex"} {
-		copyFile(m.e.t, fakeCLIPath, filepath.Join(m.bin, name))
+		if _, err := fakeagent.Install(fakeCLIPath, m.bin, name); err != nil {
+			m.e.t.Fatal(err)
+		}
 	}
 	var random [6]byte
 	if _, err := rand.Read(random[:]); err != nil {
@@ -580,25 +584,6 @@ func (m *machine) tmux(args ...string) string {
 		m.e.t.Fatalf("tmux %s: %v", strings.Join(args, " "), err)
 	}
 	return strings.TrimSpace(string(out))
-}
-
-func copyFile(t *testing.T, from, to string) {
-	t.Helper()
-	src, err := os.Open(from)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer src.Close()
-	dst, err := os.OpenFile(to, os.O_CREATE|os.O_WRONLY, 0o755)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := io.Copy(dst, src); err != nil {
-		t.Fatal(err)
-	}
-	if err := dst.Close(); err != nil {
-		t.Fatal(err)
-	}
 }
 
 // newHome makes the directory of a machine under /tmp, whose path stays short enough for a tmux socket.
