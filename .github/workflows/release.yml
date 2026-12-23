@@ -143,7 +143,8 @@ jobs:
           if [ -z "$current" ]; then
             next=v0.3.0
           else
-            next=$(go run github.com/caarlos0/svu/v3@v3.4.4 next --v0 --tag.mode current)
+            # svu v3.4.4 needs a newer Go than go.mod's; GOTOOLCHAIN=auto lets go fetch the toolchain it declares.
+            next=$(GOTOOLCHAIN=auto go run github.com/caarlos0/svu/v3@v3.4.4 next --v0 --tag.mode current)
           fi
           if [ "$next" = "$current" ]; then
             echo "No commit since $current warrants a release"
