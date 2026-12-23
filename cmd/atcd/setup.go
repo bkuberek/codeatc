@@ -56,6 +56,15 @@ func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) 
 		_, _ = fmt.Fprintf(stderr, "atcd: setup: --name %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens\n", *name)
 		return setup.ExitUsage
 	}
+	if joinString != "" {
+		if _, err := protocol.ParseJoinString(joinString); err != nil {
+			_, _ = fmt.Fprintf(stderr, "atcd: setup: %v\n", err)
+			return setup.ExitUsage
+		}
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
+	}
 	if err := installMachine(ctx, *name, joinString, stdout); err != nil {
 		_, _ = fmt.Fprintf(stderr, "atcd: setup: %v\n", err)
 		var exit *daemon.ExitError
@@ -178,6 +187,9 @@ func teardownMachine(ctx context.Context, args []string, stdout, stderr io.Write
 	if err := flags.Parse(args); err != nil || flags.NArg() > 0 {
 		_, _ = fmt.Fprintf(stderr, "atcd: teardown takes only --purge\n%s", usage)
 		return setup.ExitUsage
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	host, err := setup.NewHost()
 	if err != nil {

@@ -119,9 +119,12 @@ func parseSetup(args []string) (setupOptions, error) {
 }
 
 // setupCommand is `atc-tower setup local|console`.
-func setupCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func setupCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
 	o, err := parseSetup(args)
 	if err == nil {
+		if migrate() != nil {
+			return setup.ExitFailure
+		}
 		err = runSetup(ctx, o, stdout, stderr)
 	}
 	if err != nil {
@@ -675,13 +678,16 @@ func sleep(ctx context.Context, d time.Duration) error {
 }
 
 // teardownCommand is `atc-tower teardown [--purge]` (deployment.md, Teardown).
-func teardownCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func teardownCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
 	fs := flag.NewFlagSet("atc-tower teardown", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	purge := fs.Bool("purge", false, "also remove the env file and the console's files")
 	if err := fs.Parse(args); err != nil || fs.NArg() > 0 {
 		fmt.Fprintln(stderr, "atc-tower: teardown takes only --purge")
 		return setup.ExitUsage
+	}
+	if migrate() != nil {
+		return setup.ExitFailure
 	}
 	host, err := setup.NewHost()
 	if err != nil {

@@ -107,31 +107,36 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdout,
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	switch args[0] {
-	case "serve", "setup", "teardown", "db":
+	// The old directories move only once a command has read its command line and starts its work: never for a
+	// version, a help, or a command line that is refused (deployment.md, "Old directories").
+	migrate := func() error {
 		if err := moveOldDirs(getenv, stderr); err != nil {
 			fmt.Fprintf(stderr, "atc-tower: %v\n", err)
-			return exitFatal
+			return err
 		}
+		return nil
 	}
 	switch args[0] {
 	case "version", "-version", "--version":
 		fmt.Fprintln(stdout, version.String("atc-tower"))
 		return exitOK
+	case "help", "-h", "-help", "--help":
+		fmt.Fprint(stdout, usage)
+		return exitOK
 	case "db":
-		return dbCommand(ctx, args[1:], stdout, stderr)
+		return dbCommand(ctx, args[1:], stdout, stderr, migrate)
 	case "demo":
 		return demoCommand(ctx, args[1:], stdout, stderr)
 	case "setup":
-		return setupCommand(ctx, args[1:], stdout, stderr)
+		return setupCommand(ctx, args[1:], stdout, stderr, migrate)
 	case "teardown":
-		return teardownCommand(ctx, args[1:], stdout, stderr)
+		return teardownCommand(ctx, args[1:], stdout, stderr, migrate)
 	case "serve":
 		if len(args) > 1 {
 			fmt.Fprintln(stderr, "atc-tower: serve takes no arguments: it reads its configuration from the environment")
 			return exitUsage
 		}
-		return serve(ctx, getenv, stderr, opts)
+		return serve(ctx, getenv, stderr, opts, migrate)
 	}
 	fmt.Fprintf(stderr, "atc-tower: unknown command %q\n\n%s", args[0], usage)
 	return exitUsage
@@ -154,7 +159,15 @@ func moveOldDirs(getenv func(string) string, stderr io.Writer) error {
 
 // serve runs the console until ctx ends. Its errors are written to stderr and never hold a secret: the
 // configuration errors name the variable and not its value.
-func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, opts []console.Option) int {
+func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, opts []console.Option, migrate func() error) int {
+	if _, err := console.LoadConfig(getenv); err != nil {
+		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
+		return exitUsage
+	}
+	if migrate() != nil {
+		return exitFatal
+	}
+	// Read again after the move: the default SQLite file is found in the data directory, which may have just moved.
 	cfg, err := console.LoadConfig(getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
@@ -184,7 +197,7 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, op
 
 // dbCommand runs `atc-tower db copy --from URL --to URL` (deployment.md, "The other commands"). It never prints a
 // URL, which can hold a password.
-func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer, migrate func() error) int {
 	fs := flag.NewFlagSet("db copy", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	from := fs.String("from", "", "the source database URL")
@@ -196,6 +209,9 @@ func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int
 	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 || *from == "" || *to == "" {
 		fmt.Fprintln(stderr, "atc-tower: db copy needs --from URL and --to URL, and nothing else")
 		return exitUsage
+	}
+	if migrate() != nil {
+		return exitFatal
 	}
 	src, err := store.Open(ctx, *from)
 	if err != nil {

@@ -35,6 +35,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/pricing"
+	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/version"
 )
 
@@ -77,12 +78,6 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, adjust fu
 		return daemon.ExitJoinRefused
 	}
 	switch args[0] {
-	case "run", "join", "setup", "teardown":
-		if err := moveOldDirs(stderr); err != nil {
-			return fail(stderr, &daemon.ExitError{Code: daemon.ExitFailure, Err: err})
-		}
-	}
-	switch args[0] {
 	case "run":
 		return runDaemon(ctx, args[1:], stderr, adjust)
 	case "join":
@@ -104,6 +99,16 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer, adjust fu
 	}
 	_, _ = fmt.Fprintf(stderr, "atcd: unknown command %q\n%s", args[0], usage)
 	return daemon.ExitJoinRefused
+}
+
+// migrate moves the old directories once a command has read its command line and starts its work: never for a
+// version, a help, or a command line that is refused (deployment.md, "Old directories"). A failure is said on stderr
+// and returns atcd's exit status; 0 means go on.
+func migrate(stderr io.Writer) int {
+	if err := moveOldDirs(stderr); err != nil {
+		return fail(stderr, &daemon.ExitError{Code: daemon.ExitFailure, Err: err})
+	}
+	return daemon.ExitOK
 }
 
 // moveOldDirs moves atcd's directories from before the rename to CodeATC to their new paths, leaving a link at
@@ -132,6 +137,9 @@ func runDaemon(ctx context.Context, args []string, stderr io.Writer, adjust func
 	if len(args) > 0 {
 		_, _ = fmt.Fprintf(stderr, "atcd: run takes no arguments\n%s", usage)
 		return daemon.ExitJoinRefused
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	level, err := logLevel(compat.Getenv(envLogLevel))
 	if err != nil {
@@ -236,6 +244,12 @@ func joinMachine(ctx context.Context, args []string, stdout, stderr io.Writer) i
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "atcd: %v\n%s", err, usage)
 		return daemon.ExitJoinRefused
+	}
+	if _, err := protocol.ParseJoinString(joinString); err != nil {
+		return fail(stderr, &daemon.ExitError{Code: daemon.ExitJoinRefused, Err: err})
+	}
+	if status := migrate(stderr); status != daemon.ExitOK {
+		return status
 	}
 	paths, err := daemon.DefaultPaths()
 	if err != nil {

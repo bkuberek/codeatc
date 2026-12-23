@@ -344,7 +344,7 @@ Every variable a binary reads has its new name, and each is read through one loo
 
 ### Old directories
 
-On its first start, and at the start of every command that uses them, each binary moves its old directories to the new ones: `atc-tower` the console's and `atcd` its own. `atc` moves nothing.
+On its first start, and at the start of every command that uses them, each binary moves its old directories to the new ones: `atc-tower` the console's (`serve`, `setup`, `teardown`, `db copy`) and `atcd` its own (`run`, `join`, `setup`, `teardown`). `atc` moves nothing. A command moves them only once it has read its command line and its environment and starts its work: never for `version`, `help`, `-h` or `--help`, an unknown flag, an extra argument, a join string that does not parse, or an environment `atc-tower serve` refuses.
 
 1. A directory is moved only when it is the default, not named by `ATC_TOWER_DATA_DIR`, `ATCD_STATE_DIR` or their old names, and only when the old path is a directory and the new path does not exist. The move is one `rename`, so it is whole or not done.
 2. The old path then becomes a symbolic link to the new one, so a unit, an env file, a running `labd` or `lab`, or a database URL that names an old path still finds its file. A new install makes no link.

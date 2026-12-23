@@ -137,7 +137,8 @@ func TestServeMovesTheOldDirectories(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	_, _, stderr := invoke(t, environ(map[string]string{"HOME": home, console.EnvOwnerTokenHash: ""}), "serve")
+	// The database is unreachable, so serve stops after the move, which comes once the environment is read.
+	_, _, stderr := invoke(t, environ(map[string]string{"HOME": home}), "serve")
 	for _, d := range []compat.Dir{config, data} {
 		if target, err := os.Readlink(d.Old); err != nil || target != d.New || !strings.Contains(stderr, "moved "+d.Old) {
 			t.Errorf("%s is %q (%v), stderr %q", d.Old, target, err, stderr)
@@ -145,6 +146,48 @@ func TestServeMovesTheOldDirectories(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(data.New, "lab-console.db")); err != nil {
 		t.Errorf("the database did not move: %v", err)
+	}
+}
+
+// A version, a help, and a command line atc-tower refuses move nothing: the old directories move only when a
+// command starts its work (deployment.md, "Old directories").
+func TestNothingMovesBeforeACommandStartsItsWork(t *testing.T) {
+	setupSandbox(t)
+	home := t.TempDir()
+	config, data := compat.ConsoleConfigDir(home), compat.ConsoleDataDir(home)
+	for _, d := range []compat.Dir{config, data} {
+		if err := os.MkdirAll(d.Old, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	getenv := environ(map[string]string{"HOME": home})
+	for _, args := range [][]string{
+		{"version"}, {"--version"}, {"help"}, {"-h"}, {"--help"},
+		{"serve", "-h"}, {"serve", "--help"}, {"serve", "--bogus"},
+		{"setup", "-h"}, {"setup", "local", "-h"}, {"setup", "local", "--help"}, {"setup", "console", "-h"},
+		{"setup", "local", "--bogus"}, {"setup", "local", "--time-zone", "Mars/Base"},
+		{"teardown", "-h"}, {"teardown", "--bogus"}, {"teardown", "now"},
+		{"db", "-h"}, {"db", "copy", "-h"}, {"db", "copy", "--bogus"}, {"db", "copy", "--from", "sqlite:///x.db"},
+	} {
+		code, _, stderr := invoke(t, getenv, args...)
+		if strings.Contains(stderr, "moved ") {
+			t.Errorf("%q (exit %d) moved a directory: %q", args, code, stderr)
+		}
+		for _, d := range []compat.Dir{config, data} {
+			if info, err := os.Lstat(d.Old); err != nil || !info.IsDir() {
+				t.Fatalf("%q: %s is no longer a directory (%v)", args, d.Old, err)
+			}
+			if _, err := os.Lstat(d.New); !os.IsNotExist(err) {
+				t.Fatalf("%q: %s exists (%v)", args, d.New, err)
+			}
+		}
+	}
+	// A wrong environment is refused before anything moves, too.
+	if code, _, _ := invoke(t, environ(map[string]string{"HOME": home, console.EnvOwnerTokenHash: ""}), "serve"); code != 2 {
+		t.Errorf("serve with no owner token hash exited %d", code)
+	}
+	if _, err := os.Lstat(data.New); !os.IsNotExist(err) {
+		t.Errorf("serve with a wrong environment moved %s", data.Old)
 	}
 }
 
