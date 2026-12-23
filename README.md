@@ -1,4 +1,30 @@
-# CodeATC
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="docs/assets/banner-light.svg">
+    <img alt="CodeATC: air traffic control for coding agents. A radar scope shows a Claude Code session working and a Codex session holding." src="docs/assets/banner-light.svg" width="100%">
+  </picture>
+</h1>
+
+<p align="center">
+  <a href="https://github.com/bkuberek/codeatc/actions/workflows/ci.yml?query=branch%3Amain"><img alt="CI status on main" src="https://img.shields.io/github/actions/workflow/status/bkuberek/codeatc/ci.yml?branch=main&label=CI&logo=githubactions&logoColor=white&labelColor=1A2640"></a>
+  <a href="https://github.com/bkuberek/codeatc/releases"><img alt="Latest release" src="https://img.shields.io/github/v/release/bkuberek/codeatc?sort=semver&display_name=tag&color=4DE3C1&labelColor=1A2640"></a>
+  <a href="LICENSE"><img alt="Licence: Apache-2.0" src="https://img.shields.io/github/license/bkuberek/codeatc?color=8D9BB8&labelColor=1A2640"></a>
+  <a href="go.mod"><img alt="Go version from go.mod" src="https://img.shields.io/github/go-mod/go-version/bkuberek/codeatc?logo=go&logoColor=white&color=7AA2FF&labelColor=1A2640"></a>
+  <a href="packaging/README.md#the-homebrew-formula"><img alt="Homebrew: brew install bkuberek/tap/codeatc" src="https://img.shields.io/badge/brew-bkuberek%2Ftap%2Fcodeatc-FFB547?logo=homebrew&logoColor=white&labelColor=1A2640"></a>
+  <a href="https://codeatc.com"><img alt="Website: codeatc.com" src="https://img.shields.io/badge/website-codeatc.com-4DE3C1?labelColor=1A2640"></a>
+</p>
+
+<p align="center"><strong>See, launch and steer every Claude Code and Codex session on all your machines, from one web page.</strong></p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/demo-sessions-dark.webp">
+    <img alt="The console's Sessions page: sessions on several machines, each with its state, project, provider and context use." src="docs/assets/demo-sessions-light.webp" width="720">
+  </picture>
+  <br>
+  <sub>The Sessions page, from <code>atc-tower demo</code>.</sub>
+</p>
 
 CodeATC is air traffic control for AI coding agents. It watches and runs Claude Code and Codex CLI sessions in tmux, on one machine or across several, from one web page that also works on a phone.
 
