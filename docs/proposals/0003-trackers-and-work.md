@@ -12,12 +12,12 @@ This proposal adds:
 
 | Part | What the owner gets |
 |---|---|
-| [Trackers](#trackers) | Six tracker kinds, chosen per project in its Settings dialog: none, Beads, task files, GitHub, Linear, YouTrack |
+| [Trackers](#trackers) | Seven tracker kinds, chosen per project in its Settings dialog: none, Beads, task files, GitHub, Linear, YouTrack, Jira (Jira added on 2026-12-23 at the owner's request) |
 | [The Work view](#the-work-view) | A board and a list of the project's items on its page, with the sessions on each item, the ready queue and an item's detail; a summary on the project list |
 | [`lab_progress`](#lab_progress) | Agents say which item they are on and how it goes, in one call, for every tracker, `none` included |
 | [Brief fragments](#brief-fragments) | How the coordinator and its workers claim, progress and close items, per tracker |
 
-The design in one paragraph: **`labd` reads the tracker, read-only, on one machine the owner picks, and only while someone looks.** It reads Beads with `bd --readonly --json` and task files from the project's checkout, as the planned file browser (F2) will read files; for GitHub, Linear and YouTrack it calls their APIs with a credential that stays on that machine. The console stores no tracker credential and no item, only a small summary per project, written when it changes. Agents keep changing items with their own tools, and add one `lab_progress` call so the console knows which session works on what.
+The design in one paragraph: **`labd` reads the tracker, read-only, on one machine the owner picks, and only while someone looks.** It reads Beads with `bd --readonly --json` and task files from the project's checkout, as the planned file browser (F2) will read files; for GitHub, Linear, YouTrack and Jira it calls their APIs with a credential that stays on that machine. The console stores no tracker credential and no item, only a small summary per project, written when it changes. Agents keep changing items with their own tools, and add one `lab_progress` call so the console knows which session works on what.
 
 ## Findings
 
@@ -70,6 +70,16 @@ Read with `bd` 1.3.4 on this machine, against a disposable embedded database in 
 - **MCP:** a remote server built into YouTrack since 2025.3, at `<instance>/mcp` over Streamable HTTP. OAuth per user (client registration by CIMD, which an administrator allows, or a manual client; no dynamic registration), or a permanent token with the YouTrack scope as a Bearer header. Read tools include `search_issues` (YouTrack query syntax), `get_issue`, `get_issue_comments` and `get_issue_fields_schema`; write tools include `update_issue`, `change_issue_assignee`, `add_issue_comment` and `link_issues`; `readOnlyTools=true` on the URL keeps only the read tools ([remote MCP server](https://www.jetbrains.com/help/youtrack/server/model-context-protocol-server.html), [2025.3 announcement](https://blog.jetbrains.com/youtrack/2025/10/youtrack-introduces-a-remote-mcp-server-and-new-apps/), [permanent tokens](https://www.jetbrains.com/help/youtrack/server/manage-permanent-token.html)).
 - A permanent token has one scope, YouTrack, never expires, and acts as its account, so a read-only reader needs an account whose permissions are read-only.
 
+### Jira
+
+Added on 2026-12-23. The facts below are from Atlassian's documentation and developer forums, and must be checked again when the reader is built.
+
+- **REST (Cloud):** `GET /rest/api/3/search/jql?jql=project = <KEY> AND (statusCategory != Done OR resolved >= -14d)&fields=summary,status,assignee,priority,parent,labels,issuelinks,updated,resolution`. It replaced the offset-paged `/rest/api/3/search`, and pages with a `nextPageToken` cursor rather than `startAt`. Paging runs in order. Forum reports show `isLast` not always set and tokens that repeat a page, so the reader stops on a repeated token or the 500-item cap, whichever comes first ([JQL search](https://confluence.atlassian.com/display/JIRAKB/Run+JQL+search+query+using+Jira+Cloud+REST+API), [nextPageToken reports](https://community.developer.atlassian.com/t/jira-cloud-rest-api-v3-search-jql-slower-fetching-with-nextpagetoken-no-totalissues-any-workarounds/90176)). Jira may return fewer results than `maxResults` asks for.
+- **Authentication:** an API token with the account's email, as Basic `base64(email:token)`. A read-only reader uses an account or a scoped token limited to read scopes (`read:jira-work`). Data Center uses a personal access token as `Bearer` and `/rest/api/2/search`.
+- **Limits:** a per-endpoint burst limit per second, and points-based quotas. The quotas apply to Forge, Connect and OAuth apps, not to API-token traffic. The reader handles `429` with `Retry-After` whatever the cause ([rate limiting](https://developer.atlassian.com/cloud/jira/platform/rate-limiting), [evolving limits](https://www.atlassian.com/blog/platform/evolving-api-rate-limits)).
+- **MCP:** Atlassian's Rovo MCP server at `https://mcp.atlassian.com/v2/mcp`, with OAuth 2.1, or API tokens once an organization admin allows them. Read tools need `read:jira:agent-interface` and write tools `write:jira:agent-interface`, so a read-scoped token keeps an agent to reads ([Rovo MCP](https://developer.atlassian.com/cloud/rovo-mcp/), [authentication](https://developer.atlassian.com/cloud/rovo-mcp/guides/authentication-and-authorization/), [supported tools](https://support.atlassian.com/atlassian-rovo-mcp-server/docs/supported-tools/)).
+- **Webhooks** need a public URL, so they are out ([Non-goals](#non-goals)).
+
 ### Linear
 
 - **GraphQL** at `https://api.linear.app/graphql`. A personal API key goes in `Authorization` without `Bearer`; an OAuth token with `Bearer`. A key can be created with the Read permission only ([GraphQL](https://linear.app/developers/graphql)).
@@ -90,7 +100,7 @@ Read with `bd` 1.3.4 on this machine, against a disposable embedded database in 
 
 - Editing items from the console. The view is read-only; agents and the owner change items with the tracker's own tools. A later proposal can add writes, through the same `labd` path.
 - Webhooks. CodeATC is never reachable from the internet.
-- Jira, GitLab, Azure DevOps and other trackers. The model and the reader interface leave room for them.
+- GitLab, Azure DevOps and other trackers. The model and the reader interface leave room for them. (Jira was a non-goal until 2026-12-23, when the owner asked for it.)
 - Replacing Beads, a tracker's own interface, or an agent's MCP server for its tracker.
 
 ## Trackers
@@ -103,6 +113,7 @@ Read with `bd` 1.3.4 on this machine, against a disposable embedded database in 
 | `github` | `owner/repo`, optionally with a project: `owner/repo` plus `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>` | `#123`, or `owner/repo#123` for another repository: `^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$` | `lab/issue-123` |
 | `linear` | the team key, such as `ENG`, optionally with a project | `ENG-123`: `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,9}$` | `lab/eng-123` (Linear links a branch that holds the identifier) |
 | `youtrack` | the instance URL and the project's short name, such as `https://tracker.example.com` and `PRJ` | `PRJ-12`, the same pattern as Linear | `lab/prj-12` |
+| `jira` | the site URL and the project key, such as `https://example.atlassian.net` and `PRJ` | `PRJ-123`, the same pattern as Linear | `lab/prj-123` (Jira's development panel links a branch that holds the key) |
 
 `tracker_kind` keeps its column, and its `CHECK` widens in a migration. `tracker_ref` stays the one reference the brief names. What else a kind needs goes in a new `tracker_config` column, JSON validated in Go per kind ([Settings](#settings)), and `tracker_machine_id` names the machine whose `labd` reads ([Where the data comes from](#where-the-data-comes-from)).
 
@@ -136,6 +147,7 @@ The console adds `sessions`: the lanes on the item ([Sessions on an item](#sessi
 | Task files | The file's declared state, mapped by the state table ([Task files](#task-files)) | `todo`, and every ID in `depends_on` is `done` | `depends_on`, `parent` |
 | GitHub | With a project: the `Status` field's option, mapped by name (`Todo` → `todo`, `In Progress` → `in_progress`, `In Review` → `in_review`, `Done` → `done`; an unknown option → `todo`, editable in Settings), and a closed issue is `done`, or `canceled` when its `stateReason` is `NOT_PLANNED` or `DUPLICATE`. Without a project: open → `todo`, open with an assignee → `in_progress`, closed as above | `todo` with no open `blockedBy` | `blockedBy`, `blocking`, `parent` (sub-issues) |
 | Linear | The state's type: `triage`, `backlog` → `backlog`; `unstarted` → `todo`; `started` → `in_progress`, or `in_review` when the state's name contains "review"; `completed` → `done`; `canceled` → `canceled` | `todo` with no open "blocked by" relation | relations, `parent` |
+| Jira | The status's category: `new` → `todo` (`backlog` when the status is named "Backlog" or the item sits in the backlog, not a sprint); `indeterminate` → `in_progress`, or `in_review` when the status's name contains "review", `blocked` when it contains "block" or "wait"; `done` → `done`, or `canceled` when the resolution is "Won't Do", "Duplicate" or "Cannot Reproduce". Mapped by name, editable in Settings | `todo` with no unresolved "is blocked by" link | issue links (Blocks), `parent` |
 | YouTrack | The `State` field: a resolved value → `done` (`canceled` for a name such as "Won't fix", "Duplicate", "Obsolete"); otherwise mapped by name (`Submitted`, `Open` → `todo`, `In Progress` → `in_progress`, a name containing "review" or "verif" → `in_review`, a name containing "block" or "wait" → `blocked`), editable in Settings | `todo` with no unresolved "depends on" link | "depends on", "subtask of" |
 
 Name-based mappings are defaults. The Settings dialog lists the states the tracker reported and lets the owner set each one's category ([Settings](#settings)).
@@ -185,10 +197,10 @@ Proposal 0001 says: "Calling tracker APIs from the console. Agents use their own
 
 **For Beads and task files** nothing leaves the machine but the snapshot, so the old non-goal's intent holds fully.
 
-**For GitHub, Linear and YouTrack** the change is real, and the owner should accept it knowingly:
+**For GitHub, Linear, YouTrack and Jira** the change is real, and the owner should accept it knowingly:
 
-- **`labd` connects out** to `api.github.com`, `api.linear.app` or the YouTrack instance. Today CodeATC connects to nothing outside the fleet. A local install promised "nothing connects out"; with an API tracker, it does, while the Work view is open. The README and the Settings dialog say so.
-- **A credential is read by `labd`.** It is a file the owner writes on the tracker machine; agents on that machine, running as the same user, can read it, as they can read `gh`'s login today. The risk is a read token in reach of an agent tricked by what it read. The mitigations: a read-only token is the documented default (a Linear key with the Read permission, a fine-grained GitHub token with read access to issues and projects, a YouTrack account with read permissions), and the file binds the token to one host, so a compromised console cannot send it elsewhere ([Security](#security)).
+- **`labd` connects out** to `api.github.com`, `api.linear.app`, the YouTrack instance or the Jira site. Today CodeATC connects to nothing outside the fleet. A local install promised "nothing connects out"; with an API tracker, it does, while the Work view is open. The README and the Settings dialog say so.
+- **A credential is read by `labd`.** It is a file the owner writes on the tracker machine; agents on that machine, running as the same user, can read it, as they can read `gh`'s login today. The risk is a read token in reach of an agent tricked by what it read. The mitigations: a read-only token is the documented default (a Linear key with the Read permission, a fine-grained GitHub token with read access to issues and projects, a YouTrack account with read permissions, a Jira token with read scopes), and the file binds the token to one host, so a compromised console cannot send it elsewhere ([Security](#security)).
 - **A compromised console** could open a Work view's reads on a machine, but only with the credentials and hosts that machine's files name, only reads that `labd` compiles in, and only into the console it already controls.
 
 ### How a read runs
@@ -196,14 +208,14 @@ Proposal 0001 says: "Calling tracker APIs from the console. Agents use their own
 The console already has the pattern: the `live` relay, opened while a browser shows the dashboard and closed 30 seconds after the last viewer leaves ([worker-protocol.md](../specs/worker-protocol.md#on-demand-relay-websocket)). The Work view adds a relay kind, `work`:
 
 1. A browser opens a project's Work view. The console adds a `work` relay for the project to the tracker machine's desired state, with the project's tracker kind, reference and configuration (never a credential).
-2. `labd` opens the relay socket and reads at once, then again every **5 seconds for Beads and task files** and every **60 seconds for GitHub, Linear and YouTrack**. It hashes each normalized snapshot and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
+2. `labd` opens the relay socket and reads at once, then again every **5 seconds for Beads and task files** and every **60 seconds for GitHub, Linear, YouTrack and Jira**. It hashes each normalized snapshot and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
 3. The console keeps the latest snapshot in memory per project, joins sessions onto items ([Sessions on an item](#sessions-on-an-item)), and pushes it to the project's viewers on the watch stream they already hold.
 4. A **Refresh** button and a session's `lab_progress` or `issue_ref` change send a `refresh` frame, which reads at once (at most one read every 2 seconds per relay).
 5. The console closes the relay 30 seconds after the last viewer leaves. Nobody looking means no read.
 
 Detail reads go over the same relay: `item {req_id, id}` answers `item_result` with the item and its `body`, read once, not cached beyond the open view.
 
-**Reads per kind.** Beads: `bd --readonly --json list --all --brief --closed-after <today minus 14 days> --limit 2000`, with `bd --readonly --json ready` for the ready set; `bd show <id> --json` for a detail; `-C <checkout>` for the checkout's own database or `--database <ref>` on a server; environment `DO_NOT_TRACK=1`. Task files: a directory scan of the glob's matches by size and modification time, parsing only changed files (on Linux and macOS `labd` may watch the directory instead; the scan is the fallback). GitHub: one GraphQL query of open items and items closed in the last 14 days (a project's items, or a repository's issues), at most 500, sent through `gh api graphql` when `gh` is logged in, else with the credential file. Linear and YouTrack: one paged query, at most 500 items, under the same 14-day rule for closed ones.
+**Reads per kind.** Beads: `bd --readonly --json list --all --brief --closed-after <today minus 14 days> --limit 2000`, with `bd --readonly --json ready` for the ready set; `bd show <id> --json` for a detail; `-C <checkout>` for the checkout's own database or `--database <ref>` on a server; environment `DO_NOT_TRACK=1`. Task files: a directory scan of the glob's matches by size and modification time, parsing only changed files (on Linux and macOS `labd` may watch the directory instead; the scan is the fallback). GitHub: one GraphQL query of open items and items closed in the last 14 days (a project's items, or a repository's issues), at most 500, sent through `gh api graphql` when `gh` is logged in, else with the credential file. Linear, YouTrack and Jira: one paged query, at most 500 items, under the same 14-day rule for closed ones.
 
 **Larger trackers.** At most 2,000 items reach the console; beyond that the snapshot keeps every open item first, says how many it dropped, and the view says so.
 
@@ -350,7 +362,7 @@ The migration is the next free number after proposal 0002's (`0017` today); with
 
 | ID | Question | Recommendation |
 |---|---|---|
-| W1 | Amend proposal 0001's non-goal so `labd` reads GitHub, Linear and YouTrack with a credential on the tracker machine, and local mode connects out while an API tracker's view is open | Yes, as written in [The non-goal, amended](#the-non-goal-amended), from phase E. Beads and task files need no amendment. The alternative, the console holding tokens, breaks the local threat model |
+| W1 | Amend proposal 0001's non-goal so `labd` reads GitHub, Linear, YouTrack and Jira with a credential on the tracker machine, and local mode connects out while an API tracker's view is open | Yes, as written in [The non-goal, amended](#the-non-goal-amended), from phase E. Beads and task files need no amendment. The alternative, the console holding tokens, breaks the local threat model |
 | W2 | Make `files` a tracker kind, with both layouts, and ship it in A5 with Beads | Yes: every project on this machine tracks work in markdown, and Beads is used by none |
 | W3 | Add `lab_progress` | Yes: it is the only source of "which session is on what" for tracker `none`, task files and observed sessions, and it costs a write only on change |
 | W4 | One writer per item: the coordinator claims and closes, workers report | Yes, in every fragment. The alternative, workers editing their own task records, conflicts across worktrees |
