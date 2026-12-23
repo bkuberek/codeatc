@@ -47,11 +47,10 @@ test('paragraphs split on blank lines and a newline inside one is a line break',
   assert.strictEqual(plain(t[1]), 'three');
 });
 
-test('headings are bold lines', () => {
-  const t = M.parse('# Title\n## Sub ##\ntext');
-  assert.strictEqual(t[0].tag, 'p');
+test('headings are h3 to h6, below the page\'s own', () => {
+  const t = M.parse('# Title\n## Sub ##\ntext\n\n### Three\n\n###### Six');
+  assert.deepStrictEqual(kinds(t), ['h3', 'h4', 'p', 'h5', 'h6']);
   assert.strictEqual(t[0].cls, 'md-heading');
-  assert.strictEqual(t[0].children[0].tag, 'strong');
   assert.strictEqual(plain(t[0]), 'Title');
   assert.strictEqual(plain(t[1]), 'Sub');
   assert.strictEqual(plain(t[2]), 'text');
@@ -113,12 +112,45 @@ test('block quotes hold blocks', () => {
   assert.strictEqual(plain(t[0]), 'quoted textmore');
 });
 
-test('rules, tables and images show as their text', () => {
-  assert.strictEqual(plain(M.parse('---')[0]), '---');
-  assert.strictEqual(plain(M.parse('| a | b |\n|---|---|\n| 1 | 2 |')[0]), '| a | b ||---|---|| 1 | 2 |');
+test('rules are rules; images show as their text', () => {
+  assert.deepStrictEqual(kinds(M.parse('---')), ['hr']);
+  assert.deepStrictEqual(kinds(M.parse('text\n\n* * *\n\nmore')), ['p', 'hr', 'p']);
   const img = M.parse('![alt](https://example.com/x.png)');
   assert.strictEqual(plain(img[0]), '![alt](https://example.com/x.png)');
   assert.strictEqual(findAll(img, 'img').length + findAll(img, 'a').length, 0);
+});
+
+test('tables: a header, aligned columns, rows with inline markdown, escaped pipes, ragged rows', () => {
+  const t = M.parse('intro\n| Name | Value | Note |\n|:---|---:|:-:|\n| **a** | [x](https://example.com) | `c\\|d` |\n| short |\n\nafter');
+  assert.deepStrictEqual(kinds(t), ['p', 'div', 'p']);
+  assert.strictEqual(t[1].cls, 'md-table');
+  const table = t[1].children[0];
+  assert.strictEqual(table.tag, 'table');
+  const ths = find(table, 'th');
+  assert.deepStrictEqual(ths.map(plain), ['Name', 'Value', 'Note']);
+  assert.deepStrictEqual(ths.map((n) => n.cls || ''), ['', 'md-right', 'md-center']);
+  const rows = find(table, 'tbody')[0].children;
+  assert.strictEqual(rows.length, 2);
+  assert.strictEqual(find(rows[0], 'strong').length, 1);
+  assert.strictEqual(find(rows[0], 'a')[0].href, 'https://example.com/');
+  assert.strictEqual(plain(find(rows[0], 'code')[0]), 'c|d');
+  assert.deepStrictEqual(rows[1].children.map(plain), ['short', '', ''], 'a short row is filled');
+  assert.deepStrictEqual(kinds(M.parse('a | b\nno delimiter')), ['p'], 'a pipe alone is no table');
+  assert.deepStrictEqual(kinds(M.parse('| a | b |\n|---|')), ['p'], 'the delimiter has as many columns as the header');
+});
+
+test('checklists: a box that says done or not done, and the item\'s text', () => {
+  const t = M.parse('- [x] specs\n- [ ] **tests**\n- [X] docs');
+  assert.strictEqual(t[0].tag, 'ul');
+  assert.strictEqual(t[0].cls, 'md-tasks');
+  const items = t[0].children;
+  assert.deepStrictEqual(items.map((n) => n.cls), ['md-task done', 'md-task', 'md-task done']);
+  assert.deepStrictEqual(items.map((n) => n.children[0].label), ['done', 'not done', 'done']);
+  assert.strictEqual(plain(items[1]), '\u2610 tests');
+  assert.strictEqual(find(items[1], 'strong').length, 1);
+  const mixed = M.parse('- [x] one\n- two');
+  assert.strictEqual(mixed[0].cls, undefined, 'a list with a plain item keeps its bullets');
+  assert.strictEqual(plain(M.parse('- [y] not a box')[0]), '[y] not a box');
 });
 
 test('links: [text](url), <url> and a bare URL', () => {
@@ -197,12 +229,15 @@ test('render never assigns markup: a fake document that throws on innerHTML sees
   const doc = fakeDocument();
   const src = [
     '# h', 'text *e* **s** `c` [l](https://example.com) <https://example.org> https://example.net', '', '- a', '  - b', '1. c', '',
-    '> q', '', '```', '<b>raw</b>', '```', '<script>x</script>',
+    '> q', '', '```', '<b>raw</b>', '```', '<script>x</script>', '', '---', '', '| a | <b>b</b> |', '|---|---|', '| 1 | 2 |', '',
+    '- [x] done', '- [ ] not',
   ].join('\n');
   const box = M.render(src, doc);
   assert.strictEqual(box.attrs.class, 'md');
   const tags = new Set(doc.created.map((e) => e.tag));
-  for (const t of ['p', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote', 'pre', 'span']) assert.ok(tags.has(t), t);
+  for (const t of ['p', 'h3', 'strong', 'em', 'code', 'a', 'ul', 'ol', 'li', 'blockquote', 'pre', 'span', 'hr', 'table', 'thead', 'tbody', 'tr', 'th', 'td']) assert.ok(tags.has(t), t);
+  const box2 = doc.created.filter((e) => e.attrs.role === 'img').map((e) => e.attrs['aria-label']);
+  assert.deepStrictEqual(box2, ['done', 'not done']);
   assert.ok(!tags.has('script') && !tags.has('b') && !tags.has('img'));
 });
 

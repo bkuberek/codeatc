@@ -159,3 +159,21 @@ test('the radar shows what the columns show: recent done only, canceled only whe
   assert.deepEqual(W.radarShown(items, Object.assign({}, f, { state: 'canceled' }), NOW).map((x) => x.id).sort(), ['a', 'b', 'd', 'e']);
   assert.deepEqual(W.MODES.map((m) => m[1]), ['List', 'Columns', 'Radar']);
 });
+
+test('a ledger row\'s body reads as fields whose values are markdown, with their pipes back', () => {
+  const body = '| Column | Value |\n|---|---|\n| ID | **B4** |\n| Task | Read the `a\\|b` [docs](https://example.com) |\n| Owner |  |\n';
+  assert.deepEqual(W.ledgerFields(body), [
+    { name: 'ID', value: '**B4**' },
+    { name: 'Task', value: 'Read the `a|b` [docs](https://example.com)' },
+    { name: 'Owner', value: '' },
+  ]);
+  assert.equal(W.ledgerFields('# A task file\n\n| a | b |\n|---|---|\n'), null, 'a task file with a table is markdown');
+  assert.equal(W.ledgerFields(''), null);
+});
+
+test('the sheet drops a first heading that only repeats the title', () => {
+  assert.equal(W.bodyWithoutTitle('# A5 Work view\n\n- [x] specs\n', 'A5 Work view'), '\n- [x] specs\n');
+  assert.equal(W.bodyWithoutTitle('# Another\n\ntext', 'A5 Work view'), '# Another\n\ntext');
+  assert.equal(W.bodyWithoutTitle('# A5 Work view\n', 'A5 Work view'), '');
+  assert.equal(W.bodyWithoutTitle('', 'x'), '');
+});

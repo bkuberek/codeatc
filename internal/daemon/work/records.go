@@ -201,18 +201,20 @@ func (f frontMatter) list(key string) []string {
 	return v
 }
 
-// splitFrontMatter separates YAML (---) or TOML (+++) front matter from the body.
+// splitFrontMatter separates YAML (---) or TOML (+++) front matter from the body. A byte order mark before it, and
+// spaces after a fence, do not hide it: the body never starts with the front matter's text.
 func splitFrontMatter(text string) (frontMatter, string) {
+	text = strings.TrimPrefix(text, "\ufeff")
 	for _, fence := range []string{"---", "+++"} {
-		if !strings.HasPrefix(text, fence+"\n") {
+		first, rest, ok := strings.Cut(text, "\n")
+		if !ok || strings.TrimRight(first, " \t") != fence {
 			continue
 		}
-		rest := text[len(fence)+1:]
 		end := -1
 		lines := strings.SplitAfter(rest, "\n")
 		offset := 0
 		for _, line := range lines {
-			trimmed := strings.TrimRight(line, "\n")
+			trimmed := strings.TrimRight(line, " \t\n")
 			if trimmed == fence || (fence == "---" && trimmed == "...") {
 				end = offset
 				break

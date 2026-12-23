@@ -85,7 +85,10 @@ func newWorkWorld(t *testing.T) *workWorld {
 // The task files of the disposable checkout: one file per task in each form the reader takes, with a body that tries
 // what a hostile tracker might.
 var taskFiles = map[string]string{
-	"A5-work.md":         "---\nstatus: in progress\nowner: lab-console-worker-7\npriority: 1\nlabels: [ui, work]\n---\n# A5 Work view\n\n- [x] specs\n- [x] labd readers\n- [ ] browser test\n",
+	"A5-work.md": "---\nstatus: in progress\nowner: lab-console-worker-7\npriority: 1\nlabels: [ui, work]\n---\n# A5 Work view\n\n- [x] specs\n- [x] labd readers\n- [ ] browser test\n\n" +
+		"## Plan\n\nThe view reads the tracker **while someone looks**, as [the spec](https://example.com/work) says.\n\n" +
+		"| Step | Who | Done |\n|:---|---|:-:|\n| Specs | `alpha` | yes |\n| Readers | **worker** | yes |\n| Browser test | a \\| b | no |\n\n" +
+		"### Code\n\n```go\nfunc main() { fmt.Println(\"<b>not bold</b>\") }\n```\n\n---\n\n1. first\n2. second\n",
 	"A4-stats.md":        "# A4 Stats panels\n\n**Status: Done December 20, 2026.**\n",
 	"F2-file-browser.md": "---\nstatus: queued\npriority: 2\ndepends_on: [A5-work]\n---\n# F2 File browser\n",
 	"D1-private-repo.md": "---\nstatus: ready\npriority: 1\n---\n# D1 Private repository\n\nMove the findings out of the public specs.\n",

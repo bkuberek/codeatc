@@ -2,9 +2,10 @@
 // requests and messages are text that an agent wrote, so they are never turned into markup. parse reads the text into a
 // tree of plain objects, and build makes DOM nodes from the tree with document.createElement, createTextNode and
 // textContent only: nothing here assigns innerHTML or outerHTML or calls insertAdjacentHTML, so no markup in the text
-// becomes markup on the page. Supported: paragraphs, line breaks, headings (as bold lines), *emphasis*, **strong**,
-// `code`, fenced code blocks, bulleted and numbered lists, block quotes and links. Anything else (raw HTML, images,
-// tables, rules) shows as its text.
+// becomes markup on the page. Supported: paragraphs, line breaks, headings (h3 to h6, below the page's own), *emphasis*,
+// **strong**, `code`, fenced code blocks, bulleted and numbered lists, checklists (- [ ] and - [x], with a box that says
+// done or not done), tables (a header row, a delimiter row, and rows; a cell's \| is a pipe), rules, block quotes and
+// links. Anything else (raw HTML, images) shows as its text.
 //
 // Links: [text](url), <url> and a bare http:// or https:// URL in running text become links only when the URL parses
 // (new URL) as an absolute http: or https: URL with a host and no credentials; anything else (javascript:, data:,
@@ -12,8 +13,9 @@
 // rel="noopener noreferrer", and the link's host follows its text in muted type, so a link's text cannot hide where it
 // goes. The tree has no DOM in it, so node tests it (`node --test web/app`).
 //
-// A tree node is {tag, text?, href?, host?, start?, cls?, children?}. tag '#text' is a text node; the others are
-// 'p', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote' and 'a'.
+// A tree node is {tag, text?, href?, host?, start?, cls?, label?, children?}. tag '#text' is a text node; the others are
+// 'p', 'h3' to 'h6', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote', 'hr', 'div', 'table', 'thead',
+// 'tbody', 'tr', 'th', 'td', 'span' and 'a'. A node with a label is an image of its label for a screen reader.
 (function (root) {
   'use strict';
 
@@ -294,13 +296,63 @@
   var HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
   var QUOTE = /^ {0,3}>/;
   var ITEM = /^( *)([-*+]|\d{1,9}[.)])([ \t]+)(.*)$/;
+  var RULE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
+  var DELIMITER = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
+  var TASK = /^\[([ xX])\][ \t]+(.*)$/;
+  var MAX_COLUMNS = 50;
+  var MAX_ROWS = 1000;
+
+  // cells splits a table row at its pipes; a \| is a pipe of the cell's text, and the row's outer pipes are optional.
+  function cells(line) {
+    var s = line.trim();
+    if (s.charAt(0) === '|') s = s.slice(1);
+    if (s.charAt(s.length - 1) === '|' && s.charAt(s.length - 2) !== '\\') s = s.slice(0, -1);
+    var out = [], buf = '';
+    for (var i = 0; i < s.length; i++) {
+      var c = s.charAt(i);
+      if (c === '\\' && s.charAt(i + 1) === '|') { buf += '|'; i++; continue; }
+      if (c === '|') { out.push(buf.trim()); buf = ''; continue; }
+      buf += c;
+    }
+    out.push(buf.trim());
+    return out;
+  }
+
+  // tableAt says whether a table starts at lines[i]: a row with a pipe, then a delimiter row with as many columns.
+  function tableAt(lines, i) {
+    if (i + 1 >= lines.length || lines[i].indexOf('|') < 0 || lines[i + 1].indexOf('|') < 0 || !DELIMITER.test(lines[i + 1])) return false;
+    return cells(lines[i]).length === cells(lines[i + 1]).length;
+  }
+
+  // parseTable reads the table at lines[start]: its header, its alignments and its rows, up to a blank line or a line
+  // with no pipe. A row with fewer cells is filled, one with more is cut, as GitHub does.
+  function parseTable(lines, start) {
+    var head = cells(lines[start]).slice(0, MAX_COLUMNS);
+    var align = cells(lines[start + 1]).slice(0, MAX_COLUMNS).map(function (d) {
+      var l = d.charAt(0) === ':', r = d.charAt(d.length - 1) === ':';
+      return l && r ? 'md-center' : r ? 'md-right' : '';
+    });
+    function row(tag, values) {
+      return node('tr', head.map(function (_, c) {
+        var extra = align[c] ? { cls: align[c] } : null;
+        return node(tag, parseInline(values[c] || '', 1, false), extra);
+      }));
+    }
+    var rows = [], i = start + 2;
+    while (i < lines.length && !isBlank(lines[i]) && lines[i].indexOf('|') >= 0 && rows.length < MAX_ROWS) {
+      rows.push(row('td', cells(lines[i])));
+      i++;
+    }
+    var table = node('table', [node('thead', [row('th', head)])].concat(rows.length ? [node('tbody', rows)] : []));
+    return { node: node('div', [table], { cls: 'md-table' }), next: i };
+  }
 
   function indentOf(line) { return /^ */.exec(line.replace(/\t/g, '    '))[0].length; }
   function isBlank(line) { return !/\S/.test(line); }
 
   // startsBlock says whether a line begins a block that may interrupt a paragraph.
   function startsBlock(line) {
-    if (FENCE.test(line) || HEADING.test(line) || QUOTE.test(line)) return true;
+    if (FENCE.test(line) || HEADING.test(line) || QUOTE.test(line) || RULE.test(line)) return true;
     var m = ITEM.exec(line);
     if (!m || !m[4]) return false;
     return /^[-*+]/.test(m[2]) || /^1[.)]$/.test(m[2]);
@@ -338,8 +390,17 @@
       }
       var hd = HEADING.exec(line);
       if (hd) {
-        out.push(node('p', [node('strong', parseInline(hd[1], 1, false))], { cls: 'md-heading' }));
+        // # is h3, ## h4, ### h5 and the rest h6: the page's own headings stay above the text's.
+        var level = /^ {0,3}(#+)/.exec(line)[1].length;
+        out.push(node('h' + Math.min(6, level + 2), parseInline(hd[1], 1, false), { cls: 'md-heading' }));
         i++;
+        continue;
+      }
+      if (RULE.test(line)) { out.push(node('hr')); i++; continue; }
+      if (tableAt(lines, i)) {
+        var tb = parseTable(lines, i);
+        out.push(tb.node);
+        i = tb.next;
         continue;
       }
       if (QUOTE.test(line)) {
@@ -361,7 +422,7 @@
         continue;
       }
       var para = [];
-      while (i < lines.length && !isBlank(lines[i]) && (!para.length || !startsBlock(lines[i]))) { para.push(lines[i]); i++; }
+      while (i < lines.length && !isBlank(lines[i]) && (!para.length || (!startsBlock(lines[i]) && !tableAt(lines, i)))) { para.push(lines[i]); i++; }
       out.push(paragraph(para, depth));
     }
     return out;
@@ -377,14 +438,16 @@
   function parseList(lines, start, depth) {
     var first = ITEM.exec(lines[start].replace(/\t/g, '    '));
     var base = first[1].length, ordered = /^\d/.test(first[2]);
-    var items = [], i = start;
+    var items = [], i = start, tasks = 0;
     var startNo = ordered ? parseInt(first[2], 10) : 1;
     while (i < lines.length) {
       var line = lines[i].replace(/\t/g, '    ');
       var m = ITEM.exec(line);
       if (!m || !m[4] || m[1].length !== base || /^\d/.test(m[2]) !== ordered) break;
       var contentAt = m[1].length + m[2].length + m[3].length;
-      var body = [m[4]];
+      // A checklist item, - [ ] or - [x], starts with a box that says whether it is done.
+      var task = TASK.exec(m[4]);
+      var body = [task ? task[2] : m[4]];
       i++;
       while (i < lines.length) {
         var next = lines[i].replace(/\t/g, '    ');
@@ -403,9 +466,17 @@
       }
       var kids = parseBlocks(body, depth + 1);
       if (kids.length === 1 && kids[0].tag === 'p' && !kids[0].cls) kids = kids[0].children; // a tight item is its text
-      items.push(node('li', kids));
+      if (task) {
+        var done = task[1] !== ' ';
+        tasks++;
+        kids = [node('span', [text(done ? '\u2611' : '\u2610')], { cls: 'md-check', label: done ? 'done' : 'not done' }), text(' ')].concat(kids);
+        items.push(node('li', kids, { cls: done ? 'md-task done' : 'md-task' }));
+      } else {
+        items.push(node('li', kids));
+      }
     }
-    var extra = ordered && startNo !== 1 && startNo < 1000000000 ? { start: startNo } : null;
+    var extra = ordered && startNo !== 1 && startNo < 1000000000 ? { start: startNo } : {};
+    if (tasks === items.length) extra.cls = 'md-tasks';
     return { node: node(ordered ? 'ol' : 'ul', items, extra), next: i };
   }
 
@@ -460,6 +531,7 @@
         el.setAttribute('class', 'md-link');
       }
       if (n.start !== undefined) el.setAttribute('start', String(n.start));
+      if (n.label) { el.setAttribute('role', 'img'); el.setAttribute('aria-label', n.label); }
       (n.children || []).forEach(function (c) { el.appendChild(make(c)); });
       if (n.tag === 'code' && opts.code) return opts.code(textOf(n), el) || el;
       if (n.tag === 'a' && !n.bare) {

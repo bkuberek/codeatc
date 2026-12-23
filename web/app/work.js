@@ -149,6 +149,41 @@
     return { sectors: sectors, keyOf: keyOf };
   }
 
+  // LEDGER_HEAD is how atcd writes a ledger row's body (work.md, "One table"): a two-column table of the row's cells.
+  var LEDGER_HEAD = /^\| Column \| Value \|\r?\n\|---\|---\|\r?\n/;
+
+  // ledgerFields reads a ledger row's body into its fields, [{name, value}], each value markdown with its pipes
+  // restored; null when the body is not a ledger row's.
+  function ledgerFields(body) {
+    var s = String(body || '');
+    var head = LEDGER_HEAD.exec(s);
+    if (!head) return null;
+    var out = [];
+    s.slice(head[0].length).split(/\r?\n/).forEach(function (line) {
+      if (!/^\|.*\|\s*$/.test(line)) return;
+      var inner = line.replace(/\s*$/, '').slice(1, -1);
+      var parts = [], buf = '';
+      for (var i = 0; i < inner.length; i++) {
+        var c = inner.charAt(i);
+        if (c === '\\' && inner.charAt(i + 1) === '|') { buf += '|'; i++; continue; }
+        if (c === '|') { parts.push(buf); buf = ''; continue; }
+        buf += c;
+      }
+      parts.push(buf);
+      if (parts.length < 2) return;
+      out.push({ name: parts[0].trim(), value: parts.slice(1).join('|').trim() });
+    });
+    return out;
+  }
+
+  // bodyWithoutTitle is an item's body without a first heading that only repeats its title, which the sheet shows above.
+  function bodyWithoutTitle(body, title) {
+    var s = String(body || '');
+    var m = /^\s*#{1,6}[ \t]+(.*?)[ \t#]*(?:\r?\n|$)/.exec(s);
+    if (m && title && m[1].trim() === String(title).trim()) s = s.slice(m[0].length);
+    return /\S/.test(s) ? s : '';
+  }
+
   // choices lists the distinct labels and assignees of the items, for the filters.
   function choices(items) {
     var labels = {}, assignees = {};
@@ -237,7 +272,7 @@
     STATES: STATES, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
-    radarShown: radarShown, radarGroups: radarGroups, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
+    radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
@@ -597,13 +632,24 @@
             note ? h('div', { class: 'work-note', text: note }) : null);
         })));
       }
-      if ((item.checklist || []).length) {
+      // The checklist is the body's own when the body is shown, so it shows once.
+      var body = bodyWithoutTitle(item.body, item.title);
+      if ((item.checklist || []).length && !body) {
         content.appendChild(h('h3', { text: 'Checklist' }));
         content.appendChild(h('ul', { class: 'work-checklist' }, item.checklist.map(function (c) {
           return h('li', { class: c.done ? 'done' : '' }, h('span', { 'aria-hidden': 'true', text: c.done ? '☑ ' : '☐ ' }), c.text);
         })));
       }
-      if (item.body) content.appendChild(root.LabMarkdown.render(item.body));
+      // The body is markdown, rendered safe; a ledger row's is its cells, a field each with its value's markdown.
+      var fields = body ? ledgerFields(body) : null;
+      if (fields) {
+        content.appendChild(h('h3', { text: 'Row' }));
+        content.appendChild(h('dl', { class: 'work-fields' }, fields.map(function (f) {
+          return [h('dt', { text: f.name }), h('dd', null, f.value ? root.LabMarkdown.render(f.value) : '')];
+        })));
+      } else if (body) {
+        content.appendChild(root.LabMarkdown.render(body));
+      }
       if (err) content.appendChild(h('p', { class: 'note', text: 'The body could not be read: ' + UI.messageOf(err) }));
     }
 

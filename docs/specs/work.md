@@ -162,7 +162,7 @@ The glob's matches, sorted by path. The ID is the file's stem; the title the fir
 3. **Checkboxes** (`- [ ]`, `- [x]`, `* [ ]`, with any indentation): none checked → `todo`, some → `in_progress`, all → `done`, with the label `checklist`.
 4. **Nothing**: `unknown`, with the label `no status`.
 
-Checkboxes always give `progress`, and the detail's `checklist` lists them, each with its text. The body of the detail is the file without its front matter.
+Checkboxes always give `progress`, and the detail's `checklist` lists them, each with its text. The body of the detail is the file without its front matter: a byte order mark before it, Windows line ends and spaces after a fence do not keep it in.
 
 ### One table
 
@@ -175,7 +175,7 @@ The file holds markdown tables. A table is an item table when its header row has
 - **Assignee**: the `columns.owner` column when set, else the nearest `##` heading above the table.
 - A row under a heading named `Landed` or `Done` (case ignored) is `done` whatever its cell says.
 
-A row whose ID is empty is skipped. The detail of a row is the row itself as a two-column table of header and cell.
+A row whose ID is empty is skipped. The detail of a row is the row itself as a two-column table of header and cell (`| Column | Value |`, with `\|` for a pipe in a cell), which the sheet shows as a definition list: each header a term and its cell's markdown rendered beside it.
 
 ### The state table
 
@@ -262,7 +262,7 @@ The page shows the items in one of three views, **List**, **Columns** and **Rada
 - **List.** The same items as rows, sortable by ID, priority, state, updated and session; the default on a phone (up to 720 px), where rows are cards.
 - **Radar.** The items the columns show (the filters apply, done keeps its last 7 days and 30 most recent, canceled shows only when the state filter names it) as blips on the [sessions radar's](./console-api.md#the-radar) scope, with its look, card, keyboard, text alternative and motion rules. The distance is the state: backlog and unknown on the outer ring (0.9), to do inside it (0.74), in progress mid-way (0.52) and further in as its checklist fills (to 0.32), blocked held mid-way in Beacon with a pulsing ring, in review near the centre (0.16), done at the centre, faint. The distance says the state, so the angle says what an item is about: a sector per first label, the 7 most common in name order, then "other labels" and "no label" ("every item" when no item has a label), each named with its count; inside its sector an item's place comes from a hash of its ID. A blip is a dot in the state's colour (backlog faint Ink, to do Ink 300, in progress Radar, blocked Beacon, in review Sky, done faint Radar), with a light ring when a live session works on it and a dot of each such session's provider colour. The card shows the state, priority and readiness, the ID and title, the checklist's bar, the latest note, the sessions as chips, the labels and the assignee; a click or Enter opens the item's sheet. Labels go to the items with live sessions first, then the most recently updated, at most 14 when there are more than 300 blips, so a ledger of a thousand items stays readable; the canvas keeps a full update of 1,000 blips under 10 ms.
 - **Filters.** Text (ID and title), state, label, assignee, "has a session", "no session", "ready only". The choices and the view persist in `localStorage` (`lab-ui-project-work`).
-- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the checklist, the body as safe markdown (`markdown.js`: no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`), and the sessions on it with their notes. Escape and the close button close it.
+- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the body as safe markdown (`markdown.js`, the renderer of messages and owner requests: headings, lists, checklists, tables, code, rules, quotes and links; no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`) without a first heading that repeats the title, the checklist on its own only when there is no body (a body shows its own), a ledger row's cells as a definition list with each cell's markdown rendered, and the sessions on it with their notes. Escape and the close button close it.
 - **Sessions on no item.** A closed section below, listing the live sessions the join left out.
 - **None.** A project whose tracker is `none` shows the sessions with their `atc_progress` items and notes, grouped by item, and a line that a tracker can be chosen in Settings.
 
