@@ -254,6 +254,12 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				}
 				time.Sleep(400 * time.Millisecond)
 				shoot("-full")
+				// A redraw of the page (here a state chip, as a refresh does) keeps the radar full screen.
+				read(`document.querySelector('.chip').click(), document.querySelector('.chip').click(), ''`)
+				time.Sleep(300 * time.Millisecond)
+				if got := read(`String(document.querySelector('.radar-frame').classList.contains('radar-max') && document.querySelector('.radar-frame').isConnected && (document.fullscreenElement === null || document.fullscreenElement === document.querySelector('.radar-frame')))`); got != "true" {
+					t.Error("a redraw of the page took the radar out of full screen")
+				}
 				read(`document.querySelector('.radar-full').click(), ''`)
 				waitFor(`!document.querySelector('.radar-frame').classList.contains('radar-max') && document.querySelector('.radar-full').getAttribute('aria-label') === 'Full screen'`)
 

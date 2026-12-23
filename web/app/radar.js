@@ -188,8 +188,23 @@
       fullButton.title = full ? 'Exit full screen (F or Esc)' : 'Full screen (F)';
       fullButton.setAttribute('aria-pressed', full ? 'true' : 'false');
     }
+    // While full screen the frame lives under <body>, with a placeholder where it was, so a page that redraws its
+    // content (a refresh of the list or of the Work page) cannot detach it: a detached element leaves full screen.
+    var placeholder = root.document.createComment('radar');
+    function lift() {
+      if (frameEl.parentNode === root.document.body) return;
+      if (frameEl.parentNode) frameEl.parentNode.replaceChild(placeholder, frameEl);
+      root.document.body.appendChild(frameEl);
+    }
+    function lower() {
+      if (frameEl.parentNode !== root.document.body) return;
+      if (placeholder.parentNode) placeholder.parentNode.replaceChild(frameEl, placeholder);
+      else node.insertBefore(frameEl, caption);
+    }
     function setFull(on) {
+      if (on) lift();
       frameEl.classList.toggle('radar-max', on);
+      if (!on) lower();
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
       labelFull();
       W = 0; resize(); redraw();
@@ -201,6 +216,7 @@
         else setFull(false);
         return;
       }
+      lift();
       if (frameEl.requestFullscreen) {
         frameEl.requestFullscreen({ navigationUI: 'hide' }).then(function () { setFull(true); }, function () { setFull(true); });
       } else setFull(true);
