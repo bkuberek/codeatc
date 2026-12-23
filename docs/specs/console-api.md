@@ -92,14 +92,14 @@ The answer of `GET` and `PATCH`:
   },
   "set": ["time_zone", "default_coordinator_machine"],
   "defaults": {"default_worker_cap": 2, "memory_floor_bytes": 4294967296, "new_machines_run_workers": false},
-  "console": {"mode": "fleet", "access": "tailscale", "base_url": "https://console.example.ts.net", "version": "0.2.30"}
+  "console": {"mode": "fleet", "access": "tailscale", "base_url": "https://console.example.ts.net", "version": "0.2.30", "commit": "a830cb4", "built": "2026-01-02T10:00:00Z"}
 }
 ```
 
 - `settings` holds the value each setting has now: the stored one, or the default. `default_coordinator_machine` is the machine (`{"id", "name"}`) a coordinator of a project with no machine of its own would start on now, or `null` when there is none.
 - `set` names the settings with a stored row, so the page shows which are defaults.
 - `defaults` holds what a reset gives; `time_zone` has none.
-- `console` holds the bootstrap settings the owner may want to see: the mode, the access provider, the base URL (`ATC_TOWER_BASE_URL`, or the address of the request when it is unset), `base_url_set` (whether the variable is set) and the console's version. No other variable, and never a secret.
+- `console` holds the bootstrap settings the owner may want to see: the mode, the access provider, the base URL (`ATC_TOWER_BASE_URL`, or the address of the request when it is unset), `base_url_set` (whether the variable is set) the console's version, and its build's `commit` and `built` date (`none` and `unknown` for a build without them). No other variable, and never a secret.
 - In a `PATCH`, `default_coordinator_machine` is a machine's ID or name; it is stored as the ID.
 - A change runs the modules' settings hooks inside its transaction, and writes `console.settings_changed` with the owner as actor ([data-model.md](./data-model.md#settings)); a hook's error rolls it back. The console's memory changes after the transaction commits, and a new `time_zone` moves the next retention run at once.
 
@@ -363,6 +363,8 @@ The requests module (`internal/console/requests`) adds the routes of [owner-requ
 The schedules module (`internal/console/schedules`) adds the routes of [schedules.md](./schedules.md#owner-routes): `GET` and `POST /v1/schedules`, `POST /v1/schedules/preview`, `GET`, `PATCH` and `DELETE /v1/schedules/{schedule}`, `GET /v1/schedules/{schedule}/runs`, and `POST /v1/schedules/{schedule}/pause`, `/resume` and `/run`. They follow the rules above, and add the code `name_taken` (409). They are the only way to change a schedule: `atc schedule` and the MCP tool `atc_schedules` only read ([schedules.md](./schedules.md#why-browser-only)).
 
 ## Web UI
+
+**Versions.** The UI shows the console's version (`atc-tower`) in a quiet footer on a desk, under "Signed in as" in the More menu on a phone, and on Settings, "This console", with the build's commit and date. It reads `console` from `GET /v1/settings` once and keeps it, so a page that needs the version adds no request. A release version (`1.2.3`, with or without a leading `v` or a pre-release) links to `https://github.com/bkuberek/codeatc/releases/tag/v<version>` in a new tab; `dev` and `0.0.0-SNAPSHOT` builds show the text with no link. The Machines page (list and detail) shows each machine's atcd (`labd_version`) and a subtle badge when it differs from the console's: "update available" when atcd is older, "newer than console" when it is newer; a version that is not a release gets no badge.
 
 The web UI (`internal/console/webui`, files in `web/app`) is a console module that takes over `GET /`. It is vanilla JavaScript with no build step, installable on a phone as an app: one page whose views the hash selects (`#/` the session table, `#/sessions/{handle}`, `#/sessions/{handle}/pane`, `#/machines[/{id}]`, `#/projects[/{id}]`, `#/inbox`, `#/threads[/{id}]`, `#/approvals`, `#/schedules[/{name}]`, `#/usage`, `#/switches`, `#/settings`), and a second page for the terminal. The UI writes a session's handle in the links it makes; a lane ID in place of a handle still opens the session. The hash may end with a query, which the inbox and the threads keep their filter in (`#/inbox?project=lab&lane=01JF2...&unread=1`), and from which the Usage page takes a machine or a project filter (`#/usage?machine=beta`, `#/usage?project=codeatc`: `LabUsage.mount` takes it as `opts.scope`, sets that filter, clears the other, opens the Usage tab and saves the choice as the filters do). Both need the owner's session like any route; only the manifest and the logo's icons under `/ui/brand/` need the access provider's gate alone.
 

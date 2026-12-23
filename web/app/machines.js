@@ -6,6 +6,19 @@
   var h = U.h;
 
   var STATUS_KIND = { reachable: 'ok', unreachable: 'bad', revoked: 'dim' };
+  // atcdCell is a machine's atcd version, with a subtle badge when it differs from the console's.
+  function atcdCell(m, consoleVersion) {
+    var b = flagBadge(U.atcdFlag(consoleVersion, m.labd_version));
+    return h('span', null, m.labd_version || '', b ? ' ' : null, b);
+  }
+
+  function flagBadge(flag) {
+    if (!flag) return null;
+    var b = UI.badge(flag.text, flag.kind);
+    b.title = flag.title;
+    return b;
+  }
+
   function statusBadge(m) { return UI.badge(m.status, STATUS_KIND[m.status] || 'muted'); }
 
   function addMachineDialog() {
@@ -47,7 +60,7 @@
     host.appendChild(body);
 
     function load() {
-      return Promise.all([API.machines(false), API.joinTokens().then(function (r) { return r.join_tokens || []; }, function () { return []; })]).then(function (r) {
+      return Promise.all([API.machines(false), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.joinTokens().then(function (r) { return r.join_tokens || []; }, function () { return []; })]).then(function (r) {
         U.clear(body);
         var now = Date.now();
         body.appendChild(UI.table([
@@ -55,16 +68,16 @@
           { label: 'Status', cell: function (m) { return h('span', null, statusBadge(m), (m.warnings || []).length ? UI.badge((m.warnings || []).length + ' warning' + (m.warnings.length > 1 ? 's' : ''), 'warn') : null); } },
           { label: 'Sessions', cell: function (m) { return m.live_sessions; } },
           { label: 'System', cell: function (m) { return [m.os, m.arch].filter(Boolean).join('/'); } },
-          { label: 'atcd', cell: function (m) { return m.labd_version || ''; } },
+          { label: 'atcd', cell: function (m) { return atcdCell(m, r[1]); } },
           { label: 'Heard', cell: function (m) { return U.ago(m.last_beat_at, now); } },
         ], r[0].machines || [], { empty: 'No machine has joined yet.' }));
-        if (r[1].length) {
+        if (r[2].length) {
           body.appendChild(UI.panel('Join tokens waiting to be used', UI.table([
             { label: 'Machine', cell: function (g) { return g.machine_name; } },
             { label: 'Made', cell: function (g) { return U.ago(g.created_at, now) + ' ago'; } },
             { label: 'Expires in', cell: function (g) { return U.until(g.expires_at, now); } },
             { label: '', cls: 'row-actions', cell: function (g) { return h('button', { class: 'btn small danger-text', type: 'button', text: 'Revoke', onclick: function () { UI.run(API.revokeJoinToken(g.id), 'Token revoked.').then(load); } }); } },
-          ], r[1])));
+          ], r[2])));
         }
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
@@ -131,7 +144,7 @@
     host.appendChild(body);
 
     function load() {
-      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id)]).then(function (r) {
+      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; })]).then(function (r) {
         var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
         var now = Date.now();
         U.clear(head);
@@ -153,7 +166,7 @@
         rows.appendChild(UI.panel('Details', UI.facts([
           ['Heard', m.last_beat_at ? U.ago(m.last_beat_at, now) + ' ago' : 'never'],
           ['System', [m.os, m.arch].filter(Boolean).join('/')],
-          ['atcd', m.labd_version ? m.labd_version + (m.protocol ? ' (protocol ' + m.protocol + ')' : '') : ''],
+          ['atcd', m.labd_version ? h('span', null, m.labd_version + (m.protocol ? ' (protocol ' + m.protocol + ')' : ''), ' ', flagBadge(U.atcdFlag(r[4], m.labd_version))) : ''],
           ['Takes workers', m.allow_workers ? 'yes' : 'no'],
           ['Worker cap', m.effective_worker_cap + (m.worker_cap === null || m.worker_cap === undefined ? ' (the default)' : '')],
           ['Has capacity', m.capacity_available ? 'yes' : 'no'],

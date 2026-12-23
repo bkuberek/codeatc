@@ -71,6 +71,14 @@
     }));
     app.appendChild(nav);
     app.appendChild(main);
+    // A quiet footer with the console's version, on a desk; a phone has it in the More menu.
+    var footer = h('footer', { class: 'app-footer' });
+    app.appendChild(footer);
+    var consoleVersion = '';
+    API.consoleInfo().then(function (c) {
+      consoleVersion = c.version || '';
+      footer.appendChild(h('span', null, 'atc-tower ', UI.versionLink(consoleVersion)));
+    }, function () { /* the footer stays empty */ });
 
     // --- the tab bar of a phone ---
     function tab(node, name, label, iconName) {
@@ -99,7 +107,8 @@
       UI.sheet('More', h('div', { class: 'sheet-menu' },
         h('div', { class: 'sheet-account' },
           UI.brandMark(36),
-          h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }))),
+          h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }),
+            consoleVersion ? h('div', { class: 'sub sheet-version' }, 'atc-tower ', UI.versionLink(consoleVersion)) : null)),
         h('nav', { class: 'sheet-list', 'aria-label': 'More sections' }, items),
         h('button', { class: 'sheet-item danger-text', type: 'button', onclick: signOut }, UI.icon('signout'), h('span', { class: 'grow', text: 'Sign out' }))));
     }

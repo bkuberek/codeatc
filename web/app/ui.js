@@ -377,6 +377,14 @@
       h('table', { class: 'rows' + (opts.cls ? ' ' + opts.cls : '') }, h('thead', null, head), h('tbody', null, body)));
   }
 
+  // versionLink shows a version: a link to its release page, opening in a new tab, for a release; plain text for a dev build.
+  function versionLink(version) {
+    if (!version) return null;
+    var url = U.releaseURL(version);
+    return url ? h('a', { class: 'version', href: url, target: '_blank', rel: 'noopener noreferrer', text: version, title: 'Release notes for ' + version })
+      : h('span', { class: 'version', text: version });
+  }
+
   // facts is a definition list of label and value pairs; a pair with an empty value is left out.
   function facts(pairs) {
     var dl = h('dl', { class: 'facts' });
@@ -452,7 +460,7 @@
 
   root.LabUI = {
     toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
-    projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts,
+    projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };
 })(window);
