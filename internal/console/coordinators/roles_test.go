@@ -273,9 +273,11 @@ func TestAdoptAndReleaseAStandingRole(t *testing.T) {
 	if _, _, err := r.st.EndSession(t.Context(), lane, store.EndParams{Reason: store.EndExited, Actor: store.SystemActor}); err != nil {
 		t.Fatal(err)
 	}
-	eventually(t, "the adopted planner to be let go", func() bool {
+	// The console clears the role's lane in one transaction and tells the owner after it commits, so the lane being
+	// clear does not mean the notice is stored yet: wait for the notice itself, then check it was sent only once.
+	eventually(t, "the adopted planner to be let go and the owner told", func() bool {
 		role, err := r.st.FindRole(t.Context(), p.ID, "planner")
-		return err == nil && role.LaneID == nil
+		return err == nil && role.LaneID == nil && r.noticesWith("The planner role of lyra") == 1
 	})
 	if s, _ := r.st.GetSession(t.Context(), lane); s.Role != store.RoleDriven || s.State != store.StateEnded {
 		t.Errorf("ended adopted session = %s %s", s.Role, s.State)
