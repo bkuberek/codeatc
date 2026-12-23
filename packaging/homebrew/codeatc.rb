@@ -35,7 +35,7 @@ class Codeatc < Formula
 
   def install
     bin.install "atc-tower", "atcd", "atc"
-    # lab, a symbolic link to atc, kept until v0.4.0 (an install of Lab Console upgrades in place).
+    # lab, a symbolic link to atc, kept until v1.0.0 (an install of Lab Console upgrades in place).
     bin.install_symlink "atc" => "lab"
   end
 

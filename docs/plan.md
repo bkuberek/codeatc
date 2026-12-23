@@ -17,7 +17,7 @@ The capabilities the phases start from (discovery, launching and attaching, mess
 
 ### D1: rename (done)
 
-The binaries are `atc-tower`, `atcd` and `atc`, the module is `github.com/bkuberek/codeatc`, and the environment variables, directories, tmux socket, MCP tool names, message header and service labels carry the new names. Every old name keeps working through v0.3.x and goes in v0.4.0 ([deployment.md, "Renamed from Lab Console"](./specs/deployment.md#renamed-from-lab-console)).
+The binaries are `atc-tower`, `atcd` and `atc`, the module is `github.com/bkuberek/codeatc`, and the environment variables, directories, tmux socket, MCP tool names, message header and service labels carry the new names. Every old name keeps working until v1.0.0 ([deployment.md, "Renamed from Lab Console"](./specs/deployment.md#renamed-from-lab-console)).
 
 ### D2: publish preparation (in progress)
 

@@ -71,7 +71,7 @@ func TestLaunchInTheCheckoutOnTheManagedSocket(t *testing.T) {
 	for key, want := range map[string]string{
 		"ATC_LANE_ID": item.LaneID, "ATC_HANDLE": item.Handle, "ATC_GENERATION": "1", "ATC_LAUNCH_ID": item.LaunchID, "ATC_ROLE": "worker",
 		"ATC_PROJECT": "demo", "ATC_MACHINE": "testbox", "CODEX_HOME": r.codexHome, "HOME": r.home,
-		// The old names, until v0.4.0 (deployment.md, "Old environment names").
+		// The old names, until v1.0.0 (deployment.md, "Old environment names").
 		"LAB_LANE_ID": item.LaneID, "LAB_HANDLE": item.Handle, "LAB_GENERATION": "1", "LAB_LAUNCH_ID": item.LaunchID,
 		"LAB_ROLE": "worker", "LAB_PROJECT": "demo", "LAB_MACHINE": "testbox",
 	} {

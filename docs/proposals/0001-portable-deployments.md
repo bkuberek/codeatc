@@ -32,7 +32,7 @@ The product is published as **CodeATC**: air traffic control for your AI coding 
 
 The rename happens in phase D, with the publish, so the homelab moves once:
 
-| Today | CodeATC | Compatibility for one minor release |
+| Today | CodeATC | Compatibility until v1.0.0 |
 |---|---|---|
 | The private repository `lab-console` and its module path | `github.com/bkuberek/codeatc` ([P8](#open-decisions)) | The private repository is archived as `lab-console-private` |
 | `lab-console` (the console server) | `atc-tower` | — |
@@ -272,7 +272,7 @@ Each phase is a release, and the fleet that ran Lab Console before this proposal
 | Phase A | **Set `LAB_CONSOLE_BASE_URL` and `LAB_CONSOLE_TIME_ZONE=America/New_York` in the console's environment, wherever the owner's configuration management writes it.** Both are ignored by the current version, so this is safe to roll out first. | In Settings, set the worker caps (`alpha` 6, `beta` 3, `gamma` 2, `delta` 1) and the default coordinator machine (`alpha`). After the first start, `LAB_CONSOLE_TIME_ZONE` can be removed. |
 | Phase B (storage) | **Take a `pg_dump` of the console's database.** `LAB_CONSOLE_DATABASE_URL` stays the `postgres://` URL, so the console stays on Postgres. | The new Postgres migrations have run (the console logs its schema version). Nothing else changes. |
 | Phase C | Nothing. | Optionally, replace the hand-copied units with `labd setup` and `lab-console setup console`. The old units keep working. |
-| Phase D (publish and rename) | **Point the install pins at `github.com/bkuberek/codeatc` v0.3.0, and rename the services in the owner's configuration management: `lab-console` to `atc-tower`, `labd` to `atcd`, and the env vars to `ATC_*` (the old names keep working for one minor release).** | `atcd` adopts the running `lab-*` sessions, so no agent restarts. Restart coordinators when convenient to get the `atc_*` tool names. Remove the GitHub token that installs needed for the private repository. |
+| Phase D (publish and rename) | **Point the install pins at `github.com/bkuberek/codeatc` v0.3.0, and rename the services in the owner's configuration management: `lab-console` to `atc-tower`, `labd` to `atcd`, and the env vars to `ATC_*` (the old names keep working until v1.0.0).** | `atcd` adopts the running `lab-*` sessions, so no agent restarts. Restart coordinators when convenient to get the `atc_*` tool names. Remove the GitHub token that installs needed for the private repository. |
 
 ## Plan
 

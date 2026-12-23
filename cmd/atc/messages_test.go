@@ -369,7 +369,7 @@ func TestMCPServesTheTwoTools(t *testing.T) {
 	}
 }
 
-// Started as lab, through the symbolic link kept until v0.4.0, atc mcp lists every tool under its old name too, and
+// Started as lab, through the symbolic link kept until v1.0.0, atc mcp lists every tool under its old name too, and
 // a call by the old name works whatever the server was started as (deployment.md, "Old MCP tool names").
 func TestMCPStartedAsLabListsTheOldNames(t *testing.T) {
 	f := startFakeLabd(t)

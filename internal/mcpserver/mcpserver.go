@@ -55,7 +55,7 @@ type Server struct {
 	aliases bool
 }
 
-// The tool names before the rename to CodeATC: a call to lab_<name> runs atc_<name> until v0.4.0 (deployment.md,
+// The tool names before the rename to CodeATC: a call to lab_<name> runs atc_<name> until v1.0.0 (deployment.md,
 // "Old MCP tool names").
 const (
 	toolPrefix    = "atc_"
@@ -226,7 +226,7 @@ func (s *Server) list() map[string]any {
 					schema = json.RawMessage(`{"type":"object"}`)
 				}
 				tools = append(tools, map[string]any{"name": oldToolPrefix + rest,
-					"description": "Alias of " + t.Name + ", kept until v0.4.0.", "inputSchema": schema})
+					"description": "Alias of " + t.Name + ", kept until v1.0.0.", "inputSchema": schema})
 			}
 		}
 	}

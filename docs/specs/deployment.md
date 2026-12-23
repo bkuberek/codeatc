@@ -313,9 +313,9 @@ Of the [local mode release checks](../proposals/0001-portable-deployments.md#loc
 
 ## Renamed from Lab Console
 
-Phase D renames the product to CodeATC ([proposal 0001](../proposals/0001-portable-deployments.md#name)). An install of Lab Console upgrades in place: every old name below keeps working for one minor release, v0.3.x, so that no agent session restarts and no owner edits a file before the upgrade. v0.4.0 removes the old names.
+Phase D renames the product to CodeATC ([proposal 0001](../proposals/0001-portable-deployments.md#name)). An install of Lab Console upgrades in place: every old name below keeps working until v1.0.0, so that no agent session restarts and no owner edits a file before the upgrade. v1.0.0 removes the old names.
 
-| What | CodeATC | Lab Console | Kept for v0.3.x |
+| What | CodeATC | Lab Console | Kept until v1.0.0 |
 |---|---|---|---|
 | Module | `github.com/bkuberek/codeatc` | `github.com/<owner>/lab-console`, the same owner's private repository | — |
 | Console | `atc-tower`, `cmd/atc-tower` | `lab-console` | — |
@@ -339,7 +339,7 @@ Phase D renames the product to CodeATC ([proposal 0001](../proposals/0001-portab
 
 Every variable a binary reads has its new name, and each is read through one lookup (`internal/compat`, which `setup.Host` and every binary use): when the new name is unset or empty and the old name is set, the old one's value is used, and the binary warns once per variable on standard error, which a service's log holds: `atcd: LABD_STATE_DIR is deprecated: set ATCD_STATE_DIR`. The old name is the new one with its prefix swapped: `ATC_TOWER_` for `LAB_CONSOLE_`, `ATCD_` for `LABD_`, and `ATC_` for `LAB_`. The new name wins when both are set. The tests' variables follow the same rule (`ATC_TEST_DATABASE_URL`, `ATC_TEST_BACKEND`, `ATC_TEST_REQUIRE_DATABASE`, `ATC_HYGIENE_DENYLIST`); the fake agent CLI's and the fixture tools' variables are renamed with no old name.
 
-- **A session's variables** ([terminal.md](./terminal.md#environment)): `atcd` sets each `ATC_*` variable of a launch and, for v0.3.x, the same value under its `LAB_*` name too, so a script in a repository that reads the old name keeps working. No binary reads them: `atcd` knows a session by its process, not by its environment.
+- **A session's variables** ([terminal.md](./terminal.md#environment)): `atcd` sets each `ATC_*` variable of a launch and, until v1.0.0, the same value under its `LAB_*` name too, so a script in a repository that reads the old name keeps working. No binary reads them: `atcd` knows a session by its process, not by its environment.
 - **Env files of setup.** Setup owns an env file whose header the old setup wrote (`Written by lab-console setup`, `Written by labd setup`) and writes its own header in its place. Each `LAB_CONSOLE_*` and `LABD_*` line takes its new name, or goes when the file also sets the new name. Every other line stays, as before.
 
 ### Old directories
@@ -366,7 +366,7 @@ A test binary never moves, links or dials an old path outside the temporary dire
 
 ### Old MCP tool names
 
-`atc mcp` serves each tool under its `atc_*` name and answers a call to its `lab_*` name the same way. The list it answers (`tools/list`) depends on the name it was started as: `atc mcp` lists the `atc_*` names only; `lab mcp`, through the `lab` symlink, also lists each `lab_*` name, with the description `Alias of atc_<name>, kept until v0.4.0.` and the same schema. An agent whose MCP configuration still says `lab mcp` therefore keeps the tool names its session already used, and sees the new ones the brief names. The MCP server's instructions name the `atc_*` tools.
+`atc mcp` serves each tool under its `atc_*` name and answers a call to its `lab_*` name the same way. The list it answers (`tools/list`) depends on the name it was started as: `atc mcp` lists the `atc_*` names only; `lab mcp`, through the `lab` symlink, also lists each `lab_*` name, with the description `Alias of atc_<name>, kept until v1.0.0.` and the same schema. An agent whose MCP configuration still says `lab mcp` therefore keeps the tool names its session already used, and sees the new ones the brief names. The MCP server's instructions name the `atc_*` tools.
 
 ### Old message header
 

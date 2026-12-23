@@ -51,7 +51,7 @@ func mcp(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		return exitFailure
 	}
 	server := mcpserver.New("atc", version.Version, instructions)
-	// Started as lab, through the symbolic link kept until v0.4.0, the server lists the old tool names too
+	// Started as lab, through the symbolic link kept until v1.0.0, the server lists the old tool names too
 	// (deployment.md, "Old MCP tool names").
 	server.ListAliases(programName() == "lab")
 	addMessagingTools(server, client)

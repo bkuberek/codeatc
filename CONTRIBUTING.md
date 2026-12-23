@@ -22,7 +22,7 @@ The release binaries build with `CGO_ENABLED=0`, so no C toolchain is needed.
 make build
 ```
 
-The binaries `atc-tower`, `atcd` and `atc` are in `bin/`, with `lab`, a link to `atc` that the compatibility layer keeps until v0.4.0.
+The binaries `atc-tower`, `atcd` and `atc` are in `bin/`, with `lab`, a link to `atc` that the compatibility layer keeps until v1.0.0.
 
 ## Tests
 

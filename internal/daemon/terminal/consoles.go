@@ -13,7 +13,7 @@ import (
 // of the other: `old:$3` is `$3` on the old server.
 const legacyID = "old:"
 
-// consoles are the console's tmux servers: the one atcd launches on (`tmux -L codeatc`), and until v0.4.0 the one on
+// consoles are the console's tmux servers: the one atcd launches on (`tmux -L codeatc`), and until v1.0.0 the one on
 // `lab-console`, which holds the managed sessions a labd launched before the rename to CodeATC (deployment.md, "Old
 // tmux socket"). It has the methods of *tmux.Console that the handler uses. A session ID routes to its own server;
 // a name to the new server, or to the old one when the new one has no such session. Open, and every method it does

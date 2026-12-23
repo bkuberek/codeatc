@@ -30,7 +30,7 @@ func Owned(path, marker string) (exists, owned bool, err error) {
 	scanner := bufio.NewScanner(file)
 	old := compat.OldMarker(marker)
 	for i := 0; i < markerLines && scanner.Scan(); i++ {
-		// A file the setup of the binary's old name wrote is setup's own too, until v0.4.0 (deployment.md, "Old
+		// A file the setup of the binary's old name wrote is setup's own too, until v1.0.0 (deployment.md, "Old
 		// service units").
 		if line := scanner.Text(); strings.Contains(line, marker) || old != "" && strings.Contains(line, old) {
 			return true, true, nil

@@ -156,7 +156,7 @@ func (h *Host) Uninstall(ctx context.Context, s deploy.Service) (bool, error) {
 }
 
 // LinkLab makes lab, the CLI's name before the rename to CodeATC, a symbolic link to atc in the directory of self,
-// when atc is there and lab is not, so that a hook or an MCP configuration that runs lab keeps working until v0.4.0
+// when atc is there and lab is not, so that a hook or an MCP configuration that runs lab keeps working until v1.0.0
 // (deployment.md, "Renamed from Lab Console"). It says what it did; a directory it cannot write is no error.
 func LinkLab(self string) string {
 	dir := filepath.Dir(self)

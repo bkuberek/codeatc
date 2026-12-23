@@ -55,7 +55,7 @@ func (v *variables) set(name, value string) {
 	v.values[name] = value
 }
 
-// setSession sets one of a launch's own variables under its name and, until v0.4.0, under its name from before the
+// setSession sets one of a launch's own variables under its name and, until v1.0.0, under its name from before the
 // rename to CodeATC, for a script that reads the old one (deployment.md, "Old environment names").
 func (v *variables) setSession(name, value string) {
 	for _, n := range compat.Names(name) {
