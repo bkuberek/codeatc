@@ -50,6 +50,13 @@ The environment holds the **bootstrap settings**: what the console needs before 
 | `ATC_TOWER_DATA_DIR` | `~/.local/share/atc-tower` (below `HOME`) | An absolute path (mode 0700): the console's files. On SQLite, the database `atc-tower.db` (0600) with its WAL files and its lock file `atc-tower.db.lock`, and the nightly copies in `backups/` ([data-model.md](./data-model.md#sqlite-file)); the console makes the directory at start. The files of messages, in `attachments/` (mode 0700, each file 0600, kept 7 days; [messaging.md](./messaging.md#attachments)), made at the first upload. Without it and without `HOME`, a Postgres console takes no attachment, and a SQLite console without `ATC_TOWER_DATABASE_URL` cannot start (a configuration error). A relative path is a configuration error |
 | `ATC_TOWER_TIME_ZONE` | none | An IANA zone name, read only while the `time_zone` setting is not stored yet: the start stores it, and from then on the variable is not needed (step 4 below). An invalid name, one that `time.LoadLocation` does not load from the zone data embedded in the binary, is a configuration error |
 
+Two variables are required, because no default can be safe:
+
+- `ATC_TOWER_OWNER_TOKEN_HASH`, always: it is the owner's credential, and a default would be a credential anyone could read in this repository. Setup writes it.
+- `ATC_TOWER_OWNER_LOGIN`, with `tailscale` access: it is whom the `Tailscale-User-Login` check lets in, and no default names the owner. Any guess (the OS user, the first login that signs in) would let another member of the tailnet who learns the token in.
+
+Every other variable has a default, so an install that sets only these two starts: `fleet` mode, `tailscale` access, the base URL of each request, `127.0.0.1:8741`, the data directory below `HOME` with its SQLite database, and the time zone of step 4. `ATC_TOWER_DATABASE_URL` is optional too, but an install on Postgres must keep it: unset, the console starts on a new, empty SQLite file, and cannot know that a Postgres database was meant. `atcd` requires no variable: its state directory, receiver address and log level have defaults, and the join string can be an argument.
+
 The constants these variables and the runtime settings replace are listed in [architecture.md](./architecture.md#configuration).
 
 At start the console does these things in this order, and each failure ends the process:

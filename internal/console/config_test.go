@@ -346,3 +346,29 @@ func TestLoadConfigDefaultsToSQLiteInTheDataDirectory(t *testing.T) {
 		}
 	}
 }
+
+// A console needs two variables and no more (deployment.md, "atc-tower serve"): the owner token's digest, always,
+// and with tailscale access the owner's login. Every other variable has a default: the mode, the access, the base
+// URL, the listen address, the data directory and its SQLite database, and the time zone.
+func TestLoadConfigNeedsOnlyTheOwnerTokenAndTheLogin(t *testing.T) {
+	home := t.TempDir()
+	cfg, err := console.LoadConfig(lookup(map[string]string{
+		"HOME": home, console.EnvOwnerTokenHash: protocol.Digest("t"), console.EnvOwnerLogin: "o@x",
+	}))
+	if err != nil || cfg.Mode != console.ModeFleet || cfg.Access != "tailscale" || cfg.BaseURL != "" ||
+		cfg.DatabaseURL != store.SQLiteURL(filepath.Join(home, ".local", "share", "atc-tower", "atc-tower.db")) {
+		t.Fatalf("fleet: %+v, %v", cfg, err)
+	}
+	if _, err := console.LoadConfig(lookup(map[string]string{"HOME": home, console.EnvMode: "local", console.EnvOwnerTokenHash: protocol.Digest("t"), "USER": "someone"})); err != nil {
+		t.Fatalf("local: %v", err)
+	}
+	_, err = console.LoadConfig(lookup(map[string]string{"HOME": home}))
+	if err == nil || !strings.Contains(err.Error(), console.EnvOwnerTokenHash) || !strings.Contains(err.Error(), console.EnvOwnerLogin) {
+		t.Fatalf("nothing set: %v", err)
+	}
+	for _, name := range []string{console.EnvBaseURL, console.EnvDatabaseURL, console.EnvTimeZone, console.EnvMode, console.EnvAccess, console.EnvListen, console.EnvDataDir} {
+		if strings.Contains(err.Error(), name) {
+			t.Errorf("%s is named as missing: %v", name, err)
+		}
+	}
+}
