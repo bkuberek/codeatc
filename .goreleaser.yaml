@@ -52,7 +52,7 @@ archives:
       - tar.gz
     name_template: "codeatc_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
     files:
-      # lab, a symbolic link to atc, kept until v0.4.0 (deployment.md, "Renamed from Lab Console").
+      # lab, a symbolic link to atc, kept until v1.0.0 (deployment.md, "Renamed from Lab Console").
       - src: deploy/release/lab
         strip_parent: true
 

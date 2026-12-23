@@ -34,7 +34,7 @@ const Binary = "tmux"
 // ConsoleSocket is the socket name of the console's own server, `tmux -L codeatc`.
 const ConsoleSocket = "codeatc"
 
-// LegacyConsoleSocket is the console server's socket before the rename to CodeATC, `tmux -L lab-console`. Until v0.4.0
+// LegacyConsoleSocket is the console server's socket before the rename to CodeATC, `tmux -L lab-console`. Until v1.0.0
 // atcd treats a server on it as a second console server, for the sessions a labd launched there, and never starts one
 // (deployment.md, "Old tmux socket").
 const LegacyConsoleSocket = "lab-console"

@@ -236,7 +236,7 @@ func TestTheOldToolNamesAreAliases(t *testing.T) {
 	if got := names(answers[0]); len(got) != 2 || got[1] != "lab_send" {
 		t.Errorf("lab mcp lists %q", got)
 	}
-	if tool := result(t, answers[0])["tools"].([]any)[1].(map[string]any); tool["description"] != "Alias of atc_send, kept until v0.4.0." {
+	if tool := result(t, answers[0])["tools"].([]any)[1].(map[string]any); tool["description"] != "Alias of atc_send, kept until v1.0.0." {
 		t.Errorf("the alias = %v", tool)
 	}
 }

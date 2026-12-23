@@ -16,7 +16,7 @@ build:
 	@for cmd in $(CMDS); do \
 		CGO_ENABLED=0 go build -ldflags '$(LDFLAGS)' -o bin/$$cmd ./cmd/$$cmd || exit 1; \
 	done
-	@# lab, a symbolic link to atc, kept until v0.4.0 (deployment.md, "Renamed from Lab Console").
+	@# lab, a symbolic link to atc, kept until v1.0.0 (deployment.md, "Renamed from Lab Console").
 	@ln -sfn atc bin/lab
 
 test:

@@ -137,7 +137,7 @@ The tmux versions are those the terminal behavior was checked on.
 
 ## Renamed from Lab Console
 
-CodeATC was called Lab Console before v0.3.0. An existing install upgrades in place: through v0.3.x the old names keep working (the `lab` command, as a link to `atc`; the `LAB_CONSOLE_*`, `LABD_*` and `LAB_*` variables, with a warning; the `lab_*` MCP tools; the old directories, tmux socket and services), so no agent session restarts. v0.4.0 removes them. [deployment.md, "Renamed from Lab Console"](docs/specs/deployment.md#renamed-from-lab-console) lists every name.
+CodeATC was called Lab Console before v0.3.0. An existing install upgrades in place: until v1.0.0 the old names keep working (the `lab` command, as a link to `atc`; the `LAB_CONSOLE_*`, `LABD_*` and `LAB_*` variables, with a warning; the `lab_*` MCP tools; the old directories, tmux socket and services), so no agent session restarts. v1.0.0 removes them. [deployment.md, "Renamed from Lab Console"](docs/specs/deployment.md#renamed-from-lab-console) lists every name.
 
 ## Documentation
 

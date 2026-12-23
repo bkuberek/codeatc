@@ -18,7 +18,7 @@ The owner can attach to a coordinator like any session and talk to it directly.
 
 ## Tools
 
-Coordinators act only through the `atc` MCP tools (or the same `atc` CLI commands): Until v0.4.0 each tool also answers to its old `lab_*` name, and the brief says that a message starts with `[atc message …]` or, from before the rename, `[lab message …]` ([deployment.md](./deployment.md#renamed-from-lab-console)).
+Coordinators act only through the `atc` MCP tools (or the same `atc` CLI commands): Until v1.0.0 each tool also answers to its old `lab_*` name, and the brief says that a message starts with `[atc message …]` or, from before the rename, `[lab message …]` ([deployment.md](./deployment.md#renamed-from-lab-console)).
 
 | Tool | Does |
 |---|---|

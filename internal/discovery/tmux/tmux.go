@@ -42,7 +42,7 @@ type Pane struct {
 // Target is the `<session>:<window_id>.<pane_id>` form that session rows carry (`tmux_target`).
 func (p Pane) Target() string { return p.Session + ":" + p.WindowID + "." + p.PaneID }
 
-// Console says whether the pane is on one of the console's own servers: the socket file `codeatc`, or until v0.4.0
+// Console says whether the pane is on one of the console's own servers: the socket file `codeatc`, or until v1.0.0
 // `lab-console`, which holds the sessions a labd launched before the rename (deployment.md, "Old tmux socket").
 func (p Pane) Console() bool {
 	return slices.Contains(labtmux.ConsoleSockets, filepath.Base(p.SocketPath))

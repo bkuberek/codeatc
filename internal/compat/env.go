@@ -1,4 +1,4 @@
-// Package compat keeps the names from before the rename to CodeATC working until v0.4.0 (deployment.md, "Renamed
+// Package compat keeps the names from before the rename to CodeATC working until v1.0.0 (deployment.md, "Renamed
 // from Lab Console"): the old environment variables here, the old directories in dirs.go.
 package compat
 

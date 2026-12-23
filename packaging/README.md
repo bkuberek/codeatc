@@ -20,7 +20,7 @@ brew install bkuberek/tap/codeatc
 
 ## The release archive
 
-GoReleaser builds `codeatc_<version>_<os>_<arch>.tar.gz` for `os` `darwin` or `linux` and `arch` `amd64` or `arm64`, with `atc-tower`, `atcd`, `atc` and `lab` (a symbolic link to `atc`, kept until v0.4.0) at the archive root, and `checksums.txt` beside the archives. `<version>` has no leading `v`; the tag does (`v0.3.0`). Both files below depend on that naming, and `scripts/install_test.go` fails when `.goreleaser.yaml` stops using it.
+GoReleaser builds `codeatc_<version>_<os>_<arch>.tar.gz` for `os` `darwin` or `linux` and `arch` `amd64` or `arm64`, with `atc-tower`, `atcd`, `atc` and `lab` (a symbolic link to `atc`, kept until v1.0.0) at the archive root, and `checksums.txt` beside the archives. `<version>` has no leading `v`; the tag does (`v0.3.0`). Both files below depend on that naming, and `scripts/install_test.go` fails when `.goreleaser.yaml` stops using it.
 
 ## The Homebrew formula
 

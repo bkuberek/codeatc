@@ -46,7 +46,7 @@ const LabelPrefix = "com.codeatc."
 const OldLabelPrefix = "io.github.bkuberek.lab-console."
 
 // The services as the setup of the binaries' old names installed them, before the rename to CodeATC: setup and
-// teardown remove them until v0.4.0 (deployment.md, "Old service units").
+// teardown remove them until v1.0.0 (deployment.md, "Old service units").
 var (
 	oldConsole = Service{Name: "lab-console", Command: "serve", Writer: "lab-console setup", label: "console", prefix: OldLabelPrefix}
 	oldAtcd    = Service{Name: "labd", Command: "run", Writer: "labd setup", label: "labd", prefix: OldLabelPrefix}

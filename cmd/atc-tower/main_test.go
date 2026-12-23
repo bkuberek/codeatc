@@ -110,7 +110,7 @@ func TestServeExitsTwoOnAWrongEnvironment(t *testing.T) {
 	}
 }
 
-// serve reads a variable by its old name with a warning that names the new one, until v0.4.0 (deployment.md, "Old
+// serve reads a variable by its old name with a warning that names the new one, until v1.0.0 (deployment.md, "Old
 // environment names"): here the old LAB_CONSOLE_ACCESS refuses the start as ATC_TOWER_ACCESS would.
 func TestServeReadsTheOldNamesWithAWarning(t *testing.T) {
 	code, _, stderr := invoke(t, environ(map[string]string{"LAB_CONSOLE_ACCESS": "vpn"}), "serve")
