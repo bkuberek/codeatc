@@ -23,6 +23,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
@@ -84,7 +85,10 @@ func newWorkWorld(t *testing.T) *workWorld {
 // The task files of the disposable checkout: one file per task in each form the reader takes, with a body that tries
 // what a hostile tracker might.
 var taskFiles = map[string]string{
-	"A5-work.md":         "---\nstatus: in progress\nowner: lab-console-worker-7\npriority: 1\nlabels: [ui, work]\n---\n# A5 Work view\n\n- [x] specs\n- [x] labd readers\n- [ ] browser test\n",
+	"A5-work.md": "---\nstatus: in progress\nowner: lab-console-worker-7\npriority: 1\nlabels: [ui, work]\n---\n# A5 Work view\n\n- [x] specs\n- [x] labd readers\n- [ ] browser test\n\n" +
+		"## Plan\n\nThe view reads the tracker **while someone looks**, as [the spec](https://example.com/work) says.\n\n" +
+		"| Step | Who | Done |\n|:---|---|:-:|\n| Specs | `alpha` | yes |\n| Readers | **worker** | yes |\n| Browser test | a \\| b | no |\n\n" +
+		"### Code\n\n```go\nfunc main() { fmt.Println(\"<b>not bold</b>\") }\n```\n\n---\n\n1. first\n2. second\n",
 	"A4-stats.md":        "# A4 Stats panels\n\n**Status: Done December 20, 2026.**\n",
 	"F2-file-browser.md": "---\nstatus: queued\npriority: 2\ndepends_on: [A5-work]\n---\n# F2 File browser\n",
 	"D1-private-repo.md": "---\nstatus: ready\npriority: 1\n---\n# D1 Private repository\n\nMove the findings out of the public specs.\n",
@@ -129,7 +133,7 @@ func (w *workWorld) seed(checkout string) {
 		t.Fatal(err)
 	}
 	w.machine = m
-	p, err := w.st.CreateProject(ctx, store.NewProject{Slug: "lab-console", Name: "Lab Console", TrackerKind: "files", TrackerRef: "odd/tasks/*.md",
+	p, err := w.st.CreateProject(ctx, store.NewProject{Slug: "lab-console", Name: "Lab Console", Autonomy: store.AutonomyManual, TrackerKind: "files", TrackerRef: "odd/tasks/*.md",
 		TrackerMachineID: m.ID, AllowedMachineIDs: []string{m.ID}, Color: "#2563eb",
 		Repositories: []store.NewRepository{{Slug: "lab-console", RepoURL: "git@github.com:example/lab-console.git"}}}, "owner")
 	if err != nil {
@@ -320,13 +324,24 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// The project's page, on its Work tab.
+			// The project's page links to its Work page, which is the page's full width.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
 				t.Fatal(err)
 			}
 			wait(".ptabs")
 			eval(`document.querySelector('.ptabs [data-tab="work"]').click()`)
+			// A manual project's ready queue is a strip, closed until opened, with a launch per item.
+			wait("details.work-ready > summary")
+			if strip, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(function(){ var d = document.querySelector('details.work-ready');
+				return d.open + ' ' + d.querySelector('summary').textContent; })()`)); err != nil || strip != "false Ready (2)" {
+				t.Errorf("the ready strip = %q, %v", strip, err)
+			}
+			eval(`document.querySelector('details.work-ready > summary').click()`)
 			wait(".work-ready-list li")
+			if href, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.hash + ' ' + document.querySelector('main').classList.contains('wide')`)); err != nil ||
+				href != "#/projects/"+w.project.ID+"/work true" {
+				t.Errorf("the Work page = %q, %v", href, err)
+			}
 			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
@@ -417,7 +432,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if got.Mode == "list" {
 				other = "board"
 			}
-			eval(`document.querySelector('.work-head .tab:` + map[string]string{"board": "first-child", "list": "last-child"}[other] + `').click()`)
+			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
 			if err := chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
@@ -430,6 +445,49 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				checkBoard()
 			}
 			shot(other)
+
+			// The radar: an option per item the columns show, a caption, the keyboard's card, and Enter for the sheet.
+			eval(`document.querySelector('.work-head [data-mode="radar"]').click()`)
+			wait(".work .radar-scope canvas")
+			type radarLook struct {
+				Options        int
+				Caption, First string
+				Pressed        bool
+			}
+			rl, err := chromedp.Run(ctx, chromedp.Evaluate[radarLook](`(function(){
+				var o = document.querySelectorAll('.work .radar-scope [role=option]');
+				return { Options: o.length, Caption: document.querySelector('.work figcaption').textContent, First: o.length ? o[0].textContent : '',
+					Pressed: document.querySelector('.work-head [data-mode="radar"]').getAttribute('aria-pressed') === 'true' };
+			})()`))
+			if err != nil || rl.Options != len(taskFiles) || !strings.HasPrefix(rl.Caption, fmt.Sprintf("%d items in ", len(taskFiles))) || !rl.Pressed {
+				t.Errorf("the radar = %+v, %v", rl, err)
+			}
+			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if shots != "" {
+				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(shots, "work-"+size.name+"-radar.png"), png, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eval(`document.querySelector('.work .radar-scope').focus()`)
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
+				t.Fatal(err)
+			}
+			wait(".work .radar-card:not(.hidden) .rc-name")
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+				t.Fatal(err)
+			}
+			wait("dialog.work-sheet")
+			eval(`document.querySelector('dialog.work-sheet').close()`)
+			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
+			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
 
 			// A filter: ready only.
 			eval(`document.getElementById('work-ready-only').click()`)
@@ -463,6 +521,24 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			shot("detail")
 			eval(`document.querySelector('dialog.work-sheet').close()`)
+
+			// A project with a coordinator has no ready strip: the coordinator launches, and ready items keep their badge.
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/work")); err != nil {
+				t.Fatal(err)
+			}
+			wait(".work-filters")
+			if n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.querySelectorAll('.work-ready, .work-ready-list').length`)); err != nil || n != 0 {
+				t.Errorf("a supervised project shows %d ready blocks, %v", n, err)
+			}
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
+				t.Fatal(err)
+			}
 
 			// The project list: the summary the views stored.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {

@@ -169,7 +169,15 @@ func (p *play) drain() {
 
 // progress reports work on the session's item (work.md, "atc_progress").
 func (p *play) progress(state, note string) {
-	body := protocol.ProgressBody{State: state, Note: note}
+	p.report(protocol.ProgressBody{State: state, Note: note})
+}
+
+// steps reports work on the session's item with its steps done of a total, which place it on the radar.
+func (p *play) steps(state, note string, done, total int) {
+	p.report(protocol.ProgressBody{State: state, Note: note, Done: &done, Total: &total})
+}
+
+func (p *play) report(body protocol.ProgressBody) {
 	if err := p.call(actor.CallProgress, body, nil); err != nil {
 		p.d.log.Debug("demo: progress was refused", "lane", p.l.id, "error", err)
 	}

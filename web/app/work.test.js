@@ -131,3 +131,63 @@ test('what an item waits on that names no item is a note, not a count', () => {
   assert.equal(W.unresolvedNote(item('x', { unresolved: ['the owner: Apple signing'] })), 'also waits on: the owner: Apple signing');
   assert.equal(W.unresolvedNote(item('x', { unresolved: ['a', 'b', 'c'] })), 'also waits on: a (+2)');
 });
+
+test('the radar groups items by their first label: the most common each a sector, the rest together', () => {
+  const items = [];
+  const labels = ['api', 'ui', 'db', 'docs', 'ci', 'infra', 'perf', 'auth', 'billing'];
+  labels.forEach((l, i) => { for (let n = 0; n <= 10 - i; n++) items.push(item(l + '-' + n, { labels: [l, 'extra'] })); });
+  items.push(item('bare-1'), item('bare-2', { labels: [] }));
+  const g = W.radarGroups(items);
+  const names = g.sectors.map((s) => s.name);
+  assert.deepEqual(names.slice(0, W.RADAR_GROUPS), ['api', 'ci', 'db', 'docs', 'infra', 'perf', 'ui'], 'the seven most common, in name order');
+  assert.deepEqual(names.slice(W.RADAR_GROUPS), ['other labels', 'no label']);
+  assert.equal(g.sectors.reduce((n, s) => n + s.count, 0), items.length, 'every item is in one sector');
+  assert.equal(g.keyOf(items[0]), 'label:api');
+  assert.equal(g.keyOf(item('x', { labels: ['billing'] })), '~other');
+  assert.equal(g.keyOf(item('y')), '~none');
+  const none = W.radarGroups([item('a'), item('b')]);
+  assert.deepEqual(none.sectors, [{ key: '~none', name: 'every item', count: 2 }], 'no labels at all: one sector');
+});
+
+test('the radar shows what the columns show: recent done only, canceled only when asked', () => {
+  const f = W.loadPrefs(null);
+  const items = [
+    item('a', { state: 'in_progress' }), item('b', { state: 'done', closed_at: NOW - DAY }), item('c', { state: 'done', closed_at: NOW - 30 * DAY }),
+    item('d', { state: 'canceled' }), item('e', { state: 'backlog' }),
+  ];
+  assert.deepEqual(W.radarShown(items, f, NOW).map((x) => x.id).sort(), ['a', 'b', 'e']);
+  assert.deepEqual(W.radarShown(items, Object.assign({}, f, { state: 'canceled' }), NOW).map((x) => x.id).sort(), ['a', 'b', 'd', 'e']);
+  assert.deepEqual(W.MODES.map((m) => m[1]), ['List', 'Columns', 'Radar']);
+});
+
+test('a ledger row\'s body reads as fields whose values are markdown, with their pipes back', () => {
+  const body = '| Column | Value |\n|---|---|\n| ID | **B4** |\n| Task | Read the `a\\|b` [docs](https://example.com) |\n| Owner |  |\n';
+  assert.deepEqual(W.ledgerFields(body), [
+    { name: 'ID', value: '**B4**' },
+    { name: 'Task', value: 'Read the `a|b` [docs](https://example.com)' },
+    { name: 'Owner', value: '' },
+  ]);
+  assert.equal(W.ledgerFields('# A task file\n\n| a | b |\n|---|---|\n'), null, 'a task file with a table is markdown');
+  assert.equal(W.ledgerFields(''), null);
+});
+
+test('the sheet drops a first heading that only repeats the title', () => {
+  assert.equal(W.bodyWithoutTitle('# A5 Work view\n\n- [x] specs\n', 'A5 Work view'), '\n- [x] specs\n');
+  assert.equal(W.bodyWithoutTitle('# Another\n\ntext', 'A5 Work view'), '# Another\n\ntext');
+  assert.equal(W.bodyWithoutTitle('# A5 Work view\n', 'A5 Work view'), '');
+  assert.equal(W.bodyWithoutTitle('', 'x'), '');
+});
+
+test('a board column draws its cards a page at a time', () => {
+  const items = Array.from({ length: 740 }, (_, i) => item('d-' + i, { state: 'done' }));
+  assert.deepEqual([W.columnPage(items).shown.length, W.columnPage(items).rest], [W.COLUMN_PAGE, 740 - W.COLUMN_PAGE]);
+  assert.deepEqual([W.columnPage(items, 100).shown.length, W.columnPage(items, 100).rest], [100, 640]);
+  assert.deepEqual([W.columnPage(items.slice(0, 3)).shown.length, W.columnPage(items.slice(0, 3)).rest], [3, 0]);
+});
+
+test('only a manual project shows the ready queue with launches; a coordinator launches for the others', () => {
+  assert.equal(W.showsReady({ autonomy: 'manual' }), true);
+  assert.equal(W.showsReady({ autonomy: 'supervised' }), false);
+  assert.equal(W.showsReady({ autonomy: 'autonomous' }), false);
+  assert.equal(W.showsReady(null), false);
+});

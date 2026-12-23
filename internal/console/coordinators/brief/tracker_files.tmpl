@@ -6,6 +6,6 @@
 {{end}}
 {{define "tracker.launch"}}the task ID, a branch named lab/<task-id>{{end}}
 {{define "tracker.progress"}}keeps its record's checklist on its branch, {{end}}
-{{define "tracker.report"}}the worker calls atc_progress with the task ID, a state and a one-line note at each milestone{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the task ID, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count{{end}}
 {{define "tracker.close"}} Then set the record's status to done with the merge commit, on the default branch.{{end}}
 {{define "tracker.rule"}} and its task files{{end}}

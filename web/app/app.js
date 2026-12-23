@@ -29,6 +29,8 @@
     { re: /^machines$/, nav: 'machines', view: function (el) { return root.LabMachines.machinesView(el); } },
     { re: /^machines\/([^/]+)$/, nav: 'machines', title: 'Machine', up: '#/machines', view: function (el, m) { return root.LabMachines.machineView(el, { id: m[1] }); } },
     { re: /^projects$/, nav: 'projects', view: function (el) { return root.LabProjects.projectsView(el); } },
+    { re: /^projects\/([^/]+)\/work$/, nav: 'projects', title: 'Work', wide: true, up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
+      view: function (el, m) { return root.LabProjects.workView(el, { id: m[1] }); } },
     { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
     { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
     { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
@@ -55,22 +57,29 @@
     var up = null;
     var back = h('button', { class: 'bar-back', type: 'button', 'aria-label': 'Back', onclick: goBack }, UI.icon('back'));
     var title = h('div', { class: 'bar-title' });
-    app.appendChild(h('header', { class: 'topbar' },
-      back,
-      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' }, UI.brandMark(28), UI.brandWordmark()),
-      title, h('span', { class: 'grow' }), liveDot, login,
-      h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
-
-    // --- the navigation of a desk ---
+    // --- the navigation of a desk: on the row of the top bar, after the brand ---
     var nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, NAV.map(function (n) {
       var badge = h('span', { class: 'nav-badge hidden' });
       badges[n[2]] = [badge];
-      var a = h('a', { href: n[0] }, UI.icon(n[2]), h('span', { text: n[1] }), badge);
+      var a = h('a', { href: n[0], title: n[1] }, UI.icon(n[2]), h('span', { class: 'nav-label', text: n[1] }), badge);
       navLinks[n[2]] = a;
       return a;
     }));
-    app.appendChild(nav);
+    app.appendChild(h('header', { class: 'topbar' },
+      back,
+      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' }, UI.brandMark(28), UI.brandWordmark()),
+      title, nav, h('span', { class: 'grow' }), liveDot, login,
+      h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
+
     app.appendChild(main);
+    // A quiet footer with the console's version, on a desk; a phone has it in the More menu.
+    var footer = h('footer', { class: 'app-footer' });
+    app.appendChild(footer);
+    var consoleVersion = '';
+    API.consoleInfo().then(function (c) {
+      consoleVersion = c.version || '';
+      footer.appendChild(h('span', null, 'atc-tower ', UI.versionLink(consoleVersion)));
+    }, function () { /* the footer stays empty */ });
 
     // --- the tab bar of a phone ---
     function tab(node, name, label, iconName) {
@@ -99,7 +108,8 @@
       UI.sheet('More', h('div', { class: 'sheet-menu' },
         h('div', { class: 'sheet-account' },
           UI.brandMark(36),
-          h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }))),
+          h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }),
+            consoleVersion ? h('div', { class: 'sub sheet-version' }, 'atc-tower ', UI.versionLink(consoleVersion)) : null)),
         h('nav', { class: 'sheet-list', 'aria-label': 'More sections' }, items),
         h('button', { class: 'sheet-item danger-text', type: 'button', onclick: signOut }, UI.icon('signout'), h('span', { class: 'grow', text: 'Sign out' }))));
     }
@@ -125,7 +135,7 @@
         counts.inbox = r.unread || 0;
         setBadge('inbox', counts.inbox);
         var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
-        navLinks.inbox.title = tip;
+        navLinks.inbox.title = 'Inbox, ' + tip;
         tabLinks.inbox.title = tip;
       }, function () { setBadge('inbox', 0); });
       // The badge of Approvals and of More is the launch approvals pending plus the requests at the owner
@@ -198,6 +208,7 @@
       main.setAttribute('data-level', level);
       document.body.classList.toggle('has-up', !!up);
       document.body.classList.toggle('immersive', !!(found && found.immersive));
+      main.classList.toggle('wide', !!(found && found.wide));
       title.textContent = found ? (found.title || '') : 'Not found';
       enter();
       if (!found) {

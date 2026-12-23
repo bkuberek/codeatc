@@ -238,7 +238,9 @@ CREATE TABLE sessions (
   issue_ref            TEXT,                         -- the issue in the project's tracker: bd-42; migration 0011 renamed beads_issue; atc_progress sets it too
   work_state           TEXT    CHECK (work_state IN ('in_progress', 'in_review', 'blocked', 'done')), -- migration 0018; atc_progress
   work_note            TEXT,                         -- migration 0018; atc_progress's note, redacted, one line of at most 200 bytes
-  work_at              BIGINT,                       -- migration 0018; when atc_progress last changed issue_ref, work_state or work_note
+  work_at              BIGINT,                       -- migration 0018; when atc_progress last changed issue_ref, work_state, work_note or the steps
+  work_done            INT     CHECK (work_done >= 0),  -- migration 0021; atc_progress's steps done of the item
+  work_total           INT     CHECK (work_total >= 1), -- migration 0021; the item's steps in all; set or null with work_done, work_done <= work_total
   title                TEXT,                         -- discovery's name; a managed Codex session keeps its launch's name
   model TEXT, effort TEXT, cli_version TEXT, entrypoint TEXT,
   subagents            INT     NOT NULL DEFAULT 0,
@@ -915,7 +917,8 @@ Migrations are plain SQL files embedded in the `atc-tower` binary. They run at s
   - `0016_schedules.sql` (A3) creates `schedules` and `schedule_runs`, and adds `messages.schedule_id`.
 - Proposal 0005 adds `0017_usage_daily_project.sql` (release A4), which creates `usage_daily_project`, empty. It adds nothing to an existing table and reads none.
 - Proposal 0003 adds `0018_work.sql` (release A5): it widens `projects.tracker_kind` to `files` (drop and add `projects_tracker_kind_check`), adds `projects.tracker_config` (`JSONB NOT NULL DEFAULT '{}'`) and `projects.tracker_machine_id`, adds `sessions.work_state`, `work_note` and `work_at` (all nullable, with no default, so no row is rewritten), and creates `project_work`, empty. - Proposal 0004 adds `0019_folders.sql` (release A6): it creates `folders`, `folder_paths` and the index `folder_paths_machine`, all empty ([folders.md](./folders.md#data)). `folders.manager_role_id` has no foreign key until release A7 creates `project_roles` and adds it.
-- Proposal 0004 adds `0020_roles.sql` (release A7): it creates `project_roles` and its partial unique index `project_roles_reviewer`, empty, drops `sessions_role_check`, and adds the foreign key of `folders.manager_role_id` (`ON DELETE SET NULL`), which every row passes ([roles.md](./roles.md#data)). Later proposals take the next free number.
+- Proposal 0004 adds `0020_roles.sql` (release A7): it creates `project_roles` and its partial unique index `project_roles_reviewer`, empty, drops `sessions_role_check`, and adds the foreign key of `folders.manager_role_id` (`ON DELETE SET NULL`), which every row passes ([roles.md](./roles.md#data)).
+- Release F4 adds `0021_work_steps.sql`, the first migration with a twin in each directory: `sessions.work_done` and `work_total`, nullable with no default, so no row is rewritten ([work.md](./work.md#atc_progress)). Postgres also adds `sessions_work_steps_check` (both set or both null, done at most total), which SQLite cannot add to a table and the store checks instead. Later changes take the next free number.
 - SQLite is the one linked into the binary by `modernc.org/sqlite` (SQLite 3.54 with v1.61.0), so every install runs the same release; the queries need 3.39 or later (`IS DISTINCT FROM`, `->>`, `RETURNING`, `FILTER`).
 - Verified on PostgreSQL 16 by CI: 16 is the oldest release the store supports, and CI runs every store test against a `postgres:16-alpine` service container. A local run uses the `initdb` cluster of whatever release is installed (18 on the macOS machine where this was checked). The schema and the queries keep to what 16 has: an audit of `0001_init.sql` and every SQL string in the Go code found nothing newer than PostgreSQL 13 (`DROP DATABASE ... WITH (FORCE)` in the test helper). They use no `MERGE`, `JSON_TABLE` or other SQL/JSON query function, `RETURNING OLD`/`NEW`, `uuidv7()`, virtual generated column, temporal constraint or `COPY ... ON_ERROR`; a change that needs one waits until the supported minimum moves past 16.
 
@@ -953,7 +956,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.command_replaced` | session (the coordinator whose newer command replaced it) | session (the worker) | `command_id`, `command`, `replaced_by` (the newer command's ID) |
 | `session.command_typed` (atcd) | machine | session (the worker) | `command_id`, `command`, `generation` |
 | `session.command_expired` | system | session (the worker) | `command_id`, `command`, `reason` (`timeout`, `lane_ended`, `generation_changed`) |
-| `session.work_changed` | session (its own `atc_progress`) | session | `item`, `state`, `note_bytes` (the note's size, never its text) ([work.md](./work.md#atc_progress)) |
+| `session.work_changed` | session (its own `atc_progress`) | session | `item`, `state`, `note_bytes` (the note's size, never its text), `done` and `total` while the session has steps ([work.md](./work.md#atc_progress)) |
 | `session.stopped` (atcd) | machine | session | `mode`, `end_reason`, `exit_code`, `signal` |
 | `session.updated` (atcd; a row report: applied, not stored) | machine | session | One row in the [session discovery field list](./session-discovery.md#report-to-the-console) |
 | `session.ended` (atcd uploads it as a row report, which is applied and not stored; the console then writes this event as derived) | machine or system | session | Uploaded: the final row plus `end_reason`, `exit_code`, `signal`. Stored: `end_reason`, `exit_code`, `signal` only |

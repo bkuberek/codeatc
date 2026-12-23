@@ -352,7 +352,10 @@
     opts = opts || {};
     if (!rows.length) return h('p', { class: 'note empty', text: opts.empty || 'Nothing to show.' });
     var head = h('tr', null, cols.map(function (c) {
-      return opts.sort && c.sort ? sortHeader(c, opts.sort) : h('th', { text: c.label, class: c.cls });
+      if (opts.sort && c.sort) return sortHeader(c, opts.sort);
+      var th = h('th', { text: c.label, class: c.cls });
+      if (c.title) th.title = c.title;
+      return th;
     }));
     var body = rows.map(function (row) {
       var stripe = opts.stripe ? opts.stripe(row) : '';
@@ -375,6 +378,14 @@
     });
     return h('div', { class: 'table-wrap', 'data-scroll-key': opts.scrollKey },
       h('table', { class: 'rows' + (opts.cls ? ' ' + opts.cls : '') }, h('thead', null, head), h('tbody', null, body)));
+  }
+
+  // versionLink shows a version: a link to its release page, opening in a new tab, for a release; plain text for a dev build.
+  function versionLink(version) {
+    if (!version) return null;
+    var url = U.releaseURL(version);
+    return url ? h('a', { class: 'version', href: url, target: '_blank', rel: 'noopener noreferrer', text: version, title: 'Release notes for ' + version })
+      : h('span', { class: 'version', text: version });
   }
 
   // facts is a definition list of label and value pairs; a pair with an empty value is left out.
@@ -452,7 +463,7 @@
 
   root.LabUI = {
     toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
-    projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts,
+    projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };
 })(window);

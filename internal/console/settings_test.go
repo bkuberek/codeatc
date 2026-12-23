@@ -210,6 +210,11 @@ func TestSettingsRoutes(t *testing.T) {
 		!slices.Equal(got.Set, []string{store.SettingTimeZone}) || got.Console["mode"] != console.ModeFleet {
 		t.Fatalf("GET = %d %s", r.StatusCode, r.Body)
 	}
+	for _, k := range []string{"version", "commit", "built"} {
+		if v, _ := got.Console[k].(string); v == "" {
+			t.Fatalf("console.%s is empty: %v", k, got.Console)
+		}
+	}
 	if _, ok := got.Defaults[store.SettingTimeZone]; ok || got.Defaults[store.SettingDefaultWorkerCap] != float64(2) {
 		t.Fatalf("defaults = %v", got.Defaults)
 	}

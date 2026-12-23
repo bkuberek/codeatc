@@ -231,7 +231,7 @@ func storyWorker119(p *play) { storyWorker(p, "215", "cursor pagination for GET 
 
 func storyWorker(p *play, pr, summary string) {
 	s := p.part()
-	p.progress("in_progress", "Picked up "+s.Issue)
+	p.steps("in_progress", "Picked up "+s.Issue, 0, 4)
 	if !p.work("Reading the handlers", 4*time.Second) {
 		return
 	}
@@ -245,7 +245,7 @@ func storyWorker(p *play, pr, summary string) {
 	} else {
 		p.diff("internal/orders/page.go", "@@ -9,7 +9,9 @@ type Page struct {\n \tLimit int\n-\tOffset int\n+\t// After is the cursor: the (created_at, id) of the last order of the previous page.\n+\tAfter Cursor\n }")
 	}
-	p.progress("", "Change written; running the tests")
+	p.steps("", "Change written; running the tests", 2, 4)
 	if !p.work("Running the tests", 6*time.Second) {
 		return
 	}
@@ -254,7 +254,7 @@ func storyWorker(p *play, pr, summary string) {
 		return
 	}
 	p.tool(shellTool(s, "gh pr create --fill --base main"), "https://github.com/example/harbor-api/pull/"+pr)
-	p.progress("in_review", "PR #"+pr+" open: "+summary)
+	p.steps("in_review", "PR #"+pr+" open: "+summary, 3, 4)
 	p.send("coordinator:harbor", "PR #"+pr+" is ready for review: "+summary+". Tests green.", "")
 	p.say("PR #" + pr + " is open and the coordinator knows. Waiting for the review.")
 	p.idle()

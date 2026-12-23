@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // ProjectWork is a project's stored work summary (work.md, "Owner routes"; data-model.md, "Projects"): counts per
@@ -70,36 +72,55 @@ func (q *Queries) ListWorkSessions(ctx context.Context, projectID string, since 
 }
 
 // Progress is what one atc_progress call says (work.md, "atc_progress"). An empty Item or State keeps the stored
-// value; Note is set as it is, so an empty note clears it.
+// value; Note is set as it is, so an empty note clears it. Done and Total, given together, set the steps; without
+// them a call keeps the stored steps, unless it names another item than the stored one, which clears them.
 type Progress struct {
 	Item  string
 	State string
 	Note  string
+	Done  *int
+	Total *int
+}
+
+// ProgressRow is what a session's report holds after an atc_progress call.
+type ProgressRow struct {
+	Item, State, Note string
+	Done, Total       *int
 }
 
 // Applied returns the session's values after the call: what the row would hold.
-func (p Progress) Applied(s Session) (item, state, note string) {
-	item, state = deref(s.IssueRef), deref(s.WorkState)
-	if p.Item != "" {
-		item = p.Item
+func (p Progress) Applied(s Session) ProgressRow {
+	out := ProgressRow{Item: deref(s.IssueRef), State: deref(s.WorkState), Note: p.Note, Done: s.WorkDone, Total: s.WorkTotal}
+	if p.Item != "" && p.Item != out.Item {
+		out.Item, out.Done, out.Total = p.Item, nil, nil
 	}
 	if p.State != "" {
-		state = p.State
+		out.State = p.State
 	}
-	return item, state, p.Note
+	if p.Done != nil && p.Total != nil {
+		out.Done, out.Total = p.Done, p.Total
+	}
+	return out
 }
 
+// sameSteps reports whether two optional step counts are equal.
+func sameSteps(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
+
 // ReportProgress records a session's own atc_progress. It reads the lane by key and writes only when the issue,
-// the state or the note changes: one UPDATE and one session.work_changed event, which counts the note's bytes and
-// never holds its text. It answers the session as it is after the call and whether it changed. An ended lane is
-// ErrConflict-free: the caller checks the state it read.
+// the state, the note or the steps change: one UPDATE and one session.work_changed event, which counts the note's
+// bytes and never holds its text. It answers the session as it is after the call and whether it changed. An ended
+// lane is ErrConflict-free: the caller checks the state it read.
 func (q *Queries) ReportProgress(ctx context.Context, laneID string, p Progress) (Session, bool, error) {
+	if (p.Done == nil) != (p.Total == nil) || (p.Total != nil && (*p.Total < 1 || *p.Done < 0 || *p.Done > *p.Total)) {
+		return Session{}, false, fmt.Errorf("store: report progress: steps are 0 <= done <= total with total >= 1, given together")
+	}
 	cur, err := q.GetSession(ctx, laneID)
 	if err != nil {
 		return Session{}, false, err
 	}
-	item, state, note := p.Applied(cur)
-	if item == deref(cur.IssueRef) && state == deref(cur.WorkState) && note == deref(cur.WorkNote) {
+	row := p.Applied(cur)
+	if row.Item == deref(cur.IssueRef) && row.State == deref(cur.WorkState) && row.Note == deref(cur.WorkNote) &&
+		sameSteps(row.Done, cur.WorkDone) && sameSteps(row.Total, cur.WorkTotal) {
 		return cur, false, nil
 	}
 	var out Session
@@ -107,13 +128,13 @@ func (q *Queries) ReportProgress(ctx context.Context, laneID string, p Progress)
 		now := q.nowMs()
 		var err error
 		out, err = queryOne[Session](ctx, q.db, `UPDATE sessions SET issue_ref = $2, work_state = $3, work_note = $4,
-  work_at = $5, updated_at = $5 WHERE lane_id = $1 AND state <> 'ended' RETURNING `+sessionCols,
-			laneID, nullString(item), nullString(state), nullString(note), now)
+  work_done = $5, work_total = $6, work_at = $7, updated_at = $7 WHERE lane_id = $1 AND state <> 'ended' RETURNING `+sessionCols,
+			laneID, nullString(row.Item), nullString(row.State), nullString(row.Note), row.Done, row.Total, now)
 		if err != nil {
 			return fmt.Errorf("store: report progress: %w", err)
 		}
 		return q.emit(ctx, SessionActor(laneID), "session.work_changed", Subject{SubjectSession, laneID},
-			map[string]any{"item": item, "state": state, "note_bytes": len(note)})
+			protocol.WorkChanged{Item: row.Item, State: row.State, NoteBytes: len(row.Note), Done: row.Done, Total: row.Total})
 	})
 	if err != nil {
 		return Session{}, false, err

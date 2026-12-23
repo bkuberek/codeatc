@@ -394,7 +394,56 @@
     return Promise.resolve().then(function () { return clipboard.writeText(text); }).then(function () { return true; }, function () { return false; });
   }
 
+  // --- versions (console-api.md, "Web UI: versions") ---
+
+  var RELEASES = 'https://github.com/bkuberek/codeatc/releases/tag/';
+
+  // parseVersion reads "1.2.3", "v1.2.3" or "1.2.3-rc.1" into numbers and a pre-release flag, or null for anything else.
+  function parseVersion(v) {
+    var m = /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(String(v || '').trim());
+    return m ? { n: [Number(m[1]), Number(m[2]), Number(m[3])], pre: m[4] || '' } : null;
+  }
+
+  // isReleaseVersion is true for a tagged release; "dev", an empty string and 0.0.0-SNAPSHOT builds are not.
+  function isReleaseVersion(v) {
+    var p = parseVersion(v);
+    return !!p && !/snapshot/i.test(p.pre) && (p.n[0] + p.n[1] + p.n[2] > 0);
+  }
+
+  // releaseURL is the GitHub release page of a version's tag, or '' for a build that has no release.
+  function releaseURL(v) {
+    return isReleaseVersion(v) ? RELEASES + 'v' + String(v).trim().replace(/^v/, '') : '';
+  }
+
+  // compareVersions is -1, 0 or 1, or null when either side is not a release version. A pre-release sorts before its release.
+  function compareVersions(a, b) {
+    if (!isReleaseVersion(a) || !isReleaseVersion(b)) return null;
+    var x = parseVersion(a), y = parseVersion(b);
+    for (var i = 0; i < 3; i++) if (x.n[i] !== y.n[i]) return x.n[i] < y.n[i] ? -1 : 1;
+    if (x.pre === y.pre) return 0;
+    if (!x.pre) return 1;
+    if (!y.pre) return -1;
+    return x.pre < y.pre ? -1 : 1;
+  }
+
+  // atcdFlag compares a machine's atcd with the console: {text, kind} for the badge, or null when they match or either
+  // is not a release. An atcd behind the console has an update available; one ahead of it is newer.
+  function atcdFlag(consoleVersion, atcdVersion) {
+    var c = compareVersions(atcdVersion, consoleVersion);
+    if (c === null || c === 0) return null;
+    return c < 0 ? { text: 'update available', kind: 'warn', title: 'atcd is older than the console (' + consoleVersion + ')' }
+      : { text: 'newer than console', kind: 'muted', title: 'atcd is newer than the console (' + consoleVersion + ')' };
+  }
+
+  // buildLine is the commit and build date of a build, or '' when it has neither.
+  function buildLine(commit, built) {
+    var c = commit && commit !== 'none' ? String(commit).slice(0, 7) : '';
+    var d = built && built !== 'unknown' ? String(built) : '';
+    return [c && 'commit ' + c, d && 'built ' + d].filter(Boolean).join(', ');
+  }
+
   var U = {
+    parseVersion: parseVersion, isReleaseVersion: isReleaseVersion, releaseURL: releaseURL, compareVersions: compareVersions, atcdFlag: atcdFlag, buildLine: buildLine,
     h: h, clear: clear, reportText: reportText, setText: setText, copyTo: copyTo, ago: ago, until: until, clock: clock, bytes: bytes, tokens: tokens, contextInfo: contextInfo,
     shortId: shortId, projectHue: projectHue, PROJECT_COLORS: PROJECT_COLORS, normalizeColor: normalizeColor, oklch: oklch, tail: tail, query: query,
     ulid: ulid, sortSessions: sortSessions, SORT_ORDERS: SORT_ORDERS, sortChoice: sortChoice, orderSessions: orderSessions, runningFor: runningFor, sessionName: sessionName, sessionFlags: sessionFlags,

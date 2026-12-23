@@ -1,0 +1,368 @@
+//go:build browser
+
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
+	"github.com/chromedp/cdproto/network"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+// registerMachine enrols a machine as atcd's join would, and gives it a heartbeat, so that it is reachable.
+func (w *world) registerMachine(name string) store.Machine {
+	t, ctx := w.t, w.t.Context()
+	now := w.st.Now()
+	grant, err := w.st.CreateJoinGrant(ctx, store.JoinGrant{ID: w.st.NewID(), SecretDigest: "s-" + name, MachineName: name, CreatedBy: "owner",
+		ExpiresAt: now.Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := w.st.RegisterMachine(ctx, store.Registration{GrantID: grant.ID, SecretDigest: "s-" + name, MachineID: w.st.NewID(), Name: name,
+		OS: "linux", Arch: "amd64", LabdVersion: "0.3.0", CredentialDigest: protocol.Digest(strings.Repeat("B", 42) + name)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := json.RawMessage(fmt.Sprintf(`{"hostname":%q,"os":"linux","arch":"amd64","tmux":{"present":true},"providers":[]}`, name))
+	if m, err = w.st.OpenMachineSession(ctx, m.ID, store.SessionOpen{Protocol: protocol.Version, LabdVersion: "0.3.0", Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	w.beat(m, 40<<30, true)
+	return m
+}
+
+// radarSession is a session of the radar's world: where it runs, its state, and what atc_progress said.
+type radarSession struct {
+	machine     store.Machine
+	provider    string
+	state       string
+	done, total int
+	workState   string
+	note        string
+}
+
+// seedRadar stores a second machine and seven sessions of one project in the states the radar draws: steps a quarter
+// and three quarters done, all done, waiting for input, working with no steps, idle and starting.
+// It answers how many sessions are live, the seven and the world's own.
+func (w *world) seedRadar() int {
+	t, ctx := w.t, w.t.Context()
+	// The world's seed enrolled alpha, with the session of its request.
+	machines, err := w.st.ListMachines(ctx, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var alpha store.Machine
+	for _, m := range machines {
+		if m.Name == "alpha" {
+			alpha = m
+		}
+	}
+	w.beat(alpha, 40<<30, true)
+	beta := w.registerMachine("beta")
+	p, err := w.st.CreateProject(ctx, store.NewProject{Slug: "harbor", Name: "Harbor", AllowedMachineIDs: []string{alpha.ID, beta.ID}, Color: "#2563eb",
+		Repositories: []store.NewRepository{{Slug: "harbor", RepoURL: "git@github.com:example/harbor.git"}}}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessions := []radarSession{
+		{machine: alpha, provider: store.ProviderClaude, state: store.StateWorking, done: 1, total: 4, workState: protocol.WorkInProgress, note: "Reading the code"},
+		{machine: alpha, provider: store.ProviderCodex, state: store.StateWorking, done: 3, total: 4, workState: protocol.WorkInProgress, note: "Tests green"},
+		{machine: alpha, provider: store.ProviderClaude, state: store.StateWaitingForInput},
+		{machine: beta, provider: store.ProviderCodex, state: store.StateWorking},
+		{machine: beta, provider: store.ProviderClaude, state: store.StateIdle},
+		{machine: beta, provider: store.ProviderClaude, state: store.StateWorking, done: 5, total: 5, workState: protocol.WorkDone, note: "Merged as #41"},
+		{machine: beta, provider: store.ProviderCodex, state: ""},
+	}
+	for i, s := range sessions {
+		lane, _, err := w.st.CreateLaunch(ctx, store.LaunchRequest{LaunchID: w.st.NewID(), MachineID: s.machine.ID, ProjectID: p.ID, Provider: s.provider,
+			Role: store.RoleWorker, Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor("owner")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.state == "" {
+			continue // pending: a launch that has not started
+		}
+		if _, _, err := w.st.ApplyLaunchStarted(ctx, store.LaunchStarted{LaunchID: *lane.LaunchID, PID: 4000 + i,
+			ProcessStartedAt: w.st.Now().Add(-time.Duration(i*20) * time.Minute).UnixMilli(), TmuxSocket: "/tmp/tmux-1000/codeatc", TmuxConsole: true,
+			TmuxTarget: fmt.Sprintf("lab-x:@%d.%%%d", i, i)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := w.st.SetSessionState(ctx, lane.LaneID, store.StateChange{To: s.state, Source: "registry"}); err != nil {
+			t.Fatal(err)
+		}
+		if s.total > 0 {
+			done, total := s.done, s.total
+			if _, _, err := w.st.ReportProgress(ctx, lane.LaneID, store.Progress{Item: fmt.Sprintf("hb-%d", 100+i), State: s.workState, Note: s.note,
+				Done: &done, Total: &total}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	live, err := w.st.CountSessions(ctx, store.SessionFilter{Live: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return live
+}
+
+// The Sessions page's radar (console-api.md, "The radar"), at a desk's and a phone's size in both schemes: the List |
+// Radar toggle and the browser's memory of it, a figure with its caption and an option per session for keyboards and
+// screen readers, the card of the selected session, Enter opening it, and a still frame under reduced motion. With
+// ATC_BROWSER_SHOTS set it keeps a screenshot of each size and scheme, with and without the card.
+func TestTheSessionsRadarInABrowser(t *testing.T) {
+	path := chromium(t)
+	w := newWorld(t)
+	live := w.seedRadar()
+	shots := os.Getenv(EnvShots)
+	if shots != "" {
+		if err := os.MkdirAll(shots, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cookie := w.signIn()
+	for _, scheme := range []string{"light", "dark"} {
+		for _, size := range []struct {
+			name          string
+			width, height int64
+			mobile        bool
+		}{{"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
+			t.Run(size.name+"-"+scheme, func(t *testing.T) {
+				opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
+					chromedp.WindowSize(int(size.width), int(size.height)))
+				alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+				defer cancelAlloc()
+				ctx, cancel := chromedp.NewContext(alloc)
+				defer cancel()
+				var mu sync.Mutex
+				var errs []string
+				if err := chromedp.Listen(ctx, func(ev any) {
+					if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
+						mu.Lock()
+						errs = append(errs, e.ExceptionDetails.Text+" "+fmt.Sprint(e.ExceptionDetails.Exception))
+						mu.Unlock()
+					}
+				}); err != nil {
+					t.Fatal(err)
+				}
+				media := func(motion string) chromedp.Action[chromedp.Void] {
+					return chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+						_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
+							{Name: "prefers-color-scheme", Value: scheme}, {Name: "prefers-reduced-motion", Value: motion}}})
+						return err
+					})
+				}
+				viewport := chromedp.EmulateViewport(size.width, size.height)
+				if size.mobile {
+					viewport = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(2))
+				}
+				httpOnly := true
+				if err := chromedp.Do(ctx, viewport, media("no-preference"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+					_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
+						Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
+					return err
+				}), chromedp.Navigate(w.base+"/#/")); err != nil {
+					t.Fatal(err)
+				}
+				read := func(js string) string {
+					t.Helper()
+					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					if err != nil {
+						t.Fatalf("%s: %v", js, err)
+					}
+					return out
+				}
+				waitFor := func(js string) {
+					t.Helper()
+					deadline := time.Now().Add(20 * time.Second)
+					for read(`String(Boolean(`+js+`))`) != "true" {
+						if time.Now().After(deadline) {
+							mu.Lock()
+							t.Fatalf("waiting for %s; errors %q; page %s", js, errs, read(`document.body.innerText.slice(0, 1500)`))
+						}
+						time.Sleep(100 * time.Millisecond)
+					}
+				}
+				shoot := func(name string) {
+					t.Helper()
+					if shots == "" {
+						return
+					}
+					png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+					if err == nil {
+						err = os.WriteFile(filepath.Join(shots, "radar-"+size.name+"-"+scheme+name+".png"), png, 0o644)
+					}
+					if err != nil {
+						t.Fatal(err)
+					}
+				}
+				press := func(key string) {
+					t.Helper()
+					if err := chromedp.Do(ctx, chromedp.KeyEvent(key)); err != nil {
+						t.Fatal(err)
+					}
+				}
+
+				// The list is the default; Radar shows the figure, and the browser keeps the choice.
+				waitFor(`document.querySelector('.view-toggle [data-view=list][aria-pressed=true]') && document.querySelector('.session-rows')`)
+				read(`document.querySelector('.view-toggle [data-view=radar]').click(), ''`)
+				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live))
+				if got := read(`localStorage.getItem('lab-ui-sessions-view')`); !strings.Contains(got, "radar") {
+					t.Errorf("the stored view = %s", got)
+				}
+				if got := read(`document.querySelector('figure.radar figcaption').textContent`); !strings.HasPrefix(got, fmt.Sprintf("%d sessions on 2 machines", live)) {
+					t.Errorf("the caption = %q", got)
+				}
+				if got := read(`[...document.querySelectorAll('.radar-scope [role=option]')].map((o) => o.textContent).join('\n')`); !strings.Contains(got, "3 of 4 steps") ||
+					!strings.Contains(got, "waiting for input") || !strings.Contains(got, "on beta") {
+					t.Errorf("the options = %s", got)
+				}
+				if got := read(`String(document.querySelector('.radar-scope canvas').width > 300)`); got != "true" {
+					t.Errorf("the canvas is %s px wide", read(`String(document.querySelector('.radar-scope canvas').width)`))
+				}
+				if got := read(`document.querySelector('.radar-scope').getAttribute('role') + ' ' + document.querySelector('.radar-scope canvas').getAttribute('aria-hidden')`); got != "listbox true" {
+					t.Errorf("the scope's roles = %s", got)
+				}
+				if read(`String(document.querySelector('.radar-scope').getBoundingClientRect().width <= window.innerWidth)`) != "true" {
+					t.Error("the radar is wider than the page")
+				}
+				time.Sleep(600 * time.Millisecond)
+				shoot("")
+
+				// The keyboard moves between the blips and shows each one's card; Enter opens the session.
+				read(`document.querySelector('.radar-scope').focus(), ''`)
+				press(kb.ArrowRight)
+				waitFor(`document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !document.querySelector('.radar-card').classList.contains('hidden')`)
+				active := read(`document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant')).textContent`)
+				if got := read(`document.querySelector('.radar-card .rc-name').textContent`); !strings.HasPrefix(active, got) {
+					t.Errorf("the card names %q, the option is %q", got, active)
+				}
+				time.Sleep(300 * time.Millisecond)
+				shoot("-card")
+				press(kb.Enter)
+				waitFor(`location.hash.indexOf('#/sessions/') === 0`)
+
+				// Back on the page, the radar is what it shows.
+				if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/")); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`document.querySelector('.radar-scope [role=option]') && document.querySelector('.view-toggle [data-view=radar][aria-pressed=true]')`)
+
+				// The sweep moves the picture; with reduced motion it is one still frame.
+				frame := `document.querySelector('.radar-scope canvas').toDataURL()`
+				a := read(frame)
+				time.Sleep(400 * time.Millisecond)
+				if read(frame) == a {
+					t.Error("the radar did not move")
+				}
+				if err := chromedp.Do(ctx, media("reduce")); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(300 * time.Millisecond)
+				a = read(frame)
+				time.Sleep(500 * time.Millisecond)
+				if read(frame) != a {
+					t.Error("the radar moved under reduced motion")
+				}
+				mu.Lock()
+				defer mu.Unlock()
+				if len(errs) > 0 {
+					t.Errorf("script errors: %q", errs)
+				}
+			})
+		}
+	}
+}
+
+// The radar stays quick with a thousand blips, the size of a large Work ledger: a full update, which rebuilds the
+// options and draws one frame, takes well under a tenth of a second, and while the sweep turns the page still gets
+// most of its frames.
+func TestTheRadarDrawsAThousandBlips(t *testing.T) {
+	path := chromium(t)
+	w := newWorld(t)
+	cookie := w.signIn()
+	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(1440, 900))
+	alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+	defer cancelAlloc()
+	ctx, cancel := chromedp.NewContext(alloc)
+	defer cancel()
+	httpOnly := true
+	media := func(motion string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+			_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
+				{Name: "prefers-reduced-motion", Value: motion}}})
+			return err
+		})
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1440, 900), media("reduce"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
+			Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
+		return err
+	}), chromedp.Navigate(w.base+"/#/machines")); err != nil {
+		t.Fatal(err)
+	}
+	type timing struct{ Update, Options float64 }
+	var got timing
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var err error
+		got, err = chromedp.Run(ctx, chromedp.Evaluate[timing](`(function(){
+			if (!window.LabRadar || !document.querySelector('main')) return { Update: -1, Options: 0 };
+			var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
+			var blips = [];
+			for (var i = 0; i < 1000; i++) blips.push({ id: 'item-' + i, sector: 's' + (i % 8), r: (i % 97) / 97, tone: tones[i % tones.length],
+				shape: 'circle', size: 2.6, label: 'item-' + i, sub: 'An item of the ledger', text: 'item ' + i, marks: i % 9 ? [] : ['#d97757'] });
+			var sectors = []; for (var s = 0; s < 8; s++) sectors.push({ key: 's' + s, name: 'label ' + s });
+			var r = LabRadar.scope({ label: 'Load' });
+			document.querySelector('main').appendChild(r.node);
+			r.update(blips, sectors, '');
+			var t0 = performance.now();
+			for (var n = 0; n < 10; n++) r.update(blips, sectors, '');
+			window.__radar = r;
+			return { Update: (performance.now() - t0) / 10, Options: document.querySelectorAll('.radar-scope [role=option]').length };
+		})()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Update >= 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Logf("a full update of 1,000 blips: %.1f milliseconds", got.Update)
+	if got.Options != 1000 || got.Update < 0 || got.Update > 100 {
+		t.Errorf("1,000 blips: %+v", got)
+	}
+	// With motion, the sweep turns: a probe counts the frames the page gets in a second.
+	if err := chromedp.Do(ctx, media("no-preference")); err != nil {
+		t.Fatal(err)
+	}
+	frames, err := chromedp.Run(ctx, chromedp.Evaluate[int](`new Promise(function (done) {
+		window.__radar.attached();
+		var n = 0, t0 = performance.now();
+		function tick(t) { n++; if (t - t0 < 1000) requestAnimationFrame(tick); else done(n); }
+		requestAnimationFrame(tick);
+	})`, chromedp.EvalAwaitPromise))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("frames in a second with 1,000 blips and the sweep: %d", frames)
+	if frames < 30 {
+		t.Errorf("only %d frames in a second", frames)
+	}
+}

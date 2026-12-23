@@ -92,6 +92,23 @@ func TestARecordsStateComesFromItsFirstSource(t *testing.T) {
 	}
 }
 
+// Front matter never stays in the body: not behind a byte order mark, with Windows line ends, or with spaces after
+// a fence.
+func TestFrontMatterLeavesTheBody(t *testing.T) {
+	for name, text := range map[string]string{
+		"plain":           "---\nstatus: done\n---\n# Title\n",
+		"byte order mark": "\ufeff---\nstatus: done\n---\n# Title\n",
+		"CRLF":            "---\r\nstatus: done\r\n---\r\n# Title\r\n",
+		"spaces":          "---  \nstatus: done\n--- \n# Title\n",
+		"TOML":            "+++\nstatus = \"done\"\n+++\n# Title\n",
+	} {
+		r := parseRecord("x.md", []byte(text), fileStates)
+		if r.body != "# Title\n" || r.item.State != protocol.WorkDone {
+			t.Errorf("%s: body %q, state %s", name, r.body, r.item.State)
+		}
+	}
+}
+
 func TestTheOwnersStateMapWins(t *testing.T) {
 	st := states{defaults: defaultStates, owner: map[string]string{"simmering": protocol.WorkInProgress, "proposed": protocol.WorkBacklog}}
 	for text, want := range map[string]string{"Status: simmering\n": protocol.WorkInProgress, "Status: Proposed\n": protocol.WorkBacklog, "Status: fix_round\n": protocol.WorkInProgress} {

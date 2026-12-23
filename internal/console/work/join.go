@@ -31,6 +31,8 @@ type SessionOnItem struct {
 	WorkState   string `json:"work_state,omitempty"`
 	WorkNote    string `json:"work_note,omitempty"`
 	WorkAt      int64  `json:"work_at,omitempty"`
+	WorkDone    *int   `json:"work_done,omitempty"`
+	WorkTotal   *int   `json:"work_total,omitempty"`
 	EndedAt     int64  `json:"ended_at,omitempty"`
 }
 
@@ -45,6 +47,7 @@ func sessionView(s store.Session, names map[string]string) SessionOnItem {
 		LaneID: s.LaneID, Handle: s.Handle, Title: deref(s.Title), Provider: s.Provider, Role: s.Role, State: s.State,
 		MachineID: s.MachineID, MachineName: names[s.MachineID], Branch: deref(s.Branch), IssueRef: deref(s.IssueRef),
 		WorkState: deref(s.WorkState), WorkNote: deref(s.WorkNote), WorkAt: deref(s.WorkAt), EndedAt: deref(s.EndedAt),
+		WorkDone: s.WorkDone, WorkTotal: s.WorkTotal,
 	}
 }
 

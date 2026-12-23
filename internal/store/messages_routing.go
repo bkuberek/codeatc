@@ -63,7 +63,8 @@ type ThreadSummary struct {
 	Messages  int    `db:"messages"`
 	CreatedAt int64  `db:"created_at"`
 	LastAt    int64  `db:"last_at"`
-	// Open counts the messages that have not reached a final state: queued, at_worker and handed_off.
+	// Open counts what still needs the recipient: messages not yet handed over (queued, at_worker) and instructions
+	// handed over that the recipient has not taken up (handed_off). A handed-off answer or notice needs nothing more.
 	Open int `db:"open"`
 	// Awaiting counts the instructions of coordinators in the owner's inbox that the owner has not answered.
 	Awaiting int `db:"awaiting"`
@@ -134,7 +135,7 @@ func (q *Queries) ListThreadsFiltered(ctx context.Context, f MessageFilter, limi
 	}
 	return queryAll[ThreadSummary](ctx, q.db, `
 SELECT thread_id, count(*)::int AS messages, min(created_at) AS created_at, max(updated_at) AS last_at,
-       (count(*) FILTER (WHERE state IN ('queued', 'at_worker', 'handed_off')))::int AS open,
+       (count(*) FILTER (WHERE state IN ('queued', 'at_worker') OR (state = 'handed_off' AND kind = 'instruction')))::int AS open,
        (count(*) FILTER (WHERE to_lane_id IS NULL AND state = 'admitted' AND kind = 'instruction'
                            AND from_kind = 'session' AND (request_id IS NOT NULL
                              OR from_id IN (SELECT lane_id FROM sessions WHERE role = 'coordinator'))))::int AS awaiting,

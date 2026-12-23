@@ -395,11 +395,13 @@ type CommandSent struct {
 }
 
 // WorkChanged is the data of session.work_changed: a session's atc_progress changed what it says about its work
-// (work.md, "atc_progress"). It counts the note, never its text.
+// (work.md, "atc_progress"). It counts the note, never its text, and carries the steps when the session has any.
 type WorkChanged struct {
 	Item      string `json:"item"`
 	State     string `json:"state"`
 	NoteBytes int    `json:"note_bytes"`
+	Done      *int   `json:"done,omitempty"`
+	Total     *int   `json:"total,omitempty"`
 }
 
 // CommandQueued is the data of session.command_queued: a coordinator queued a slash command for its worker's

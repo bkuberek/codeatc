@@ -162,20 +162,20 @@ The glob's matches, sorted by path. The ID is the file's stem; the title the fir
 3. **Checkboxes** (`- [ ]`, `- [x]`, `* [ ]`, with any indentation): none checked → `todo`, some → `in_progress`, all → `done`, with the label `checklist`.
 4. **Nothing**: `unknown`, with the label `no status`.
 
-Checkboxes always give `progress`, and the detail's `checklist` lists them, each with its text. The body of the detail is the file without its front matter.
+Checkboxes always give `progress`, and the detail's `checklist` lists them, each with its text. The body of the detail is the file without its front matter: a byte order mark before it, Windows line ends and spaces after a fence do not keep it in.
 
 ### One table
 
 The file holds markdown tables. A table is an item table when its header row has a state column: `State` or `Status`, or `columns.state`. Each row below its delimiter row is an item:
 
 - **ID**: the first bold text (`**B4**`) of the ID column (the first column, or `columns.id`), else its first word, without backticks: as it is when it has the shape of an item ID, else with every run of other characters as one hyphen, at most 64 bytes (`**AB9 (a)**` is `AB9-a`, `**Parser rewrite**` is `Parser-rewrite`). A dependency names its item the same way, so the two meet.
-- **Title**: the rest of the ID column's cell up to its first sentence's end, without markdown emphasis; else the bold text.
+- **Title**: a column named `Title`, `Name` or `Summary` (other than the ID column) when the table has one. Else, from the ID column's cell, without markdown emphasis: the bold text when it is a phrase, a title followed by its description (three words or more, or a name with no digit followed by a sentence longer than a title: `**Resume a failed import** A retry after…`); otherwise the rest of the cell after the ID (`**B4** Parser rewrite.`); and for a cell that is only an ID, the first other column that is not the state, the dependencies or the owner. Running text becomes a title by its first sentence and, past 90 characters, is cut at the last clause boundary (`;`, `:`, a dash, a comma or a parenthesis) after its first third, else at a word, with an ellipsis.
 - **State**: the state cell without backticks and emphasis.
 - **`depends_on`**: the `Waits on` or `Depends on` column (or `columns.depends_on`), read against the names and IDs of every unit of the file: each name found in the cell, the longest first and as whole words, is a dependency, since names hold commas and notes in parentheses; `(approved)` after a name relaxes it (met when that item's label is `approved` or its state is `done`). What is left, split on `;` and `,` outside parentheses and without notes in parentheses, `—`, `-` and `none`, is `unresolved`: a person such as "the owner: Apple signing", or a name no row has.
 - **Assignee**: the `columns.owner` column when set, else the nearest `##` heading above the table.
 - A row under a heading named `Landed` or `Done` (case ignored) is `done` whatever its cell says.
 
-A row whose ID is empty is skipped. The detail of a row is the row itself as a two-column table of header and cell.
+A row whose ID is empty is skipped. The detail of a row is the row itself as a two-column table of header and cell (`| Column | Value |`, with `\|` for a pipe in a cell), which the sheet shows as a definition list: each header a term and its cell's markdown rendered beside it.
 
 ### The state table
 
@@ -214,23 +214,24 @@ The console joins sessions onto items, from data it has, in this order, and mark
 
 The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
 
-Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`) when it made one.
+Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`, and `work_done` and `work_total` while it has steps) when it made one.
 
 ## `atc_progress`
 
 | Tool | `atc` | Body |
 |---|---|---|
-| `atc_progress {item?, state?, note?}` | `atc progress [--item <id>] [--state <state>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes |
+| `atc_progress {item?, state?, note?, done?, total?}` | `atc progress [--item <id>] [--state <state>] [--done <n> --total <n>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes; `done` and `total` whole numbers, given together, with `0 <= done <= total` and `1 <= total <= 10000` |
 
-It reaches `atcd` on its local socket (`POST /v1/progress`), which forwards it as the session with its machine credential (`POST /v1/machines/{id}/progress` with `{"epoch", "from", "item", "state", "note"}`), as a send ([worker-protocol.md](./worker-protocol.md#coordination)).
+It reaches `atcd` on its local socket (`POST /v1/progress`), which forwards it as the session with its machine credential (`POST /v1/machines/{id}/progress` with `{"epoch", "from", "item", "state", "note", "done", "total"}`, the last two only when given), as a send ([worker-protocol.md](./worker-protocol.md#coordination)).
 
-- It sets what the session says about its own work: `sessions.issue_ref` when `item` is given, and `work_state`, `work_note` and `work_at`. A call without `item` keeps the session's `issue_ref`; one without `state` keeps the state; one without `note` clears the note. It **never writes to the tracker**.
-- At least one of the three is required (`400 invalid`). The item is validated against the project's tracker as a launch's issue is; a session with no project takes the `none` pattern.
+- It sets what the session says about its own work: `sessions.issue_ref` when `item` is given, and `work_state`, `work_note`, `work_done`, `work_total` and `work_at`. A call without `item` keeps the session's `issue_ref`; one without `state` keeps the state; one without `note` clears the note; one without `done` and `total` keeps the steps, unless it names another item than the stored one, which clears them (the steps were the last item's). It **never writes to the tracker**.
+- **Steps** are how far the session is through its item: `done` of `total`, which the session counts itself (the steps of its plan, the boxes of its task file's checklist). They are optional, for a session that knows its step count; the [radar](./console-api.md#web-ui) places a session by them. `done` without `total`, or the reverse, `total` under 1 or over 10000, and `done` under 0 or over `total` are `400 invalid`. The steps never change the state: a session says `done` with `state` too.
+- At least one of the four (item, state, note, steps) is required (`400 invalid`). The item is validated against the project's tracker as a launch's issue is; a session with no project takes the `none` pattern.
 - The note is redacted as a message body is ([security.md](./security.md#secrets-in-data)), and one line: a line break is `400 invalid`.
-- **Writes only on change.** A call that repeats the stored `issue_ref`, `work_state` and `work_note` writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`; never the note), and pokes the project's open `work` relay with a `refresh`.
+- **Writes only on change.** A call that repeats the stored `issue_ref`, `work_state`, `work_note` and steps writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`, and `done` and `total` while there are steps; never the note), and pokes the project's open `work` relay with a `refresh`.
 - At most 60 calls an hour per lane (`429 limit_reached`), counted in memory, changed or not.
 - Only a session with a lane calls it, for itself: the owner at a shell is `403 forbidden` with the message `atc_progress reports a session's own work; the owner changes items in the tracker`, and an ended lane is `409 lane_ended`.
-- The answer: `200 {"lane_id", "item", "state", "note", "changed"}`.
+- The answer: `200 {"lane_id", "item", "state", "note", "done", "total", "changed"}`, without `done` and `total` while the session has no steps. `atc progress` prints it as `bd-42: in review (3 of 7) — PR #41 open`.
 
 ## Owner routes
 
@@ -249,22 +250,25 @@ The work module (`internal/console/work`) adds these owner routes. `{project}` i
 
 ## The Work view
 
-### On the project page
+### The Work page
 
-The project page's Sessions panel becomes a panel with two tabs, **Sessions** and **Work**; the chosen tab is kept in `localStorage` (`lab-ui-project-tab`). The Work tab opens the stream only while it is shown and the page is visible, and closes it when the tab or the page changes. It is `web/app/work.js` (`LabWork.panel(project)`, with `show()`, `hide()` and `stop()`).
+A project's work is a page of its own, `#/projects/{id}/work`, because a ledger can hold a thousand items: the page uses the window's full width (the page's `wide` route), with the crumbs Projects / the project / Work and the title "Work · <project>". The project page's panel has the tabs **Sessions** and **Files** (the chosen one kept in `localStorage`, `lab-ui-project-tab`) and a **Work →** link that opens the page, and the project list's Work column links to it. The page opens the stream while it is open and the browser's page is visible, and closes it when either changes. It is `web/app/work.js` (`LabWork.panel(project)`, with `show()`, `hide()` and `stop()`) in `LabProjects.workView`.
+
+The page shows the items in one of three views, **List**, **Columns** and **Radar**, a choice the browser keeps with the filters (`lab-ui-project-work`, `mode` `list`, `board` or `radar`); Columns is the default on a desk and List on a phone. The header, the ready queue, the filters, the item's sheet and the sessions on no item are the same in every view.
 
 - **Header.** The tracker (kind and reference), the tracker machine and its state ("alpha", "alpha (default)", "offline"), "as of" the last snapshot, **Refresh**, and the last error when there is one ("Run `bd` on alpha: no Beads database in /path" for `database_not_found`), above the last good snapshot.
-- **Ready.** The ready items by priority, then age, at most 10, each with **Launch a worker** (the launch form, with the project and the item as its issue).
-- **Board.** Columns Backlog, To do, In progress, In review, Blocked, Done (closed in the last 7 days, or with no close time, the most recent 30 with a count of the rest), and Unknown when any item is; Canceled only when the state filter names it. A card: the ID, the title, the priority, the labels, the assignee, the sessions as chips (provider dot, handle, a state dot; a link to the session), the latest `atc_progress` note ("worker-a3: in review — PR #41 open"), a checklist bar, and "waits on N" when it has open blockers. On a phone the columns scroll sideways, one column wide each, with scroll snapping.
+- **Ready.** A project with a coordinator (supervised or autonomous) has no ready queue and no launch buttons: its coordinator launches the workers, and its ready items carry their **ready** badge on the cards, in the list and on the radar's card, with the **Ready only** filter. A manual project has a compact strip, **Ready (N)**, closed by default and remembered open or closed across refreshes: the ready items by priority, then age, at most 10, each with **Launch a worker** (the launch form, with the project and the item as its issue).
+- **Columns** (the board). Columns Backlog, To do, In progress, In review, Blocked, Done (closed in the last 7 days, or with no close time, the most recent 30 with a count of the rest), and Unknown when any item is; Canceled only when the state filter names it. Each column scrolls inside itself (no taller than the window leaves room for, at least 360 px), so a long column does not make the page long, and draws 50 cards at a time with **Show 50 more (N left)** below them. A card: the ID, the title, the priority, the labels, the assignee, the sessions as chips (provider dot, handle, a state dot; a link to the session), the latest `atc_progress` note ("worker-a3: in review — PR #41 open"), a checklist bar, and "waits on N" when it has open blockers. On a phone the columns scroll sideways, one column wide each, with scroll snapping.
 - **List.** The same items as rows, sortable by ID, priority, state, updated and session; the default on a phone (up to 720 px), where rows are cards.
-- **Filters.** Text (ID and title), state, label, assignee, "has a session", "no session", "ready only". The choices and the board or list mode persist in `localStorage` (`lab-ui-project-work`).
-- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the checklist, the body as safe markdown (`markdown.js`: no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`), and the sessions on it with their notes. Escape and the close button close it.
+- **Radar.** The items the columns show (the filters apply, done keeps its last 7 days and 30 most recent, canceled shows only when the state filter names it) as blips on the [sessions radar's](./console-api.md#the-radar) scope, with its look, card, keyboard, text alternative and motion rules. The distance is the state: backlog and unknown on the outer ring (0.9), to do inside it (0.74), in progress mid-way (0.52) and further in as its checklist fills (to 0.32), blocked held mid-way in Beacon with a pulsing ring, in review near the centre (0.16), done at the centre, faint. The distance says the state, so the angle says what an item is about: a sector per first label, the 7 most common in name order, then "other labels" and "no label" ("every item" when no item has a label), each named with its count; inside its sector an item's place comes from a hash of its ID. A blip is a dot in the state's colour (backlog faint Ink, to do Ink 300, in progress Radar, blocked Beacon, in review Sky, done faint Radar), with a light ring when a live session works on it and a dot of each such session's provider colour. The card shows the state, priority and readiness, the ID and title, the checklist's bar, the latest note, the sessions as chips, the labels and the assignee; a click or Enter opens the item's sheet. Labels go to the items with live sessions first, then the most recently updated, at most 14 when there are more than 300 blips, so a ledger of a thousand items stays readable; the canvas keeps a full update of 1,000 blips under 10 ms.
+- **Filters.** Text (ID and title), state, label, assignee, "has a session", "no session", "ready only". The choices and the view persist in `localStorage` (`lab-ui-project-work`).
+- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the body as safe markdown (`markdown.js`, the renderer of messages and owner requests: headings, lists, checklists, tables, code, rules, quotes and links; no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`) without a first heading that repeats the title, the checklist on its own only when there is no body (a body shows its own), a ledger row's cells as a definition list with each cell's markdown rendered, and the sessions on it with their notes. Escape and the close button close it.
 - **Sessions on no item.** A closed section below, listing the live sessions the join left out.
 - **None.** A project whose tracker is `none` shows the sessions with their `atc_progress` items and notes, grouped by item, and a line that a tracker can be chosen in Settings.
 
 ### On the project list
 
-Each project with a tracker gains a Work column: "3 in progress · 5 ready · 1 blocked", the summary's age when it is older than an hour, and a warning mark with the code when the last read failed. A **Refresh work** button above the list calls `POST /v1/work/summaries/refresh` and reads the summaries again after 3 and 10 seconds. Opening the list reads `GET /v1/work/summaries` once and triggers no tracker read.
+Each project gains a Work column, a link to its Work page: for a project with a tracker "3 in progress · 5 ready · 1 blocked", the summary's age when it is older than an hour, and a warning mark with the code when the last read failed. A **Refresh work** button above the list calls `POST /v1/work/summaries/refresh` and reads the summaries again after 3 and 10 seconds. Opening the list reads `GET /v1/work/summaries` once and triggers no tracker read.
 
 ## Settings
 
@@ -287,7 +291,7 @@ The project's Settings dialog, in the browser only ([security.md](./security.md)
 | Template | `none` | `beads` | `files` |
 |---|---|---|---|
 | `tracker.goal`, `tracker.project`, `tracker.launch_arg`, `tracker.find`, `tracker.launch`, `tracker.progress`, `tracker.close`, `tracker.rule` | As before | As before | Below |
-| `tracker.report` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, and with state done when it finishes` | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone` | `the worker calls atc_progress with the task ID, a state and a one-line note at each milestone` |
+| `tracker.report` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count, and with state done when it finishes` | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count` | `the worker calls atc_progress with the task ID, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count` |
 
 The `files` fragment, with `<ref>` the tracker's reference:
 
@@ -313,7 +317,7 @@ The console's Postgres is shared with other applications. This feature writes no
 | Items, bodies, snapshots | Nothing: `atcd` and the console's memory only | — |
 | `project_work` (one row per project that ever had a snapshot) | `summary`, `error_code`, `machine_id`, `changed_at` | Only when the summary or the error code differs from the stored row; the console keeps the stored row in memory after its first read, so an unchanged snapshot reads nothing either |
 | `projects.tracker_config`, `tracker_machine_id` | The owner's settings | On a Settings save that changes them, as every project field |
-| `sessions.work_state`, `work_note`, `work_at`, `issue_ref` | What `atc_progress` set | On an `atc_progress` that changes a value: one `UPDATE` and one event |
+| `sessions.work_state`, `work_note`, `work_done`, `work_total`, `work_at`, `issue_ref` | What `atc_progress` set | On an `atc_progress` that changes a value: one `UPDATE` and one event |
 
 | Operation | Database cost |
 |---|---|

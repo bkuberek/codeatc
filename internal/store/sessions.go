@@ -130,6 +130,9 @@ type Session struct {
 	WorkState *string `db:"work_state"`
 	WorkNote  *string `db:"work_note"`
 	WorkAt    *int64  `db:"work_at"`
+	// WorkDone and WorkTotal are the steps of atc_progress, both set or both null (migration 0021; work.md).
+	WorkDone  *int `db:"work_done"`
+	WorkTotal *int `db:"work_total"`
 }
 
 const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
@@ -137,7 +140,8 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   coordinator_lane_id, terminal_kind, tty, tmux_socket, tmux_console, tmux_target, pid, process_started_at,
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
-  stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at`
+  stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
+  work_done, work_total`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -402,7 +406,8 @@ func collectSessions(rows interface {
 			&s.WorktreePath, &s.WorktreeState, &s.Branch, &s.IssueRef, &s.Title, &s.Model, &s.Effort,
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
-			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt); err != nil {
+			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
+			&s.WorkDone, &s.WorkTotal); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

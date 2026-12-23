@@ -155,7 +155,7 @@
       return UI.panel('This console', h('div', null,
         UI.facts([['Mode', c.mode], ['Access', c.access],
           ['Base URL', c.base_url_set || !c.base_url ? c.base_url : c.base_url + ' (from this request; ATC_TOWER_BASE_URL is unset)'],
-          ['Version', c.version]]),
+          ['Version', c.version ? UI.versionLink(c.version) : ''], ['Build', U.buildLine(c.commit, c.built)]]),
         h('p', { class: 'note', text: 'These are set in the console\'s environment, and change only when it restarts.' })));
     }
 

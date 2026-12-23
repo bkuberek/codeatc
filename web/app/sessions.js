@@ -255,6 +255,107 @@
 
   function canRelaunch(s) { return s.state === 'ended' && s.kind === 'managed' && !!s.project_id; }
 
+  // --- the radar ---
+
+  var WORK_WORDS = { in_progress: 'In progress', in_review: 'In review', blocked: 'Blocked', done: 'Done' };
+
+  // radarRing is a project's colour as the radar draws it on its Night screen: the chosen colour, else the hue of the
+  // slug at the dark theme's lightness for dots.
+  function radarRing(ctx, id) {
+    if (!id) return '';
+    var p = ctx.projectsById[id];
+    if (p && UI.projectColor(p)) return UI.projectColor(p);
+    return 'oklch(0.72 0.15 ' + U.projectHue(p ? p.slug : U.shortId(id)) + ')';
+  }
+
+  // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
+  // provider, context tokens and running time.
+  function radarCard(s, ctx) {
+    var R = root.LabRadar;
+    var st = R.steps(s);
+    var now = Date.now();
+    var work = null;
+    if (st || s.work_state || s.issue_ref) {
+      var words = [s.issue_ref, WORK_WORDS[s.work_state], st ? st.done + ' of ' + st.total + ' steps' : ''].filter(Boolean).join(' · ');
+      var bar = null;
+      if (st) {
+        bar = h('div', { class: 'rc-bar', 'aria-hidden': 'true' }, h('span'));
+        bar.firstChild.style.setProperty('--rc-pct', Math.round(100 * st.done / st.total) + '%');
+      }
+      work = h('div', { class: 'rc-work' }, h('div', { text: words }), bar);
+    }
+    var c = U.contextInfo(s);
+    return h('div', { class: 'rc' },
+      h('div', { class: 'rc-head' }, UI.stateBadge(s.state), U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
+      h('div', { class: 'rc-name', text: s.handle || U.sessionName(s) }),
+      s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
+      work,
+      s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
+      h('div', { class: 'rc-meta', text: [s.machine_name, projectName(ctx, s.project_id), s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, c ? c.label : ''].filter(Boolean).join(' · ') }),
+      h('dl', { class: 'rc-facts' },
+        h('dt', { text: 'Machine' }), h('dd', { text: s.machine_name }),
+        h('dt', { text: 'Project' }), h('dd', null, s.project_id ? UI.projectChip(ctx.projectsById[s.project_id] || { id: s.project_id, slug: U.shortId(s.project_id) }) : 'None'),
+        h('dt', { text: 'Provider' }), h('dd', null, UI.providerBadge(s.provider, s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider)),
+        c ? h('dt', { text: 'Tokens' }) : null, c ? h('dd', { text: c.tip + ' (' + c.pct + '%)' }) : null,
+        s.state !== 'ended' && U.runningFor(s, now) ? h('dt', { text: 'Running' }) : null,
+        s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { text: U.runningFor(s, now) }) : null));
+  }
+
+  // radarText is what a screen reader hears of a session on the radar.
+  function radarText(s, ctx) {
+    var st = root.LabRadar.steps(s);
+    return [s.handle || U.sessionName(s), String(s.state).replace(/_/g, ' '),
+      st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
+      s.project_id ? 'project ' + projectName(ctx, s.project_id) : '', 'on ' + s.machine_name,
+      s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, s.work_note || ''].filter(Boolean).join(', ');
+  }
+
+  // radarBlips turns the sessions the list shows into the radar's blips, sectors and caption.
+  function radarBlips(list, ctx) {
+    var R = root.LabRadar;
+    var tones = {};
+    var blips = list.map(function (s) {
+      var tone = R.sessionTone(s);
+      tones[tone] = (tones[tone] || 0) + 1;
+      var st = R.steps(s);
+      return {
+        id: s.lane_id, sector: s.machine_id, tone: tone, drift: R.sessionDrifts(s),
+        r: function (now) { return R.sessionRadius(s, now); },
+        shape: s.provider === 'codex' ? 'diamond' : 'circle',
+        ring: radarRing(ctx, s.project_id), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
+        label: s.handle || U.sessionName(s),
+        sub: [projectName(ctx, s.project_id), st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
+        rank: -(s.last_activity_at || s.state_at || 0),
+        text: radarText(s, ctx), href: U.sessionHref(s),
+        card: function () { return radarCard(s, ctx); },
+      };
+    });
+    var sectors = R.machineSectors(ctx.machines, list).map(function (m) { return { key: m.key, name: m.count ? m.name + ' · ' + m.count : m.name }; });
+    var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
+      .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
+    var machines = sectors.length;
+    var caption = list.length
+      ? list.length + (list.length === 1 ? ' session' : ' sessions') + ' on ' + machines + (machines === 1 ? ' machine' : ' machines') + ': ' + words.join(', ') + '. The closer to the centre, the less work is left.'
+      : '';
+    return { blips: blips, sectors: sectors, caption: caption };
+  }
+
+  // radarLegend explains the radar's marks.
+  function radarLegend() {
+    function swatch(cls, text) { return h('li', null, h('span', { class: 'rl-dot ' + cls, 'aria-hidden': 'true' }), text); }
+    return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
+      h('h2', { text: 'Reading the radar' }),
+      h('p', { text: 'Each machine has a sector. A session starts at the edge and comes in as its work gets done; at the centre it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it.' }),
+      h('ul', { class: 'rl-list' },
+        swatch('rl-ok', 'Working, drifting in'), swatch('rl-warn', 'Waiting for input or blocked, held'), swatch('rl-info', 'Starting, at the edge'),
+        swatch('rl-idle', 'Idle, on the middle ring'), swatch('rl-bad', 'Unreachable or stalled'), swatch('rl-done', 'Done, at the centre')),
+      h('ul', { class: 'rl-list' },
+        h('li', null, h('span', { class: 'rl-shape rl-circle', 'aria-hidden': 'true' }), 'Claude Code'),
+        h('li', null, h('span', { class: 'rl-shape rl-diamond', 'aria-hidden': 'true' }), 'Codex'),
+        h('li', null, h('span', { class: 'rl-shape rl-ring', 'aria-hidden': 'true' }), 'Ring: the project\u2019s colour')),
+      h('p', { class: 'note', text: 'Hover or select a blip for its card; click or press Enter to open it. Arrow keys move between sessions.' }));
+  }
+
   // --- the table ---
 
   // sessionList is the filtered, sorted list of sessions with its controls: search, machine, provider, order and
@@ -265,6 +366,9 @@
     cfg = cfg || {};
     var key = cfg.key || 'lab-ui-sessions';
     var opts = stored(key, { machine: '', provider: '', state: '', q: '', ended: false });
+    // The Sessions page shows its sessions as a list or on the radar, the browser's last choice.
+    var view = cfg.views && stored(key + '-view', { view: 'list' }).view === 'radar' ? 'radar' : 'list';
+    var radar = null, radarBox = null, viewButtons = {};
     var sort = U.sortChoice(stored(key + '-sort', {}));
     var ctx = cfg.ctx || { machines: [], projects: [], projectsById: {} };
     var sessions = [];
@@ -293,8 +397,31 @@
       sortDirection.setAttribute('aria-label', dir ? 'Sort direction: ' + (dir === 'asc' ? 'ascending' : 'descending') + '. Press to reverse.' : 'Sort direction (choose an order first)');
     }
 
+    function setView(next) {
+      if (next === view) return;
+      view = next;
+      store(key + '-view', { view: view });
+      syncView();
+      draw();
+    }
+    function syncView() {
+      Object.keys(viewButtons).forEach(function (k) {
+        viewButtons[k].setAttribute('aria-pressed', String(k === view));
+        viewButtons[k].classList.toggle('active', k === view);
+      });
+      node.classList.toggle('as-radar', view === 'radar');
+    }
+
     function buildControls() {
       U.clear(controls);
+      if (cfg.views) {
+        viewButtons = {
+          list: h('button', { type: 'button', class: 'seg-btn', 'data-view': 'list', text: 'List', onclick: function () { setView('list'); } }),
+          radar: h('button', { type: 'button', class: 'seg-btn', 'data-view': 'radar', text: 'Radar', onclick: function () { setView('radar'); } }),
+        };
+        controls.appendChild(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Show the sessions as' }, viewButtons.list, viewButtons.radar));
+        syncView();
+      }
       function select(name, label, options) {
         var sel = h('select', { 'aria-label': label, onchange: function () { opts[name] = sel.value; persist(); draw(); load(); } },
           [h('option', { value: '', text: label })].concat(options.map(function (o) { return h('option', { value: o[0], text: o[1], selected: opts[name] === o[0] }); })));
@@ -305,9 +432,9 @@
       var orders = Object.keys(U.SORT_ORDERS).filter(function (k) { return !(cfg.project && k === 'project'); });
       if (cfg.project && sort.order === 'project') sort.order = 'default';
       controls.appendChild(h('input', { type: 'search', placeholder: 'Search title, branch, directory', 'aria-label': 'Search', value: opts.q, oninput: function (e) { opts.q = e.target.value; persist(); draw(); } }));
-      sortSelect = h('select', { 'aria-label': 'Sort by', 'data-focus-key': key + '-sort-select', onchange: function () { setOrder(sortSelect.value); } },
+      sortSelect = h('select', { class: 'sort-control', 'aria-label': 'Sort by', 'data-focus-key': key + '-sort-select', onchange: function () { setOrder(sortSelect.value); } },
         orders.map(function (k) { return h('option', { value: k, text: k === 'default' ? 'Sort: Default' : 'Sort: ' + U.SORT_ORDERS[k].label }); }));
-      sortDirection = h('button', { class: 'btn', type: 'button', 'data-focus-key': key + '-sort-direction', onclick: flipDirection });
+      sortDirection = h('button', { class: 'btn sort-control', type: 'button', 'data-focus-key': key + '-sort-direction', onclick: flipDirection });
       controls.appendChild(h('div', { class: 'filter-row' },
         select('machine', 'All machines', ctx.machines.filter(function (m) { return m.status !== 'revoked'; }).map(function (m) { return [m.id, m.name]; })),
         select('provider', 'All providers', [['claude', 'Claude Code'], ['codex', 'Codex']]),
@@ -338,6 +465,7 @@
           onclick: function () { opts.state = opts.state === st ? '' : st; persist(); draw(); },
         }, UI.stateBadge(st), ' ' + counts[st]));
       });
+      if (view === 'radar' && loaded && !failure) { drawRadar(); restore(); return; }
       U.clear(list);
       if (failure) { list.appendChild(UI.errorBox(failure)); restore(); return; }
       if (!loaded) { list.appendChild(UI.loading()); restore(); return; }
@@ -373,6 +501,21 @@
       restore();
     }
 
+    // drawRadar shows the sessions the list would show on the radar, which keeps its canvas between draws.
+    function drawRadar() {
+      if (!radar) {
+        radar = root.LabRadar.scope({ label: 'Sessions on the radar', empty: 'No session matches.' });
+        radarBox = h('div', { class: 'radar-layout' }, radar.node, radarLegend());
+      }
+      var data = radarBlips(visible(), ctx);
+      if (radarBox.parentNode !== list) {
+        U.clear(list);
+        list.appendChild(radarBox);
+        radar.attached();
+      }
+      radar.update(data.blips, data.sectors, data.caption);
+    }
+
     function rowActions(s) {
       if (s.state === 'ended') {
         return canRelaunch(s) ? h('button', { class: 'btn small', type: 'button', text: 'Relaunch', onclick: function () { relaunchDialog(s).then(function (r) { if (r) load(); }); } }) : '';
@@ -404,7 +547,7 @@
       reload: load,
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
-      stop: function () { gone = true; if (stop) stop(); },
+      stop: function () { gone = true; if (stop) stop(); if (radar) radar.stop(); },
     };
   }
 
@@ -414,7 +557,7 @@
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Sessions' }),
       h('button', { class: 'btn primary', type: 'button', text: 'Launch', onclick: function () { launchDialog(ctx); } })));
     host.appendChild(notices);
-    var sessionsList = sessionList({ key: 'lab-ui-sessions' });
+    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true });
     host.appendChild(sessionsList.node);
     context().then(function (c) { ctx = c; }, function () {});
 
@@ -584,5 +727,6 @@
   root.LabSessions = {
     sessionsView: sessionsView, sessionList: sessionList, sessionView: sessionView, launchDialog: launchDialog, launchFields: launchFields, launchRequest: launchRequest, withOption: withOption, stopDialog: stopDialog,
     relaunchDialog: relaunchDialog, messageDialog: messageDialog, context: context, projectName: projectName, projectChip: projectChip, canAttach: canAttach,
+    radarBlips: radarBlips,
   };
 })(window);

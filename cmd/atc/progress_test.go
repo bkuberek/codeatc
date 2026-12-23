@@ -51,7 +51,8 @@ func startProgressLabd(t *testing.T) *progressLabd {
 			protocol.WriteError(w, fail)
 			return
 		}
-		protocol.WriteJSON(w, http.StatusOK, protocol.ProgressReply{LaneID: protocol.NewULID(), Item: body.Item, State: body.State, Note: body.Note, Changed: true})
+		protocol.WriteJSON(w, http.StatusOK, protocol.ProgressReply{LaneID: protocol.NewULID(), Item: body.Item, State: body.State, Note: body.Note,
+			Done: body.Done, Total: body.Total, Changed: true})
 	})
 	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
@@ -68,13 +69,23 @@ func TestProgressSaysWhatTheSessionWorksOn(t *testing.T) {
 	if got := f.bodies[0]; got != (protocol.ProgressBody{Item: "bd-42", State: "in_review", Note: "PR #41 open"}) {
 		t.Errorf("atcd got %+v", got)
 	}
+	// Steps come together, as whole numbers.
+	status, stdout, stderr = atc("progress", "--done", "3", "--total", "7", "tests", "green")
+	if status != exitOK || stderr != "" || stdout != "no item: no state (3 of 7) — tests green\n" {
+		t.Fatalf("steps: status %d, stdout %q, stderr %q", status, stdout, stderr)
+	}
+	if got := f.bodies[1]; got.Done == nil || *got.Done != 3 || got.Total == nil || *got.Total != 7 || got.Note != "tests green" {
+		t.Errorf("atcd got %+v", got)
+	}
 	// What is wrong never reaches atcd.
-	for _, args := range [][]string{{"progress"}, {"progress", "--state", "todo"}, {"progress", strings.Repeat("x", 201)}} {
+	for _, args := range [][]string{{"progress"}, {"progress", "--state", "todo"}, {"progress", strings.Repeat("x", 201)},
+		{"progress", "--done", "3"}, {"progress", "--total", "3"}, {"progress", "--done", "4", "--total", "3"},
+		{"progress", "--done", "x", "--total", "3"}, {"progress", "--done", "0", "--total", "0"}} {
 		if status, _, stderr := atc(args...); status != exitUsage || !strings.Contains(stderr, "usage: atc progress") {
 			t.Errorf("%v: status %d, stderr %q", args, status, stderr)
 		}
 	}
-	if len(f.bodies) != 1 {
+	if len(f.bodies) != 2 {
 		t.Errorf("atcd got %d calls", len(f.bodies))
 	}
 	f.fail = protocol.NewError(protocol.CodeForbidden, "atc_progress reports a session's own work; the owner changes items in the tracker")

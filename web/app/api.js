@@ -57,6 +57,8 @@
   function folderPath(project, folder) { return '/v1/projects/' + enc(project) + '/folders/' + enc(folder); }
   function rolePath(project, role) { return '/v1/projects/' + enc(project) + '/roles/' + enc(role); }
 
+  var consoleInfo = null;
+
   var API = {
     ApiError: ApiError,
 
@@ -87,6 +89,11 @@
     // --- settings (console-api.md, "Settings") ---
     settings: function () { return get('/v1/settings'); },                                  // {"settings", "set", "defaults", "console"}
     // updateSettings sends only the keys that changed; null resets a setting to its default. The answer is the GET's.
+    // consoleInfo is the console's bootstrap info ({"version", "commit", "built", ...}); it is read once and kept, for the footer, the More menu and the Machines page.
+    consoleInfo: function () {
+      if (!consoleInfo) consoleInfo = get('/v1/settings').then(function (r) { return r.console || {}; }, function (e) { consoleInfo = null; throw e; });
+      return consoleInfo;
+    },
     updateSettings: function (patch) { return request('PATCH', '/v1/settings', patch); },
     joinTokens: function () { return get('/v1/join-tokens'); },
     createJoinToken: function (machineName) { return post('/v1/join-tokens', { machine_name: machineName }); },

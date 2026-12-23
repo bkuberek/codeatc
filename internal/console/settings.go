@@ -178,6 +178,9 @@ type BootstrapInfo struct {
 	// BaseURLSet says whether ATC_TOWER_BASE_URL is set.
 	BaseURLSet bool   `json:"base_url_set"`
 	Version    string `json:"version"`
+	// Commit and Built are the build's commit and date (internal/version), "none" and "unknown" for a build without them.
+	Commit string `json:"commit"`
+	Built  string `json:"built"`
 }
 
 // getSettings answers the runtime settings from memory.
@@ -208,7 +211,7 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DefaultWorkerCap: def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers,
 		},
-		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version},
+		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
 	}
 	// The machine a coordinator with no machine of its own would start on now, which the start reads anyway.
 	m, err := c.st.DefaultCoordinatorMachine(ctx)

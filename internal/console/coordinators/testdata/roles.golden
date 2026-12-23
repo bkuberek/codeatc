@@ -42,7 +42,7 @@ You act only through the atc tools (or the same atc commands in a shell): atc_ho
 1. Read bd ready for the project.
 2. Choose an issue and claim it in Beads (bd update <id> --claim, or the equivalent in the installed version).
 3. Call atc_hosts and pick a machine and provider within the limits.
-4. Call atc_launch with the repository the task is about, the issue, a branch named <issue-id>-<slug>, and an opening prompt that states the task, the acceptance checks, and how to report: the worker sends answer to coordinator:example, and the worker calls atc_progress with the issue, a state and a one-line note at each milestone.
+4. Call atc_launch with the repository the task is about, the issue, a branch named <issue-id>-<slug>, and an opening prompt that states the task, the acceptance checks, and how to report: the worker sends answer to coordinator:example, and the worker calls atc_progress with the issue, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count.
 5. The worker implements in its worktree, records progress in Beads, saves durable findings to Engram, opens a pull request, and sends answer to coordinator:example.
 6. Launch the reviewer for the pull request: atc_launch with role reviewer, for_lane set to the worker that wrote it, and an opening prompt that names the pull request; it reviews it as the other provider, records its review on the pull request, and answers you (reviewer:example).
 7. Once the reviewer's approving review is on the pull request and CI is green where the repository has it, merge it and tell the owner. Then close the Beads issue.

@@ -228,6 +228,31 @@ func TestOwnerSessionsShowTheContextUse(t *testing.T) {
 	}
 }
 
+// The session list carries what atc_progress said, which the radar places a session by: null before any report.
+func TestOwnerSessionsCarryTheProgressReport(t *testing.T) {
+	h := newHarness(t)
+	d := h.joined("beta")
+	lane := d.mustBeat(report(), []protocol.SessionRow{h.row(100)}).Lanes[0].LaneID
+	o := h.owner()
+	var list struct {
+		Sessions []console.SessionView `json:"sessions"`
+	}
+	o.get("/v1/sessions").json(t, &list)
+	if v := list.Sessions[0]; v.WorkState != nil || v.WorkDone != nil || v.WorkTotal != nil || v.WorkNote != nil {
+		t.Fatalf("a session with no report has one: %+v", v)
+	}
+	done, total := 3, 7
+	if _, _, err := h.st.ReportProgress(h.ctx(), lane, store.Progress{State: "in_progress", Note: "tests green", Done: &done, Total: &total}); err != nil {
+		t.Fatal(err)
+	}
+	o.get("/v1/sessions").json(t, &list)
+	v := list.Sessions[0]
+	if v.WorkState == nil || *v.WorkState != "in_progress" || v.WorkNote == nil || *v.WorkNote != "tests green" ||
+		v.WorkDone == nil || *v.WorkDone != 3 || v.WorkTotal == nil || *v.WorkTotal != 7 || v.WorkAt == nil {
+		t.Fatalf("list = %+v", v)
+	}
+}
+
 // A message report moves the message as its daemon says. The reply goes to the message row alone: the stored
 // event drops it, so that message retention decides how long the text lives.
 func TestAMessageReportMovesTheMessageAndTheEventKeepsNoReply(t *testing.T) {

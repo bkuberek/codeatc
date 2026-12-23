@@ -123,3 +123,45 @@ func TestAUnitsNameBecomesItsID(t *testing.T) {
 		t.Fatalf("items = %+v", snap.items)
 	}
 }
+
+// A ledger whose unit cells are a bold title and then a long description, as a design session writes them, gives
+// titles and not fragments of the description; a Title column wins over the unit cell; an ID alone takes the first
+// free column; and long running text is cut at a clause.
+func TestLedgerTitles(t *testing.T) {
+	text := "## `app-shell`\n\n| Unit | Contract | Waits on | State | Head | Next |\n|---|---|---|---|---|---|\n" +
+		"| **Resume a failed import from its kept point** A retry after a failed run sends the whole part again from its start and pays twice for what it heard; the kept mark is written but never read. Resume from it, as the pause does | the import plan | — | `landed` | `abc123` | done |\n" +
+		"| **Shell robustness from the review** from the release review: files are flushed before the swap, a damaged install can be put back, and the log that fails to open is shown | the review | — | in progress | | the owner's check |\n" +
+		"| **Cache keys** for the feed | — | — | todo | | |\n" +
+		"| **PH1 (a)** Split the phrase table by level and keep the old table readable until every pack has moved over to the new one | — | — | todo | | |\n" +
+		"| **B7** | Read the archive in pages, keeping the cursor between calls so that a restart goes on where it stopped, and never twice | — | todo | | |\n"
+	rows := parseTable([]byte(text), protocol.TrackerColumns{}, fileStates)
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r.item.ID] = r.item.Title
+	}
+	want := map[string]string{
+		"Resume-a-failed-import-from-its-kept-point": "Resume a failed import from its kept point",
+		"Shell-robustness-from-the-review":           "Shell robustness from the review",
+		"Cache-keys":                                 "for the feed",
+		"PH1-a":                                      "Split the phrase table by level and keep the old table readable until every pack has…",
+		"B7":                                         "Read the archive in pages, keeping the cursor between calls so that a restart goes on…",
+	}
+	for id, title := range want {
+		if got[id] != title {
+			t.Errorf("%s: title %q, want %q", id, got[id], title)
+		}
+	}
+	titled := "| Unit | Title | State |\n|---|---|---|\n| **U1** long words here | A clean title | todo |\n"
+	if rows := parseTable([]byte(titled), protocol.TrackerColumns{}, fileStates); len(rows) != 1 || rows[0].item.Title != "A clean title" {
+		t.Errorf("a Title column = %+v", rows)
+	}
+	for in, want := range map[string]string{
+		"Short one. Then more.": "Short one",
+		"The import reads every part again and pays twice for it; the kept mark is written but never read by anything at all": "The import reads every part again and pays twice for it…",
+		"A long run of words without any clause mark at all that goes on and on past the limit of a title for sure":           "A long run of words without any clause mark at all that goes on and on past the limit of…",
+	} {
+		if got := shortTitle(in); got != want {
+			t.Errorf("shortTitle(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
