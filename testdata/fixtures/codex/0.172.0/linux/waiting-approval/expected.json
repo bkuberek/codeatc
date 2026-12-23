@@ -1,0 +1,90 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762622803521,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 35647,
+            "process_started_at": 1762622772000,
+            "provider_session_id": "5eb57ce6-64e2-46b2-8f2b-d89769624265",
+            "cwd": "/home/user/p5e70e0",
+            "tmux_socket": "/tmp/tmux-1000/p7d7d30",
+            "tmux_target": "pf4ca2d:@7.%7",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "gpt-6.2-sol",
+            "effort": "low",
+            "cli_version": "0.172.0",
+            "entrypoint": "codex-tui",
+            "state": "working",
+            "state_reason": "turn_started",
+            "state_source": "rollout",
+            "state_at": 1762622795058,
+            "started_at": 1762622772000,
+            "last_activity_at": 1762622798521,
+            "messaging": {
+              "queue_capable": true
+            }
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762622834521,
+          "lane_id": "01HF7YAT0000000000000012SZ",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT0000000000000012SZ",
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 35647,
+            "process_started_at": 1762622772000,
+            "provider_session_id": "5eb57ce6-64e2-46b2-8f2b-d89769624265",
+            "cwd": "/home/user/p5e70e0",
+            "tmux_socket": "/tmp/tmux-1000/p7d7d30",
+            "tmux_target": "pf4ca2d:@7.%7",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "gpt-6.2-sol",
+            "effort": "low",
+            "cli_version": "0.172.0",
+            "entrypoint": "codex-tui",
+            "state": "working",
+            "state_reason": "turn_started",
+            "state_source": "rollout",
+            "state_at": 1762622795058,
+            "started_at": 1762622772000,
+            "last_activity_at": 1762622798521,
+            "messaging": {
+              "queue_capable": true
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1762622803521,
+          "lane_id": "01HF7YAT0000000000000012SZ",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "5eb57ce6-64e2-46b2-8f2b-d89769624265",
+            "method": "writer_lock"
+          }
+        }
+      ]
+    }
+  ]
+}

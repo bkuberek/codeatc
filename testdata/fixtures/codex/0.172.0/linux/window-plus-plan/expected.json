@@ -1,0 +1,138 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762622813250,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 35647,
+            "process_started_at": 1762622772000,
+            "provider_session_id": "5eb57ce6-64e2-46b2-8f2b-d89769624265",
+            "cwd": "/home/user/p5e70e0",
+            "tmux_socket": "/tmp/tmux-1000/p7d7d30",
+            "tmux_target": "pf4ca2d:@7.%7",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "gpt-6.2-sol",
+            "effort": "low",
+            "cli_version": "0.172.0",
+            "entrypoint": "codex-tui",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "rollout",
+            "state_at": 1762622808250,
+            "started_at": 1762622772000,
+            "last_activity_at": 1762622808250,
+            "messaging": {
+              "queue_capable": true
+            }
+          }
+        },
+        {
+          "type": "usage.window",
+          "occurred_at": 1762622808243,
+          "lane_id": null,
+          "data": {
+            "provider": "codex",
+            "window_name": "five_hour",
+            "used_pct": 41.5,
+            "resets_at": 1763130577000,
+            "window_minutes": 300,
+            "plan_type": "plus",
+            "source": "codex_token_count"
+          }
+        },
+        {
+          "type": "usage.window",
+          "occurred_at": 1762622808243,
+          "lane_id": null,
+          "data": {
+            "provider": "codex",
+            "window_name": "weekly",
+            "used_pct": 12,
+            "resets_at": 1763500000000,
+            "window_minutes": 10080,
+            "plan_type": "plus",
+            "source": "codex_token_count"
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762622844250,
+          "lane_id": "01HF7YAT0000000000000012SZ",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT0000000000000012SZ",
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 35647,
+            "process_started_at": 1762622772000,
+            "provider_session_id": "5eb57ce6-64e2-46b2-8f2b-d89769624265",
+            "cwd": "/home/user/p5e70e0",
+            "tmux_socket": "/tmp/tmux-1000/p7d7d30",
+            "tmux_target": "pf4ca2d:@7.%7",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "gpt-6.2-sol",
+            "effort": "low",
+            "cli_version": "0.172.0",
+            "entrypoint": "codex-tui",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "rollout",
+            "state_at": 1762622808250,
+            "started_at": 1762622772000,
+            "last_activity_at": 1762622808250,
+            "messaging": {
+              "queue_capable": true
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1762622813250,
+          "lane_id": "01HF7YAT0000000000000012SZ",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "5eb57ce6-64e2-46b2-8f2b-d89769624265",
+            "method": "writer_lock"
+          }
+        },
+        {
+          "type": "usage.session",
+          "occurred_at": 1762622813250,
+          "lane_id": "01HF7YAT0000000000000012SZ",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "model": "gpt-6.2-sol",
+            "input_tokens": 19906,
+            "output_tokens": 95,
+            "cache_read_tokens": 19840,
+            "cache_creation_tokens": 0,
+            "reasoning_tokens": 0,
+            "context_tokens": 19941,
+            "source": "transcript",
+            "context_used_tokens": 19956,
+            "context_window_tokens": 475000,
+            "context_pct": 1.72
+          }
+        }
+      ]
+    }
+  ]
+}

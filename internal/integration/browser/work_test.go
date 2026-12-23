@@ -1,0 +1,523 @@
+//go:build browser
+
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
+	cdpruntime "github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/console/messaging"
+	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/console/requests"
+	"github.com/bkuberek/codeatc/internal/console/terminal"
+	"github.com/bkuberek/codeatc/internal/console/webui"
+	"github.com/bkuberek/codeatc/internal/console/work"
+	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
+	labdwork "github.com/bkuberek/codeatc/internal/daemon/work"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/protocol/link"
+	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
+)
+
+// workWorld is a console with the work module, a machine whose stand-in labd serves work relays with the real reader
+// over a disposable checkout of task files, and a project on it with sessions.
+type workWorld struct {
+	*world
+	machine store.Machine
+	project store.Project
+	client  *link.Client
+}
+
+func newWorkWorld(t *testing.T) *workWorld {
+	t.Helper()
+	st := storetest.New(t)
+	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := fmt.Sprintf("http://lab.localhost:%d", ln.Addr().(*net.TCPAddr).Port)
+	vars := map[string]string{
+		console.EnvDatabaseURL: "postgres://atc_tower@localhost/atc_tower", console.EnvOwnerTokenHash: protocol.Digest(strings.Repeat("cd", 32)),
+		console.EnvOwnerLogin: "owner", console.EnvBaseURL: base, console.EnvDataDir: t.TempDir(), console.EnvMode: console.ModeLocal,
+		console.EnvListen: ln.Addr().String(),
+	}
+	cfg, err := console.LoadConfig(func(k string) string { return vars[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	term := terminal.New()
+	msgs := messaging.New()
+	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		console.WithModules(metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), work.New(work.WithTiming(10*time.Second, 2*time.Second, time.Second)), webui.New()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := &recorder{next: con.Handler()}
+	srv := &http.Server{Handler: rec, ReadHeaderTimeout: 10 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close(); con.Close() })
+	return &workWorld{world: &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec}}
+}
+
+// The task files of the disposable checkout: one file per task in each form the reader takes, with a body that tries
+// what a hostile tracker might.
+var taskFiles = map[string]string{
+	"A5-work.md":         "---\nstatus: in progress\nowner: lab-console-worker-7\npriority: 1\nlabels: [ui, work]\n---\n# A5 Work view\n\n- [x] specs\n- [x] labd readers\n- [ ] browser test\n",
+	"A4-stats.md":        "# A4 Stats panels\n\n**Status: Done December 20, 2026.**\n",
+	"F2-file-browser.md": "---\nstatus: queued\npriority: 2\ndepends_on: [A5-work]\n---\n# F2 File browser\n",
+	"D1-private-repo.md": "---\nstatus: ready\npriority: 1\n---\n# D1 Private repository\n\nMove the findings out of the public specs.\n",
+	"E1-github.md":       "---\nstatus: deferred\ndepends_on: [W1-credentials]\n---\n# E1 GitHub reader\n",
+	"B2-sqlite.md":       "# B2 SQLite twin\n\nStatus: blocked\n\nWaits on the migration audit.\n",
+	"A6-review.md":       "---\nstatus: in review\npriority: 0\nlabels: [review]\n---\n# A6 Review the release\n\n<script>document.title='pwned'</script>\n\n[a link](javascript:alert(1)) and [docs](https://example.com/docs)\n\n![tracker image](https://example.com/beacon.png)\n\n**Bold** and `code`.\n",
+	"T9-coordinators.md": "# T9 Coordinators\n\nBranch: impl/t9\n",
+	"C3-ledger.md":       "---\nstatus: ready\npriority: 3\n---\n# C3 Ledger layout\n",
+}
+
+func (w *workWorld) seed(checkout string) {
+	t, ctx := w.t, w.t.Context()
+	for name, text := range taskFiles {
+		path := filepath.Join(checkout, "odd", "tasks", name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	now := w.st.Now()
+	grant, err := w.st.CreateJoinGrant(ctx, store.JoinGrant{ID: w.st.NewID(), SecretDigest: "s-alpha", MachineName: "alpha", CreatedBy: "owner",
+		ExpiresAt: now.Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := strings.Repeat("A", 42) + "E"
+	m, err := w.st.RegisterMachine(ctx, store.Registration{GrantID: grant.ID, SecretDigest: "s-alpha", MachineID: w.st.NewID(), Name: "alpha",
+		OS: "linux", Arch: "amd64", LabdVersion: "0.3.0", CredentialDigest: protocol.Digest(credential)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := json.RawMessage(`{"hostname":"alpha","os":"linux","arch":"amd64","tmux":{"present":true},"providers":[],"features":["work"]}`)
+	if m, err = w.st.OpenMachineSession(ctx, m.ID, store.SessionOpen{Protocol: protocol.Version, LabdVersion: "0.3.0", Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	report, _ := json.Marshal(protocol.ResourceReport{IntervalMs: 10000, Machine: protocol.MachineReport{Cores: 16,
+		MachineLoad: protocol.MachineLoad{Load1: 1, MemoryTotalBytes: 64 << 30, MemoryAvailableBytes: 40 << 30, MemoryPressure: protocol.PressureNormal}},
+		Capacity: protocol.Capacity{Available: true, Reasons: []string{}}})
+	if _, err := w.st.RecordHeartbeat(ctx, m.ID, store.Heartbeat{Epoch: m.Epoch, Report: report}); err != nil {
+		t.Fatal(err)
+	}
+	w.machine = m
+	p, err := w.st.CreateProject(ctx, store.NewProject{Slug: "lab-console", Name: "Lab Console", TrackerKind: "files", TrackerRef: "odd/tasks/*.md",
+		TrackerMachineID: m.ID, AllowedMachineIDs: []string{m.ID}, Color: "#2563eb",
+		Repositories: []store.NewRepository{{Slug: "lab-console", RepoURL: "git@github.com:example/lab-console.git"}}}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	home, err := w.st.HomeRepository(ctx, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := w.st.SetRepositoryCheckout(ctx, home.ID, m.ID, checkout, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	w.project = p
+	// Two workers: one on A5 with a note, one on A6 by its branch; and a driven session on no item.
+	for _, s := range []struct{ issue, branch, provider, state, note string }{
+		{"A5-work", "", store.ProviderClaude, "in_review", "PR #61 open"},
+		{"", "lab/A6-review", store.ProviderCodex, "", ""},
+		{"", "main", store.ProviderClaude, "", ""},
+	} {
+		lane, _, err := w.st.CreateLaunch(ctx, store.LaunchRequest{LaunchID: w.st.NewID(), MachineID: m.ID, ProjectID: p.ID, Provider: s.provider,
+			Role: store.RoleWorker, Spec: json.RawMessage(`{"prompt":"x"}`), IssueRef: s.issue, Branch: s.branch, RequestedBy: store.OwnerActor("owner")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.state != "" {
+			if _, _, err := w.st.ReportProgress(ctx, lane.LaneID, store.Progress{State: s.state, Note: s.note}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	client, err := link.New(link.ServerLink{URL: w.base})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(client.Close)
+	w.client = client.WithIdentity(m.ID, credential)
+}
+
+// labd serves every work relay desired state names, with the real reader, until the test ends.
+func (w *workWorld) labd(ctx context.Context) {
+	served := map[string]bool{}
+	go func() {
+		for ctx.Err() == nil {
+			d, err := w.client.Desired(ctx, w.machine.Epoch, 0)
+			if err != nil && ctx.Err() == nil {
+				w.t.Logf("labd: desired state: %v", err)
+			}
+			if err == nil {
+				for _, item := range d.Relays {
+					if item.Kind != protocol.RelayWork || served[item.RelayID] {
+						continue
+					}
+					served[item.RelayID] = true
+					conn, err := w.client.DialRelay(ctx, w.machine.Epoch, item.RelayID)
+					if err != nil {
+						w.t.Logf("labd: relay: %v", err)
+						continue
+					}
+					go func() {
+						defer func() { _ = conn.CloseNow() }()
+						labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
+							return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})
+						}, labdwork.Timing{Every: time.Second})
+					}()
+				}
+			}
+			select {
+			case <-ctx.Done():
+			case <-time.After(200 * time.Millisecond):
+			}
+		}
+	}()
+}
+
+// The Work view at a desk's and a phone's size: the board and the list with the tracker's items and the sessions on
+// them, the ready queue, an item's sheet with a hostile body rendered safe, the project list's summary, and the
+// tracker's Settings with Test connection.
+func TestTheWorkViewInABrowser(t *testing.T) {
+	path := chromium(t)
+	w := newWorkWorld(t)
+	w.seed(t.TempDir())
+	labdCtx, stopLabd := context.WithCancel(context.Background())
+	defer stopLabd()
+	w.labd(labdCtx)
+	shots := os.Getenv(EnvShots)
+	if shots != "" {
+		if err := os.MkdirAll(shots, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	cookie := w.signIn()
+	for _, size := range []struct {
+		name          string
+		width, height int64
+		mobile        bool
+	}{{"desk", 1440, 1000, false}, {"phone", 390, 844, true}} {
+		t.Run(size.name, func(t *testing.T) {
+			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
+				chromedp.WindowSize(int(size.width), int(size.height)))
+			alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+			defer cancelAlloc()
+			ctx, cancel := chromedp.NewContext(alloc)
+			defer cancel()
+			var mu sync.Mutex
+			var errs []string
+			if err := chromedp.Listen(ctx, func(ev any) {
+				if e, ok := ev.(*cdpruntime.EventExceptionThrown); ok {
+					mu.Lock()
+					d := e.ExceptionDetails
+					text := d.Text
+					if d.Exception != nil {
+						text += " " + d.Exception.Description
+					}
+					errs = append(errs, fmt.Sprintf("%s:%d %s", d.URL, d.LineNumber, text))
+					mu.Unlock()
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			httpOnly := true
+			emulate := chromedp.EmulateViewport(size.width, size.height)
+			if size.mobile {
+				emulate = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateScale(2))
+			}
+			if err := chromedp.Do(ctx, emulate, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+				_, err := cdp.Call(ctx, t, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
+					Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
+				return err
+			})); err != nil {
+				t.Fatal(err)
+			}
+			eval := func(js string) {
+				t.Helper()
+				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+					_, err := chromedp.Evaluate[any](js)(ctx, tg)
+					return err
+				})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// wait waits for a selector, and on a timeout says what the page shows instead.
+			wait := func(sel string) {
+				t.Helper()
+				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
+					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
+					var paths []string
+					for _, r := range w.rec.since(0) {
+						if strings.Contains(r.Path, "/work") {
+							paths = append(paths, fmt.Sprintf("%s %s %d", r.Method, r.Path, r.Status))
+						}
+					}
+					mu.Lock()
+					t.Fatalf("waiting for %s: %v\npage: %s\nwork requests: %q\nerrors: %q", sel, err, text, paths, errs)
+				}
+			}
+			// settle waits until no animation runs, so a shot never catches a dialog mid-transition.
+			settle := func() {
+				t.Helper()
+				for range 50 {
+					n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.getAnimations().filter(function (a) { return a.playState === 'running'; }).length`))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if n == 0 {
+						return
+					}
+					_ = chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
+				}
+				t.Fatal("animations kept running")
+			}
+			shot := func(name string) {
+				t.Helper()
+				if shots == "" {
+					return
+				}
+				settle()
+				capture := chromedp.FullScreenshot(90)
+				if name == "detail" {
+					capture = chromedp.CaptureScreenshot() // the sheet over the page, as it is seen
+				}
+				png, err := chromedp.Run(ctx, capture)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(shots, "work-"+size.name+"-"+name+".png"), png, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The project's page, on its Work tab.
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+				t.Fatal(err)
+			}
+			wait(".ptabs")
+			eval(`document.querySelector('.ptabs [data-tab="work"]').click()`)
+			wait(".work-ready-list li")
+			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			type page struct {
+				Mode     string   `json:"mode"`
+				Cards    []string `json:"cards"`
+				Columns  []string `json:"columns"`
+				Ready    []string `json:"ready"`
+				Chips    []string `json:"chips"`
+				Notes    []string `json:"notes"`
+				Free     string   `json:"free"`
+				Sideways bool     `json:"sideways"`
+			}
+			read := func() page {
+				t.Helper()
+				got, err := chromedp.Run(ctx, chromedp.Evaluate[page](`(function(){
+					var se = document.scrollingElement;
+					function texts(sel) { return [].map.call(document.querySelectorAll(sel), function (n) { return n.textContent.trim(); }); }
+					return {
+						mode: document.querySelector('.work-board') ? 'board' : (document.querySelector('.work-list') ? 'list' : ''),
+						cards: texts('.work-card .work-id, .work-list tbody .work-id'),
+						columns: texts('.work-col h3'),
+						ready: texts('.work-ready-list .work-id'),
+						chips: texts('.work-board .work-chip a, .work-list .work-chip a'),
+						notes: texts('.work-note'),
+						free: (document.querySelector('.work-free summary') || {}).textContent || '',
+						sideways: se.scrollWidth > se.clientWidth + 1
+					};
+				})()`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got
+			}
+			got := read()
+			wantMode := "board"
+			if size.mobile {
+				wantMode = "list"
+			}
+			if got.Mode != wantMode || len(got.Cards) != len(taskFiles) || got.Sideways {
+				t.Fatalf("first view = %+v", got)
+			}
+			if !slices.Equal(got.Ready, []string{"D1-private-repo", "C3-ledger"}) {
+				t.Errorf("ready = %q", got.Ready)
+			}
+			if len(got.Chips) != 2 || !slices.ContainsFunc(got.Notes, func(n string) bool { return strings.Contains(n, "in review — PR #61 open") }) {
+				t.Errorf("chips %q, notes %q", got.Chips, got.Notes)
+			}
+			if !slices.Contains(got.Notes, "also waits on: W1-credentials") {
+				t.Errorf("the unresolved dependency is no note: %q", got.Notes)
+			}
+			if !strings.Contains(got.Free, "Sessions on no item (1)") {
+				t.Errorf("free sessions = %q", got.Free)
+			}
+			// checkBoard: on the board a chip stays one line, its handle cut with an ellipsis and whole in its title; a
+			// board wider than the page fades at its edge and scrolls.
+			checkBoard := func() {
+				t.Helper()
+				type chipLook struct {
+					Lines             bool
+					Title             string
+					Overflow, Visible bool
+				}
+				look, err := chromedp.Run(ctx, chromedp.Evaluate[chipLook](`(function(){
+					var b = document.querySelector('.work-board');
+					var a = b.querySelector('.work-chip-name');
+					var chip = a.closest('.work-chip');
+					var lh = parseFloat(getComputedStyle(a).lineHeight) || 16;
+					var over = b.scrollWidth > b.clientWidth + 1;
+					return { Lines: chip.getBoundingClientRect().height > 2 * lh, Title: a.title,
+						Overflow: over, Visible: !over || b.closest('.work-board-frame').classList.contains('more-right') };
+				})()`))
+				if err != nil {
+					t.Fatal(err)
+				}
+				if look.Lines || !strings.HasPrefix(look.Title, "lab-console-worker-") || !look.Visible {
+					t.Errorf("the board's chips and edge = %+v", look)
+				}
+				t.Logf("board overflows: %v", look.Overflow)
+			}
+			if got.Mode == "board" {
+				checkBoard()
+			}
+			shot(got.Mode)
+
+			// The other mode.
+			other := "list"
+			if got.Mode == "list" {
+				other = "board"
+			}
+			eval(`document.querySelector('.work-head .tab:` + map[string]string{"board": "first-child", "list": "last-child"}[other] + `').click()`)
+			if err := chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if again := read(); again.Mode != other || again.Sideways {
+				t.Errorf("after switching to %s: %+v", other, again)
+			} else if other == "board" && !slices.Equal(again.Columns[:6], []string{"Backlog 1", "To do 3", "In progress 1", "In review 1", "Blocked 1", "Done 1"}) {
+				t.Errorf("columns = %q", again.Columns)
+			}
+			if other == "board" {
+				checkBoard()
+			}
+			shot(other)
+
+			// A filter: ready only.
+			eval(`document.getElementById('work-ready-only').click()`)
+			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if filtered := read(); len(filtered.Cards) != 2 {
+				t.Errorf("ready only shows %q", filtered.Cards)
+			}
+			eval(`document.getElementById('work-ready-only').click()`)
+
+			// The hostile item's sheet: its body is text, its javascript: link no link, its image no image.
+			eval(`(function(){ var c = [].filter.call(document.querySelectorAll('.work-card, .work-list tbody tr'), function (n) { return n.textContent.indexOf('A6-review') >= 0; })[0]; (c.querySelector('td.main') || c).click(); })()`)
+			wait("dialog.work-sheet .md")
+			type sheet struct {
+				Scripts, Images int
+				Hrefs           []string
+				Title, Body     string
+			}
+			s, err := chromedp.Run(ctx, chromedp.Evaluate[sheet](`(function(){
+				var d = document.querySelector('dialog.work-sheet');
+				return { Scripts: d.querySelectorAll('script').length, Images: d.querySelectorAll('img').length,
+					Hrefs: [].map.call(d.querySelectorAll('.md a'), function (a) { return a.getAttribute('href'); }), Title: document.title, Body: d.querySelector('.md').textContent };
+			})()`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if s.Scripts != 0 || s.Images != 0 || !slices.Equal(s.Hrefs, []string{"https://example.com/docs"}) || s.Title == "pwned" ||
+				!strings.Contains(s.Body, "<script>") {
+				t.Errorf("the sheet = %+v", s)
+			}
+			shot("detail")
+			eval(`document.querySelector('dialog.work-sheet').close()`)
+
+			// The project list: the summary the views stored.
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {
+				t.Fatal(err)
+			}
+			wait(".work-summary")
+			summary, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.work-summary').textContent`))
+			if err != nil || !strings.Contains(summary, "1 in progress") || !strings.Contains(summary, "2 ready") {
+				t.Errorf("the list's summary = %q, %v", summary, err)
+			}
+			shot("projects")
+
+			// Settings: the tracker section, and Test connection on the machine.
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+				t.Fatal(err)
+			}
+			wait(".ptabs")
+			eval(`[].filter.call(document.querySelectorAll('.page-head button'), function (b) { return b.textContent === 'Settings'; })[0].click()`)
+			wait(".tracker-field")
+			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return b.textContent === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
+			wait(".tracker-seen")
+			// The dialog is opaque over its backdrop once its opening transition ends: a shot waits for that.
+			settle()
+			type look struct {
+				Opacity, Backdrop, Background string
+				Modal                         bool
+			}
+			l, err := chromedp.Run(ctx, chromedp.Evaluate[look](`(function(){
+				var d = document.querySelector('dialog.modal');
+				return { Opacity: getComputedStyle(d).opacity, Backdrop: getComputedStyle(d, '::backdrop').backgroundColor,
+					Background: getComputedStyle(d).backgroundColor, Modal: d.matches(':modal') };
+			})()`))
+			if err != nil || l.Opacity != "1" || !l.Modal || !strings.HasSuffix(l.Backdrop, ", 0.5)") || strings.Contains(l.Background, "rgba") {
+				t.Errorf("the settings dialog = %+v, %v", l, err)
+			}
+			result, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.tracker-test').textContent`))
+			if err != nil || !strings.Contains(result, "9 items on alpha") {
+				t.Errorf("Test connection = %q, %v", result, err)
+			}
+			eval(`document.querySelector('.tracker-test').scrollIntoView({block: 'center'})`)
+			if shots != "" {
+				settle()
+				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(shots, "work-"+size.name+"-settings.png"), png, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			mu.Lock()
+			if len(errs) > 0 {
+				t.Errorf("errors in the page: %q", errs)
+			}
+			mu.Unlock()
+		})
+	}
+}

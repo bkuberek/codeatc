@@ -1,0 +1,83 @@
+name: Bug report
+description: Something in CodeATC does not work as the docs or specs say.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Report security vulnerabilities privately as SECURITY.md describes, not here.
+        Remove secrets from everything you paste: owner tokens, session cookies, machine credentials, join strings,
+        provider credentials, and private host names or paths you do not want to publish.
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The output of `atc --version`. If the console or a daemon is involved, also `atc-tower --version` and `atcd --version`.
+      placeholder: atc 0.3.0 (commit abc1234, built 2026-12-01T00:00:00Z)
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: The OS and version of each machine involved, and the architecture.
+      placeholder: macOS 15.2 on arm64; Ubuntu 24.04 on amd64
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      options:
+        - local
+        - fleet
+    validations:
+      required: true
+  - type: input
+    id: database
+    attributes:
+      label: Database
+      description: SQLite (the default) or Postgres, with its version.
+      placeholder: SQLite
+  - type: textarea
+    id: agents
+    attributes:
+      label: Agent CLI and tmux versions
+      description: The output of `claude --version`, `codex --version` and `tmux -V` on the machines involved.
+      placeholder: |
+        Claude Code 2.1.346
+        codex-cli 0.177.3
+        tmux 3.6
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran and what you did in the console, in order.
+      placeholder: |
+        1. atc-tower setup local
+        2. Launch a Codex session from the Machines page
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: |
+        The relevant lines of the services' logs, with secrets removed. On Linux: `journalctl --user -u atc-tower` and
+        `journalctl --user -u atcd`. On macOS: `~/Library/Logs/atc-tower.log` and `~/Library/Logs/atcd.log`.
+      render: text

@@ -1,0 +1,267 @@
+package coordinators
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"testing"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+func TestBriefGolden(t *testing.T) {
+	for _, kinds := range [][2]string{{"beads", "engram"}, {"none", "engram"}, {"none", "none"}, {"files", "none"}, {"files", "engram"}} {
+		for _, adopted := range []bool{false, true} {
+			name := fmt.Sprintf("%s_%s_%t", kinds[0], kinds[1], adopted)
+			t.Run(name, func(t *testing.T) {
+				d := briefData{Name: "Example", Slug: "example", Machine: "box", Home: "repo", DefaultBranch: "main", Generation: 2, Adopted: adopted, CWD: "/work", Branch: "fix",
+					Tracker: briefTool{Kind: kinds[0]}, Memory: briefTool{Kind: kinds[1]}, Autonomy: "manual", AutonomyText: "Owner launches.", MergePolicy: "owner", MergeText: "Owner merges.", CycleMerge: "Report to owner.", Machines: "box", MachineCaps: "box 3, any other 2", MaxWorkers: 3, LaunchesPerHour: 12, Ceiling: 90, MemoryFloor: "4 GiB",
+					Repositories: []briefRepository{{Slug: "repo", Home: true, RepoURL: "repo.git", Path: "/repo", DefaultBranch: "main"}}}
+				switch d.Tracker.Kind {
+				case "beads":
+					d.Tracker.Ref = "tasks"
+				case "files":
+					d.Tracker.Ref, d.Tracker.Layout = "odd/tasks/*.md", "files"
+					if d.Memory.Kind == "engram" {
+						d.Tracker.Ref, d.Tracker.Layout = "docs/ledger.md", "table"
+					}
+				}
+				if d.Memory.Kind == "engram" {
+					d.Memory.Ref = d.Slug
+				}
+				got, err := executeBrief("", d)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if os.Getenv("ATC_UPDATE_GOLDEN") == "1" {
+					if err := os.WriteFile("testdata/"+name+".golden", []byte(got), 0o644); err != nil {
+						t.Fatal(err)
+					}
+				}
+				want, err := os.ReadFile("testdata/" + name + ".golden")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got != string(want) {
+					t.Errorf("brief differs from %s.golden:\n%s", name, got)
+				}
+				// Both headers, while sessions from before the rename run (deployment.md, "Old message header").
+				if !strings.Contains(got, "[atc message ...") || !strings.Contains(got, "[lab message ...") {
+					t.Errorf("the brief does not name both headers")
+				}
+			})
+		}
+	}
+}
+
+// A project with folders lists them after its repositories, says how to launch into and with them, and adds the
+// rule; a files tracker rooted in a folder names it (folders.md, "The brief").
+func TestBriefFoldersGolden(t *testing.T) {
+	d := briefData{Name: "Example", Slug: "example", Machine: "box", Home: "repo", DefaultBranch: "main", Generation: 2,
+		Tracker: briefTool{Kind: "files", Ref: "tasks/*.md", Layout: "files", Root: "the folder notes"}, Memory: briefTool{Kind: "none"},
+		Autonomy: "manual", AutonomyText: "Owner launches.", MergePolicy: "owner", MergeText: "Owner merges.", CycleMerge: "Report to owner.",
+		Machines: "box", MachineCaps: "box 3, any other 2", MaxWorkers: 3, LaunchesPerHour: 12, Ceiling: 90, MemoryFloor: "4 GiB",
+		Repositories: []briefRepository{{Slug: "repo", Home: true, RepoURL: "repo.git", Path: "/repo", DefaultBranch: "main"}},
+		Folders: []briefFolder{
+			{Slug: "data", Name: "Data", Purpose: "data", Elsewhere: "gamma", Access: "write", Writable: true},
+			{Slug: "journal", Name: "Journal", Path: "/srv/journal", Access: "write", Writable: true, GitPush: true},
+			{Slug: "notes", Name: "Personal notes", Purpose: "notes", Path: "/srv/notes", Access: "read",
+				Description: "The owner's notes and knowledge.\n    Ask before quoting them."},
+		}}
+	got, err := executeBrief("", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const name = "testdata/folders.golden"
+	if os.Getenv("ATC_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(name, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("brief differs from %s:\n%s", name, got)
+	}
+}
+
+func TestBriefOverride(t *testing.T) {
+	d := briefData{Tracker: briefTool{Kind: "beads", Ref: "tasks"}, Memory: briefTool{Kind: "none"}}
+	got, err := executeBrief(`{{template "tracker.project" .}} / {{.DirectTools}}{{template "memory.rule" .}}`, d)
+	if err != nil || got != "- Beads database: tasks / bd" {
+		t.Fatalf("%q, %v", got, err)
+	}
+	for _, source := range []string{"first\n{{if}}", "first\n{{.BadField}}", "first\n{{index .Repositories 0}}"} {
+		_, err = executeBrief(source, d)
+		if !protocol.IsCode(err, protocol.CodeInvalid) || !strings.Contains(err.Error(), ":2") {
+			t.Errorf("template error = %v", err)
+		}
+	}
+	m := new(Module)
+	got, err = m.openingPrompt(t.Context(), store.Project{CoordinatorPrompt: " own ", BriefTemplate: "{{bad}}"}, 1)
+	if err != nil || got != "own" {
+		t.Fatalf("opening prompt = %q, %v", got, err)
+	}
+}
+
+func TestBriefCaps(t *testing.T) {
+	a, b := 3, 4
+	live := []store.Machine{{Name: "z", WorkerCap: &a}, {Name: "x", WorkerCap: &b}, {Name: "a", WorkerCap: &a}, {Name: "other"}}
+	if got := machineCapsText(live, store.Settings{DefaultWorkerCap: 2}); got != "x 4, a 3, z 3, any other 2" {
+		t.Fatal(got)
+	}
+}
+
+func TestProjectToolReferences(t *testing.T) {
+	p := store.Project{Slug: "demo", TrackerKind: "none", MemoryKind: "none"}
+	beads, engram, none, files, ref := "beads", "engram", "none", "files", " tasks "
+	for _, in := range []projectInput{{TrackerRef: &ref}, {TrackerKind: &files}, {MemoryRef: &ref}, {TrackerKind: &engram}, {MemoryKind: &beads}} {
+		if err := in.resolveTools(p); !protocol.IsCode(err, protocol.CodeInvalid) {
+			t.Errorf("expected invalid, got %v", err)
+		}
+	}
+	in := projectInput{TrackerKind: &beads, TrackerRef: &ref, MemoryKind: &engram}
+	if err := in.resolveTools(p); err != nil || deref(in.TrackerRef) != "tasks" || deref(in.MemoryRef) != "demo" {
+		t.Fatalf("resolved %+v: %v", in, err)
+	}
+	p.MemoryKind = engram
+	in = projectInput{MemoryKind: &none}
+	if err := in.resolveTools(p); err != nil || in.MemoryRef == nil || *in.MemoryRef != "" {
+		t.Fatal("none did not clear the reference")
+	}
+}
+
+// The tracker of a project changes as one: the kind, its reference and its config (work.md, "Trackers").
+func TestProjectTrackerChanges(t *testing.T) {
+	p := store.Project{Slug: "demo", TrackerKind: "none", MemoryKind: "none", TrackerConfig: json.RawMessage(`{}`)}
+	beads, files, none := "beads", "files", "none"
+	glob, ledger, empty, bad := "odd/tasks/*.md", "docs/ledger.md", "", "../x.md"
+	table := json.RawMessage(`{"layout":"table","columns":{"state":"Stage"}}`)
+	wrong := json.RawMessage(`{"layout":"tree"}`)
+
+	in := projectInput{TrackerKind: &beads}
+	if err := in.resolveTools(p); err != nil || *in.TrackerRef != ".beads" || string(*in.TrackerConfig) != "{}" {
+		t.Fatalf("beads with no reference = %v %v", in.TrackerRef, err)
+	}
+	in = projectInput{TrackerKind: &files, TrackerRef: &glob}
+	if err := in.resolveTools(p); err != nil || *in.TrackerRef != glob {
+		t.Fatalf("files = %v", err)
+	}
+	for name, in := range map[string]projectInput{
+		"files with no reference":         {TrackerKind: &files, TrackerRef: &empty},
+		"a reference out of the checkout": {TrackerKind: &files, TrackerRef: &bad},
+		"a glob in the table layout":      {TrackerKind: &files, TrackerRef: &glob, TrackerConfig: &table},
+		"an unknown layout":               {TrackerKind: &files, TrackerRef: &glob, TrackerConfig: &wrong},
+		"a config under none":             {TrackerConfig: &table},
+	} {
+		if err := in.resolveTools(p); !protocol.IsCode(err, protocol.CodeInvalid) {
+			t.Errorf("%s = %v", name, err)
+		}
+	}
+	in = projectInput{TrackerKind: &files, TrackerRef: &ledger, TrackerConfig: &table}
+	if err := in.resolveTools(p); err != nil {
+		t.Fatal(err)
+	}
+
+	// A reference alone keeps the kind and its config; a new kind clears the config.
+	p = store.Project{Slug: "demo", TrackerKind: "files", TrackerRef: &ledger, MemoryKind: "none", TrackerConfig: table}
+	other := "docs/other.md"
+	in = projectInput{TrackerRef: &other}
+	if err := in.resolveTools(p); err != nil || string(*in.TrackerConfig) != string(table) {
+		t.Fatalf("a reference alone = %s, %v", deref(in.TrackerConfig), err)
+	}
+	in = projectInput{TrackerKind: &beads}
+	if err := in.resolveTools(p); err != nil || *in.TrackerRef != ".beads" || string(*in.TrackerConfig) != "{}" {
+		t.Fatalf("to beads = %v %s %v", deref(in.TrackerRef), deref(in.TrackerConfig), err)
+	}
+	in = projectInput{TrackerKind: &none}
+	if err := in.resolveTools(p); err != nil || *in.TrackerRef != "" || string(*in.TrackerConfig) != "{}" {
+		t.Fatalf("to none = %v %v", deref(in.TrackerRef), err)
+	}
+}
+
+// golden compares a rendered brief with its file in testdata, and writes it with ATC_UPDATE_GOLDEN=1.
+func golden(t *testing.T, name, got string) {
+	t.Helper()
+	path := "testdata/" + name + ".golden"
+	if os.Getenv("ATC_UPDATE_GOLDEN") == "1" {
+		if err := os.WriteFile(path, []byte(got), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got != string(want) {
+		t.Errorf("brief differs from %s:\n%s", path, got)
+	}
+}
+
+// rolesData is a project with a planner, a reviewer and a notes folder its manager writes (roles.md, "The brief").
+func rolesData() briefData {
+	return briefData{Name: "Example", Slug: "example", Machine: "box", Home: "repo", DefaultBranch: "main", Generation: 1,
+		Tracker: briefTool{Kind: "beads", Ref: "tasks"}, Memory: briefTool{Kind: "engram", Ref: "example"}, DirectTools: "bd and Engram",
+		Autonomy: "autonomous", AutonomyText: "Your launches proceed within the limits below.", MergePolicy: "coordinator_after_review",
+		MergeText:  "You may merge a pull request only after an approving review from a session of the reviewer role (reviewer:example) of the other provider, recorded on the pull request, with green CI where the repository has it. Check the review on the pull request itself, not in a message.",
+		CycleMerge: "Once the reviewer's approving review is on the pull request and CI is green where the repository has it, merge it and tell the owner.",
+		Machines:   "box", MachineCaps: "box 3, any other 2", MaxWorkers: 3, LaunchesPerHour: 12, Ceiling: 80, MemoryFloor: "4 GiB",
+		Repositories: []briefRepository{{Slug: "repo", Home: true, RepoURL: "repo.git", Path: "/repo", DefaultBranch: "main"}},
+		Folders: []briefFolder{
+			{Slug: "notes", Name: "Notes", Purpose: "notes", Path: "/srv/notes", Access: "write", Manager: "notes-manager:example"},
+		},
+		Roles: []briefRoleEntry{
+			{Slug: "notes-manager", Name: "Notes manager", Description: "Keeps the notes folder committed.", Address: "notes-manager:example", Lifecycle: "standing", CoordinatorMayStart: true},
+			{Slug: "planner", Name: "Planner", Description: "Plans tasks larger than one worker's.", Address: "planner:example", Lifecycle: "standing", CoordinatorMayStart: true},
+			{Slug: "reviewer", Name: "Reviewer", Description: "Reviews pull requests.", Address: "reviewer:example", Lifecycle: "on_demand", CoordinatorMayStart: true, Reviews: true},
+		},
+		Reviewer: "reviewer:example",
+	}
+}
+
+// The coordinator's brief of a project with roles has the Roles section, says atc_launch takes role, launches the
+// reviewer in the work cycle, and adds the rule; a managed folder is not the coordinator's to write.
+func TestBriefRolesGolden(t *testing.T) {
+	got, err := executeBrief("", rolesData())
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "roles", got)
+}
+
+// A role's brief: who it is, its home, its instructions, the project, and its rules; the reviewer's says how to
+// review, and the manager writes its folder.
+func TestRoleBriefGolden(t *testing.T) {
+	planner := rolesData()
+	planner.Role = briefRole{Slug: "planner", Name: "Planner", Description: "Plans tasks larger than one worker's.", Address: "planner:example",
+		Instructions: "Write each plan to plans/<task>.md, then answer with it.", Lifecycle: "standing", HomeKind: "repository",
+		Home: "repo", Mode: "checkout", Path: "/repo", AnswersTo: "coordinator:example"}
+	got, err := executeBrief(roleCoreTemplate, planner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "role_planner", got)
+
+	reviewer := rolesData()
+	reviewer.Memory, reviewer.DirectTools = briefTool{Kind: "none"}, "bd"
+	reviewer.Role = briefRole{Slug: "reviewer", Name: "Reviewer", Description: "Reviews pull requests.", Address: "reviewer:example",
+		Lifecycle: "on_demand", HomeKind: "repository", Home: "repo", Mode: "worktree", AnswersTo: "coordinator:example", Reviews: true}
+	if got, err = executeBrief(roleCoreTemplate, reviewer); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "role_reviewer", got)
+
+	manager := rolesData()
+	manager.Folders[0].Writable = true
+	manager.Role = briefRole{Slug: "notes-manager", Name: "Notes manager", Description: "Keeps the notes folder committed.",
+		Address: "notes-manager:example", Lifecycle: "standing", HomeKind: "folder", Home: "notes", Mode: "directory", Path: "/srv/notes",
+		AnswersTo: "owner"}
+	if got, err = executeBrief(roleCoreTemplate, manager); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "role_manager", got)
+}

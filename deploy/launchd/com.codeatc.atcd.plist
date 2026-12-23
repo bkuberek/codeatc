@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Reference LaunchAgent of the atcd daemon, for macOS hosts. Copy it to
+  ~/Library/LaunchAgents/com.codeatc.atcd.plist; nothing in this repository installs it. launchd expands no ~ and no
+  $HOME, so the paths name the home directory of the placeholder user, /Users/user, and a host that installs the file by
+  hand replaces them.
+
+  docs/specs/deployment.md, "Service units" and "Commands and defaults", says what each key is for.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>com.codeatc.atcd</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/Users/user/.local/share/mise/shims/atcd</string>
+		<string>run</string>
+	</array>
+
+	<!--
+	  launchd starts a LaunchAgent with PATH=/usr/bin:/bin:/usr/sbin:/sbin, which holds neither Homebrew's tmux nor the
+	  mise shims. atcd also looks in the usual tool directories itself (deployment.md, "Tools"), but the tools it starts
+	  inherit this PATH.
+	-->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>/Users/user/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+	</dict>
+
+	<key>RunAtLoad</key>
+	<true/>
+
+	<!-- Restart atcd whatever its exit status: it exits 0 on purpose when the machine joined again. -->
+	<key>KeepAlive</key>
+	<true/>
+
+	<!-- launchd waits this long between starts, as RestartSec=5 does on Linux. -->
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+
+	<!--
+	  A stop or restart of atcd must not kill what it started. Spike S4 found that the tmux server survives launchd's
+	  process-group kill anyway, because it daemonizes into a group of its own; the setting stays so that a tmux client
+	  that atcd runs at the moment of a stop is not killed mid-command.
+	-->
+	<key>AbandonProcessGroup</key>
+	<true/>
+
+	<key>ProcessType</key>
+	<string>Background</string>
+
+	<key>StandardOutPath</key>
+	<string>/Users/user/Library/Logs/atcd.log</string>
+	<key>StandardErrorPath</key>
+	<string>/Users/user/Library/Logs/atcd.log</string>
+</dict>
+</plist>

@@ -1,0 +1,20 @@
+{
+  "provider": "codex",
+  "files": [
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 25,
+  "created_by_cli_version": "0.172.0",
+  "running_cli_version": "codex-cli 0.172.0",
+  "lock_present": true,
+  "lock_holder_pids": [
+    35647
+  ],
+  "case": "no-daemon-idle",
+  "os": "linux",
+  "note": "--no-daemon TUI after an approved command; turn complete",
+  "normalized": "ps.txt normalized by T5: flags column added (--no-daemon on the lock holder)."
+}

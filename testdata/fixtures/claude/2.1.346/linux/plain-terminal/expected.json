@@ -1,0 +1,120 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762622715544,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 4165270,
+            "process_started_at": 1762622626000,
+            "provider_session_id": "b9b5d07d-4ff2-407f-8fc9-ac5ac7daa6da",
+            "cwd": "/home/user/p5e70e0",
+            "branch": "<redacted>",
+            "terminal_kind": "ssh",
+            "tty": "pts/0",
+            "title": "<redacted>",
+            "model": "claude-haiku-5-5",
+            "cli_version": "2.1.346",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1762622710544,
+            "started_at": 1762622627079,
+            "last_activity_at": 1762622710544,
+            "messaging": {
+              "socket_path": "/run/user/1000/cc-socks/4165270.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762622746544,
+          "lane_id": "01HF7YAT0000000000000013MP",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT0000000000000013MP",
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 4165270,
+            "process_started_at": 1762622626000,
+            "provider_session_id": "b9b5d07d-4ff2-407f-8fc9-ac5ac7daa6da",
+            "cwd": "/home/user/p5e70e0",
+            "branch": "<redacted>",
+            "terminal_kind": "ssh",
+            "tty": "pts/0",
+            "title": "<redacted>",
+            "model": "claude-haiku-5-5",
+            "cli_version": "2.1.346",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1762622710544,
+            "started_at": 1762622627079,
+            "last_activity_at": 1762622710544,
+            "messaging": {
+              "socket_path": "/run/user/1000/cc-socks/4165270.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield"
+              ]
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1762622715544,
+          "lane_id": "01HF7YAT0000000000000013MP",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "b9b5d07d-4ff2-407f-8fc9-ac5ac7daa6da",
+            "method": "registry"
+          }
+        },
+        {
+          "type": "usage.session",
+          "occurred_at": 1762622715544,
+          "lane_id": "01HF7YAT0000000000000013MP",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "model": "claude-haiku-5-5",
+            "input_tokens": 8,
+            "output_tokens": 1243,
+            "cache_read_tokens": 224400,
+            "cache_creation_tokens": 46012,
+            "reasoning_tokens": 0,
+            "context_tokens": 68557,
+            "source": "transcript",
+            "context_used_tokens": 68557,
+            "context_window_tokens": 200000,
+            "context_pct": 34.28
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+CodeATC
+Copyright 2026 Bastian Kuberek
+
+This product includes software developed by Bastian Kuberek for Lab Console
+and RopeShift, relicensed under the Apache License, Version 2.0.
+
+This product bundles third-party software under its own license:
+
+- xterm.js (MIT), web/vendor/xterm/dist/LICENSE
+- uPlot (MIT), web/vendor/uplot/dist/LICENSE

@@ -1,0 +1,668 @@
+# Worker protocol
+
+This spec defines how `atcd`, the daemon on each machine, talks to `atc-tower` on the console machine. `atcd` always dials out, over Tailscale HTTPS in a fleet and over HTTP on loopback in local mode: it joins once with a join string, registers for a per-machine credential, opens an epoch, heartbeats every 10 seconds with a resource report, reads a small desired state when a watch stream hints at a new revision, uploads its events in order against a high-water mark, and opens a WebSocket on demand for terminal attach, pane views and live summaries. The console never connects to a machine. The protocol is adapted from RopeShift's plane protocol at commit `a830cb4`, minus work orders, leases, fences and everything above them.
+
+## Sources and deliberate differences
+
+Each part of this protocol names the RopeShift file it mirrors. Code copied from those files keeps a header comment `Copied from RopeShift <path> at a830cb4.`, as [AGENTS.md](../../AGENTS.md) requires.
+
+The code lives in two packages. `internal/protocol` holds every wire type in this spec with its validation, the event catalog's payloads, the join string, the error envelope and the helpers both ends use to read a body and write an answer. `internal/protocol/link` is atcd's HTTP client (`Link`, `Client`): register, open a session, heartbeat, desired state, watch, upload and the relay socket, plus the backoff and `Classify`, which maps each refusal in the table below to atcd's action. The console is built against `protocol`; atcd is built against `protocol` and `link`, and its tests may replace `link.Link` with a fake.
+
+| Part | Mirrors | Deliberate difference |
+|---|---|---|
+| Join string | `internal/api/joinstring.go` | Prefix `lab-join-1.`; field `console_url` replaces `worker_url`; the console never writes `ca_sha256` |
+| Trust | `internal/api/server_link.go` | Production relies on the Tailscale certificate and system roots; pinning stays only for tests |
+| Register, open session, heartbeat, desired, watch, upload | `internal/ledger/plane.go`, `internal/api/server/workers.go`, `internal/adapters/workerlink/http.go`, `internal/ports/worker_link.go` | Routes live under `/v1/machines/{id}`; no leases, fences, claims, CI hints, fleet mode, or any of the 14 other worker routes |
+| Protocol negotiation | `NegotiateProtocol` in `plane.go` | Same rule (accept the server's version and one behind), numbering restarts at 1 |
+| Event identity | `UploadEvent`, `UploadedEventID` in `plane.go` | `seq` runs for the machine's whole life, not per epoch; each event carries a ULID that `atcd` assigns at journaling time |
+| Resource report | `ResourceReport` in `internal/ledger/resources.go` | Adds a memory pressure level, disk free and provider CLI versions; drops lane recommendations and caps |
+| Error body and codes | `ErrorBody`, `ErrorDetail` in `internal/api/types.go`, `fail` in `server.go` | Same shape; drops fence, lease and approval codes; adds `machine_unreachable`, `seq_gap`, `name_taken`, `name_mismatch` |
+| Retry | `retryEvery` in `internal/worker/worker.go` | Exponential backoff with jitter instead of a constant 1 second, because laptops sleep |
+| Stale epoch | `cycle` in `internal/worker/worker.go` | One reopen; a second `stale_epoch` within 60 seconds stops `atcd` instead of flapping |
+| On-demand WebSocket | No RopeShift equivalent | RopeShift relays panes in-process; `atcd` opens a relay socket only when a viewer exists |
+
+Raw telemetry is not part of this protocol. The console has no OTLP endpoint. Claude Code and Codex send OpenTelemetry to a receiver on the loopback address of their own machine, each `atcd` runs that receiver, and it uploads per-minute rollups as `usage.minute` events (see [metrics.md](./metrics.md#local-otlp-receiver)). `atcd` also reads usage from transcripts and rollouts and reports it as events.
+
+## Transport and trust
+
+In a fleet, the console listens on `127.0.0.1:8741` on the console machine, and `tailscale serve` publishes it under the machine's MagicDNS name on port 443 (`https://console.example.ts.net` in these examples). Every `atcd` call is HTTPS to that URL. In local mode the console and `atcd` share one machine, and `atcd` calls it over HTTP on loopback (below).
+
+Decision: `atcd` verifies the console through the system's roots and does not pin a certificate authority. Reasons:
+
+- `tailscale serve` presents a publicly trusted Let's Encrypt certificate for the MagicDNS name, so system roots already verify it on macOS and Linux.
+- The name resolves and routes only inside the tailnet, and WireGuard authenticates the console machine's node key before any TLS byte flows. An attacker needs a tailnet node and a valid certificate for the console's name at once.
+- Pinning Let's Encrypt's intermediate breaks on its routine intermediate rotations, and pinning ISRG Root X1 adds nothing over system roots.
+
+The join string format keeps RopeShift's optional `ca_sha256` field, and `atcd` keeps RopeShift's `PinnedTLS` code path so integration tests can run a console with a self-signed authority. An `http://` URL is accepted only for a loopback host: a loopback address, as in RopeShift, or `localhost` or a name that ends in `.localhost` (the `local` provider's default is `codeatc.localhost`), which `atcd` dials at `127.0.0.1` itself, keeping the name in `Host`, rather than asking a resolver that may not know it. The client follows no redirect, reads no proxy from the environment, and requires TLS 1.2 or later.
+
+Spike S3 verified on December 13, 2026 that `tailscale serve` passes WebSocket upgrades and unbuffered `text/event-stream` responses through to the backend ([security.md](./security.md#access-to-the-console)).
+
+## Common rules
+
+These rules apply to every route in this spec.
+
+- Bodies are JSON (`Content-Type: application/json`) of at most 1 MiB, the limit RopeShift's `maxBody` sets. A larger body is refused with 413 `too_large`. The routes of [Attachments](#attachments) are the exception: an upload is a multipart form and a download is the file's bytes.
+- Times on the wire are UTC epoch milliseconds (`*_at`, `*_ms`). Durations measured on a machine cross as durations (`age_ms`), and the console dates them by its own clock, as RopeShift's `ResourceReport.AgeMs` does.
+- IDs are ULIDs of 26 Crockford base32 characters, generated with RopeShift's `internal/ledger/ulid.go` (copied to `internal/protocol/ulid.go`, with `protocol.NewULID`).
+- After registration every call carries `Authorization: Bearer <credential>`. Calls after session open carry the epoch: in the body as `epoch` for `POST`, and in the `Lab-Epoch` header for `GET` and WebSocket upgrades.
+- A credential opens the routes of its own machine only. A request whose `{id}` is not the machine of its credential, one whose credential is unknown, replaced or revoked, and one with no credential, all answer `401 bad_credential`, and none says which of these it was. The daemon routes ask for neither the `Tailscale-User-Login` header nor an `Origin`: `atcd` on a tagged machine carries no identity header ([security.md](./security.md#access-to-the-console)). A database that cannot answer is `503 unavailable` and never `bad_credential`, so an outage cannot make a daemon forget its credential.
+- An error answers `{"error": {"code": "...", "message": "...", ...}}`, with the optional fields `worker_protocol`, `oldest_protocol`, `newest_protocol`, `high_water` and `retry_after_ms` where a code below names them. `high_water` is present on `seq_gap` even when it is 0. A code that asks `atcd` to wait also sets the `Retry-After` header in whole seconds. A message never repeats a token, credential or join string.
+- A body over the limit never leaves `atcd`: its client refuses it locally with the same `too_large` error, so the rule in the table below applies whether the console or the client says it. A request body is read with unknown fields accepted, so an `atcd` one version ahead still talks to this console.
+
+The error codes and what `atcd` does with each:
+
+| Status | Code | `atcd` action |
+|---|---|---|
+| 400 | `invalid` | Log, drop the request, and do not retry it unchanged |
+| 401 | `bad_credential` | Stop all calls, keep running sessions, and log "machine credential refused: join again" |
+| 401 | `bad_join_token`, `join_token_expired`, `join_token_revoked` | Exit `atcd join` with status 2 |
+| 404 | `not_found` | The relay or route target is gone; drop it |
+| 409 | `join_token_used`, `name_taken`, `name_mismatch` | Exit `atcd join` with status 2 |
+| 409 | `stale_epoch` | Open a new session once (see [Epochs](#open-a-session-and-negotiate)) |
+| 409 | `seq_gap` | Resend events from `high_water + 1` |
+| 413 | `too_large` | Halve the batch and resend |
+| 426 | `protocol` | Exit with status 3 and log both versions |
+| 429 | `too_many_attempts` | Wait `Retry-After` seconds |
+| 409 | `ambiguous` | A name addressed two sessions of a send: tell the sender, which uses `lane:` or `@<machine>` |
+| 429 | `limit_reached` | A guard refused a send: tell the sender, with the time to wait |
+| 409 | `undeliverable` | The recipient of a send cannot receive messages: tell the sender |
+| 409 | `paused` | A kill switch refused a coordinator's launch: tell the caller ([coordinators.md](./coordinators.md#kill-switches)) |
+| 409 | `approval_closed` | The owner decided an approval that is no longer pending (console route only) |
+| 503 | `unavailable` | The database is unreachable; wait `Retry-After` (5 seconds) |
+| 500 | `internal` | The console failed in a way it will not describe; back off and retry as for any failed call |
+
+An answer that is no error body, such as a 502 from the proxy in front of the console, reads as `unavailable` when its status is 500 or above and as `internal` otherwise. An unreachable console, a trust failure and any code this table does not list are failed calls: back off and retry.
+
+A request whose connection closes before the console answers (the caller gave up, or a console that stops closed it) gets no answer, because none could arrive: the console logs it at debug level and never as `internal`, which is for failures of its own. That holds for the owner's routes too.
+
+## Join tokens and the join string
+
+You create a join token in the console UI or with `atc machine token --name <machine>`; both call an owner route. A join token names the machine that may use it.
+
+`POST /v1/join-tokens` (owner session required):
+
+```json
+{"machine_name": "beta", "expires_in_ms": 86400000}
+```
+
+`expires_in_ms` defaults to 3,600,000 (1 hour, as the [security spec](./security.md#daemon-credentials) requires; RopeShift's default is 24 hours) and must be between 1 and 2,592,000,000 (30 days, RopeShift's `MaxJoinTokenLifetime`). The answer is `201`:
+
+```json
+{"id": "01JF3...", "join_string": "lab-join-1.eyJ...", "expires_at": 1765700000000}
+```
+
+The token is `<grant_id>.<secret>`, where the secret is 32 random bytes in unpadded base64url. The console stores only the SHA-256 digest of the secret. `POST /v1/join-tokens/{id}/revoke` answers `200 {"id": "..."}`, and `409 join_token_used` when a machine already registered with it.
+
+The join string is `lab-join-1.` followed by the unpadded base64url of exactly this object, decoded with unknown fields refused and at most 4,096 bytes long:
+
+```json
+{"console_url": "https://console.example.ts.net", "token": "01JF3....<secret>"}
+```
+
+An optional `"ca_sha256"` (64 lowercase hex characters) is accepted only with an `https://` URL. The console writes `console_url` in its one normalized form, as RopeShift's `CheckWorkerURL` does: the host in lowercase with its port (`https://console.example.ts.net:443`), and `http://localhost` spelled as `http://127.0.0.1`. The token's secret is 43 base64url characters, and a machine credential has the same form. Parsing errors follow `ParseJoinString` in RopeShift: they say what is wrong and never echo the string. `atcd join` reads the string from the `ATCD_JOIN` environment variable or its single argument, never both.
+
+## Register
+
+`atcd join` generates the machine ID itself, so a retry after a lost answer is the same registration, as in RopeShift's `Registration`.
+
+`POST /v1/machines/register` (no bearer):
+
+```json
+{
+  "join_token": "01JF3....<secret>",
+  "machine_id": "01JF4...",
+  "name": "beta",
+  "os": "linux",
+  "arch": "amd64",
+  "labd_version": "0.1.0"
+}
+```
+
+`name` is the short host name, lowercase, matching `^[a-z][a-z0-9-]{0,31}$`. The answer is `200 {"machine_id": "01JF4...", "credential": "<43 base64url characters>"}`. The console stores the credential's SHA-256 digest only.
+
+Rules, copied from RopeShift's `registerWorker`:
+
+- A token whose grant names another machine name is refused with `409 name_mismatch`.
+- A name held by another, unrevoked machine is refused with `409 name_taken`. You revoke the old machine first with `POST /v1/machines/{id}/revoke`.
+- The same `machine_id` may register again with the same token, and receives a new credential, until it opens its first session or the token expires.
+- Wrong, expired or revoked tokens count as failed guesses, and so does a token that is not of the form `<grant_id>.<secret>`. A token another machine used, a name mismatch and a name taken do not, because the guesser then knew the token. Behind `tailscale serve` every request arrives from `127.0.0.1`, so the limit is global instead of per address: the 10th failure within 15 minutes starts a lockout of 15 minutes, in which `register` answers every request, a good token too, with `429 too_many_attempts` and `Retry-After` set to the time left (900 at the start). Failures older than 15 minutes do not count, the lockout lives in memory, and a console restart ends it.
+- The console checks the limit before it reads the body, and a refusal never repeats the token.
+
+`atcd` writes the credential alone to `~/.local/state/atcd/credential` and `console_url`, `ca_sha256`, `machine_id` and `name` to `~/.local/state/atcd/identity.json`, both with mode `0600` in a `0700` directory. A second `atcd join` on a machine that has either file exits with status 2 and changes nothing.
+
+## Open a session and negotiate
+
+Each `atcd` process start opens a new epoch. The console increments `machines.epoch` in one transaction, so any older process becomes stale at that commit.
+
+`POST /v1/machines/{id}/sessions`:
+
+```json
+{
+  "protocol": 1,
+  "labd_version": "0.1.0",
+  "manifest": {
+    "hostname": "beta",
+    "os": "linux", "os_version": "Ubuntu 24.04", "arch": "amd64",
+    "tmux": {"present": true, "path": "/usr/bin/tmux", "version": "3.4"},
+    "providers": [
+      {"provider": "claude", "present": true, "path": "/home/user/.local/share/mise/shims/claude", "version": "2.1.300", "sign_in": "signed_in"},
+      {"provider": "codex", "present": true, "path": "/home/user/.local/share/mise/shims/codex", "version": "0.80.0", "sign_in": "unknown"}
+    ]
+  },
+  "features": ["handles", "launch_options", "terminals", "tmux_rename", "owner_override"]
+}
+```
+
+`features` (optional, from release A2) names what this `atcd` (and the `atc` of its release) can handle beyond protocol 1's items:
+
+| Feature | Means | Without it |
+|---|---|---|
+| `handles` | `atc` and `atcd` accept `handle:` addresses and handles where they take a lane ([terminal.md](./terminal.md#session-handles)) | Wrapper lines name senders by `name:` or `lane:` (below) |
+| `launch_options` | The launch item's `add_dirs` and `codex_config` ([terminal.md](./terminal.md#launch-options)) | A launch with options is refused, `409 launch_options_unsupported` |
+| `terminals` | The `terminals` and `terminal_closes` items and terminal relays ([terminal.md](./terminal.md#machine-terminals)) | Opening a terminal is refused, `409 terminals_unsupported` |
+| `tmux_rename` | The `tmux_renames` item ([terminal.md](./terminal.md#session-naming)) | No rename is sent; the sessions keep their names |
+| `owner_override` | A launch item with `owner_override` is taken while the machine reports no capacity ([terminal.md](./terminal.md#owner-override)) | The owner cannot launch over the machine's safeties: the console refuses with the block `labd_outdated` |
+| `work` | `work` relays, `BEADS_ACTOR` on launches of a Beads project, and `atc progress` on the local socket (release A5, [work.md](./work.md#reading)) | The Work view says the tracker machine's `atcd` must be upgraded, and asks it for no relay |
+| `files` | `files` relays (release F2, [files.md](./files.md)) | The Files view answers `409 files_unsupported` for the machine |
+| `roles` | A launch item whose `role` is a project role's slug (release A7, [roles.md](./roles.md#role-launches)) | A role launch is refused, `409 roles_unsupported` |
+| `folders` | A launch item's `folder` and `folders`, a registry project's `folders`, a `files` tracker read rooted in a folder, and `folder` relays (release A6, [folders.md](./folders.md)) | A launch with folders is refused, `409 folders_unsupported`; Check says the machine's `atcd` must be upgraded |
+
+The console keeps the list of the machine's current session in memory and in `manifest` (as `features`), and ignores a name it does not know. The protocol number does not change: an `atcd` without the field gets no item it cannot apply, and an older console ignores the field.
+
+`sign_in` is `signed_in`, `signed_out` or `unknown`, as in RopeShift's `SignIn.Status`; only the status crosses the wire, never an account. The answer is `200`:
+
+```json
+{
+  "epoch": 7,
+  "protocol": 1,
+  "heartbeat_ms": 10000,
+  "desired_rev": 4182,
+  "events_high_water": 9311,
+  "server_time_ms": 1765690000000,
+  "summary_interval_ms": 2000,
+  "pane_interval_ms": 200
+}
+```
+
+Negotiation copies `NegotiateProtocol`: the console accepts `[max(server - 1, 1), server]` and refuses anything else with `426 protocol`, naming `worker_protocol`, `oldest_protocol` and `newest_protocol`.
+
+The console negotiates before it judges anything else of the body, so a daemon of another protocol hears `426` whatever else it wrote differently, and the heartbeat negotiates the same way. The manifest is for display: the console stores it as it came, and a value in it that this console does not know (a sign-in status, say) is logged and does not stop the session from opening.
+
+If `atcd`'s local journal holds no events (a new or wiped state directory), it starts numbering at `events_high_water + 1`. `atcd` applies this rule at every session open, in two forms that the spec leaves open:
+
+- **The journal is behind the mark.** When `events_high_water` is greater than the newest sequence number the journal ever gave (a journal restored from an older copy), the next event is numbered `events_high_water + 1`. Numbering below the mark would make the console skip the event as already processed.
+- **The journal never had a session.** Discovery starts before the link does, so a new journal usually holds a few events when the first session opens, and none was ever sent. `atcd` renumbers them above the mark, keeping their IDs, in the same transaction that opens the journal for numbering. A journal that has had a session is never renumbered: its numbers are the console's.
+
+The journal belongs to one machine ID. When `atcd run` finds a journal of another machine (the owner revoked the machine and joined it again, so the console knows it by a new ID), it moves the file aside as `journal.db.replaced-<time>` and starts a new one: those events are not the new machine's.
+
+Stale epochs: any call that carries an epoch lower than the machine's current one answers `409 stale_epoch`. `atcd` opens a new session once. A second `stale_epoch` within 60 seconds means another `atcd` process for this machine is running, so `atcd` exits with status 4. A local `flock` on `~/.local/state/atcd/atcd.lock` prevents two processes on the same machine, and an `atcd` that cannot take it exits with status 4 as well. Every call of an epoch that sees `stale_epoch` ends that epoch, so the calls in flight when another process takes over count as one stale epoch and not several.
+
+## Heartbeat
+
+The heartbeat is the liveness proof, the resource report and the revision exchange, as in RopeShift's `Heartbeat`. `atcd` sends one every `heartbeat_ms` (10 seconds).
+
+`POST /v1/machines/{id}/heartbeat`:
+
+```json
+{
+  "epoch": 7,
+  "protocol": 1,
+  "nonce": "01JF5...",
+  "desired_rev": 4182,
+  "events_through": 9311,
+  "report": {
+    "interval_ms": 10000,
+    "age_ms": 140,
+    "machine": {
+      "cores": 16,
+      "load_1": 2.4, "load_5": 1.9, "load_15": 1.5,
+      "memory_total_bytes": 68719476736,
+      "memory_available_bytes": 41231686041,
+      "memory_pressure": "normal",
+      "memory_pressure_some_avg10": 0.0,
+      "volumes": [{"path": "/home/user", "roles": ["home", "worktrees"], "free_bytes": 812000000000, "total_bytes": 1000000000000}]
+    },
+    "providers": [
+      {"provider": "claude", "present": true, "version": "2.1.300", "sign_in": "signed_in"},
+      {"provider": "codex", "present": true, "version": "0.80.0", "sign_in": "signed_in"}
+    ],
+    "sessions_running": 3,
+    "capacity": {"available": true, "reasons": []},
+    "warnings": ["otlp_unavailable"],
+    "parse_rejects_1h": 2
+  }
+}
+```
+
+The `report` is absent when nothing was measured since the last answered heartbeat. `warnings` and `parse_rejects_1h` are absent when there is nothing to say: `warnings` holds the machine warnings that [metrics.md](./metrics.md#console-dashboard-fields) lists for the Fleet panel (`otlp_unavailable`, `telemetry_content_enabled`, `watch_degraded`, `untested_version`), and `parse_rejects_1h` counts the records discovery rejected in the last hour. They are the carrier the Fleet chart needs.
+
+The heartbeat also carries the session snapshot that the [session discovery spec](./session-discovery.md#report-to-the-console) calls `sessions.snapshot`: a `"snapshot": {"sessions": [<row>, ...]}` field with one row per live session, in that spec's field list (the Go type is `protocol.SessionRow`). `lane_id` is `null` for an observed row that has no assignment yet, and `messaging` is an object (`socket_path`, `peer_protocol`, `peer_features`). `atcd` includes it in the first heartbeat of each epoch and then every 30 seconds (every third beat). The snapshot is state, not history, so it travels in the heartbeat and is never journaled. The console ends every lane of this machine that is live in its tables but absent from the snapshot, with `end_reason` `exited`.
+
+How the console applies a snapshot:
+
+- It applies each row as it applies a `session.updated` row report ([Event upload](#event-upload)), in one transaction with a savepoint per row: a row the console refuses (a lane of another machine, a malformed value) is logged and skipped, and the other rows stand.
+- A snapshot is not part of the journal's order, so it fills in and never moves a lane backwards. It binds a provider session ID that a lane lacks but never starts a new generation from a different one (a row report does), and it moves a state only when the row's `state_at` is newer than the stored one.
+- A launch that has not started has no process, so it is not live in the sense of the absence rule and the snapshot cannot end it. A snapshot row for a managed lane in state `pending` changes nothing: the `session.launch_started` fact settles it.
+- A lane that changed in the last 15 seconds is spared by the absence rule, because the snapshot may have been taken before that change (a `launch_started` upload that overtook the heartbeat is the usual case). The next snapshot, 30 seconds later, decides.
+- A row names its lane or its process. A row whose lane is another machine's is refused, and so is a row of another provider than its live lane's: a lane runs one provider, so the row is about another process, such as an agent CLI that the lane's session started in its own pane, and it must neither move the lane nor end it. A row whose lane is unknown, or ended and observed, is matched by its process key, and a process no live lane owns starts a new observed lane, which the answer assigns. So a lane that the absence rule ended in error comes back with a new lane ID, and `atcd` takes the assignment, though the session it names still reports the old lane: the console is the authority, and the session reports under the new lane from then on, as a new one (its row, its provider session and its usage again). The old lane is never taken back. A managed lane that ended never comes back: the console relaunches it, the daemon does not revive it. The one exception is a managed lane the console ended as gone (`end_reason` `process_gone` or `exited`) while its process still runs: a row that is no end, of the lane's provider and with the lane's own process key, shows the process outlived its lane, and the console adopts the process as a new observed session, with `replaces` naming the ended lane, as below, so the session can be messaged again. The new session takes the ended lane's project (a managed row names none), its name when the row has none, and a handle derived from the ended lane's, which that lane keeps, so it takes the first free suffix (`<handle>-2`, [terminal.md](./terminal.md#session-handles)); its role is `driven`, as for any observed session; the ended lane stays ended, and the console logs the adoption. A lane that had a stop requested (whatever its end reason), a failed launch or a revoked machine is not taken back, because a row of its process can be older than its end. A managed lane the console does not know at all (its database was restored from a backup older than the launch) is matched by its process key like an unknown observed lane: the console adopts the process as a new observed session and assigns its lane, with `replaces` naming the managed lane the row reported, and `atcd` reports it as observed under that lane from then on, keeping the lane in `lanes.json` over the pane's `@lab_lane`, so a restart of `atcd` does not bring the unknown lane back.
+
+A change of the machine's capacity (the `capacity.available` of the report, or a `machine.availability_changed` fact) moves its desired revision, because `accept_launches` follows the capacity.
+
+Because of that last rule, `atcd` never sends a snapshot that may be partial. The session source (`daemon.SessionSource`, which session discovery implements) says whether its snapshot is complete, and `atcd` sends none until the source has finished a first discovery cycle, and none while it says it lost sight of the machine; the snapshot stays due, and goes in the first heartbeat after the source says it is complete. Session discovery says so once its first whole cycle has read the process table and every tmux socket, and says no again while the process table cannot be read; it answers the heartbeat from the cycle before and never waits for one that is running, so a heartbeat is never late because `ps` is slow. A snapshot with a malformed row is not sent either, and the row is logged: leaving the row out would end its lane. An `atcd` that has no source never sends a snapshot. An empty snapshot is sent as `{"sessions": []}`.
+
+`atcd` also keeps a snapshot in the journal's order: it takes the snapshot and sends the heartbeat under one lock, which each upload holds while it is sent, so the console has applied a snapshot before any event journaled after the snapshot was taken reaches it. Session discovery publishes a cycle's snapshot before it journals the cycle's events, so with the lock no event reaches the console ahead of a snapshot older than the event. Without the lock, the `session.ended` of a session that the snapshot still lists could arrive first, and the snapshot, whose row then names an ended observed lane, would start a new lane for the process that just ended.
+
+`events_through` is the newest sequence number the console confirmed to this `atcd`: the `events_high_water` of the session open, then the `high_water` of each upload answer. The report's `interval_ms` is the heartbeat interval the console asked for. `atcd` measures the machine once per interval, in a loop of its own, so that each heartbeat carries a report no older than one interval, and keeps the report until an answer to a heartbeat that carried it has an empty `report_error`.
+
+Field rules for the report:
+
+- `memory_pressure` is `normal`, `warn`, `critical` or `unknown`. On Linux it comes from `/proc/pressure/memory` (`some avg10` below 10 is `normal`, 10 to 40 is `warn`, above 40 is `critical`), and `memory_available_bytes` from `MemAvailable` in `/proc/meminfo`. On macOS it comes from `sysctl kern.memorystatus_vm_pressure_level` (1 `normal`, 2 `warn`, 4 `critical`), and `memory_pressure_some_avg10` is absent. Unverified: the sysctl answers on macOS 12.7.
+- `capacity.available` is false when any of these holds, and `reasons` lists each: `memory_low` (available memory below 4 GiB, a constant of `atcd`; the console's own floor for new workers is the `memory_floor_bytes` setting, [coordinators.md](./coordinators.md#how-the-console-applies-this)), `memory_pressure` (level `critical`), `disk_low` (the home volume has less than 10 GiB free), `tmux_missing`.
+- Provider versions come from `<path> --version`, run at session open and then every 10 minutes, with a 10-second timeout each. The same pass finds tmux (`tmux -V`) and asks each provider whether it is signed in, with the commands of [terminal.md](./terminal.md#launch-flow) (`claude auth status`, `codex login status`; the exit status is all `atcd` reads, and an exit with a message that the subcommand does not exist is `unknown`, not `signed_out`). `atcd` looks for the tools in the directories that [terminal.md](./terminal.md#environment) gives a launched session (the mise shims first), then in its own `PATH`: a service manager starts it with a bare one. The macOS memory figures are `hw.memsize` for the total and, for `memory_available_bytes`, the free, inactive and speculative pages of `vm_stat` (the counterpart of `MemAvailable`).
+- When the machine's capacity flips between available and unavailable, `atcd` journals a `machine.availability_changed` event, and it journals one for a machine that is unavailable at its first measurement (the console assumes a machine is available until told otherwise).
+
+The answer is `200`:
+
+```json
+{
+  "nonce": "01JF5...", "server_time_ms": 1765690010000, "desired_rev": 4190, "report_error": "",
+  "lanes": [
+    {"pid": 51200, "process_started_at": 1765600000000, "lane_id": "01JFA...", "generation": 1},
+    {"pid": 51377, "process_started_at": 1765600412000, "lane_id": "01JFB...", "generation": 1, "replaces": "01JF2..."}
+  ]
+}
+```
+
+`lanes` assigns lane IDs to observed sessions. The console assigns a lane the first time it sees a row with no `lane_id`, keyed by `(machine, pid, process_started_at)`, and returns the assignment in every heartbeat and upload reply until a later row from `atcd` carries that `lane_id`. The answer holds one assignment per process: a newer assignment of a process replaces the older one, and an assignment is withdrawn when its lane ends, whether a row ended it or the console did (the duplicate that a `session.launch_started` ended, a lane the absence rule ended). `atcd` hands the valid assignments of every answer to its session source, which keeps them in `~/.local/state/atcd/lanes.json` and reports under them from then on ([session-discovery.md](./session-discovery.md#inside-atcd)): the file is a cache that lets a restart report the same lane at once, never the authority, and one writer owns it. Managed sessions never need an assignment: their lane ID is in the launch item and in the tmux session option `@lab_lane`. `replaces` is set only when the console adopts a managed lane it does not know, or the process of a managed lane it ended while the process ran: it names the lane the row reported, and `atcd` then reports the session as observed under the assigned lane. Every other assignment leaves it out, and it never moves a managed session: `atcd` keeps the lane of a session that is managed by its pane or by a launch it was told of (`session.launch_started` is that launch's report), and ignores the assignment. A session of such a launch that has no lane yet, or one the console assigned meanwhile, takes the launch's lane, not the assignment's, because `atcd` can see the process before the console has applied `session.launch_started`. The `generation` of an assignment is the lane's current generation, which `atcd` adopts when it is higher than its own, and which replaces it when the assignment is a new lane in place of one the session had.
+
+The console keeps the assignments that wait for their confirmation in memory. A console restart forgets them, and nothing is lost: the daemon's rows still carry no lane, and the console finds the live lane of that process and assigns the same one again.
+
+`atcd` checks that `nonce` equals what it sent, as RopeShift's `ErrNonce` does; a mismatch counts as a failed call. When `desired_rev` is greater than what `atcd` holds, it reads desired state at once. A non-empty `report_error` means the console did not keep the report, and `atcd` sends it again next time. The console checks the epoch before accepting a beat. A stale epoch changes neither memory nor the row. An ordinary beat needs only an unlocked read, with no explicit transaction. The console keeps the beat and valid report in memory and [checkpoints them](./data-model.md#machines-and-credentials) when the stored beat is more than 5 minutes old or reachability or capacity changes. A failed database write fails the heartbeat with `503 unavailable`. A report that does not validate (a pressure level this console does not know, say) is not kept and does not fail the heartbeat: the answer says why in `report_error`, the machine is still alive, and the daemon sends the report again next time. A snapshot row that does not validate is skipped the same way, logged, and its lane is not taken as absent. Only a fault of the heartbeat itself (the epoch, the nonce, the revision numbers) is `400 invalid`, because a daemon that one malformed value could make unreachable would be a daemon one version ahead of its console that stops working.
+
+Every 5 seconds the console checks the in-memory heartbeat times. A beat older than 30 seconds (three missed beats) makes the machine `unreachable`. The console writes the last beat and report with that transition and records `machine.unreachable` once. The next accepted beat restores reachability and records `machine.reachable` once. After a restart, the console treats every machine stored as reachable as having beaten at startup for stale detection. Each has 30 seconds to check in, and the first real beat replaces that deadline.
+
+## Desired state
+
+Desired state is everything the console wants this machine to do now. It stays small: launches, stops, messages, relays, worktree removals and pending commands, never a lease payload.
+
+`GET /v1/machines/{id}/desired?since=<rev>` with `Lab-Epoch`. When `since` equals the machine's current revision, the answer is `200 {"rev": 4190, "unchanged": true}`. Otherwise it is a full snapshot. A `since` of 0, or none, always asks for the full snapshot, even of a machine whose revision is 0, and a `since` that is not a revision the machine could hold (a larger one, say) gets the full snapshot too:
+
+```json
+{
+  "rev": 4190,
+  "accept_launches": true,
+  "projects": [{"id": "01JE0...", "slug": "acme", "repo_url": "git@github.com:example/acme.git",
+                "checkout_path": "/home/user/development/example/acme", "default_branch": "main",
+                "repository": "acme",
+                "repositories": [{"id": "01JE0...", "slug": "acme", "repo_url": "git@github.com:example/acme.git",
+                                  "checkout_path": "/home/user/development/example/acme", "default_branch": "main"},
+                                 {"id": "01JE0...", "slug": "acme-docs", "repo_url": "git@github.com:example/acme-docs.git",
+                                  "checkout_path": "/home/user/development/example/acme/docs", "default_branch": "main"}]}],
+  "launches": [{
+    "launch_id": "01JF6...", "lane_id": "01JF6...", "generation": 1,
+    "provider": "codex", "role": "worker", "name": "acme-worker-4",
+    "handle": "acme-worker-4", "tmux_session": "atc-acme-worker-4",
+    "project": {"id": "01JE...", "slug": "acme", "repo_url": "git@github.com:example/acme.git",
+                "checkout_path": "/home/user/development/example/acme", "default_branch": "main",
+                "repository": "acme"},
+    "mode": "worktree",
+    "worktree": {"path": "/home/user/development/.worktrees/acme/acme/01JF6...", "branch": "lab/acme-42", "base_ref": "origin/main"},
+    "issue_ref": "acme-42", "beads_issue": "acme-42",
+    "prompt": "Implement acme-42 ...",
+    "model": "", "permission_mode": "default",
+    "add_dirs": ["/home/user/development/example/shared"],
+    "codex_config": {"project_root_markers": [".git", "go.mod"]},
+    "resume_provider_session_id": "",
+    "coordinator_lane_id": "01JE9...",
+    "requested_at": 1765690005000, "expires_at": 1765690605000
+  }],
+  "stops": [{"lane_id": "01JF2...", "generation": 2, "kind": "managed", "tmux_target": "atc-acme-worker-3:@1.%1", "pid": 41522,
+             "process_started_at": 1765600000000, "mode": "graceful", "observed_confirmed": false,
+             "requested_at": 1765690007000}],
+  "messages": [{"id": "01JF7...", "lane_id": "01JF2...", "generation": 2, "provider_session_id": "6f1c...",
+                "thread_id": "01JF7...",
+                "from": {"kind": "session", "id": "01JE9...", "name": "acme coordinator",
+                         "address": "coordinator:acme", "provider": "claude", "machine": "alpha"},
+                "kind": "instruction", "reply_to": "", "body": "...", "age_ms": 1200, "schedule": "",
+                "stale_after_ms": 600000, "expire_after_ms": 3600000,
+                "attachments": [{"id": "01JF7...", "filename": "screenshot.png", "media_type": "image/png",
+                                 "size_bytes": 251187, "sha256": "9f86d0..."}]}],
+  "relays": [{"relay_id": "01JF8...", "kind": "attach", "lane_id": "01JF2...", "generation": 2,
+              "tmux_socket": "/tmp/tmux-1000/codeatc", "tmux_console": true, "tmux_target": "atc-acme-worker-3:@1.%1", "read_only": false,
+              "cols": 120, "rows": 40, "expires_at": 1765690020000},
+             {"relay_id": "01JF9...", "kind": "attach", "terminal_id": "01JG0...",
+              "tmux_socket": "/tmp/tmux-1000/codeatc", "tmux_console": true, "tmux_target": "term-01jg0...:@4.%7", "read_only": false,
+              "cols": 80, "rows": 30, "expires_at": 1765690021000}],
+  "worktree_removals": [{"lane_id": "01JD...", "generation": 1, "path": "/home/user/development/.worktrees/acme/01JD...", "force": false, "requested_at": 1765690009000}],
+  "commands": [{"id": "01JFA...", "lane_id": "01JF2...", "generation": 2, "command": "/compact",
+                "text": "/compact keep the test plan", "expires_at": 1765691805000}],
+  "tmux_renames": [{"lane_id": "01JF2...", "generation": 2, "name": "atc-acme-worker-3", "requested_at": 1765690011000}],
+  "terminals": [{"terminal_id": "01JG1...", "cwd": "", "requested_at": 1765690010000, "expires_at": 1765690130000}],
+  "terminal_closes": [{"terminal_id": "01JG0...", "requested_at": 1765690012000}]
+}
+```
+
+The examples in this spec are abbreviated. `internal/protocol/testdata/` holds each of them in full, with valid IDs, and a test decodes every one into its Go type with unknown fields refused and encodes it back to the same JSON, so a field that the spec shows and a type lacks fails `make test`.
+
+Rules:
+
+- `projects` is the project registry as `atcd` needs it: every project, oldest first, with each of its repositories (`repositories`) and the repository's checkout path on this machine, which is the default path from the repository URL when `repository_checkouts` holds no row for the machine, and from release A6 its folders with a path on this machine (`folders`: `[{"id", "slug", "path", "access"}]`, [folders.md](./folders.md#project-resolution)). `atcd` resolves a session's working directory to a project with it ([metrics.md](./metrics.md#project-resolution)). A repository whose path the console cannot work out is left out, and so is a project with no repository and no folder left; a project with folders and no repository has no flat fields (`repo_url`, `checkout_path`, `default_branch`). Folders, and the projects that have only folders, are sent only to an `atcd` whose features name `folders`.
+- The flat `repo_url`, `checkout_path`, `default_branch` and `repository` (a slug) of a project name one repository of it: in `projects` the home repository, or the oldest with a path on this machine when the home has none; in a launch, the repository the launch runs in, which is what `atcd` clones, fetches and makes the worktree from. A launch's `project` has no `repositories`. The flat fields are what an `atcd` of v0.1.0, which knew one repository per project, reads, so it keeps resolving the home repository and launching in the right one while the fleet upgrades.
+- `thread_id` and the sender's `address`, `provider` and `machine` are optional: they let `atcd` write the wrapper line of [messaging.md](./messaging.md#what-the-recipient-sees). `attachments` is optional too, and lists the message's files (at most 5), which `atcd` fetches before it delivers ([Attachments](#attachments)). `tmux_console` on a relay says the pane is on the console's own server, so `atcd` attaches with `-L codeatc` and not with `-S <tmux_socket>`.
+- A worktree removal carries the lane's `generation` (the events that report its outcome name it) and a `requested_at`, which tells one request for a lane from the next: `atcd` applies a removal once per lane and `requested_at`, so the owner can ask again after `atcd` kept the worktree. Both are optional on the wire; without `requested_at` a lane has one removal for good.
+- The console removes an item when the event that settles it arrives: a launch on `session.launch_started` or `session.launch_failed`, a stop on `session.stopped` or `session.ended`, a message on a `message.report` that leaves `queued` and `at_worker` (so an `atcd` that restarts after it took a message is offered the message again), a relay when its socket opens or `expires_at` passes, a worktree removal on `session.worktree_removed` or `session.worktree_kept`, a command on `session.command_typed` or when it is replaced or expires.
+- A launch's `tracker_kind` (optional, from release A5) is its project's tracker kind; with `beads`, `atcd` sets `BEADS_ACTOR` to the launch's handle ([terminal.md](./terminal.md#environment)).
+- A launch's `folder` (`{"slug", "path", "write"}`, a launch in a folder, whose `directory` is that path) and `folders` (`[{"slug", "path", "write"}]`) are its project's folders, from release A6, absent when empty ([folders.md](./folders.md#launches)); the console sends them only to an `atcd` whose features name `folders`.
+- A launch's `add_dirs` and `codex_config` are its [launch options](./terminal.md#launch-options), absent when empty; `atcd` validates them like every other field and drops a launch item whose options break the rules, as any invalid item, and refuses `codex_config` on a Claude Code launch.
+- A launch's `handle` and `tmux_session` (`atc-<handle>`) name the session ([terminal.md](./terminal.md#session-naming)); a launch stored before handles has neither, and `atcd` then names its session `atc-<lane_id in lowercase>`. `tmux_renames` lists each live managed session on the console's socket whose tmux session (in `tmux_target`) is neither `atc-<handle>` nor its fallback `atc-<handle>-<the lane's last 6 characters>`, computed from the rows when the snapshot is built and sent only to an `atcd` whose features name `tmux_rename`; its `requested_at` is the session's `handle_set_at`, when its handle was last set, which tells one rename from the next; it leaves when discovery reports the new `tmux_target`. `terminals` lists the machine's pending terminals that have not expired, and `terminal_closes` its open terminals with a close requested and its `stray` ones (opened after the console closed them, [data-model.md](./data-model.md#terminals)); both are sent only to an `atcd` whose features name `terminals`, and each leaves on `terminal.opened`, `terminal.open_failed` or `terminal.closed`. A relay names either a `lane_id` with its `generation` or a `terminal_id`, never both. A message's `schedule` is the name of the schedule that sent it, empty otherwise, for the wrapper line ([messaging.md](./messaging.md#what-the-recipient-sees)). The sender's `address` is its best address of the directory, except that a `handle:` address is given only while every machine that is not revoked has a current session whose `features` name `handles`; until then the next best (`name:` or `lane:`) is given, so a recipient whose `atc` predates handles can still answer the address it reads.
+- `atcd` drops an item that fails validation, logs why, and applies the rest of the snapshot; one malformed launch never holds back the stops and messages beside it (`DesiredState.Sanitize`). It likewise ignores a lane assignment that names no process or no lane.
+- `atcd` applies every item idempotently, keyed by `launch_id`, `lane_id` and `generation`, message or command `id`, `relay_id`, a rename's lane and `requested_at`, or `terminal_id`. It records each applied key in its journal so a repeat after a restart does nothing.
+- A launch whose `expires_at` has passed is not started; `atcd` reports `session.launch_failed` with `code: "launch_expired"`.
+- A command is a coordinator's slash command that waits for its worker's prompt ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle"): `command` is the command (`/compact`, `/clear` or `/new`), `text` what is typed (the command and its instructions), and `expires_at` when the console drops it. A lane has at most one. `atcd` types `text` into the lane's pane, then Enter 700 milliseconds later, the moment discovery reports the lane at its prompt (`idle`, or `waiting_for_input` with `awaiting_input`), in the generation the item names and before `expires_at`, and reports `session.command_typed`. While it holds a command for a lane, it delivers no message to that lane, so the command goes first. It drops a command whose lane ended or moved to another generation, or whose time is up, without typing it, and a command the snapshot no longer lists. It types a command once: the journal keeps its `id`. `commands` is optional on the wire, and an `atcd` that knows none leaves it alone, so the command expires.
+- `messages` holds at most 50 items, oldest first. Message delivery mechanics are specified in the messaging spec; this protocol only carries them.
+- `accept_launches` is false while the machine is marked unavailable for workers; `atcd` still applies stops, messages and relays, and the launches whose item carries `owner_override: true`, the owner's launch over the machine's safeties ([terminal.md](./terminal.md#owner-override)). `owner_override` is optional and absent when false; only the owner's browser routes set it, and only for an `atcd` whose manifest names the feature. "Unavailable" is the machine's `capacity_available`: the `capacity.available` of its last report, or of its last `machine.availability_changed` fact, which is false for a machine that has not reported yet. It is not `allow_workers`, which is the owner's policy for coordinators: the launch route of the console reads that one when a coordinator picks a machine, and the owner may launch on a machine whose `allow_workers` is false, such as a laptop.
+- Where a snapshot's items come from: `launches` are the machine's pending launches that have not expired, each the launch item stored with its session, with `lane_id`, `generation`, `launch_id` and `expires_at` taken from the session row, so a stored item cannot disagree with its row; `stops` are the machine's live sessions with a stop requested, each with `observed_confirmed` true when the session is observed, because the console refuses a stop of an observed session that was not confirmed; `messages` are its queued and `at_worker` messages, oldest first, with `age_ms`, `stale_after_ms` and `expire_after_ms` measured from the creation of the message, except the messages that a kill switch or a project's hourly limit holds back ([messaging.md](./messaging.md#guards)); the messaging module fills in the sender's `address`; `commands` are the machine's live sessions' pending commands, except those of a project at `manual` or paused, and all of them while hands-off is on; `relays` and any other item of a later feature come from the modules of the console, which raise the revision when they add one.
+- The console builds a snapshot from the revision it read first, and the items after it. An item that changes in between shows in the next snapshot, and the machine never holds a revision newer than what it saw.
+- The console leaves out an item that does not validate (an unreadable stored launch item, a stop with no process), logs why, and sends the rest. A repository whose checkout path the console cannot work out is left out too: the path is the one stored for the machine, or the default (`development/<owner>/<repo>`) below the `home` volume of the machine's last report, and a machine that has not reported has no home yet.
+
+Revisions come from one Postgres sequence, so they never go backwards across console restarts. Any change that affects a machine sets `machines.desired_rev = nextval('desired_rev_seq')` and publishes a hint. Relays live only in console memory, but they take a revision from the same sequence.
+
+## Watch stream
+
+The watch stream carries revision hints only, as RopeShift's `watch` handler does. A lost hint costs latency, never correctness, because the next heartbeat carries the revision.
+
+`GET /v1/machines/{id}/watch` with `Lab-Epoch` and an optional `Last-Event-ID`. The answer is `200 text/event-stream` with `Cache-Control: no-store`:
+
+```text
+id: 4190
+event: revision
+data: {"rev":4190}
+
+: keepalive
+```
+
+The console writes a `: keepalive` comment after 15 seconds of silence, the interval RopeShift's `streamComment` uses. `atcd` treats 45 seconds without a byte as a dead stream, closes it and reconnects with the backoff below. On each hint greater than its revision, `atcd` reads desired state.
+
+How the console produces hints: it **polls**, and does not use `LISTEN/NOTIFY`. Each open stream reads its machine's row every 500 milliseconds and writes a hint when `desired_rev` is greater than the revision it last wrote, which is `Last-Event-ID` at first, so a reader that reconnects with the revision it holds is told at once what it missed, and one that is current is told nothing. A change that the console makes itself pokes an in-process hub after it commits, which wakes every stream without waiting for the interval: that is how a launch the owner asks for reaches the daemon within milliseconds. The choice has three reasons. There is one console process, so its own changes need no round trip through Postgres to be known. A listening connection that drops loses notifications without a sign, so a fallback poll would be needed anyway. And four machines at two reads a second are a negligible load. A listening connection can be added later without a change to the protocol.
+
+The stream opens with a `: open` comment, so that the daemon's request returns at once. It ends, and the daemon reconnects or stops by what its next call answers, when the machine is revoked, when the machine's epoch is no longer the stream's (another process opened a session), when the reader goes away, and when the console shuts down.
+
+## Event upload
+
+`atcd` journals every event in a local SQLite file (`~/.local/state/atcd/journal.db`, mode 0600, through the pure-Go driver `modernc.org/sqlite`, so the four release binaries stay free of cgo) before uploading it, so an absent console costs disk, not progress. Upload order and idempotency follow RopeShift's `Upload` and `UploadReply`.
+
+`POST /v1/machines/{id}/events`:
+
+```json
+{
+  "epoch": 7,
+  "events": [{
+    "seq": 9312,
+    "id": "01JF9...",
+    "type": "session.provider_session_bound",
+    "occurred_at": 1765690011000,
+    "lane_id": "01JF2...",
+    "generation": 2,
+    "data": {"generation": 2, "provider_session_id": "6f1c...", "method": "registry"}
+  }, {
+    "seq": 9313,
+    "id": "01JF9...",
+    "type": "session.bogus",
+    "occurred_at": 1765690012000,
+    "lane_id": null,
+    "data": {}
+  }]
+}
+```
+
+The example shows an event `atcd` uploads. `session.state_changed` is not one: it is derived by the console from a row report. An event type that `atcd` may not upload (a derived one, or one the console writes for the owner) is rejected as `invalid` like an unknown one.
+
+A batch holds at most 500 events, in ascending `seq` with no gaps. An event's `lane_id` may be null for a `usage.minute` rollup that no session could label. `seq` increases by 1 for every event the machine ever journals; it is not reset per epoch. `epoch` in the batch is the uploading session's epoch, and each event keeps the epoch it was journaled under inside the journal only.
+
+The console stores the batch in one transaction. It locks the machine's row first, so two batches of one machine never run together, and checks the epoch against the locked row. An event whose `id` is already stored counts as stored, so a retried upload stores it once. Each event is applied in a savepoint of that transaction, so an event the console refuses leaves nothing behind and the events beside it stand, and the high-water mark moves in the same commit as the events it covers. The answer is `200`:
+
+```json
+{"high_water": 9313, "rejected": [{"seq": 9313, "status": "invalid", "detail": "unknown type session.bogus"}], "lanes": []}
+```
+
+A rejected event is answered, so it counts toward `high_water`, as in RopeShift. An event whose `seq` is at or below the stored `high_water` was already processed and is skipped. If the first event's `seq` is greater than `high_water + 1`, the console answers `409 seq_gap` with `high_water`, and `atcd` resends from there. `atcd` deletes journaled events at or below `high_water` after 24 hours.
+
+When to upload: after each heartbeat, and 1 second after the first new event since the last upload (RopeShift's `publishSettle`), so a state change reaches the console within about 1 second. Discovery deltas are limited to one per row per second, as the session discovery spec sets.
+
+How `atcd` keeps the sequence gapless and the upload moving, where the spec leaves the details open:
+
+- **Order and size.** `atcd` uploads from the console's high-water mark on, in batches of at most 500 events and 512 KiB of payload together, until the journal has nothing newer. A batch that the console or the client finds too large is halved, and the size grows back after each upload that works.
+- **A gap below the journal.** When the first event `atcd` holds is numbered more than one above the high-water mark (a console restored from a backup older than the journal's 24 hours), `atcd` writes dropped markers, as for a dropped rollup, for the numbers it no longer has, so that the sequence the console sees has no hole. The same happens in the other direction: a `seq_gap` that names a high-water mark below `atcd`'s own makes `atcd` take back its confirmations and send again from there.
+- **An event that can never be sent.** One event that the console refuses as too large even alone is replaced by a dropped marker with its seq and ID, so that the events behind it are not held back for good; its content is lost, and `atcd` logs it. A console that refuses even a marker is a failed call like any other.
+- **Check at the source.** `atcd` validates each event as the console will (`Event.ValidateUpload`) before it journals it, and refuses one the console would reject, so a bug in an event's producer fails where it is made and not as a rejection a minute later.
+- **Upkeep.** Once a minute `atcd` applies the rollup cap, whether or not the console answers, and every 10 minutes it deletes the events that were confirmed more than 24 hours ago. A console that answers 5xx for a long time costs disk in the journal and nothing else.
+- **Replay.** A batch whose answer is lost is sent again from the same mark, and the console stores each event once: the test of `atcd` runs against a console that drops the answer after it stored the batch. Events the journal holds from before a restart are sent first, in order.
+
+Three kinds of uploaded event exist:
+
+- Row reports: `session.updated` and `session.ended`, whose `data` is one row in the session discovery field list (with `lane_id` null for an observed row that has no assignment yet); `session.ended` adds `end_reason`, `exit_code` and `signal` to the row. The console applies them to `sessions` and `session_generations` and writes the semantic events it derives (`session.discovered`, `session.state_changed`, `session.generation_started`, `session.activity`). It does not store the row reports themselves in `events`.
+- Rollups: `usage.minute`, one per session, model and minute. The console adds it to `usage_minute` and does not store it in `events`; idempotency comes from `seq`, because a processed `seq` is skipped. When the console is unreachable for long, `atcd` caps the journaled rollups at 7 days or 50 MB and replaces the oldest payloads with `{"dropped": true, "minute_at": ...}` markers that keep their `seq` and ID, so the sequence stays gapless ([metrics.md](./metrics.md#buffering-when-the-console-is-unreachable)). The console stores a marker in `events` and applies nothing else.
+- Facts: `session.launch_started`, `session.launch_failed`, `session.provider_session_bound`, `session.unbound`, `session.stopped`, `session.worktree_removed`, `session.worktree_kept`, `session.command_typed`, `message.report`, `usage.session`, `usage.window`, `machine.availability_changed`, and from release A2 `terminal.opened`, `terminal.open_failed` and `terminal.closed`. The console stores each one in `events` and applies it.
+
+What the console does with each event, beyond storing it:
+
+| Event | Applied as |
+|---|---|
+| `session.updated`, `session.ended` | The row rules of [Heartbeat](#heartbeat): an observed row with no lane starts a lane; a new provider session ID under a live lane starts the next generation (`clear`) and a first one binds; a new state is a state change; the other fields are patched, and `session.activity` is written at most once a minute per lane; an end ends the lane, with `end_reason` `exited` when the report names none. The lane in the row and the lane in the envelope must agree |
+| `usage.minute` | Added to its `usage_minute` row. It is labelled with the envelope's lane and generation when that lane is a live or ended session of this machine, and counts as unattributed when the lane is null or unknown. The project is the payload's, else the session's |
+| `session.launch_started` | The pending launch becomes `starting` with its process and tmux target, and its warnings become the session's. A repeat changes nothing. When discovery already recorded the same process as an observed session, that duplicate ends as `process_gone`, the assignment that waited for its lane is withdrawn, and the launch takes the process |
+| `session.launch_failed` | The pending launch ends as `launch_failed`, or `launch_expired` for that code |
+| `session.provider_session_bound` | Binds the provider session ID of the generation named; a fact about an older generation changes nothing |
+| `session.unbound` | Stored only |
+| `session.stopped` | Ends the lane with the report's `end_reason`, exit code and signal |
+| `session.worktree_removed`, `session.worktree_kept` | Sets the session's worktree state |
+| `session.command_typed` | Deletes the lane's pending command when it is the one named, and moves the machine's desired revision; a command already replaced or expired leaves the pending one alone |
+| `message.report` | Moves the message along the moves table. A report of a step the message has passed (an `admitted` that arrives after the recipient's reply moved the message to `replied`) changes nothing and is not refused. The stored event omits `reply`, which goes to the message row only, so that message retention decides how long the text lives |
+| `usage.session` | One `session_usage` row, labelled with the session's provider and project |
+| `usage.window` | One `provider_windows` row unless the machine already has one of that window within a minute; the event's `occurred_at` is the reading's `observed_at` |
+| `machine.availability_changed` | Sets the machine's capacity, and moves its desired revision when it changed |
+| `terminal.opened`, `terminal.open_failed`, `terminal.closed` | Moves the terminal as [data-model.md](./data-model.md#terminals) says, and moves the machine's desired revision. The envelope's `lane_id` is null; the terminal is `data.terminal_id`, which must be a terminal of this machine |
+
+Every event is about the uploading machine. A lane, a launch or a message that belongs to another machine, or does not exist, is refused with `invalid` and a detail, as is a move the data model does not allow; the stored record does not change, and the event counts toward `high_water`. A failure of the console's own, such as a database that does not answer, fails the whole batch with `503 unavailable` or `500 internal`, and nothing of it is stored.
+
+Payloads are in the [data model](./data-model.md#event-catalog). In Go each event type has a payload type in `internal/protocol`, and `Event.ValidateUpload` runs every check the console applies on receipt: the envelope (`seq` of at least 1, a ULID `id`, `occurred_at`, a ULID `lane_id` or null, and a `generation` that is present exactly when the lane is), that `atcd` may upload the type, and the payload. A field is required when the console cannot apply the event without it; each payload type's `Validate` states which, and its error text is the `detail` of the rejection. The subject of an uploaded event is the lane for a session event, the machine for `machine.availability_changed` and for a dropped rollup marker, `message_id` for `message.report`, `terminal_id` for a terminal event, and `console` for `usage.window`.
+
+## Usage backfill
+
+`POST /v1/machines/{id}/usage/daily` carries the daily rows of one ccusage run ([metrics.md](./metrics.md#backfill-with-ccusage)). It takes the machine's Bearer credential and no epoch, so that `atcd backfill` works with no session open. The body is `{"ccusage_version": "20.1.2", "daily": [{"provider", "day", "model", "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "cost_estimate_usd"}, ...]}`: at most 1,000 rows, `day` a date (`YYYY-MM-DD`, in the machine's own zone, as ccusage cuts its days), `model` `all` when the report has no per-model figures, `cost_estimate_usd` ccusage's own estimate or absent. The console upserts every row into `usage_daily` with the source `ccusage` and the machine of the credential, keyed by machine, provider, day, model and source, in one transaction, and answers `{"written": <rows>}`. A rerun replaces the rows it covers. An invalid row refuses the request with `invalid` and stores nothing.
+
+## On-demand relay WebSocket
+
+A relay is one WebSocket that `atcd` opens to the console when a viewer needs live data from the machine. The console asks for it through desired state, so the console never dials a machine.
+
+Relay kinds:
+
+| Kind | Opened when | Carries |
+|---|---|---|
+| `attach` | A browser attaches to a session | Raw terminal bytes both ways, plus resize and exit control frames |
+| `pane` | At least one viewer watches a session's non-interactive pane | Screen snapshots, input requests and scrollback reads |
+| `live` | At least one browser shows the dashboard | A summary of every session on the machine every `summary_interval_ms` |
+| `work` | At least one browser shows a project's Work view, or the owner tests a tracker or refreshes the project list's summaries (release A5) | Snapshots of the project's tracker, read by `atcd`, and one item's detail on request ([work.md](./work.md#the-work-relay)) |
+| `folder` | The owner checks a folder (release A6) | One `folder_check` frame: what is at the folder's path on the machine ([folders.md](./folders.md#check)) |
+| `files` | The owner's Files view asks for a project's roots, a listing or a file on the machine (release F2) | One answer per request: `roots_result`, `list_result`, or `file_head` and its `file_chunk`s ([files.md](./files.md#the-files-relay)) |
+
+Opening: `GET /v1/machines/{id}/relays/{relay_id}` with `Upgrade: websocket`, `Authorization`, `Lab-Epoch` and subprotocol `lab.relay.v1`. The console answers `101`, or `404 not_found` for an unknown or expired relay, or `409 stale_epoch`. Use `github.com/coder/websocket` on both ends.
+
+Frames: binary frames carry terminal bytes (`attach` only). Text frames carry one JSON object with a `type`:
+
+| Direction | `type` | Fields |
+|---|---|---|
+| Console to `atcd` | `resize` | `cols`, `rows` (each 2 to 1000) |
+| `atcd` to console | `size` | `cols`, `rows` (each 2 to 1000): the size of the session's tmux window, for a read-only `attach`; the console forwards it to the browser |
+| `atcd` to console | `exit` | `reason`: `detached`, `session_ended`, `not_found`, `error`; `detail` |
+| `atcd` to console | `screen` | `lane_id`, `generation`, `screen` (ANSI text from `capture-pane -p -e`) |
+| `atcd` to console | `lane` | `lane_id`, `generation`, `state` (no screen to show) |
+| Console to `atcd` | `input` | `req_id`, `text`, `keys` (array of tmux key names). `atcd` types the text, waits 700 milliseconds when keys follow it, so the CLI reads the text as typing and not a paste, then sends the keys; the pane API's `enter: true` arrives as the key `Enter` |
+| Console to `atcd` | `scrollback` | `req_id`, `lines` (1 to 10,000) |
+| `atcd` to console | `scrollback_result` | `req_id`, `lines`, `size`, `limit` |
+| `atcd` to console | `ack` | `req_id` |
+| `atcd` to console | `error` | `req_id` (optional), `code`, `message` |
+| `atcd` to console | `summary` | `at_ms`, `machine` (load and memory fields of the report), `sessions` (array of `lane_id`, `generation`, `state`, `last_activity_at`, `context_tokens`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `cost_usd`) |
+| Console to `atcd` | `refresh` | none: read the tracker now (`work` only) |
+| Console to `atcd` | `item` | `req_id`, `id`: read one item with its body (`work` only) |
+| `atcd` to console | `work_snapshot` | `at_ms`, `items`, `dropped`, `states` ([work.md](./work.md#the-work-relay)) |
+| `atcd` to console | `item_result` | `req_id`, `item` |
+| `atcd` to console | `folder_check` | `path`, `exists`, `dir`, `real_path`, `refused`, `git` (`branch`, `remote`) (`folder` only) |
+| Console to `atcd` | `roots`, `list`, `read` | `req_id` and what [files.md](./files.md#the-files-relay) names (`files` only) |
+| `atcd` to console | `roots_result`, `list_result`, `file_head`, `file_chunk` | `req_id` and what [files.md](./files.md#the-files-relay) names (`files` only) |
+
+A `work` relay item carries `project_id` and `work` (`kind`, `ref`, `config`, `checkout_path`, `once`) and no lane, generation or tmux field; a `folder` relay item carries `project_id` and `folder` (`path`), and `atcd` answers one `folder_check`, or an `error` with `not_found` when the path is not a folder path of the project in its registry, then `exit` with `detached`; a `files` relay item carries `project_id` only, and `atcd` answers each request frame and nothing else. `atcd` sends `work_snapshot` and a failed read's `error` only when they differ from the last it sent.
+
+Limits and timing:
+
+- The console waits up to 10 seconds for `atcd` to open a requested relay, then fails the viewer with `machine_unreachable`.
+- Both ends send a WebSocket ping every 15 seconds and close the socket after 30 seconds without a pong.
+- A message is at most 1 MiB. `atcd` writes terminal output in frames of at most 32 KiB.
+- The console closes a `pane`, `live` or `work` relay 30 seconds after its last viewer leaves, a `files` relay 30 seconds after its last request, and an `attach` relay as soon as its browser socket closes. A `work` relay with `once` is closed by `atcd` after its first snapshot or error.
+- A machine holds at most 16 attach and pane relays at once, 4 `work` and `folder` relays besides, and 4 `files` relays besides those, and a session at most 4 `attach` relays. Requests past either limit fail with `409 too_many_relays`.
+
+The console owns the relay route (`protocol.PatternRelay`) and hands each socket to the module that asked for the relay (`console.RelayClaimer`): the terminal module's `attach` and `pane` relays the work module's `work` and `folder` relays, and the files module's `files` relays.
+
+The [terminal spec](./terminal.md) defines what `atcd` does at each end of an `attach` and `pane` relay.
+
+## Messages
+
+`atc send`, `atc sessions` and `atc mcp` reach `atcd` on its local socket, and `atcd` forwards them with its machine credential ([messaging.md](./messaging.md#sending)). Both routes are the messaging module's, and neither is in RopeShift.
+
+`POST /v1/machines/{id}/messages` sends a message as a session of the machine, or as the owner:
+
+```json
+{
+  "epoch": 7,
+  "from": {"kind": "session", "lane_id": "01JF2...", "generation": 2},
+  "id": "01JF7...",
+  "to": "coordinator:ropeshift",
+  "body": "PR 12 is ready for review.",
+  "reply_to": "01JF6...",
+  "kind": "answer",
+  "expires_in_ms": 3600000,
+  "attachments": ["01JF7..."]
+}
+```
+
+`from.kind` is `session` (with its lane) or `owner` (with none). `atcd` fills `from` from the socket's peer process, and a session never says it. The console answers a `session` only for a live lane of this machine (`403 forbidden` for another machine's or an unknown lane, `409 lane_ended` for an ended one), and stores the owner's messages under `ATC_TOWER_OWNER_LOGIN`. `epoch` is the machine's current epoch (`409 stale_epoch`). `id` is optional, a ULID; `to` is optional with `reply_to`; `kind` and `expires_in_ms` are optional (1 minute to 7 days); `attachments` is optional, the IDs of at most 5 files the same sender uploaded ([Attachments](#attachments)), and an ID that is not such an upload is `400 invalid`. The answer is `201`, or `200` with `duplicate` for a message the console already had:
+
+```json
+{
+  "thread_id": "01JF6...", "broadcast_id": "01JF7...",
+  "messages": [{"id": "01JF8...", "to": "lane:01JF2...", "lane_id": "01JF2...", "state": "queued", "expires_at": 1765776000000}],
+  "skipped": [{"lane_id": "01JF4...", "reason": "the Claude session has no messaging socket and is not in a tmux pane"}],
+  "redacted": true,
+  "attached": 1
+}
+```
+
+`skipped`, `redacted` and `attached` (how many files the message carries) appear when they are set, and `broadcast_id` for a project broadcast. A message to `owner` has `"to": "owner"`, no `lane_id` and no `expires_at`. A refusal is the error envelope: `invalid` (400) for a malformed request, the sender's own session as the address, a body with nothing in it, or a reply to a message of the console; `too_large` (413) for a body over 8192 bytes; `not_found` (404) for an address that names nothing or a message to reply to that is not there; `ambiguous`, `undeliverable`, `lane_ended` (409); `forbidden` (403) for a reply that is not the recipient's; `limit_reached` (429) with `retry_after_ms` and `Retry-After`.
+
+`GET /v1/machines/{id}/directory` with `Lab-Epoch` answers what a sender can address, for `atc sessions`:
+
+```json
+{
+  "sessions": [{
+    "lane_id": "01JF2...", "name": "ropeshift coordinator", "provider": "codex", "machine": "alpha", "project": "ropeshift",
+    "role": "coordinator", "kind": "managed", "state": "idle", "context_pct": 42.5, "can_receive": true, "route": "codex_queue",
+    "handle": "ropeshift-coordinator-1",
+    "addresses": ["coordinator:ropeshift", "handle:ropeshift-coordinator-1", "name:ropeshift coordinator", "lane:01JF2..."], "self": true
+  }],
+  "projects": [{"slug": "ropeshift", "broadcast": "project:ropeshift", "coordinator": "coordinator:ropeshift", "live": 3, "paused": true}],
+  "owner": "owner"
+}
+```
+
+It lists the live sessions of every machine. `state_reason` is why the session is in its state, when discovery says (`awaiting_input` or `awaiting_permission` for `waiting_for_input`), so a coordinator tells a question from a permission prompt before it answers with `atc_answer`, and is left out when none. `context_pct` is how full a session's context window is, from its newest usage snapshot ([metrics.md](./metrics.md)), and is left out when none says. `self` is the daemon's: `atcd` marks the session that asked, and the console never does. `atcd` also reports every step of a message it delivers as a `message.report` event ([Event upload](#event-upload)): `at_worker` when it has the message, `handed_off` with `delivered_via`, `admitted` with it again, and `refused` with a `reason` (`attachment_unavailable` when it could not fetch the message's files).
+
+## Attachments
+
+The files of messages ([messaging.md](./messaging.md#attachments)) cross the link in two routes of the messaging module. Neither is in RopeShift. Both carry `Lab-Epoch` (`409 stale_epoch`), and the console lifts its request budget for them and gives each 5 minutes; `atcd`'s client gives each 5 minutes too.
+
+`POST /v1/machines/{id}/attachments` uploads the files of a send before `atcd` forwards it. The body is `multipart/form-data`: first a part `from`, the JSON of the send's `from` (`{"kind": "session", "lane_id": "01JF2...", "generation": 2}` or `{"kind": "owner"}`), which the console checks as it checks a send (a live lane of this machine, `403 forbidden` otherwise), then 1 to 5 parts `file`, each with its file name and at most 10 MiB. The answer is `201`:
+
+```json
+{"attachments": [{"id": "01JF7...", "filename": "report.txt", "media_type": "text/plain", "size_bytes": 4096, "sha256": "e3b0c4..."}]}
+```
+
+The console sniffs each file's type from its content, keeps the name as a plain file name, and refuses a file of a type no attachment may have (`400 invalid`), over the size (`413 too_large`), or a sixth file (`400 invalid`), keeping none of the request's files. `atcd` sends the send with these IDs in `attachments`.
+
+`GET /v1/machines/{id}/attachments/{attachment_id}` answers the bytes of a file of a message to a session of this machine, as its media type with its `Content-Length`; any other ID, and a file whose time is up, is `404 not_found`. `atcd` reads at most 10 MiB and checks the size and the SHA-256 that the message's item gave.
+
+## Coordination
+
+`atc hosts`, `atc launch`, `atc relaunch`, `atc stop`, `atc command`, `atc screen`, `atc answer`, `atc project`, the owner's switch commands and the MCP tools `atc_hosts`, `atc_launch`, `atc_relaunch`, `atc_stop`, `atc_command`, `atc_screen`, `atc_answer` and `atc_project` reach `atcd` on its local socket (`GET /v1/hosts`, `POST /v1/launch`, `POST /v1/relaunch`, `POST /v1/stop`, `POST /v1/command`, `POST /v1/screen`, `POST /v1/answer`, `GET /v1/project[?project=<slug>]`, `POST /v1/switch`), and `atcd` forwards them with its machine credential, as a send ([Messages](#messages)). `atc schedule list|show` and the MCP tool `atc_schedules` read the owner's schedules through the socket's `GET /v1/schedules[/{schedule}]`, which `atcd` forwards to the read-only routes below ([schedules.md](./schedules.md#reading-from-a-shell-or-an-agent)); nothing on the socket changes a schedule. The POSTs carry `epoch` and `from` in the body; `from` is the session or the owner `atcd` found at the socket, as for a send, and the console checks it against its rows the same way (`403 forbidden` for a lane of another machine, `409 lane_ended`). Who may do what is in [coordinators.md](./coordinators.md#how-the-console-applies-this). The routes are the coordinators module's, and none is in RopeShift. The owner's switch commands are `atc pause <project>`, `atc stop-workers <project>` and `atc hands-off on`; `atc resume <project>` and `atc hands-off off` remain and are sent, and print the console's `403` message, so the owner learns where to go. The console refuses them, not `atc`, because a caller that passes for the owner could skip `atc`.
+
+| Route | Body | Answer |
+|---|---|---|
+| `GET /v1/machines/{id}/hosts` (`Lab-Epoch`) | none | `{"hosts": [{"id", "name", "status", "capacity_available", "allow_workers", "memory_pressure", "memory_available_bytes", "load_1", "cores", "live_sessions", "workers", "worker_cap", "providers": [{"provider", "present", "version", "sign_in", "windows": [{"window", "used_pct", "headroom_pct", "freshness", "resets_at", "observed_at"}]}], "blocked": ["why a coordinator's launch here is refused now"]}], "hands_off"}` |
+| `POST /v1/machines/{id}/launches` | `{"epoch", "from", "launch_id", "machine", "provider", "project", "repository", "issue_ref", "beads_issue", "branch", "name", "prompt", "model", "mode", "directory", "add_dirs", "codex_config"}`; `add_dirs` and `codex_config` are the typed [launch options](./terminal.md#launch-options), checked by `atcd` before it forwards and by the console; `machine` and `provider` are required; `directory` names an existing directory to run in as it is (it implies `mode` `directory` and takes no `branch`); `repository` (a slug or ID of one of the project's repositories) defaults to the home repository, and one the project lacks is `404 not_found` | `201` (made), `200` (a repeat) or `202` (waiting for the owner): `{"status": "launched"\|"awaiting_approval", "launch_id", "lane_id", "handle", "approval_id", "machine", "project", "state", "generation", "expires_at", "created"}` (`handle` once the session exists) |
+| `POST /v1/machines/{id}/relaunches` | `{"epoch", "from", "launch_id", "lane_id", "resume", "prompt", "expires_in_ms"}`; `lane_id` takes a handle; only a coordinator's `from`, for a worker it launched ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Relaunch"; the owner's `from` is `403 forbidden`) | As `launches`: `201`, `200` or `202`, `{"status": "launched"\|"awaiting_approval", "launch_id", "lane_id", "handle", "approval_id", "project", "state", "generation", "expires_at", "created"}` |
+| `POST /v1/machines/{id}/stops` | `{"epoch", "from", "lane_id", "mode", "observed_confirmed"}` | `{"lane_id", "state", "stop_mode", "end_reason", "changed"}` |
+| `POST /v1/machines/{id}/commands` | `{"epoch", "from", "lane_id", "command": "/compact"\|"/clear"\|"/new"\|"/rename", "instructions", "when_idle", "timeout_ms"}`; only a coordinator's `from`; `timeout_ms` (60,000 to 86,400,000, 1,800,000 when absent) only with `when_idle` | `200 {"lane_id", "command", "generation"}`, once the worker's `atcd` typed it; with `when_idle`, or to the coordinator itself, `202` with `"queued": true`, and with `when_idle` also `command_id`, `expires_at` and, when it replaced one, `replaced_command_id` and `replaced_command` ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
+| `POST /v1/machines/{id}/screen` | `{"epoch", "from", "lane_id", "lines"}` (`lines` 1 to 300, 60 when absent); only a coordinator's `from` | `{"lane_id", "generation", "state", "state_reason", "lines"}`: the bottom lines of the worker's screen as plain text ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
+| `POST /v1/machines/{id}/answers` | `{"epoch", "from", "lane_id", "key", "text", "enter"}`: a pane input, key or text, never both; only a coordinator's `from` | `{"lane_id", "generation"}`, once the worker's `atcd` typed it ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
+| `POST /v1/machines/{id}/project` | `{"epoch", "from", "project"}` | `{"id", "slug", "name", "repo_url", "default_branch", "repositories": [{"slug", "name", "repo_url", "default_branch", "home"}], "tracker_kind", "tracker_ref", "memory_kind", "memory_ref", "beads_database", "engram_project", "autonomy", "paused", "hands_off", "merge_policy", "coordinator": {"provider", "model", "machine", "lane_id", "address"}, "limits": {"max_workers", "machines", "subscription_ceiling_pct", "launches_per_hour", "memory_floor_bytes", "workers_per_machine"}, "live_workers", "launches_last_hour", "pending_approvals"}` |
+| `POST /v1/machines/{id}/progress` | `{"epoch", "from", "item", "state", "note"}`; only a session's `from` (the owner's is `403 forbidden`), for itself ([work.md](./work.md#atc_progress)) | `200 {"lane_id", "item", "state", "note", "changed"}` |
+| `GET /v1/machines/{id}/schedules` (`Lab-Epoch`) | none | `{"schedules": [...], "time_zone"}`: the owner route's answer with each action's `body` and `prompt` replaced by their sizes. It acts as no one, like `hosts` |
+| `GET /v1/machines/{id}/schedules/{schedule}?runs=<n>` (`Lab-Epoch`) | none | `{"schedule", "runs"}`, the same way; `runs` 1 to 100, 20 by default |
+| `POST /v1/machines/{id}/switches` | `{"epoch", "from", "switch": "pause"\|"resume"\|"stop_workers"\|"hands_off", "project", "on"}`; only `from.kind` `owner`, and only toward stopping: `resume`, and `hands_off` with `on` false, are `403 forbidden` with the message `resuming a project and turning hands-off off are done in the console's page, not through atc: an agent can pass for the owner here, and a kill switch it could undo protects nothing` ([coordinators.md](./coordinators.md#kill-switches)) | `{"hands_off", "projects": [{"slug", "paused"}], "stopped_lanes"}` |
+
+A refusal is the error envelope: `invalid` (400), `forbidden` (403), `not_found` (404), `paused` (409, a kill switch), `launch_id_conflict` (409), `busy` (409, a worker not at its prompt), `limit_reached` (429, with the limit and the reason in the message), `conversation_in_use` (409, a resume whose conversation a live session holds), and those of the terminal's launch, stop and pane input routes (`lane_ended`, `no_pane`, `machine_unreachable`). An `atc relaunch` against an `atcd` older than release A2 gets `404` from the socket, and `atc` says the daemon must be upgraded. Nothing on the socket or the machine routes resumes an observed session: Resume here is the owner's, in the browser ([terminal.md](./terminal.md#resume-here)).
+
+### Issue references across versions
+
+Phase A of [proposal 0001](../proposals/0001-portable-deployments.md#trackers-and-memory) renames a launch's Beads issue to `issue_ref` and a project's `beads_database` and `engram_project` to `tracker_kind`/`tracker_ref` and `memory_kind`/`memory_ref`. A fleet upgrades one machine at a time, so until v0.3.0 (phase D) a console and an `atcd` or `atc` of the release before work together, and the protocol version does not change:
+
+- **Every sender writes both names** of the issue with the same value: the console in a launch item of desired state, `atc` and `atcd` in `POST /v1/machines/{id}/launches`, and the console in the `request` of an approval it stores.
+- **Every reader takes `issue_ref`, else `beads_issue`.** A request that carries both with different values is `400 invalid`. An approval stored before the upgrade, whose request has only `beads_issue`, is read the same way when it is approved.
+- **`atc_launch`** declares `issue_ref` in its input schema and still accepts `beads_issue`, described as its old name, so a coordinator started with an earlier brief keeps working.
+- **The project answer** (`atc_project`) carries the four new fields, and also `beads_database` (the tracker's reference when the kind is `beads`) and `engram_project` (the memory's reference when the kind is `engram`), for an earlier `atc project`.
+- **The launched session** gets `ATC_ISSUE`, and `LAB_BEADS_ISSUE` with the same value ([terminal.md](./terminal.md#environment)).
+
+v0.3.0 removes `beads_issue`, `beads_database`, `engram_project` and `LAB_BEADS_ISSUE` from what is written and read.
+
+## Owner requests
+
+`atc ask`, `atc request answer|escalate|cancel` and the MCP tools `atc_ask`, `atc_answer_request`, `atc_escalate` and `atc_cancel_request` reach `atcd` on its local socket (`POST /v1/requests`, `POST /v1/requests/{request_id}/answer`, `POST /v1/requests/{request_id}/escalate`, `POST /v1/requests/{request_id}/cancel`), and `atcd` forwards them with its machine credential, as a send ([Messages](#messages)), with `epoch` and `from` in the body. For an ask with `files`, `atcd` first snapshots and checks each file ([owner-requests.md](./owner-requests.md#files)), uploads them with `POST /v1/machines/{id}/attachments` as the asker ([Attachments](#attachments)), and then forwards the ask with their IDs in `attachments`; a refused file stops the ask before anything leaves the machine. The routes are the requests module's, and none is in RopeShift. Who may do what is in [owner-requests.md](./owner-requests.md#checks).
+
+| Route | Body | Answer |
+|---|---|---|
+| `POST /v1/machines/{id}/requests` | `{"epoch", "from", "id", "question", "options", "detail", "kind", "expires_in_ms", "attachments"}`; only a session's `from` (the owner's is `403 forbidden`) | `201`, or `200` with `duplicate` for a repeat of the same `id`: `{"request_id", "thread_id", "state": "at_coordinator"\|"at_owner", "to", "expires_at", "redacted", "duplicate"}` |
+| `POST /v1/machines/{id}/requests/{request_id}/answer` | `{"epoch", "from", "option", "comment"}`; only the request's coordinator | `{"request_id", "state": "answered", "option"}` |
+| `POST /v1/machines/{id}/requests/{request_id}/escalate` | `{"epoch", "from", "note"}`; only the request's coordinator | `{"request_id", "state": "at_owner"}` |
+| `POST /v1/machines/{id}/requests/{request_id}/cancel` | `{"epoch", "from"}`; only the asker | `{"request_id", "state": "canceled"}` |
+
+A refusal is the error envelope: `invalid` (400), `too_large` (413), `forbidden` (403; the owner's `from` on any of the four, with the message `answer requests on the console's Approvals page: an agent can pass for the owner here`), `not_found` (404), `lane_ended` (409), `request_closed` (409, with the outcome), `request_escalated` (409), `limit_reached` (429, with `retry_after_ms` for the hourly limit). An `atc ask` against an `atcd` older than release A2 gets `404` from the socket, and `atc` says the daemon must be upgraded.
+
+## Retry, backoff and sleep
+
+`atcd` keeps running sessions no matter what the console does, so every failure is retried. RopeShift retries every second; `atcd` backs off instead, because a laptop that sleeps on a train must not spin.
+
+| Item | Value |
+|---|---|
+| Per-request timeout (all routes except watch and relays) | 15 seconds |
+| Heartbeat interval | `heartbeat_ms`, 10 seconds |
+| Backoff after a failed call | 1 second, doubling per consecutive failure, capped at 60 seconds, each wait multiplied by a random factor in [0.8, 1.2] |
+| Backoff reset | After any successful heartbeat |
+| `429` and `503` | Wait `Retry-After` instead of the backoff |
+| Sleep detection | A wall-clock jump of more than 30 seconds between two 5-second ticks of the monotonic clock |
+
+On detected wake, `atcd` drops the watch stream, resets the backoff, heartbeats at once, and reconnects the watch. It does not reopen the epoch unless the console answers `stale_epoch`.
+
+`atcd` runs one loop per concern, each with its own backoff, so that a stuck upload does not slow the heartbeat and a refused watch stream does not stop either: the heartbeat, the watch stream, the read of desired state (which a heartbeat answer or a hint triggers, and which the next heartbeat repeats after a failure), the upload, and the measurement of the machine. A failed call is logged at `warn` once, when the link first stops working, and at `debug` after that, and `atc status` shows the last error with any credential taken out.
+
+A refused credential (`401 bad_credential`) parks the link: no call goes to the console, the local socket and the receiver keep running, and `atcd` looks every 10 seconds at `identity.json` and `credential`. When either differs from what `atcd` started with, the owner joined again, and `atcd` exits with status 0, so that its service manager starts it with the new identity; a journal of the old machine is moved aside then (see [Open a session](#open-a-session-and-negotiate)).
+
+## Revocation
+
+`POST /v1/machines/{id}/revoke` (owner session required) clears the machine's credential digest, sets `revoked_at`, closes its relays and watch stream, and answers `200 {"id": "..."}`. Every later call from that machine answers `401 bad_credential`. Sessions on the machine keep running; you join it again with a new token after removing `~/.local/state/atcd/identity.json` and `~/.local/state/atcd/credential`.
+
+The console ends the machine's live sessions as `machine_revoked` (the processes run on, but the console stops tracking them), forgets the lane assignments it still waited on, and tells every module that holds something of the machine, such as its relay sockets, to let it go. An open watch stream ends at its next look, within half a second. Revoking a revoked machine changes nothing and answers `200` again, and an unknown ID answers `404 not_found`.
+
+## Open questions
+
+These decisions are outside this spec or need a test before they are final.
+
+- The `atc` CLI and `atc mcp` reach the console through the local `atcd` socket ([architecture](./architecture.md#connections)), and `atcd` forwards their calls with its machine credential. The forwarding routes of messaging (`atc_send`, `atc_sessions`) are in [Messages](#messages), and those of the coordinator tools in [Coordination](#coordination).

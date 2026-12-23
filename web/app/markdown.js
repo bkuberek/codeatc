@@ -1,0 +1,430 @@
+// Safe markdown (owner-requests.md, "Rendering the detail"): the detail of an owner request and the markdown files of
+// requests and messages are text that an agent wrote, so they are never turned into markup. parse reads the text into a
+// tree of plain objects, and build makes DOM nodes from the tree with document.createElement, createTextNode and
+// textContent only: nothing here assigns innerHTML or outerHTML or calls insertAdjacentHTML, so no markup in the text
+// becomes markup on the page. Supported: paragraphs, line breaks, headings (as bold lines), *emphasis*, **strong**,
+// `code`, fenced code blocks, bulleted and numbered lists, block quotes and links. Anything else (raw HTML, images,
+// tables, rules) shows as its text.
+//
+// Links: [text](url), <url> and a bare http:// or https:// URL in running text become links only when the URL parses
+// (new URL) as an absolute http: or https: URL with a host and no credentials; anything else (javascript:, data:,
+// vbscript:, file:, a relative path) stays text. The element is an `a` with href from the parsed URL, target=_blank and
+// rel="noopener noreferrer", and the link's host follows its text in muted type, so a link's text cannot hide where it
+// goes. The tree has no DOM in it, so node tests it (`node --test web/app`).
+//
+// A tree node is {tag, text?, href?, host?, start?, cls?, children?}. tag '#text' is a text node; the others are
+// 'p', 'strong', 'em', 'code', 'pre', 'ul', 'ol', 'li', 'blockquote' and 'a'.
+(function (root) {
+  'use strict';
+
+  var MAX_DEPTH = 6;          // nesting of quotes, lists and emphasis; deeper text is shown as it is
+  var MAX_INLINE = 10000;     // a paragraph longer than this is shown as plain text, which bounds the work of parsing it
+  var MAX_LINK_TEXT = 500;
+  var MAX_LINK_URL = 2048;
+
+  function text(s) { return { tag: '#text', text: s }; }
+  function node(tag, children, extra) {
+    var n = { tag: tag, children: children || [] };
+    if (extra) Object.keys(extra).forEach(function (k) { n[k] = extra[k]; });
+    return n;
+  }
+
+  // --- links ---
+
+  // safeURL answers the parsed URL when raw is an absolute http: or https: URL with a host and no credentials, else null.
+  function safeURL(raw) {
+    var s = String(raw === undefined || raw === null ? '' : raw).trim();
+    if (!/^https?:\/\//i.test(s)) return null;
+    var u;
+    try { u = new root.URL(s); } catch (e) { return null; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    if (!u.hostname || u.username || u.password) return null;
+    return u;
+  }
+
+  function linkNode(u, children) { return node('a', children, { href: u.href, host: u.host }); }
+
+  // relativeLinks is set while parse reads with {relative: true}: the file browser's markdown, whose links to its
+  // neighbours ([plan](../plan.md)) may open in the view. Elsewhere a relative link stays text, as before.
+  var relativeLinks = false;
+
+  // relativeTarget says whether a link's destination is a relative path: no scheme, no leading / or //, no fragment
+  // alone. Only build's relative option turns one into a link, and only to where it says.
+  function relativeTarget(dest) {
+    return !/^[a-z][a-z0-9+.-]*:/i.test(dest) && dest.charAt(0) !== '/' && dest.charAt(0) !== '#' && dest.charAt(0) !== '\\' &&
+      !/[\u0000-\u001f\u007f]/.test(dest);
+  }
+
+  // --- inline ---
+
+  var PUNCT = /[!-\/:-@\[-`{-~]/;
+  function isSpace(c) { return c === '' || /\s/.test(c); }
+
+  // findClose finds the closing run of delim (a run of * of that exact length) after from, skipping escapes and code
+  // spans; a closer is not preceded by a space. -1 when there is none.
+  function findClose(s, from, delim, memo) {
+    var key = delim.length;
+    if (memo[key] !== undefined && from >= memo[key]) return -1;
+    for (var j = from; j < s.length; j++) {
+      var c = s.charAt(j);
+      if (c === '\\') { j++; continue; }
+      if (c === '`') {
+        var run = 1;
+        while (s.charAt(j + run) === '`') run++;
+        var end = findBackticks(s, j + run, run);
+        if (end >= 0) j = end + run - 1; else j += run - 1;
+        continue;
+      }
+      if (c !== '*') continue;
+      var n = 1;
+      while (s.charAt(j + n) === '*') n++;
+      if (n === delim.length && j > from && !isSpace(s.charAt(j - 1))) return j;
+      j += n - 1;
+    }
+    if (memo[key] === undefined || from < memo[key]) memo[key] = from;
+    return -1;
+  }
+
+  // findBackticks finds the next run of exactly n backticks at or after from.
+  function findBackticks(s, from, n) {
+    for (var j = from; j < s.length; j++) {
+      if (s.charAt(j) !== '`') continue;
+      var run = 1;
+      while (s.charAt(j + run) === '`') run++;
+      if (run === n) return j;
+      j += run - 1;
+    }
+    return -1;
+  }
+
+  // matchLink reads [text](destination "title") at i. It answers {end, node} or null (the bracket is then text).
+  function matchLink(s, i, depth, noLinks) {
+    var j = i + 1, level = 1;
+    var limit = Math.min(s.length, i + MAX_LINK_TEXT + 2);
+    for (; j < limit; j++) {
+      var c = s.charAt(j);
+      if (c === '\\') { j++; continue; }
+      if (c === '[') level++;
+      else if (c === ']') { level--; if (!level) break; }
+    }
+    if (level || s.charAt(j + 1) !== '(') return null;
+    var label = s.slice(i + 1, j);
+    var k = j + 2, parens = 1;
+    var stop = Math.min(s.length, k + MAX_LINK_URL + 64);
+    for (; k < stop; k++) {
+      var d = s.charAt(k);
+      if (d === '\\') { k++; continue; }
+      if (d === '(') parens++;
+      else if (d === ')') { parens--; if (!parens) break; }
+      else if (d === '\n') return null;
+    }
+    if (parens) return null;
+    var dest = s.slice(j + 2, k).trim();
+    var title = /\s+("[^"]*"|'[^']*')$/.exec(dest);
+    if (title) dest = dest.slice(0, title.index);
+    if (dest.charAt(0) === '<' && dest.charAt(dest.length - 1) === '>') dest = dest.slice(1, -1);
+    if (!dest || dest.length > MAX_LINK_URL || /\s/.test(dest)) return null;
+    var u = safeURL(dest);
+    if (!u && !noLinks && relativeLinks && relativeTarget(dest)) {
+      var inner = parseInline(label, depth + 1, true);
+      return { end: k + 1, node: node('rel', inner.length ? inner : [text(dest)], { rel: dest, raw: s.slice(i, k + 1) }) };
+    }
+    if (!u || noLinks) return null;
+    var kids = parseInline(label, depth + 1, true);
+    if (!kids.length) kids = [text(u.href)];
+    return { end: k + 1, node: linkNode(u, kids) };
+  }
+
+  // bareURL reads a URL in running text at i, without the punctuation that ends a sentence. It answers {end, raw}.
+  function bareURL(s, i) {
+    var m = /^https?:\/\/[^\s<>]+/i.exec(s.slice(i, i + MAX_LINK_URL + 1));
+    if (!m) return null;
+    var raw = m[0];
+    for (;;) {
+      var last = raw.charAt(raw.length - 1);
+      if (/[.,;:!?'"*_~\]}]/.test(last)) { raw = raw.slice(0, -1); continue; }
+      if (last === ')' && count(raw, ')') > count(raw, '(')) { raw = raw.slice(0, -1); continue; }
+      break;
+    }
+    return { end: i + raw.length, raw: raw };
+  }
+
+  function count(s, ch) { var n = 0; for (var i = 0; i < s.length; i++) if (s.charAt(i) === ch) n++; return n; }
+
+  // parseInline reads the inline markup of one paragraph or item. noLinks is set inside a link's text.
+  function parseInline(s, depth, noLinks) {
+    if (depth > MAX_DEPTH || s.length > MAX_INLINE) return s ? [text(s)] : [];
+    var out = [], buf = '', memo = {};
+    function flush() { if (buf) { out.push(text(buf)); buf = ''; } }
+    var i = 0;
+    while (i < s.length) {
+      var c = s.charAt(i);
+      if (c === '\\' && i + 1 < s.length) {
+        var nx = s.charAt(i + 1);
+        if (PUNCT.test(nx)) { buf += nx; i += 2; continue; }
+        buf += c; i++; continue;
+      }
+      if (c === '\n') { flush(); out.push(node('br')); i++; continue; }
+      if (c === '`') {
+        var run = 1;
+        while (s.charAt(i + run) === '`') run++;
+        var end = findBackticks(s, i + run, run);
+        if (end >= 0) {
+          var code = s.slice(i + run, end).replace(/\n/g, ' ');
+          if (code.length > 2 && code.charAt(0) === ' ' && code.charAt(code.length - 1) === ' ' && code.trim()) code = code.slice(1, -1);
+          flush();
+          out.push(node('code', [text(code)]));
+          i = end + run;
+        } else { buf += s.slice(i, i + run); i += run; }
+        continue;
+      }
+      if (c === '*') {
+        var n = 1;
+        while (s.charAt(i + n) === '*') n++;
+        var used = 0;
+        if (!isSpace(s.charAt(i + n))) {
+          for (var k = Math.min(n, 3); k >= 1 && !used; k--) {
+            var open = i + n - k; // the innermost k stars of the run open
+            var close = findClose(s, open + k, new Array(k + 1).join('*'), memo);
+            if (close < 0) continue;
+            var inner = parseInline(s.slice(open + k, close), depth + 1, noLinks);
+            var wrapped = k === 3 ? node('em', [node('strong', inner)]) : node(k === 2 ? 'strong' : 'em', inner);
+            buf += s.slice(i, open);
+            flush();
+            out.push(wrapped);
+            i = close + k;
+            used = 1;
+          }
+        }
+        if (!used) { buf += s.slice(i, i + n); i += n; }
+        continue;
+      }
+      if (c === '!' && s.charAt(i + 1) === '[') {
+        // an image is its text: the whole of ![alt](url) is shown as written, with no link in it
+        var img = matchLink(s, i + 1, depth, false);
+        if (img) { buf += s.slice(i, img.end); i = img.end; continue; }
+        buf += c; i++; continue;
+      }
+      if (c === '[' && !noLinks) {
+        var link = matchLink(s, i, depth, noLinks);
+        if (link) { flush(); out.push(link.node); i = link.end; continue; }
+        buf += c; i++; continue;
+      }
+      if (c === '<' && !noLinks) {
+        var auto = /^<([^\s<>]+)>/.exec(s.slice(i, i + MAX_LINK_URL + 3));
+        var au = auto && safeURL(auto[1]);
+        if (au) { flush(); out.push(linkNode(au, [text(auto[1])])); i += auto[0].length; continue; }
+        buf += c; i++; continue;
+      }
+      if ((c === 'h' || c === 'H') && !noLinks && !/[A-Za-z0-9]/.test(s.charAt(i - 1)) && /^https?:\/\//i.test(s.slice(i, i + 8))) {
+        var bare = bareURL(s, i);
+        if (bare) {
+          var bu = safeURL(bare.raw);
+          if (bu) { flush(); out.push(linkNode(bu, [text(bare.raw)])); } else buf += bare.raw;
+          i = bare.end;
+          continue;
+        }
+      }
+      buf += c; i++;
+    }
+    flush();
+    return out;
+  }
+
+  // --- blocks ---
+
+  var FENCE = /^ {0,3}(`{3,}|~{3,})\s*([^`]*)$/;
+  var HEADING = /^ {0,3}#{1,6}[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+  var QUOTE = /^ {0,3}>/;
+  var ITEM = /^( *)([-*+]|\d{1,9}[.)])([ \t]+)(.*)$/;
+
+  function indentOf(line) { return /^ */.exec(line.replace(/\t/g, '    '))[0].length; }
+  function isBlank(line) { return !/\S/.test(line); }
+
+  // startsBlock says whether a line begins a block that may interrupt a paragraph.
+  function startsBlock(line) {
+    if (FENCE.test(line) || HEADING.test(line) || QUOTE.test(line)) return true;
+    var m = ITEM.exec(line);
+    if (!m || !m[4]) return false;
+    return /^[-*+]/.test(m[2]) || /^1[.)]$/.test(m[2]);
+  }
+
+  // dedent removes up to n leading spaces.
+  function dedent(line, n) {
+    var l = line.replace(/\t/g, '    '), i = 0;
+    while (i < n && l.charAt(i) === ' ') i++;
+    return l.slice(i);
+  }
+
+  function parseBlocks(lines, depth) {
+    var out = [], i = 0;
+    while (i < lines.length) {
+      var line = lines[i];
+      if (isBlank(line)) { i++; continue; }
+      if (depth >= MAX_DEPTH) {
+        // too deep: the rest is one paragraph of text
+        out.push(paragraph(lines.slice(i), depth));
+        break;
+      }
+      var f = FENCE.exec(line);
+      if (f) {
+        var mark = f[1].charAt(0), len = f[1].length, body = [];
+        i++;
+        while (i < lines.length) {
+          var close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(lines[i]);
+          if (close && close[1].charAt(0) === mark && close[1].length >= len) { i++; break; }
+          body.push(lines[i]);
+          i++;
+        }
+        out.push(node('pre', [], { text: body.join('\n') }));
+        continue;
+      }
+      var hd = HEADING.exec(line);
+      if (hd) {
+        out.push(node('p', [node('strong', parseInline(hd[1], 1, false))], { cls: 'md-heading' }));
+        i++;
+        continue;
+      }
+      if (QUOTE.test(line)) {
+        var inner = [];
+        while (i < lines.length && !isBlank(lines[i])) {
+          if (QUOTE.test(lines[i])) inner.push(lines[i].replace(/^ {0,3}> ?/, ''));
+          else if (startsBlock(lines[i])) break;
+          else inner.push(lines[i]); // a lazy continuation of the quoted paragraph
+          i++;
+        }
+        out.push(node('blockquote', parseBlocks(inner, depth + 1)));
+        continue;
+      }
+      var it = ITEM.exec(line.replace(/\t/g, '    '));
+      if (it && it[4]) {
+        var res = parseList(lines, i, depth);
+        out.push(res.node);
+        i = res.next;
+        continue;
+      }
+      var para = [];
+      while (i < lines.length && !isBlank(lines[i]) && (!para.length || !startsBlock(lines[i]))) { para.push(lines[i]); i++; }
+      out.push(paragraph(para, depth));
+    }
+    return out;
+  }
+
+  function paragraph(lines, depth) {
+    var joined = lines.map(function (l) { return l.replace(/\s+$/, '').replace(/^\s+/, ''); }).join('\n');
+    return node('p', parseInline(joined, depth, false));
+  }
+
+  // parseList reads the list that starts at lines[start]: items of one kind at the same indent; a deeper or lazy line
+  // belongs to the item above it, and the item's lines are read as blocks again, which makes nested lists.
+  function parseList(lines, start, depth) {
+    var first = ITEM.exec(lines[start].replace(/\t/g, '    '));
+    var base = first[1].length, ordered = /^\d/.test(first[2]);
+    var items = [], i = start;
+    var startNo = ordered ? parseInt(first[2], 10) : 1;
+    while (i < lines.length) {
+      var line = lines[i].replace(/\t/g, '    ');
+      var m = ITEM.exec(line);
+      if (!m || !m[4] || m[1].length !== base || /^\d/.test(m[2]) !== ordered) break;
+      var contentAt = m[1].length + m[2].length + m[3].length;
+      var body = [m[4]];
+      i++;
+      while (i < lines.length) {
+        var next = lines[i].replace(/\t/g, '    ');
+        if (isBlank(next)) {
+          // a blank line stays in the item when what follows is indented under it
+          var j = i;
+          while (j < lines.length && isBlank(lines[j])) j++;
+          if (j < lines.length && indentOf(lines[j]) > base) { for (; i < j; i++) body.push(''); continue; }
+          break;
+        }
+        var ind = indentOf(next);
+        if (ind > base) { body.push(dedent(next, contentAt)); i++; continue; }
+        if (ITEM.test(next) || startsBlock(next) || isBlank(lines[i - 1])) break;
+        body.push(next.replace(/^\s+/, '')); // a lazy continuation of the item's text
+        i++;
+      }
+      var kids = parseBlocks(body, depth + 1);
+      if (kids.length === 1 && kids[0].tag === 'p' && !kids[0].cls) kids = kids[0].children; // a tight item is its text
+      items.push(node('li', kids));
+    }
+    var extra = ordered && startNo !== 1 && startNo < 1000000000 ? { start: startNo } : null;
+    return { node: node(ordered ? 'ol' : 'ul', items, extra), next: i };
+  }
+
+  // parse reads markdown text into the tree: a list of block nodes. With opts.relative, a link to a relative path
+  // becomes a 'rel' node ({rel, raw, children}), which build shows as a link only where its relative option says, and
+  // as its text otherwise.
+  function parse(src, opts) {
+    var s = String(src === undefined || src === null ? '' : src).replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
+    relativeLinks = !!(opts && opts.relative);
+    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; }
+  }
+
+  // --- DOM ---
+
+  // textOf is the text of a tree node and its children.
+  function textOf(n) {
+    if (n.tag === '#text') return n.text;
+    return (n.children || []).map(textOf).join('') + (n.tag === 'pre' ? n.text || '' : '');
+  }
+
+  // build makes DOM nodes from a tree with a document-like object (createElement, createTextNode,
+  // createDocumentFragment) and answers the fragment that holds them. opts may hold relative(dest), which answers the
+  // href of a relative link ('rel' node) or null to show it as text, and code(text, el), which answers the node to
+  // show for an inline code span (el, or an element around it); both are the file browser's.
+  function build(tree, doc, opts) {
+    opts = opts || {};
+    function make(n) {
+      if (n.tag === '#text') return doc.createTextNode(n.text);
+      if (n.tag === 'rel') {
+        var href = opts.relative ? opts.relative(n.rel) : null;
+        if (!href) return doc.createTextNode(n.raw);
+        var a = doc.createElement('a');
+        a.setAttribute('href', href);
+        a.setAttribute('class', 'md-rel');
+        (n.children || []).forEach(function (c) { a.appendChild(make(c)); });
+        return a;
+      }
+      var el = doc.createElement(n.tag);
+      if (n.cls) el.setAttribute('class', n.cls);
+      if (n.tag === 'pre') {
+        var code = doc.createElement('code');
+        code.textContent = n.text;
+        el.appendChild(code);
+        return el;
+      }
+      if (n.tag === 'a') {
+        el.setAttribute('href', n.href);
+        el.setAttribute('target', '_blank');
+        el.setAttribute('rel', 'noopener noreferrer');
+      }
+      if (n.start !== undefined) el.setAttribute('start', String(n.start));
+      (n.children || []).forEach(function (c) { el.appendChild(make(c)); });
+      if (n.tag === 'code' && opts.code) return opts.code(textOf(n), el) || el;
+      if (n.tag === 'a') {
+        var host = doc.createElement('span');
+        host.setAttribute('class', 'md-host');
+        host.textContent = ' (' + n.host + ')';
+        el.appendChild(host);
+      }
+      return el;
+    }
+    var frag = doc.createDocumentFragment();
+    tree.forEach(function (n) { frag.appendChild(make(n)); });
+    return frag;
+  }
+
+  // render answers a div of class "md" that shows the markdown text. doc is the document to build in (the page's own
+  // by default); opts are parse's and build's.
+  function render(src, doc, opts) {
+    doc = doc || root.document;
+    var box = doc.createElement('div');
+    box.setAttribute('class', 'md');
+    box.appendChild(build(parse(src, opts), doc, opts));
+    return box;
+  }
+
+  var M = { parse: parse, build: build, render: render, safeURL: safeURL };
+  if (typeof module !== 'undefined' && module.exports) module.exports = M; else root.LabMarkdown = M;
+})(typeof window !== 'undefined' ? window : globalThis);

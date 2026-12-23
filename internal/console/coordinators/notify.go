@@ -1,0 +1,101 @@
+package coordinators
+
+import (
+	"context"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+// notifyOwner puts a notice of the console in the owner's inbox. A notice that cannot be written is logged: what it
+// reports has happened anyway.
+func (m *Module) notifyOwner(ctx context.Context, text string) {
+	m.notice(ctx, store.NewMessage{Address: protocol.AddressOwner}, text)
+}
+
+// notifyLane sends a notice of the console to a live session. Its machine delivers it as any message; a kill switch
+// never holds the console's own messages back.
+func (m *Module) notifyLane(ctx context.Context, s store.Session, text string) {
+	generation := s.Generation
+	m.notice(ctx, store.NewMessage{Address: protocol.AddressLane + s.LaneID, ToLaneID: s.LaneID, ToGeneration: &generation}, text)
+	m.hub.Poke()
+}
+
+// notifyProject sends a notice to every live session of a project in one of the roles.
+func (m *Module) notifyProject(ctx context.Context, projectID string, roles []string, text string) {
+	for _, role := range roles {
+		sessions, err := m.st.ListSessions(ctx, store.SessionFilter{ProjectID: projectID, Role: role, Live: true, Limit: 1000})
+		if err != nil {
+			m.log.Warn("the sessions of a project could not be told", "project", projectID, "error", err)
+			return
+		}
+		for _, s := range sessions {
+			if s.State != store.StatePending {
+				m.notifyLane(ctx, s, text)
+			}
+		}
+	}
+}
+
+// projectRoles is the built-ins given, then the slugs of the project's roles: whom a notice of a switch reaches
+// (roles.md, "Autonomy and kill switches"). The roles that cannot be read are left out, and logged.
+func (m *Module) projectRoles(ctx context.Context, projectID string, builtins ...string) []string {
+	roles, err := m.st.ListRoles(ctx, projectID)
+	if err != nil {
+		m.log.Warn("the roles of a project could not be read", "project", projectID, "error", err)
+		return builtins
+	}
+	for _, r := range roles {
+		builtins = append(builtins, r.Slug)
+	}
+	return builtins
+}
+
+// notifyStandingRoles sends a notice to every live session of a standing role of every project, which hands-off
+// pauses as it does the coordinators.
+func (m *Module) notifyStandingRoles(ctx context.Context, text string) {
+	roles, err := m.st.ListLiveRoles(ctx)
+	if err != nil {
+		m.log.Warn("the roles could not be told", "error", err)
+		return
+	}
+	for _, r := range roles {
+		if r.Standing() {
+			m.notifyProject(ctx, r.ProjectID, []string{r.Slug}, text)
+		}
+	}
+}
+
+// notifyCoordinators sends a notice to every live coordinator of every project.
+func (m *Module) notifyCoordinators(ctx context.Context, text string) {
+	sessions, err := m.st.ListSessions(ctx, store.SessionFilter{Role: store.RoleCoordinator, Live: true, Limit: 1000})
+	if err != nil {
+		m.log.Warn("the coordinators could not be told", "error", err)
+		return
+	}
+	for _, s := range sessions {
+		if s.State != store.StatePending {
+			m.notifyLane(ctx, s, text)
+		}
+	}
+}
+
+// notice writes one message of the console, with the next sequence number of the console as a sender.
+func (m *Module) notice(ctx context.Context, msg store.NewMessage, text string) {
+	if len(text) > store.MaxBodyBytes {
+		text = text[:store.MaxBodyBytes]
+	}
+	ctx = context.WithoutCancel(ctx)
+	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
+		if err != nil {
+			return err
+		}
+		msg.FromKind, msg.FromID, msg.SenderSeq, msg.Kind, msg.Body = store.FromSystem, store.SystemActor.ID, seq, store.MsgNotice, text
+		_, _, err = tx.CreateMessage(ctx, msg)
+		return err
+	})
+	if err != nil {
+		m.log.Warn("a notice of the console could not be written", "address", msg.Address, "error", err)
+	}
+}

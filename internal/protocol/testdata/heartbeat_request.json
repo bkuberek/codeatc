@@ -1,0 +1,79 @@
+{
+  "epoch": 7,
+  "protocol": 1,
+  "nonce": "01JF5N0NCE0000000000000000",
+  "desired_rev": 4182,
+  "events_through": 9311,
+  "report": {
+    "interval_ms": 10000,
+    "age_ms": 140,
+    "machine": {
+      "cores": 16,
+      "load_1": 2.4, "load_5": 1.9, "load_15": 1.5,
+      "memory_total_bytes": 68719476736,
+      "memory_available_bytes": 41231686041,
+      "memory_pressure": "normal",
+      "memory_pressure_some_avg10": 0.0,
+      "volumes": [{"path": "/home/user", "roles": ["home", "worktrees"], "free_bytes": 812000000000, "total_bytes": 1000000000000}]
+    },
+    "providers": [
+      {"provider": "claude", "present": true, "version": "2.1.300", "sign_in": "signed_in"},
+      {"provider": "codex", "present": true, "version": "0.80.0", "sign_in": "signed_in"}
+    ],
+    "sessions_running": 3,
+    "capacity": {"available": true, "reasons": []},
+    "warnings": ["otlp_unavailable"],
+    "parse_rejects_1h": 2
+  },
+  "snapshot": {
+    "sessions": [
+      {
+        "lane_id": "01JF2SESS10N00000000000000",
+        "generation": 2,
+        "provider": "claude",
+        "kind": "managed",
+        "launch_id": "01JF6SPAWN0000000000000000",
+        "pid": 51200,
+        "process_started_at": 1765600000000,
+        "provider_session_id": "6f1c0000-0000-4000-8000-000000000000",
+        "project_id": "01JE0PR0JECT00000000000000",
+        "cwd": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000",
+        "branch": "lab/cfg-42",
+        "worktree_path": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000",
+        "tmux_socket": "/tmp/tmux-1000/lab-console",
+        "tmux_console": true,
+        "tmux_target": "lab-01jf2sess10n00000000000000:@1.%1",
+        "terminal_kind": "tmux",
+        "title": "configuration-worker-cfg-42",
+        "model": "claude-opus-5-5",
+        "effort": "high",
+        "cli_version": "2.1.300",
+        "entrypoint": "cli",
+        "state": "working",
+        "state_reason": "turn_started",
+        "state_source": "registry",
+        "state_at": 1765690005000,
+        "started_at": 1765600000000,
+        "last_activity_at": 1765690009000,
+        "subagents": 1,
+        "warnings": ["untested_version"],
+        "messaging": {"socket_path": "/run/user/1000/cc-socks/51200.sock", "peer_protocol": 1, "peer_features": ["notify_idle", "reply_across_default_dirs"]}
+      },
+      {
+        "lane_id": null,
+        "generation": 1,
+        "provider": "codex",
+        "kind": "observed",
+        "pid": 4120,
+        "process_started_at": 1765680000000,
+        "cwd": "/home/user/development/example/lab-console",
+        "terminal_kind": "ssh",
+        "tty": "/dev/pts/3",
+        "state": "idle",
+        "state_reason": "turn_finished",
+        "state_source": "rollout",
+        "state_at": 1765689000000
+      }
+    ]
+  }
+}

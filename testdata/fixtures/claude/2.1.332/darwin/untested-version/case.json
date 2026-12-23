@@ -1,0 +1,18 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "registry.json",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 54,
+  "case": "untested-version",
+  "os": "darwin",
+  "note": "the registry names a Claude Code version the fixtures do not cover: the warning untested_version",
+  "synthetic": true,
+  "derived_from": "idle"
+}

@@ -1,0 +1,23 @@
+{
+  "resourceMetrics": [{
+    "resource": {"attributes": [
+      {"key": "service.name", "value": {"stringValue": "codex_cli_rs"}},
+      {"key": "app.version", "value": {"stringValue": "0.177.3"}}
+    ]},
+    "scopeMetrics": [{
+      "scope": {"name": "codex"},
+      "metrics": [
+        {"name": "codex.turn.token_usage", "unit": "token", "histogram": {"aggregationTemporality": 1, "dataPoints": [
+          {"attributes": [{"key": "type", "value": {"stringValue": "input"}}, {"key": "model", "value": {"stringValue": "gpt-5.5"}}],
+           "timeUnixNano": "1765689960000000000", "count": "2", "sum": 5300.0}
+        ]}},
+        {"name": "codex.turn.e2e_duration_ms", "unit": "ms", "histogram": {"aggregationTemporality": 1, "dataPoints": [
+          {"attributes": [{"key": "model", "value": {"stringValue": "gpt-5.5"}}], "timeUnixNano": "1765689960000000000", "count": "2", "sum": 18250.5}
+        ]}},
+        {"name": "codex.tool.call", "unit": "1", "sum": {"aggregationTemporality": 1, "isMonotonic": true, "dataPoints": [
+          {"attributes": [{"key": "tool", "value": {"stringValue": "shell"}}, {"key": "success", "value": {"boolValue": true}}], "timeUnixNano": "1765689960000000000", "asInt": "4"}
+        ]}}
+      ]
+    }]
+  }]
+}

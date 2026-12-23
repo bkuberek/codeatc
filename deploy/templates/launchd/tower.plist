@@ -1,0 +1,46 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by atc-tower setup. Run `atc-tower setup` again to change this agent and `atc-tower teardown` to remove it. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd has no environment file, so a shell loads the console's (the first argument after the script) and executes
+  the binary (the second) with no flags: the console reads only its environment. launchd expands neither ~ nor $HOME,
+  so every path is absolute.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{{.Label}}</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>set -a; . "$0"; set +a; exec "$1" serve</string>
+		<string>{{.EnvFile}}</string>
+		<string>{{.Binary}}</string>
+	</array>
+
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>{{.Path}}</string>
+	</dict>
+
+	<key>WorkingDirectory</key>
+	<string>{{.Home}}</string>
+
+	<key>RunAtLoad</key>
+	<true/>
+
+	<key>KeepAlive</key>
+	<true/>
+
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+
+	<key>StandardOutPath</key>
+	<string>{{.LogFile}}</string>
+	<key>StandardErrorPath</key>
+	<string>{{.LogFile}}</string>
+</dict>
+</plist>

@@ -1,0 +1,657 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Usage sources.
+const (
+	SourceTranscript = "transcript"
+	SourceOTel       = "otel"
+	SourceCcusage    = "ccusage"
+	SourceRollup     = "rollup"
+
+	SourceStatusline      = "statusline"
+	SourceCodexTokenCount = "codex_token_count"
+)
+
+const (
+	unknownModel            = "unknown"
+	providerWindowMinGap    = time.Minute
+	windowAgedAfter         = 15 * time.Minute
+	minuteMs                = int64(60000)
+	defaultUsageMinuteLimit = 1440
+)
+
+// SessionUsage is one cumulative counter snapshot of a session generation (a
+// usage.session event).
+type SessionUsage struct {
+	LaneID              string   `db:"lane_id"`
+	Generation          int      `db:"generation"`
+	TakenAt             int64    `db:"taken_at"`
+	Provider            string   `db:"provider"`
+	MachineID           string   `db:"machine_id"`
+	ProjectID           *string  `db:"project_id"`
+	Model               *string  `db:"model"`
+	InputTokens         int64    `db:"input_tokens"`
+	OutputTokens        int64    `db:"output_tokens"`
+	CacheReadTokens     int64    `db:"cache_read_tokens"`
+	CacheCreationTokens int64    `db:"cache_creation_tokens"`
+	ReasoningTokens     int64    `db:"reasoning_tokens"`
+	ContextTokens       *int64   `db:"context_tokens"`
+	CostUSD             *float64 `db:"cost_usd"`
+	Source              string   `db:"source"`
+	ContextUsedTokens   *int64   `db:"context_used_tokens"`
+	ContextWindowTokens *int64   `db:"context_window_tokens"`
+	ContextPct          *float64 `db:"context_pct"`
+}
+
+const sessionUsageCols = `lane_id, generation, taken_at, provider, machine_id, project_id, model, input_tokens,
+  output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, context_tokens, cost_usd, source,
+  context_used_tokens, context_window_tokens, context_pct`
+
+// RecordSessionUsage stores one usage.session snapshot. It is idempotent: a
+// snapshot with the same lane, generation and time is not stored twice.
+func (q *Queries) RecordSessionUsage(ctx context.Context, u SessionUsage) (bool, error) {
+	tag, err := q.db.Exec(ctx, `
+INSERT INTO session_usage (`+sessionUsageCols+`)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+ON CONFLICT (lane_id, generation, taken_at) DO NOTHING`,
+		u.LaneID, u.Generation, u.TakenAt, u.Provider, u.MachineID, u.ProjectID, u.Model, u.InputTokens,
+		u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens, u.ContextTokens, u.CostUSD, u.Source,
+		u.ContextUsedTokens, u.ContextWindowTokens, u.ContextPct)
+	if err != nil {
+		return false, fmt.Errorf("store: record session usage: %w", mapErr(err))
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// LatestSessionUsage returns the newest snapshot of a lane's generation.
+func (q *Queries) LatestSessionUsage(ctx context.Context, laneID string, generation int) (SessionUsage, error) {
+	return queryOne[SessionUsage](ctx, q.db, `SELECT `+sessionUsageCols+` FROM session_usage
+		WHERE lane_id = $1 AND generation = $2 ORDER BY taken_at DESC LIMIT 1`, laneID, generation)
+}
+
+// ContextUse is how full a session's context window is, as its newest snapshot says.
+type ContextUse struct {
+	LaneID       string   `db:"lane_id"`
+	UsedTokens   *int64   `db:"context_used_tokens"`
+	WindowTokens *int64   `db:"context_window_tokens"`
+	Pct          *float64 `db:"context_pct"`
+}
+
+// LatestContextUse returns the context use of each of the lanes from its newest snapshot of its newest
+// generation, by lane ID. A lane with no snapshot, or one that reported none, is absent.
+func (q *Queries) LatestContextUse(ctx context.Context, laneIDs []string) (map[string]ContextUse, error) {
+	if len(laneIDs) == 0 {
+		return map[string]ContextUse{}, nil
+	}
+	rows, err := queryAll[ContextUse](ctx, q.db, `
+SELECT lane_id, context_used_tokens, context_window_tokens, context_pct FROM (
+  SELECT lane_id, context_used_tokens, context_window_tokens, context_pct,
+    row_number() OVER (PARTITION BY lane_id ORDER BY generation DESC, taken_at DESC) AS rn
+  FROM session_usage WHERE lane_id = ANY($1::text[])
+) x WHERE rn = 1`, laneIDs)
+	if err != nil {
+		return nil, fmt.Errorf("store: latest context use: %w", err)
+	}
+	out := make(map[string]ContextUse, len(rows))
+	for _, r := range rows {
+		if r.WindowTokens != nil && r.UsedTokens != nil && r.Pct != nil {
+			out[r.LaneID] = r
+		}
+	}
+	return out, nil
+}
+
+// ProviderWindow is one subscription window reading.
+type ProviderWindow struct {
+	Provider      string  `db:"provider"`
+	WindowName    string  `db:"window_name"`
+	ObservedAt    int64   `db:"observed_at"`
+	MachineID     string  `db:"machine_id"`
+	UsedPct       float64 `db:"used_pct"`
+	ResetsAt      *int64  `db:"resets_at"`
+	WindowMinutes *int    `db:"window_minutes"`
+	PlanType      *string `db:"plan_type"`
+	Source        string  `db:"source"`
+}
+
+const providerWindowCols = "provider, window_name, observed_at, machine_id, used_pct, resets_at, window_minutes, plan_type, source"
+
+// Window freshness states from metrics.md.
+const (
+	WindowFresh   = "fresh"
+	WindowAged    = "aged"
+	WindowExpired = "expired"
+)
+
+// Freshness computes the reading's freshness at now (epoch ms): expired when
+// the reset time has passed, aged when older than 15 minutes, else fresh.
+// Consumers must treat expired as unknown.
+func (w ProviderWindow) Freshness(now int64) string {
+	switch {
+	case w.ResetsAt != nil && *w.ResetsAt <= now:
+		return WindowExpired
+	case now-w.ObservedAt > windowAgedAfter.Milliseconds():
+		return WindowAged
+	default:
+		return WindowFresh
+	}
+}
+
+// RecordProviderWindow stores a reading unless the same provider, window and
+// machine already has one within a minute of it; the console keeps at most one
+// row per minute and drops readings that arrive sooner. It reports whether the
+// reading was stored.
+func (q *Queries) RecordProviderWindow(ctx context.Context, w ProviderWindow) (bool, error) {
+	if !windowNamePattern.MatchString(w.WindowName) {
+		return false, invalid("window name %q does not match %s", w.WindowName, windowNamePattern)
+	}
+	tag, err := q.db.Exec(ctx, `
+INSERT INTO provider_windows (`+providerWindowCols+`)
+SELECT $1::text, $2::text, $3::bigint, $4::text, $5::numeric, $6::bigint, $7::int, $8::text, $9::text
+WHERE NOT EXISTS (
+  SELECT 1 FROM provider_windows
+  WHERE provider = $1 AND window_name = $2 AND machine_id = $4
+    AND observed_at > $3::bigint - $10::bigint AND observed_at < $3::bigint + $10::bigint)
+ON CONFLICT DO NOTHING`,
+		w.Provider, w.WindowName, w.ObservedAt, w.MachineID, w.UsedPct, w.ResetsAt, w.WindowMinutes, w.PlanType,
+		w.Source, providerWindowMinGap.Milliseconds())
+	if err != nil {
+		return false, fmt.Errorf("store: record provider window: %w", mapErr(err))
+	}
+	return tag.RowsAffected() == 1, nil
+}
+
+// LatestProviderWindows returns the newest reading per provider, window and
+// machine.
+func (q *Queries) LatestProviderWindows(ctx context.Context) ([]ProviderWindow, error) {
+	return queryAll[ProviderWindow](ctx, q.db, `
+SELECT `+providerWindowCols+` FROM (
+  SELECT pw.*, row_number() OVER (PARTITION BY provider, window_name, machine_id ORDER BY observed_at DESC) AS rn
+  FROM provider_windows pw
+) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
+}
+
+// ListProviderWindows returns the readings of one provider and window since a
+// time, oldest first, for the window charts.
+func (q *Queries) ListProviderWindows(ctx context.Context, provider, windowName string, since int64, limit int) ([]ProviderWindow, error) {
+	return queryAll[ProviderWindow](ctx, q.db, `SELECT `+providerWindowCols+` FROM provider_windows
+		WHERE provider = $1 AND window_name = $2 AND observed_at >= $3 ORDER BY observed_at, machine_id LIMIT $4`,
+		provider, windowName, since, clampLimit(limit))
+}
+
+// UsageMinute is one rollup row: a session's use of a model in one UTC minute.
+type UsageMinute struct {
+	MachineID           string          `db:"machine_id"`
+	Provider            string          `db:"provider"`
+	ProviderSessionID   string          `db:"provider_session_id"` // empty when no session ID could label the point
+	Model               string          `db:"model"`
+	MinuteAt            int64           `db:"minute_at"` // start of the UTC minute, epoch ms
+	LaneID              *string         `db:"lane_id"`
+	Generation          *int            `db:"generation"`
+	ProjectID           *string         `db:"project_id"`
+	InputTokens         int64           `db:"input_tokens"`
+	OutputTokens        int64           `db:"output_tokens"`
+	CacheReadTokens     int64           `db:"cache_read_tokens"`
+	CacheCreationTokens int64           `db:"cache_creation_tokens"`
+	ReasoningTokens     int64           `db:"reasoning_tokens"`
+	CostUSD             *float64        `db:"cost_usd"`
+	ActiveMs            int64           `db:"active_ms"`
+	RequestCount        int             `db:"request_count"`
+	ErrorCount          int             `db:"error_count"`
+	Detail              json.RawMessage `db:"detail"`
+}
+
+const usageMinuteCols = `machine_id, provider, provider_session_id, model, minute_at, lane_id, generation, project_id,
+  input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, cost_usd, active_ms,
+  request_count, error_count, detail`
+
+// AddUsageMinute adds a usage.minute event to its row: every counter is added
+// to the existing row, cost only when either side is not null, and the numbers
+// in detail are summed key by key (nested objects too). Idempotency is the
+// caller's: the upload's sequence rule skips an event already processed.
+func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
+	if u.MinuteAt%minuteMs != 0 {
+		return invalid("minute_at %d is not the start of a UTC minute", u.MinuteAt)
+	}
+	if u.Model == "" {
+		u.Model = unknownModel
+	}
+	detail := jsonArg(u.Detail, "{}")
+	return q.atomic(ctx, func(q *Queries) error {
+		// Postgres tells an insert from an update by the row's xmax. SQLite, whose writes run one at a time, reads
+		// whether the row is there first.
+		returning, existed := "(xmax = 0)", false
+		if q.dialect.name == "sqlite" {
+			returning = "true"
+			if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM usage_minute WHERE machine_id = $1 AND provider = $2
+  AND provider_session_id = $3 AND model = $4 AND minute_at = $5)`,
+				u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt).Scan(&existed); err != nil {
+				return fmt.Errorf("store: add usage minute: %w", mapErr(err))
+			}
+		}
+		var inserted bool
+		err := q.db.QueryRow(ctx, `
+INSERT INTO usage_minute (`+usageMinuteCols+`)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+ON CONFLICT (machine_id, provider, provider_session_id, model, minute_at) DO UPDATE SET
+  lane_id = coalesce(usage_minute.lane_id, EXCLUDED.lane_id),
+  generation = coalesce(usage_minute.generation, EXCLUDED.generation),
+  project_id = coalesce(usage_minute.project_id, EXCLUDED.project_id),
+  input_tokens = usage_minute.input_tokens + EXCLUDED.input_tokens,
+  output_tokens = usage_minute.output_tokens + EXCLUDED.output_tokens,
+  cache_read_tokens = usage_minute.cache_read_tokens + EXCLUDED.cache_read_tokens,
+  cache_creation_tokens = usage_minute.cache_creation_tokens + EXCLUDED.cache_creation_tokens,
+  reasoning_tokens = usage_minute.reasoning_tokens + EXCLUDED.reasoning_tokens,
+  cost_usd = CASE WHEN usage_minute.cost_usd IS NULL AND EXCLUDED.cost_usd IS NULL THEN NULL
+                  ELSE coalesce(usage_minute.cost_usd, 0) + coalesce(EXCLUDED.cost_usd, 0) END,
+  active_ms = usage_minute.active_ms + EXCLUDED.active_ms,
+  request_count = usage_minute.request_count + EXCLUDED.request_count,
+  error_count = usage_minute.error_count + EXCLUDED.error_count
+RETURNING `+returning,
+			u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.LaneID, u.Generation, u.ProjectID,
+			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens, u.CostUSD,
+			u.ActiveMs, u.RequestCount, u.ErrorCount, detail).Scan(&inserted)
+		if err != nil {
+			return fmt.Errorf("store: add usage minute: %w", mapErr(err))
+		}
+		inserted = inserted && !existed
+		if inserted || string(detail) == "{}" {
+			return nil
+		}
+		return q.mergeMinuteDetail(ctx, u, detail)
+	})
+}
+
+// mergeMinuteDetail sums the new detail into the stored row's. The row is
+// locked by this transaction's upsert, so the read-merge-write cannot race.
+func (q *Queries) mergeMinuteDetail(ctx context.Context, u UsageMinute, detail []byte) error {
+	var stored []byte
+	if err := q.db.QueryRow(ctx, `
+SELECT detail FROM usage_minute
+WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5`,
+		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt).Scan(&stored); err != nil {
+		return fmt.Errorf("store: read minute detail: %w", mapErr(err))
+	}
+	merged, err := MergeCounters(stored, detail)
+	if err != nil {
+		return err
+	}
+	if _, err := q.db.Exec(ctx, `
+UPDATE usage_minute SET detail = $6
+WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5`,
+		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, []byte(merged)); err != nil {
+		return fmt.Errorf("store: write minute detail: %w", mapErr(err))
+	}
+	return nil
+}
+
+// MergeCounters adds two JSON objects of counters: numbers under the same key
+// are summed, nested objects merge the same way, and any other value from b
+// replaces a's.
+func MergeCounters(a, b []byte) (json.RawMessage, error) {
+	var ma, mb map[string]any
+	if len(a) > 0 {
+		if err := json.Unmarshal(a, &ma); err != nil {
+			return nil, fmt.Errorf("store: detail is not a JSON object: %w", err)
+		}
+	}
+	if len(b) > 0 {
+		if err := json.Unmarshal(b, &mb); err != nil {
+			return nil, fmt.Errorf("store: detail is not a JSON object: %w", err)
+		}
+	}
+	out, err := json.Marshal(mergeMaps(ma, mb))
+	if err != nil {
+		return nil, fmt.Errorf("store: marshal detail: %w", err)
+	}
+	return out, nil
+}
+
+func mergeMaps(a, b map[string]any) map[string]any {
+	if a == nil {
+		a = map[string]any{}
+	}
+	for k, bv := range b {
+		av, ok := a[k]
+		if !ok {
+			a[k] = bv
+			continue
+		}
+		switch bvt := bv.(type) {
+		case float64:
+			if avt, isNum := av.(float64); isNum {
+				a[k] = avt + bvt
+				continue
+			}
+		case map[string]any:
+			if avt, isMap := av.(map[string]any); isMap {
+				a[k] = mergeMaps(avt, bvt)
+				continue
+			}
+		}
+		a[k] = bv
+	}
+	return a
+}
+
+// UsageMinuteFilter selects rollup rows. Zero fields do not filter; To is
+// exclusive.
+type UsageMinuteFilter struct {
+	MachineID string
+	Provider  string
+	LaneID    string
+	ProjectID string
+	From, To  int64
+	Limit     int // defaults to one day of minutes
+}
+
+// ListUsageMinutes returns rollup rows, oldest first.
+func (q *Queries) ListUsageMinutes(ctx context.Context, f UsageMinuteFilter) ([]UsageMinute, error) {
+	var conds []string
+	var args []any
+	add := func(cond string, v any) {
+		args = append(args, v)
+		conds = append(conds, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.MachineID != "" {
+		add("machine_id = ?", f.MachineID)
+	}
+	if f.Provider != "" {
+		add("provider = ?", f.Provider)
+	}
+	if f.LaneID != "" {
+		add("lane_id = ?", f.LaneID)
+	}
+	if f.ProjectID != "" {
+		add("project_id = ?", f.ProjectID)
+	}
+	if f.From > 0 {
+		add("minute_at >= ?", f.From)
+	}
+	if f.To > 0 {
+		add("minute_at < ?", f.To)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	limit := f.Limit
+	if limit <= 0 {
+		limit = defaultUsageMinuteLimit
+	}
+	args = append(args, limit)
+	return queryAll[UsageMinute](ctx, q.db,
+		"SELECT "+usageMinuteCols+" FROM usage_minute"+where+
+			" ORDER BY minute_at, machine_id, provider, provider_session_id, model LIMIT $"+strconv.Itoa(len(args)), args...)
+}
+
+// UsageDaily is one day of use by machine, provider and model.
+type UsageDaily struct {
+	MachineID           string   `db:"machine_id"`
+	Provider            string   `db:"provider"`
+	Day                 string   `db:"day"` // YYYY-MM-DD
+	Model               string   `db:"model"`
+	Source              string   `db:"source"` // ccusage or rollup
+	InputTokens         int64    `db:"input_tokens"`
+	OutputTokens        int64    `db:"output_tokens"`
+	CacheReadTokens     int64    `db:"cache_read_tokens"`
+	CacheCreationTokens int64    `db:"cache_creation_tokens"`
+	CostEstimateUSD     *float64 `db:"cost_estimate_usd"`
+	CcusageVersion      *string  `db:"ccusage_version"`
+	UpdatedAt           int64    `db:"updated_at"`
+}
+
+const usageDailyCols = `machine_id, provider, to_char(day, 'YYYY-MM-DD') AS day, model, source, input_tokens,
+  output_tokens, cache_read_tokens, cache_creation_tokens, cost_estimate_usd, ccusage_version, updated_at`
+
+// UpsertUsageDaily writes a ccusage backfill row, replacing the row with the
+// same key, so a rerun is safe. The version is required for source ccusage and
+// forbidden for rollup (a CHECK constraint says so).
+func (q *Queries) UpsertUsageDaily(ctx context.Context, u UsageDaily) error {
+	if u.Source != SourceCcusage && u.Source != SourceRollup {
+		return invalid("usage_daily source must be ccusage or rollup")
+	}
+	if (u.Source == SourceCcusage) != (u.CcusageVersion != nil) {
+		return invalid("usage_daily needs a ccusage version exactly when its source is ccusage")
+	}
+	_, err := q.db.Exec(ctx, `
+INSERT INTO usage_daily (machine_id, provider, day, model, source, input_tokens, output_tokens, cache_read_tokens,
+  cache_creation_tokens, cost_estimate_usd, ccusage_version, updated_at)
+VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+ON CONFLICT (machine_id, provider, day, model, source) DO UPDATE SET
+  input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+  cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
+  cost_estimate_usd = EXCLUDED.cost_estimate_usd, ccusage_version = EXCLUDED.ccusage_version,
+  updated_at = EXCLUDED.updated_at`,
+		u.MachineID, u.Provider, u.Day, u.Model, u.Source, u.InputTokens, u.OutputTokens, u.CacheReadTokens,
+		u.CacheCreationTokens, u.CostEstimateUSD, u.CcusageVersion, q.nowMs())
+	if err != nil {
+		return fmt.Errorf("store: upsert usage daily: %w", mapErr(err))
+	}
+	return nil
+}
+
+// UsageDailyFilter selects daily rows. Zero fields do not filter; the days are
+// inclusive YYYY-MM-DD strings.
+type UsageDailyFilter struct {
+	MachineID string
+	Provider  string
+	Source    string
+	FromDay   string
+	ToDay     string
+}
+
+// ListUsageDaily returns daily rows by day, machine, provider, model and source.
+func (q *Queries) ListUsageDaily(ctx context.Context, f UsageDailyFilter) ([]UsageDaily, error) {
+	var conds []string
+	var args []any
+	add := func(cond string, v any) {
+		args = append(args, v)
+		conds = append(conds, strings.ReplaceAll(cond, "?", "$"+strconv.Itoa(len(args))))
+	}
+	if f.MachineID != "" {
+		add("machine_id = ?", f.MachineID)
+	}
+	if f.Provider != "" {
+		add("provider = ?", f.Provider)
+	}
+	if f.Source != "" {
+		add("source = ?", f.Source)
+	}
+	if f.FromDay != "" {
+		add("day >= ?::date", f.FromDay)
+	}
+	if f.ToDay != "" {
+		add("day <= ?::date", f.ToDay)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = " WHERE " + strings.Join(conds, " AND ")
+	}
+	return queryAll[UsageDaily](ctx, q.db,
+		"SELECT "+usageDailyCols+" FROM usage_daily"+where+" ORDER BY usage_daily.day, machine_id, provider, model, source", args...)
+}
+
+// UsageSessionTotal is the ccusage backfill's total for one provider session.
+type UsageSessionTotal struct {
+	MachineID           string   `db:"machine_id"`
+	Provider            string   `db:"provider"`
+	ProviderSessionID   string   `db:"provider_session_id"`
+	FirstAt             *int64   `db:"first_at"`
+	LastAt              *int64   `db:"last_at"`
+	Models              []string `db:"models"`
+	InputTokens         int64    `db:"input_tokens"`
+	OutputTokens        int64    `db:"output_tokens"`
+	CacheReadTokens     int64    `db:"cache_read_tokens"`
+	CacheCreationTokens int64    `db:"cache_creation_tokens"`
+	CostEstimateUSD     *float64 `db:"cost_estimate_usd"`
+	CcusageVersion      string   `db:"ccusage_version"`
+	UpdatedAt           int64    `db:"updated_at"`
+}
+
+const usageSessionCols = `machine_id, provider, provider_session_id, first_at, last_at, models, input_tokens,
+  output_tokens, cache_read_tokens, cache_creation_tokens, cost_estimate_usd, ccusage_version, updated_at`
+
+// UpsertUsageSession writes a ccusage per-session total, replacing the row with
+// the same key, so a rerun is safe.
+func (q *Queries) UpsertUsageSession(ctx context.Context, u UsageSessionTotal) error {
+	if u.CcusageVersion == "" {
+		return invalid("usage_session needs a ccusage version")
+	}
+	_, err := q.db.Exec(ctx, `
+INSERT INTO usage_session (`+usageSessionCols+`)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+ON CONFLICT (machine_id, provider, provider_session_id) DO UPDATE SET
+  first_at = EXCLUDED.first_at, last_at = EXCLUDED.last_at, models = EXCLUDED.models,
+  input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+  cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
+  cost_estimate_usd = EXCLUDED.cost_estimate_usd, ccusage_version = EXCLUDED.ccusage_version,
+  updated_at = EXCLUDED.updated_at`,
+		u.MachineID, u.Provider, u.ProviderSessionID, u.FirstAt, u.LastAt, nonNil(u.Models), u.InputTokens,
+		u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.CostEstimateUSD, u.CcusageVersion, q.nowMs())
+	if err != nil {
+		return fmt.Errorf("store: upsert usage session: %w", mapErr(err))
+	}
+	return nil
+}
+
+// GetUsageSession returns one ccusage per-session total.
+func (q *Queries) GetUsageSession(ctx context.Context, machineID, provider, providerSessionID string) (UsageSessionTotal, error) {
+	return queryOne[UsageSessionTotal](ctx, q.db, `SELECT `+usageSessionCols+` FROM usage_session
+		WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3`, machineID, provider, providerSessionID)
+}
+
+// rollupUsageDaily is the statement from data-model.md's Retention section: it
+// rewrites every day that still has minute rows from all of that day's minutes.
+// The days of the time_zone setting come from Go as the CTE days (rollupDays), so neither backend needs zone data.
+const rollupUsageDaily = `
+INSERT INTO usage_daily (machine_id, provider, day, model, source,
+                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                         cost_estimate_usd, updated_at)
+SELECT u.machine_id, u.provider, d.day, u.model, 'rollup',
+       sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_creation_tokens),
+       sum(u.cost_usd), $1
+FROM usage_minute u JOIN days d ON u.minute_at >= d.from_ms AND u.minute_at < d.to_ms
+WHERE true
+GROUP BY 1, 2, 3, 4
+ON CONFLICT (machine_id, provider, day, model, source) DO UPDATE
+  SET input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+      cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
+      cost_estimate_usd = EXCLUDED.cost_estimate_usd, updated_at = EXCLUDED.updated_at`
+
+// rollupUsageDailyProject is the second statement of the rollup from release A4 (data-model.md, "Retention"): the
+// days of each project label, machine and provider, for the project page's stats panel. Minute rows with no project
+// are left out.
+const rollupUsageDailyProject = `
+INSERT INTO usage_daily_project (project, day, machine_id, provider,
+                                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
+                                 cost_usd, updated_at)
+SELECT u.project_id, d.day, u.machine_id, u.provider,
+       sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_creation_tokens),
+       sum(u.cost_usd), $1
+FROM usage_minute u JOIN days d ON u.minute_at >= d.from_ms AND u.minute_at < d.to_ms
+WHERE u.project_id IS NOT NULL
+GROUP BY 1, 2, 3, 4
+ON CONFLICT (project, day, machine_id, provider) DO UPDATE
+  SET input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
+      cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
+      cost_usd = EXCLUDED.cost_usd, updated_at = EXCLUDED.updated_at`
+
+// rollupDays returns the CTE days (day, from_ms, to_ms) of the rollup: every day of zone from the oldest minute row
+// to the newest, with its bounds in epoch milliseconds, and the arguments of the statements, runAt first. With no
+// minute row it returns no CTE.
+func (q *Queries) rollupDays(ctx context.Context, zone string, runAt int64) (string, []any, error) {
+	var oldest, newest *int64
+	if err := q.db.QueryRow(ctx, "SELECT min(minute_at), max(minute_at) FROM usage_minute").Scan(&oldest, &newest); err != nil {
+		return "", nil, fmt.Errorf("store: rollup usage daily: %w", mapErr(err))
+	}
+	if oldest == nil || newest == nil {
+		return "", nil, nil
+	}
+	loc := LoadZone(zone)
+	args := []any{runAt}
+	var b strings.Builder
+	b.WriteString("WITH days (day, from_ms, to_ms) AS (VALUES ")
+	start := time.UnixMilli(DayStart(time.UnixMilli(*oldest), zone)).In(loc)
+	for i := 0; start.UnixMilli() <= *newest; i++ {
+		next := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, loc)
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		n := len(args)
+		fmt.Fprintf(&b, "($%d::date, $%d::bigint, $%d::bigint)", n+1, n+2, n+3)
+		args = append(args, start.Format(time.DateOnly), start.UnixMilli(), next.UnixMilli())
+		start = next
+	}
+	b.WriteString(")")
+	return b.String(), args, nil
+}
+
+// RollupUsageDaily rolls usage_minute up into usage_daily rows with source
+// rollup, by day of the time_zone setting, rewriting each day from all of its
+// minutes. In the same transaction it rewrites usage_daily_project, the days of
+// each project. It returns the number of usage_daily rows written. The retention
+// run calls it before deleting minutes; the console may call it more often. After
+// a run that wrote a row it sets RolledThrough in memory.
+//
+// It runs in a transaction of its own that takes the advisory lock a change of
+// time_zone takes, and reads the zone from console_settings after it holds the
+// lock, so a change cannot slip in between that change's check for counted
+// days and the rollup (data-model.md, "Retention"). It does not take the events
+// lock: it appends no event, and holding that lock would stall every write
+// while it runs. With no stored zone it returns ErrNoTimeZone.
+func (q *Queries) RollupUsageDaily(ctx context.Context) (int64, error) {
+	n, _, err := q.rollupUsageDaily(ctx)
+	return n, err
+}
+
+// rollupUsageDaily is RollupUsageDaily, which also returns the zone it grouped
+// the days in.
+func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string, err error) {
+	runAt := q.nowMs()
+	run := func(q *Queries) error {
+		if err := q.lockTimeZone(ctx); err != nil {
+			return err
+		}
+		if zone, err = q.storedTimeZone(ctx); err != nil {
+			return err
+		}
+		days, args, err := q.rollupDays(ctx, zone, runAt)
+		if err != nil || days == "" {
+			return err
+		}
+		tag, err := q.db.Exec(ctx, days+rollupUsageDaily, args...)
+		if err != nil {
+			return fmt.Errorf("store: rollup usage daily: %w", mapErr(err))
+		}
+		rows = tag.RowsAffected()
+		if _, err := q.db.Exec(ctx, days+rollupUsageDailyProject, args...); err != nil {
+			return fmt.Errorf("store: rollup usage daily per project: %w", mapErr(err))
+		}
+		return nil
+	}
+	if q.inScope {
+		err = run(q)
+	} else {
+		err = q.begin.run(ctx, func(t conn) error {
+			// No events lock: a pre-set flag makes lockEvents a no-op, and this
+			// transaction emits nothing.
+			locked := true
+			return run(q.txQueries(t, &locked, 0))
+		})
+	}
+	// Inside a caller's transaction the rows are not committed yet; the next RolledThrough read after a restart
+	// finds them, and this run's clock is what it would find.
+	if err == nil && rows > 0 {
+		q.stats.setRolledThrough(DayStart(time.UnixMilli(runAt), zone))
+	}
+	return rows, zone, err
+}

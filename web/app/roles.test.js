@@ -1,0 +1,75 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const R = require('./roles.js');
+
+const project = {
+  slug: 'lyra', home_repository: 'lyra',
+  repositories: [{ slug: 'lyra', home: true }, { slug: 'site' }],
+  folders: [{ slug: 'notes', name: 'Notes' }],
+};
+
+test('templates fill the planner, the reviewer and a folder manager', () => {
+  const t = R.templates(project);
+  assert.equal(t.planner.lifecycle, 'standing');
+  assert.equal(t.planner.home, 'lyra');
+  assert.equal(t.reviewer.lifecycle, 'on_demand');
+  assert.equal(t.reviewer.provider, 'other');
+  assert.equal(t.reviewer.mode, 'worktree');
+  assert.ok(t.reviewer.reviews);
+  assert.equal(t.manager.home, 'notes');
+  assert.equal(t.manager.mode, 'directory');
+  assert.equal(t.manager.slug, 'notes-manager');
+  assert.ok(t.manager.manages);
+});
+
+test('a home is a repository or a folder, by slug', () => {
+  assert.deepEqual(R.homeOptions(project).map((o) => o[0]), ['lyra', 'site', 'notes']);
+  assert.equal(R.homeKind(project, 'notes'), 'folder');
+  assert.equal(R.homeKind(project, 'site'), 'repository');
+});
+
+test('roleBody sends every field when adding, and the changed ones when editing', () => {
+  const v = { slug: 'planner', name: ' Planner ', lifecycle: 'standing', home: 'lyra', mode: 'checkout', provider: 'claude', max_sessions: '1', coordinator_may_start: true, folders: ['notes'] };
+  const body = R.roleBody(v, null, project);
+  assert.equal(body.slug, 'planner');
+  assert.equal(body.name, 'Planner');
+  assert.deepEqual(body.folders, ['notes']);
+  assert.equal(body.max_sessions, 1);
+  // A folder home runs in the folder, whatever the mode field says.
+  assert.equal(R.roleBody(Object.assign({}, v, { home: 'notes', mode: 'worktree' }), null, project).mode, 'directory');
+  // Its home is not one of its folders too.
+  assert.deepEqual(R.roleBody(Object.assign({}, v, { home: 'notes' }), null, project).folders, []);
+  const stored = { slug: 'planner', name: 'Planner', description: '', instructions: '', lifecycle: 'standing', home: 'lyra', mode: 'checkout',
+    provider: 'claude', model: '', machine_id: null, max_sessions: 1, coordinator_may_start: true, reviews: false, folders: ['notes'] };
+  assert.deepEqual(R.roleBody(v, stored, project), {});
+  assert.deepEqual(R.roleBody(Object.assign({}, v, { provider: 'codex' }), stored, project), { provider: 'codex' });
+});
+
+test('roleBody refuses what the console would', () => {
+  const v = { slug: 'planner', name: 'Planner', home: 'lyra', max_sessions: 1 };
+  for (const slug of ['', 'Planner', '1x', 'owner', 'coordinator']) {
+    assert.throws(() => R.roleBody(Object.assign({}, v, { slug }), null, project), /slug/);
+  }
+  assert.throws(() => R.roleBody(Object.assign({}, v, { name: '' }), null, project), /name/);
+  assert.throws(() => R.roleBody(Object.assign({}, v, { home: '' }), null, project), /home/);
+  assert.throws(() => R.roleBody(Object.assign({}, v, { max_sessions: 6 }), null, project), /1 to 5/);
+  assert.throws(() => R.roleBody(Object.assign({}, v, { description: 'two\nlines' }), null, project), /one line/);
+});
+
+test('a card offers what its role allows', () => {
+  const standing = { lifecycle: 'standing', max_sessions: 1, sessions: [] };
+  assert.deepEqual(R.actions(standing), ['start', 'adopt', 'edit', 'delete']);
+  assert.deepEqual(R.actions(Object.assign({}, standing, { lane_id: 'L', adopted: false })), ['restart', 'adopt', 'release', 'edit', 'delete']);
+  assert.deepEqual(R.actions(Object.assign({}, standing, { lane_id: 'L', sessions: [{ state: 'idle' }] })), ['release', 'message', 'edit', 'delete']);
+  const onDemand = { lifecycle: 'on_demand', max_sessions: 2, sessions: [{ state: 'working' }] };
+  assert.deepEqual(R.actions(onDemand), ['launch', 'edit', 'delete']);
+  assert.deepEqual(R.actions(Object.assign({}, onDemand, { max_sessions: 1 })), ['edit', 'delete']);
+});
+
+test('the summary names the provider, the machine and the home', () => {
+  assert.equal(R.summary({ provider: 'other', lifecycle: 'on_demand', max_sessions: 2, home: 'lyra', home_kind: 'repository', mode: 'worktree', machine: '' }),
+    'The other provider · on the coordinator’s machine · in a worktree of lyra · up to 2 at once');
+  assert.equal(R.summary({ provider: 'claude', model: 'opus', lifecycle: 'standing', home: 'notes', home_kind: 'folder', machine: 'alpha' }),
+    'Claude Code (opus) · on alpha · in the folder notes');
+});

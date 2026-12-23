@@ -1,0 +1,445 @@
+package work_test
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/console/messaging"
+	"github.com/bkuberek/codeatc/internal/console/terminal"
+	"github.com/bkuberek/codeatc/internal/console/work"
+	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
+	labdwork "github.com/bkuberek/codeatc/internal/daemon/work"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/protocol/link"
+	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
+)
+
+func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
+
+const (
+	ownerToken = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+	ownerLogin = "owner@example.com"
+	baseURL    = "https://lab.example.ts.net"
+)
+
+type rig struct {
+	t    *testing.T
+	st   *store.Store
+	srv  *httptest.Server
+	ckie *http.Cookie
+}
+
+func newRig(t *testing.T) *rig {
+	t.Helper()
+	st := storetest.New(t)
+	vars := map[string]string{
+		console.EnvDatabaseURL: "postgres://atc_tower@localhost/atc_tower", console.EnvOwnerTokenHash: protocol.Digest(ownerToken),
+		console.EnvOwnerLogin: ownerLogin, console.EnvBaseURL: baseURL,
+	}
+	cfg, err := console.LoadConfig(func(k string) string { return vars[k] })
+	if err != nil {
+		t.Fatal(err)
+	}
+	term := terminal.New()
+	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
+		console.WithModules(term, messaging.New(messaging.WithAttachmentSweepEvery(0)), coordinators.New(term),
+			work.New(work.WithTiming(2*time.Second, 500*time.Millisecond, 0))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(con.Handler())
+	t.Cleanup(srv.Close)
+	t.Cleanup(con.Close)
+	r := &rig{t: t, st: st, srv: srv}
+	if status, body := r.do(http.MethodPost, "/v1/session", map[string]string{"token": ownerToken}); status != http.StatusOK {
+		t.Fatalf("sign-in = %d %s", status, body)
+	}
+	return r
+}
+
+func (r *rig) request(ctx context.Context, method, path string, body any) *http.Response {
+	r.t.Helper()
+	var reader io.Reader
+	if body != nil {
+		raw, _ := json.Marshal(body)
+		reader = bytes.NewReader(raw)
+	}
+	req, err := http.NewRequestWithContext(ctx, method, r.srv.URL+path, reader)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", protocol.MediaJSON)
+	}
+	req.Header.Set(console.HeaderTailscaleLogin, ownerLogin)
+	req.Header.Set("Origin", baseURL)
+	if r.ckie != nil {
+		req.AddCookie(r.ckie)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, c := range resp.Cookies() {
+		if c.Name == console.SessionCookie {
+			r.ckie = c
+		}
+	}
+	return resp
+}
+
+func (r *rig) do(method, path string, body any) (int, string) {
+	r.t.Helper()
+	resp := r.request(r.t.Context(), method, path, body)
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
+// atcd is a machine's side: its link to the console, and a work relay served with the real reader.
+type atcd struct {
+	r      *rig
+	id     string
+	client *link.Client
+	epoch  int64
+}
+
+func (r *rig) machine(name string, features ...string) *atcd {
+	r.t.Helper()
+	status, body := r.do(http.MethodPost, protocol.PathJoinTokens, protocol.CreateJoinToken{MachineName: name})
+	var created protocol.JoinTokenCreated
+	if status != http.StatusCreated && status != http.StatusOK || json.Unmarshal([]byte(body), &created) != nil {
+		r.t.Fatalf("join token = %d %s", status, body)
+	}
+	js, err := protocol.ParseJoinString(created.JoinString)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	anonymous, err := link.New(link.ServerLink{URL: r.srv.URL})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(anonymous.Close)
+	got, err := anonymous.Register(r.t.Context(), protocol.RegisterRequest{
+		JoinToken: js.Token, MachineID: r.st.NewID(), Name: name, OS: "linux", Arch: "amd64", LabdVersion: "0.3.0",
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	m := &atcd{r: r, id: got.MachineID, client: anonymous.WithIdentity(got.MachineID, got.Credential)}
+	opened, err := m.client.OpenSession(r.t.Context(), protocol.SessionRequest{
+		Protocol: protocol.Version, LabdVersion: "0.3.0", Features: features, Manifest: protocol.Manifest{Hostname: name, OS: "linux", Arch: "amd64"},
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	m.epoch = opened.Epoch
+	return m
+}
+
+// workRelays are the work relays desired state asks this machine for.
+func (m *atcd) workRelays() []protocol.RelayItem {
+	m.r.t.Helper()
+	d, err := m.client.Desired(m.r.t.Context(), m.epoch, 0)
+	if err != nil {
+		m.r.t.Fatal(err)
+	}
+	var out []protocol.RelayItem
+	for _, rel := range d.Relays {
+		if rel.Kind == protocol.RelayWork {
+			out = append(out, rel)
+		}
+	}
+	return out
+}
+
+// serve waits for a work relay and serves it with the real reader, as atcd does; it answers when the relay ends.
+func (m *atcd) serve(ctx context.Context) <-chan struct{} {
+	m.r.t.Helper()
+	var item protocol.RelayItem
+	eventually(m.r.t, "a work relay in desired state", func() bool {
+		relays := m.workRelays()
+		if len(relays) > 0 {
+			item = relays[0]
+		}
+		return len(relays) > 0
+	})
+	conn, err := m.client.DialRelay(ctx, m.epoch, item.RelayID)
+	if err != nil {
+		m.r.t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		defer func() { _ = conn.CloseNow() }()
+		labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
+			return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})
+		}, labdwork.Timing{Every: 100 * time.Millisecond})
+	}()
+	return done
+}
+
+func eventually(t *testing.T, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if ok() {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for %s", what)
+}
+
+// views reads a Work view's stream.
+func (r *rig) views(ctx context.Context, project string) <-chan work.View {
+	r.t.Helper()
+	resp := r.request(ctx, http.MethodGet, "/v1/projects/"+project+"/work/stream", nil) //nolint:bodyclose // the reading goroutine closes it
+	if resp.StatusCode != http.StatusOK {
+		raw, _ := io.ReadAll(resp.Body)
+		r.t.Fatalf("stream = %d %s", resp.StatusCode, raw)
+	}
+	out := make(chan work.View, 64)
+	go func() {
+		defer resp.Body.Close()
+		defer close(out)
+		scanner := bufio.NewScanner(resp.Body)
+		scanner.Buffer(make([]byte, 0, 1<<20), 8<<20)
+		for scanner.Scan() {
+			data, ok := strings.CutPrefix(scanner.Text(), "data: ")
+			if !ok {
+				continue
+			}
+			var v work.View
+			if json.Unmarshal([]byte(data), &v) == nil {
+				out <- v
+			}
+		}
+	}()
+	return out
+}
+
+// until reads views until one passes.
+func until(t *testing.T, views <-chan work.View, what string, ok func(work.View) bool) work.View {
+	t.Helper()
+	timeout := time.After(5 * time.Second)
+	for {
+		select {
+		case v, open := <-views:
+			if !open {
+				t.Fatalf("the stream ended before %s", what)
+			}
+			if ok(v) {
+				return v
+			}
+		case <-timeout:
+			t.Fatalf("timed out waiting for %s", what)
+		}
+	}
+}
+
+func write(t *testing.T, path, text string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// project makes a project on task files in a disposable checkout on the machine.
+func (r *rig) project(m *atcd, checkout string) store.Project {
+	r.t.Helper()
+	status, body := r.do(http.MethodPost, "/v1/projects", map[string]any{
+		"slug": "demo", "name": "Demo", "tracker_kind": "files", "tracker_ref": "odd/tasks/*.md", "tracker_machine": m.id,
+		"repositories": []map[string]any{{"repo_url": "git@github.com:example/demo.git"}},
+	})
+	if status != http.StatusCreated {
+		r.t.Fatalf("project = %d %s", status, body)
+	}
+	if status, body := r.do(http.MethodPut, "/v1/projects/demo/repositories/demo/checkouts/"+m.id, map[string]string{"path": checkout}); status != http.StatusOK {
+		r.t.Fatalf("checkout = %d %s", status, body)
+	}
+	p, err := r.st.GetProjectBySlug(r.t.Context(), "demo")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return p
+}
+
+// A Work view: the tracker is read only while someone looks; the items come with the sessions on them; a session's
+// atc_progress shows on its item; the summary is stored once; and the relay closes after the last viewer.
+func TestTheWorkViewReadsTheTrackerWhileSomeoneLooks(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "odd", "tasks", "T1.md"), "---\nstatus: in progress\nowner: demo-worker-9\n---\n# First task\n")
+	write(t, filepath.Join(checkout, "odd", "tasks", "T2.md"), "# Second task\n\nStatus: ready\n")
+	p := r.project(m, checkout)
+
+	// Nobody looks: no relay, and no summary.
+	if relays := m.workRelays(); len(relays) != 0 {
+		t.Fatalf("a relay without a viewer: %+v", relays)
+	}
+	worker, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleWorker,
+		Spec: json.RawMessage(`{"prompt":"x"}`), IssueRef: "T2", RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	views := r.views(ctx, "demo")
+	first := until(t, views, "a view that reads", func(v work.View) bool { return v.Reading || len(v.Items) > 0 })
+	if first.Tracker.Kind != "files" || first.Machine == nil || first.Machine.Name != "alpha" {
+		t.Fatalf("header = %+v %+v", first.Tracker, first.Machine)
+	}
+	served := m.serve(t.Context())
+	v := until(t, views, "the two tasks", func(v work.View) bool { return len(v.Items) == 2 })
+	byID := map[string]work.ItemView{}
+	for _, it := range v.Items {
+		byID[it.ID] = it
+	}
+	if byID["T1"].State != protocol.WorkInProgress || byID["T1"].Assignee != "demo-worker-9" || byID["T2"].State != protocol.WorkTodo || !byID["T2"].Ready {
+		t.Fatalf("items = %+v", v.Items)
+	}
+	if s := byID["T2"].Sessions; len(s) != 1 || s[0].LaneID != worker.LaneID || s[0].Via != work.ViaIssue {
+		t.Fatalf("sessions on T2 = %+v", s)
+	}
+	stored, err := r.st.GetProjectWork(t.Context(), p.ID)
+	if err != nil || !strings.Contains(string(stored.Summary), `"ready": 1`) {
+		t.Fatalf("summary = %s, %v", stored.Summary, err)
+	}
+
+	// atc_progress: the worker moves to T1 and says how it goes; its card shows the note.
+	from := protocol.SendFrom{Kind: protocol.FromSession, LaneID: worker.LaneID, Generation: 1}
+	reply, err := m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: from,
+		ProgressBody: protocol.ProgressBody{Item: "T1", State: protocol.WorkInReview, Note: "PR #41 open"}})
+	if err != nil || !reply.Changed || reply.Item != "T1" {
+		t.Fatalf("progress = %+v, %v", reply, err)
+	}
+	v = until(t, views, "the note on T1", func(v work.View) bool {
+		for _, it := range v.Items {
+			if it.ID == "T1" && len(it.Sessions) == 1 && it.Sessions[0].WorkNote == "PR #41 open" {
+				return true
+			}
+		}
+		return false
+	})
+	if again, err := m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: from,
+		ProgressBody: protocol.ProgressBody{Note: "PR #41 open"}}); err != nil || again.Changed {
+		t.Fatalf("a repeat = %+v, %v", again, err)
+	}
+	if _, err := m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner},
+		ProgressBody: protocol.ProgressBody{Note: "x"}}); !protocol.IsCode(err, protocol.CodeForbidden) {
+		t.Fatalf("the owner's progress = %v", err)
+	}
+
+	// The item's detail comes through the open relay.
+	status, body := r.do(http.MethodGet, "/v1/projects/demo/work/items/T1", nil)
+	if status != http.StatusOK || !strings.Contains(body, "# First task") {
+		t.Fatalf("item = %d %s", status, body)
+	}
+	if status, _ := r.do(http.MethodGet, "/v1/projects/demo/work/items/T9", nil); status != http.StatusNotFound {
+		t.Fatalf("an unknown item = %d", status)
+	}
+
+	// A changed file shows; an unchanged tracker changes no summary.
+	changedAt := stored.ChangedAt
+	write(t, filepath.Join(checkout, "odd", "tasks", "T3.md"), "# Third\n\nStatus: blocked\n")
+	until(t, views, "the third task", func(v work.View) bool { return len(v.Items) == 3 })
+	if stored, _ = r.st.GetProjectWork(t.Context(), p.ID); stored.ChangedAt == changedAt {
+		t.Error("a changed summary was not stored")
+	}
+	changedAt = stored.ChangedAt
+	time.Sleep(400 * time.Millisecond)
+	if again, _ := r.st.GetProjectWork(t.Context(), p.ID); again.ChangedAt != changedAt {
+		t.Error("an unchanged summary was written again")
+	}
+
+	// The viewer leaves: the relay closes after the idle wait, and atcd's side ends.
+	cancel()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay stayed open after the last viewer left")
+	}
+	if relays := m.workRelays(); len(relays) != 0 {
+		t.Fatalf("a relay without a viewer: %+v", relays)
+	}
+	status, body = r.do(http.MethodGet, "/v1/work/summaries", nil)
+	if status != http.StatusOK || !strings.Contains(body, p.ID) {
+		t.Fatalf("summaries = %d %s", status, body)
+	}
+}
+
+// Test connection reads the dialog's settings once, and says what failed when nothing matches.
+func TestTestConnection(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n| **U1** One | — | queued |\n| **U2** Two | U1 | simmering |\n")
+	r.project(m, checkout)
+
+	type result struct {
+		status int
+		body   string
+	}
+	results := make(chan result, 1)
+	ask := func(body map[string]any) {
+		go func() {
+			status, out := r.do(http.MethodPost, "/v1/projects/demo/work/test", body)
+			results <- result{status, out}
+		}()
+	}
+	ask(map[string]any{"tracker_kind": "files", "tracker_ref": "docs/ledger.md", "tracker_config": map[string]any{"layout": "table"}, "tracker_machine_id": m.id})
+	served := m.serve(t.Context())
+	got := <-results
+	var res work.TestResult
+	if got.status != http.StatusOK || json.Unmarshal([]byte(got.body), &res) != nil || !res.OK || res.Total != 2 || res.Counts["unknown"] != 1 || len(res.Samples) != 2 {
+		t.Fatalf("test = %d %s", got.status, got.body)
+	}
+	<-served
+
+	ask(map[string]any{"tracker_kind": "files", "tracker_ref": "nothing/*.md", "tracker_machine_id": m.id})
+	m.serve(t.Context())
+	got = <-results
+	if json.Unmarshal([]byte(got.body), &res) != nil || res.OK || res.Error == nil || res.Error.Code != protocol.WorkErrNothingMatched {
+		t.Fatalf("no match = %d %s", got.status, got.body)
+	}
+	if status, _ := r.do(http.MethodPost, "/v1/projects/demo/work/test", map[string]any{"tracker_kind": "files", "tracker_ref": "../x.md"}); status != http.StatusBadRequest {
+		t.Errorf("a bad reference = %d", status)
+	}
+}
+
+// A machine whose atcd reads no tracker gets no relay: the view says to upgrade it.
+func TestAnOlderLabdIsAskedForNothing(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha")
+	r.project(m, t.TempDir())
+	views := r.views(t.Context(), "demo")
+	v := until(t, views, "the error", func(v work.View) bool { return v.Error != nil })
+	if v.Error.Code != protocol.WorkErrLabdTooOld {
+		t.Fatalf("error = %+v", v.Error)
+	}
+	if relays := m.workRelays(); len(relays) != 0 {
+		t.Fatalf("an older atcd was asked for a relay: %+v", relays)
+	}
+}

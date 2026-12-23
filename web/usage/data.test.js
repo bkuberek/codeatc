@@ -1,0 +1,104 @@
+'use strict';
+// Run with `node --test web/usage`.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const data = require('./data.js');
+
+const MIN = 60000;
+
+test('a minute with no row is a gap, not zero', () => {
+  const r = data.align({
+    step_ms: MIN,
+    series: [{ key: 'claude', label: 'claude', points: [[0, 5], [MIN, 6], [4 * MIN, 7]] }],
+    breaks: []
+  });
+  assert.deepEqual(r.xs, [0, MIN, 2 * MIN, 3 * MIN, 4 * MIN]);
+  assert.deepEqual(r.ys[0], [5, 6, null, null, 7]);
+});
+
+test('series align on one grid', () => {
+  const r = data.align({
+    step_ms: MIN,
+    series: [
+      { key: 'a', label: 'A', points: [[0, 1], [2 * MIN, 3]] },
+      { key: 'b', label: 'B', points: [[MIN, 20]] }
+    ],
+    breaks: []
+  });
+  assert.deepEqual(r.xs, [0, MIN, 2 * MIN]);
+  assert.deepEqual(r.ys, [[1, null, 3], [null, 20, null]]);
+  assert.deepEqual(r.labels, ['A', 'B']);
+});
+
+test('a dropped rollup and an unreachable machine break the line', () => {
+  const r = data.align({
+    step_ms: MIN,
+    series: [{ key: 'all', label: 'x', points: [[0, 1], [MIN, 2], [2 * MIN, 3], [3 * MIN, 4], [4 * MIN, 5]] }],
+    breaks: [
+      { from: MIN, to: 2 * MIN, machine: 'beta', reason: 'dropped' },
+      { from: 3 * MIN, to: 0, machine: 'alpha', reason: 'unreachable' }
+    ]
+  });
+  assert.deepEqual(r.ys[0], [1, null, 3, null, null]);
+});
+
+test('an empty response has no points and keeps its series', () => {
+  const r = data.align({ step_ms: MIN, series: [{ key: 'a', label: 'a', points: [] }], breaks: [] });
+  assert.deepEqual(r.xs, []);
+  assert.deepEqual(r.ys, [[]]);
+});
+
+test('merge puts several metrics on one chart', () => {
+  const a = { metric: 'lines_added', label: 'Lines added', step_ms: MIN, breaks: [], series: [{ key: 'all', label: 'Lines added', points: [[0, 1]] }] };
+  const b = { metric: 'lines_removed', label: 'Lines removed', step_ms: MIN, breaks: [], series: [{ key: 'all', label: 'Lines removed', points: [[0, 2]] }] };
+  const m = data.merge([a, b]);
+  assert.deepEqual(m.series.map((s) => s.label), ['Lines added', 'Lines removed']);
+});
+
+test('topN keeps the biggest series', () => {
+  const r = data.topN({ series: [
+    { key: 'a', points: [[0, 1]] }, { key: 'b', points: [[0, 9]] }, { key: 'c', points: [[0, 5]] }
+  ] }, 2);
+  assert.deepEqual(r.series.map((s) => s.key), ['b', 'c']);
+});
+
+test('numbers read as people write them', () => {
+  assert.equal(data.formatNumber(0), '0');
+  assert.equal(data.formatNumber(999), '999');
+  assert.equal(data.formatNumber(1200), '1.2k');
+  assert.equal(data.formatNumber(3400000), '3.4M');
+  assert.equal(data.formatNumber(12000), '12k');
+  assert.equal(data.formatNumber(null), '');
+  assert.equal(data.formatValue(0.5, 'usd'), '$0.50');
+  assert.equal(data.formatValue(1500, 'ms'), '1.5 s');
+  assert.equal(data.formatValue(42, 'pct'), '42%');
+  assert.equal(data.formatAge(45000), '45 s');
+  assert.equal(data.formatAge(5 * 60000), '5 min');
+  assert.equal(data.formatAge(5 * 3600000), '5 h');
+});
+
+test('align keeps the keys of the series, so a chart by provider can colour each provider', () => {
+  const r = data.align({ step_ms: MIN, series: [{ key: 'tokens:claude', label: 'claude', points: [[0, 1]] }, { key: 'tokens:codex', label: 'codex', points: [] }], breaks: [] });
+  assert.deepEqual(r.keys, ['tokens:claude', 'tokens:codex']);
+  assert.deepEqual(data.align({ step_ms: MIN, series: [{ key: 'a', points: [] }], breaks: [] }).keys, ['a']);
+});
+
+test('providerOf reads the provider of a series key, with or without the metric in front', () => {
+  assert.equal(data.providerOf('claude'), 'claude');
+  assert.equal(data.providerOf('cost:codex'), 'codex');
+  assert.equal(data.providerOf('tokens:other'), '');
+  assert.equal(data.providerOf('all'), '');
+  assert.equal(data.providerOf(undefined), '');
+});
+
+test('days of a zone align on their first point, with a 25-hour day', () => {
+  const H = 3600000;
+  const day = 24 * H;
+  // Paris midnights: 23:00 UTC, then a day of 25 hours (the end of summer time), then 24.
+  const d0 = Date.UTC(2026, 9, 23, 22);
+  const d1 = d0 + day, d2 = d1 + day, d3 = d2 + 25 * H, d4 = d3 + day;
+  const r = data.align({ step_ms: day, exact: true, series: [{ key: 'claude', label: 'Claude Code', points: [[d0, 1], [d1, 2], [d3, 4], [d4, 5]] }] });
+  assert.equal(r.xs.length, 5);
+  assert.equal(r.xs[0], d0);
+  assert.deepEqual(r.ys[0], [1, 2, null, 4, 5]);
+});

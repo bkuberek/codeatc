@@ -1,0 +1,138 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const S = require('./selection.js');
+
+const owner = { kind: 'owner', id: 'owner', name: 'owner' };
+const worker = { kind: 'session', id: 'LANE-W', name: 'worker' };
+const boss = { kind: 'session', id: 'LANE-B', name: 'boss' };
+
+function msg(id, from, extra) {
+  return Object.assign({ id: id, from: from, to: owner, state: 'admitted', kind: 'instruction', created_at: 1000 }, extra || {});
+}
+
+test('awaiting is a session\'s unanswered message to the owner that no approval decides', () => {
+  assert.strictEqual(S.awaiting(msg('a', worker)), true);
+  assert.strictEqual(S.awaiting(msg('a', worker, { kind: 'notice' })), true, 'a notice of a session can be dismissed too');
+  assert.strictEqual(S.awaiting(msg('a', worker, { state: 'replied' })), false);
+  assert.strictEqual(S.awaiting(msg('a', { kind: 'system', id: 'console' })), false, 'a notice of the console waits for nobody');
+  assert.strictEqual(S.awaiting(msg('a', boss, { approval_pending: true })), false, 'only the decision answers an approval');
+  assert.strictEqual(S.awaiting(msg('a', owner, { to: worker, state: 'queued' })), false, 'the owner\'s own message');
+  assert.strictEqual(S.awaiting(null), false);
+});
+
+test('prune keeps what is selected and still waits, so a refresh keeps the selection but not an answered message', () => {
+  const list = [msg('a', worker), msg('b', worker, { state: 'replied' }), msg('c', boss)];
+  assert.deepStrictEqual(S.prune({ a: true, b: true, gone: true }, list), { a: true });
+  assert.deepStrictEqual(S.prune({ a: true }, []), {});
+});
+
+test('summary answers messages of one session together, with the newest as the one the answer replies to', () => {
+  const list = [
+    msg('c', worker, { created_at: 3000 }), msg('x', boss, { created_at: 2500 }), msg('b', worker, { created_at: 2000 }),
+    msg('a', worker, { created_at: 2000 }), msg('r', worker, { state: 'replied', created_at: 4000 }),
+  ];
+  const s = S.summary({ a: true, b: true, c: true, r: true }, list);
+  assert.deepStrictEqual(s.ids, ['c', 'b', 'a'], 'a message answered already drops out');
+  assert.strictEqual(s.count, 3);
+  assert.strictEqual(s.sender.id, 'LANE-W');
+  assert.strictEqual(s.newest, 'c');
+  assert.strictEqual(s.canAnswer, true);
+  assert.strictEqual(s.canMark, true);
+  assert.strictEqual(s.why, '');
+
+  const tie = S.summary({ a: true, b: true }, list);
+  assert.strictEqual(tie.newest, 'b', 'a tie of times goes to the larger ID, as the console orders them');
+});
+
+test('summary turns the answer off for two senders or an ended one, and keeps mark and dismiss', () => {
+  const list = [msg('a', worker), msg('x', boss)];
+  const mixed = S.summary({ a: true, x: true }, list);
+  assert.strictEqual(mixed.sender, null);
+  assert.strictEqual(mixed.canAnswer, false);
+  assert.strictEqual(mixed.canMark, true);
+  assert.match(mixed.why, /more than one session/);
+
+  const ended = S.summary({ a: true }, [msg('a', Object.assign({}, worker, { ended: true }))]);
+  assert.strictEqual(ended.canAnswer, false);
+  assert.strictEqual(ended.canMark, true);
+  assert.match(ended.why, /ended/);
+
+  const none = S.summary({}, list);
+  assert.strictEqual(none.count, 0);
+  assert.strictEqual(none.canMark, false);
+  assert.strictEqual(none.canAnswer, false);
+  assert.strictEqual(none.newest, '');
+});
+
+test('summary keeps to the limits of the routes', () => {
+  const many = [];
+  const picked = {};
+  for (let i = 0; i < S.MAX_MARK + 1; i++) { many.push(msg('m' + i, worker, { created_at: i })); picked['m' + i] = true; }
+  const over = S.summary(picked, many);
+  assert.strictEqual(over.canMark, false);
+  assert.strictEqual(over.canAnswer, false);
+  assert.match(over.why, /at most 100/);
+
+  const answerOnly = {};
+  for (let i = 0; i < S.MAX_ANSWER + 1; i++) answerOnly['m' + i] = true;
+  const fiftyOne = S.summary(answerOnly, many);
+  assert.strictEqual(fiftyOne.canMark, true);
+  assert.strictEqual(fiftyOne.canAnswer, false);
+  assert.match(fiftyOne.why, /at most 50/);
+});
+
+test('resolutionLabel names how the owner closed a message without a reply', () => {
+  assert.strictEqual(S.resolutionLabel({ state: 'replied', resolution: 'answered' }), 'answered elsewhere');
+  assert.strictEqual(S.resolutionLabel({ state: 'replied', resolution: 'dismissed' }), 'dismissed');
+  assert.strictEqual(S.resolutionLabel({ state: 'replied', reply: 'yes' }), '');
+  assert.strictEqual(S.resolutionLabel(undefined), '');
+});
+
+test('replyText drops the line of an answer to several messages, and nothing else', () => {
+  const a = '01MAD2YPT62K4QPNWVM3Q7G4JM', b = '01MAD2YPTHZ979PM4510TN5JMN';
+  assert.strictEqual(S.replyText('Answers ' + a + ', ' + b + '\n\nuse main'), 'use main');
+  assert.strictEqual(S.replyText('Answers ' + a + '\n\nuse main'), 'use main');
+  assert.strictEqual(S.replyText('Answers to your questions:\n\nuse main'), 'Answers to your questions:\n\nuse main');
+  assert.strictEqual(S.replyText('yes\n\nAnswers ' + a + '\n\nno'), 'yes\n\nAnswers ' + a + '\n\nno');
+  assert.strictEqual(S.replyText(undefined), '');
+});
+
+test('markOutcome says what a mark did in one sentence', () => {
+  const answer = { marked: 2, results: [
+    { id: 'a', result: 'marked' }, { id: 'b', result: 'marked' }, { id: 'c', result: 'unchanged' }, { id: 'd', result: 'skipped' },
+    { id: 'e', result: 'not_found' }, { id: 'f', result: 'not_found' },
+  ] };
+  assert.strictEqual(S.markOutcome(answer, 'answered'), '2 messages marked answered; 1 was closed already; 1 does not wait for you; 2 are gone.');
+  assert.strictEqual(S.markOutcome({ results: [{ id: 'a', result: 'marked' }] }, 'dismissed'), '1 message dismissed.');
+  assert.strictEqual(S.markOutcome({ results: [{ id: 'a', result: 'unchanged' }, { id: 'b', result: 'unchanged' }] }, 'dismissed'), '2 were closed already.');
+  assert.strictEqual(S.markOutcome({ results: [] }, 'answered'), 'Nothing changed.');
+});
+
+test('the message of an open owner request is not selected, marked or dismissed: its card on the Approvals page answers it', () => {
+  const base = { to: { kind: 'owner' }, from: { kind: 'session', id: 's1' }, state: 'admitted' };
+  assert.strictEqual(S.awaiting(base), true);
+  assert.strictEqual(S.awaiting(Object.assign({ request_id: 'R1', request_state: 'at_owner' }, base)), false);
+  assert.strictEqual(S.awaiting(Object.assign({ request_id: 'R1', request_state: 'at_coordinator' }, base)), false);
+  assert.strictEqual(S.openRequest(Object.assign({ request_id: 'R1', request_state: 'answered' }, base)), false);
+  assert.strictEqual(S.openRequest(base), false);
+  const m = Object.assign({ id: 'a', request_id: 'R1', request_state: 'at_owner' }, base);
+  assert.deepStrictEqual(S.prune({ a: true }, [m]), {});
+  assert.strictEqual(S.summary({ a: true }, [m]).count, 0);
+});
+
+test('canReply is a session\'s message to the owner: a notice of the console has nobody to answer it', () => {
+  assert.strictEqual(S.canReply(msg('a', worker)), true);
+  assert.strictEqual(S.canReply(msg('a', worker, { state: 'replied' })), true, 'a message answered already can be answered again');
+  assert.strictEqual(S.canReply(msg('a', boss, { approval_pending: true })), true, 'a pending approval\'s request reaches its coordinator');
+  assert.strictEqual(S.canReply(msg('a', { kind: 'system', id: 'console', name: 'console' }, { kind: 'notice' })), false);
+  assert.strictEqual(S.canReply(msg('a', owner, { to: worker, state: 'queued' })), false, 'the owner\'s own message');
+  assert.strictEqual(S.canReply(null), false);
+});
+
+test('a refresh of the inbox asks for every message loaded, the older pages too, within the route\'s limit', () => {
+  assert.strictEqual(S.refreshLimit(0, 50, 1000), 50, 'the first load is one page');
+  assert.strictEqual(S.refreshLimit(30, 50, 1000), 50, 'never less than a page');
+  assert.strictEqual(S.refreshLimit(150, 50, 1000), 150, 'three pages loaded are three pages read again');
+  assert.strictEqual(S.refreshLimit(1700, 50, 1000), 1000);
+});

@@ -1,0 +1,27 @@
+# Written by atcd setup. Run `atcd setup` again to change this unit and `atcd teardown` to remove it. Setup never
+# overwrites, and teardown never removes, a unit without the line above (docs/specs/deployment.md, "Setup and teardown").
+
+[Unit]
+Description=CodeATC machine daemon
+After=network-online.target
+Wants=network-online.target
+# An atcd that cannot start (not joined, a second process holding the lock) exits at once: ten starts in a minute stop
+# that loop, and `systemctl --user start atcd` starts it again once the cause is fixed.
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=simple
+EnvironmentFile={{.EnvFile}}
+# A user unit's own PATH finds neither the mise shims nor Homebrew; the tools atcd starts inherit this one.
+Environment={{.Path}}
+ExecStart={{.Binary}} run
+# The tmux server of managed sessions lives in this unit's control group: KillMode=process signals atcd alone, so a
+# stop or a restart of atcd ends no session.
+KillMode=process
+# atcd exits 0 on purpose when the machine joined again, so it restarts whatever the status.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

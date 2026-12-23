@@ -1,0 +1,211 @@
+package terminal
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+)
+
+// removal is one worktree to remove, whoever asked for it: the end of its session, atcd's start, the daily sweep or
+// the owner.
+type removal struct {
+	laneID     string
+	generation int
+	path       string
+	branch     string
+	checkout   string
+	force      bool
+}
+
+// removeRequested applies a worktree_removals item of desired state: the owner asked for it, with force after
+// confirming. What atcd knows of the lane's worktree from its own ledger fills in what the item leaves out.
+func (h *Handler) removeRequested(item protocol.WorktreeRemoval) {
+	r := removal{laneID: item.LaneID, generation: item.Generation, path: item.Path, force: item.Force}
+	if e, ok := h.ledger.get(item.LaneID); ok {
+		r.branch, r.checkout = e.Branch, e.Checkout
+		if r.generation < 1 {
+			r.generation = e.Generation
+		}
+	}
+	if r.generation < 1 {
+		r.generation = 1
+	}
+	h.removeWorktree(h.ctx, r)
+	h.markApplied(removalKey(item), "done")
+}
+
+// cleanWorktree is the cleanup that runs when a managed session with a worktree ends: all three checks of
+// terminal.md, "Worktrees", must pass, and a worktree that fails one is kept.
+func (h *Handler) cleanWorktree(ctx context.Context, laneID string) {
+	e, ok := h.ledger.get(laneID)
+	if !ok || e.WorktreePath == "" || e.Worktree == worktreeNone || e.State == stateLive {
+		return
+	}
+	h.removeWorktree(ctx, removal{
+		laneID: e.LaneID, generation: e.Generation, path: e.WorktreePath, branch: e.Branch, checkout: e.Checkout,
+	})
+}
+
+// removeWorktree runs the checks (unless the removal is forced), removes the worktree, and reports
+// session.worktree_removed or session.worktree_kept.
+func (h *Handler) removeWorktree(ctx context.Context, r removal) {
+	h.worktreeMu.Lock()
+	defer h.worktreeMu.Unlock()
+	env := h.baseEnvironment(ctx, true).list()
+
+	kept := func(reason, detail string) {
+		h.cfg.Logger.Info("a worktree was kept", "lane", r.laneID, "reason", reason)
+		h.emit(protocol.EventSessionWorktreeKept, r.laneID, r.generation, protocol.WorktreeKept{
+			Path: r.path, Reason: reason, Detail: truncate(detail, stderrLimit),
+		})
+		_, _ = h.ledger.update(r.laneID, func(e *entry) { e.Worktree = worktreeKept })
+	}
+
+	if _, err := os.Stat(r.path); errors.Is(err, fs.ErrNotExist) {
+		// Someone removed the directory: git only needs to forget the worktree.
+		if r.checkout != "" {
+			_, _ = h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "prune")
+		}
+		h.worktreeGone(r, false)
+		return
+	}
+	if r.checkout == "" {
+		checkout, err := h.mainCheckout(ctx, env, r.path)
+		if err != nil {
+			kept(protocol.KeptRemoveFailed, err.Error())
+			return
+		}
+		r.checkout = checkout
+	}
+	if r.branch == "" {
+		if head, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.path, "rev-parse", "--abbrev-ref", "HEAD"); err == nil && strings.TrimSpace(head) != "HEAD" {
+			r.branch = strings.TrimSpace(head)
+		}
+	}
+
+	if r.force {
+		// Forced removal skips the checks and keeps the branch.
+		if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "remove", "--force", r.path); err != nil {
+			kept(protocol.KeptRemoveFailed, err.Error())
+			return
+		}
+		h.worktreeGone(r, false)
+		return
+	}
+
+	// Check 1: no process has its working directory inside the path.
+	inUse, err := h.cwdInside(ctx, r.path)
+	switch {
+	case err != nil:
+		kept(protocol.KeptRemoveFailed, "the processes of the machine could not be checked: "+err.Error())
+		return
+	case inUse:
+		kept(protocol.KeptInUse, "a process has its working directory in the worktree")
+		return
+	}
+	// Check 2: nothing is uncommitted.
+	status, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.path, "status", "--porcelain")
+	switch {
+	case err != nil:
+		kept(protocol.KeptRemoveFailed, err.Error())
+		return
+	case strings.TrimSpace(status) != "":
+		kept(protocol.KeptUncommitted, "the worktree has uncommitted changes")
+		return
+	}
+	// Check 3: every commit of the branch is on a remote.
+	tip := r.branch
+	if tip == "" {
+		tip = "HEAD"
+	}
+	count, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.path, "rev-list", "--count", tip, "--not", "--remotes")
+	switch {
+	case err != nil:
+		kept(protocol.KeptRemoveFailed, err.Error())
+		return
+	case strings.TrimSpace(count) != "0":
+		kept(protocol.KeptUnpushed, fmt.Sprintf("%s commits of the branch are on no remote", strings.TrimSpace(count)))
+		return
+	}
+
+	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "remove", r.path); err != nil {
+		kept(protocol.KeptRemoveFailed, err.Error())
+		return
+	}
+	branchDeleted := false
+	if r.branch != "" {
+		// -d keeps a branch that is not merged.
+		_, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "branch", "-d", r.branch)
+		branchDeleted = err == nil
+	}
+	h.worktreeGone(r, branchDeleted)
+}
+
+// worktreeGone reports a removed worktree and updates the ledger: an entry whose session is closed has nothing left.
+func (h *Handler) worktreeGone(r removal, branchDeleted bool) {
+	h.cfg.Logger.Info("a worktree was removed", "lane", r.laneID, "branch_deleted", branchDeleted)
+	h.emit(protocol.EventSessionWorktreeRemoved, r.laneID, r.generation, protocol.WorktreeRemoved{Path: r.path, BranchDeleted: branchDeleted})
+	if e, ok := h.ledger.get(r.laneID); ok {
+		if e.State == stateClosed {
+			_ = h.ledger.forget(r.laneID)
+			return
+		}
+		_, _ = h.ledger.update(r.laneID, func(e *entry) { e.Worktree = worktreeNone })
+	}
+}
+
+// mainCheckout finds the checkout a worktree belongs to: the directory that holds the repository's .git.
+func (h *Handler) mainCheckout(ctx context.Context, env []string, path string) (string, error) {
+	out, err := h.git(ctx, env, h.cfg.Timing.GitLimit, path, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	common := strings.TrimSpace(out)
+	if filepath.Base(common) != ".git" {
+		return "", fmt.Errorf("the repository of %s has no checkout to remove the worktree from", path)
+	}
+	return filepath.Dir(common), nil
+}
+
+// cwdInside says whether any process has its working directory in dir or below it (Linux: /proc/*/cwd; macOS:
+// lsof -d cwd -Fn).
+func (h *Handler) cwdInside(ctx context.Context, dir string) (bool, error) {
+	want := resolvePath(dir)
+	inside := func(cwd string) bool {
+		cwd = filepath.Clean(strings.TrimSuffix(cwd, " (deleted)"))
+		return cwd == want || strings.HasPrefix(cwd, want+string(filepath.Separator))
+	}
+	if runtime.GOOS == "linux" {
+		entries, err := os.ReadDir("/proc")
+		if err != nil {
+			return false, err
+		}
+		for _, e := range entries {
+			if _, err := strconv.Atoi(e.Name()); err != nil {
+				continue
+			}
+			if cwd, err := os.Readlink(filepath.Join("/proc", e.Name(), "cwd")); err == nil && inside(cwd) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	out, err := h.cfg.Run(ctx, "lsof", "-w", "-d", "cwd", "-Fn")
+	if err != nil && !exitStatus(err) {
+		return false, err
+	}
+	for line := range strings.SplitSeq(string(out), "\n") {
+		if name, ok := strings.CutPrefix(line, "n"); ok && strings.HasPrefix(name, "/") && inside(name) {
+			return true, nil
+		}
+	}
+	return false, nil
+}

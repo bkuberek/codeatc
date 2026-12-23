@@ -1,0 +1,165 @@
+// The Settings page (console-api.md, "Web UI"): the runtime settings of the console, each machine's part in taking
+// workers, and the bootstrap settings, which the page shows and never changes. The calls are GET and PATCH
+// /v1/settings, the allow-workers route and PUT /v1/machines/{id}/worker-cap.
+(function (root) {
+  'use strict';
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive;
+  var h = U.h;
+
+  var GiB = 1024 * 1024 * 1024;
+  // atcd reports low memory below its own 4 GiB, whatever the console's floor (architecture.md, decision A8).
+  var ATCD_FLOOR = 4 * GiB;
+
+  // zoneNames is the browser's list of IANA zones, for the time zone field's suggestions.
+  function zoneNames() {
+    try { return (root.Intl && root.Intl.supportedValuesOf) ? root.Intl.supportedValuesOf('timeZone') : []; } catch (e) { return []; }
+  }
+
+  function gib(bytes) { return Math.round((bytes / GiB) * 10) / 10; }
+
+  function settingsView(host) {
+    var body = h('div', null, UI.loading());
+    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Settings' })));
+    host.appendChild(body);
+    var editing = false;
+
+    function load() {
+      if (editing) return Promise.resolve();
+      return Promise.all([API.settings(), API.machines()]).then(function (r) {
+        var restore = UI.captureState(body);
+        U.clear(body);
+        var live = (r[1].machines || []).filter(function (m) { return !m.revoked_at; });
+        body.appendChild(consolePanel(r[0], live));
+        body.appendChild(machinesPanel(r[0], live));
+        body.appendChild(thisConsolePanel(r[0]));
+        restore();
+      }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
+    }
+
+    // --- the runtime settings ---
+
+    function consolePanel(state, machines) {
+      var s = state.settings || {}, set = state.set || [], defaults = state.defaults || {};
+      var isSet = function (key) { return set.indexOf(key) >= 0; };
+      var errors = {};
+
+      function mark(key) {
+        if (!isSet(key)) return h('span', { class: 'badge badge-muted', text: 'default' });
+        if (key === 'time_zone') return null;
+        return h('a', { href: '#', class: 'reset', text: 'Reset', onclick: function (e) {
+          e.preventDefault();
+          var patch = {};
+          patch[key] = null;
+          save(patch);
+        } });
+      }
+
+      function row(key, label, control, extra) {
+        errors[key] = h('p', { class: 'form-error', role: 'alert' });
+        return h('div', { class: 'field setting' },
+          h('label', { text: label }, ' ', mark(key)), control, extra || null, errors[key]);
+      }
+
+      var zoneList = h('datalist', { id: 'zone-names' }, zoneNames().map(function (z) { return h('option', { value: z }); }));
+      var zone = h('input', { type: 'text', list: 'zone-names', autocomplete: 'off', spellcheck: 'false', 'data-focus-key': 'zone' });
+      zone.value = s.time_zone || '';
+      var cap = h('input', { type: 'number', min: '0', max: '100', step: '1', 'data-focus-key': 'cap' });
+      cap.value = s.default_worker_cap;
+      var floor = h('input', { type: 'number', min: '0', step: '0.1', 'data-focus-key': 'floor' });
+      floor.value = gib(s.memory_floor_bytes);
+      var floorNote = h('p', { class: 'note', text: 'A floor below 4 GiB does not lower atcd\'s own threshold: atcd still reports low memory below 4 GiB.' });
+      function showFloorNote() { floorNote.hidden = !(Number(floor.value) * GiB < ATCD_FLOOR); }
+      floor.addEventListener('input', showFloorNote);
+      showFloorNote();
+      var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
+      var current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
+      var coordinator = h('select', { 'data-focus-key': 'coordinator' },
+        [h('option', { value: '', text: 'None', selected: current === '' })].concat(machines.map(function (m) {
+          return h('option', { value: m.id, text: m.name, selected: m.id === current });
+        })));
+      var coordinatorNote = !current && s.default_coordinator_machine
+        ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
+        : null;
+
+      [zone, cap, floor, runs, coordinator].forEach(function (c) {
+        c.addEventListener('focus', function () { editing = true; });
+        c.addEventListener('blur', function () { editing = false; });
+      });
+
+      function changes() {
+        var patch = {};
+        if (zone.value.trim() && zone.value.trim() !== s.time_zone) patch.time_zone = zone.value.trim();
+        if (cap.value !== '' && Number(cap.value) !== s.default_worker_cap) patch.default_worker_cap = Number(cap.value);
+        if (floor.value !== '') {
+          var bytes = Math.round(Number(floor.value) * 10) * GiB / 10;
+          if (Math.abs(bytes - s.memory_floor_bytes) >= GiB / 20) patch.memory_floor_bytes = Math.round(bytes);
+        }
+        if (runs.checked !== !!s.new_machines_run_workers) patch.new_machines_run_workers = runs.checked;
+        if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
+        return patch;
+      }
+
+      function save(patch) {
+        Object.keys(errors).forEach(function (k) { errors[k].textContent = ''; });
+        if (!Object.keys(patch).length) { UI.toast('Nothing changed.'); return; }
+        API.updateSettings(patch).then(function () { editing = false; UI.toast('Settings saved.'); load(); }, function (err) {
+          // A refusal names its setting; a time zone refused because days were counted shows its message there.
+          var key = err.code === 'days_counted' ? 'time_zone' : Object.keys(patch).filter(function (k) { return (err.message || '').indexOf(k) >= 0; })[0];
+          if (key && errors[key]) errors[key].textContent = UI.messageOf(err);
+          else UI.toast(UI.messageOf(err), 'error');
+        });
+      }
+
+      return UI.panel('Console', h('div', { class: 'settings-form' },
+        zoneList,
+        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Days of usage are counted in this zone. It cannot change once the first day is counted.' })),
+        row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
+        row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
+        row('new_machines_run_workers', 'New machines run workers', runs),
+        row('default_coordinator_machine', 'Default coordinator machine', coordinator, coordinatorNote),
+        h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
+    }
+
+    // --- the machines ---
+
+    function machinesPanel(state, machines) {
+      var defaultCap = (state.settings || {}).default_worker_cap;
+      return UI.panel('Machines', UI.table([
+        { label: 'Machine', cls: 'main', cell: function (m) { return UI.link('#/machines/' + m.id, m.name); } },
+        { label: 'Runs workers', cell: function (m) {
+          var box = h('input', { type: 'checkbox', checked: !!m.allow_workers, 'aria-label': 'Runs workers', 'data-focus-key': 'runs-' + m.id });
+          box.addEventListener('change', function () {
+            UI.run(API.allowWorkers(m.id, box.checked), box.checked ? m.name + ' runs workers.' : m.name + ' runs no new workers.').then(load);
+          });
+          return box;
+        } },
+        { label: 'Worker cap', cell: function (m) {
+          var input = h('input', { type: 'number', min: '0', max: '100', step: '1', class: 'narrow', placeholder: String(defaultCap),
+            'aria-label': 'Worker cap of ' + m.name, 'data-focus-key': 'cap-' + m.id });
+          input.value = m.worker_cap === null || m.worker_cap === undefined ? '' : m.worker_cap;
+          input.addEventListener('focus', function () { editing = true; });
+          input.addEventListener('blur', function () { editing = false; });
+          var saveButton = h('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+            var value = input.value === '' ? null : Number(input.value);
+            UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(function () { editing = false; load(); });
+          } });
+          return h('span', { class: 'btn-row' }, input, h('span', { class: 'note', text: 'effective ' + m.effective_worker_cap }), saveButton);
+        } },
+      ], machines, { empty: 'No machine yet.' }));
+    }
+
+    // --- the bootstrap settings ---
+
+    function thisConsolePanel(state) {
+      var c = state.console || {};
+      return UI.panel('This console', h('div', null,
+        UI.facts([['Mode', c.mode], ['Access', c.access], ['Base URL', c.base_url], ['Version', c.version]]),
+        h('p', { class: 'note', text: 'These are set in the console\'s environment, and change only when it restarts.' })));
+    }
+
+    load();
+    return Live.watch({ types: ['console.settings_changed', 'machine.'], every: 30000 }, load);
+  }
+
+  root.LabSettings = { settingsView: settingsView };
+})(window);

@@ -1,0 +1,24 @@
+# Written by atc-tower setup. Run `atc-tower setup` again to change this unit and `atc-tower teardown` to remove it.
+# Setup never overwrites, and teardown never removes, a unit without the line above (docs/specs/deployment.md, "Setup and
+# teardown").
+
+[Unit]
+Description=CodeATC server
+After=network-online.target
+Wants=network-online.target
+# The console exits non-zero on a configuration error, and after a bounded retry when its database is away: thirty starts
+# in five minutes keep it trying through a slow database and still stop a loop that cannot end.
+StartLimitIntervalSec=300
+StartLimitBurst=30
+
+[Service]
+Type=simple
+# The console reads its configuration from the environment only; this file holds it.
+EnvironmentFile={{.EnvFile}}
+Environment={{.Path}}
+ExecStart={{.Binary}} serve
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

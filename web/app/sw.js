@@ -1,0 +1,102 @@
+// The service worker of the web UI (console-api.md, "Web UI"): what makes the console installable as an app, and the
+// page it shows when the phone cannot reach the console. It keeps the static shell only: the scripts, styles and
+// icons under /ui/, network first, so a release takes effect on the next load and the cache serves only when the
+// network fails. It never touches the API, the event streams, the attachments, the terminal's socket or a page:
+// pages go to the network, and only a failure becomes the offline page. The console serves this file at /sw.js with
+// the build's ID in place of the mark below, so each build has a cache of its own and removes the ones before it, and
+// the access provider's name in place of the other, which picks what the offline page asks the owner to check.
+'use strict';
+
+var BUILD = '__LAB_BUILD__';
+var ACCESS = '__LAB_ACCESS__';
+var PREFIX = 'lab-shell-';
+var CACHE = PREFIX + BUILD;
+
+// What the offline page needs, fetched when the worker installs.
+var SHELL = [
+  '/ui/usage/usage.css', '/ui/app/app.css', '/ui/brand/favicon.svg',
+  '/ui/brand/icon-192.png', '/ui/brand/icon-512.png', '/ui/brand/icon-maskable-192.png', '/ui/brand/icon-maskable-512.png',
+];
+
+// The static files: a plain file name below the UI's own directories, with no query. Nothing else is cached.
+var STATIC = /^\/ui\/(app|usage|vendor\/xterm|vendor\/uplot)\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+var OFFLINE_PAGE = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
+  '<meta name="color-scheme" content="light dark"><title>Offline · CodeATC</title>' +
+  '<link rel="stylesheet" href="/ui/usage/usage.css"><link rel="stylesheet" href="/ui/app/app.css"></head>' +
+  '<body class="offline-page"><main class="offline">' +
+  '<img class="offline-logo" src="/ui/brand/favicon.svg" alt="" width="72" height="72">' +
+  '<h1>CodeATC is out of reach</h1>' +
+  '<p>The phone could not reach the console, or the console did not answer. ' +
+  (ACCESS === 'tailscale' ? 'Check that Tailscale is on, then try again.' : 'Check that the console is running on this machine, then try again.') +
+  '</p>' +
+  '<a class="btn primary" href="">Try again</a>' +
+  '</main></body></html>\n';
+
+function offline() {
+  return new Response(OFFLINE_PAGE, {
+    status: 503,
+    headers: {
+      'Content-Type': 'text/html; charset=utf-8',
+      'Cache-Control': 'no-store',
+      'Content-Security-Policy': "default-src 'none'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+    },
+  });
+}
+
+self.addEventListener('install', function (event) {
+  // A file that cannot be fetched now (a lapsed session, say) is left out: the worker installs anyway.
+  event.waitUntil(caches.open(CACHE).then(function (cache) {
+    return Promise.all(SHELL.map(function (url) {
+      return fetch(url, { credentials: 'same-origin', cache: 'no-store' }).then(function (res) {
+        if (res.ok) return cache.put(url, res);
+        return null;
+      }, function () { return null; });
+    }));
+  }).then(function () { return self.skipWaiting(); }));
+});
+
+self.addEventListener('activate', function (event) {
+  event.waitUntil(caches.keys().then(function (keys) {
+    return Promise.all(keys.filter(function (k) { return k.indexOf(PREFIX) === 0 && k !== CACHE; }).map(function (k) { return caches.delete(k); }));
+  }).then(function () { return self.clients.claim(); }));
+});
+
+// A page is the network's answer; when there is none, or the console's proxy says the console is down, the offline
+// page. A redirect (to sign in) passes through as it came.
+function page(request) {
+  return fetch(request).then(function (res) {
+    return res.status === 502 || res.status === 503 || res.status === 504 ? offline() : res;
+  }, offline);
+}
+
+// A static file comes from the network and is kept; when the network fails, the kept copy answers.
+function shell(request) {
+  return fetch(request).then(function (res) {
+    if (res.ok && res.type === 'basic') {
+      var copy = res.clone();
+      caches.open(CACHE).then(function (cache) { return cache.put(request, copy); });
+    }
+    return res;
+  }, function (err) {
+    return caches.match(request, { cacheName: CACHE }).then(function (hit) {
+      if (hit) return hit;
+      throw err;
+    });
+  });
+}
+
+self.addEventListener('fetch', function (event) {
+  var request = event.request;
+  if (request.method !== 'GET') return;
+  var url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+  if (request.mode === 'navigate') {
+    // A file of a message opened in a tab, or any other route of the API, goes to the network untouched.
+    if (url.pathname.indexOf('/v1/') !== 0) event.respondWith(page(request));
+    return;
+  }
+  if (url.search || !STATIC.test(url.pathname)) return;
+  event.respondWith(shell(request));
+});

@@ -1,0 +1,11 @@
+{{define "tracker.goal"}}Work through the task records in {{.Tracker.Ref}} whose status is a to-do word and whose dependencies are done, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- Task files: {{.Tracker.Ref}} in {{if .Tracker.Root}}{{.Tracker.Root}}{{else}}the home repository{{end}} ({{if eq .Tracker.Layout "table"}}one table, a row per task{{else}}one file per task{{end}}){{end}}
+{{define "tracker.launch_arg"}}task ID, {{end}}
+{{define "tracker.find"}}1. Read the task records in {{.Tracker.Ref}}: a record is ready when its status is a to-do word and what it depends on is done.
+2. Choose one and claim it: set its status to in progress and its owner to the worker's handle ({{if eq .Tracker.Layout "table"}}its row's State cell{{else}}in its front matter{{end}}), commit that on the default branch's checkout, then launch. A record without a status gets one when it is first taken. You are the only writer of the records; workers report with atc_progress.
+{{end}}
+{{define "tracker.launch"}}the task ID, a branch named lab/<task-id>{{end}}
+{{define "tracker.progress"}}keeps its record's checklist on its branch, {{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the task ID, a state and a one-line note at each milestone{{end}}
+{{define "tracker.close"}} Then set the record's status to done with the merge commit, on the default branch.{{end}}
+{{define "tracker.rule"}} and its task files{{end}}

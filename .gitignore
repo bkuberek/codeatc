@@ -1,0 +1,20 @@
+# Build output
+/dist/
+/bin/
+/atc-tower
+/atcd
+/atc
+/lab
+*.exe
+*.test
+
+# Coverage
+coverage.out
+coverage.html
+*.coverprofile
+
+# Local state and secrets
+*.local.toml
+.env
+.atl/
+.claude/

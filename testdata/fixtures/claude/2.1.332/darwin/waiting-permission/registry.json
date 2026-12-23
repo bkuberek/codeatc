@@ -1,0 +1,27 @@
+{
+  "pid": 5155,
+  "sessionId": "dbc6dd03-9a74-4e45-8a06-ca5fadcd43c1",
+  "cwd": "/home/user/p4a1f2b/p33c9ef",
+  "startedAt": 1762620403762,
+  "procStart": "Sat Nov  8 16:46:43 2025",
+  "version": "2.1.332",
+  "peerProtocol": 1,
+  "peerFeatures": [
+    "notify_idle",
+    "reply_across_default_dirs",
+    "artifact_yield"
+  ],
+  "kind": "interactive",
+  "entrypoint": "cli",
+  "pidDomain": "darwin",
+  "asksForConvertedSkills": true,
+  "tmux": "p452615:@8.%8",
+  "messagingSocketPath": "/tmp/cc-socks/5155.sock",
+  "name": "<redacted>",
+  "nameSource": "user",
+  "nameSince": 1762620403766,
+  "status": "waiting",
+  "updatedAt": 1762620407585,
+  "statusUpdatedAt": 1762620407585,
+  "waitingFor": "permission prompt"
+}

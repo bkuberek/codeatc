@@ -1,0 +1,301 @@
+// The shell of the web UI: the top bar, the navigation with its badges, and the router. The pages are views that
+// draw into the main element and answer a function that stops what they started (event watches, streams). On a desk
+// the navigation is a row of links under the top bar; on a phone it is a tab bar at the bottom, with More for the
+// sections that do not fit, and the top bar carries the page's title and a back button on a page below a section.
+(function (root) {
+  'use strict';
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive;
+  var h = U.h;
+
+  var NAV = [
+    ['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/machines', 'Machines', 'machines'],
+    ['#/inbox', 'Inbox', 'inbox'], ['#/approvals', 'Approvals', 'approvals'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'], ['#/switches', 'Switches', 'switches'],
+    ['#/settings', 'Settings', 'settings'],
+  ];
+  // The tabs of a phone, and the sections of its More menu.
+  var TABS = [['#/', 'Sessions', 'sessions'], ['#/projects', 'Projects', 'projects'], ['#/inbox', 'Inbox', 'inbox'], ['#/machines', 'Machines', 'machines']];
+  var MORE = [['#/approvals', 'Approvals', 'approvals'], ['#/threads', 'Threads', 'threads'], ['#/schedules', 'Schedules', 'schedules'], ['#/usage', 'Usage', 'usage'],
+    ['#/switches', 'Switches', 'switches'], ['#/settings', 'Settings', 'settings']];
+
+  // The routes, in the order they are tried. A view is called with the main element and the named parts of the path.
+  // nav is the section the route belongs to. A route below a section has a title for the top bar and up, the page a
+  // back button returns to when the app was opened on it; a section's own page has neither and takes its title from
+  // its heading. immersive hides the tab bar, as the terminal page has none.
+  var ROUTES = [
+    { re: /^$/, nav: 'sessions', view: function (el) { return root.LabSessions.sessionsView(el); } },
+    { re: /^sessions\/([^/]+)\/pane$/, nav: 'sessions', title: 'Pane', immersive: true, up: function (m) { return '#/sessions/' + encodeURIComponent(m[1]); },
+      view: function (el, m) { return root.LabPane.paneView(el, { lane: m[1] }); } },
+    { re: /^sessions\/([^/]+)$/, nav: 'sessions', title: 'Session', up: '#/', view: function (el, m) { return root.LabSessions.sessionView(el, { lane: m[1] }); } },
+    { re: /^machines$/, nav: 'machines', view: function (el) { return root.LabMachines.machinesView(el); } },
+    { re: /^machines\/([^/]+)$/, nav: 'machines', title: 'Machine', up: '#/machines', view: function (el, m) { return root.LabMachines.machineView(el, { id: m[1] }); } },
+    { re: /^projects$/, nav: 'projects', view: function (el) { return root.LabProjects.projectsView(el); } },
+    { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
+    { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
+    { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
+    { re: /^threads\/([^/]+)$/, nav: 'inbox', title: 'Thread', up: '#/threads', view: function (el, m) { return root.LabMessages.threadView(el, { id: m[1] }); } },
+    { re: /^approvals$/, nav: 'approvals', view: function (el, m, q) { return root.LabControl.approvalsPage(el, q); } },
+    { re: /^schedules$/, nav: 'schedules', view: function (el) { return root.LabSchedules.schedulesView(el); } },
+    { re: /^schedules\/([^/]+)$/, nav: 'schedules', title: 'Schedule', up: '#/schedules', view: function (el, m) { return root.LabSchedules.scheduleView(el, { name: m[1] }); } },
+    { re: /^usage$/, nav: 'usage', view: function (el, m, q) { return root.LabControl.usageView(el, q); } },
+    { re: /^switches$/, nav: 'switches', view: function (el) { return root.LabControl.switchesView(el); } },
+    { re: /^settings$/, nav: 'settings', view: function (el) { return root.LabSettings.settingsView(el); } },
+  ];
+
+  function start() {
+    var app = document.getElementById('app');
+    var main = h('main', { class: 'view', id: 'view', tabindex: '-1' });
+    var liveDot = h('span', { class: 'live-dot', role: 'img', 'aria-label': 'Connecting to the live feed', title: 'Connecting to the live feed' });
+    var login = h('span', { class: 'login' });
+    var badges = {};
+    var navLinks = {};
+    var tabLinks = {};
+    var counts = { inbox: 0, approvals: 0, inboxTitle: '' };
+
+    // --- the top bar ---
+    var up = null;
+    var back = h('button', { class: 'bar-back', type: 'button', 'aria-label': 'Back', onclick: goBack }, UI.icon('back'));
+    var title = h('div', { class: 'bar-title' });
+    app.appendChild(h('header', { class: 'topbar' },
+      back,
+      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' },
+        h('img', { class: 'brand-logo', src: '/ui/brand/favicon.svg', alt: '', width: '28', height: '28' }), h('span', { class: 'brand-name', text: 'CodeATC' })),
+      title, h('span', { class: 'grow' }), liveDot, login,
+      h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
+
+    // --- the navigation of a desk ---
+    var nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, NAV.map(function (n) {
+      var badge = h('span', { class: 'nav-badge hidden' });
+      badges[n[2]] = [badge];
+      var a = h('a', { href: n[0] }, n[1], badge);
+      navLinks[n[2]] = a;
+      return a;
+    }));
+    app.appendChild(nav);
+    app.appendChild(main);
+
+    // --- the tab bar of a phone ---
+    function tab(node, name, label, iconName) {
+      var badge = h('span', { class: 'nav-badge tab-badge hidden' });
+      node.appendChild(h('span', { class: 'tab-icon' }, UI.icon(iconName), badge));
+      node.appendChild(h('span', { class: 'tab-label', text: label }));
+      (badges[name] = badges[name] || []).push(badge);
+      tabLinks[name] = node;
+      return node;
+    }
+    var moreButton = tab(h('button', { class: 'tab-item', type: 'button', 'aria-haspopup': 'dialog', onclick: openMore }), 'more', 'More', 'more');
+    app.appendChild(h('nav', { class: 'tabbar', 'aria-label': 'Sections' },
+      TABS.map(function (t) { return tab(h('a', { class: 'tab-item', href: t[0] }), t[2], t[1], t[2]); }), moreButton));
+
+    function signOut() {
+      API.signOut().then(function () { root.location.assign('/sign-in'); }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
+    }
+
+    // openMore shows the sections the tab bar has no room for, who is signed in, and signing out.
+    function openMore() {
+      var items = MORE.map(function (m) {
+        var count = m[2] === 'approvals' ? counts.approvals : 0;
+        return h('a', { class: 'sheet-item', href: m[0] }, UI.icon(m[2]), h('span', { class: 'grow', text: m[1] }),
+          count ? h('span', { class: 'nav-badge', text: count > 99 ? '99+' : String(count) }) : null);
+      });
+      UI.sheet('More', h('div', { class: 'sheet-menu' },
+        h('div', { class: 'sheet-account' },
+          h('img', { class: 'brand-logo', src: '/ui/brand/favicon.svg', alt: '', width: '36', height: '36' }),
+          h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }))),
+        h('nav', { class: 'sheet-list', 'aria-label': 'More sections' }, items),
+        h('button', { class: 'sheet-item danger-text', type: 'button', onclick: signOut }, UI.icon('signout'), h('span', { class: 'grow', text: 'Sign out' }))));
+    }
+
+    Live.onStatus(function (status) {
+      liveDot.className = 'live-dot ' + status;
+      var text = status === 'live' ? 'Live' : status === 'closed' ? 'The live feed is down' : 'Reconnecting to the live feed';
+      liveDot.title = text;
+      liveDot.setAttribute('aria-label', text);
+    });
+    API.session().then(function (s) { login.textContent = s.login; }, function () { /* a lost session was sent to sign in */ });
+
+    function setBadge(name, count) {
+      (badges[name] || []).forEach(function (b) {
+        b.textContent = count > 99 ? '99+' : String(count);
+        b.classList.toggle('hidden', !count);
+      });
+    }
+    // The inbox's badge counts the messages to the owner that the owner has not read; its tooltip also says how many
+    // instructions wait for an answer. The More tab carries the pending approvals and the requests at the owner, since Approvals is in its menu.
+    function refreshBadges() {
+      API.inbox(1).then(function (r) {
+        counts.inbox = r.unread || 0;
+        setBadge('inbox', counts.inbox);
+        var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
+        navLinks.inbox.title = tip;
+        tabLinks.inbox.title = tip;
+      }, function () { setBadge('inbox', 0); });
+      // The badge of Approvals and of More is the launch approvals pending plus the requests at the owner
+      // (owner-requests.md, "The Approvals page"); either read that fails counts as none.
+      Promise.all([
+        API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
+        API.requests({ limit: 1 }).then(function (r) { return r.at_owner || 0; }, function () { return 0; }),
+      ]).then(function (n) {
+        counts.approvals = root.LabRequests.badgeCount(n[0], n[1]);
+        setBadge('approvals', counts.approvals);
+        setBadge('more', counts.approvals);
+      });
+    }
+    refreshBadges();
+    Live.watch({ types: ['message.', 'approval.', 'request.', 'console.'], every: 60000 }, refreshBadges);
+    root.addEventListener('atc:inbox-read', refreshBadges);
+
+    // --- history: the back button goes back within the app, or up when the app was opened on this page ---
+    var stamp = 0;
+    function stampEntry() {
+      var state = root.history.state;
+      if (state && typeof state.lab === 'number') { stamp = state.lab; return; }
+      stamp += 1;
+      try { root.history.replaceState({ atc: stamp }, ''); } catch (e) { /* no history: up still works */ }
+    }
+    function goBack() {
+      var state = root.history.state;
+      if (state && typeof state.lab === 'number' && state.lab > first) root.history.back();
+      else if (up) root.location.hash = up;
+    }
+
+    // --- the title of a section's page follows its heading, which a view may change (the inbox counts what is new) ---
+    var titleWatch = null;
+    function followHeading(level) {
+      if (titleWatch) { titleWatch.disconnect(); titleWatch = null; }
+      var heading = main.querySelector('.page-head h1');
+      if (!heading) return;
+      function copy() { U.setText(title, heading.textContent.trim()); document.title = heading.textContent.trim() + ' · CodeATC'; }
+      copy();
+      if (level === 'top' && root.MutationObserver) {
+        titleWatch = new root.MutationObserver(copy);
+        titleWatch.observe(heading, { childList: true, characterData: true, subtree: true });
+      }
+    }
+
+    var cleanup = null;
+    function render() {
+      if (cleanup) { try { cleanup(); } catch (e) { /* a view that cannot stop is gone anyway */ } cleanup = null; }
+      U.clear(main);
+      stampEntry();
+      var raw = root.location.hash.replace(/^#\/?/, '');
+      var at = raw.indexOf('?');
+      var path = (at >= 0 ? raw.slice(0, at) : raw).replace(/\/+$/, '');
+      var query = parseQuery(at >= 0 ? raw.slice(at + 1) : '');
+      var found = null, match = null;
+      ROUTES.some(function (r) {
+        var m = r.re.exec(path);
+        if (m) { found = r; match = m; return true; }
+        return false;
+      });
+      var name = found ? found.nav : '';
+      Object.keys(navLinks).forEach(function (k) { navLinks[k].classList.toggle('active', k === name); });
+      Object.keys(tabLinks).forEach(function (k) {
+        var on = k === name || (k === 'more' && !!name && !tabLinks[name]);
+        tabLinks[k].classList.toggle('active', on);
+        if (on && k !== 'more') tabLinks[k].setAttribute('aria-current', 'page'); else tabLinks[k].removeAttribute('aria-current');
+      });
+      up = found && found.up ? (typeof found.up === 'function' ? found.up(decodeParts(match)) : found.up) : null;
+      var level = found && !found.up ? 'top' : 'below';
+      main.setAttribute('data-level', level);
+      document.body.classList.toggle('has-up', !!up);
+      document.body.classList.toggle('immersive', !!(found && found.immersive));
+      title.textContent = found ? (found.title || '') : 'Not found';
+      enter();
+      if (!found) {
+        main.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Not found' })));
+        main.appendChild(h('p', null, 'There is no such page. ', UI.link('#/', 'Back to the sessions')));
+        followHeading('top');
+        return;
+      }
+      try {
+        var stop = found.view(main, decodeParts(match), query);
+        cleanup = typeof stop === 'function' ? stop : null;
+      } catch (e) {
+        main.appendChild(UI.errorBox(e));
+      }
+      if (level === 'top') followHeading(level); else document.title = (found.title || 'CodeATC') + ' · CodeATC';
+      root.scrollTo(0, 0);
+    }
+    // enter plays the short fade of a page that opens; a live refresh of the same page does not.
+    function enter() {
+      main.classList.remove('entering');
+      void main.offsetWidth; // restart the animation
+      main.classList.add('entering');
+    }
+    main.addEventListener('animationend', function () { main.classList.remove('entering'); });
+
+    // parseQuery reads the query of the hash (#/inbox?project=x&unread=1), which a view's filters live in.
+    function parseQuery(text) {
+      var out = {};
+      text.split('&').forEach(function (pair) {
+        if (!pair) return;
+        var eq = pair.indexOf('=');
+        var k = eq >= 0 ? pair.slice(0, eq) : pair, v = eq >= 0 ? pair.slice(eq + 1) : '';
+        try { out[decodeURIComponent(k)] = decodeURIComponent(v.replace(/\+/g, ' ')); } catch (e) { /* a broken pair is left out */ }
+      });
+      return out;
+    }
+    function decodeParts(m) {
+      var out = m.slice();
+      for (var i = 1; i < out.length; i++) out[i] = decodeURIComponent(out[i]);
+      return out;
+    }
+
+    var first = root.history.state && typeof root.history.state.lab === 'number' ? root.history.state.lab : 1;
+    stamp = first - 1;
+    root.addEventListener('hashchange', render);
+    render();
+    watchScroll();
+    watchKeyboard();
+    registerWorker();
+  }
+
+  // watchScroll gives the top bar its shadow once the page has scrolled under it.
+  function watchScroll() {
+    var bar = document.querySelector('.topbar');
+    var frame = 0;
+    function update() { frame = 0; bar.classList.toggle('scrolled', (root.scrollY || 0) > 4); }
+    root.addEventListener('scroll', function () { if (!frame) frame = root.requestAnimationFrame(update); }, { passive: true });
+    update();
+  }
+
+  // watchKeyboard marks the page while a phone's keyboard is up, which hides the tab bar: a field has the focus and the
+  // visible height has shrunk (Chrome shrinks the window under interactive-widget=resizes-content, Safari only the
+  // visual viewport). A browser that reports neither hides the bar while a field has the focus.
+  function watchKeyboard() {
+    var vv = root.visualViewport;
+    var tallest = 0, width = 0;
+    function typing() {
+      var el = document.activeElement;
+      if (!el || el === document.body) return false;
+      if (el.isContentEditable) return true;
+      if (el.tagName === 'TEXTAREA') return !el.readOnly;
+      if (el.tagName !== 'INPUT' || el.readOnly) return false;
+      return !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/.test(el.type);
+    }
+    function update() {
+      var height = Math.min(root.innerHeight, vv ? vv.height : root.innerHeight);
+      if (root.innerWidth !== width) { width = root.innerWidth; tallest = 0; }
+      var editing = typing();
+      if (!editing || !tallest) tallest = Math.max(tallest, height);
+      document.body.classList.toggle('kb-open', editing && (!vv || tallest - height > 120));
+    }
+    function soon() { root.setTimeout(update, 0); }
+    document.addEventListener('focusin', soon);
+    document.addEventListener('focusout', soon);
+    root.addEventListener('resize', update);
+    if (vv) vv.addEventListener('resize', update);
+    update();
+  }
+
+  // registerWorker installs the service worker (/sw.js), which makes the console installable and shows a page of its
+  // own when the console cannot be reached. The console works the same without it.
+  function registerWorker() {
+    var nav = root.navigator;
+    if (!nav.serviceWorker || !root.isSecureContext) return;
+    function register() { nav.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch(function () { /* not installable */ }); }
+    if (document.readyState === 'complete') register(); else root.addEventListener('load', register);
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+})(window);

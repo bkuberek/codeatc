@@ -1,0 +1,11 @@
+{
+  "sessions": [
+    {
+      "lane_id": "01JF2K3M4N5P6Q7R8S9T0V1W2X", "name": "ropeshift coordinator", "provider": "codex", "machine": "alpha", "project": "ropeshift",
+      "role": "coordinator", "kind": "managed", "state": "idle", "context_pct": 42.5, "can_receive": true, "route": "codex_queue",
+      "addresses": ["coordinator:ropeshift", "name:ropeshift coordinator", "lane:01JF2K3M4N5P6Q7R8S9T0V1W2X"], "self": true
+    }
+  ],
+  "projects": [{"slug": "ropeshift", "broadcast": "project:ropeshift", "coordinator": "coordinator:ropeshift", "live": 3, "paused": true}],
+  "owner": "owner"
+}

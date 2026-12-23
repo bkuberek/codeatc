@@ -1,0 +1,17 @@
+{
+  "provider": "claude",
+  "version": "2.1.346",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "registry.json",
+    "transcript.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 87,
+  "case": "idle",
+  "os": "linux",
+  "note": "bypass mode, idle after a finished turn",
+  "normalized": "ps.txt normalized by T5: start key column filled from the registry's procStart."
+}

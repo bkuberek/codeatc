@@ -1,0 +1,30 @@
+{
+  "daily": [
+    {
+      "date": "2026-12-12",
+      "inputTokens": 5200, "outputTokens": 41000, "cacheCreationTokens": 120000, "cacheReadTokens": 2400000,
+      "totalTokens": 2566200, "totalCost": 9.75,
+      "modelsUsed": ["claude-opus-5-5", "claude-haiku-5-5"],
+      "modelBreakdowns": [
+        {"modelName": "claude-opus-5-5", "inputTokens": 4000, "outputTokens": 38000, "cacheCreationTokens": 100000, "cacheReadTokens": 2000000, "cost": 9.1},
+        {"modelName": "claude-haiku-5-5", "inputTokens": 1200, "outputTokens": 3000, "cacheCreationTokens": 20000, "cacheReadTokens": 400000, "cost": 0.65}
+      ]
+    },
+    {
+      "date": "2026-12-13",
+      "inputTokens": 100, "outputTokens": 200, "cacheCreationTokens": 300, "cacheReadTokens": 400,
+      "totalTokens": 1000, "totalCost": 0.5,
+      "modelsUsed": ["claude-opus-5-5"],
+      "modelBreakdowns": [
+        {"modelName": "claude-opus-5-5", "inputTokens": 100, "outputTokens": 200, "cacheCreationTokens": 300, "cacheReadTokens": 400}
+      ]
+    },
+    {
+      "date": "2026-12-14",
+      "inputTokens": 7, "outputTokens": 8, "cacheCreationTokens": 0, "cacheReadTokens": 0,
+      "totalTokens": 15, "totalCost": 0.01,
+      "modelsUsed": ["claude-opus-5-5"]
+    }
+  ],
+  "totals": {"inputTokens": 5307, "outputTokens": 41208, "totalCost": 10.26}
+}

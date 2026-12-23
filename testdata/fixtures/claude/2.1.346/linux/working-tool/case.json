@@ -1,0 +1,17 @@
+{
+  "provider": "claude",
+  "version": "2.1.346",
+  "registry_status": "busy",
+  "waitingFor_present": false,
+  "files": [
+    "registry.json",
+    "transcript.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 76,
+  "case": "working-tool",
+  "os": "linux",
+  "note": "bypass mode, Bash tool running a 25 s python wait",
+  "normalized": "ps.txt normalized by T5: start key column filled from the registry's procStart."
+}

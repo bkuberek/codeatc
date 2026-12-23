@@ -1,0 +1,143 @@
+#!/bin/sh
+# A fake `systemctl --user` for the tests of setup (docs/specs/deployment.md, "Setup and teardown", Tests). It never
+# runs the real systemctl or any other service manager: it keeps its state in $FAKE_SYSTEMD_STATE and records every
+# call in calls.log there.
+#
+# start and restart run the unit's ExecStart in the background, with its EnvironmentFile sourced and its
+# Environment=PATH set, from a clean environment that keeps only what a user manager gives (HOME, USER, LOGNAME,
+# XDG_RUNTIME_DIR) and TMUX_TMPDIR, so that a test's tmux stays in the test's directory. The process's PID goes to
+# run/<unit>.pid and its output to run/<unit>.log. stop, restart and disable --now signal that PID alone, as
+# KillMode=process does. is-active and is-enabled answer from the state.
+#
+# It reads the units that setup renders: ExecStart= and Environment= in double quotes with %% and $$, and an
+# EnvironmentFile= without quotes. FAKE_SYSTEMD_NO_BUS=1 answers every call as a machine without a user manager does.
+set -u
+
+state=${FAKE_SYSTEMD_STATE:?FAKE_SYSTEMD_STATE names the directory of the fake systemctl}
+mkdir -p "$state/enabled" "$state/run"
+printf '%s\n' "$*" >>"$state/calls.log"
+
+if [ "${1:-}" != "--user" ]; then
+	echo "fake systemctl: only --user is supported" >&2
+	exit 64
+fi
+shift
+if [ -n "${FAKE_SYSTEMD_NO_BUS:-}" ]; then
+	echo "Failed to connect to user scope bus via local transport: No such file or directory" >&2
+	exit 1
+fi
+
+unitdir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+command=${1:-}
+[ $# -gt 0 ] && shift
+
+pid_of() {
+	[ -f "$state/run/$1.pid" ] && cat "$state/run/$1.pid"
+}
+
+active() {
+	pid=$(pid_of "$1") || return 1
+	[ -n "$pid" ] && kill -0 "$pid" 2>/dev/null
+}
+
+# setting prints the value of the first Key= line of a unit.
+setting() {
+	sed -n "s/^$2=//p" "$1" | head -n 1
+}
+
+start() {
+	unit=$1 file="$unitdir/$1"
+	if [ ! -f "$file" ]; then
+		echo "Failed to start $unit: Unit $unit not found." >&2
+		return 5
+	fi
+	active "$unit" && return 0
+	envfile=$(setting "$file" EnvironmentFile | sed 's/%%/%/g')
+	# The quoted words of systemd read as the shell's double quotes once %% is % and $ and ` expand nothing. (A $$ in
+	# an argument would stay $$ here; the units have no argument with one.)
+	execline=$(setting "$file" ExecStart | sed -e 's/%%/%/g' -e 's/[$`]/\\&/g')
+	pathline=$(setting "$file" Environment | sed -e 's/%%/%/g' -e 's/[$`]/\\&/g')
+	eval "set -- $pathline"
+	pathassign=${1:-PATH=/usr/bin:/bin}
+	eval "set -- $execline"
+	(
+		cd "$HOME" || exit 1
+		# shellcheck disable=SC2016 # the inner shell expands its own arguments
+		exec env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-${USER:-}}" \
+			XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-}" TMUX_TMPDIR="${TMUX_TMPDIR:-}" \
+			/bin/sh -c 'if [ -n "$0" ]; then set -a; . "$0" || exit 1; set +a; fi; export "$1"; shift; exec "$@"' \
+			"$envfile" "$pathassign" "$@"
+	) </dev/null >>"$state/run/$unit.log" 2>&1 &
+	echo $! >"$state/run/$unit.pid"
+}
+
+stop() {
+	unit=$1
+	pid=$(pid_of "$unit") || return 0
+	if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+		kill -TERM "$pid" 2>/dev/null
+		i=0
+		while kill -0 "$pid" 2>/dev/null && [ $i -lt 100 ]; do
+			sleep 0.1
+			i=$((i + 1))
+		done
+		kill -KILL "$pid" 2>/dev/null
+	fi
+	rm -f "$state/run/$unit.pid"
+}
+
+case "$command" in
+daemon-reload | reset-failed)
+	;;
+is-active)
+	if active "$1"; then
+		echo active
+		exit 0
+	fi
+	echo inactive
+	exit 3
+	;;
+is-enabled)
+	if [ -e "$state/enabled/$1" ]; then
+		echo enabled
+		exit 0
+	fi
+	if [ -f "$unitdir/$1" ]; then
+		echo disabled
+		exit 1
+	fi
+	echo "Failed to get unit file state for $1: No such file or directory" >&2
+	exit 1
+	;;
+enable)
+	if [ ! -f "$unitdir/$1" ]; then
+		echo "Failed to enable unit: Unit file $1 does not exist." >&2
+		exit 1
+	fi
+	: >"$state/enabled/$1"
+	;;
+disable)
+	now=
+	if [ "${1:-}" = --now ]; then
+		now=1
+		shift
+	fi
+	rm -f "$state/enabled/$1"
+	[ -n "$now" ] && stop "$1"
+	;;
+start)
+	start "$1" || exit $?
+	;;
+stop)
+	stop "$1"
+	;;
+restart)
+	stop "$1"
+	start "$1" || exit $?
+	;;
+*)
+	echo "fake systemctl: $command is not supported" >&2
+	exit 64
+	;;
+esac
+exit 0

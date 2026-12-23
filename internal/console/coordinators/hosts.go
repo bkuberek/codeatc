@@ -1,0 +1,252 @@
+package coordinators
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+
+	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+// hosts is what atc_hosts shows: every live machine with its state, memory, sessions and workers, and each
+// provider's CLI and subscription windows on the machine's login (coordinators.md, "Tools").
+func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
+	out := protocol.Hosts{Hosts: []protocol.Host{}}
+	var err error
+	if out.HandsOff, err = m.st.HandsOff(ctx); err != nil {
+		return out, err
+	}
+	machines, err := m.st.ListMachines(ctx, false)
+	if err != nil {
+		return out, err
+	}
+	windows, err := m.st.LatestProviderWindows(ctx)
+	if err != nil {
+		return out, err
+	}
+	settings, err := m.consoleSettings(ctx)
+	if err != nil {
+		return out, err
+	}
+	now := m.nowMs()
+	for _, machine := range machines {
+		h := protocol.Host{
+			ID: machine.ID, Name: machine.Name, Status: "unreachable", CapacityAvailable: machine.CapacityAvailable,
+			AllowWorkers: machine.AllowWorkers, WorkerCap: store.EffectiveWorkerCap(machine, settings), Providers: []protocol.HostCLI{},
+		}
+		if machine.Reachable {
+			h.Status = "reachable"
+		}
+		var clis []protocol.ProviderInfo
+		if r := report(machine); r != nil {
+			h.MemoryPressure, h.MemoryAvailableBytes = r.Machine.MemoryPressure, r.Machine.MemoryAvailableBytes
+			h.Load1, h.Cores, clis = r.Machine.Load1, r.Machine.Cores, r.Providers
+		}
+		if len(clis) == 0 {
+			clis = manifestProviders(machine.Manifest)
+		}
+		for _, cli := range clis {
+			h.Providers = append(h.Providers, protocol.HostCLI{
+				Provider: cli.Provider, Present: cli.Present, Version: cli.Version, SignIn: cli.SignIn,
+				Windows: hostWindows(windows, machine.ID, cli.Provider, now),
+			})
+		}
+		if h.LiveSessions, err = m.st.CountSessions(ctx, store.SessionFilter{MachineID: machine.ID, Live: true}); err != nil {
+			return out, err
+		}
+		if h.Workers, err = m.liveWorkers(ctx, store.SessionFilter{MachineID: machine.ID}); err != nil {
+			return out, err
+		}
+		if h.Blocked, err = m.machineBlocks(ctx, machine); err != nil {
+			return out, err
+		}
+		if h.Blocked == nil {
+			h.Blocked = []string{}
+		}
+		out.Hosts = append(out.Hosts, h)
+	}
+	return out, nil
+}
+
+// manifestProviders is the providers of a session-open manifest, for a machine that has not reported yet.
+func manifestProviders(raw json.RawMessage) []protocol.ProviderInfo {
+	var manifest protocol.Manifest
+	if len(raw) == 0 || json.Unmarshal(raw, &manifest) != nil {
+		return nil
+	}
+	return manifest.Providers
+}
+
+// hostWindows is the newest reading of each window of a provider on a machine. A reading past its reset has no
+// use: its used and headroom percentages are null.
+func hostWindows(windows []store.ProviderWindow, machineID, provider string, now int64) []protocol.HostWindow {
+	out := []protocol.HostWindow{}
+	for _, w := range windows {
+		if w.MachineID != machineID || w.Provider != provider {
+			continue
+		}
+		hw := protocol.HostWindow{Window: w.WindowName, Freshness: w.Freshness(now), ResetsAt: deref(w.ResetsAt), ObservedAt: w.ObservedAt}
+		if hw.Freshness != store.WindowExpired {
+			used, headroom := w.UsedPct, 100-w.UsedPct
+			hw.UsedPct, hw.HeadroomPct = &used, &headroom
+		}
+		out = append(out, hw)
+	}
+	slices.SortFunc(out, func(a, b protocol.HostWindow) int {
+		if a.Window < b.Window {
+			return -1
+		}
+		if a.Window > b.Window {
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// getHosts is the route atcd forwards atc_hosts to. Any caller may read it: it acts as no one.
+func (m *Module) getHosts(w http.ResponseWriter, r *http.Request, _ store.Machine) error {
+	hosts, err := m.hosts(r.Context())
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, hosts)
+	return nil
+}
+
+// getOwnerHosts is `GET /v1/hosts`: the same view for the owner's browser.
+func (m *Module) getOwnerHosts(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
+	hosts, err := m.hosts(r.Context())
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, hosts)
+	return nil
+}
+
+// settings is what atc_project shows of a project: its settings, its limits and what it uses of them now.
+func (m *Module) settings(ctx context.Context, p store.Project) (protocol.ProjectSettings, error) {
+	names, err := m.machineNames(ctx)
+	if err != nil {
+		return protocol.ProjectSettings{}, err
+	}
+	consoleSettings, err := m.consoleSettings(ctx)
+	if err != nil {
+		return protocol.ProjectSettings{}, err
+	}
+	// Where a new coordinator would start when the project names no machine: the default coordinator machine, or
+	// the only live machine; empty when there is none.
+	defaultMachine := ""
+	if machine, err := m.st.DefaultCoordinatorMachine(ctx); err == nil {
+		defaultMachine = machine.Name
+	} else if !errors.Is(err, store.ErrNotFound) {
+		return protocol.ProjectSettings{}, err
+	}
+	out := protocol.ProjectSettings{
+		ID: p.ID, Slug: p.Slug, Name: p.Name, Repositories: []protocol.ProjectRepository{},
+		TrackerKind: p.TrackerKind, TrackerRef: deref(p.TrackerRef), MemoryKind: p.MemoryKind, MemoryRef: deref(p.MemoryRef), Autonomy: p.Autonomy,
+		Paused: p.Paused, MergePolicy: p.MergePolicy,
+		Coordinator: protocol.ProjectCoordinator{
+			Provider: deref(p.CoordinatorProvider), Model: deref(p.CoordinatorModel), LaneID: deref(p.CoordinatorLaneID),
+			Machine: defaultMachine, Address: protocol.AddressCoordinator + p.Slug,
+		},
+		Limits: protocol.ProjectLimits{
+			MaxWorkers: p.MaxWorkers, Machines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
+			LaunchesPerHour: p.LaunchesPerHour, MemoryFloorBytes: consoleSettings.MemoryFloorBytes, WorkersPerMachine: map[string]int{},
+		},
+	}
+	if p.CoordinatorMachineID != nil {
+		out.Coordinator.Machine = names[*p.CoordinatorMachineID]
+	}
+	// The coordinator the project has, launched or adopted, says where it runs; the settings say where a new one would.
+	current, err := m.currentCoordinator(ctx, p)
+	if err != nil {
+		return out, err
+	}
+	if current != nil {
+		out.Coordinator.Provider, out.Coordinator.Machine = current.Provider, names[current.MachineID]
+		if model := deref(current.Model); model != "" {
+			out.Coordinator.Model = model
+		}
+	}
+	// The names of earlier releases, kept until v0.3.0 for an earlier atc project (worker-protocol.md, "Issue
+	// references across versions").
+	if p.TrackerKind == "beads" {
+		out.BeadsDatabase = out.TrackerRef
+	}
+	if p.MemoryKind == "engram" {
+		out.EngramProject = out.MemoryRef
+	}
+	repos, _, _, err := briefRepositories(ctx, m.st.Queries, p, store.Machine{})
+	if err != nil {
+		return out, err
+	}
+	for _, r := range repos {
+		if r.Home {
+			out.RepoURL, out.DefaultBranch = r.RepoURL, r.DefaultBranch
+		}
+		out.Repositories = append(out.Repositories, protocol.ProjectRepository{
+			Slug: r.Slug, Name: r.Name, RepoURL: r.RepoURL, DefaultBranch: r.DefaultBranch, Home: r.Home,
+		})
+	}
+	views, err := m.folderViews(ctx, []string{p.ID}, names)
+	if err != nil {
+		return out, err
+	}
+	out.Folders = []protocol.ProjectFolder{}
+	for _, f := range views[p.ID] {
+		pf := protocol.ProjectFolder{Slug: f.Slug, Name: f.Name, Purpose: f.Purpose, Description: f.Description, Access: f.Access,
+			Attach: f.Attach, GitPush: f.GitPush, Paths: map[string]string{}}
+		for _, path := range f.Paths {
+			pf.Paths[path.Machine] = path.Path
+		}
+		out.Folders = append(out.Folders, pf)
+	}
+	roles, err := m.roleViews(ctx, []store.Project{p}, names)
+	if err != nil {
+		return out, err
+	}
+	out.Roles = []protocol.ProjectRole{}
+	for _, r := range roles[p.ID] {
+		pr := protocol.ProjectRole{
+			Slug: r.Slug, Name: r.Name, Description: r.Description, Address: r.Address, Lifecycle: r.Lifecycle, Home: r.Home,
+			Provider: r.Provider, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			Sessions: []protocol.ProjectRoleSession{},
+		}
+		for _, s := range r.Sessions {
+			pr.Sessions = append(pr.Sessions, protocol.ProjectRoleSession{LaneID: s.LaneID, Handle: s.Handle, State: s.State, Machine: s.Machine})
+		}
+		out.Roles = append(out.Roles, pr)
+	}
+	all, err := m.st.ListMachines(ctx, true)
+	if err != nil {
+		return out, err
+	}
+	for _, id := range p.AllowedMachineIDs {
+		out.Limits.Machines = append(out.Limits.Machines, names[id])
+		for _, machine := range all {
+			if machine.ID == id {
+				out.Limits.WorkersPerMachine[names[id]] = store.EffectiveWorkerCap(machine, consoleSettings)
+			}
+		}
+	}
+	if out.HandsOff, err = m.st.HandsOff(ctx); err != nil {
+		return out, err
+	}
+	if out.LiveWorkers, err = m.liveWorkers(ctx, store.SessionFilter{ProjectID: p.ID}); err != nil {
+		return out, err
+	}
+	if out.LaunchesLastHour, err = m.launchesLastHour(ctx, p.ID); err != nil {
+		return out, err
+	}
+	pending, err := m.st.ListApprovals(ctx, store.ApprovalFilter{ProjectID: p.ID, State: store.ApprovalPending, Limit: 1000})
+	if err != nil {
+		return out, err
+	}
+	out.PendingApprovals = len(pending)
+	return out, nil
+}

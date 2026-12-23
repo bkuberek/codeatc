@@ -1,0 +1,18 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "shell",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "registry.json",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 92,
+  "case": "unknown-status",
+  "os": "darwin",
+  "note": "the registry status is one the parser does not know: the warning unknown_status, and the transcript tail decides",
+  "synthetic": true,
+  "derived_from": "working-tool"
+}

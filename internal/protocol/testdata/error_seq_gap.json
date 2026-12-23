@@ -1,0 +1,1 @@
+{"error": {"code": "seq_gap", "message": "events start after the stored high-water mark", "high_water": 0}}

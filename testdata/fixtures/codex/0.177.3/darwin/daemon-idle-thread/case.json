@@ -1,0 +1,26 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 36,
+  "created_by_cli_version": "0.177.3",
+  "running_cli_version": "codex-cli 0.177.3",
+  "lock_present": true,
+  "case": "daemon-idle-thread",
+  "os": "darwin",
+  "note": "an idle daemon thread with no client: it is not a session, and its rate-limit reading is still reported",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle",
+  "locks": [
+    {
+      "rollout": "rollout.jsonl",
+      "holders": [
+        53872
+      ]
+    }
+  ]
+}

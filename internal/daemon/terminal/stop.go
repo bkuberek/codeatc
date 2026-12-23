@@ -1,0 +1,196 @@
+package terminal
+
+import (
+	"context"
+	"errors"
+	"syscall"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/tmux"
+)
+
+// stopPoll is how often a stop looks at the process it waits for.
+const stopPoll = 50 * time.Millisecond
+
+// stopResult is how a stopped process ended.
+type stopResult struct {
+	endReason string
+	exitCode  *int
+	signal    string
+	// foreign is a pane that runs a process other than the one the console tracks. The stop leaves it alone, and
+	// its tmux session and worktree with it: closing the session would signal that process.
+	foreign bool
+	// session is the ID of the lane's tmux session, which the stop closes once it has reported the end. It is empty
+	// when the lane has no session any more.
+	session string
+}
+
+// stop applies one stop item (terminal.md, "Stop"). A managed session ends its process and then its tmux session
+// and cleans its worktree; an observed session loses its provider process and nothing else: atcd never kills a tmux
+// session, a pane or the shell around an observed process, and never touches its working directory.
+func (h *Handler) stop(item protocol.StopItem) {
+	ctx := h.ctx
+	var result stopResult
+	var err error
+	if item.Kind == protocol.KindManaged {
+		result, err = h.stopManaged(ctx, item)
+	} else {
+		result, err = h.stopObserved(ctx, item)
+	}
+	if err != nil {
+		if ctx.Err() == nil {
+			h.cfg.Logger.Error("a stop could not be carried out; it is tried again with the next snapshot", "lane", item.LaneID, "error", err)
+		}
+		return
+	}
+	stopped := protocol.SessionStopped{Mode: item.Mode, EndReason: result.endReason, ExitCode: result.exitCode, Signal: result.signal}
+	if !h.emit(protocol.EventSessionStopped, item.LaneID, item.Generation, stopped) {
+		return
+	}
+	h.markApplied(stopKey(item.LaneID, item.Generation), result.endReason)
+	h.cfg.Logger.Info("stopped", "lane", item.LaneID, "kind", item.Kind, "end_reason", result.endReason)
+
+	if item.Kind == protocol.KindManaged && !result.foreign {
+		// The console ended the lane on the event. The session is the one found by @lab_lane when the stop began,
+		// closed by its ID (the same session whatever a rename did to its name meanwhile); closing a session that is
+		// not there is not an error.
+		if result.session != "" {
+			if err := h.console.Close(ctx, result.session); err != nil && ctx.Err() == nil {
+				h.cfg.Logger.Warn("the tmux session of a stopped lane could not be closed", "lane", item.LaneID, "error", err)
+			}
+		}
+		if e, ok := h.ledger.get(item.LaneID); ok {
+			h.closeEntry(ctx, e)
+		}
+	}
+}
+
+// stopManaged is steps 1 to 3 for a managed session: find the lane's session by @lab_lane, read its pane, signal the
+// process atcd started, wait. The session is addressed by its ID from there on, so a rename during the wait of up to
+// 12 seconds does not read as a session that is gone.
+func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stopResult, error) {
+	if h.tmuxMissing() {
+		return stopResult{endReason: protocol.EndExited}, nil
+	}
+	var pane tmux.Pane
+	info, err := h.laneSession(ctx, item.LaneID)
+	if err == nil {
+		pane, err = h.console.Pane(ctx, info.ID)
+	}
+	switch {
+	case errors.Is(err, tmux.ErrNotFound):
+		// The session is gone, so is its process.
+		return stopResult{endReason: protocol.EndExited}, nil
+	case err != nil:
+		return stopResult{}, err
+	case pane.Dead:
+		result := deadResult(pane, protocol.EndExited)
+		result.session = info.ID
+		return result, nil
+	}
+	if pane.PID != item.PID || !h.startMatches(ctx, item.PID, item.ProcessStartedAt) {
+		// The process the console tracks is not the pane's any more: it ended, and this one is no business of the
+		// stop, nor is the session around it. Upkeep closes the session once its pane dies.
+		return stopResult{endReason: protocol.EndExited, foreign: true}, nil
+	}
+	end, err := h.terminate(ctx, item.Mode, item.PID, func() bool {
+		p, err := h.console.Pane(ctx, info.ID)
+		return err != nil || p.Dead
+	})
+	if err != nil {
+		return stopResult{}, err
+	}
+	// The pane learns how its process ended when tmux reaps it, a moment after the process is gone.
+	if p, err := h.console.Pane(ctx, info.ID); err == nil && p.Dead {
+		result := deadResult(p, end)
+		result.session = info.ID
+		return result, nil
+	}
+	return stopResult{endReason: end, session: info.ID}, nil
+}
+
+// deadResult describes a dead pane's process.
+func deadResult(pane tmux.Pane, endReason string) stopResult {
+	result := stopResult{endReason: endReason}
+	if pane.Exit.Signal != "" {
+		result.signal = string(pane.Exit.Signal)
+		return result
+	}
+	code := pane.Exit.Code
+	result.exitCode = &code
+	return result
+}
+
+// stopObserved is steps 2 to 4 applied to the provider process alone.
+func (h *Handler) stopObserved(ctx context.Context, item protocol.StopItem) (stopResult, error) {
+	if !h.processExists(item.PID) || !h.startMatches(ctx, item.PID, item.ProcessStartedAt) {
+		return stopResult{endReason: protocol.EndExited}, nil
+	}
+	end, err := h.terminate(ctx, item.Mode, item.PID, func() bool { return !h.processExists(item.PID) })
+	if err != nil {
+		return stopResult{}, err
+	}
+	return stopResult{endReason: end}, nil
+}
+
+// terminate sends SIGTERM (a graceful stop), waits StopGrace, sends SIGKILL, and waits KillWait; a "kill" stop
+// sends SIGKILL at once. It returns the end reason: stopped after SIGTERM, killed after SIGKILL.
+func (h *Handler) terminate(ctx context.Context, mode string, pid int, gone func() bool) (string, error) {
+	if mode != protocol.StopKill {
+		if err := signalProcess(pid, syscall.SIGTERM); err != nil {
+			return "", err
+		}
+		if h.waitFor(ctx, h.cfg.Timing.StopGrace, gone) {
+			return protocol.EndStopped, nil
+		}
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+	}
+	if err := signalProcess(pid, syscall.SIGKILL); err != nil {
+		return "", err
+	}
+	if !h.waitFor(ctx, h.cfg.Timing.KillWait, gone) && ctx.Err() != nil {
+		return "", ctx.Err()
+	}
+	return protocol.EndKilled, nil
+}
+
+// signalProcess signals a process. One that is gone already is not an error.
+func signalProcess(pid int, signal syscall.Signal) error {
+	if err := syscall.Kill(pid, signal); err != nil && !errors.Is(err, syscall.ESRCH) {
+		return err
+	}
+	return nil
+}
+
+// waitFor polls until done is true or the limit passes, and reports whether it was true.
+func (h *Handler) waitFor(ctx context.Context, limit time.Duration, done func() bool) bool {
+	deadline := time.Now().Add(limit)
+	for {
+		if done() {
+			return true
+		}
+		if time.Now().After(deadline) || !h.sleep(ctx, stopPoll) {
+			return false
+		}
+	}
+}
+
+// processExists says whether a process with this ID is there to be signaled.
+func (h *Handler) processExists(pid int) bool {
+	err := syscall.Kill(pid, 0)
+	return err == nil || errors.Is(err, syscall.EPERM)
+}
+
+// startMatches says whether the process with this ID started when the console says it did, so that a PID
+// another process reused is never signaled (terminal.md, "Stop", step 2).
+func (h *Handler) startMatches(ctx context.Context, pid int, startedAt int64) bool {
+	table, err := h.cfg.Procs.Table(ctx)
+	if err != nil {
+		return false
+	}
+	p, ok := table.Get(pid)
+	return ok && sameStart(p.StartedAt(), startedAt)
+}

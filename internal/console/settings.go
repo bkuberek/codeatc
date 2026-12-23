@@ -1,0 +1,428 @@
+package console
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/version"
+)
+
+// SettingsHook is a module that keeps state derived from a runtime setting. PATCH /v1/settings runs every
+// registered hook inside its transaction, after the upserts; a hook writes only its own rows, and its error rolls
+// the whole change back and is the answer (data-model.md, "Settings"). Settling the time zone at start runs no
+// hook.
+type SettingsHook interface {
+	SettingsChanged(ctx context.Context, tx *store.Tx, change SettingsChange) error
+}
+
+// SettingsCommitter is a SettingsHook that also acts once a change it saw has committed, such as waking a timer
+// that reads what the hook wrote.
+type SettingsCommitter interface {
+	SettingsCommitted(change SettingsChange)
+}
+
+// SettingsChange is what a hook sees of a change: the settings before and after, and the keys that changed.
+type SettingsChange struct {
+	Old, New store.Settings
+	Changed  []string
+}
+
+// Has reports whether the change touched a key.
+func (c SettingsChange) Has(key string) bool {
+	for _, k := range c.Changed {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// NoZoneButDaysCounted refuses a start with no zone stored, none in the environment, and days counted. Setup
+// gives the same message.
+const NoZoneButDaysCounted = "the time zone is not set and this console has counted days before: set " +
+	EnvTimeZone + " to the zone they were counted in (releases before this one used America/New_York) and start it again"
+
+// settleSettings reads the runtime settings into the store's memory and settles the time zone, at start and
+// before the console listens (deployment.md, "atc-tower serve", step 4). A failure that the environment must
+// cure wraps ErrConfig.
+func settleSettings(ctx context.Context, cfg Config, st *store.Store, o options) error {
+	unknown, err := st.LoadSettings(ctx, cfg.Mode == ModeLocal)
+	if err != nil {
+		return fmt.Errorf("read the settings: %w", err)
+	}
+	if len(unknown) > 0 {
+		o.logger.Warn("ignoring settings this release does not know", "keys", strings.Join(unknown, ","))
+	}
+	s, err := st.GetSettings(ctx)
+	if err != nil {
+		return fmt.Errorf("read the settings: %w", err)
+	}
+	switch {
+	case s.TimeZone != "" && cfg.TimeZone == s.TimeZone:
+		o.logger.Info("the time zone is stored: "+EnvTimeZone+" can be removed", "zone", s.TimeZone)
+		return nil
+	case s.TimeZone != "" && cfg.TimeZone != "":
+		o.logger.Warn(EnvTimeZone+" is ignored: the time zone is stored, and is changed in Settings", "zone", s.TimeZone)
+		return nil
+	case s.TimeZone != "":
+		return nil
+	case cfg.TimeZone != "":
+		if err := st.CheckTimeZone(ctx, cfg.TimeZone); err != nil {
+			if errors.Is(err, store.ErrInvalid) {
+				return fmt.Errorf("%w: %s names a time zone the database does not know", ErrConfig, EnvTimeZone)
+			}
+			return fmt.Errorf("check the time zone: %w", err)
+		}
+		zone, err := st.SettleTimeZone(ctx, cfg.TimeZone)
+		if err != nil {
+			return fmt.Errorf("store the time zone: %w", err)
+		}
+		o.logger.Info("the time zone is stored from "+EnvTimeZone, "zone", zone)
+		return nil
+	}
+	counted, err := st.DaysCounted(ctx)
+	if err != nil {
+		return fmt.Errorf("read the daily rollup: %w", err)
+	}
+	if counted {
+		return fmt.Errorf("%w: %s", ErrConfig, NoZoneButDaysCounted)
+	}
+	zone := o.machineZone()
+	if err := st.CheckTimeZone(ctx, zone); err != nil {
+		if !errors.Is(err, store.ErrInvalid) {
+			return fmt.Errorf("check the time zone: %w", err)
+		}
+		zone = "UTC"
+	}
+	if zone, err = st.SettleTimeZone(ctx, zone); err != nil {
+		return fmt.Errorf("store the time zone: %w", err)
+	}
+	o.logger.Warn("the time zone was not set: using this machine's; change it in Settings before the first night", "zone", zone)
+	return nil
+}
+
+// MachineZone is the zone of the machine the console runs on: TZ when it names a zone that loads, else the zone
+// /etc/localtime links to, else UTC. Setup stores it for a new install that names no zone.
+func MachineZone() string {
+	if tz := strings.TrimPrefix(os.Getenv("TZ"), ":"); tz != "" && tz != "Local" {
+		if _, err := time.LoadLocation(tz); err == nil {
+			return tz
+		}
+	}
+	if target, err := filepath.EvalSymlinks("/etc/localtime"); err == nil {
+		if _, zone, ok := strings.Cut(target, "zoneinfo/"); ok && zone != "" {
+			if _, err := time.LoadLocation(zone); err == nil {
+				return zone
+			}
+		}
+	}
+	return "UTC"
+}
+
+// SettingsResponse is the answer of GET and PATCH /v1/settings (console-api.md, "Settings").
+type SettingsResponse struct {
+	Settings SettingsValues  `json:"settings"`
+	Set      []string        `json:"set"`
+	Defaults SettingDefaults `json:"defaults"`
+	Console  BootstrapInfo   `json:"console"`
+}
+
+// SettingsValues are the value each runtime setting has now.
+type SettingsValues struct {
+	TimeZone                  string          `json:"time_zone"`
+	DefaultWorkerCap          int             `json:"default_worker_cap"`
+	MemoryFloorBytes          int64           `json:"memory_floor_bytes"`
+	NewMachinesRunWorkers     bool            `json:"new_machines_run_workers"`
+	DefaultCoordinatorMachine *MachineRefView `json:"default_coordinator_machine"`
+}
+
+// MachineRefView names a machine by ID and name.
+type MachineRefView struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// SettingDefaults are what a reset gives. time_zone has none.
+type SettingDefaults struct {
+	DefaultWorkerCap      int   `json:"default_worker_cap"`
+	MemoryFloorBytes      int64 `json:"memory_floor_bytes"`
+	NewMachinesRunWorkers bool  `json:"new_machines_run_workers"`
+}
+
+// BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
+type BootstrapInfo struct {
+	Mode    string `json:"mode"`
+	Access  string `json:"access"`
+	BaseURL string `json:"base_url"`
+	Version string `json:"version"`
+}
+
+// getSettings answers the runtime settings from memory.
+func (c *Console) getSettings(w http.ResponseWriter, r *http.Request, _ Owner) error {
+	resp, err := c.settingsResponse(r.Context())
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, resp)
+	return nil
+}
+
+func (c *Console) settingsResponse(ctx context.Context) (SettingsResponse, error) {
+	s, set, err := c.st.SettingsState(ctx)
+	if err != nil {
+		return SettingsResponse{}, err
+	}
+	def := store.DefaultSettings(c.cfg.Mode == ModeLocal)
+	resp := SettingsResponse{
+		Settings: SettingsValues{
+			TimeZone: s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
+			NewMachinesRunWorkers: s.NewMachinesRunWorkers,
+		},
+		Set: set,
+		Defaults: SettingDefaults{
+			DefaultWorkerCap: def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
+			NewMachinesRunWorkers: def.NewMachinesRunWorkers,
+		},
+		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: c.cfg.BaseURL, Version: version.Version},
+	}
+	// The machine a coordinator with no machine of its own would start on now, which the start reads anyway.
+	m, err := c.st.DefaultCoordinatorMachine(ctx)
+	switch {
+	case err == nil:
+		resp.Settings.DefaultCoordinatorMachine = &MachineRefView{ID: m.ID, Name: m.Name}
+	case !errors.Is(err, store.ErrNotFound):
+		return SettingsResponse{}, err
+	}
+	return resp, nil
+}
+
+// patchSettings changes the runtime settings the body names, and only those.
+func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request, owner Owner) error {
+	var body map[string]json.RawMessage
+	if err := protocol.DecodeBody(w, r, &body); err != nil {
+		return err
+	}
+	ctx := r.Context()
+	patch := make(map[string]any, len(body))
+	for key, raw := range body {
+		v, err := c.settingValue(ctx, key, raw)
+		if err != nil {
+			return err
+		}
+		patch[key] = v
+	}
+	changed, err := c.st.ChangeSettings(ctx, patch, owner.Login, c.runSettingsHooks)
+	switch {
+	case errors.Is(err, store.ErrDaysCounted):
+		return protocol.NewError(protocol.CodeDaysCounted, "%s", store.ErrDaysCounted.Error())
+	case errors.Is(err, store.ErrInvalid) && namesASetting(err):
+		return protocol.Invalid("%s", invalidDetail(err))
+	case err != nil:
+		return err
+	}
+	for _, k := range changed {
+		if k == store.SettingTimeZone {
+			c.wakeRetention()
+		}
+	}
+	if len(changed) > 0 {
+		for _, h := range c.settingsHooks {
+			if after, ok := h.(SettingsCommitter); ok {
+				after.SettingsCommitted(SettingsChange{Changed: changed})
+			}
+		}
+	}
+	if len(changed) > 0 {
+		c.log.Info("settings changed", "keys", strings.Join(changed, ","), "login", owner.Login)
+		c.hub.Poke()
+	}
+	return c.getSettings(w, r, owner)
+}
+
+// runSettingsHooks runs the hooks of the modules inside the change's transaction.
+func (c *Console) runSettingsHooks(ctx context.Context, tx *store.Tx, old, next store.Settings, changed []string) error {
+	change := SettingsChange{Old: old, New: next, Changed: changed}
+	for _, h := range c.settingsHooks {
+		if err := h.SettingsChanged(ctx, tx, change); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// settingValue reads one key of a PATCH body into the value ChangeSettings takes: nil for a reset. Every refusal
+// names the key and never repeats the value.
+func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMessage) (any, error) {
+	if bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
+		if key == store.SettingTimeZone {
+			return nil, protocol.Invalid("%s cannot be reset", key)
+		}
+		if !knownSetting(key) {
+			return nil, protocol.Invalid("%s is not a setting", key)
+		}
+		return nil, nil
+	}
+	switch key {
+	case store.SettingTimeZone:
+		var zone string
+		if json.Unmarshal(raw, &zone) != nil || zone == "" || zone == "Local" {
+			return nil, protocol.Invalid("%s is an IANA zone name, such as Europe/Berlin", key)
+		}
+		if _, err := time.LoadLocation(zone); err != nil {
+			return nil, protocol.Invalid("%s is not a time zone this console knows", key)
+		}
+		// ChangeSettings checks it against the database, once, and only when it is a change.
+		return zone, nil
+	case store.SettingDefaultWorkerCap:
+		n, ok := jsonInt(raw, store.MaxWorkerCap)
+		if !ok {
+			return nil, protocol.Invalid("%s is an integer from 0 to %d", key, store.MaxWorkerCap)
+		}
+		return int(n), nil
+	case store.SettingMemoryFloorBytes:
+		n, ok := jsonInt(raw, store.MaxMemoryFloorBytes)
+		if !ok {
+			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
+		}
+		return n, nil
+	case store.SettingNewMachinesRunWorkers:
+		var b bool
+		if json.Unmarshal(raw, &b) != nil {
+			return nil, protocol.Invalid("%s is true or false", key)
+		}
+		return b, nil
+	case store.SettingDefaultCoordinatorMachine:
+		var ref string
+		if json.Unmarshal(raw, &ref) != nil || strings.TrimSpace(ref) == "" {
+			return nil, protocol.Invalid("%s is a machine's ID or name", key)
+		}
+		m, err := c.liveMachine(ctx, strings.TrimSpace(ref))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, protocol.Invalid("%s names no live machine", key)
+		}
+		if err != nil {
+			return nil, err
+		}
+		return m.ID, nil
+	}
+	return nil, protocol.Invalid("%s is not a setting", key)
+}
+
+// liveMachine finds a machine that is not revoked by its ID or its name.
+func (c *Console) liveMachine(ctx context.Context, ref string) (store.Machine, error) {
+	m, err := c.st.GetMachine(ctx, ref)
+	if err == nil && !m.Revoked() {
+		return m, nil
+	}
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return store.Machine{}, err
+	}
+	if !store.ValidMachineName(ref) {
+		return store.Machine{}, store.ErrNotFound
+	}
+	return c.st.GetLiveMachineByName(ctx, ref)
+}
+
+// putWorkerCap sets a machine's own cap of workers, or null for the default.
+func (c *Console) putWorkerCap(w http.ResponseWriter, r *http.Request, owner Owner) error {
+	var body struct {
+		// A json.RawMessage, not a pointer: JSON null reaches it as the text null, while an absent field leaves it empty.
+		WorkerCap json.RawMessage `json:"worker_cap"`
+	}
+	if err := protocol.DecodeBody(w, r, &body); err != nil {
+		return err
+	}
+	if len(body.WorkerCap) == 0 {
+		return protocol.Invalid("worker_cap is an integer from 0 to %d, or null for the default", store.MaxWorkerCap)
+	}
+	var workerCap *int
+	if !bytes.Equal(bytes.TrimSpace(body.WorkerCap), []byte("null")) {
+		n, ok := jsonInt(body.WorkerCap, store.MaxWorkerCap)
+		if !ok {
+			return protocol.Invalid("worker_cap is an integer from 0 to %d, or null for the default", store.MaxWorkerCap)
+		}
+		v := int(n)
+		workerCap = &v
+	}
+	id := r.PathValue("id")
+	m, err := c.st.SetWorkerCap(r.Context(), id, workerCap, owner.Login)
+	if errors.Is(err, store.ErrInvalid) {
+		return protocol.Invalid("the machine is revoked")
+	}
+	if err != nil {
+		return err
+	}
+	s, err := c.st.GetSettings(r.Context())
+	if err != nil {
+		return err
+	}
+	c.hub.Poke()
+	protocol.WriteJSON(w, http.StatusOK, map[string]any{
+		"id": m.ID, "worker_cap": m.WorkerCap, "effective_worker_cap": store.EffectiveWorkerCap(m, s),
+	})
+	return nil
+}
+
+// jsonInt reads a JSON integer from 0 to limit. A fraction, a string or a number out of range is refused.
+func jsonInt(raw json.RawMessage, limit int64) (int64, bool) {
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	// Decode into any: json.Number alone also takes a quoted number such as "3", which is a string, not an integer.
+	var x any
+	if err := dec.Decode(&x); err != nil {
+		return 0, false
+	}
+	n, ok := x.(json.Number)
+	if !ok {
+		return 0, false
+	}
+	v, err := n.Int64()
+	if err != nil || v < 0 || v > limit {
+		return 0, false
+	}
+	return v, true
+}
+
+func knownSetting(key string) bool {
+	for _, k := range store.RuntimeSettingKeys {
+		if k == key {
+			return true
+		}
+	}
+	return false
+}
+
+// namesASetting and invalidDetail pass on the refusals of the store's own checks of a setting: a zone the database
+// does not know, a default coordinator machine revoked meanwhile. Their text starts with the key and holds no value.
+func namesASetting(err error) bool {
+	detail := invalidDetail(err)
+	for _, k := range store.RuntimeSettingKeys {
+		if strings.HasPrefix(detail, k+" ") {
+			return true
+		}
+	}
+	return false
+}
+
+func invalidDetail(err error) string {
+	_, detail, _ := strings.Cut(err.Error(), store.ErrInvalid.Error()+": ")
+	return detail
+}
+
+// wakeRetention tells the retention scheduler that the time zone changed, so the next run moves at once.
+func (c *Console) wakeRetention() {
+	select {
+	case c.zoneChanged <- struct{}{}:
+	default:
+	}
+}

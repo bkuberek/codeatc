@@ -1,0 +1,17 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "registry.json",
+    "transcript.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 55,
+  "case": "after-clear",
+  "os": "darwin",
+  "note": "default mode, /clear then one turn; same pid, new sessionId",
+  "normalized": "ps.txt normalized by T5: lstart converted from local time (UTC-5) to UTC."
+}

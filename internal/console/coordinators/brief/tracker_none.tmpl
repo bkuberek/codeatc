@@ -1,0 +1,11 @@
+{{define "tracker.goal"}}Ask the owner (atc_send to owner) what to work on first.{{end}}
+{{define "tracker.project"}}- Issue tracking: none; track work the way the owner and the repository's own instructions say{{end}}
+{{define "tracker.launch_arg"}}{{end}}
+{{define "tracker.find"}}1. Find the next piece of work: the goal above, the owner's messages, and the repository's own issues or plans.
+2. Settle the task with the owner (atc_send to owner) when it is not clear.
+{{end}}
+{{define "tracker.launch"}}a branch named for the task{{end}}
+{{define "tracker.progress"}}{{end}}
+{{define "tracker.close"}}{{end}}
+{{define "tracker.rule"}}{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, and with state done when it finishes{{end}}

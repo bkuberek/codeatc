@@ -1,0 +1,33 @@
+# Reference unit of the atcd daemon, for Linux hosts. Copy it to
+# ~/.config/systemd/user/atcd.service; nothing in this repository installs it.
+#
+# docs/specs/deployment.md, "Service units" and "Commands and defaults", says what each line is for.
+
+[Unit]
+Description=CodeATC machine daemon
+After=network-online.target
+Wants=network-online.target
+# An atcd that cannot start (not joined yet, a second process holding the lock) exits non-zero at once. Five seconds
+# between starts and ten starts in a minute stop that loop after about fifty seconds; the owner then fixes the cause
+# and runs `systemctl --user start atcd`.
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/mise/shims/atcd run
+# A user unit's PATH holds none of the mise shims. atcd also looks in the usual tool directories itself (deployment.md,
+# "Tools"), but the tools it starts (tmux, git, the provider CLIs) inherit this PATH.
+Environment=PATH=%h/.local/share/mise/shims:/usr/local/bin:/usr/bin:/bin
+# The tmux server that atcd starts for managed sessions lives in this unit's control group. With the default
+# KillMode=control-group, stopping or restarting atcd would kill every session (terminal.md, "Keep the server alive
+# across atcd restarts"; spike S4). KillMode=process signals atcd alone.
+KillMode=process
+# atcd also exits with status 0 on purpose, when the machine joined again: the service manager starts it with the new
+# identity. So it restarts whatever the status, and its own exit statuses (3 for a protocol the console does not
+# accept, 4 for a second process) are for the log.
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

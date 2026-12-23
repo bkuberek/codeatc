@@ -1,0 +1,10 @@
+{
+  "epoch": 7,
+  "protocol": 1,
+  "heartbeat_ms": 10000,
+  "desired_rev": 4182,
+  "events_high_water": 9311,
+  "server_time_ms": 1765690000000,
+  "summary_interval_ms": 2000,
+  "pane_interval_ms": 200
+}

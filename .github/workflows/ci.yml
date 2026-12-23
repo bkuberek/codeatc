@@ -1,0 +1,100 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    # The whole suite runs once per backend (data-model.md, Tests): SQLite needs nothing, Postgres is the service below.
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres]
+    name: test (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        # PostgreSQL 16 is the version the store targets, so it is tested on that major version.
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # internal/store/storetest creates a fresh database per test on this server, or, with the URL empty, a SQLite
+      # file per test.
+      ATC_TEST_DATABASE_URL: ${{ matrix.backend == 'postgres' && 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' || '' }}
+      # A missing database fails the tests instead of skipping them.
+      ATC_TEST_REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      # The tmux adapter's tests run against real tmux on a disposable socket.
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - run: make test
+      # The browser test of HTML artifacts (console-api.md, "Tests of the UI"): headless Chromium proves an artifact
+      # cannot act as the owner. ATC_BROWSER_TESTS=1 makes a missing browser fail the run instead of skipping.
+      - uses: browser-actions/setup-chrome@v2
+        id: chromium
+      - run: go test -tags browser ./internal/integration/browser/
+        env:
+          ATC_BROWSER_TESTS: "1"
+          ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
+
+  setup-local:
+    # atc-tower setup local against a real systemd user manager, with the fake agent CLI (deployment.md, "Setup and
+    # teardown", Tests). The runner is a throwaway machine, so the script installs real user units.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - name: setup local, a rerun, a restart and teardown --purge
+        run: |
+          # Lingering starts the runner user's systemd manager without a login session.
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          scripts/ci-setup-local.sh
+
+  hygiene:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # The generic rules, and the private denylist when the repository has the ATC_HYGIENE_DENYLIST secret
+      # (deployment.md, "Hygiene check"). The check reports a denylist match by rule number, never by the matched text.
+      - name: make hygiene
+        env:
+          DENYLIST: ${{ secrets.ATC_HYGIENE_DENYLIST }}
+        run: |
+          if [ -n "$DENYLIST" ]; then
+            printf '%s\n' "$DENYLIST" > "$RUNNER_TEMP/hygiene-denylist"
+            export ATC_HYGIENE_DENYLIST="$RUNNER_TEMP/hygiene-denylist"
+          else
+            export ATC_HYGIENE_DENYLIST=
+          fi
+          make hygiene
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: golangci/golangci-lint-action@v9
+        with:
+          version: v2.15

@@ -1,0 +1,190 @@
+// The machines (console-api.md, "Machines", "Join tokens and revocation"): the list, one machine with its sessions, the
+// join token that enrols a machine, and revocation.
+(function (root) {
+  'use strict';
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions;
+  var h = U.h;
+
+  var STATUS_KIND = { reachable: 'ok', unreachable: 'bad', revoked: 'dim' };
+  function statusBadge(m) { return UI.badge(m.status, STATUS_KIND[m.status] || 'muted'); }
+
+  function addMachineDialog() {
+    return UI.form({
+      title: 'Add a machine',
+      submit: 'Make a join token',
+      intro: 'The token is for one machine name and works once, for an hour. The console shows it only now.',
+      fields: [{ name: 'name', label: 'Machine name', required: true, placeholder: 'beta', help: 'A short lowercase host name.' }],
+      onSubmit: function (v) { return API.createJoinToken(v.name.trim().toLowerCase()); },
+    }).then(function (res) {
+      if (!res || !res.join_string) return res;
+      var box = h('textarea', { class: 'secret', readonly: true, rows: 4, 'aria-label': 'Join string' });
+      box.value = res.join_string;
+      return UI.notice('Join string', h('div', null,
+        h('p', { class: 'note', text: 'Run this on the machine, then close this window. It is not shown again.' }),
+        h('pre', { class: 'screen small', text: 'atcd join <the join string>' }), box,
+        h('button', { class: 'btn', type: 'button', text: 'Copy', onclick: function () {
+          box.select();
+          if (root.navigator.clipboard) root.navigator.clipboard.writeText(box.value).then(function () { UI.toast('Copied.'); }, function () { UI.toast('Select the text and copy it by hand.'); });
+        } })));
+    });
+  }
+
+  function revokeDialog(m) {
+    return UI.form({
+      title: 'Revoke ' + m.name,
+      danger: true,
+      submit: 'Revoke',
+      intro: 'Its daemon is disconnected and its sessions stop being tracked. Their processes keep running on the machine.',
+      confirmText: { label: 'Type the machine name to confirm', expect: m.name },
+      onSubmit: function () { return API.revokeMachine(m.id); },
+    }).then(function (res) { if (res) UI.toast(m.name + ' revoked.'); return res; });
+  }
+
+  function machinesView(host) {
+    var body = h('div', null, UI.loading());
+    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Machines' }),
+      h('button', { class: 'btn primary', type: 'button', text: 'Add a machine', onclick: function () { addMachineDialog().then(load); } })));
+    host.appendChild(body);
+
+    function load() {
+      return Promise.all([API.machines(false), API.joinTokens().then(function (r) { return r.join_tokens || []; }, function () { return []; })]).then(function (r) {
+        U.clear(body);
+        var now = Date.now();
+        body.appendChild(UI.table([
+          { label: 'Name', cls: 'main', cell: function (m) { return UI.link('#/machines/' + m.id, m.name); } },
+          { label: 'Status', cell: function (m) { return h('span', null, statusBadge(m), (m.warnings || []).length ? UI.badge((m.warnings || []).length + ' warning' + (m.warnings.length > 1 ? 's' : ''), 'warn') : null); } },
+          { label: 'Sessions', cell: function (m) { return m.live_sessions; } },
+          { label: 'System', cell: function (m) { return [m.os, m.arch].filter(Boolean).join('/'); } },
+          { label: 'atcd', cell: function (m) { return m.labd_version || ''; } },
+          { label: 'Heard', cell: function (m) { return U.ago(m.last_beat_at, now); } },
+        ], r[0].machines || [], { empty: 'No machine has joined yet.' }));
+        if (r[1].length) {
+          body.appendChild(UI.panel('Join tokens waiting to be used', UI.table([
+            { label: 'Machine', cell: function (g) { return g.machine_name; } },
+            { label: 'Made', cell: function (g) { return U.ago(g.created_at, now) + ' ago'; } },
+            { label: 'Expires in', cell: function (g) { return U.until(g.expires_at, now); } },
+            { label: '', cls: 'row-actions', cell: function (g) { return h('button', { class: 'btn small danger-text', type: 'button', text: 'Revoke', onclick: function () { UI.run(API.revokeJoinToken(g.id), 'Token revoked.').then(load); } }); } },
+          ], r[1])));
+        }
+      }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
+    }
+    load();
+    var stop = Live.watch({ types: ['machine.', 'join_grant.'], every: 20000 }, load);
+    return stop;
+  }
+
+  function terminalReason(m, count) {
+    if (m.status !== 'reachable') return 'Machine ' + m.status + '.';
+    if (!m.manifest || (m.manifest.features || []).indexOf('terminals') < 0) return 'This version of atcd does not support terminals.';
+    if (count >= 4) return 'Close a terminal to open another. The limit is four.';
+    return '';
+  }
+
+  function terminalPanel(m, terminals, load) {
+    var reason = terminalReason(m, terminals.length);
+    var create = h('button', { class: 'btn primary', type: 'button', text: 'New terminal', onclick: function () {
+      UI.form({
+        title: 'New terminal on ' + m.name, submit: 'Open',
+        fields: [{ name: 'cwd', label: 'Directory', placeholder: 'Home directory', help: 'Optional absolute path on ' + m.name }],
+        onSubmit: function (v) { return API.openTerminal(m.id, v.cwd); },
+      }).then(function (r) { if (r) root.location.href = '/terminal?terminal=' + encodeURIComponent(r.terminal.id); });
+    } });
+    create.disabled = !!reason;
+    function actions(t) {
+      var close = h('button', { class: 'btn small danger-text', type: 'button', text: 'Close', onclick: function () {
+        UI.form({
+          title: 'Close terminal on ' + m.name + '?', danger: true, submit: 'Close',
+          intro: 'This ends the shell and its foreground jobs in ' + (t.cwd || 'the home directory') + '.',
+          onSubmit: function () { return API.closeTerminal(t.id); },
+        }).then(function (r) { if (r) load(); });
+      } });
+      if (t.close_requested_at) return 'Closing…';
+      return h('div', { class: 'btn-row' }, UI.link('/terminal?terminal=' + encodeURIComponent(t.id), 'Open'), close);
+    }
+    var table = UI.table([
+      { label: 'Directory', cls: 'main', cell: function (t) { return t.cwd || 'Home directory'; } },
+      { label: 'Opened', cell: function (t) { return t.opened_at ? U.clock(t.opened_at) : 'Opening…'; } },
+      { label: 'Attached', cell: function (t) { return String(t.attached); } },
+      { label: '', cls: 'row-actions', cell: actions },
+    ], terminals, { empty: 'No open terminals.' });
+    return UI.panel('Terminals', h('div', null, reason ? h('p', { class: 'note', text: reason }) : null, table), create);
+  }
+
+  function machineView(host, params) {
+    var id = params.id;
+    var head = h('div', { class: 'page-head' });
+    var body = h('div');
+    var rows = h('div', null, UI.loading());
+    // The report is built once and updated in place, so a refresh keeps it open and scrolled where the reader left it.
+    var reportText = h('pre', { class: 'screen small' });
+    var reportPanel = UI.panel('Report', h('details', null, h('summary', { text: 'Last heartbeat report' }), reportText),
+      UI.copyButton(function () { return reportText.textContent; }));
+    reportPanel.classList.add('hidden');
+    // The Stats panel is built once, from the first read, between the live sessions and the report; each refresh of
+    // the page updates its live tiles in place.
+    var statsHost = h('div');
+    var stats = null;
+    body.appendChild(rows);
+    body.appendChild(statsHost);
+    body.appendChild(reportPanel);
+    host.appendChild(head);
+    host.appendChild(body);
+
+    function load() {
+      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id)]).then(function (r) {
+        var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
+        var now = Date.now();
+        U.clear(head);
+        head.appendChild(h('div', null, h('p', { class: 'crumbs' }, UI.link('#/machines', 'Machines'), ' / ', m.name),
+          h('h1', null, m.name, ' ', statusBadge(m))));
+        var actions = h('div', { class: 'btn-row wrap' });
+        if (m.status !== 'revoked') {
+          actions.appendChild(h('button', { class: 'btn primary', type: 'button', text: 'Launch here', onclick: function () { S.launchDialog(ctx, { machine: m.name }); } }));
+          actions.appendChild(h('button', {
+            class: 'btn', type: 'button', text: m.allow_workers ? 'Stop taking workers' : 'Take workers',
+            title: 'Whether coordinators may launch workers on this machine. Your own launches are not limited by it.',
+            onclick: function () { UI.run(API.allowWorkers(m.id, !m.allow_workers), m.allow_workers ? m.name + ' takes no new workers.' : m.name + ' takes workers.').then(load); },
+          }));
+          actions.appendChild(h('button', { class: 'btn danger-text', type: 'button', text: 'Revoke', onclick: function () { revokeDialog(m).then(function (res) { if (res) load(); }); } }));
+        }
+        head.appendChild(actions);
+
+        U.clear(rows);
+        rows.appendChild(UI.panel('Details', UI.facts([
+          ['Heard', m.last_beat_at ? U.ago(m.last_beat_at, now) + ' ago' : 'never'],
+          ['System', [m.os, m.arch].filter(Boolean).join('/')],
+          ['atcd', m.labd_version ? m.labd_version + (m.protocol ? ' (protocol ' + m.protocol + ')' : '') : ''],
+          ['Takes workers', m.allow_workers ? 'yes' : 'no'],
+          ['Worker cap', m.effective_worker_cap + (m.worker_cap === null || m.worker_cap === undefined ? ' (the default)' : '')],
+          ['Has capacity', m.capacity_available ? 'yes' : 'no'],
+          ['Warnings', (m.warnings || []).join(', ')],
+          ['Joined', U.clock(m.created_at)],
+          ['Revoked', m.revoked_at ? U.clock(m.revoked_at) : ''],
+        ])));
+        rows.appendChild(terminalPanel(m, r[3].terminals, load));
+        rows.appendChild(UI.panel('Live sessions', UI.table([
+          { label: 'State', cell: function (s) { return UI.stateBadge(s.state); } },
+          { label: 'Session', cls: 'main', cell: function (s) { return UI.link(U.sessionHref(s), U.sessionName(s)); } },
+          { label: 'Project', cell: function (s) { return S.projectChip(ctx, s.project_id); } },
+          { label: 'Provider', cell: function (s) { return UI.providerBadge(s.provider); } },
+          { label: 'Active', cell: function (s) { return U.ago(s.last_activity_at || s.state_at, now); } },
+        ], U.sortSessions(sessions), { empty: 'No live session on this machine.' })));
+        if (!stats) { stats = root.LabStats.machinePanel(m); statsHost.appendChild(stats.node); }
+        stats.update({ machine: m, sessions: sessions });
+        var text = U.reportText(m.report);
+        U.setText(reportText, text);
+        reportPanel.classList.toggle('hidden', !text);
+      }, function (e) {
+        U.clear(rows); U.clear(head);
+        reportPanel.classList.add('hidden');
+        head.appendChild(h('h1', { text: 'Machine' }));
+        rows.appendChild(UI.errorBox(e.status === 404 ? 'This machine is not known to the console.' : e));
+      });
+    }
+    load();
+    var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.'], every: 30000 }, load);
+    return function () { stop(); if (stats) stats.stop(); };
+  }
+
+  root.LabMachines = { terminalPanel: terminalPanel, machinesView: machinesView, machineView: machineView };
+})(window);

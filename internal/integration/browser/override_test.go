@@ -1,0 +1,293 @@
+//go:build browser
+
+package browser
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/cdproto/runtime"
+	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+// ownerCall is a request of the owner's browser session from Go: the session cookie and the console's origin.
+func (w *world) ownerCall(cookie *http.Cookie, method, path string, body any) (int, string) {
+	t := w.t
+	t.Helper()
+	raw, err := json.Marshal(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, "http://"+w.addr+path, strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Host = strings.TrimPrefix(w.base, "http://")
+	req.Header.Set("Content-Type", protocol.MediaJSON)
+	req.Header.Set("Origin", w.base)
+	req.AddCookie(cookie)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
+}
+
+// beat records a heartbeat of the machine with free memory and capacity as given.
+func (w *world) beat(m store.Machine, freeBytes int64, capacity bool) {
+	t := w.t
+	t.Helper()
+	reasons := []string{}
+	if !capacity {
+		reasons = []string{protocol.ReasonMemoryLow}
+	}
+	report, err := json.Marshal(protocol.ResourceReport{
+		IntervalMs: 10000,
+		Machine: protocol.MachineReport{Cores: 8, MachineLoad: protocol.MachineLoad{Load1: 1, MemoryTotalBytes: 64 << 30,
+			MemoryAvailableBytes: freeBytes, MemoryPressure: protocol.PressureNormal}},
+		Capacity: protocol.Capacity{Available: capacity, Reasons: reasons},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.RecordHeartbeat(t.Context(), m.ID, store.Heartbeat{Epoch: m.Epoch, Report: report, CapacityAvailable: &capacity}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The owner's relaunch on a machine short of memory, in a real browser: the console refuses it naming the safety, a
+// dialog over the form says so with "Relaunch anyway", and that sends it again over the safety. And the inbox: a
+// notice of the console has no Reply, a session's message has, and a refresh keeps the older pages loaded.
+func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
+	path := chromium(t)
+	w := newWorld(t)
+	ctx := t.Context()
+	cookie := w.signIn()
+
+	// beta: a labd that takes an override, healthy while the owner launches a worker there, which then ends.
+	now := w.st.Now()
+	grant, err := w.st.CreateJoinGrant(ctx, store.JoinGrant{ID: w.st.NewID(), SecretDigest: "s-beta", MachineName: "beta", CreatedBy: "owner",
+		ExpiresAt: now.Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	beta, err := w.st.RegisterMachine(ctx, store.Registration{GrantID: grant.ID, SecretDigest: "s-beta", MachineID: w.st.NewID(), Name: "beta",
+		OS: "linux", Arch: "amd64", LabdVersion: "0.2.30", CredentialDigest: "c-beta"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest := json.RawMessage(`{"hostname":"beta","os":"linux","arch":"amd64","tmux":{"present":true},"providers":[],"features":["owner_override"]}`)
+	if beta, err = w.st.OpenMachineSession(ctx, beta.ID, store.SessionOpen{Protocol: protocol.Version, LabdVersion: "0.2.30", Manifest: manifest}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.st.CreateProject(ctx, store.NewProject{Slug: "demo", Name: "Demo", AllowedMachineIDs: []string{beta.ID},
+		Repositories: []store.NewRepository{{Slug: "demo", RepoURL: "git@github.com:example/demo.git"}}}, "owner"); err != nil {
+		t.Fatal(err)
+	}
+	w.beat(beta, 40<<30, true)
+	if status, body := w.ownerCall(cookie, http.MethodPut, "/v1/projects/demo/repositories/demo/checkouts/beta",
+		map[string]string{"path": "/home/user/src/demo"}); status != http.StatusOK {
+		t.Fatalf("checkout = %d %s", status, body)
+	}
+	status, body := w.ownerCall(cookie, http.MethodPost, "/v1/launches", map[string]any{
+		"machine": "beta", "project": "demo", "provider": "claude", "mode": "directory", "directory": "/home/user/work", "name": "fix-login",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("launch = %d %s", status, body)
+	}
+	var launched struct {
+		LaneID string `json:"lane_id"`
+		Handle string `json:"handle"`
+	}
+	if err := json.Unmarshal([]byte(body), &launched); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.st.EndSession(ctx, launched.LaneID, store.EndParams{Reason: store.EndExited, Actor: store.SystemActor}); err != nil {
+		t.Fatal(err)
+	}
+	w.beat(beta, 2<<30, false)
+
+	// The inbox: a notice of the console, and 60 messages of the session that asked the seeded request.
+	asker, err := w.st.ListSessions(ctx, store.SessionFilter{Kind: store.KindObserved, Limit: 1})
+	if err != nil || len(asker) != 1 {
+		t.Fatalf("the asking session: %v %v", asker, err)
+	}
+	send := func(kind, from, body string) {
+		t.Helper()
+		if err := w.st.InTx(ctx, func(tx *store.Tx) error {
+			seq, err := tx.NextSenderSeq(ctx, kind, from)
+			if err != nil {
+				return err
+			}
+			msgKind := store.MsgNotice
+			if kind == store.FromSession {
+				msgKind = protocol.MessageInstruction
+			}
+			_, _, err = tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: kind, FromID: from, SenderSeq: seq,
+				Kind: msgKind, Body: body})
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := range 60 {
+		send(store.FromSession, asker[0].LaneID, fmt.Sprintf("question %02d from the session", i))
+	}
+	send(store.FromSystem, store.SystemActor.ID, "a notice of the console")
+
+	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(1280, 1000))
+	alloc, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
+	defer cancelAlloc()
+	bctx, cancel := chromedp.NewContext(alloc)
+	defer cancel()
+	var mu sync.Mutex
+	var errs []string
+	if err := chromedp.Listen(bctx, func(ev any) {
+		if e, ok := ev.(*runtime.EventExceptionThrown); ok {
+			mu.Lock()
+			errs = append(errs, e.ExceptionDetails.Text)
+			mu.Unlock()
+		}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	httpOnly := true
+	if err := chromedp.Do(bctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
+			Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
+		return err
+	})); err != nil {
+		t.Fatal(err)
+	}
+	eval := func(js string) string {
+		t.Helper()
+		got, err := chromedp.Run(bctx, chromedp.Evaluate[string](js))
+		if err != nil {
+			t.Fatalf("%s: %v", js, err)
+		}
+		return got
+	}
+	click := func(dialogText, button string) {
+		t.Helper()
+		js := fmt.Sprintf(`(function(){var d=[].filter.call(document.querySelectorAll('dialog[open]'),function(d){return d.textContent.indexOf(%q)>=0;}).pop();
+			if(!d)return 'no dialog';var b=[].filter.call(d.querySelectorAll('button'),function(b){return b.textContent===%q;})[0];
+			if(!b)return 'no button';b.click();return 'ok';})()`, dialogText, button)
+		var got string
+		for range 40 {
+			if got = eval(js); got == "ok" {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatalf("click %q in the dialog with %q: %s", button, dialogText, got)
+	}
+
+	// The session's page: Relaunch, refused, the dialog that names the safety, Relaunch anyway.
+	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/sessions/"+launched.Handle), chromedp.WaitVisible(chromedp.CSS(".btn.primary"))); err != nil {
+		t.Fatal(err)
+	}
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Relaunch';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+		t.Fatalf("Relaunch button: %s", got)
+	}
+	click("Starts generation 2", "Relaunch")
+	click("A machine safety blocks this", "Relaunch anyway")
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		s, err := w.st.GetSession(ctx, launched.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if s.Generation == 2 {
+			var item protocol.LaunchItem
+			if err := json.Unmarshal(s.LaunchSpec, &item); err != nil || !item.OwnerOverride || s.State != store.StatePending {
+				t.Errorf("the relaunch over the safety: state %s, item %+v, %v", s.State, item, err)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the relaunch was not stored")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	var shown string
+	for range 40 {
+		if shown = eval(`document.body.textContent`); strings.Contains(shown, "launched over: memory low") {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if !strings.Contains(shown, "launched over: memory low") {
+		t.Error("the session's history does not say what the relaunch went over")
+	}
+
+	// The inbox: Reply on a session's message, none on the console's notice.
+	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/inbox"), chromedp.WaitVisible(chromedp.CSS("article.message"))); err != nil {
+		t.Fatal(err)
+	}
+	replies := `(function(){var out=[];[].forEach.call(document.querySelectorAll('article.message'),function(a){
+		var r=[].some.call(a.querySelectorAll('button'),function(b){return b.textContent==='Reply';});
+		if(a.textContent.indexOf('a notice of the console')>=0)out.push('notice:'+r);
+		if(a.textContent.indexOf('question 59 from the session')>=0)out.push('session:'+r);});return out.join(',');})()`
+	if got := eval(replies); got != "session:true,notice:false" && got != "notice:false,session:true" {
+		t.Errorf("Reply on the inbox's cards = %q", got)
+	}
+	count := `String(document.querySelectorAll('article.message').length)`
+	if got := eval(count); got != "50" {
+		t.Errorf("the inbox's first page holds %s messages, want 50", got)
+	}
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Older messages';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+		t.Fatalf("Older messages: %s", got)
+	}
+	// 62: the 60 questions, the notice, and the seeded request's message.
+	for range 40 {
+		if eval(count) == "62" {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if got := eval(count); got != "62" {
+		t.Fatalf("after Older messages the inbox holds %s messages, want 62", got)
+	}
+	// A refresh of the view (here after "Mark all read"; a live event and the fallback timer call the same load)
+	// reads again as many messages as it has loaded, so the older page stays (it showed the first 50 only before).
+	mark := w.rec.count()
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Mark all read';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+		t.Fatalf("Mark all read: %s", got)
+	}
+	refreshed := false
+	for range 60 {
+		for _, s := range w.rec.since(mark) {
+			if s.Method == http.MethodGet && s.Path == "/v1/inbox" {
+				refreshed = true
+			}
+		}
+		if refreshed {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := eval(count); !refreshed || got != "62" {
+		t.Errorf("after a refresh the inbox holds %s messages (refreshed %t), want 62", got, refreshed)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(errs) > 0 {
+		t.Errorf("errors in the page: %q", errs)
+	}
+}

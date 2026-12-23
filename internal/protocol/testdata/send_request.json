@@ -1,0 +1,11 @@
+{
+  "epoch": 7,
+  "from": {"kind": "session", "lane_id": "01JF2K3M4N5P6Q7R8S9T0V1W2X", "generation": 2},
+  "id": "01JF7K3M4N5P6Q7R8S9T0V1W2X",
+  "to": "coordinator:ropeshift",
+  "body": "PR 12 is ready for review.",
+  "reply_to": "01JF6K3M4N5P6Q7R8S9T0V1W2X",
+  "kind": "answer",
+  "expires_in_ms": 3600000,
+  "attachments": ["01JF7ATTACHMENT00000000000"]
+}

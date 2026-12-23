@@ -1,0 +1,13 @@
+{
+  "protocol": 1,
+  "labd_version": "0.1.0",
+  "manifest": {
+    "hostname": "beta",
+    "os": "linux", "os_version": "Ubuntu 24.04", "arch": "amd64",
+    "tmux": {"present": true, "path": "/usr/bin/tmux", "version": "3.4"},
+    "providers": [
+      {"provider": "claude", "present": true, "path": "/home/user/.local/share/mise/shims/claude", "version": "2.1.300", "sign_in": "signed_in"},
+      {"provider": "codex", "present": true, "path": "/home/user/.local/share/mise/shims/codex", "version": "0.80.0", "sign_in": "unknown"}
+    ]
+  }
+}

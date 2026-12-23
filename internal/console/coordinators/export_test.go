@@ -1,0 +1,18 @@
+package coordinators
+
+// LaunchFailureReads is how many times the module read a coordinator's launch failure from the store.
+func LaunchFailureReads(m *Module) int64 { return m.failureReads.Load() }
+
+// CommandReads is how many times the module read pending_commands: once at start, then each time a due timer fired.
+func CommandReads(m *Module) int64 { return m.commandReads.Load() }
+
+// FireCommandTimer fires the pending commands' timer at once, as it fires when the real clock reaches the earliest
+// expiry; the tests move a fake clock instead.
+func FireCommandTimer(m *Module) { m.fireCommandTimer() }
+
+// CommandsHeld is how many pending commands the module holds in memory.
+func CommandsHeld(m *Module) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return len(m.commandDue)
+}

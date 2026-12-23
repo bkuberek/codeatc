@@ -1,0 +1,21 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 36,
+  "created_by_cli_version": "0.177.3",
+  "running_cli_version": "codex-cli 0.999.0",
+  "lock_present": true,
+  "lock_holder_pids": [
+    7970
+  ],
+  "case": "untested-version",
+  "os": "darwin",
+  "note": "the running Codex CLI is a version the fixtures do not cover: the warning untested_version",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle"
+}

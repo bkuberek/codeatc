@@ -1,0 +1,590 @@
+package store
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// The runtime settings: rows of console_settings that the owner changes with no restart (data-model.md,
+// "Settings").
+const (
+	SettingTimeZone                  = "time_zone"
+	SettingDefaultWorkerCap          = "default_worker_cap"
+	SettingDefaultCoordinatorMachine = "default_coordinator_machine"
+	SettingNewMachinesRunWorkers     = "new_machines_run_workers"
+	SettingMemoryFloorBytes          = "memory_floor_bytes"
+)
+
+// RuntimeSettingKeys lists the runtime settings in the order the API shows them.
+var RuntimeSettingKeys = []string{
+	SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
+	SettingDefaultCoordinatorMachine,
+}
+
+// The defaults of a missing row, and the bounds a stored value keeps to.
+const (
+	// DefaultWorkerCap is how many workers of all projects a machine with no cap of its own takes.
+	DefaultWorkerCap = 2
+	// MaxWorkerCap is the largest cap of workers, a machine's own or the default.
+	MaxWorkerCap = 100
+	// DefaultMemoryFloorBytes is the free memory below which a machine takes no new worker: 4 GiB.
+	DefaultMemoryFloorBytes int64 = 4 << 30
+	// MaxMemoryFloorBytes is the largest memory floor: 1 TiB.
+	MaxMemoryFloorBytes int64 = 1 << 40
+)
+
+// timeZoneLockKey is the transaction-scoped advisory lock that a change of time_zone and the daily rollup share,
+// so a change cannot slip in between its check for counted days and the first rollup (data-model.md, "Retention").
+const timeZoneLockKey = "atc_tower.time_zone"
+
+// ErrDaysCounted refuses a change of time_zone once the daily rollup has counted days in the zone it has.
+var ErrDaysCounted = errors.New("the time zone cannot change after days were counted: the daily rollup only " +
+	"adds and updates rows, so counting the last 30 days again in another zone would count those hours twice " +
+	"and overwrite complete days")
+
+// ErrNoTimeZone says that no time_zone is stored, which only happens before the console settles one at start.
+var ErrNoTimeZone = errors.New("the time zone is not settled")
+
+// Settings are the runtime settings as they are now: the stored value of each, or its default.
+type Settings struct {
+	// TimeZone is the IANA zone of the daily rollup, the retention run and "today". Empty only before the console
+	// settles it at start.
+	TimeZone string
+	// DefaultWorkerCap is the cap of workers of a machine whose worker_cap is NULL.
+	DefaultWorkerCap int
+	// DefaultCoordinatorMachine is the ID of the machine a coordinator starts on when its project names none, as
+	// stored: empty when no row is stored. It may name a machine revoked since, which counts as no row; see
+	// Queries.DefaultCoordinatorMachine for the machine it resolves to.
+	DefaultCoordinatorMachine string
+	// NewMachinesRunWorkers is the allow_workers a new machine registers with.
+	NewMachinesRunWorkers bool
+	// MemoryFloorBytes is the free memory below which a machine takes no new worker.
+	MemoryFloorBytes int64
+}
+
+// DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
+// new_machines_run_workers on.
+func DefaultSettings(local bool) Settings {
+	return Settings{DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes}
+}
+
+// EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
+func EffectiveWorkerCap(m Machine, s Settings) int {
+	if m.WorkerCap != nil {
+		return *m.WorkerCap
+	}
+	return s.DefaultWorkerCap
+}
+
+// Location is the time zone as a location. It falls back to UTC when the zone is not settled or does not load,
+// which cannot happen to a settled zone: the zone data is embedded (store.go) and a zone is checked before it is
+// stored.
+func (s Settings) Location() *time.Location { return LoadZone(s.TimeZone) }
+
+// LoadZone loads an IANA zone name, UTC when it is empty or does not load.
+func LoadZone(zone string) *time.Location {
+	if zone == "" {
+		return time.UTC
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
+		return time.UTC
+	}
+	return loc
+}
+
+// settingsCache is the console's memory copy of the runtime settings. The console is the only writer of
+// console_settings, so it reads the table once at start and updates the copy after each change commits; no
+// request, job or limit check reads the table for a runtime setting.
+type settingsCache struct {
+	mu     sync.RWMutex
+	loaded bool
+	local  bool
+	values Settings
+	set    map[string]bool
+}
+
+func (c *settingsCache) snapshot() (Settings, []string, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	set := make([]string, 0, len(c.set))
+	for _, k := range RuntimeSettingKeys {
+		if c.set[k] {
+			set = append(set, k)
+		}
+	}
+	return c.values, set, c.loaded
+}
+
+// LoadSettings reads every row of console_settings into the store's memory, once at start and before the console
+// listens. local is ATC_TOWER_MODE=local, which picks the default of new_machines_run_workers. It returns the
+// keys of stored rows it does not know, which a newer release may have written; the console logs them and ignores
+// them.
+func (s *Store) LoadSettings(ctx context.Context, local bool) (unknown []string, err error) {
+	return s.loadSettings(ctx, local)
+}
+
+func (q *Queries) loadSettings(ctx context.Context, local bool) (unknown []string, err error) {
+	rows, err := q.db.Query(ctx, "SELECT key, value FROM console_settings")
+	if err != nil {
+		return nil, fmt.Errorf("store: load settings: %w", mapErr(err))
+	}
+	type row struct {
+		Key   string          `db:"key"`
+		Value json.RawMessage `db:"value"`
+	}
+	stored, err := collect(rows, scanStruct[row])
+	if err != nil {
+		return nil, fmt.Errorf("store: load settings: %w", mapErr(err))
+	}
+	values, set := DefaultSettings(local), map[string]bool{}
+	for _, r := range stored {
+		switch r.Key {
+		case SettingHandsOff, SettingTestedVersions:
+			continue
+		}
+		if !slices.Contains(RuntimeSettingKeys, r.Key) {
+			unknown = append(unknown, r.Key)
+			continue
+		}
+		v, err := decodeSetting(r.Key, r.Value)
+		if err != nil {
+			return nil, fmt.Errorf("store: load settings: the stored %s: %w", r.Key, err)
+		}
+		applySetting(&values, r.Key, v, local)
+		set[r.Key] = true
+	}
+	sort.Strings(unknown)
+	c := q.settings
+	c.mu.Lock()
+	c.loaded, c.local, c.values, c.set = true, local, values, set
+	c.mu.Unlock()
+	return unknown, nil
+}
+
+// GetSettings returns the runtime settings from the store's memory. A store whose settings were never loaded
+// loads them once, with the defaults of fleet mode.
+func (q *Queries) GetSettings(ctx context.Context) (Settings, error) {
+	s, _, err := q.SettingsState(ctx)
+	return s, err
+}
+
+// SettingsState returns the runtime settings and the keys of those with a stored row, in RuntimeSettingKeys order.
+func (q *Queries) SettingsState(ctx context.Context) (Settings, []string, error) {
+	values, set, loaded := q.settings.snapshot()
+	if loaded {
+		return values, set, nil
+	}
+	if _, err := q.loadSettings(ctx, false); err != nil {
+		return Settings{}, nil, err
+	}
+	values, set, _ = q.settings.snapshot()
+	return values, set, nil
+}
+
+// SettingsLocal reports whether the settings were loaded for ATC_TOWER_MODE=local.
+func (q *Queries) SettingsLocal() bool {
+	q.settings.mu.RLock()
+	defer q.settings.mu.RUnlock()
+	return q.settings.local
+}
+
+// DefaultCoordinatorMachine is the machine a coordinator of a project with no machine of its own starts on now:
+// the default_coordinator_machine setting while it names a live machine, else the only live machine when exactly
+// one is live. It returns ErrNotFound when there is none (coordinators.md, "How the console applies this").
+func (q *Queries) DefaultCoordinatorMachine(ctx context.Context) (Machine, error) {
+	s, err := q.GetSettings(ctx)
+	if err != nil {
+		return Machine{}, err
+	}
+	if s.DefaultCoordinatorMachine != "" {
+		m, err := q.GetMachine(ctx, s.DefaultCoordinatorMachine)
+		if err == nil && !m.Revoked() {
+			return m, nil
+		}
+		if err != nil && !errors.Is(err, ErrNotFound) {
+			return Machine{}, err
+		}
+	}
+	live, err := queryAll[Machine](ctx, q.db, "SELECT "+machineCols+" FROM machines WHERE revoked_at IS NULL LIMIT 2")
+	if err != nil {
+		return Machine{}, fmt.Errorf("store: default coordinator machine: %w", err)
+	}
+	if len(live) != 1 {
+		return Machine{}, fmt.Errorf("store: default coordinator machine: %w", ErrNotFound)
+	}
+	q.applyHeartbeat(&live[0])
+	return live[0], nil
+}
+
+// SettingsHookFunc runs inside the transaction of a change of the settings, after the upserts: with the
+// transaction, the settings before and after, and the keys that changed. Its error rolls the change back.
+type SettingsHookFunc func(ctx context.Context, tx *Tx, old, next Settings, changed []string) error
+
+// ChangeSettings changes the runtime settings the patch names, in one transaction (data-model.md, "Settings"): a
+// value is the setting's own (a string, an int, an int64 or a bool), and nil resets it to its default, which
+// deletes its row. Only the keys whose value differs from the stored one are written; the hook then runs, and one
+// console.settings_changed event names the keys that changed with their new values (null for a reset). A patch
+// that changes nothing writes nothing. The memory copy changes after the transaction commits. It returns the keys
+// that changed.
+//
+// A new time_zone must load and be known to the Postgres server, and is refused with ErrDaysCounted while
+// usage_daily holds a rollup row; the check runs under the lock the rollup takes. A default_coordinator_machine
+// must be the ID of a live machine. An unknown key, a bad value and a reset of time_zone are ErrInvalid.
+func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by string, hook SettingsHookFunc) ([]string, error) {
+	keys := make([]string, 0, len(patch))
+	for k := range patch {
+		keys = append(keys, k)
+	}
+	slices.SortFunc(keys, func(a, b string) int {
+		return slices.Index(RuntimeSettingKeys, a) - slices.Index(RuntimeSettingKeys, b)
+	})
+	for _, k := range keys {
+		if !slices.Contains(RuntimeSettingKeys, k) {
+			return nil, invalid("%s is not a setting", k)
+		}
+		if err := validateSetting(k, patch[k]); err != nil {
+			return nil, err
+		}
+	}
+	old, _, err := s.SettingsState(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if zone, ok := patch[SettingTimeZone].(string); ok && zone != old.TimeZone {
+		// A statement the server refuses aborts a transaction, so a new zone is checked before it starts.
+		if err := s.CheckTimeZone(ctx, zone); err != nil {
+			return nil, err
+		}
+	}
+	local := s.SettingsLocal()
+	var changed []string
+	var next Settings
+	set := map[string]bool{}
+	err = s.InTx(ctx, func(tx *Tx) error {
+		changed, next = nil, old
+		stored, err := tx.storedSettings(ctx, keys)
+		if err != nil {
+			return err
+		}
+		data := map[string]any{}
+		for _, k := range keys {
+			v := patch[k]
+			raw, has := stored[k]
+			if v == nil {
+				if !has {
+					continue
+				}
+				if _, err := tx.db.Exec(ctx, "DELETE FROM console_settings WHERE key = $1", k); err != nil {
+					return fmt.Errorf("store: reset setting %s: %w", k, mapErr(err))
+				}
+				set[k] = false
+			} else {
+				b, err := json.Marshal(v)
+				if err != nil {
+					return err
+				}
+				if has && jsonEqual(raw, b) {
+					continue
+				}
+				if err := tx.settingChecks(ctx, k, v); err != nil {
+					return err
+				}
+				if err := tx.SetSetting(ctx, k, v, by); err != nil {
+					return err
+				}
+				set[k] = true
+			}
+			applySetting(&next, k, v, local)
+			changed = append(changed, k)
+			data[k] = v
+		}
+		if len(changed) == 0 {
+			return nil
+		}
+		if hook != nil {
+			if err := hook(ctx, tx, old, next, changed); err != nil {
+				return err
+			}
+		}
+		return tx.emit(ctx, OwnerActor(by), "console.settings_changed", Subject{SubjectConsole, ConsoleSubjectID},
+			map[string]any{"changed": data})
+	})
+	if err != nil {
+		return nil, err
+	}
+	if len(changed) > 0 {
+		s.storeSettings(func(v *Settings) {
+			for _, k := range changed {
+				applySetting(v, k, patch[k], local)
+			}
+		}, set)
+	}
+	return changed, nil
+}
+
+// storeSettings changes the memory copy after a commit: apply sets the committed values, and set names the keys
+// whose row was written (true) or deleted (false).
+func (s *Store) storeSettings(apply func(*Settings), set map[string]bool) {
+	c := s.settings
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	apply(&c.values)
+	if c.set == nil {
+		c.set = map[string]bool{}
+	}
+	for k, on := range set {
+		if on {
+			c.set[k] = true
+		} else {
+			delete(c.set, k)
+		}
+	}
+}
+
+// settingChecks are the checks of a new value that read the database, inside the change's transaction.
+func (q *Queries) settingChecks(ctx context.Context, key string, v any) error {
+	switch key {
+	case SettingTimeZone:
+		if err := q.lockTimeZone(ctx); err != nil {
+			return err
+		}
+		counted, err := q.DaysCounted(ctx)
+		if err != nil {
+			return err
+		}
+		if counted {
+			return ErrDaysCounted
+		}
+	case SettingDefaultCoordinatorMachine:
+		var live bool
+		err := q.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE id = $1 AND revoked_at IS NULL)", v).Scan(&live)
+		if err != nil {
+			return fmt.Errorf("store: default coordinator machine: %w", mapErr(err))
+		}
+		if !live {
+			return invalid("%s names no live machine", key)
+		}
+	}
+	return nil
+}
+
+func (q *Queries) storedSettings(ctx context.Context, keys []string) (map[string]json.RawMessage, error) {
+	rows, err := q.db.Query(ctx, "SELECT key, value FROM console_settings WHERE key = ANY($1) FOR UPDATE", keys)
+	if err != nil {
+		return nil, fmt.Errorf("store: read settings: %w", mapErr(err))
+	}
+	defer rows.Close()
+	out := map[string]json.RawMessage{}
+	for rows.Next() {
+		var k string
+		var v json.RawMessage
+		if err := rows.Scan(&k, &v); err != nil {
+			return nil, fmt.Errorf("store: read settings: %w", mapErr(err))
+		}
+		out[k] = v
+	}
+	return out, mapErr(rows.Err())
+}
+
+// CheckTimeZone checks a zone for time_zone: time.LoadLocation loads it from the embedded zone data and it is not ""
+// or "Local". That is all the rollup needs, because it computes the days in Go (data-model.md, Storage); it reads
+// nothing. It returns ErrInvalid for a zone that fails.
+func (q *Queries) CheckTimeZone(_ context.Context, zone string) error {
+	return validateZoneName(zone)
+}
+
+// DaysCounted reports whether the daily rollup has counted a day: usage_daily holds a rollup row. ccusage rows are
+// the machines' own days and do not count.
+func (q *Queries) DaysCounted(ctx context.Context) (bool, error) {
+	var counted bool
+	err := q.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM usage_daily WHERE source = 'rollup')").Scan(&counted)
+	if err != nil {
+		return false, fmt.Errorf("store: days counted: %w", mapErr(err))
+	}
+	return counted, nil
+}
+
+// SettleTimeZone stores the time zone the console settled at start, when none is stored yet, with
+// console.settings_changed by the system actor. It runs no settings hook: nothing a hook keeps exists before the
+// first zone. A zone stored meanwhile wins, and SettleTimeZone returns it. The zone must have passed CheckTimeZone.
+func (s *Store) SettleTimeZone(ctx context.Context, zone string) (string, error) {
+	if err := validateZoneName(zone); err != nil {
+		return "", err
+	}
+	settled := zone
+	err := s.InTx(ctx, func(tx *Tx) error {
+		if err := tx.lockTimeZone(ctx); err != nil {
+			return err
+		}
+		stored, err := tx.storedSettings(ctx, []string{SettingTimeZone})
+		if err != nil {
+			return err
+		}
+		if raw, ok := stored[SettingTimeZone]; ok {
+			return json.Unmarshal(raw, &settled)
+		}
+		if err := tx.SetSetting(ctx, SettingTimeZone, zone, SystemActor.ID); err != nil {
+			return err
+		}
+		return tx.emit(ctx, SystemActor, "console.settings_changed", Subject{SubjectConsole, ConsoleSubjectID},
+			map[string]any{"changed": map[string]any{SettingTimeZone: zone}})
+	})
+	if err != nil {
+		return "", err
+	}
+	s.storeSettings(func(v *Settings) { v.TimeZone = settled }, map[string]bool{SettingTimeZone: true})
+	return settled, nil
+}
+
+// lockTimeZone takes the advisory lock that a change of time_zone shares with the daily rollup, for the rest of
+// the transaction.
+func (q *Queries) lockTimeZone(ctx context.Context) error {
+	if err := q.lockXact(ctx, timeZoneLockKey, 0); err != nil {
+		return fmt.Errorf("store: lock time zone: %w", err)
+	}
+	return nil
+}
+
+// storedTimeZone reads time_zone from console_settings, ErrNoTimeZone when no row is stored.
+func (q *Queries) storedTimeZone(ctx context.Context) (string, error) {
+	raw, err := q.GetSetting(ctx, SettingTimeZone)
+	if errors.Is(err, ErrNotFound) {
+		return "", ErrNoTimeZone
+	}
+	if err != nil {
+		return "", err
+	}
+	var zone string
+	if err := json.Unmarshal(raw, &zone); err != nil {
+		return "", fmt.Errorf("store: the stored %s is not a string: %w", SettingTimeZone, err)
+	}
+	return zone, nil
+}
+
+func validateZoneName(zone string) error {
+	if zone == "" || zone == "Local" || strings.TrimSpace(zone) != zone {
+		return invalid("%s is not an IANA zone name", SettingTimeZone)
+	}
+	if _, err := time.LoadLocation(zone); err != nil {
+		return invalid("%s is not an IANA zone name", SettingTimeZone)
+	}
+	return nil
+}
+
+// validateSetting checks a value of a patch: its type and its range. nil resets, which time_zone refuses.
+func validateSetting(key string, v any) error {
+	if v == nil {
+		if key == SettingTimeZone {
+			return invalid("%s cannot be reset", key)
+		}
+		return nil
+	}
+	switch key {
+	case SettingTimeZone:
+		zone, ok := v.(string)
+		if !ok {
+			return invalid("%s is an IANA zone name", key)
+		}
+		return validateZoneName(zone)
+	case SettingDefaultWorkerCap:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxWorkerCap {
+			return invalid("%s is an integer from 0 to %d", key, MaxWorkerCap)
+		}
+	case SettingMemoryFloorBytes:
+		n, ok := v.(int64)
+		if !ok || n < 0 || n > MaxMemoryFloorBytes {
+			return invalid("%s is an integer from 0 to %d", key, MaxMemoryFloorBytes)
+		}
+	case SettingNewMachinesRunWorkers:
+		if _, ok := v.(bool); !ok {
+			return invalid("%s is true or false", key)
+		}
+	case SettingDefaultCoordinatorMachine:
+		id, ok := v.(string)
+		if !ok || id == "" {
+			return invalid("%s is a machine", key)
+		}
+	default:
+		return invalid("%s is not a setting", key)
+	}
+	return nil
+}
+
+// decodeSetting reads a stored value into the type ChangeSettings takes, and checks it.
+func decodeSetting(key string, raw json.RawMessage) (any, error) {
+	var v any
+	var err error
+	switch key {
+	case SettingTimeZone, SettingDefaultCoordinatorMachine:
+		var s string
+		err = json.Unmarshal(raw, &s)
+		v = s
+	case SettingDefaultWorkerCap:
+		var n int
+		err = json.Unmarshal(raw, &n)
+		v = n
+	case SettingMemoryFloorBytes:
+		var n int64
+		err = json.Unmarshal(raw, &n)
+		v = n
+	case SettingNewMachinesRunWorkers:
+		var b bool
+		err = json.Unmarshal(raw, &b)
+		v = b
+	}
+	if err != nil {
+		return nil, fmt.Errorf("%w: %s holds %s", ErrInvalid, key, raw)
+	}
+	return v, validateSetting(key, v)
+}
+
+// applySetting puts a value, or the default for nil, into the settings.
+func applySetting(s *Settings, key string, v any, local bool) {
+	def := DefaultSettings(local)
+	switch key {
+	case SettingTimeZone:
+		if v != nil {
+			s.TimeZone = v.(string)
+		}
+	case SettingDefaultWorkerCap:
+		s.DefaultWorkerCap = def.DefaultWorkerCap
+		if v != nil {
+			s.DefaultWorkerCap = v.(int)
+		}
+	case SettingMemoryFloorBytes:
+		s.MemoryFloorBytes = def.MemoryFloorBytes
+		if v != nil {
+			s.MemoryFloorBytes = v.(int64)
+		}
+	case SettingNewMachinesRunWorkers:
+		s.NewMachinesRunWorkers = def.NewMachinesRunWorkers
+		if v != nil {
+			s.NewMachinesRunWorkers = v.(bool)
+		}
+	case SettingDefaultCoordinatorMachine:
+		s.DefaultCoordinatorMachine = ""
+		if v != nil {
+			s.DefaultCoordinatorMachine = v.(string)
+		}
+	}
+}
+
+// jsonEqual compares two JSON values by meaning, not by bytes.
+func jsonEqual(a, b []byte) bool {
+	var x, y any
+	if json.Unmarshal(a, &x) != nil || json.Unmarshal(b, &y) != nil {
+		return false
+	}
+	xb, _ := json.Marshal(x)
+	yb, _ := json.Marshal(y)
+	return string(xb) == string(yb)
+}

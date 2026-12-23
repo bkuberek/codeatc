@@ -1,0 +1,334 @@
+// A project's roles (roles.md, "UI"): the Roles panel of the project page, which takes the Coordinator panel's place.
+// The coordinator's card comes first, as before; a card follows for each role, with its address, lifecycle, provider,
+// machine and home, its live sessions, and the actions the role allows; Add role offers the Planner, Reviewer and
+// Folder manager templates. The first half is the logic that node tests; the second draws the panel. A role's text goes
+// into the page as text, never as markup.
+(function (root) {
+  'use strict';
+
+  var SLUG = /^[a-z][a-z0-9-]{0,31}$/;
+  var RESERVED = ['coordinator', 'worker', 'driven', 'owner', 'lane', 'name', 'handle', 'project', 'role'];
+  var MAX_DESCRIPTION = 500;
+  var MAX_INSTRUCTIONS = 64 * 1024;
+  var PROVIDERS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'The other provider: the one that did not write the work it serves']];
+  var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', other: 'the other provider' };
+
+  // templates fill the role dialog (roles.md, "UI"); the owner edits any field.
+  function templates(project) {
+    var home = project.home_repository || ((project.repositories || [])[0] || {}).slug || '';
+    var folder = ((project.folders || [])[0] || {}).slug || '';
+    return {
+      planner: {
+        slug: 'planner', name: 'Planner', lifecycle: 'standing', home: home, mode: 'checkout', provider: 'claude',
+        description: 'Plans any task larger than one worker’s, and answers with the plan.',
+        instructions: 'When the coordinator asks for a plan, write it to a markdown file under plans/ in your home, commit nothing, and answer in the thread with the plan attached: the steps, the workers it needs, and the acceptance checks of each. Launch nothing.',
+      },
+      reviewer: {
+        slug: 'reviewer', name: 'Reviewer', lifecycle: 'on_demand', home: home, mode: 'worktree', provider: 'other', reviews: true,
+        description: 'Reviews a worker’s pull request as the provider that did not write it.',
+        instructions: 'Review the pull request named in your opening prompt. Check out its branch in your worktree, run its tests, and record your review on the pull request with gh pr review. Then answer the coordinator in its thread.',
+      },
+      manager: {
+        slug: folder ? folder + '-manager' : 'folder-manager', name: 'Folder manager', lifecycle: 'standing', home: folder, mode: 'directory',
+        provider: 'claude', manages: true,
+        description: 'Keeps the folder committed: the only session that writes it.',
+        instructions: 'You are the only session that writes this folder. Pull with --rebase when you start and before each change, apply the changes other sessions send you one at a time, commit each with a Conventional Commit on the folder’s current branch, and answer each sender in its thread.',
+      },
+    };
+  }
+
+  // homeOptions are the repositories and folders a role's home may be, by slug.
+  function homeOptions(project) {
+    var out = (project.repositories || []).map(function (r) { return [r.slug, 'Repository ' + r.slug + (r.home ? ' (home)' : '')]; });
+    return out.concat((project.folders || []).map(function (f) { return [f.slug, 'Folder ' + f.slug]; }));
+  }
+
+  // homeKind says whether a slug is a folder of the project.
+  function homeKind(project, slug) {
+    return (project.folders || []).some(function (f) { return f.slug === slug; }) ? 'folder' : 'repository';
+  }
+
+  // roleBody turns the dialog's values into a request: every field when adding (r null), and only the changed ones when
+  // editing. It throws an Error that names what is wrong, before anything is sent.
+  function roleBody(v, r, project) {
+    var name = String(v.name || '').trim();
+    var description = String(v.description || '').trim();
+    var instructions = String(v.instructions || '').trim();
+    if (!name) throw new Error('A role needs a name.');
+    if (description.length > MAX_DESCRIPTION || /[\n\r]/.test(description)) throw new Error('The description is one line of at most ' + MAX_DESCRIPTION + ' characters.');
+    if (instructions.length > MAX_INSTRUCTIONS) throw new Error('The instructions are at most 64 KiB.');
+    var home = String(v.home || '');
+    if (!home) throw new Error('Choose the role’s home: a repository or a folder.');
+    var kind = homeKind(project, home);
+    var mode = kind === 'folder' ? 'directory' : (v.mode === 'worktree' ? 'worktree' : 'checkout');
+    var max = Number(v.max_sessions || 1);
+    if (!(max >= 1 && max <= 5) || Math.floor(max) !== max) throw new Error('Sessions at once is from 1 to 5.');
+    var body = {};
+    if (!r) {
+      var slug = String(v.slug || '').trim();
+      if (!SLUG.test(slug) || RESERVED.indexOf(slug) >= 0) {
+        throw new Error('The slug is a lowercase letter, then letters, digits and hyphens, up to 32 characters, and not one of ' + RESERVED.join(', ') + '.');
+      }
+      body.slug = slug;
+    }
+    var next = {
+      name: name, description: description, instructions: instructions, lifecycle: v.lifecycle === 'on_demand' ? 'on_demand' : 'standing',
+      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), machine: String(v.machine || ''),
+      max_sessions: max, coordinator_may_start: !!v.coordinator_may_start, reviews: !!v.reviews,
+      folders: (v.folders || []).filter(function (s) { return s && s !== home; }),
+    };
+    Object.keys(next).forEach(function (k) {
+      var current = r ? (k === 'machine' ? (r.machine_id || '') : r[k]) : undefined;
+      if (!r || JSON.stringify(current) !== JSON.stringify(next[k])) body[k] = next[k];
+    });
+    return body;
+  }
+
+  // liveSessions are the role's sessions that have not ended.
+  function liveSessions(r) {
+    return (r.sessions || []).filter(function (s) { return s.state !== 'ended'; });
+  }
+
+  // actions says what the role's card offers (roles.md, "UI"): a standing role Start (Restart once its session ended),
+  // Adopt and Release, Message while it runs; an on-demand role Launch while it has room; every role Edit and Delete.
+  function actions(r) {
+    var live = liveSessions(r);
+    var out = [];
+    if (r.lifecycle === 'standing') {
+      if (!live.length) out.push(r.lane_id && !r.adopted ? 'restart' : 'start');
+      if (!live.length) out.push('adopt');
+      if (r.lane_id) out.push('release');
+      if (live.length) out.push('message');
+    } else if (live.length < r.max_sessions) {
+      out.push('launch');
+    }
+    return out.concat(['edit', 'delete']);
+  }
+
+  // summary is the role's provider, model, machine and home, as a line of its card.
+  function summary(r) {
+    var parts = [PROVIDER_NAME[r.provider] || r.provider];
+    if (r.model) parts[0] += ' (' + r.model + ')';
+    parts.push('on ' + (r.machine || 'the coordinator’s machine'));
+    var home = r.home_kind === 'folder' ? 'the folder ' + r.home : (r.mode === 'worktree' ? 'a worktree of ' : 'the checkout of ') + r.home;
+    parts.push('in ' + home);
+    if (r.lifecycle === 'on_demand') parts.push('up to ' + r.max_sessions + ' at once');
+    var line = parts.join(' · ');
+    return line.charAt(0).toUpperCase() + line.slice(1);
+  }
+
+  var X = {
+    templates: templates, homeOptions: homeOptions, homeKind: homeKind, roleBody: roleBody, liveSessions: liveSessions,
+    actions: actions, summary: summary, RESERVED: RESERVED,
+  };
+
+  if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
+
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, S = root.LabSessions;
+  var h = U.h;
+
+  // roleDialog adds a role (r null, from a template's values t) or edits one.
+  function roleDialog(p, r, t, machines) {
+    var v = r || t || {};
+    var folders = (p.folders || []).map(function (f) {
+      var box = h('input', { type: 'checkbox', value: f.slug, checked: (v.folders || []).indexOf(f.slug) >= 0 });
+      return { slug: f.slug, node: h('label', { class: 'folder-option' }, box, ' ', f.name + ' (' + f.slug + ')'), box: box };
+    });
+    var fields = (r ? [] : [{ name: 'slug', label: 'Slug', required: true, value: v.slug || '', placeholder: 'planner', help: 'Its address is <slug>:' + p.slug + '. Lowercase, it never changes.' }]).concat([
+      { name: 'name', label: 'Name', required: true, value: v.name || '' },
+      { name: 'description', label: 'Description', value: v.description || '', help: 'One line: what it is for. The coordinator’s brief and the directory show it.' },
+      { name: 'instructions', label: 'Instructions', type: 'textarea', rows: 6, value: v.instructions || '', help: 'Its part of its brief, as markdown.' },
+      { name: 'lifecycle', label: 'Lifecycle', type: 'select', value: v.lifecycle || 'standing', options: [['standing', 'Standing: one session, kept running and restarted'], ['on_demand', 'On demand: launched for a task, then stopped']] },
+      { name: 'home', label: 'Home', type: 'select', value: v.home || '', options: [['', 'Choose…']].concat(homeOptions(p)), help: 'Where it runs. A folder’s manager has the folder as its home.' },
+      { name: 'mode', label: 'In a repository', type: 'select', value: v.mode === 'worktree' ? 'worktree' : 'checkout', options: [['checkout', 'Its checkout'], ['worktree', 'A worktree of its own']] },
+      { name: 'provider', label: 'Provider', type: 'select', value: v.provider || 'claude', options: PROVIDERS },
+      { name: 'model', label: 'Model', value: v.model || '', placeholder: 'the CLI’s default' },
+      { name: 'machine', label: 'Machine', type: 'select', value: v.machine_id || '', options: [['', 'The coordinator’s machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
+      { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
+      { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },
+      { name: 'reviews', label: 'It is the project’s reviewer: its approving review lets the coordinator merge', type: 'checkbox', value: !!v.reviews },
+    ]);
+    if (folders.length) {
+      fields.push({ name: 'folders', label: 'Folders', type: 'custom', node: h('div', { class: 'folder-options' }, folders.map(function (f) { return f.node; })),
+        get: function () { return folders.filter(function (f) { return f.box.checked; }).map(function (f) { return f.slug; }); },
+        help: 'Folders its launches get beside its home.' });
+    }
+    if (!r && t && t.manages) {
+      fields.push({ name: 'manages', label: 'Make it the manager of its home folder: the only session that writes it', type: 'checkbox', value: true });
+    }
+    return UI.form({
+      title: r ? 'Edit the role ' + r.slug : 'Add a role to ' + p.name,
+      submit: r ? 'Save' : 'Add',
+      intro: 'A role is a session with a job. The coordinator asks a standing role by message and launches an on-demand one; only you start, adopt or release a standing one.',
+      fields: fields,
+      onSubmit: function (values) {
+        if (!values.folders) values.folders = [];
+        var body = roleBody(values, r, p);
+        if (r) return Object.keys(body).length ? API.updateRole(p.id, r.id, body) : true;
+        return API.addRole(p.id, body).then(function (res) {
+          if (values.manages && homeKind(p, body.home) === 'folder') return API.updateFolder(p.id, body.home, { manager_role: body.slug });
+          return res;
+        });
+      },
+    });
+  }
+
+  // addRole asks for a template, then opens the role dialog with its values.
+  function addRole(p, machines) {
+    var t = templates(p);
+    var options = [['planner', 'Planner: standing, in the home repository'], ['reviewer', 'Reviewer: on demand, the other provider, a worktree']];
+    if ((p.folders || []).length) options.push(['manager', 'Folder manager: standing, in a folder, its only writer']);
+    options.push(['', 'Empty: start from nothing']);
+    var chosen = null;
+    return UI.form({
+      title: 'Add a role to ' + p.name,
+      submit: 'Next',
+      intro: 'Start from a template; you edit every field next.',
+      fields: [{ name: 'template', label: 'Template', type: 'select', value: 'planner', options: options }],
+      onSubmit: function (v) { chosen = v.template; return true; },
+    }).then(function (res) {
+      if (!res) return res;
+      return roleDialog(p, null, chosen ? t[chosen] : { home: p.home_repository }, machines);
+    });
+  }
+
+  // startDialog starts a standing role's session, or launches an on-demand one's, with an opening prompt of the
+  // owner's choice: the role's brief when the field is left as it is.
+  function startDialog(p, r, sessions) {
+    var restart = r.lifecycle === 'standing' && r.lane_id && !r.adopted;
+    var fields = [
+      { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: '', placeholder: restart ? 'Blank: the prompt of its last generation' : 'Blank: the role’s brief',
+        help: restart ? 'The task it starts with. A restart repeats its last prompt when blank.' : 'Blank sends the role’s brief, rendered from the project and its instructions.' },
+      { name: 'name', label: 'Session name', value: '', placeholder: p.slug + '-' + r.slug, help: 'Blank: its handle.' },
+    ];
+    if (r.lifecycle === 'on_demand') {
+      var others = (sessions || []).filter(function (s) { return s.state !== 'ended' && s.role !== r.slug; });
+      fields.push({ name: 'for_lane', label: 'For the session', type: 'select', value: '', options: [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })),
+        help: 'The session whose work it serves, such as the worker whose pull request it reviews. The provider other is the one that session is not.' });
+    }
+    var verb = r.lifecycle === 'standing' ? (restart ? 'Restart' : 'Start') : 'Launch';
+    return UI.form({
+      title: verb + ' ' + r.name,
+      submit: verb,
+      intro: summary(r) + '.',
+      fields: fields,
+      onSubmit: function (v) {
+        var body = {};
+        if (v.prompt.trim()) body.prompt = v.prompt;
+        if (v.name.trim()) body.name = v.name.trim();
+        if (v.for_lane) body.for_lane = v.for_lane;
+        return root.LabOverride.attempt(function (override) {
+          var req = Object.assign({}, body);
+          if (override) req.override = true;
+          return API.startRole(p.id, r.id, req);
+        }, function (desc) { return root.LabOverride.ask(desc, verb + ' anyway'); }, verb.toLowerCase() + ' it');
+      },
+    }).then(function (res) { if (res) UI.toast(r.name + ' requested.'); return res; });
+  }
+
+  // adoptDialog makes one of the project's live sessions the standing role's session.
+  function adoptDialog(p, r, sessions) {
+    var candidates = (sessions || []).filter(function (s) { return s.state !== 'pending' && s.state !== 'ended' && (s.role === 'worker' || s.role === 'driven'); });
+    if (!candidates.length) {
+      return UI.notice('No session to adopt', h('p', { class: 'note', text: 'The project has no live worker or session of yours to make its ' + r.slug + '. Start one instead.' }));
+    }
+    return UI.form({
+      title: 'Adopt a session into ' + r.name,
+      submit: 'Adopt',
+      intro: 'It keeps running where it runs; ' + r.address + ' reaches it, and the console does not restart it if it ends.',
+      fields: [
+        { name: 'lane', label: 'Session', type: 'select', value: candidates[0].lane_id, options: candidates.map(function (s) { return [s.lane_id, U.sessionName(s) + ' · ' + s.machine_name + ' · ' + s.provider + ' · ' + s.role]; }) },
+        { name: 'brief', label: 'Send it a brief as your message', type: 'textarea', rows: 4, value: '', help: 'Blank sends nothing.' },
+      ],
+      onSubmit: function (v) { return API.adoptRole(p.id, r.id, v.lane, v.brief); },
+    }).then(function (res) { if (res) UI.toast('Adopted into ' + r.slug + '.'); return res; });
+  }
+
+  function confirmRelease(p, r) {
+    return UI.form({
+      title: 'Release ' + r.name,
+      submit: 'Release',
+      intro: 'Its session stops being the ' + r.slug + ' and keeps running in its earlier role. The role has no session until you start or adopt one.',
+      onSubmit: function () { return API.releaseRole(p.id, r.id); },
+    });
+  }
+
+  function confirmDelete(p, r) {
+    return UI.form({
+      title: 'Delete the role ' + r.slug,
+      danger: true,
+      submit: 'Delete',
+      intro: 'The project forgets the role; a folder it manages loses its manager. Ended sessions keep its name. A role with a live session cannot be deleted: stop or release it first.',
+      onSubmit: function () { return API.removeRole(p.id, r.id); },
+    });
+  }
+
+  // sessionsList shows a role's live sessions, each with a link and, for an on-demand role, Stop.
+  function sessionsList(r, sessions, reload) {
+    var live = liveSessions(r);
+    if (!live.length) return h('p', { class: 'note', text: r.lifecycle === 'standing' ? 'No session runs.' : 'No session runs. Launch one, or the coordinator does.' });
+    var full = {};
+    (sessions || []).forEach(function (s) { full[s.lane_id] = s; });
+    return h('ul', { class: 'role-sessions' }, live.map(function (s) {
+      var row = full[s.lane_id] || { lane_id: s.lane_id, handle: s.handle, machine_name: s.machine, kind: 'managed' };
+      return h('li', null, UI.link(U.sessionHref(row), s.handle || U.shortId(s.lane_id)), ' ', UI.stateBadge(s.state), ' ',
+        h('span', { class: 'sub', text: s.machine + ' · ' + s.provider + ' · by ' + s.launched_by }),
+        h('button', { class: 'link-btn danger-text', type: 'button', text: 'Stop', onclick: function () { S.stopDialog(row).then(function (res) { if (res) reload(); }); } }));
+    }));
+  }
+
+  // card draws one role.
+  function card(p, r, sessions, machines, reload) {
+    function after(promise) { return promise.then(function (res) { if (res) reload(); }); }
+    var live = liveSessions(r);
+    var buttons = actions(r).map(function (a) {
+      switch (a) {
+        case 'start': return h('button', { class: 'btn small primary', type: 'button', text: 'Start', onclick: function () { after(startDialog(p, r, sessions)); } });
+        case 'restart': return h('button', { class: 'btn small primary', type: 'button', text: 'Restart', onclick: function () { after(startDialog(p, r, sessions)); } });
+        case 'launch': return h('button', { class: 'btn small primary', type: 'button', text: 'Launch', onclick: function () { after(startDialog(p, r, sessions)); } });
+        case 'adopt': return h('button', { class: 'btn small', type: 'button', text: 'Adopt', onclick: function () { after(adoptDialog(p, r, sessions)); } });
+        case 'release': return h('button', { class: 'btn small', type: 'button', text: 'Release', onclick: function () { after(confirmRelease(p, r)); } });
+        case 'message': return h('button', { class: 'btn small', type: 'button', text: 'Message', onclick: function () { S.messageDialog(r.address, r.address); } });
+        case 'edit': return h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { after(roleDialog(p, r, null, machines)); } });
+        default: return h('button', { class: 'btn small danger-text', type: 'button', text: 'Delete', onclick: function () { after(confirmDelete(p, r)); } });
+      }
+    });
+    var failure = r.launch_failure && !live.length
+      ? h('p', { class: 'form-error', text: 'Its session could not start (' + r.launch_failure.code + (r.launch_failure.detail ? ': ' + r.launch_failure.detail : '') + ').' })
+      : null;
+    return h('article', { class: 'role-card', 'data-role': r.slug },
+      h('header', { class: 'folder-head' },
+        h('div', { class: 'folder-title' }, h('strong', { text: r.name }), ' ', h('span', { class: 'sub mono', text: r.address })),
+        h('div', { class: 'folder-badges' },
+          UI.badge(r.lifecycle === 'standing' ? 'standing' : 'on demand', r.lifecycle === 'standing' ? 'accent' : 'muted'),
+          r.reviews ? UI.badge('reviewer', 'ok') : null,
+          r.adopted ? UI.badge('adopted', 'warn') : null,
+          r.lifecycle === 'on_demand' && !r.coordinator_may_start ? UI.badge('owner launches', 'muted') : null)),
+      r.description ? h('p', { class: 'folder-desc', text: r.description }) : null,
+      h('p', { class: 'folder-meta', text: summary(r) }),
+      sessionsList(r, sessions, reload),
+      failure,
+      h('div', { class: 'btn-row wrap' }, buttons));
+  }
+
+  // panel is the Roles panel: the coordinator's card (coordinator, the Coordinator panel's content), then a card per
+  // role, and Add role.
+  function panel(p, coordinator, sessions, machines, reload) {
+    var live = machines.filter(function (m) { return m.status !== 'revoked'; });
+    var add = h('button', { class: 'btn small', type: 'button', text: 'Add role', onclick: function () { addRole(p, live).then(function (res) { if (res) reload(); }); } });
+    var roles = p.roles || [];
+    var coordinatorCard = h('article', { class: 'role-card coordinator-card', 'data-role': 'coordinator' },
+      h('header', { class: 'folder-head' },
+        h('div', { class: 'folder-title' }, h('strong', { text: 'Coordinator' }), ' ', h('span', { class: 'sub mono', text: 'coordinator:' + p.slug })),
+        h('div', { class: 'folder-badges' }, UI.badge('standing', 'accent'), UI.badge('built in', 'muted'))),
+      coordinator);
+    var cards = [coordinatorCard].concat(roles.map(function (r) { return card(p, r, sessions, machines, reload); }));
+    var content = h('div', null, h('div', { class: 'role-cards' }, cards),
+      roles.length ? null : h('p', { class: 'note empty', text: 'No roles yet. A role is a session with a job: a planner, a reviewer, a folder’s manager.' }));
+    var node = UI.panel('Roles', content, add);
+    node.classList.add('roles-panel');
+    return node;
+  }
+
+  root.LabRoles = { panel: panel, logic: X };
+})(typeof window !== 'undefined' ? window : globalThis);

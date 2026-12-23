@@ -1,0 +1,19 @@
+{
+  "provider": "claude",
+  "version": "2.1.346",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "registry.json",
+    "subagents/9bcf9ef5-83c3-4a25-8b06-f0a8da807b61.jsonl",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 87,
+  "case": "subagent",
+  "os": "linux",
+  "note": "idle session whose turn ran one subagent; the transcripts are those of the 2.1.332 capture with the session ID and directory of this registry",
+  "synthetic": true,
+  "derived_from": "idle"
+}

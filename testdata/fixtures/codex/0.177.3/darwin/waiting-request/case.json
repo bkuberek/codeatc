@@ -1,0 +1,21 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 28,
+  "created_by_cli_version": "0.177.3",
+  "running_cli_version": "codex-cli 0.177.3",
+  "lock_present": true,
+  "lock_holder_pids": [
+    7970
+  ],
+  "case": "waiting-request",
+  "os": "darwin",
+  "note": "no tested Codex version writes an approval record (spike S2); this rollout has an exec_approval_request event, so rule 2 of the Codex derivation shows waiting_for_input",
+  "synthetic": true,
+  "derived_from": "waiting-approval"
+}

@@ -1,0 +1,60 @@
+package terminal_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/tmux"
+)
+
+// After the upgrade atcd manages the sessions that labd launched on the old console server, lab-console, which is
+// here a disposable socket: it adopts a lab-<lane> session under its handle's atc- name on that server, and stops
+// it there, and it never starts anything on it (deployment.md, "Old tmux socket").
+func TestAtcdManagesTheSessionsALabdLaunchedOnTheOldServer(t *testing.T) {
+	labd := newRig(t)
+	rp := labd.newRepo("demo")
+	item := labd.legacyItem(rp)
+	old := "lab-" + strings.ToLower(item.LaneID)
+	started := labd.launchedAs(item, old)
+
+	// atcd starts on the same state with a server of its own; labd's server is its old one.
+	labd.cfg.LegacySocketName, labd.cfg.SocketName = labd.socket, labd.socket+"-new"
+	r := newRigOn(t, labd)
+	own, err := tmux.NewConsole(tmux.Options{SocketName: r.cfg.SocketName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = own.KillServer(ctx)
+		_ = os.Remove(filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), r.cfg.SocketName))
+	})
+
+	r.applyRenames(5, renameItem(item, "atc-demo-worker-4"))
+	waitFor(t, "the session on the old server to take its atc- name", func() bool { return r.named(item.LaneID, "atc-demo-worker-4") })
+	pane, err := r.console.Pane(context.Background(), "atc-demo-worker-4")
+	if err != nil || pane.Dead || pane.PID != started.PID {
+		t.Errorf("the process did not survive the rename: %+v, %v", pane, err)
+	}
+
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	stopped := decode[protocol.SessionStopped](t, r.waitEvent(protocol.EventSessionStopped, 1))
+	if stopped.EndReason != protocol.EndStopped {
+		t.Errorf("session.stopped = %+v", stopped)
+	}
+	waitFor(t, "the session to be closed on the old server", func() bool {
+		_, ok := r.laneSession(item.LaneID)
+		return !ok
+	})
+	if sessions, err := own.ListSessions(context.Background()); len(sessions) != 0 || err != nil && !errors.Is(err, tmux.ErrNotFound) {
+		t.Errorf("atcd's own server holds %v (%v)", sessions, err)
+	}
+}

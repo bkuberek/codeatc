@@ -1,0 +1,353 @@
+# Work
+
+The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; W1 (the API trackers) is deferred to phase E.
+
+| Part | Section |
+|---|---|
+| The trackers a project can name, and their settings | [Trackers](#trackers) |
+| The one shape every reader returns | [The work item](#the-work-item) |
+| How `atcd` reads, and when | [Reading](#reading) |
+| Beads, task files and their mappings | [Beads](#beads), [Task files](#task-files) |
+| Which session is on which item | [Sessions on an item](#sessions-on-an-item) |
+| What agents report | [`atc_progress`](#atc_progress) |
+| The owner's routes and pages | [Owner routes](#owner-routes), [The Work view](#the-work-view), [Settings](#settings) |
+| What it costs and what it refuses | [Database cost](#database-cost), [Security](#security) |
+
+The rule of the whole feature: **the console holds no tracker credential, calls no tracker and stores no item, and nothing in CodeATC changes an item.** Agents change items with their own tools (`bd`, a text editor). The console keeps one small summary per project, written when it changes.
+
+## Trackers
+
+| Kind | `tracker_ref` | `tracker_config` | Item IDs (`issue_ref`) | Branch for an item |
+|---|---|---|---|---|
+| `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
+| `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
+| `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
+
+`github`, `linear` and `youtrack` come in phase E ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a migration that widens the `CHECK`, a reader in `atcd` and a brief fragment; the reader interface below takes them without change.
+
+**`tracker_config`** is JSON, at most 16 KiB, validated in Go per kind (`protocol.ValidateTrackerConfig`), and holds only what the owner set:
+
+| Key | Kinds | Value |
+|---|---|---|
+| `state_map` | `beads`, `files` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
+| `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
+| `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
+| `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)) |
+
+**The tracker machine** (`tracker_machine_id`) is the machine whose `atcd` reads. NULL is the default, resolved whenever a read starts and never written: the project's `coordinator_machine_id`, else the `default_coordinator_machine` setting, else the first machine by name with a checkout path stored for the home repository (for a `files` tracker, the root's path), else the only live machine. A machine that is revoked counts as none. For `beads` and `files` it must hold the checkout; the owner picks another one in Settings.
+
+Validation of a project change (the owner API, `400 invalid` naming the field):
+
+- `beads`: a reference of `.beads` or `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`. An empty one is `.beads`.
+- `files`: a reference of 1 to 256 bytes that is relative, has no `..` element, no backslash and no control character, ends in `.md`, and, for the `table` layout, has no glob character (`*?[`).
+- A `tracker_config` that does not validate for the kind, or names a key of another kind; a `root` that is not a slug, or names neither a repository nor a folder of the project.
+- A `tracker_machine_id` that names no machine or a revoked one.
+- Changing the kind clears `tracker_config` unless the request names one.
+
+## The work item
+
+Every reader returns the same shape. The console never stores it: it lives in `atcd`'s last snapshot and in the console's memory while a view is open (`protocol.WorkItem`).
+
+| Field | Meaning |
+|---|---|
+| `id` | The tracker's key: `tst-7vi`, `T9-coordinators`, `B4` |
+| `title` | One line, at most 300 bytes |
+| `state` | The category: `backlog`, `todo`, `in_progress`, `in_review`, `blocked`, `done`, `canceled`, or `unknown` for a state the mapping does not know |
+| `state_label` | The tracker's own name of the state (`fix round`, `deferred`, `in_progress`) |
+| `ready` | True when the item is `todo` and nothing it waits on is open: the ready queue |
+| `priority` | 0 (highest) to 4, or absent |
+| `type`, `labels` | The tracker's type and labels, when it has them (at most 20 labels of 64 bytes) |
+| `assignee` | The tracker's assignee: a name or a session handle (at most 128 bytes) |
+| `parent`, `blocked_by` | Item IDs; `blocked_by` lists only the blockers of the snapshot that are not `done` or `canceled` (at most 50) |
+| `unresolved` | What a task file's item waits on that names no item: a person ("the owner: Apple signing"), or a name the reader does not find; at most 10 of 200 bytes. The view shows them as a note, never as a count |
+| `progress` | `{done, total}` of a task file's checklist |
+| `path` | A task file's path relative to the tracker's root (release F2), which the card and the detail link to in the Files view ([files.md](./files.md#links)); absent for Beads |
+| `created_at`, `updated_at`, `closed_at` | Epoch milliseconds, when the tracker says |
+| `body` | Markdown, at most 64 KiB, only in one item's detail, never in a snapshot |
+| `checklist` | `[{"text", "done"}]`, at most 200, only in one item's detail |
+
+A snapshot holds at most 2,000 items, and its frame fits one relay message (1 MiB). A tracker with more keeps every item that is not `done` or `canceled` first, then the most recently closed, and says how many it dropped (`dropped`); the view says so. Beads issues closed more than 14 days ago are not read at all. Task files carry no close time: a done record stays in the snapshot, and the board shows the most recent ones ([The Work view](#the-work-view)).
+
+## Reading
+
+### The `work` relay
+
+The console asks for reads with a relay of kind `work` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), as the pane view does:
+
+1. A browser opens a project's Work view (`GET /v1/projects/{project}/work/stream`). The console adds a `work` relay for the project to the tracker machine's desired state, unless one is open, and counts the viewer on it.
+2. `atcd` opens the relay socket, reads at once, then every **5 seconds**. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
+3. The console keeps the latest snapshot in memory per project, joins sessions onto the items ([Sessions on an item](#sessions-on-an-item)) and sends it to the project's viewers as a server-sent event.
+4. **Refresh** in the view, and an `atc_progress` of a session of the project, send a `refresh` frame; `atcd` reads at once, at most once every 2 seconds per relay (a refresh inside the 2 seconds runs at its end).
+5. The console closes the relay 30 seconds after the last viewer leaves. Nobody looking means no read.
+
+The relay item names the read, never a credential:
+
+```json
+{"relay_id": "01JF8...", "kind": "work", "project_id": "01JE0...", "read_only": true, "expires_at": 1765690020000,
+ "work": {"kind": "files", "ref": "odd/tasks/*.md", "config": {"layout": "files"},
+          "checkout_path": "/home/user/development/example/demo", "once": false}}
+```
+
+`checkout_path` is the root's path on the tracker machine: the home repository's checkout, as desired state's `projects` gives it, or from release A6 that of the repository or folder `tracker_config.root` names ([folders.md](./folders.md#the-files-tracker)). `atcd` refuses (`checkout_missing`) a relay whose `checkout_path` is not the checkout path of one of that project's repositories, or a path of one of its folders, in its own registry, or not a directory. `once` asks for one read: `atcd` sends the first `work_snapshot` or `error` and then `exit` with reason `detached`. Test connection and the project list's Refresh use it.
+
+Frames, besides the relay's common `ack`, `error` and `exit`:
+
+| Direction | `type` | Fields |
+|---|---|---|
+| Console to `atcd` | `refresh` | none |
+| Console to `atcd` | `item` | `req_id`, `id` |
+| `atcd` to console | `work_snapshot` | `at_ms`, `items` (without `body` and `checklist`), `dropped`, `states` (`[{"label", "state", "count"}]`, every state label the read saw with its category, for Settings) |
+| `atcd` to console | `item_result` | `req_id`, `item` (with `body` and `checklist`) |
+| `atcd` to console | `error` | `req_id` (for an `item`), `code`, `message` |
+
+An `error` without `req_id` is a failed read; the console keeps the last good snapshot and shows the error beside it. `atcd` sends an error frame, like a snapshot, only when it differs from the last one sent. The codes: `bd_missing`, `bd_failed`, `database_not_found`, `checkout_missing`, `glob_matched_nothing`, `file_refused` (a match the path check refuses, with the file's path relative to the checkout), `parse_failed` (with the file), `too_many_files`, `not_found` (an item), `invalid`.
+
+The console's side waits 10 seconds for the socket to open (`machine_unreachable`), and an `atcd` that knows no `work` relay ignores the item until it expires: the view then says the tracker machine's `atcd` must be upgraded (`atcd` names `work` in its manifest's `features`, and the console asks only a machine whose current session names it).
+
+### The reader interface
+
+`internal/daemon/work` is a `daemon.DesiredHandler` that serves the `work` relays, with one `Reader` per kind:
+
+```go
+type Reader interface {
+    // Snapshot reads every item, without bodies.
+    Snapshot(ctx context.Context) (protocol.WorkSnapshot, error)
+    // Item reads one item with its body and checklist.
+    Item(ctx context.Context, id string) (protocol.WorkItem, error)
+}
+```
+
+A reader is built from the relay's `work` part and the checkout; it never reads a credential, opens a network connection or writes. Phase E adds a reader per API tracker behind the same interface, with its own interval (60 seconds).
+
+### Limits
+
+At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed`). A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
+
+## Beads
+
+`atcd` runs `bd` with a fixed argument vector and no shell, in the checkout (`-C <checkout_path>`, and the checkout as its working directory), with the environment of `atcd` without `BEADS_ACTOR`, plus `DO_NOT_TRACK=1` (bd's usage metrics off) and `BD_NON_INTERACTIVE=1`. It reads the database the checkout's `.beads` resolves to: its embedded database, or the database its configuration names on a Dolt server. bd 1.3.4 picks another database only in proxied-server mode (`--database`), so a named reference tells the brief and the owner which database the checkout uses; it does not reach the command line. Every command starts `bd --readonly --json`, which refuses any write:
+
+| Read | Arguments after `bd --readonly --json -C <checkout>` |
+|---|---|
+| Open items | `list --flat --brief --limit 2000` |
+| Closed in the last 14 days | `list --flat --brief --status closed --closed-after <date 14 days ago> --limit 500` |
+| Ready | `ready --limit 500` |
+| One item | `show <id>` |
+
+The mapping, from bd 1.3.4's JSON:
+
+| Field | From |
+|---|---|
+| `state` | `open`, `pinned` → `todo`; `in_progress`, `hooked` → `in_progress`; `blocked` → `blocked`; `deferred` → `backlog`; `closed` → `done`, or `canceled` when `close_reason` starts with "won't", "wont" or "duplicate" or names "superseded" (case ignored); any other status → `unknown`, unless `state_map` names it |
+| `state_label` | `status` |
+| `ready` | The ID is in `bd ready`'s answer |
+| `priority`, `type`, `labels`, `assignee` | `priority`, `issue_type`, `labels`, `assignee` |
+| `parent` | `parent` |
+| `blocked_by` | The `depends_on_id` of each dependency of type `blocks` or `waits-for` whose item is in the snapshot and neither `done` nor `canceled` |
+| times | `created_at`, `updated_at`, `closed_at` |
+| `body` (detail) | `description`, then `design`, `acceptance_criteria` and `notes` under their own headings when present |
+
+Failures: no `bd` on the `PATH` of `atcd` is `bd_missing`; a `bd` that answers "no beads database" or a missing `.beads` is `database_not_found`; any other non-zero exit is `bd_failed` with the first line of its error output, at most 200 bytes. A `show` of an unknown ID is `not_found`.
+
+**Claims under the session's handle.** `atcd` sets `BEADS_ACTOR=<handle>` on every launch whose project's tracker is `beads` ([terminal.md](./terminal.md#environment)), so `bd update <id> --claim` names the session that claimed it.
+
+## Task files
+
+### One file per item
+
+The glob's matches, sorted by path. The ID is the file's stem; the title the first `# ` heading, else the stem. The state comes from the first of these that the file has:
+
+1. **Front matter**, YAML between `---` lines or TOML between `+++` lines, at the file's start: `status`, and optionally `id` (replaces the stem), `title`, `owner` (the assignee), `depends_on` (a list or a comma-separated string), `parent`, `priority` (0 to 4), `labels`, `type`. Only those keys are read, as strings, numbers or lists of strings; nested tables and other keys are ignored.
+2. **A status line** among the first 10 lines: `Status: <word>`, `**Status:** <word>` or `**Status: <word>.**`, case ignored. The state is the text after the colon up to a period, a comma, a parenthesis or a date (a month's name or a digit), trimmed (`Done November 17, 2026` is `done`).
+3. **Checkboxes** (`- [ ]`, `- [x]`, `* [ ]`, with any indentation): none checked → `todo`, some → `in_progress`, all → `done`, with the label `checklist`.
+4. **Nothing**: `unknown`, with the label `no status`.
+
+Checkboxes always give `progress`, and the detail's `checklist` lists them, each with its text. The body of the detail is the file without its front matter.
+
+### One table
+
+The file holds markdown tables. A table is an item table when its header row has a state column: `State` or `Status`, or `columns.state`. Each row below its delimiter row is an item:
+
+- **ID**: the first bold text (`**B4**`) of the ID column (the first column, or `columns.id`), else its first word, without backticks: as it is when it has the shape of an item ID, else with every run of other characters as one hyphen, at most 64 bytes (`**AB9 (a)**` is `AB9-a`, `**Parser rewrite**` is `Parser-rewrite`). A dependency names its item the same way, so the two meet.
+- **Title**: the rest of the ID column's cell up to its first sentence's end, without markdown emphasis; else the bold text.
+- **State**: the state cell without backticks and emphasis.
+- **`depends_on`**: the `Waits on` or `Depends on` column (or `columns.depends_on`), read against the names and IDs of every unit of the file: each name found in the cell, the longest first and as whole words, is a dependency, since names hold commas and notes in parentheses; `(approved)` after a name relaxes it (met when that item's label is `approved` or its state is `done`). What is left, split on `;` and `,` outside parentheses and without notes in parentheses, `—`, `-` and `none`, is `unresolved`: a person such as "the owner: Apple signing", or a name no row has.
+- **Assignee**: the `columns.owner` column when set, else the nearest `##` heading above the table.
+- A row under a heading named `Landed` or `Done` (case ignored) is `done` whatever its cell says.
+
+A row whose ID is empty is skipped. The detail of a row is the row itself as a two-column table of header and cell.
+
+### The state table
+
+A declared state is matched in lowercase, trimmed, with `_` and `-` as spaces:
+
+| Category | Words |
+|---|---|
+| `todo` | todo, to do, open, queued, ready, proposed, planned, not started, new |
+| `backlog` | backlog, paused, deferred, icebox, later |
+| `in_progress` | in progress, building, doing, started, fix round, wip, active |
+| `in_review` | in review, review, approved, approved on condition |
+| `blocked` | blocked, waiting, hold, on hold |
+| `done` | done, landed, merged, closed, complete, completed, shipped, finished |
+| `canceled` | canceled, cancelled, retired, dropped, won't do, wont do, obsolete |
+
+`state_map` adds words and overrides these. A word nobody maps is `unknown`, shown with its label, so the owner can map it in Settings.
+
+**Ready.** The task files are the coordinator's record (decision W4), so an explicit state wins: an item that declares its own state (front matter, a status line, a State cell) is `ready` only when that state is the word `ready`; a `queued` unit whose dependencies have landed stays `queued` until the coordinator says otherwise. An item that declares none (a checklist's to-do, or a ledger row whose State cell is empty) is `ready` when every dependency names an item of the snapshot that is `done` (or, with `(approved)`, approved or done) and it has nothing `unresolved`. A task file with no status and no checklist is `unknown`, and never ready. Against the ledger of a real project this gives the 17 units it marks ready, and leaves 35 of its dependency entries unresolved, all of them people ("the owner: …") or shorthand for several units.
+
+### The file reader
+
+Task files are read by `internal/daemon/work/files`, the read-only file reader that the file browser (F2) will use too:
+
+- The glob is expanded with `filepath.Glob` against the checkout (`**` is not supported). Each match is resolved to its real path, and is read only when the real path is inside the checkout's real path, ends in `.md`, has no `.git` element, and passes the attachment path check (`attachpath.Rules.Check`: the credential directories, `.env*`, `*.key`, `*.pem`, `auth.json`, `.credentials.json`, `id_*`). A refused match is skipped and named in the snapshot's error only when nothing else was read.
+- The file is opened with `O_NOFOLLOW`, and read only when `fstat` gives the device and inode that `lstat` of the real path gave and it is a regular file of at most 256 KiB, or 4 MiB for the one file of the table layout, which holds every item (the ledger of a real project was 1.2 MB).
+- At most 1,000 matches and 8 MiB a read; more is `too_many_files`.
+- Between reads, a file whose size and modification time did not change is not parsed again: its last items are kept in memory.
+
+## Sessions on an item
+
+The console joins sessions onto items, from data it has, in this order, and marks where each link came from (`via`):
+
+1. **`issue`**: the session's `issue_ref` equals the item's ID (a managed launch's issue, or what the session last named with `atc_progress`).
+2. **`assignee`**: the item's `assignee` equals the session's handle (a Beads claim under `BEADS_ACTOR`, a task file's `owner`, a ledger table's heading).
+3. **`branch`**: the session's branch is `lab/<id>`, `<id>`, or starts with `<id>-` (the brief's older form), case ignored, for an ID of at least 3 characters.
+
+The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
+
+Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`) when it made one.
+
+## `atc_progress`
+
+| Tool | `atc` | Body |
+|---|---|---|
+| `atc_progress {item?, state?, note?}` | `atc progress [--item <id>] [--state <state>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes |
+
+It reaches `atcd` on its local socket (`POST /v1/progress`), which forwards it as the session with its machine credential (`POST /v1/machines/{id}/progress` with `{"epoch", "from", "item", "state", "note"}`), as a send ([worker-protocol.md](./worker-protocol.md#coordination)).
+
+- It sets what the session says about its own work: `sessions.issue_ref` when `item` is given, and `work_state`, `work_note` and `work_at`. A call without `item` keeps the session's `issue_ref`; one without `state` keeps the state; one without `note` clears the note. It **never writes to the tracker**.
+- At least one of the three is required (`400 invalid`). The item is validated against the project's tracker as a launch's issue is; a session with no project takes the `none` pattern.
+- The note is redacted as a message body is ([security.md](./security.md#secrets-in-data)), and one line: a line break is `400 invalid`.
+- **Writes only on change.** A call that repeats the stored `issue_ref`, `work_state` and `work_note` writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`; never the note), and pokes the project's open `work` relay with a `refresh`.
+- At most 60 calls an hour per lane (`429 limit_reached`), counted in memory, changed or not.
+- Only a session with a lane calls it, for itself: the owner at a shell is `403 forbidden` with the message `atc_progress reports a session's own work; the owner changes items in the tracker`, and an ended lane is `409 lane_ended`.
+- The answer: `200 {"lane_id", "item", "state", "note", "changed"}`.
+
+## Owner routes
+
+The work module (`internal/console/work`) adds these owner routes. `{project}` is an ID or a slug.
+
+| Route | Does |
+|---|---|
+| `GET /v1/projects/{project}/work/stream` | A server-sent event stream: `snapshot` events (`{"at_ms", "items", "dropped", "states", "sessions_free", "error", "machine": {"id", "name", "status"}, "tracker": {"kind", "ref", "machine_default"}}`), each item with its `sessions`. It opens or joins the project's `work` relay; `error` is `{"code", "message", "at_ms"}` of the last failed read, else null. A project whose tracker is `none` gets one snapshot with no items and the sessions only, and holds no relay. With no tracker machine, or one whose `atcd` lacks `work`, the stream sends one snapshot with the error `no_tracker_machine` or `labd_too_old` and the sessions. A `: keepalive` every 15 seconds |
+| `POST /v1/projects/{project}/work/refresh` | Sends `refresh` to the project's open relay: `200 {"refreshed": true}`, or `false` when none is open |
+| `GET /v1/projects/{project}/work/items/{item}` | One item with `body`, `checklist` and `sessions`, read through the open relay (`409 not_open` when none is), within 10 seconds (`409 machine_unreachable` otherwise) |
+| `POST /v1/projects/{project}/work/test` | Test connection: `{"tracker_kind", "tracker_ref", "tracker_config", "tracker_machine_id"}`, the settings as the dialog has them, unsaved, validated as a change; one `once` read on that machine: `200 {"ok": true, "counts": {"<state>": n}, "total", "dropped", "samples": [3 items], "states"}` or `200 {"ok": false, "error": {"code", "message"}}` |
+| `GET /v1/work/summaries` | `{"summaries": [{"project_id", "summary", "error_code", "machine_id", "changed_at"}]}`: the stored `project_work` rows |
+| `POST /v1/work/summaries/refresh` | One `once` read per project with a tracker other than `none` whose tracker machine can read, at most 4 at a time; `202 {"projects": n}`. The summaries change as the reads land |
+
+**The summary** (`project_work`) is counts per category, `ready`, `unknown` and `dropped`, from each snapshot of a project: a viewer's, a test's or a refresh's. The console writes it only when the summary or the error code differs from the stored row ([Database cost](#database-cost)).
+
+## The Work view
+
+### On the project page
+
+The project page's Sessions panel becomes a panel with two tabs, **Sessions** and **Work**; the chosen tab is kept in `localStorage` (`lab-ui-project-tab`). The Work tab opens the stream only while it is shown and the page is visible, and closes it when the tab or the page changes. It is `web/app/work.js` (`LabWork.panel(project)`, with `show()`, `hide()` and `stop()`).
+
+- **Header.** The tracker (kind and reference), the tracker machine and its state ("alpha", "alpha (default)", "offline"), "as of" the last snapshot, **Refresh**, and the last error when there is one ("Run `bd` on alpha: no Beads database in /path" for `database_not_found`), above the last good snapshot.
+- **Ready.** The ready items by priority, then age, at most 10, each with **Launch a worker** (the launch form, with the project and the item as its issue).
+- **Board.** Columns Backlog, To do, In progress, In review, Blocked, Done (closed in the last 7 days, or with no close time, the most recent 30 with a count of the rest), and Unknown when any item is; Canceled only when the state filter names it. A card: the ID, the title, the priority, the labels, the assignee, the sessions as chips (provider dot, handle, a state dot; a link to the session), the latest `atc_progress` note ("worker-a3: in review — PR #41 open"), a checklist bar, and "waits on N" when it has open blockers. On a phone the columns scroll sideways, one column wide each, with scroll snapping.
+- **List.** The same items as rows, sortable by ID, priority, state, updated and session; the default on a phone (up to 720 px), where rows are cards.
+- **Filters.** Text (ID and title), state, label, assignee, "has a session", "no session", "ready only". The choices and the board or list mode persist in `localStorage` (`lab-ui-project-work`).
+- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the checklist, the body as safe markdown (`markdown.js`: no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`), and the sessions on it with their notes. Escape and the close button close it.
+- **Sessions on no item.** A closed section below, listing the live sessions the join left out.
+- **None.** A project whose tracker is `none` shows the sessions with their `atc_progress` items and notes, grouped by item, and a line that a tracker can be chosen in Settings.
+
+### On the project list
+
+Each project with a tracker gains a Work column: "3 in progress · 5 ready · 1 blocked", the summary's age when it is older than an hour, and a warning mark with the code when the last read failed. A **Refresh work** button above the list calls `POST /v1/work/summaries/refresh` and reads the summaries again after 3 and 10 seconds. Opening the list reads `GET /v1/work/summaries` once and triggers no tracker read.
+
+## Settings
+
+The project's Settings dialog, in the browser only ([security.md](./security.md): no `atc` command or MCP tool changes a tracker), has a **Tracker** section:
+
+| Kind | Fields |
+|---|---|
+| None | — |
+| Beads | Database: "This checkout's `.beads`" or "A database on the server" with its name; the tracker machine |
+| Task files | The layout (one file per item, or a table); the glob or the table file; for a table, the ID, state, depends-on and owner columns, each blank for the default; the tracker machine |
+
+- **The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.
+- **States** (Beads and task files): the owner's `state_map`, as rows of a state and a category, with Add and Remove.
+- **Test connection** posts the dialog's values to `POST /v1/projects/{project}/work/test` and shows what `atcd` found: the count by category, three sample items, and every state it saw with its category, each with "Map" (adds a row to States); or the error and what to do about it ("No file matches `odd/tasks/*.md` in the checkout on alpha", "`bd` is not installed on alpha"). Saving does not need a passing test.
+
+## Brief fragments
+
+`tracker_files.tmpl` joins `tracker_none.tmpl` and `tracker_beads.tmpl`, and every fragment defines one more template, `tracker.report`, which the core calls in work cycle step 4: what the worker's opening prompt says about `atc_progress`. The rule in every fragment: **the coordinator claims and closes; workers report** (decision W4).
+
+| Template | `none` | `beads` | `files` |
+|---|---|---|---|
+| `tracker.goal`, `tracker.project`, `tracker.launch_arg`, `tracker.find`, `tracker.launch`, `tracker.progress`, `tracker.close`, `tracker.rule` | As before | As before | Below |
+| `tracker.report` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, and with state done when it finishes` | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone` | `the worker calls atc_progress with the task ID, a state and a one-line note at each milestone` |
+
+The `files` fragment, with `<ref>` the tracker's reference:
+
+| Template | `files` |
+|---|---|
+| `tracker.goal` | Work through the task records in `<ref>` whose status is a to-do word and whose dependencies are done, and ask the owner (atc_send to owner) when it is unclear what matters most |
+| `tracker.project` | `- Task files: <ref> in the home repository (one file per task, or: one table)`; from release A6, "in the folder <slug>" or "in the repository <slug>" when `root` names one |
+| `tracker.launch_arg` | `task ID, ` |
+| `tracker.find` | 1. Read the records in `<ref>`: a record is ready when its status is a to-do word and what it depends on is done. 2. Choose one and claim it: set its status to in progress and its owner to the worker's handle (in front matter, or the State cell of a table), commit that on the default branch's checkout, then launch. A record without a status gets one when it is first taken. You are the only writer of the records; workers report with atc_progress |
+| `tracker.launch` | the task ID, a branch named `lab/<task-id>` |
+| `tracker.progress` | keeps its record's checklist on its branch, |
+| `tracker.close` | ` Then set the record's status to done with the merge commit, on the default branch.` |
+| `tracker.rule` | ` and its task files` |
+
+The golden tests of [coordinators.md](./coordinators.md#the-brief) gain the `files` cases, and the `beads` and `none` cases change only by the `tracker.report` clause. A Beads claim names the coordinator that made it, because `atcd` sets `BEADS_ACTOR` to every launched session's handle; the worker it launches reports with `atc_progress`.
+
+## Database cost
+
+The console's Postgres is shared with other applications. This feature writes nothing on a hot path.
+
+| What | Stored | Written when |
+|---|---|---|
+| Items, bodies, snapshots | Nothing: `atcd` and the console's memory only | — |
+| `project_work` (one row per project that ever had a snapshot) | `summary`, `error_code`, `machine_id`, `changed_at` | Only when the summary or the error code differs from the stored row; the console keeps the stored row in memory after its first read, so an unchanged snapshot reads nothing either |
+| `projects.tracker_config`, `tracker_machine_id` | The owner's settings | On a Settings save that changes them, as every project field |
+| `sessions.work_state`, `work_note`, `work_at`, `issue_ref` | What `atc_progress` set | On an `atc_progress` that changes a value: one `UPDATE` and one event |
+
+| Operation | Database cost |
+|---|---|
+| A Work view open | One read of the project's work sessions and of the project, again after a change the console commits, at most every 5 seconds per project |
+| A snapshot that changes nothing | Nothing: `atcd` sends no frame |
+| A snapshot whose summary is unchanged | Nothing |
+| The project list | One read of `project_work` (a row per project) |
+| `atc_progress` | One read of the lane by key; one `UPDATE` and one event when a value changes |
+| Nobody looking | Nothing, and no tracker read |
+| Heartbeats, uploads, desired state | One more relay kind in desired state, in memory; nothing per heartbeat |
+
+## Security
+
+| Concern | Rule |
+|---|---|
+| Credentials | None: Beads and task files need none. The console sends no credential and names no host |
+| What `atcd` runs | `bd` with the fixed vectors of [Beads](#beads), never `sql`, `serve` or a write, with `--readonly`; no shell. The reference and an item ID are validated against the patterns above before they reach a command line, and an ID never starts with `-` |
+| What `atcd` reads | Only files below the checkout that pass [the file reader](#the-file-reader)'s checks |
+| Untrusted text | Titles, labels, notes and bodies are attacker-influenced. Titles and labels render as text; bodies through `markdown.js`, without images or raw HTML |
+| What reaches agents | Nothing from the Work view. "Launch a worker" passes the item's ID, never its body |
+| Events and logs | Counts, codes and sizes only: no title, body, label, assignee, note or path |
+| Owner-only | Tracker settings, Test connection and every route above need the owner's browser session. `atc_progress` changes only the console's view of the caller's own session |
+
+## Tests
+
+- Mapping: Beads JSON captured from a disposable database (`bd` 1.3.4, with the identities replaced), each status and close reason; the default state table and `state_map`.
+- Task files: YAML and TOML front matter, every status-line form, checkboxes, `unknown`; a table with bold IDs, `Waits on` with `(approved)`, a `Landed` section, owners from headings and from a column.
+- The file reader against a real disposable directory: `..`, an absolute glob, a symbolic link out of the checkout, `.git/`, `.env.md`, a file over 256 KiB, a swapped inode, the file and byte limits.
+- Beads against a real `bd` in a disposable directory: `--readonly` refuses a write, `DO_NOT_TRACK=1` is set, a claim under `BEADS_ACTOR` shows as the item's assignee and joins the session.
+- The relay: a frame only on a changed hash; refresh at most every 2 seconds; `once`; an `error` frame keeps the last snapshot; the console closes the relay 30 seconds after the last viewer and opens none without one.
+- Store: `project_work` written only on a changed summary or error; `atc_progress` only on change.
+- UI: the board, the list, the filters and the detail at 1440 × 1000 and 390 × 844 in a real browser; `markdown.js` against hostile bodies.
+
+## Deferred
+
+- GitHub, Linear and YouTrack (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.
+- Editing items from the console.

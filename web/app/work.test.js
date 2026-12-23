@@ -1,0 +1,133 @@
+'use strict';
+// Run with `node --test web/app`.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const W = require('./work.js');
+
+const DAY = 86400000;
+const NOW = 1_800_000_000_000;
+
+function item(id, over) {
+  return Object.assign({ id, title: 'Title of ' + id, state: 'todo', state_label: 'todo', ready: false, sessions: [] }, over || {});
+}
+
+test('filters by text, state, label, assignee, sessions and readiness', () => {
+  const items = [
+    item('bd-1', { title: 'Fix the login', labels: ['ui'], assignee: 'demo-worker-1', sessions: [{ lane_id: 'a' }] }),
+    item('bd-2', { state: 'in_progress', labels: ['api'], ready: false }),
+    item('T9-coordinators', { ready: true }),
+  ];
+  const f = W.loadPrefs(null);
+  const ids = (over) => W.filterItems(items, Object.assign({}, f, over)).map((x) => x.id);
+  assert.deepEqual(ids({}), ['bd-1', 'bd-2', 'T9-coordinators']);
+  assert.deepEqual(ids({ text: 'LOGIN' }), ['bd-1']);
+  assert.deepEqual(ids({ text: 't9' }), ['T9-coordinators']);
+  assert.deepEqual(ids({ state: 'in_progress' }), ['bd-2']);
+  assert.deepEqual(ids({ label: 'ui' }), ['bd-1']);
+  assert.deepEqual(ids({ assignee: 'demo-worker-1' }), ['bd-1']);
+  assert.deepEqual(ids({ session: 'has' }), ['bd-1']);
+  assert.deepEqual(ids({ session: 'none' }), ['bd-2', 'T9-coordinators']);
+  assert.deepEqual(ids({ ready: true }), ['T9-coordinators']);
+});
+
+test('the preferences persist and survive what they cannot read', () => {
+  const store = new Map();
+  const storage = { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, v) };
+  const p = W.loadPrefs(storage);
+  p.mode = 'list'; p.state = 'blocked'; p.ready = true;
+  W.savePrefs(storage, p);
+  assert.ok(store.has(W.PREFS_KEY));
+  const back = W.loadPrefs(storage);
+  assert.equal(back.mode, 'list');
+  assert.equal(back.state, 'blocked');
+  assert.equal(back.ready, true);
+  store.set(W.PREFS_KEY, '{not json');
+  assert.equal(W.loadPrefs(storage).mode, '');
+  store.set(W.PREFS_KEY, '{"ready":"yes","mode":3}');
+  const typed = W.loadPrefs(storage);
+  assert.equal(typed.ready, false);
+  assert.equal(typed.mode, '');
+});
+
+test('the ready queue is by priority, then age, at most ten', () => {
+  const items = [];
+  for (let i = 0; i < 14; i++) items.push(item('r' + i, { ready: true, priority: i % 3, created_at: 1000 + i }));
+  items.push(item('notready', { priority: 0 }));
+  const q = W.readyQueue(items);
+  assert.equal(q.length, 10);
+  assert.deepEqual(q.slice(0, 3).map((x) => x.id), ['r0', 'r3', 'r6']);
+  assert.ok(!q.some((x) => x.id === 'notready'));
+});
+
+test('the board shows canceled only on request, unknown only when present, and the recent done items', () => {
+  const items = [
+    item('a', { state: 'todo', priority: 2 }), item('b', { state: 'todo', priority: 0 }),
+    item('c', { state: 'canceled' }),
+    item('old', { state: 'done', closed_at: NOW - 10 * DAY }),
+    item('new', { state: 'done', closed_at: NOW - DAY }),
+    item('ledger', { state: 'done' }),
+  ];
+  const f = W.loadPrefs(null);
+  let cols = W.columns(items, f, NOW);
+  assert.deepEqual(cols.map((c) => c.state), ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done']);
+  assert.deepEqual(cols[1].items.map((x) => x.id), ['b', 'a']);
+  assert.deepEqual(cols[5].items.map((x) => x.id).sort(), ['ledger', 'new']);
+  cols = W.columns(items.concat([item('u', { state: 'unknown' })]), Object.assign({}, f, { state: 'canceled' }), NOW);
+  assert.deepEqual(cols.map((c) => c.state).slice(-2), ['canceled', 'unknown']);
+  const many = [];
+  for (let i = 0; i < 45; i++) many.push(item('d' + i, { state: 'done', closed_at: NOW - i * 1000 }));
+  const done = W.columns(many, f, NOW).filter((c) => c.state === 'done')[0];
+  assert.equal(done.items.length, 30);
+  assert.equal(done.more, 15);
+  assert.equal(done.items[0].id, 'd0');
+});
+
+test('sorting the list', () => {
+  const items = [item('bd-10', { priority: 1, updated_at: 3 }), item('bd-9', { priority: 0, updated_at: 1 }), item('bd-11', { updated_at: 2, sessions: [{}, {}] })];
+  assert.deepEqual(W.sortItems(items, 'id', 'asc').map((x) => x.id), ['bd-9', 'bd-10', 'bd-11']);
+  assert.deepEqual(W.sortItems(items, 'priority', 'asc').map((x) => x.id), ['bd-9', 'bd-10', 'bd-11']);
+  assert.deepEqual(W.sortItems(items, 'updated', 'asc').map((x) => x.id), ['bd-10', 'bd-11', 'bd-9']);
+  assert.deepEqual(W.sortItems(items, 'session', 'asc')[0].id, 'bd-11');
+  assert.deepEqual(W.sortItems(items, 'id', 'desc').map((x) => x.id), ['bd-11', 'bd-10', 'bd-9']);
+});
+
+test('the project list line and its age', () => {
+  const row = { summary: { counts: { in_progress: 3, blocked: 1 }, ready: 5, unknown: 0, total: 20 }, changed_at: NOW - 3 * 3600000 };
+  assert.equal(W.summaryText(row, NOW), '3 in progress · 5 ready · 1 blocked · 3 h old');
+  assert.equal(W.summaryText({ summary: { counts: {}, ready: 0, total: 4 }, changed_at: NOW }, NOW), '4 items');
+  assert.equal(W.summaryText(null, NOW), '');
+});
+
+test('a session’s note and the newest one on an item', () => {
+  assert.equal(W.noteLine({ handle: 'worker-a3', work_state: 'in_review', work_note: 'PR #41 open' }), 'worker-a3: in review — PR #41 open');
+  assert.equal(W.noteLine({ handle: 'w', work_note: 'only a note' }), 'w: only a note');
+  assert.equal(W.noteLine({ handle: 'w' }), '');
+  const it = item('x', { sessions: [{ handle: 'a', work_state: 'blocked', work_at: 1 }, { handle: 'b', work_note: 'newer', work_at: 2 }] });
+  assert.equal(W.latestNote(it), 'b: newer');
+});
+
+test('the Settings change of the tracker names only what differs', () => {
+  const files = { tracker_kind: 'files', tracker_ref: 'odd/tasks/*.md', tracker_config: {}, tracker_machine_id: null };
+  const same = { kind: 'files', ref: 'odd/tasks/*.md', layout: 'files', columns: {}, stateMap: {}, machine: '' };
+  assert.deepEqual(W.trackerPatch(files, same), {});
+  assert.deepEqual(W.trackerPatch(files, Object.assign({}, same, { stateMap: { 'fix round': 'in_progress' } })),
+    { tracker_config: { state_map: { 'fix round': 'in_progress' } } });
+  assert.deepEqual(W.trackerPatch(files, Object.assign({}, same, { layout: 'table', ref: 'docs/ledger.md', columns: { state: 'Stage' } })),
+    { tracker_ref: 'docs/ledger.md', tracker_config: { layout: 'table', columns: { state: 'Stage' } } });
+  assert.deepEqual(W.trackerPatch(files, Object.assign({}, same, { machine: 'M1' })), { tracker_machine_id: 'M1' });
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, { kind: 'beads', beadsOwn: true, stateMap: {}, machine: '' }),
+    { tracker_kind: 'beads', tracker_ref: '.beads', tracker_config: {} });
+  assert.deepEqual(W.trackerPatch(files, { kind: 'none', machine: '' }), { tracker_kind: 'none' });
+});
+
+test('what an error means to the owner', () => {
+  assert.match(W.errorHelp('database_not_found', 'alpha'), /No Beads database in the checkout on alpha/);
+  assert.match(W.errorHelp('labd_too_old'), /the tracker machine/);
+  assert.equal(W.errorHelp('something_else', 'alpha'), '');
+});
+
+test('what an item waits on that names no item is a note, not a count', () => {
+  assert.equal(W.unresolvedNote(item('x')), '');
+  assert.equal(W.unresolvedNote(item('x', { unresolved: ['the owner: Apple signing'] })), 'also waits on: the owner: Apple signing');
+  assert.equal(W.unresolvedNote(item('x', { unresolved: ['a', 'b', 'c'] })), 'also waits on: a (+2)');
+});

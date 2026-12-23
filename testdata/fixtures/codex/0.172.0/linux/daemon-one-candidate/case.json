@@ -1,0 +1,27 @@
+{
+  "provider": "codex",
+  "files": [
+    "cwd.txt",
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 25,
+  "created_by_cli_version": "0.172.0",
+  "running_cli_version": "codex-cli 0.172.0",
+  "lock_present": true,
+  "case": "daemon-one-candidate",
+  "os": "linux",
+  "note": "a TUI attached to the shared daemon: the daemon holds the lock, so the client binds to the one thread of its directory (rollout_match)",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle",
+  "locks": [
+    {
+      "rollout": "rollout.jsonl",
+      "holders": [
+        53872
+      ]
+    }
+  ]
+}

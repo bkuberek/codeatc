@@ -1,0 +1,205 @@
+package daemon
+
+import (
+	"context"
+	"log/slog"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+)
+
+// providerProbeEvery is how often atcd asks the provider CLIs for their versions (worker-protocol.md,
+// "Heartbeat"): at session open, and then every 10 minutes.
+const providerProbeEvery = 10 * time.Minute
+
+// Machine is what atcd knows of its own machine: the manifest it advertises at session open, the resource report
+// the heartbeat carries, and the warnings that discovery and the receiver raise. It is safe for concurrent use.
+type Machine struct {
+	prober  *Prober
+	sampler Sampler
+	now     func() time.Time
+	log     *slog.Logger
+
+	mu          sync.Mutex
+	tmux        protocol.TmuxInfo
+	providers   []protocol.ProviderInfo
+	probedAt    time.Time
+	pending     *measured
+	counter     int64
+	warnings    map[string]bool
+	rejects     int
+	available   *bool
+	osVersionIs string
+}
+
+// measured is a report that the console has not acknowledged.
+type measured struct {
+	id     int64
+	at     time.Time
+	report protocol.ResourceReport
+}
+
+// NewMachine returns the machine of a prober and a sampler.
+func NewMachine(prober *Prober, sampler Sampler, now func() time.Time, log *slog.Logger) *Machine {
+	if now == nil {
+		now = time.Now
+	}
+	return &Machine{prober: prober, sampler: sampler, now: now, log: log, warnings: map[string]bool{}}
+}
+
+// manifestProbeAge is how old a probe may be when a session opens. A session that cannot open is tried again with
+// backoff, and each try need not start every tool again.
+const manifestProbeAge = time.Minute
+
+// probe asks tmux and the provider CLIs what they are, unless that was done within maxAge.
+func (m *Machine) probe(ctx context.Context, maxAge time.Duration) {
+	m.mu.Lock()
+	fresh := !m.probedAt.IsZero() && m.now().Sub(m.probedAt) < maxAge
+	m.mu.Unlock()
+	if fresh {
+		return
+	}
+	tmux := m.prober.Tmux(ctx)
+	providers := []protocol.ProviderInfo{
+		m.prober.Provider(ctx, protocol.ProviderClaude),
+		m.prober.Provider(ctx, protocol.ProviderCodex),
+	}
+	m.mu.Lock()
+	m.tmux, m.providers, m.probedAt = tmux, providers, m.now()
+	if m.osVersionIs == "" {
+		m.osVersionIs = osVersion(ctx)
+	}
+	m.mu.Unlock()
+}
+
+// Manifest probes the tools and returns what the session open advertises.
+func (m *Machine) Manifest(ctx context.Context) protocol.Manifest {
+	m.probe(ctx, manifestProbeAge)
+	hostname, err := ShortHostName()
+	if err != nil || hostname == "" {
+		hostname = "unknown"
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return protocol.Manifest{
+		Hostname: hostname, OS: runtime.GOOS, OSVersion: m.osVersionIs, Arch: runtime.GOARCH,
+		Tmux: m.tmux, Providers: slices.Clone(m.providers),
+	}
+}
+
+// Availability is the machine's capacity, and whether it changed since atcd last looked.
+type Availability struct {
+	Capacity protocol.Capacity
+	// Changed is true the first time the machine is found unavailable and whenever the capacity flips; a machine that
+	// is available from the start changes nothing, because the console assumes it is.
+	Changed bool
+}
+
+// Measure samples the machine and keeps a report for the next heartbeat. A sample that failed in part still
+// makes a report (its measures that failed are zero and its memory pressure is unknown).
+func (m *Machine) Measure(ctx context.Context, interval time.Duration, sessionsRunning int) Availability {
+	m.probe(ctx, providerProbeEvery)
+	sample, err := m.sampler.Sample(ctx)
+	if err != nil {
+		m.log.Warn("the machine could not be measured in full", "error", err)
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	capacity := Capacity(sample, m.tmux.Present)
+	report := protocol.ResourceReport{
+		IntervalMs:      interval.Milliseconds(),
+		Machine:         protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, Volumes: nonNilVolumes(sample.Volumes)},
+		Providers:       slices.Clone(m.providers),
+		SessionsRunning: sessionsRunning,
+		Capacity:        capacity,
+		Warnings:        m.warningList(),
+		ParseRejects:    m.rejects,
+	}
+	m.counter++
+	m.pending = &measured{id: m.counter, at: m.now(), report: report}
+
+	// A machine that is available from the start changes nothing, because the console assumes it is.
+	changed := !capacity.Available
+	if m.available != nil {
+		changed = *m.available != capacity.Available
+	}
+	available := capacity.Available
+	m.available = &available
+	return Availability{Capacity: capacity, Changed: changed}
+}
+
+func nonNilVolumes(v []protocol.Volume) []protocol.Volume {
+	if v == nil {
+		return []protocol.Volume{}
+	}
+	return v
+}
+
+// PendingReport returns the report that the console has not acknowledged, dated as the heartbeat that carries it
+// will be: AgeMs is how long ago it was measured. The id says which report it is, for ReportDelivered. It returns
+// nil when nothing was measured since the last answered heartbeat.
+func (m *Machine) PendingReport() (*protocol.ResourceReport, int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pending == nil {
+		return nil, 0
+	}
+	report := m.pending.report
+	report.AgeMs = max(0, m.now().Sub(m.pending.at).Milliseconds())
+	// Warnings and rejects may have changed since the measurement.
+	report.Warnings, report.ParseRejects = m.warningList(), m.rejects
+	return &report, m.pending.id
+}
+
+// ReportDelivered says the console kept the report with this id. A report measured since stays pending.
+func (m *Machine) ReportDelivered(id int64) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.pending != nil && m.pending.id == id {
+		m.pending = nil
+	}
+}
+
+// warningList returns the raised warnings in a stable order. The caller holds the lock.
+func (m *Machine) warningList() []string {
+	var list []string
+	for code, on := range m.warnings {
+		if on {
+			list = append(list, code)
+		}
+	}
+	slices.Sort(list)
+	return list
+}
+
+// SetWarning raises or clears a machine warning.
+func (m *Machine) SetWarning(code string, active bool) {
+	if !protocol.ValidWarning(code) {
+		m.log.Warn("ignored a malformed machine warning", "code", code)
+		return
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if active {
+		m.warnings[code] = true
+	} else {
+		delete(m.warnings, code)
+	}
+}
+
+// Warnings returns the warnings that are raised now.
+func (m *Machine) Warnings() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.warningList()
+}
+
+// SetParseRejects sets the count of records discovery rejected in the last hour.
+func (m *Machine) SetParseRejects(count int) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.rejects = max(0, count)
+}

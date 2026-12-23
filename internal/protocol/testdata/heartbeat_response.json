@@ -1,0 +1,7 @@
+{
+  "nonce": "01JF5N0NCE0000000000000000", "server_time_ms": 1765690010000, "desired_rev": 4190, "report_error": "",
+  "lanes": [
+    {"pid": 51200, "process_started_at": 1765600000000, "lane_id": "01JF2SESS10N00000000000000", "generation": 1},
+    {"pid": 51377, "process_started_at": 1765600412000, "lane_id": "01JF2SESS20N00000000000000", "generation": 1, "replaces": "01JF2MANAGED00000000000000"}
+  ]
+}

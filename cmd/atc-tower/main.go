@@ -1,0 +1,211 @@
+// Command atc-tower is the CodeATC server.
+//
+//	atc-tower serve                      run the console; it reads its configuration from the environment
+//	atc-tower setup local|console ...    install and start the console's user service (and atcd's, for local)
+//	atc-tower teardown [--purge]         stop and remove them
+//	atc-tower db copy --from URL --to URL
+//	atc-tower version                    print the version
+//
+// serve takes no flags (deployment.md, "Commands and defaults"): the service unit runs exactly
+// "atc-tower serve" with the environment its wrapper loads. The exit status is 0 after a requested stop, 2 when
+// the command line or the environment is wrong, and 1 for every other fatal error.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log/slog"
+	"maps"
+	"os"
+	"os/signal"
+	"slices"
+	"syscall"
+
+	"github.com/bkuberek/codeatc/internal/compat"
+
+	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/console/files"
+	"github.com/bkuberek/codeatc/internal/console/messaging"
+	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/console/requests"
+	"github.com/bkuberek/codeatc/internal/console/schedules"
+	"github.com/bkuberek/codeatc/internal/console/terminal"
+	"github.com/bkuberek/codeatc/internal/console/webui"
+	"github.com/bkuberek/codeatc/internal/console/work"
+	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/version"
+)
+
+// The exit statuses of the process.
+const (
+	exitOK    = 0
+	exitFatal = 1
+	exitUsage = 2
+)
+
+const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
+       atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE]
+                               [--machine NAME] [--new-token]
+       atc-tower setup console --base-url URL [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
+                               [--data-dir DIR] [--database-url URL] [--time-zone ZONE] [--machine NAME]
+                               [--new-token]
+       atc-tower teardown [--purge]
+
+setup local installs the console and atcd on this machine as user services (systemd on Linux, launchd on macOS):
+it writes ~/.config/atc-tower/env with a new owner token's digest, prepares the database, starts the console,
+runs atcd setup, and prints the owner token once and the address to sign in at. Run again, it repairs what is
+missing and changes nothing that works; --new-token makes a new owner token. setup console installs the console
+half of a fleet and prints a join string for the first machine (--machine, the short host name by default).
+teardown stops and removes the services; --purge also removes the env files and the console's and atcd's files,
+and never drops a Postgres database.
+
+db copy copies the console's database to another backend, or to another database of the same backend, with the
+console stopped. Each URL is a postgres:// URL or sqlite:///absolute/path. The destination must hold no row.
+
+serve reads its configuration from the environment:
+  ATC_TOWER_MODE              fleet or local; picks the defaults below (default fleet)
+  ATC_TOWER_DATABASE_URL      a postgres:// URL, or sqlite:///absolute/path (default: SQLite in
+                                atc-tower.db of ATC_TOWER_DATA_DIR)
+  ATC_TOWER_OWNER_TOKEN_HASH  SHA-256 of the owner token, in hexadecimal (required)
+  ATC_TOWER_ACCESS            tailscale or local: who may use the console (default tailscale in
+                                fleet mode, local in local mode)
+  ATC_TOWER_OWNER_LOGIN       the owner's login: the Tailscale login name, required with tailscale
+                                access; the OS user by default with local access
+  ATC_TOWER_BASE_URL          the console's public URL: required in fleet mode; in local mode
+                                http://` + console.DefaultLocalHost + `: and the listen port
+  ATC_TOWER_LISTEN            loopback address to listen on (default ` + console.DefaultListen + `)
+  ATC_TOWER_DATA_DIR          the directory of the console's files (default ~/.local/share/atc-tower)
+`
+
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
+
+// run is main with its inputs passed in, so that a test can run every path of it. The options adjust the console
+// the way a test needs and the process never passes any.
+func run(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, opts ...console.Option) int {
+	getenv = compat.Wrap(getenv, stderr, "atc-tower")
+	if len(args) == 0 {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	switch args[0] {
+	case "serve", "setup", "teardown", "db":
+		if err := moveOldDirs(getenv, stderr); err != nil {
+			fmt.Fprintf(stderr, "atc-tower: %v\n", err)
+			return exitFatal
+		}
+	}
+	switch args[0] {
+	case "version", "-version", "--version":
+		fmt.Fprintln(stdout, version.String("atc-tower"))
+		return exitOK
+	case "db":
+		return dbCommand(ctx, args[1:], stdout, stderr)
+	case "setup":
+		return setupCommand(ctx, args[1:], stdout, stderr)
+	case "teardown":
+		return teardownCommand(ctx, args[1:], stdout, stderr)
+	case "serve":
+		if len(args) > 1 {
+			fmt.Fprintln(stderr, "atc-tower: serve takes no arguments: it reads its configuration from the environment")
+			return exitUsage
+		}
+		return serve(ctx, getenv, stderr, opts)
+	}
+	fmt.Fprintf(stderr, "atc-tower: unknown command %q\n\n%s", args[0], usage)
+	return exitUsage
+}
+
+// moveOldDirs moves the console's directories from before the rename to CodeATC to their new paths, leaving a link
+// at each old one (deployment.md, "Old directories"): its configuration directory, and its data directory unless
+// ATC_TOWER_DATA_DIR names another. Without HOME there is nothing to move.
+func moveOldDirs(getenv func(string) string, stderr io.Writer) error {
+	home := getenv("HOME")
+	if home == "" {
+		return nil
+	}
+	dirs := []compat.Dir{compat.ConsoleConfigDir(home)}
+	if getenv(console.EnvDataDir) == "" {
+		dirs = append(dirs, compat.ConsoleDataDir(home))
+	}
+	return compat.MoveAll(func(msg string) { fmt.Fprintf(stderr, "atc-tower: %s\n", msg) }, dirs...)
+}
+
+// serve runs the console until ctx ends. Its errors are written to stderr and never hold a secret: the
+// configuration errors name the variable and not its value.
+func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, opts []console.Option) int {
+	cfg, err := console.LoadConfig(getenv)
+	if err != nil {
+		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
+		return exitUsage
+	}
+	logger := slog.New(slog.NewTextHandler(stderr, nil))
+	// The features that add routes to the console: usage (metrics.md), the terminal relay with the owner's
+	// launch, stop and worktree routes (terminal.md), messaging (messaging.md), coordinators (coordinators.md),
+	// which launch and stop through the terminal module, and the web UI, which takes the home page (console-api.md,
+	// "Web UI"). Owner requests (owner-requests.md) keep their files through messaging. Schedules (schedules.md) act
+	// through the terminal, messaging and coordinators modules.
+	term := terminal.New()
+	msgs := messaging.New()
+	coord := coordinators.New(term)
+	modules := console.WithModules(metrics.New(), term, msgs, coord, requests.New(msgs), schedules.New(msgs, term, coord), work.New(), files.New(), webui.New())
+	err = console.Serve(ctx, cfg, append([]console.Option{console.WithLogger(logger), modules}, opts...)...)
+	switch {
+	case err == nil, ctx.Err() != nil && errors.Is(err, ctx.Err()):
+		return exitOK
+	case errors.Is(err, console.ErrConfig):
+		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
+		return exitUsage
+	}
+	fmt.Fprintf(stderr, "atc-tower: %v\n", err)
+	return exitFatal
+}
+
+// dbCommand runs `atc-tower db copy --from URL --to URL` (deployment.md, "The other commands"). It never prints a
+// URL, which can hold a password.
+func dbCommand(ctx context.Context, args []string, stdout, stderr io.Writer) int {
+	fs := flag.NewFlagSet("db copy", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	from := fs.String("from", "", "the source database URL")
+	to := fs.String("to", "", "the destination database URL")
+	if len(args) == 0 || args[0] != "copy" {
+		fmt.Fprint(stderr, usage)
+		return exitUsage
+	}
+	if err := fs.Parse(args[1:]); err != nil || fs.NArg() > 0 || *from == "" || *to == "" {
+		fmt.Fprintln(stderr, "atc-tower: db copy needs --from URL and --to URL, and nothing else")
+		return exitUsage
+	}
+	src, err := store.Open(ctx, *from)
+	if err != nil {
+		fmt.Fprintf(stderr, "atc-tower: db copy: the source: %v\n", err)
+		return exitFatal
+	}
+	defer src.Close()
+	dst, err := store.Open(ctx, *to)
+	if err != nil {
+		fmt.Fprintf(stderr, "atc-tower: db copy: the destination: %v\n", err)
+		return exitFatal
+	}
+	defer dst.Close()
+	counts, err := store.Copy(ctx, src, dst)
+	if err != nil {
+		fmt.Fprintf(stderr, "atc-tower: db copy: %v; nothing was copied\n", err)
+		return exitFatal
+	}
+	var total int64
+	for _, table := range slices.Sorted(maps.Keys(counts)) {
+		fmt.Fprintf(stdout, "%-24s %d\n", table, counts[table])
+		total += counts[table]
+	}
+	fmt.Fprintf(stdout, "copied %d rows from %s to %s\n", total, src.Backend(), dst.Backend())
+	return exitOK
+}

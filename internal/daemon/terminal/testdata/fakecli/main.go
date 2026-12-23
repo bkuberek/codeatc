@@ -1,0 +1,188 @@
+// Command fakecli stands in for the provider CLIs in the tests of atcd's terminal handler. The tests build it once
+// and copy it to files named `claude` and `codex`; what it does depends on the name it was started under and on
+// the variables of the launch. It starts no real agent and reads no credential.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"fmt"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"time"
+)
+
+func main() {
+	os.Exit(fakeCLI(filepath.Base(os.Args[0]), os.Args[1:]))
+}
+
+// The behavior of the fake CLI is set by variables that reach it through the env file of the launch.
+const (
+	// fakeRecordEnv names the file the fake writes what it was started with to.
+	fakeRecordEnv = "ATC_FAKE_RECORD"
+	// fakeModeEnv is "idle" (the default), "stubborn" (ignores SIGTERM), "exit" (exits at once with status 3) or
+	// "hookreview" (a fake Codex stops at "Hooks need review" until Escape is pressed, as Codex does with a hook it
+	// does not trust).
+	fakeModeEnv = "ATC_FAKE_MODE"
+	// fakeCodexEnv is how a fake Codex shows its thread: "lock" (the writer lock and the rollout, the default),
+	// "rollout" (the rollout alone), "two" (two rollouts for the directory, no lock) or "none".
+	fakeCodexEnv = "ATC_FAKE_CODEX"
+	// fakeReviewDelayEnv is how long a fake Codex in "hookreview" mode shows its composer before the dialog.
+	fakeReviewDelayEnv = "ATC_FAKE_REVIEW_DELAY"
+)
+
+// fakeRecord is what a fake CLI writes of its start.
+type fakeRecord struct {
+	Name string            `json:"name"`
+	Args []string          `json:"args"`
+	CWD  string            `json:"cwd"`
+	Env  map[string]string `json:"env"`
+	PID  int               `json:"pid"`
+}
+
+// fakeCLI is the main of the fake CLI, and returns its exit status.
+func fakeCLI(name string, args []string) int {
+	exe, _ := os.Executable()
+	switch {
+	case len(args) == 1 && args[0] == "--version":
+		fmt.Printf("%s 9.9.9 (fake)\n", name)
+		return 0
+	case len(args) == 2 && (args[0] == "auth" || args[0] == "login") && args[1] == "status":
+		if _, err := os.Stat(filepath.Join(filepath.Dir(exe), "signed-out")); err == nil {
+			return 1
+		}
+		return 0
+	}
+
+	cwd, _ := os.Getwd()
+	record := fakeRecord{Name: name, Args: args, CWD: cwd, Env: map[string]string{}, PID: os.Getpid()}
+	for _, entry := range os.Environ() {
+		key, value, _ := strings.Cut(entry, "=")
+		if strings.HasPrefix(key, "ATC_") || strings.HasPrefix(key, "LAB_") || key == "CODEX_HOME" || key == "TMUX" || key == "PATH" || key == "HOME" {
+			record.Env[key] = value
+		}
+	}
+	if path := os.Getenv(fakeRecordEnv); path != "" {
+		raw, _ := json.Marshal(record)
+		_ = os.WriteFile(path, raw, 0o600)
+	}
+
+	mode := os.Getenv(fakeModeEnv)
+	if mode == "exit" {
+		fmt.Println("boom: the fake CLI cannot start")
+		fmt.Println("second line of the failure")
+		return 3
+	}
+	if name == "codex" {
+		holdCodexThread(os.Getenv("CODEX_HOME"), cwd, os.Getenv(fakeCodexEnv))
+	}
+
+	terminate := make(chan os.Signal, 1)
+	if mode == "stubborn" {
+		signal.Ignore(syscall.SIGTERM)
+	} else {
+		signal.Notify(terminate, syscall.SIGTERM)
+	}
+	if mode == "hookreview" && name == "codex" {
+		awaitHookReview(os.Getenv(fakeReviewDelayEnv))
+	}
+	fmt.Printf("fake %s ready\n", name)
+	if name == "codex" {
+		// The footer of Codex's composer, which tells atcd the session takes input.
+		fmt.Println("? for shortcuts")
+	}
+	lines := make(chan string)
+	go func() {
+		scanner := bufio.NewScanner(os.Stdin)
+		for scanner.Scan() {
+			lines <- scanner.Text()
+		}
+		close(lines)
+	}()
+	for {
+		select {
+		case <-terminate:
+			fmt.Println("fake terminated")
+			return 0
+		case line, ok := <-lines:
+			if !ok {
+				time.Sleep(time.Hour)
+			}
+			if line == "quit" {
+				fmt.Println("fake quit")
+				return 0
+			}
+			fmt.Printf("echo: %s\n", line)
+		}
+	}
+}
+
+// awaitHookReview shows Codex's composer, then after delay (a duration, 1s by default) its hook review dialog over
+// it, as Codex 0.172.0 does, and waits for Escape, which skips it. The terminal reads keys one at a time while it
+// does, as the TUI's does.
+func awaitHookReview(delay string) {
+	wait, err := time.ParseDuration(delay)
+	if err != nil {
+		wait = time.Second
+	}
+	stty := exec.Command("stty", "-icanon", "-echo", "min", "1")
+	stty.Stdin = os.Stdin
+	_ = stty.Run()
+	fmt.Print("\033[2J\033[H? for shortcuts\r\n")
+	time.Sleep(wait)
+	fmt.Print("\033[2J\033[H  Hooks need review\r\n  1 hook is new or changed.\r\n  esc skip\r\n")
+	key := make([]byte, 1)
+	for {
+		if n, err := os.Stdin.Read(key); err != nil || (n == 1 && key[0] == 0x1b) {
+			break
+		}
+	}
+	restore := exec.Command("stty", "icanon", "echo")
+	restore.Stdin = os.Stdin
+	_ = restore.Run()
+	fmt.Print("\033[2J\033[H")
+}
+
+// holdCodexThread does what Codex does at the start of a thread: it takes the thread-writer lock and writes the
+// first line of the rollout, in the places the CLI keeps them.
+func holdCodexThread(home, cwd, mode string) {
+	if home == "" || mode == "none" {
+		return
+	}
+	now := time.Now().UTC()
+	write := func(thread string) {
+		dir := filepath.Join(home, "sessions", now.Format("2006"), now.Format("01"), now.Format("02"))
+		_ = os.MkdirAll(dir, 0o755)
+		line, _ := json.Marshal(map[string]any{
+			"timestamp": now.Format(time.RFC3339Nano), "type": "session_meta",
+			"payload": map[string]any{"id": thread, "cwd": cwd, "timestamp": now.Format(time.RFC3339Nano), "originator": "fake", "cli_version": "9.9.9"},
+		})
+		_ = os.WriteFile(filepath.Join(dir, "rollout-"+now.Format("2006-01-02T15-04-05")+"-"+thread+".jsonl"), append(line, '\n'), 0o600)
+	}
+	thread := FakeThread
+	switch mode {
+	case "two":
+		write("11111111-1111-4111-8111-111111111111")
+		write("22222222-2222-4222-8222-222222222222")
+	case "rollout":
+		write(thread)
+	default:
+		locks := filepath.Join(home, "thread-writer-locks")
+		_ = os.MkdirAll(locks, 0o755)
+		if lock, err := os.OpenFile(filepath.Join(locks, thread+".lock"), os.O_CREATE|os.O_RDWR, 0o600); err == nil {
+			// The lock stays open as long as the process runs.
+			heldLock = lock
+		}
+		write(thread)
+	}
+}
+
+// heldLock keeps the writer lock open: a file that nothing refers to is closed when it is collected.
+var heldLock *os.File
+
+// FakeThread is the thread the fake Codex owns.
+const FakeThread = "0198a2b4-7c3d-7e5f-9a1b-2c3d4e5f6a7b"

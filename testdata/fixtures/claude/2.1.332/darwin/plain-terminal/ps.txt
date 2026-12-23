@@ -1,0 +1,4 @@
+207	99961	Sat Nov  8 16:45:33 2025	ttys018	claude
+99961	99960	Sat Nov  8 16:45:32 2025	ttys018	-zsh
+99960	99950	Sat Nov  8 16:45:32 2025	ttys018	login
+99950	1	Wed Oct 22 17:17:11 2025	??	Terminal

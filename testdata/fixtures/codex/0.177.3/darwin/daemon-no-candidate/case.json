@@ -1,0 +1,24 @@
+{
+  "provider": "codex",
+  "files": [
+    "cwd.txt",
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 36,
+  "created_by_cli_version": "0.177.3",
+  "running_cli_version": "codex-cli 0.177.3",
+  "lock_present": false,
+  "case": "daemon-no-candidate",
+  "os": "darwin",
+  "note": "a TUI attached to the shared daemon in a directory where the daemon holds no thread: after 30 seconds, session.unbound no_rollout",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle",
+  "steps_seconds": [
+    0,
+    31
+  ],
+  "locks": []
+}

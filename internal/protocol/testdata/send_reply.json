@@ -1,0 +1,11 @@
+{
+  "thread_id": "01JF6K3M4N5P6Q7R8S9T0V1W2X",
+  "broadcast_id": "01JF7K3M4N5P6Q7R8S9T0V1W2X",
+  "messages": [
+    {"id": "01JF8K3M4N5P6Q7R8S9T0V1W2X", "to": "lane:01JF2K3M4N5P6Q7R8S9T0V1W2X", "lane_id": "01JF2K3M4N5P6Q7R8S9T0V1W2X", "state": "queued", "expires_at": 1765776000000},
+    {"id": "01JF9K3M4N5P6Q7R8S9T0V1W2X", "to": "lane:01JF3K3M4N5P6Q7R8S9T0V1W2X", "lane_id": "01JF3K3M4N5P6Q7R8S9T0V1W2X", "state": "queued", "expires_at": 1765776000000}
+  ],
+  "skipped": [{"lane_id": "01JF4K3M4N5P6Q7R8S9T0V1W2X", "reason": "the Claude session has no messaging socket and is not in a tmux pane"}],
+  "redacted": true,
+  "attached": 1
+}

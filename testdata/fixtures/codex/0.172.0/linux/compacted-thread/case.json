@@ -1,0 +1,21 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 25,
+  "created_by_cli_version": "0.172.0",
+  "running_cli_version": "codex-cli 0.172.0",
+  "lock_present": true,
+  "lock_holder_pids": [
+    35647
+  ],
+  "case": "compacted-thread",
+  "os": "linux",
+  "note": "a thread whose context was compacted: records of the types compacted and context_compacted sit among the usual ones, and are ignored",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle"
+}

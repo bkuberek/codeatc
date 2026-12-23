@@ -1,0 +1,30 @@
+{
+  "epoch": 7,
+  "events": [
+    {
+      "seq": 9312,
+      "id": "01JF9EVENT0000000000000001",
+      "type": "session.provider_session_bound",
+      "occurred_at": 1765690011000,
+      "lane_id": "01JF2SESS10N00000000000000",
+      "generation": 2,
+      "data": {"generation": 2, "provider_session_id": "6f1c0000-0000-4000-8000-000000000000", "method": "registry"}
+    },
+    {
+      "seq": 9313,
+      "id": "01JF9EVENT0000000000000002",
+      "type": "session.bogus",
+      "occurred_at": 1765690012000,
+      "lane_id": null,
+      "data": {}
+    },
+    {
+      "seq": 9314,
+      "id": "01JF9EVENT0000000000000003",
+      "type": "usage.minute",
+      "occurred_at": 1765690020000,
+      "lane_id": null,
+      "data": {"minute_at": 1765689960000, "provider": "codex", "provider_session_id": "", "model": "gpt-5.5", "input_tokens": 1200, "output_tokens": 340}
+    }
+  ]
+}

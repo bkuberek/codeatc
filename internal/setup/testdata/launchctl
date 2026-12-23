@@ -1,0 +1,52 @@
+#!/bin/sh
+# A fake launchctl for the tests of setup (docs/specs/deployment.md, "Setup and teardown", Tests). It never runs the
+# real launchctl and starts nothing: it records every call in calls.log of $FAKE_LAUNCHD_STATE, and keeps which labels
+# are loaded there, so that `print` answers as launchd would. A loaded service shows a PID.
+set -u
+
+state=${FAKE_LAUNCHD_STATE:?FAKE_LAUNCHD_STATE names the directory of the fake launchctl}
+mkdir -p "$state/loaded"
+printf '%s\n' "$*" >>"$state/calls.log"
+
+command=${1:-}
+[ $# -gt 0 ] && shift
+
+case "$command" in
+print)
+	label=${1##*/}
+	if [ -e "$state/loaded/$label" ]; then
+		printf '%s = {\n\tstate = running\n\tpid = 4242\n}\n' "$1"
+		exit 0
+	fi
+	echo "Could not find service \"$label\" in domain for user gui: ${1%/*}" >&2
+	exit 113
+	;;
+bootstrap)
+	plist=${2:?bootstrap takes a domain and a plist}
+	if [ ! -f "$plist" ]; then
+		echo "Bootstrap failed: 2: No such file or directory" >&2
+		exit 5
+	fi
+	label=$(basename "$plist" .plist)
+	if [ -e "$state/loaded/$label" ]; then
+		echo "Bootstrap failed: 5: Input/output error" >&2
+		exit 5
+	fi
+	: >"$state/loaded/$label"
+	;;
+bootout)
+	label=${1##*/}
+	if [ ! -e "$state/loaded/$label" ]; then
+		echo "Boot-out failed: 3: No such process" >&2
+		exit 3
+	fi
+	rm -f "$state/loaded/$label"
+	;;
+kickstart)
+	;;
+*)
+	echo "fake launchctl: $command is not supported" >&2
+	exit 64
+	;;
+esac
+exit 0

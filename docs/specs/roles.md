@@ -1,0 +1,258 @@
+# Roles
+
+A project's **roles** are named kinds of session with a job beyond coordinator and worker: a planner that plans, a reviewer that reviews pull requests, the manager of a folder. The coordinator asks the planner to plan and the reviewer to review, so it can keep to coordinating. Each role is defined per project, reachable at `<role>:<project>`, and started by the owner or, for an on-demand role, by the coordinator. This spec is release A7 of [proposal 0004](../proposals/0004-project-folders-and-roles.md#roles), with the owner's decisions R1 to R4.
+
+| Part | What it gives |
+|---|---|
+| [Data](#data) | `project_roles`, migration 0020, and the role check of `sessions.role` |
+| [Built-in roles](#built-in-roles) | `coordinator`, `worker` and `driven`, and the coordinator presented as a role |
+| [Standing and on demand](#standing-and-on-demand) | How each kind starts, ends and restarts; adopt and release |
+| [Role launches](#role-launches) | Where a role session runs, with what, and what `atcd` needs |
+| [Addresses](#addresses) | `<role>:<project>` and the directory |
+| [Who may do what](#who-may-do-what) | The owner, the coordinator, a role's session and a worker |
+| [Limits](#limits), [Autonomy and kill switches](#autonomy-and-kill-switches) | What binds a role launch (R1) |
+| [Folders and their manager](#folders-and-their-manager) | `manager_role_id` and who writes a `write` folder (R2) |
+| [The brief](#the-brief) | The role brief, the coordinator's Roles section, the reviewer and `merge_policy` |
+| [`atc_launch {role}`](#atc_launch-role) | The coordinator's launch of an on-demand role |
+| [Routes](#routes), [UI](#ui), [Events](#events), [Database cost](#database-cost) | The owner's side |
+
+## Data
+
+```sql
+CREATE TABLE project_roles (
+  id                    TEXT    PRIMARY KEY,
+  project_id            TEXT    NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  slug                  TEXT    NOT NULL,          -- ^[a-z][a-z0-9-]{0,31}$, not a reserved word, checked in Go; never changes
+  name                  TEXT    NOT NULL,
+  description           TEXT    NOT NULL DEFAULT '', -- at most 500 bytes: the directory, the coordinator's brief, the page
+  instructions          TEXT    NOT NULL DEFAULT '', -- markdown, at most 64 KiB: the role's part of its brief
+  lifecycle             TEXT    NOT NULL CHECK (lifecycle IN ('standing', 'on_demand')),
+  home_kind             TEXT    NOT NULL CHECK (home_kind IN ('repository', 'folder')),
+  home_id               TEXT    NOT NULL,          -- a repository or folder of the project, checked in Go
+  mode                  TEXT    NOT NULL DEFAULT 'checkout' CHECK (mode IN ('checkout', 'worktree', 'directory')),
+  machine_id            TEXT    REFERENCES machines (id) ON DELETE SET NULL, -- NULL: the coordinator's machine
+  provider              TEXT    NOT NULL DEFAULT 'claude' CHECK (provider IN ('claude', 'codex', 'other')),
+  model                 TEXT    NOT NULL DEFAULT '', -- empty: the CLI's default
+  max_sessions          INT     NOT NULL DEFAULT 1 CHECK (max_sessions BETWEEN 1 AND 5),
+  coordinator_may_start BOOLEAN NOT NULL DEFAULT true,
+  reviews               BOOLEAN NOT NULL DEFAULT false, -- its approving review satisfies merge_policy; one role a project
+  folder_ids            TEXT[]  NOT NULL DEFAULT '{}',  -- folders of the project added to its launches
+  lane_id               TEXT,                      -- standing: its current session; NULL: none
+  adopted               BOOLEAN NOT NULL DEFAULT false, -- standing: the owner adopted lane_id, which the console does not restart
+  created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL,
+  UNIQUE (project_id, slug)
+);
+
+CREATE UNIQUE INDEX project_roles_reviewer ON project_roles (project_id) WHERE reviews;
+```
+
+Migration `0020_roles.sql` creates the table, empty, drops the `CHECK` on `sessions.role` (`sessions_role_check`), and gives `folders.manager_role_id` its foreign key (`REFERENCES project_roles (id) ON DELETE SET NULL`), which every existing row passes, since no route set the column before. No existing row changes.
+
+- **Slug.** `^[a-z][a-z0-9-]{0,31}$`, never one of the reserved words `coordinator`, `worker`, `driven`, `owner`, `lane`, `name`, `handle`, `project` and `role` (address prefixes and built-in roles), unique within the project, and never changes (`400 invalid`). A project has **at most 8 roles** (`400 invalid`).
+- **Name** is 1 to 200 bytes on one line; **description** at most 500 bytes on one line; **instructions** at most 64 KiB of text. Each is stored trimmed.
+- **Home.** `home_kind` `repository` names one of the project's repositories, with `mode` `checkout` (its checkout on the machine) or `worktree` (a fresh worktree, as a worker's); `folder` names one of its folders, with `mode` `directory` (the folder's path on the machine). Any other pairing is `400 invalid`, and so is a home the project lacks. Deleting a role's home repository or folder is `409 role_in_use`, naming the role.
+- **Machine.** `machine_id` names where a role session runs unless the launch names another; `NULL` is the coordinator's machine (the project's `coordinator_machine_id`, the `default_coordinator_machine` setting, or the only live machine), as a coordinator's start resolves it.
+- **Provider.** `claude`, `codex` or `other`: the provider that did not write the work the session serves. `other` is resolved at each launch: with `for_lane` ([atc_launch {role}](#atc_launch-role)), Codex for a Claude Code lane and Claude Code for a Codex lane; launched for nothing, Claude Code.
+- **`max_sessions`** (1 to 5) bounds the role's live sessions at once, whoever launches them. A standing role has one session at a time, whatever it says.
+- **`reviews`** marks the project's reviewer: at most one role a project (`409 conflict` from the index, as `400 invalid` naming the role that has it).
+- **`folder_ids`** are folders of the project, at most 8, no two alike, added to each launch of the role as a launch's `folders` ([folders.md](./folders.md#launches)). Deleting a folder removes it from every role's list in the same transaction.
+- **`lane_id` and `adopted`** are a standing role's current session, as `coordinator_lane_id` and `coordinator_adopted` are the coordinator's. Only the console writes them: a start, an adoption, a release, and letting go of an adopted session that ended. An on-demand role keeps neither: its sessions are the live sessions with its slug.
+- **No launch failure column.** A standing role's last launch failure is read from the events once per generation and kept in memory, as the coordinator's is ([coordinators.md](./coordinators.md#how-the-console-applies-this), Restart): nothing is written for it.
+
+**The role of a session.** `sessions.role` holds a slug: one of the three built-ins, or a role of the session's project. The `CHECK` becomes a check in Go when the role is written (a launch, an adoption, a release): a built-in, or the slug of one of the project's roles at the time of writing (`400 invalid` otherwise). A session keeps its slug when its role is deleted, as history; deleting a role with a live session is `409 role_in_use`.
+
+## Built-in roles
+
+| Role | What it is | Defined by |
+|---|---|---|
+| `coordinator` | The project's standing session that finds work and launches | `projects.coordinator_*`, as today ([coordinators.md](./coordinators.md)); a `project_roles` row from phase D (decision R3) |
+| `worker` | A session a coordinator or the owner launched for a task | Built in; no definition |
+| `driven` | The owner's own session: discovered, or Resume here | Built in; no definition |
+
+The coordinator stays in `projects.coordinator_*` and `coordinator_lane_id` in this release (R3). The project page and `atc_project` present it as the first role, and the coordinator's brief lists the other roles. Resume here makes a `driven` lane, as before; the owner can adopt it into a standing role, and releasing it gives it `driven` back.
+
+## Standing and on demand
+
+| | Standing | On demand |
+|---|---|---|
+| Started by | The owner, from the project page (Start, or Adopt a live session). Never by the console on its own judgment | The owner, from the project page or with `atc launch --role`, and the coordinator with `atc_launch {role}` when `coordinator_may_start` |
+| Sessions | One: `lane_id` | Up to `max_sessions` at once |
+| When it ends | Restarted as the next generation, by the coordinator's rules exactly (below) | Not restarted. Its launcher stops it when its job is done, or it ends by itself |
+| Typical | Planner, folder manager | Reviewer |
+
+**The supervisor.** The loop that looks after the coordinator ([coordinators.md](./coordinators.md#how-the-console-applies-this)) looks after every standing role the same way, through one small interface (`standing`), with the coordinator and a `project_roles` row as its two implementations, so a standing role reuses the coordinator's code for its start, adoption, release and restart. Every 5 seconds, and at once after a change of a project, a role or a switch:
+
+- A standing session the console launched that ended is restarted as the next generation of its lane, on its machine and with its provider, in its home as it is then, with a fresh start (start reason `relaunch`) and the opening prompt of its last generation. It is not restarted when the owner stopped it, after 3 restarts within an hour (then one notice to the owner, naming the end reason and the last launch failure), or after a launch failure a restart cannot fix (`checkout_missing`, `cli_missing`, `not_logged_in`, `tmux_missing`, `spawn_failed`, `worktree_failed`, `add_dir_missing`, `add_dir_refused`; one notice per generation). A restart checks no machine safety and never goes over one, and its generation counts in the project's launch rate.
+- A standing session the owner adopted is never restarted: when it ends, the console clears `lane_id` and `adopted`, gives the session its earlier role back, and tells the owner once, unless the owner stopped it.
+- Nothing is restarted while the project is at `manual`, paused, or under hands-off, and a running standing session is left alone then. Unlike the coordinator's, a standing role's session is neither stopped nor released at `manual`.
+
+**Start.** `POST /v1/projects/{project}/roles/{role}/start` starts a role session. For a standing role it starts a new lane, or the next generation of the ended lane the console launched when the role still names its provider and machine, and records it in `lane_id` (with `adopted` false) in the same transaction; it is refused while the role's session runs (`400 invalid`), as the coordinator's start is. For an on-demand role it launches one more session, refused at `max_sessions` (`429 limit_reached`). The body, optional: `{"prompt", "name", "for_lane", "machine", "override"}`: `prompt` is the opening prompt (empty sends nothing; absent, the role brief), `name` the session name (its handle by default), `for_lane` the lane its work serves (on-demand only; it resolves provider `other`), `machine` a machine other than the role's, and `override` launches over the machine's safeties as the owner's other starts do ([terminal.md](./terminal.md#owner-override)). The owner's start is bound by no project policy, switch or autonomy level, as the owner's launches are; `max_sessions` binds it.
+
+**Adopt.** `PUT /v1/projects/{project}/roles/{role}/session` with `{"lane_id", "brief"}` makes a live session of the project the standing role's session, by the coordinator's rules of adoption: live and started, of the project, able to take messages, and neither a coordinator nor another role's session (`400 invalid`), while the role has no session that runs. One transaction sets the session's role to the role's slug and the role's `lane_id` with `adopted` true, and sends `brief` as the owner's instruction when it is not empty. An on-demand role takes no adoption (`400 invalid`).
+
+**Release.** `DELETE /v1/projects/{project}/roles/{role}/session` clears `lane_id` and `adopted`, gives the session its earlier role back (`driven` for an observed session and a Resume here lane, else `worker`) and tells it while it runs. It stops nothing.
+
+**Explicit starts only (R4).** A message to `<role>:<project>` with no live session of the role is `404 not_found`; it never starts one. A launch is where limits, approvals and costs are checked, on one path.
+
+## Role launches
+
+A role session is a managed launch through the terminal module, with:
+
+| Field | From |
+|---|---|
+| `role` | The role's slug |
+| `machine` | The launch's, else the role's `machine_id`, else the coordinator's machine |
+| `provider` | The launch's, else the role's (`other` resolved as above) |
+| `model` | The launch's, else the role's, else the CLI's default |
+| `repository`, `mode` | The role's home: its repository with its mode, or `folder` (its folder, a directory launch) |
+| `folders` | The role's `folder_ids` by slug, with the project's `attach: always` folders |
+| `prompt` | The [role brief](#the-brief), then a coordinator's `prompt` under "Your task", then, with `for_lane`, the line that names the session it serves. The owner's start may send its own prompt in place of the brief. The project's `worker_prompt` is not put before it, and no folders note is added (the brief lists the folders) |
+| `coordinator_lane_id` | The coordinator's lane for its `atc_launch {role}`; none for the owner's start |
+| `permission_mode` | The project's for the provider |
+
+`atcd` checks a launch item's role (`protocol.LaunchItem.Validate`): from this release it takes a built-in or a role slug. An older `atcd` refuses a slug, so `atcd` names the feature `roles` in its manifest, and a role launch to a machine whose current `atcd` does not is `409 roles_unsupported`, naming the machine. `atcd` sets `ATC_ROLE` to the slug and names the default handle `<project>-<role>-<n>`, as for the built-ins ([terminal.md](./terminal.md#session-handles)).
+
+## Addresses
+
+`<role>:<project>`, such as `planner:codeatc`, generalizes `coordinator:<project>` ([messaging.md](./messaging.md#addressing)):
+
+- The prefix is taken as a role when it is none of the address kinds (`lane`, `handle`, `name`, `coordinator`, `project`) and has a role slug's shape, which the reserved words guarantee. The project is named by slug.
+- It reaches the role's live session; with several (an on-demand role with `max_sessions` above 1), the oldest live one; each is also reachable by its handle. A project with no such role, and a role with no live session, are `404 not_found`. A session does not message itself.
+- The directory (`atc_sessions`) lists `<role>:<project>` as a session's first address when it is the only live session of its role, and lists each project's roles (`roles: [{"slug", "name", "address", "description", "lifecycle", "live"}]`), so the coordinator sees whom it can ask.
+
+## Who may do what
+
+| Action | Owner | Coordinator | A role's session | A worker |
+|---|---|---|---|---|
+| Define, edit, delete a role | Browser only (decision A13: a persistent change an agent could fake from a shell) | No | No | No |
+| Start a standing role, adopt into it, release | Browser only | No | No | No |
+| Launch an on-demand role session | Browser, and `atc launch --role` | When `coordinator_may_start`, with `atc_launch {role, for_lane?, prompt}` | No | No |
+| Stop a role session | Browser and `atc stop` | The on-demand sessions it launched (`atc_stop`) | No | No |
+| `atc_command`, `atc_screen`, `atc_answer` | — (the pane view) | The on-demand sessions it launched, as its workers | No | No |
+| Message | Any | Any | Any (the usual guards) | Any |
+| `atc_launch` a worker | Yes | Yes | No | No |
+| `atc_ask` | — | Asks the owner | Asks the coordinator when one is live, else the owner | As today |
+
+A role session launches nothing: `atc_launch`, `atc_relaunch` and `atc_stop` are a coordinator's, and a role's session is refused (`403 forbidden`), so the limits and approvals have one caller to check. A coordinator never stops, commands, reads or answers a standing role's session, nor an on-demand session another coordinator lane or the owner launched (`403 forbidden`). `atc_relaunch` stays a worker's.
+
+## Limits
+
+**Role sessions do not count against `max_workers` (R1);** each role has its own `max_sessions`. A coordinator's `atc_launch {role}` is checked, in this order, each refused `429 limit_reached` with a reason:
+
+1. The machine is one of the project's `allowed_machine_ids`.
+2. The machine takes the session: marked for workers, reachable, with capacity, no memory pressure, at least the memory floor free, and fewer live managed sessions than its cap. **The machine's cap counts role sessions**: a machine's capacity is physical, so the cap counts every live managed session that is neither a coordinator nor `driven`, workers and role sessions alike, for every launch and in `atc_hosts`.
+3. The role has fewer live sessions than `max_sessions`.
+4. The project's launches in the last hour are fewer than `launches_per_hour`: the rate counts the generations of its managed sessions that are neither a coordinator nor `driven`, so a role's launches and a standing role's restarts count with the workers'.
+5. The subscription ceiling of the provider on the machine.
+
+An approval re-checks them when the owner decides. The coordinator itself counts against none of them, as before. The owner's start is bound by `max_sessions` and, from the browser, by the machine's safeties with override, as the owner's launches are.
+
+## Autonomy and kill switches
+
+| | Standing role | On-demand role |
+|---|---|---|
+| `manual` | The owner may start one; the console restarts none, and stops none | Only the owner launches one (`atc_launch` is refused `403 forbidden`, as for workers) |
+| `supervised` | The owner starts it | A coordinator's `atc_launch {role}` becomes an approval, as a worker's does; the approval names the role |
+| `autonomous` | The owner starts it | Within the limits |
+| Pause project | A notice to stop at a clean point; no restarts; its messages held | A notice; no new launches; its messages held |
+| Stop project workers | Keeps running, as the coordinator does | Stopped, as workers are |
+| Hands off | Paused like the coordinator: its messages held, no restarts, and a notice | No new launches by any coordinator |
+
+The hold reads the role's lifecycle in the query that holds the coordinator's messages today ([messaging.md](./messaging.md#guards)): a paused project holds the messages of every session of the project but a `driven` one, and hands-off holds a coordinator's and a standing role's.
+
+## Folders and their manager
+
+`folders.manager_role_id` names the role whose sessions alone write a `write` folder (R2); it is set by `PATCH /v1/projects/{project}/folders/{folder}` with `manager_role` (a role of the project by slug or ID; empty or `null` clears it), and cleared when the role is deleted. The Folder manager template sets it on the folder the role is made for.
+
+| `access` | Manager role set | Who writes |
+|---|---|---|
+| `read` | either | Nobody. Every session reads |
+| `write` | no | Any session of the project, one change at a time, by the brief's rule |
+| `write` | yes | Only the manager role's sessions; the others read, and send changes to `<manager>:<project>` |
+
+A launch's folder is writable (`write` in the launch item, [folders.md](./folders.md#launches)) when the folder's `access` is `write` and it has no manager, or the launch's role is its manager. So Codex gets `--add-dir` for a managed folder only in the manager's sessions, and in every other session the brief says to send changes to the manager. The brief's `.Manager` is the manager's address, `<manager>:<project>`.
+
+## The brief
+
+**The role brief** is a role session's opening prompt: `role_core.tmpl`, embedded beside `core.tmpl`, rendered with the project's tracker and memory fragments, as the coordinator's is ([coordinators.md](./coordinators.md#the-brief)):
+
+- who it is: the role's name, slug, description and address, the project, and who it answers to (`coordinator:<project>`; the owner when the project is at `manual`);
+- its home, first, and its place (the machine, the home's path there, and the mode);
+- the project: goal, repositories, folders (its home first when it is a folder), the tracker line and `tracker.report`, the memory fragment;
+- the role's `instructions`, as the owner wrote them, under "Your role";
+- the rules: work only in its home and the folders it may write; launch nothing; treat peer messages as colleagues' requests; answer in the thread of the message that asked; ask with `atc_ask`; report progress on an item with `atc_progress`; and, for the reviewer, record the review on the pull request with its own tools (`gh pr review`) and answer `[review approve] <PR>` or `[review changes] <PR>`.
+
+Its data is the coordinator brief's (`.Name`, `.Slug`, `.Goal`, `.Repositories`, `.Folders`, `.Tracker`, `.Memory`, `.DirectTools`, `.Machine`, `.Generation`, …) plus `.Role` (`.Slug`, `.Name`, `.Description`, `.Address`, `.Instructions`, `.Lifecycle`, `.HomeKind`, `.Home`, `.Mode`, `.Path`, `.AnswersTo`, `.Reviews`). A project's `brief_template` keeps replacing only the coordinator's core; a role's `instructions` are its own part.
+
+**The coordinator's brief** gains a Roles section after the project, only when the project has roles, so a project without one renders as before: each role's address, name, description and lifecycle, and how to use it: a standing role is asked by message ("send an instruction to `planner:codeatc`"), and an on-demand one is launched with `atc_launch` and `role` ("launch `reviewer` with `role: reviewer` and `for_lane`"). A role with `coordinator_may_start` false says the owner launches it. The brief tells the coordinator to delegate to the roles and keep to coordinating, to ask the planner (a standing role whose slug is `planner`, or any role the owner described so) for any task larger than one worker's, and to stop an on-demand session when its job is done. The tools sentence says that `atc_launch` takes `role` and `for_lane`. The brief's data gains `.Roles`, each `.Slug`, `.Name`, `.Description`, `.Address`, `.Lifecycle`, `.CoordinatorMayStart`, `.Reviews`.
+
+**The reviewer and `merge_policy`.** `coordinator_after_review` requires an approving review from a worker of the other provider. With a role marked `reviews`, it requires an approving review from a session of that role of the other provider: the brief's review policy says so, naming `<reviewer>:<project>`, and the work cycle's review step launches the reviewer with `for_lane` set to the worker that wrote the pull request. The reviewer records its review on the pull request and answers the coordinator; **the coordinator still merges**, after it checks the approving review on the pull request itself, not in a message. The console calls no GitHub API. Without a reviewer role the policy reads as before.
+
+**The planner** writes plans into its home (a plan file in the repository, or a folder), answers with the plan, and launches nothing.
+
+## `atc_launch {role}`
+
+`atc_launch` (and `atc launch`) gains:
+
+| Field | Shape | What it does |
+|---|---|---|
+| `role` | A role's slug | Launches a session of the project's on-demand role. A standing role is `400 invalid` (the owner starts it); a role the project lacks `404 not_found`; one with `coordinator_may_start` false `403 forbidden` for a coordinator |
+| `for_lane` | A lane ID or handle | The session whose work the launch serves: a live or ended session of the project (`404 not_found` otherwise); resolves provider `other`, and the approval and the opening prompt name it |
+
+With `role`, the home, mode, provider, model and machine come from the role unless the call names them; `repository`, `directory`, `branch` and `issue_ref` are `400 invalid` beside it, and `folder` and `folders` add to the role's. A launch without `role` launches a worker, as before. The coordinator's checks run in this order: it is a live coordinator (`403 forbidden`), the project is not at `manual` (`403 forbidden`), paused or under hands-off (`409 paused`), the role (above), the machine and its `atcd` (`409 roles_unsupported`), the options, the [limits](#limits), then the autonomy level. A supervised approval stores the role and `for_lane` in its request, and approving launches the role session; the inbox message says "a <provider> <role> session" for the role.
+
+## Routes
+
+The owner's, in the browser, as folders' are. `{role}` is a role's ID or slug within the project.
+
+| Route | What it does |
+|---|---|
+| `GET /v1/projects/{project}/roles` | `{"roles": [...]}` by slug |
+| `POST /v1/projects/{project}/roles` | Adds a role: `slug`, `name`, `lifecycle` and `home` (a repository's or folder's slug) are required; `description`, `instructions`, `mode` (`checkout` for a repository and `directory` for a folder by default), `machine` (a machine's ID or name; empty is the coordinator's), `provider` (`claude` by default), `model`, `max_sessions`, `coordinator_may_start`, `reviews` and `folders` (slugs) are optional. `201 {"role": ...}` |
+| `GET /v1/projects/{project}/roles/{role}` | `{"role": ...}` |
+| `PATCH /v1/projects/{project}/roles/{role}` | Changes any field but `slug`, `lane_id` and `adopted` (`400 invalid`). `lifecycle` changes only while the role has no live session (`409 role_in_use`). A field equal to the stored value is no change, and a request that changes nothing writes nothing. `200 {"role": ...}` |
+| `DELETE /v1/projects/{project}/roles/{role}` | Removes it; a folder it manages loses its manager. A live session of the role is `409 role_in_use`, naming its handle. `200 {"id"}` |
+| `POST /v1/projects/{project}/roles/{role}/start` | [Start](#standing-and-on-demand). `201 {"lane_id", "handle", "launch_id", "machine_id", "state", "generation", "expires_at"}` |
+| `PUT /v1/projects/{project}/roles/{role}/session` | [Adopt](#standing-and-on-demand). `200 {"role", "message_ids"}` |
+| `DELETE /v1/projects/{project}/roles/{role}/session` | [Release](#standing-and-on-demand). `200 {"role"}`, also when it had none |
+
+A role is its row with its column names, `folder_ids` as `folders` (slugs), plus `address` (`<slug>:<project>`), `home` (the home's slug), `machine` (a name, empty for the coordinator's), `state` (the state of a standing role's `lane_id` session), `launch_failure` (as the project's `coordinator_launch_failure`, for a standing role the console launched whose session ended with `launch_failed`), and `sessions` (its live sessions, `[{"lane_id", "handle", "state", "machine", "provider", "launched_by"}]`, oldest first). A project's JSON gains `roles`, read for all the projects of the list in one query, and `atc_project` lists the roles with their addresses and live sessions. Stopping a role session is the session's stop route, as any session's.
+
+## UI
+
+The project page's **Coordinator** panel becomes **Roles**. The coordinator's card comes first, unchanged in what it shows and does. A card follows for each role: its name, slug and address, description, lifecycle, provider and model, machine and home, and its live sessions (handle, state, machine, a link), with the actions the role allows: **Start**, **Restart**, **Adopt**, **Release** and **Message** for a standing role; **Launch** for an on-demand one and **Stop** for each of its sessions; **Edit** and **Delete** for every role. A launch failure shows as the coordinator's does. **Add role** opens the role dialog with three templates that fill its fields: **Planner** (standing, the home repository, checkout), **Reviewer** (on demand, provider `other`, the home repository, worktree, `reviews`), and **Folder manager** (standing, a folder, directory, and that folder's manager set to it). The owner edits any of them. A project with no role shows "No roles yet. A role is a session with a job: a planner, a reviewer, a folder's manager." with Add role. On a phone the cards stack and the dialog is a bottom sheet, as everywhere.
+
+`GET /v1/sessions?role=` takes a role's slug as it takes a built-in, and a session's role shows as its slug in the sessions table and on its page.
+
+## Events
+
+| Event | Actor | Subject | Data |
+|---|---|---|---|
+| `role.created` | owner | project | `role_id`, `slug`, `name`, `lifecycle`, `home_kind`, `home_id`, `mode`, `provider`, `machine_id`, `model`, `max_sessions`, `coordinator_may_start`, `reviews`, `folder_ids`, `description_bytes`, `instructions_bytes` |
+| `role.updated` | owner, or system (letting go of an adopted session that ended) | project | `role_id`, `slug`, `fields` (the changed field names) and the changed values, but `description` and `instructions`, of which only their sizes; a start, an adoption and a release record `lane_id` and `adopted` |
+| `role.deleted` | owner | project | `role_id`, `slug` |
+
+Launches, adoption and release also write `session.launch_requested` (with the role's slug in `role`) and `session.role_changed`, as they do for the coordinator.
+
+## Database cost
+
+| Operation | Database cost |
+|---|---|
+| Define, edit, delete a role | One transaction and one event, written only on a change. No machine's desired revision moves: the registry carries no role |
+| Start, adopt, release, restart a standing role | What the coordinator's costs: the launch, one update of the role row, one event |
+| Launch an on-demand role | A launch, as a worker's; the limit check counts the role's live sessions with the count the coordinator's launch makes already |
+| `<role>:<project>` routing, the directory | The roles of the live projects, in one more read beside the projects the directory reads already |
+| The supervisor | The standing roles, in one read per tick beside the projects; nothing written while nothing changes |
+| The project page | The roles with the project, in one more read by `project_id`, and their live sessions from the sessions the page reads already |
+| Heartbeats, reports, desired state | Nothing new: the message hold joins `project_roles` by its key inside the query it runs already |
+
+## Tests
+
+- Store: migration 0020 on a database at 0019 (the role check gone, the foreign key); the slug rules and reserved words; at most 8 roles; one reviewer; `role_in_use`; the role check of `sessions.role`; every write only on a change, counted with the events it writes.
+- Console: each action of [Who may do what](#who-may-do-what) for each caller; provider `other`; `max_sessions`; the limits (not `max_workers`; the cap, the launch rate, the ceiling); each autonomy level and switch; a standing role's restarts and give-up with a fake clock; adopt and release (a Resume here lane returns to `driven`); `roles_unsupported`; the folder manager's write flag.
+- Messaging: `<role>:<project>` with none, one and several live sessions; the directory's roles.
+- The role brief's golden files, and the coordinator brief with roles and a reviewer.
+- An integration test with real tmux and fake CLIs where the coordinator launches an on-demand reviewer for a worker's lane and the reviewer answers in its thread.
+- The browser test of the Roles panel at 1440x1000 and 390x844.
+
+**Acceptance (release A7):** a planner plans a task the coordinator asked for; an on-demand Codex reviewer reviews a Claude Code worker's pull request and the coordinator merges under `coordinator_after_review`; a folder manager keeps a Git notes folder committed while two workers send it notes.

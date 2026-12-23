@@ -1,0 +1,37 @@
+package localsock
+
+import (
+	"errors"
+	"fmt"
+
+	"golang.org/x/sys/unix"
+)
+
+// SystemProcs reads processes from the kernel with sysctl kern.proc.pid, with no process to run.
+func SystemProcs() ProcReader { return darwinProcs{} }
+
+type darwinProcs struct{}
+
+// Read returns the parent, the start time and the controlling terminal of a process.
+func (darwinProcs) Read(pid int) (ProcInfo, error) {
+	kp, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+	if errors.Is(err, unix.ESRCH) || errors.Is(err, unix.EIO) || errors.Is(err, unix.EINVAL) {
+		// The kernel answers a PID that no process holds with one of these, by how far out of range it is.
+		return ProcInfo{}, fmt.Errorf("read process %d: %w", pid, ErrNoProcess)
+	}
+	if err != nil {
+		return ProcInfo{}, fmt.Errorf("read process %d: %w", pid, err)
+	}
+	// An unused slot answers with an empty record.
+	if int(kp.Proc.P_pid) != pid {
+		return ProcInfo{}, fmt.Errorf("read process %d: %w", pid, ErrNoProcess)
+	}
+	start := kp.Proc.P_starttime
+	return ProcInfo{
+		PID:         pid,
+		PPID:        int(kp.Eproc.Ppid),
+		StartedAtMs: start.Sec*1000 + int64(start.Usec)/1000,
+		// A process with no controlling terminal has e_tdev of NODEV (-1), or 0.
+		HasTTY: kp.Eproc.Tdev != 0 && kp.Eproc.Tdev != -1,
+	}, nil
+}

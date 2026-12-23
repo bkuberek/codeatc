@@ -1,0 +1,32 @@
+{
+  "resourceLogs": [{
+    "resource": {"attributes": [
+      {"key": "user.email", "value": {"stringValue": "TOPSECRET-resource-email"}},
+      {"key": "organization.id", "value": {"stringValue": "TOPSECRET-resource-org"}}
+    ]},
+    "scopeLogs": [{
+      "scope": {"name": "s", "attributes": [{"key": "user.account_id", "value": {"stringValue": "TOPSECRET-scope-account"}}]},
+      "logRecords": [{
+        "timeUnixNano": "1765689960000000000",
+        "body": {"stringValue": "TOPSECRET body text"},
+        "attributes": [
+          {"key": "user.email", "value": {"stringValue": "TOPSECRET-email"}},
+          {"key": "user.account_uuid", "value": {"stringValue": "TOPSECRET-uuid"}},
+          {"key": "user.account_id", "value": {"stringValue": "TOPSECRET-account"}},
+          {"key": "user.id", "value": {"stringValue": "TOPSECRET-user-id"}},
+          {"key": "organization.id", "value": {"stringValue": "TOPSECRET-org"}},
+          {"key": "prompt", "value": {"stringValue": "TOPSECRET-prompt"}},
+          {"key": "arguments", "value": {"stringValue": "TOPSECRET-arguments"}},
+          {"key": "output", "value": {"stringValue": "TOPSECRET-output"}},
+          {"key": "last_agent_message", "value": {"stringValue": "TOPSECRET-last"}},
+          {"key": "request_body", "value": {"stringValue": "TOPSECRET-request"}},
+          {"key": "response_body", "value": {"stringValue": "TOPSECRET-response"}},
+          {"key": "prompt_length", "value": {"intValue": "42"}},
+          {"key": "success", "value": {"boolValue": true}},
+          {"key": "session.id", "value": {"stringValue": "keep-me"}}
+        ]
+      }]
+    }]
+  }],
+  "unrelated": "kept"
+}

@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "usage.window",
+          "occurred_at": 1762620527027,
+          "lane_id": null,
+          "data": {
+            "provider": "codex",
+            "window_name": "weekly",
+            "used_pct": 3,
+            "resets_at": 1763130577000,
+            "window_minutes": 10080,
+            "plan_type": "prolite",
+            "source": "codex_token_count"
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": []
+    }
+  ]
+}

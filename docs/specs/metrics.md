@@ -1,0 +1,555 @@
+# Metrics
+
+**Specification · December 13, 2026.** This spec meets PRD requirements R20 to R22 within the scope of the agent command center proposal. The console builds its own metrics and deploys no observability stack. Usage reaches people through three layers. First, Claude Code and Codex export OpenTelemetry (OTLP over HTTP, JSON encoding) to a receiver inside the `atcd` on their own machine, which labels each data point, redacts it, rolls it up per minute, and uploads the rollups to the console. Second, `atcd` reads transcripts, rollouts, and the Claude status line to report exact per-session counters and subscription limits. Third, ccusage backfills history from before telemetry was on. The console stores everything in Postgres and draws its own charts. Every dollar figure is an API-equivalent estimate, never billing. No prompt, response, or tool text enters any rollup, stored event, or forwarded record.
+
+## Layers
+
+Each layer has one job, and no chart depends on one layer for something another layer owns.
+
+| Layer | Source | Destination | Owns |
+|---|---|---|---|
+| 1. Native telemetry | Claude Code and Codex OTLP/HTTP JSON exporters | The receiver in the local `atcd`, then `usage.minute` events to the console, stored in `usage_minute` | Time series per session: tokens, estimated cost, active time, requests, errors, and the provider detail that Claude and Codex report (lines of code, commits, pull requests, edit decisions, tool calls) |
+| 2. File readers | Registry files, transcripts, rollouts, and status line drop files ([session-discovery.md](./session-discovery.md)) | The console (`usage.session`, `usage.window`, and the live summary) | Exact cumulative tokens per session for both providers, subscription windows, and the session records that label layer 1 |
+| 3. Backfill | `ccusage --json` on each machine | The `usage_daily` table in `lab_console` | Daily usage before telemetry was on, and a nightly check of layer 1 |
+
+Two facts shape this split. Codex's native metrics carry no session or thread ID: their tags are `auth_mode`, `session_source`, `originator`, `service_name`, `model`, and `app.version` (`codex-rs/otel/src/events/session_telemetry.rs`). And daemon-mode Codex threads run inside the shared app-server, so a per-session environment never reaches them. `atcd` therefore labels telemetry by joining provider session IDs against its own discovery records ([Joining sessions](#joining-sessions)), never through environment variables, and exact per-session totals come from layer 2.
+
+The console has no OTLP endpoint. Each `atcd` receives OTLP on its own loopback address and uploads rollups as ordinary events ([worker-protocol.md](./worker-protocol.md#event-upload)).
+
+## Local OTLP receiver
+
+Each `atcd` runs one OTLP/HTTP receiver for the Claude Code and Codex sessions on its machine. The code is copied and adapted from RopeShift's `internal/adapters/otel/receiver.go` and `otlp.go` at `a830cb4`, keeps only the JSON encoding, and carries the usual origin header. It is the package `internal/otel`: the receiver (an `http.Handler` that hands each accepted request to a `Sink`), the decoder and redaction, the flattening of a request into records, the attribute and metric names, and a loopback-only listener. Labeling, rollups and the upload buffer are `atcd`'s and are the `Sink`'s job.
+
+- **Address.** `127.0.0.1:7319`, loopback only; `ATCD_OTLP_ADDR` overrides it. The receiver never listens on another interface. The port is not 7318, which RopeShift's `ropeshiftd` uses, because a CLI exports to one endpoint only: a machine that runs both points the CLIs at `atcd`, and `atcd` forwards a copy ([Optional forwarding](#optional-forwarding)). When the bind fails, `atcd` keeps running, logs the error with the process that holds the port when `lsof` can name it (`held_by`), and raises the machine warning `otlp_unavailable`.
+- **Routes.** `POST /v1/metrics` and `POST /v1/logs` with `Content-Type: application/json`. A protobuf body is refused with 415, a body over 4 MiB with 413, malformed JSON with 400, and every other route with 404. Another method on these routes is refused with 405. A gzip body is accepted, and its decoded size has the same limit. A request that carries an `Origin` header or names a host other than loopback is refused with 403, because that is what a rebinding page sends. Traces are not served; Codex's `trace_exporter` stays `none` and Claude Code sends none.
+- **Answer.** `200` with `{}` once the request is parsed, redacted, and queued in memory. The answer never waits for an upload.
+- **Temporality.** The receiver accepts delta and cumulative sums. For a cumulative series, it remembers the last value per series and adds only the increase; a lower value means the CLI restarted, and the receiver adds the new value whole, and so is the first value of a series it does not remember (after a restart of `atcd`, a cumulative series is therefore counted again from its first value, which a delta series never is). The rule is in the usage collector of `atcd` (`internal/daemon/usage`), which remembers at most 20,000 series and forgets one after 2 hours without a point; the receiver itself passes every point on. For a histogram the sum and the count are kept the same way. Unverified: which temporality each CLI uses by default.
+- **Order of work.** Parse, [redact](#redaction), [label](#joining-sessions), then aggregate into [rollups](#rollups) and, when configured, [forward](#optional-forwarding).
+
+## Native telemetry settings
+
+These settings live in each machine's CLI configuration, written by the owner or the owner's configuration management, so they also cover sessions started by hand. Both CLIs send OTLP over HTTP with JSON to the local receiver. Verified on December 13, 2026, from the official documentation and source: Claude Code supports `OTEL_EXPORTER_OTLP_PROTOCOL` values `grpc`, `http/json`, and `http/protobuf`, and its default for HTTP endpoints is `http/protobuf`, so the JSON protocol must be set explicitly. Codex's `[otel]` table accepts an `otlp-http` exporter with `protocol = "json"`.
+
+### Claude Code
+
+Claude Code reads these keys from the `env` object of `~/.claude/settings.json`. The block is copy-ready: merge its `env` keys into the file's `env` object. A test (`TestSpecSnippets`) reads the block from this file and checks it against the names the receiver and the collector use.
+
+<!-- snippet:claude-env -->
+```json
+{
+  "env": {
+    "CLAUDE_CODE_ENABLE_TELEMETRY": "1",
+    "OTEL_METRICS_EXPORTER": "otlp",
+    "OTEL_LOGS_EXPORTER": "otlp",
+    "OTEL_EXPORTER_OTLP_PROTOCOL": "http/json",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://127.0.0.1:7319",
+    "OTEL_METRIC_EXPORT_INTERVAL": "10000"
+  }
+}
+```
+
+Requirements:
+
+- Claude Code appends `/v1/metrics` and `/v1/logs` to the base endpoint, which matches the receiver's routes.
+- `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, and `OTEL_LOG_RAW_API_BODIES` must stay unset; all five are off by default. `atcd` raises the machine warning `telemetry_content_enabled` when the settings file sets any of them to a value other than empty, `0`, or `false`.
+- `OTEL_METRICS_INCLUDE_SESSION_ID` defaults to true and must not be set to `false`, because the join needs the session ID on every metric.
+- The metric export interval is 10 seconds, so a one-minute rollup holds about six exports. Logs keep their default 5-second interval.
+- The settings carry no `OTEL_RESOURCE_ATTRIBUTES` and no `host.name`. `atcd` supplies the machine name itself, and the receiver ignores any resource attribute with a label key from [Labels](#labels).
+- The settings do not need to turn off account attributes such as `OTEL_METRICS_INCLUDE_ACCOUNT_UUID`, because the receiver deletes them whatever the CLI sends.
+
+The metrics used are `claude_code.session.count`, `claude_code.token.usage` (attribute `type`: `input`, `output`, `cacheRead`, `cacheCreation`), `claude_code.cost.usage`, `claude_code.active_time.total`, `claude_code.lines_of_code.count`, `claude_code.commit.count`, `claude_code.pull_request.count`, and `claude_code.code_edit_tool.decision`. The events are `claude_code.user_prompt`, `claude_code.api_request`, `claude_code.tool_result`, and `claude_code.api_error`. Docs: <https://code.claude.com/docs/en/monitoring-usage>.
+
+### Codex
+
+Codex reads an `[otel]` table in `~/.codex/config.toml`. The keys match `OtelConfigToml` in `codex-rs/config/src/types.rs`. An `otlp-http` exporter requires `endpoint` and `protocol` (`binary` or `json`). `exporter` carries logs and events and defaults to `none`. `metrics_exporter` defaults to `statsig`, so it must be set to the same kind of exporter. `trace_exporter` stays `none`.
+
+<!-- snippet:codex-otel -->
+```toml
+[otel]
+environment = "codeatc"
+log_user_prompt = false
+exporter = { otlp-http = { endpoint = "http://127.0.0.1:7319/v1/logs", protocol = "json" } }
+metrics_exporter = { otlp-http = { endpoint = "http://127.0.0.1:7319/v1/metrics", protocol = "json" } }
+trace_exporter = "none"
+```
+
+Codex sends endpoints and header values exactly as written, with no environment expansion, so the settings carry the full signal paths.
+
+The metrics used are `codex.turn.token_usage`, `codex.turn.cost_microusd`, `codex.turn.e2e_duration_ms`, `codex.turn.ttft.duration_ms`, `codex.tool.call`, and `codex.tool.call.duration_ms`, named in `codex-rs/otel/src/metrics/names.rs`. `codex.turn.token_usage` carries its type in the attribute `token_type`, whose values are `input`, `cached_input`, `cache_write_input`, `non_cached_input`, `output`, `reasoning_output` and `total`: the strings are in the 0.177.3 binary next to the metric's name. The events are `codex.conversation_starts`, `codex.api_request`, `codex.sse_event`, `codex.user_prompt`, `codex.tool_decision`, and `codex.tool_result`. Unverified: the names other than `codex.user_prompt` and `codex.tool_result` in the 0.177 source; they come from the docs at <https://learn.chatgpt.com/docs/config-file/config-advanced>.
+
+## Redaction
+
+The receiver strips identity and content attributes before it aggregates or forwards anything, as a defense that holds even when a CLI setting is wrong. Nothing leaves the machine unredacted.
+
+- On all signals, delete `user.email`, `user.account_uuid`, `user.account_id`, and `organization.id`, and every other attribute in the `user.` and `organization.` namespaces, as RopeShift does: both namespaces are identity.
+- On log records, delete `prompt`, `arguments`, `output`, `last_agent_message`, and every attribute whose name ends in `_body`. Codex logs tool `arguments` and an `output` preview on `codex.tool_result` regardless of `log_user_prompt` (`codex-rs/otel/src/tool_result.rs`).
+- On log records, keep the record body only when it is an event name that starts with `claude_code.` or `codex.`; otherwise replace it with an empty string.
+- Keep `prompt_length` and `success`.
+
+The rollup itself holds only numbers, model names, and the labels below, so redaction matters most for forwarded records. A test posts a record that carries every deleted attribute and checks that neither the stored rollup nor the forwarded body contains it.
+
+## Labels
+
+Every data point that `atcd` aggregates, and every one it forwards when `ATCD_OTLP_FORWARD_LABELS=1`, carries these attributes in addition to what the CLI sent. The `ropeshift.*` names follow RopeShift.
+
+| Attribute | Meaning | Kept in `usage_minute` as |
+|---|---|---|
+| `host.name` | Machine: `alpha`, `beta`, … | `machine_id` |
+| `ropeshift.worker` | The machine whose `atcd` reports the session; equal to `host.name` | `machine_id` |
+| `ropeshift.project` | Project registry name, or `unassigned` | `project_id` |
+| `ropeshift.lane.id` | Lane ULID | `lane_id` |
+| `ropeshift.generation` | Generation within the lane | `generation` |
+| `session.id` | Provider session ID: Claude `session.id`, or Codex `conversation.id` | `provider_session_id` |
+| `lab.provider` | `claude` or `codex` | `provider` |
+| `lab.kind` | `managed` or `observed` | Through `lane_id` to `sessions.kind` |
+| `lab.role` | `driven`, `coordinator`, `worker`, or a project role's slug (release A7; at most 8 a project), as in `data-model.md` | Through `lane_id` to `sessions.role` |
+
+`atcd` sets every attribute. A CLI value for one of these keys is overwritten. Unverified: RopeShift's exact meaning of `ropeshift.worker` and `ropeshift.generation` in its `docs/telemetry.md` at `a830cb4`, which was not at hand when this was written. Only the names are settled.
+
+### Project resolution
+
+`atcd` resolves `ropeshift.project` from the session's working directory, and the first matching rule wins.
+
+1. The origin remote of the enclosing Git repository is the URL of a repository of a project in the console's project registry, which `atcd` receives with desired state. URLs compare as `<owner>/<repo>`, ignoring case, so a checkout belongs to the project that lists its repository wherever it lives: in a workspace, under another name, or away from its checkout path. A repository nested in another one has its own `.git`, so a directory resolves by its innermost repository. When several projects list the repository, the one with a checkout path that holds the directory wins, and otherwise the first.
+2. The longest checkout path prefix in the registry. Every repository of a project has its own checkout path, and a working directory inside any of them resolves to the project; the longest path wins across every repository of every project. From release A6 a project's folder paths ([folders.md](./folders.md#project-resolution)) are prefixes beside its checkout paths, so a session started by hand inside a folder lands in the folder's project; when one path is a folder of several projects, the project with `write` access to it wins, else the first in the registry, which lists projects oldest first. This places a directory that is not in a Git repository, or whose repository no project lists.
+3. A worktree path `~/development/.worktrees/<project>/<repository>/<lane>/` (or `<project>/<lane>/` for a worktree made before projects had repositories): the `<project>` component.
+4. The `origin` remote of the enclosing Git repository, as `<owner>/<repo>`.
+5. The base name of the Git top-level directory.
+6. `unassigned`.
+
+There is one implementation (`usage.ProjectResolver`), fed by the registry of the last desired state. The usage collector labels points with it, and session discovery takes its `ID` as `Config.Project`, so a session's row and its rollups name the same project. Rules 1 and 2 answer with the registry project's ID and slug, whichever of its repositories matched; rows and rollups carry the project, not the repository; rule 3 answers with the component, and also with that project's ID when the component is the slug of a registry project (a worktree of a registered project is that project's session); rules 4 to 6 name no registry project. The Git rules read `.git` and its config as files and cache what they read for a minute; the registry is matched on every call, so a repository added to a project places its running sessions within a discovery cycle.
+
+### Joining sessions
+
+`atcd` labels every session the same way, whether the console launched it, discovery found it, or the owner started it by hand, because it joins IDs instead of relying on anything the CLI was started with.
+
+1. **Read the ID.** Claude Code puts `session.id` on its metrics and events. Codex puts `conversation.id` on its log events, but not on its metrics.
+2. **Look it up.** `atcd` finds the discovery record whose provider and provider session ID match, and takes its lane ID, generation, project, kind, and role. After a Claude `/clear`, the session ID changes and the lookup finds the new generation.
+3. **Wait briefly.** When no record exists yet, `atcd` holds the points for up to 30 seconds, because discovery runs within 10 seconds of a session starting. After that, it keeps them unattributed: no lane, project `unassigned`, and the provider session ID kept.
+4. **Attribute Codex metrics.** A Codex metric point with no conversation ID goes to the one Codex session on that machine that was `working` during the rollup minute. When none or several were, the point stays unattributed and carries only the machine, provider, and model. Per-session Codex totals therefore come from layer 2, and the open questions list this limit.
+5. **Set the machine.** `host.name` always comes from `atcd`, never from the CLI.
+
+A managed launch sets no telemetry variables ([terminal.md](./terminal.md#environment)).
+
+## Rollups
+
+`atcd` aggregates the labeled points into one rollup per session, model, and minute. A rollup is one `usage.minute` event, defined in the [data model](./data-model.md#event-catalog).
+
+- **Key.** Machine, provider, provider session ID, model, and the UTC minute. Unattributed points use an empty provider session ID.
+- **Closing.** A minute closes 20 seconds after it ends, and `atcd` journals one event for it. A point stamped inside a closed minute is added to the minute that is open. Points are stamped with their own end time, or with the arrival time when they have none.
+- **Shutdown.** A graceful stop closes and journals every open minute. A crash loses at most the open minute and the 20-second grace period.
+- **Idempotency.** The console adds each event to its row once, because the upload's `seq` rules skip an event that was already processed ([worker-protocol.md](./worker-protocol.md#event-upload)).
+
+Fields come from these points:
+
+| Field | Claude Code | Codex |
+|---|---|---|
+| `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `reasoning_tokens` | `claude_code.token.usage` by `type` | `codex.turn.token_usage` by type |
+| `cost_usd` | `claude_code.cost.usage`; the price table when absent | `codex.turn.cost_microusd` divided by 1,000,000; the price table when absent |
+| `active_ms` | `claude_code.active_time.total`, converted from seconds | Sum of `codex.turn.e2e_duration_ms`. Unverified: that turn time approximates active time. |
+| `request_count` | `claude_code.api_request` events | `codex.api_request` events |
+| `error_count` | `claude_code.api_error` events | `codex.api_request` events that report a failure. Unverified: the failure field. |
+| `detail` | Lines of code added and removed, commits, pull requests, edit decisions by result, errors by status, and the sum of request durations | Tool calls by tool and result, errors by status, and the sums of request duration, turn duration, and time to first token |
+
+Token types are the same for both providers. Claude's `input_tokens`, `output_tokens`, `cache_read_input_tokens`, and `cache_creation_input_tokens` in transcripts, and the `type` values `input`, `output`, `cacheRead`, and `cacheCreation` in telemetry, map to `input`, `output`, `cache_read`, and `cache_creation`. For Codex (`token_count.info.total_token_usage` in rollouts), `input` is `input_tokens` minus `cached_input_tokens`, `cache_read` is `cached_input_tokens`, `cache_creation` is `cache_write_input_tokens`, `output` is `output_tokens`, and `reasoning` is `reasoning_output_tokens`. The Codex rollout fixtures show that `input_tokens` includes the cached tokens: `cached_input_tokens` is never above it, and `total_tokens` is `input_tokens` plus `output_tokens`. Unverified: what `cache_write_input_tokens` and `reasoning_output_tokens` count, which were 0 in every fixture, and how `codex.turn.token_usage` names its types.
+
+How the usage collector (`internal/daemon/usage`) applies these rules, where the table leaves a choice:
+
+- **Labels in a rollup.** `project_id` of a rollup is the project's label, which is its registry slug when [rule 1](#project-resolution) matched, the project of the worktree path, `<owner>/<repo>`, or the base name of the repository otherwise; an unplaced session sends none, and the console stores none (a chart shows it as `unassigned`). A rollup of a session the console knows by lane carries the lane and the generation in its envelope. A rollup whose payload names no project takes the slug of its session's project at the console. `lab.role` is not set by `atcd`, which does not know the role of an observed session; the console reads it through the lane.
+- **Time of a rollup.** The event's `occurred_at` is the last millisecond of its minute. The point's time is its own, unless that is more than an hour old or 5 minutes ahead of its arrival, and then it is the arrival time.
+- **Codex types.** `input` is `non_cached_input` when Codex reports it and `input` minus `cached_input` otherwise; `cache_read` is `cached_input`, `cache_creation` is `cache_write_input`, `output` is `output` and `reasoning` is `reasoning_output`, which is part of the output and has no price of its own. `total` is ignored.
+- **Requests and errors.** Only log events count as requests: `claude_code.api_request` and `codex.api_request` as `request_count`, `claude_code.api_error` as `error_count` with `errors_by_status[status_code]`. A Codex request failed when `success` is false, its HTTP status (`http.response.status_code`, `status_code` or `status`) is 400 or more, or it has an `error.message`; unverified against a failing request. Its status is the number, or `unknown`. Metrics of the same names are not counted again.
+- **Detail keys.** The keys are those of `protocol.Detail*`: `lines_added`, `lines_removed`, `commits`, `pull_requests`, `edit_accepted`, `edit_rejected`, `request_ms_sum` (from the event's `duration_ms`), `turn_ms_sum` with `turn_count` and `ttft_ms_sum` with `ttft_count` (a histogram's sum and count), `errors_by_status` (an object of counts by status) and `tool_calls` (an object of objects: tool, then `ok` or `error`, which a call's `success` decides). The counts make the averages of the Codex page. Unverified: the attribute names `tool` and `success` of `codex.tool.call`.
+- **Cost.** A bucket takes the CLI's figure (`claude_code.cost.usage`, or `codex.turn.cost_microusd` divided by 1,000,000) when any point of it had one, and otherwise the price table's estimate of its tokens, and none when the model is not in the table.
+- **Empty minutes.** A bucket with no tokens, cost, active time, requests, errors or detail (a `claude_code.session.count` alone) is not sent.
+- **Held points.** A point whose session has no discovery record, or none with a lane yet, waits for up to 30 seconds. After that it is added without a lane; when the record exists but has no lane yet, the point keeps its project. The collector's memory of resolved sessions (2,048) lets a point that arrives after its session ended, or after `/clear` changed the ID, still find its lane.
+
+### Buffering when the console is unreachable
+
+A laptop away from the network keeps its rollups on disk and uploads them in order when the console is reachable again. Rollups travel in the same journal as every other event (`~/.local/state/atcd/journal.db`), so no second queue exists.
+
+- **Cap.** Rollups that have not been uploaded are kept for 7 days or 50 MB of payload, whichever limit is reached first. Other events are never dropped by this cap.
+- **Drop order.** The oldest rollups go first. The journal's `seq` numbers must stay gapless, so `atcd` replaces a dropped rollup's payload with the marker `{"dropped": true, "minute_at": <its minute>}` and keeps its `seq` and ID. The console counts a marker toward the high-water mark, applies nothing, and shows the gap in charts.
+- **Upload.** On reconnect, `atcd` uploads the backlog in ascending `seq`, in batches of at most 500 events, like any other event. Live state events share the same order, so a long backlog delays them by the time it takes to upload.
+- **Clean-up.** Uploaded rollups follow the journal's rule: deleted 24 hours after the console confirms them.
+
+### Optional forwarding
+
+`atcd` can also forward a copy of the telemetry it receives to another OTLP/HTTP JSON receiver, such as RopeShift's `ropeshiftd`. It is off by default.
+
+- **Setting.** `otlp_forward_endpoint` in `atcd`'s configuration, empty by default: the environment variable `ATCD_OTLP_FORWARD_ENDPOINT`, an `http` or `https` URL. When set, `atcd` posts each accepted request to `<endpoint>/v1/metrics` or `<endpoint>/v1/logs` as OTLP/HTTP JSON.
+- **Content.** The request as the CLI sent it, with every record of every provider and every attribute the CLI wrote (the resource's `host.name` and `session.id` included), minus what [redaction](#redaction) deletes. Redaction is not optional: nothing leaves the machine unredacted. No label is added, so the receiver on the other end sees what it would have seen from the CLI.
+- **Labels.** `otlp_forward_labels`: the environment variable `ATCD_OTLP_FORWARD_LABELS=1` adds the [labels](#labels) to each data point and log record instead: the labels of its session (the machine, the worker, the provider and the project `unassigned` when the session is not known, and the lane, the generation, the provider session ID and the kind when it is), a label the CLI sent is replaced, and a label key in the request's resource attributes is dropped. A point with no session ID, such as a Codex metric, carries the machine, the worker, the provider and the project `unassigned`: the forward does not wait for the join of a minute's end. Off by default.
+- **Headers.** The forward carries over the headers of the request atcd received: every `x-*` header and each header named in `ATCD_OTLP_FORWARD_PASS_HEADERS` (comma-separated, optional); never `Host`, `Content-Length`, `Content-Type`, `Content-Encoding`, `Connection`, `Origin`, or a cookie. This is how a token a sender holds (RopeShift's `x-ropeshift-telemetry` lane token, which RopeShift gives the sessions it launches in `OTEL_EXPORTER_OTLP_HEADERS`) reaches the target. atcd's own receiver stays tokenless. A header value is never logged.
+- **Require header.** `ATCD_OTLP_FORWARD_REQUIRE_HEADER` (optional, such as `x-ropeshift-telemetry`): when set, only requests that carry that header are forwarded, and the others are skipped silently and not counted as failures. A machine that runs RopeShift sets it to `x-ropeshift-telemetry`, because RopeShift rejects requests without a lane token (401) and sessions it did not launch have none.
+- **Failure.** Best effort: a failed post is counted, never retried or buffered, and never delays the rollups. It is logged once per streak of failures, and once more when a post succeeds again; a 401 or 403 reads "the forward target refused the request (authentication)". Requests wait in a queue of 256, and one that finds it full is counted as failed.
+
+**A machine that runs RopeShift keeps both.** `ropeshiftd` listens on `127.0.0.1:7318`, and `atcd` on `127.0.0.1:7319`. The CLIs export to 7319 only (the settings above), and `atcd` forwards the copy to RopeShift: set `ATCD_OTLP_FORWARD_ENDPOINT=http://127.0.0.1:7318` and `ATCD_OTLP_FORWARD_REQUIRE_HEADER=x-ropeshift-telemetry` in the environment of the `atcd` service. RopeShift then receives the same telemetry it did when the CLIs exported to it directly. A machine without RopeShift sets nothing.
+
+## Live usage in the console
+
+The console's live numbers come from `atcd`'s events and relay, which `data-model.md` and `worker-protocol.md` define. Charts read the stored rollups.
+
+- `usage.session`: cumulative counters per generation, with the token fields above, `context_tokens`, the context use (`context_used_tokens`, `context_window_tokens`, `context_pct`; see [Context use](#context-use)), `cost_usd` (the API-equivalent estimate), and `source` `transcript`. `atcd` sends it at most once per 60 seconds while counters change, and once when the generation ends. Session discovery computes `cost_usd` with `Config.SessionCost` (the status line's figure for a Claude session that has one) and then `Config.Prices` (`internal/pricing`); with neither it sends none. The daemon sets both when it runs discovery: `pricing.Default()` and the usage collector's `SessionCost`, and the collector's `SessionContext` beside them. The live summary's `cost_usd` is computed the same way.
+- `usage.minute`: the per-minute rollup from the [Rollups](#rollups) section, sent when its minute closes.
+- `usage.window`: one event per changed reading, with `provider`, `window_name`, `used_pct`, `resets_at`, `window_minutes`, and `source` (`statusline` or `codex_token_count`). `atcd` also sends `plan_type` when the source has it. Times in this event are epoch milliseconds: `atcd` converts `resets_at` from the epoch seconds that the drop file and Codex rollouts carry, and from RFC 3339 strings, before it reports them.
+- The `live` relay's `summary`, every `summary_interval_ms` while a browser watches: per-session state and counters.
+- "Today" in the console is the sum, over generations, of each counter's latest value minus its last value before midnight in the console's time zone (the `time_zone` setting, [data-model.md](./data-model.md#settings)); `store.DayStart(t, zone)` computes that midnight.
+
+## Context use
+
+Each session shows how full its context window is: `context_used_tokens` of `context_window_tokens`, and `context_pct`, a share from 0 to 100 with two decimals. The three fields of `usage.session` are all present or all absent, and an unknown window is absent, never 0%. Both CLIs report usage, so a live session with no context use is a gap in a source, not a normal state; see the warning below.
+
+**Claude.** The tokens in use are the input, cache read and cache creation tokens of `context_window.current_usage` in the session's status line drop file, when the file was written (`written_at`) no earlier than the newest assistant record of the transcript. Otherwise they are `context_tokens`: the same three counts of the newest assistant record of the transcript (subagents do not count; the lines of one message repeat its usage and are never summed). The window, in the order `atcd` tries:
+
+1. `context_window.context_window_size` of the drop file (the contract below carries `context_window` unchanged);
+2. 1,000,000 when the file's `model.id` ends in `[1m]`;
+3. the model table, by the transcript's model id (a provider prefix or date suffix does not matter): 1,000,000 for an id with `[1m]` and for `claude-opus-5-5` and `claude-sonnet-5-5`, whose default window is 1M (Claude Code 2.1.332 on macOS and 2.1.346 on Linux report `context_window_size` 1000000 for `claude-opus-5-5` without `[1m]`); 200,000 for every other model, Haiku included, or 1,000,000 when the session holds more than 200,000 tokens, which only a 1M window can.
+
+The percentage is used over window, so the label and the tooltip always agree. With no tokens from either source, `context_window.used_percentage` of the drop file stands in. A session with none of them has no context use. Tokens over the window mean the sources disagree: `context_pct` is clamped to 100 and `atcd` logs one warning per session while it lasts, with the model, tokens and window.
+
+`atcd` derives the context use on every discovery cycle, not only when the transcript grows, so a drop file that appears or changes reaches the console in the next `usage.session` (at most one a minute). It reads the drop directory once on the first lookup when the 5-second poll has not run yet, so the first report after a restart already has it. A session has no drop file until Claude Code runs its status line command after the directory and the status line step exist, and that can take long: with Claude Code 2.1.346 on Linux (December 13, 2026), the step was installed at 22:01 and a session that sat at its prompt with a background task, then behind a permission prompt, wrote its first file at 22:19. Until then the model table decides the window.
+
+**Codex.** From the newest `token_count` of the thread with an `info` (the first thread of the session, as `context_tokens`): `info.model_context_window` is the window and `info.last_token_usage.total_tokens` the tokens in use, as Codex's own status line counts them. That line takes 12,000 tokens of fixed prompt out of both sides, so `context_pct` is `(used - 12000) / (window - 12000)`, never below 0; the tokens and window shown stay the raw ones. (Verified against the `token_count` shape of Codex 0.172.0 and 0.177.3; the 12,000 baseline is Codex's `BASELINE_TOKENS`, recalled from its source and not verified against a running 0.177.3.)
+
+**Warning.** A session that has lived 60 seconds with no context use, once its transcript is read, gets the warning `context_unknown` and one log line naming the missing source (no transcript, no assistant request and no status line reading, no `token_count`, no `model_context_window`). The owner sees it among the session's warnings.
+
+**Console.** The owner session routes carry the three fields of the session's newest `usage.session` (`null` while unknown), and the web UI shows "ctx 54%" with the tokens as its tooltip ("536k of 1M tokens"), red from 80%, and a thin bar along the top edge of the card, neutral under 60%, amber from 60% and red from 80%.
+
+## Subscription windows
+
+Subscription limits belong to an account, not a session. All machines share one subscription per provider, as `data-model.md` assumes. The console shows the newest reading per provider and window, and names the machine it came from. A reading is a lower bound on current use, because claude.ai, ChatGPT, and other machines spend from the same windows.
+
+### Window names
+
+`atcd` names windows by duration, never by their position in the source.
+
+| Duration | `window_name` |
+|---|---|
+| 300 minutes, or Claude `five_hour` | `five_hour` |
+| 10,080 minutes, or Claude `seven_day` | `weekly` |
+| Any other duration `N` in minutes | `m<N>` |
+
+On one macOS machine, Codex rollouts showed two shapes within 14 days: plan `plus`, with a 300-minute `primary` and a 10,080-minute `secondary`; and plan `prolite`, with a 10,080-minute `primary` and a null `secondary`. The three newest Claude status line records there had `seven_day` without `five_hour`. A missing window is reported as absent, never as 0%.
+
+### Freshness
+
+The console computes freshness when it reads a window.
+
+| State | Rule | Console shows |
+|---|---|---|
+| `fresh` | Observed in the last 15 minutes, and the reset time is still ahead | The percentage |
+| `aged` | Older than 15 minutes, and the reset time is still ahead | The percentage, its age, and "at least" |
+| `expired` | The reset time has passed | "Reset at <time>, no reading since". The percentage is unknown. |
+
+Consumers such as the coordinator ceiling must treat `expired` as unknown.
+
+### Claude status line drop file
+
+Claude Code passes the status line command a JSON object on stdin with `rate_limits.five_hour.used_percentage`, `rate_limits.five_hour.resets_at`, the same under `seven_day`, and `session_id`, `cwd`, `model`, `cost`, and `context_window`. The rate limits appear on Pro and Max plans after the first reply. The owner's status line script (the command `statusLine` names in `~/.claude/settings.json`) gains one step that writes a drop file for `atcd`. A record such a script may already keep is not reused: the one this was designed against floored percentages, mixed reset formats, and had mode 0644.
+
+The contract:
+
+- **Directory:** `$HOME/.local/state/atcd/claude-limits/`, the path `architecture.md` names. `atcd` creates it with mode 0700. The script writes only when the directory exists, so machines without `atcd` see no change.
+- **File name:** `<session_id>.json`. The script writes nothing when `session_id` is absent or does not match `^[A-Za-z0-9_-]+$`.
+- **Atomic write:** under `umask 077`, write `.<session_id>.json.tmp.$$` in the same directory, then `mv -f` it to the final name. The file mode is 0600. `atcd` ignores names that start with `.`.
+- **Shape:** schema 1. `model`, `rate_limits`, `cost`, and `context_window` are copied from stdin unchanged, or null when absent.
+
+```json
+{
+  "schema": 1,
+  "source": "claude-statusline",
+  "written_at": 1797185412,
+  "ppid": 17869,
+  "session_id": "6f0c2c1e-0000-4000-8000-000000000000",
+  "cwd": "/home/user/development/owner/repo",
+  "version": "2.1.332",
+  "model": { "id": "claude-opus-5-5", "display_name": "Opus 5.5" },
+  "rate_limits": {
+    "five_hour": { "used_percentage": 41.5, "resets_at": 1797196800 },
+    "seven_day": { "used_percentage": 12.0, "resets_at": 1797638400 }
+  },
+  "cost": { "total_cost_usd": 3.21 },
+  "context_window": {
+    "total_input_tokens": 177742, "total_output_tokens": 242, "context_window_size": 1000000,
+    "current_usage": { "input_tokens": 2, "output_tokens": 242, "cache_creation_input_tokens": 492, "cache_read_input_tokens": 177248 },
+    "used_percentage": 18, "remaining_percentage": 82
+  }
+}
+```
+
+Rules for both sides:
+
+- `written_at` is epoch seconds from jq's `now`, so the step starts no extra process. `ppid` is the script's `$PPID` and is advisory; `session_id` is the join key. Unverified: that `$PPID` is the `claude` process, and that stdin carries `version` on 2.1.33x.
+- The step runs inside the script's existing jq error handling. It must never fail the status line or delay its output.
+- `atcd` requires `schema` 1, ignores files over 64 KiB, and accepts `resets_at` as epoch seconds or an RFC 3339 string. It reads files written in the last 7 days and deletes older ones.
+
+How `atcd` reads the directory (`internal/daemon/usage`):
+
+- **Which files.** Every 5 seconds it lists the directory. It reads a regular file (never a symbolic link) named `<session_id>.json` whose stem matches the pattern, whose `schema` is 1, whose `session_id` is its own name and whose `written_at` is within 7 days. A name that starts with a dot, a larger file, another schema and a file that is not JSON are ignored and counted. A file whose modification time is older than 7 days is deleted.
+- **Which windows.** `rate_limits.five_hour` is the 300-minute window `five_hour` and `rate_limits.seven_day` the 10,080-minute window `weekly`; a key it does not know is ignored, and a window with no `used_percentage` is absent, never 0%. Each window takes the newest reading over all the files, observed at the file's `written_at`.
+- **What it reports.** A `usage.window` event when a reading differs from the last one reported and at least 60 seconds have passed since that report (the console keeps one reading per minute), and the same reading again every 5 minutes while the status line keeps writing it newer, so that it stays `fresh`. A window whose reset time has passed is not repeated.
+- **Context.** `context_window.context_window_size`, `used_percentage` and the input and cache counts of `current_usage`, dated by `written_at`, are the session's reading for [Context use](#context-use), through the `SessionContext` hook of session discovery.
+- **Cost.** `cost.total_cost_usd` of each file is the status line's cost of that session. It is `cost_usd` of the Claude session's `usage.session` (see [Cost semantics](#cost-semantics)), through the `SessionCost` hook of session discovery.
+
+The step that writes the file goes into the owner's status line script, which owns that file; CodeATC does not install it. The block is copy-ready, and a test runs it against a sample of the status line's input and reads the file it writes with the reader above. `$input` is the JSON of stdin. The step starts one `jq` process, which the script's existing jq error handling already allows for, and prints nothing:
+
+<!-- snippet:statusline-step -->
+```sh
+limits_dir="${ATCD_STATE_DIR:-$HOME/.local/state/atcd}/claude-limits"
+if [ -d "$limits_dir" ]; then
+  sid=$(printf '%s' "$input" | jq -r '.session_id // empty' 2>/dev/null)
+  case "$sid" in
+    '' | *[!A-Za-z0-9_-]*) ;;
+    *)
+      (
+        umask 077
+        tmp="$limits_dir/.$sid.json.tmp.$$"
+        if printf '%s' "$input" | jq -c --argjson ppid "$PPID" '{
+              schema: 1, source: "claude-statusline", written_at: now, ppid: $ppid, session_id: .session_id,
+              cwd: (.cwd // .workspace.current_dir // null), version: (.version // null), model: (.model // null),
+              rate_limits: (.rate_limits // null), cost: (.cost // null), context_window: (.context_window // null)
+            }' >"$tmp" 2>/dev/null; then
+          mv -f "$tmp" "$limits_dir/$sid.json"
+        else
+          rm -f "$tmp"
+        fi
+      ) >/dev/null 2>&1 || true
+      ;;
+  esac
+fi
+```
+
+### Codex rollout readings
+
+`atcd` reads `rate_limits` from the newest `token_count` event across the rollouts it tails. The fields are `limit_id` (`codex` seen), `plan_type`, and `primary` and `secondary`, each null or `{used_percent, window_minutes, resets_at}`, with `resets_at` in epoch seconds. `observed_at` is the event's `timestamp`. Each non-null window becomes one reading, named by `window_minutes`.
+
+When no Codex session has run recently, no fresh reading exists. The app-server request `account/rateLimits/read` is the official source. `atcd` calls it only when its configuration sets `codex_rate_limit_probe = true` (default false; the environment variable `ATCD_CODEX_RATE_LIMIT_PROBE=1`), at most once per 10 minutes, and only while the Codex daemon already runs.
+
+- **Response shape (verified).** `codex app-server generate-json-schema` on 0.177.3 gives `GetAccountRateLimitsResponse`: `rateLimits` holds `planType`, `primary` and `secondary`, each null or `{usedPercent, windowDurationMins, resetsAt}` with `resetsAt` in epoch seconds, and `rateLimitsByLimitId` holds the other limit buckets, which `atcd` does not read. A window with no `windowDurationMins` cannot be named and is skipped. Each other window becomes one reading, named by its duration, with the `source` `codex_token_count`, which the console accepts for every reading of the Codex family (the `provider_windows` check lists no other).
+- **Transport (unverified).** `atcd` runs `codex app-server proxy`, which relays its standard input and output to the daemon's control socket, and writes three JSON lines: `initialize` (with `clientInfo`), `initialized`, and `account/rateLimits/read`. It reads lines until the one with the read's `id`. Whether the proxy relays JSON lines and not a framed protocol is not verified; a probe that fails is the normal outcome of a machine with no Codex daemon, is logged at debug level, and is tried again after the interval.
+
+## Console dashboard fields
+
+The console's usage view shows these fields.
+
+- **Limit cards**, one per provider and window: used percentage, time until reset, freshness, the machine and time of the reading, and `plan_type` when known.
+- **Today**: tokens by type and the API-equivalent estimate, per provider, machine, and project.
+- **Session table**: machine, project, provider, title, state and its age (stalled shown as defined in `session-discovery.md`), model, total tokens with types on hover, context use, API-equivalent estimate, kind, role, Beads issue, and warnings.
+- **Session detail**: every reported field, earlier generations, subagent count, and the session's charts ([Console charts](#console-charts)).
+- **Fleet health**: machines online, `atcd` and CLI versions with `untested_version` flags, `watch_degraded`, `telemetry_content_enabled`, `otlp_unavailable`, and parse rejects in the last hour.
+
+## Console charts
+
+The console draws every chart itself from the stored rollups, with no external dashboard service. The charts sit on the console's own pages.
+
+- **Library.** uPlot, vendored into `web/vendor/uplot/dist/` with its MIT license file and embedded in the `atc-tower` binary (`web.UPlot`), as xterm.js is. The UI loads nothing from a CDN. `scripts/vendor-uplot.sh` vendors release 1.6.32 and writes a `SHA256SUMS` file that a test checks. The vendored files are not in the repository yet, because the build that wrote this part had no network access; until they are, `web/usage/charts.js` draws with a small renderer of its own that takes the same aligned data (a `null` is a gap, a touch or a pointer reads the values) and switches to uPlot by itself when `/ui/vendor/uplot/uPlot.iife.min.js` exists.
+- **Component.** `web/usage/` holds the usage views as a component, `LabUsage.mount(element)`, which the console's UI can mount in any page of its own, and `/usage`, a page that does nothing else. The page has no inline script or handler and is served with `script-src 'self'`. Everything the data holds goes into the page as text, never as markup.
+- **Answers.** The views read these routes of the owner ([console-api.md](./console-api.md#usage)): `GET /v1/usage/overview`, `/v1/usage/series`, `/v1/usage/windows`, `/v1/usage/windows/history`, `/v1/usage/sessions`, `/v1/usage/sessions/{lane_id}`, `/v1/usage/history` and `/v1/usage/fleet`.
+- **Data.** Charts read `usage_minute` for ranges up to 30 days, at 1-minute, 5-minute, or hourly steps that the console aggregates in SQL, and `usage_daily` beyond that. Subscription window charts read `provider_windows`, and state timelines read `session.state_changed` events.
+- **Scope.** Every chart that groups usage also filters by one session, project, machine, or provider. The machine and project pages show their [stats panels](#stats-panels) instead of the Usage overview, and link to the Usage page with their filter set.
+- **Gaps.** A minute with no row is a gap, not zero. A dropped-rollup marker and an unreachable machine draw as a break in the line.
+- **Estimates.** Every cost axis, legend, and tooltip says "API-equivalent (estimate)".
+- **Providers.** A chart grouped by provider draws Claude Code in `--claude` and Codex in `--codex`, the brand colours of [console-api.md](./console-api.md#web-ui), and its other series in the chart palette. The limit cards and the tables name a provider with its label (`.prov`).
+- **Phones.** Charts use the full width, one column, with touch tooltips.
+
+Panels by page:
+
+| Page | Panels |
+|---|---|
+| Usage overview | Tokens by provider over time; tokens by machine; tokens by project (top 10); API-equivalent estimate by provider, titled as an estimate; sessions by state; current windows per provider |
+| Sessions | Lanes with project, machine, provider, model, tokens, estimate, and first and last activity; one lane's tokens by type over time; one lane's state timeline; one lane's events from the `events` table, without content |
+| Subscription windows | Used percentage per provider and window over time, with reset markers; reading age; projected time to 100% at the trailing one-hour rate |
+| Claude Code | Estimate by model; active time; lines of code added and removed; commits and pull requests; edit decisions by result; API errors per minute by status; average request duration |
+| Codex | Turn token usage by model; average turn duration and time to first token; tool calls by tool and result; API request errors per minute |
+| History | From `usage_daily`: daily tokens and estimate by provider, model, and machine since the earliest backfilled day; the daily gap between rollup rows and ccusage rows |
+| Fleet | Machine reachability over time, from `machine.reachable` and `machine.unreachable` events; CLI versions per machine; parse rejects; sessions with warnings |
+
+The detail columns hold sums and counts, so the Claude Code and Codex pages show averages, not percentiles.
+
+## Stats panels
+
+**Release A4** ([proposal 0005](../proposals/0005-stats.md)). Each machine page and each project page has a **Stats** panel: what ran there, what it used and how it went, over a range. The panels only read: no number they show is written for them, except the daily rows of `usage_daily_project` that the nightly rollup writes ([data-model.md](./data-model.md#usage-snapshots)). The routes and their answers are in [console-api.md](./console-api.md#stats), and the layout in its [Web UI](./console-api.md#web-ui) section. The routes belong to the usage module (`internal/console/metrics`) and the queries to `internal/store` (`stats.go`).
+
+### Ranges
+
+| Range | `from` | Chart step | Usage read from |
+|---|---|---|---|
+| `24h` | The start of the current UTC hour, minus 23 hours | 1 hour, on UTC hours | `usage_minute` |
+| `7d` (the default) | Midnight in the console's time zone, 6 days before today | 1 day of the time zone | A daily table for the days the rollup finished, `usage_minute` for the rest ([Daily and minute parts](#daily-and-minute-parts)) |
+| `30d` | Midnight in the console's time zone, 29 days before today | 1 day of the time zone | The same |
+
+`to` is the console's clock when the answer is computed. Every number of an answer (tiles, tables and charts) counts the same `[from, to)`, so a tile and its chart agree. A day's midnight is `store.DayStart` of a date that Go moves by days (`time.Date` with the day changed, never 24 hours added), so a day of a daylight-saving change has 23 or 25 hours, and a daily point's time is its day's midnight. A machine's range starts no earlier than its `created_at`, and a revoked machine's ends at its `revoked_at`.
+
+### Daily and minute parts
+
+The nightly rollup rewrites every day that still has minute rows from all of its minutes, and stamps the rows it writes with the run's clock (`updated_at`, [data-model.md](./data-model.md#retention)). A day is **rolled up** when a run started after the day ended. `store.RolledThrough(ctx)` answers the midnight of the console's time zone at or before the start of the newest run: the store sets it in memory after each run of `RollupUsageDaily` that wrote a row, and computes it once, on the first call after the console starts, from `SELECT max(updated_at) FROM usage_daily WHERE source = 'rollup'` (a scan of `usage_daily`, a few thousand rows a year; no index needed). With no rollup row, nothing is rolled up and the answer is 0.
+
+A `7d` or `30d` answer reads two parts:
+
+- **The daily part:** the days from `from` up to `RolledThrough` (excluded), from the daily table of its scope (below).
+- **The minute part:** `usage_minute` from the later of `from` and `RolledThrough` to `to`, summed in SQL into 15-minute buckets (`minute_at / 900000 * 900000`; every time zone's midnight falls on one), which Go adds to their days of the time zone.
+
+While the nightly job runs, the minute part covers the time since the last midnight before the run, at most about 27.5 hours of rows. A night whose run fails makes the minute part longer until a run succeeds, and the answer stays right, because the job deletes minute rows only after it rolled them up.
+
+The daily table of a machine is `usage_daily`, with the rule of the History page: for each day and provider, the `rollup` rows when the day has any, else the `ccusage` rows (`preferRollup`), summed over models. Days before the machine's telemetry therefore show ccusage's numbers. The daily table of a project is `usage_daily_project`, keyed by the project's slug, which is the label its rollups carry ([Project resolution](#project-resolution)). A rollup labelled otherwise (a session before the project was registered, a directory no rule placed in it) is not the project's, on the stats panel as on the Usage page.
+
+Tokens are input, output, cache read and cache creation, as the Usage page counts them (`total_tokens`). Reasoning tokens are part of the output and the daily tables have no column for them. The estimate is the sum of `cost_usd` (`cost_estimate_usd` in `usage_daily`), `null` when every row of a point has none, and named "API-equivalent (estimate)" everywhere ([Cost semantics](#cost-semantics)).
+
+### Machine panel
+
+| Number | Source | Filter |
+|---|---|---|
+| Live sessions, by state | The machine page's own read of `GET /v1/sessions?machine=<id>&live=1`. No query of its own | Not ended |
+| Workers of the cap | The same list, against `effective_worker_cap` of the machine view, with "takes no workers" when `allow_workers` is false | `kind` `managed`, `role` `worker`, not ended (pending launches count): the count the limits apply ([coordinators.md](./coordinators.md#how-the-console-applies-this), step 2) |
+| Load, memory and pressure now | `report.machine` of the machine view, the newest heartbeat report in memory | — |
+| Load, memory and sessions running over the last 24 hours | The [resource ring](#resource-ring), whatever the range | — |
+| Tokens and the estimate, by provider over time; totals | The daily part (`usage_daily`) and the minute part (`usage_minute`), as above | `machine_id` |
+| Sessions ended in the range, by end reason; the latest 20 | `sessions` | `state` `ended`, `ended_at` in the range, `machine_id` |
+| Launches, by role and start reason; failed launches | `session_generations` joined to `sessions` by key | A generation that a launch or relaunch started (`start_reason` `initial`, `resume` or `relaunch`) in the range, of a `managed` session of the machine. Failed: the generation ended `launch_failed` or `launch_expired` (ending a lane gives its generation the lane's `end_reason`) |
+| Launch failures by code | `session.launch_failed` events joined to `sessions` by key | `recorded_at` in the range, the session's `machine_id` |
+| Reachable share and unreachable spans | `machine.unreachable` and `machine.reachable` events (`store.MachineBreaks`, as the Fleet panel) | The machine |
+| Connected since | The newest `machine.session_opened` event: when `atcd` opened its current epoch | The machine |
+
+The reachable share is `1 - unreachable / span`, where `span` is the range (as clipped above) and `unreachable` the time of the unreachable spans inside it. It is the console's view: time the heartbeat was missing, whether the machine was off, asleep, or off the network. The host's boot time is not reported.
+
+### Project panel
+
+| Number | Source | Filter |
+|---|---|---|
+| Live sessions, by state and role | The project page's own read of `GET /v1/sessions?project=<id>&live=1`. No query of its own | Not ended |
+| Workers of `max_workers`, and per machine | The same list | `kind` `managed`, `role` `worker`, not ended: the limit's count (step 3) |
+| Worker launches in the last hour, of `launches_per_hour` | The launches query below, in a column of its own | The limit's count (step 4): worker generations started by a launch or relaunch since an hour ago |
+| Tokens by machine over time; the estimate by provider over time; usage by machine and provider | The daily part (`usage_daily_project`) and the minute part (`usage_minute`), as above | `project_id` (in `usage_minute`) or `project` (in `usage_daily_project`) equal to the project's slug |
+| Sessions ended in the range, by end reason; the latest 20 | `sessions` | `state` `ended`, `ended_at` in the range, `project_id` |
+| Launches, by role and start reason; failed launches; failures by code | As the machine's | The session's `project_id` |
+| Approvals, by kind and state; the median time to a decision | `approvals` | `project_id`, `created_at` in the range; the median over `approved` and `denied`, `decided_at - created_at` |
+| Approvals pending now | The project page's own read of the pending approvals | — |
+| Owner requests, by kind and state; escalated; answered by the owner or by a coordinator; the median time to an answer | `owner_requests` | `project_id`, `created_at` in the range; escalated: `escalated_at` set; answered by the owner: `answered_by` `owner`, by a coordinator: any other `answered_by`; the median over `answered`, `closed_at - created_at` |
+| Schedules, each with its runs by outcome and its skips by reason | `schedules` whose action names the project, then their `schedule_runs` | The schedules the archive of the project would pause ([data-model.md](./data-model.md#schedules)): `action->>'project'` is the project's ID, or a `resume` whose lane is the project's. A `send` to a lane names no project and is not counted. Runs: `fired_at` in the range |
+
+### Queries
+
+`$1` is the machine's ID, or the project's ID (the slug for usage), `$2` and `$3` are `from` and `to`. Each query is a constant string of `internal/store/stats.go`; nothing a request sends reaches the SQL text. "Rows read" assumes the [open question](#open-questions)'s 50,000 `usage_minute` rows a day for the whole fleet.
+
+| # | Query | Index | Rows read |
+|---|---|---|---|
+| U1 | `SELECT (minute_at / $4) * $4, provider` (machine) or `machine_id, provider` (project)`, sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_creation_tokens), sum(cost_usd) FROM usage_minute WHERE machine_id = $1` (or `project_id = $1`) `AND minute_at >= $2 AND minute_at < $3 GROUP BY 1, 2`, with `$4` 3,600,000 for `24h` and 900,000 for a minute part | `usage_minute_machine` (`machine_id, minute_at`) or `usage_minute_project` (`project_id, minute_at`) | The scope's rows of at most 27.5 hours (`24h`: 24 hours) |
+| U2 | Machine: `SELECT day, provider, source, sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_creation_tokens), sum(cost_estimate_usd) FROM usage_daily WHERE machine_id = $1 AND day >= $2 AND day < $3 GROUP BY 1, 2, 3`, the days as dates of the time zone; Go applies `preferRollup` | The primary key of `usage_daily` (`machine_id` leads), or a sequential scan of the table while a small fleet makes one machine a large share of it (a few thousand rows a year; under a millisecond either way) | At most days × providers × models × 2 sources: a few hundred |
+| U3 | Project: `SELECT day, machine_id, provider, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd FROM usage_daily_project WHERE project = $1 AND day >= $2 AND day < $3` | Its primary key (`project, day, …`) | At most days × machines × providers: a few hundred |
+| S1 | `SELECT end_reason, count(*) FROM sessions WHERE state = 'ended' AND ended_at >= $2 AND ended_at < $3 AND machine_id = $1 GROUP BY 1` (or `project_id = $1`) | `sessions_ended` (`ended_at`, where `state = 'ended'`) | The fleet's sessions ended in the range: hundreds to a few thousand in 30 days |
+| S2 | `SELECT lane_id, handle, project_id, machine_id, provider, kind, role, title, started_at, created_at, ended_at, end_reason FROM sessions WHERE state = 'ended' AND ended_at >= $2 AND ended_at < $3 AND machine_id = $1 ORDER BY ended_at DESC LIMIT 20` (or `project_id = $1`) | `sessions_ended`, read backward | Until 20 match |
+| L1 | `SELECT s.role, g.start_reason, count(*), count(*) FILTER (WHERE g.end_reason IN ('launch_failed', 'launch_expired')), count(*) FILTER (WHERE s.role = 'worker' AND g.started_at >= $4) FROM session_generations g JOIN sessions s ON s.lane_id = g.lane_id WHERE g.start_reason IN ('initial', 'resume', 'relaunch') AND g.started_at >= $2 AND g.started_at < $3 AND s.kind = 'managed' AND s.machine_id = $1 GROUP BY 1, 2` (or `s.project_id = $1`), `$4` an hour before `to` | `session_generations_started` (`started_at`, where the start reason is one of the three), then `sessions` by its primary key or by `sessions_machine_state` or `sessions_project_state` in a hash join, as the planner prefers; never a scan of `sessions` | The fleet's launches in the range: hundreds to a few thousand |
+| L2 | `SELECT e.data->>'code', count(*) FROM events e JOIN sessions s ON s.lane_id = e.subject_id WHERE e.type = 'session.launch_failed' AND e.subject_kind = 'session' AND e.recorded_at >= $2 AND e.recorded_at < $3 AND s.machine_id = $1 GROUP BY 1` (or `s.project_id = $1`) | `events_type` (`type, rev`), then the primary key of `sessions` | Every stored `session.launch_failed` (180 days of them): failures are rare, tens to hundreds |
+| R1 | `store.MachineBreaks($2, $3, $1)` as it stands | `events_type` | The machine's reachability events: a few a day, 180 days |
+| R2 | `SELECT coalesce(occurred_at, recorded_at) FROM events WHERE subject_kind = 'machine' AND subject_id = $1 AND type = 'machine.session_opened' ORDER BY rev DESC LIMIT 1` | `events_subject` (`subject_kind, subject_id, rev`), read backward | The machine's newest events until one matches: few, since a machine is the subject of few events |
+| A1 | `SELECT kind, state, created_at, decided_at FROM approvals WHERE project_id = $1 AND created_at >= $2 AND created_at < $3 LIMIT 10000`; Go counts and takes the median | None: a sequential scan | The whole table: 180 days of approvals, a few thousand rows at most |
+| Q1 | `SELECT kind, state, answered_by, escalated_at IS NOT NULL, created_at, closed_at FROM owner_requests WHERE project_id = $1 AND created_at >= $2 AND created_at < $3 LIMIT 10000`; Go counts and takes the median | None: a sequential scan | The whole table: 180 days of requests, a few thousand rows at most |
+| H1 | `SELECT s.id, s.name, s.action->>'kind', s.paused, s.next_run_at, s.last_run_at, s.last_outcome FROM schedules s WHERE <the archive's predicate> ORDER BY s.name`, the predicate shared with `pauseSchedulesOfProject` as one constant | None: a sequential scan, and the primary key of `sessions` for a `resume` | Every schedule: tens |
+| H2 | `SELECT schedule_id, outcome, coalesce(reason, ''), count(*) FROM schedule_runs WHERE schedule_id = ANY($1) AND fired_at >= $2 AND fired_at < $3 GROUP BY 1, 2, 3`, only when H1 found a schedule | `schedule_runs_fired` or `schedule_runs_schedule`, as the planner picks | At most 1,000 runs per schedule, the retention's cap |
+
+A machine answer runs U1 (once for `24h`, or U2 and U1 for a minute part), S1, S2, L1, L2, R1 and R2: 7 or 8 queries. A project answer runs U1 or U3 and U1, S1, S2, L1, L2, A1, Q1, H1 and H2: 9 to 10. Besides them, a machine answer reads the machine rows once (to find the machine by ID or name, and its `created_at` and `revoked_at`), and a project answer its project row and the machine rows (for the machines' names); a test with a query-counting store holds each answer to exactly these. A median over no row is `null`.
+
+**No new index.** The scans of `approvals`, `owner_requests` and `schedules` read tables that retention keeps small, in well under a millisecond; an index on `project_id` would cost a write on every insert of the hottest of them for no measurable gain. The one new index is the primary key of `usage_daily_project`, which only the nightly rollup writes ([data-model.md](./data-model.md#database-cost-of-the-stats-panels)).
+
+### When the panels read
+
+- **Live numbers** (sessions, workers, load, memory and pressure now) come from what the page reads already, on the page's own refresh: the machine page on a `machine.`, `session.` or `terminal.` event and every 30 seconds; the project page on a `project.`, `approval.` or `session.` event and every 30 seconds ([console-api.md](./console-api.md#web-ui)). The panel is built once and updated in place, so a refresh of the page neither redraws its charts nor reads the range again.
+- **Range numbers** are one request, `GET /v1/stats/machines/{id}` or `GET /v1/stats/projects/{project}`. The panel sends it when it first comes into view (an `IntersectionObserver`; at once in a browser without one), when the owner picks another range, on a trigger event, and every 5 minutes. A trigger on the machine page is `session.launch_requested`, `session.launch_started`, `session.launch_failed`, `session.ended`, `machine.reachable`, `machine.unreachable` or `machine.session_opened`; on the project page `session.launch_requested`, `session.launch_started`, `session.launch_failed`, `session.ended`, `approval.`, `request.` or `schedule.fired`. A trigger within 60 seconds of the last request waits for the 60 seconds to pass, and several triggers then make one request. While the document is hidden the panel sends nothing; when it shows again it sends one request if a trigger or the 5 minutes fell due meanwhile. `usage.minute` rollups are not events of the live feed, so tokens move only with the 5-minute refresh or a trigger.
+- **The resource ring** is `GET /v1/stats/machines/{id}/resources`, read from memory, sent with each range request of the machine page.
+- **The console's cache.** The module keeps each answer of a stats route for 60 seconds, keyed by the route, its scope as the request names it and its range (and the ring's step), at most 64 answers, dropping the oldest. A request for an answer being computed waits for that computation, and a refusal (`400`, `404`, an error) is not kept. Any number of tabs and devices therefore costs at most one run of the queries per scope and range a minute. An answer carries `computed_at`, which the panel shows as "as of 14:05".
+
+At most, an open machine page costs one run of the machine queries when it scrolls into view and one every 5 minutes, and none while hidden; the faster of the two existing fallbacks (20 to 60 seconds) stays the page's own, which reads nothing new.
+
+### Resource ring
+
+The heartbeat report's `machine` section ([worker-protocol.md](./worker-protocol.md#heartbeat)) is the only source of load and memory. Since v0.2.26 the console keeps the newest report per machine in memory and checkpoints it into `machines.last_report` at most every 5 minutes ([data-model.md](./data-model.md#machines-and-credentials)), so the database holds one report per machine and no history; release A4 stores none either.
+
+The console keeps a ring in memory instead: one sample per minute per machine, for the last 24 hours (1,440 samples), in `internal/store` beside the heartbeat memory (`Queries.beats`), as `store.ResourceRing`.
+
+- **Fed by** every report the heartbeat accepts that has a `machine` section, at the report's time (the console's clock minus `age_ms`), in the sample of that UTC minute. A report dated before the newest sample's minute changes nothing.
+- **A sample** holds the minute's last `load_1`, `load_5`, `load_15`, `cores`, `memory_total_bytes` and `memory_available_bytes`; `load_1_max` (the largest `load_1`); `memory_available_min_bytes` (the smallest); `memory_pressure` (the worst: `normal`, then `warn`, then `critical`); `memory_pressure_some_avg10_max` (the largest); and `sessions_running_max` (the largest `sessions_running`). About 100 bytes, so about 150 KB per machine.
+- **Gaps.** A minute in which the machine sent no report has no sample, and its charts draw a gap.
+- **Lifetime.** The ring starts empty when the console starts and is not seeded from the checkpoint. Revoking a machine drops its ring. Nothing reads or writes the database for it.
+- **Reading.** `ResourceSamples(machineID, stepMs)` answers the samples, oldest first, at a step of 1 minute or 5 minutes; a 5-minute sample takes the last of the lasts, the largest of the largests, the smallest of the smallests and the worst pressure of its minutes.
+
+Why a ring and not more: 24 hours answer what a machine was doing when a worker stalled or a launch failed, which the panel exists for; anything longer needs a write per machine on the heartbeat path, which v0.2.26 removed on purpose. Why a minute and not each 10-second beat: six times the memory for detail a phone's chart cannot draw.
+
+### Empty states
+
+| Part | Shows |
+|---|---|
+| Tokens, with no usage in the range | "No usage on <machine> in this range." On a machine with the warning `otlp_unavailable` or `telemetry_content_enabled`, also "Telemetry does not reach atcd on this machine (<warning>)." On a project: "No usage labelled <slug> in this range. Sessions count when their directory resolves to this project." |
+| Estimate `null` | "n/a", with the title "No model of these rows has a price." |
+| Launches | "No launch on this machine in this range." (or "in this project") |
+| Ended sessions | "No session ended in this range." |
+| Reachability, never unreachable in the range | "Reachable the whole range." A machine that never sent a heartbeat: "No heartbeat yet." |
+| Resource ring, empty | "No report since the console started at <time>." A revoked machine shows no resource charts |
+| Approvals | "No approval in this range.", and under it, when the project is not `supervised`, "Coordinators ask for approval only at supervised autonomy." |
+| Owner requests | "No owner request in this range." |
+| Schedules | "No schedule acts on this project." when H1 finds none, else each schedule with "No run in this range." |
+| The range request fails | The answer's message in an error box with "Try again"; the live tiles stay |
+
+### Tests of the stats panels
+
+- **Store, against Postgres** (seeded rows, a fixed clock, a zone with daylight saving time): each query of [Queries](#queries) answers what its filter says and nothing of another machine or project; the split at `RolledThrough` (a day rolled up is read from the daily table only, today and the hours after the last run from `usage_minute` only, and the sum over the range equals the sum of the minute rows when both still exist); `RolledThrough` from the stored rows after a restart, set after a run, and 0 with no rollup row; `preferRollup` on a machine with ccusage days before its rollup days; the 23-hour and 25-hour days; the rollup writing `usage_daily_project` with `usage_daily` in one transaction, leaving out minute rows with no project, and rewriting a day on the next run; the launches query counting a relaunch and a Resume here, not a `/clear`, and a `launch_expired` and a `launch_failed` as failed; the last-hour worker count equal to the limits' `launchesLastHour`; the schedules of a project by the archive's predicate. Migration `0017` applied to a database at `0016`.
+- **Resource ring:** with a fake clock, six reports in a minute make one sample with the last values, the largest load, the smallest memory and the worst pressure; a minute with no report is absent; a sample older than 24 hours is gone; an old report sent again changes nothing; revoking drops the ring; the 5-minute steps; and a counting store sees no query.
+- **Console:** each route's answer shape, `400 invalid` for another range or step, `404` for an unknown machine or project, a machine by name and a project by slug; the 60-second cache (a second request within a minute runs no query, with a counting store; another range runs its own; the 65th answer drops the oldest).
+- **UI,** with `node --test web/app`: the throttle (a trigger within 60 seconds waits, several make one request, none while hidden and one when shown), the tiles' texts, the constant series, the `bytes` unit, the empty states, and that a page refresh calls `update` without a request.
+
+## Backfill with ccusage
+
+ccusage v20 reads the same local files for both providers and fills in history. The owner installs it at one pinned version, through mise for example. Unverified: which v20 release to pin. `atcd` runs it from the absolute path in its configuration, because LaunchAgent and systemd environments have a minimal `PATH`.
+
+- **Commands:** `ccusage claude daily --json` and `ccusage codex daily --json`, with `--since <YYYYMMDD>` and `--until <YYYYMMDD>`.
+- **When:** once per machine at enrollment, for all history; then nightly at 03:30 machine-local time, for the previous two days.
+- **Storage:** `atcd` posts the output to the console, which upserts the table `usage_daily` with `source` `ccusage`, keyed by machine, provider, date, model, and source, with token counts, ccusage's `costUSD` as `cost_estimate_usd`, and the ccusage version. Reruns are safe. Model is `all` when the output has no per-model breakdown. Unverified: the per-model field in v20's daily JSON. The DDL and retention are in [data-model.md](./data-model.md#usage-snapshots).
+- **How `atcd` runs it.** The environment variable `ATCD_CCUSAGE` is the absolute path of ccusage; unset, the scheduled backfill is off. `atcd` runs `ccusage --version` and then each provider's daily report, and posts the rows to `POST /v1/machines/{id}/usage/daily` ([worker-protocol.md](./worker-protocol.md#usage-backfill)) in requests of at most 1,000 rows. The first run, with no `--since`, happens once per machine: `atcd` writes `backfill.json` in its state directory when it succeeded, and tries again every 30 minutes until it does. The nightly run is at 03:30 machine-local time and covers the two days before today (`--since` the day before yesterday, `--until` yesterday). `atcd backfill [--since YYYYMMDD] [--until YYYYMMDD] [--provider claude|codex] [--dry-run]` runs one backfill on demand; `--dry-run` posts nothing and prints the rows. Nothing runs it except these.
+- **What the rows are (unverified against v20).** A day with a per-model breakdown in which every model has its own cost is one row per model; any other day is one row with the model `all` and the day's totals and cost, so a day's cost is never dropped or counted twice. For Codex, ccusage's `inputTokens` includes the cached part, so the row's input is the input minus `cachedInputTokens`, and `cachedInputTokens` is the cache read; reasoning tokens are part of the output and the daily row has no field for them. The field names are those of ccusage's documented daily reports (`modelBreakdowns`, `cacheCreationTokens`, `cacheReadTokens` and `totalCost` for Claude; `models`, `cachedInputTokens` and `costUSD` for Codex); a name that a report does not carry reads as zero. A day is `YYYY-MM-DD`, `YYYYMMDD`, `Jan 2, 2006` or `2006/01/02`.
+- **Which source a chart reads.** A day that atcd's rollups cover for a machine and provider is charted from them, and from ccusage otherwise, so a day is never counted from both.
+- **Why not the minute table:** `usage_minute` holds 30 days and only the time since telemetry was turned on. ccusage history is older and has no lanes. `session_usage` does not fit either, because that table keeps 30 days.
+- **Reconciliation:** the console rolls `usage_minute` up into `usage_daily` rows with `source` `rollup` ([retention](./data-model.md#retention)), and the History chart compares them with the ccusage rows. A gap above 5% on a full day is a receiver or tailing defect, or a machine whose telemetry was off.
+
+## Cost semantics
+
+The owner pays flat subscription prices, so the real limits are the subscription windows, not dollars. Every dollar figure is an API-equivalent estimate: what the same tokens would cost at public API list prices.
+
+- Every label, column, and chart title says "API-equivalent (estimate)". The words "cost", "spend", and "bill" never stand alone.
+- Four estimators exist and can disagree: Claude Code's own (`claude_code.cost.usage`, and the status line's `cost.total_cost_usd`), Codex's own (`codex.turn.cost_microusd`; Unverified: its meaning), `atcd`'s price table, and ccusage. Chart titles and tooltips name their estimator.
+- `cost_usd` in `usage.session` uses the status line figure for Claude when present, and `atcd`'s price table otherwise. `cost_usd` in `usage.minute` uses the CLI's own figure when a data point carries one, and the price table otherwise. The table is `internal/pricing/prices.json`, with an `as_of` date and per-million-token prices for input, cache read, cache creation, and output per model. An unknown model yields null, never 0. The table of December 13, 2026 holds the Claude models and the OpenAI models of the two public price lists (platform.claude.com `about-claude/pricing` and developers.openai.com `api/docs/pricing`), at the standard tier. A model name is lower-cased and loses a provider prefix, a context tag such as `[1m]`, a date suffix and `-latest`, and a Claude name has its dots as dashes (`claude-opus-4.5` is `claude-opus-4-5`). Claude Haiku 5.5 carries the price for prompts up to 100,000 tokens, since a rollup cannot tell a longer prompt; OpenAI models carry the price up to 272K input tokens, have no cache-write price, and price reasoning tokens inside the output. A model of the owner's that the lists do not name, such as the codenames of the fixtures, has no estimate until the table gets a line for it.
+- Limit percentages are never converted into dollars.
+
+## Retention
+
+Each store keeps data for a fixed period. The Postgres periods are the ones in `data-model.md`.
+
+| Store | Data | Kept for |
+|---|---|---|
+| Postgres | `usage_minute` | 30 days, in whole days, rolled up into `usage_daily` first |
+| Postgres | `session_usage` | 30 days |
+| Postgres | `provider_windows` | 400 days |
+| Postgres | `usage_daily`, `usage_daily_project`, `usage_session` | Kept |
+| Console memory | The [resource ring](#resource-ring) | 24 hours, and until the console stops |
+| `atcd` state | Offset cache; drop files | Entries for files modified in the last 30 days; 7 days |
+| `atcd` state | Journaled rollups | Until uploaded, within the 7 day and 50 MB cap, then 24 hours |
+
+## Privacy
+
+No prompt, response, tool argument, tool output, or file content reaches any rollup, event store, console table, forwarded record, or fixture.
+
+- **Claude Code:** `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, and `OTEL_LOG_RAW_API_BODIES` stay unset (all off by default). `claude_code.user_prompt` then carries only the prompt length.
+- **Codex:** `[otel] log_user_prompt = false`, also the default, so `codex.user_prompt` carries `[REDACTED]`. The receiver deletes the tool `arguments` and `output` that Codex logs anyway.
+- **Identity:** the receiver deletes email and account attributes from both providers.
+- **`atcd`:** reads only the fields in `session-discovery.md`; never reads history files, auth files, or `.key` files; and never sends content fields.
+- **Labels:** contain no secrets. A session title can contain words a person typed, so it goes to the console only, never into a label or a forwarded record.
+- **Fixtures:** are redacted by allowlist and checked by a test, as `session-discovery.md` describes.
+
+## Open questions
+
+These questions remain open. The owner or the owner of `data-model.md` settles each one.
+
+- Is there really one account per provider? One macOS machine shows Codex readings under two plans (`plus` and `prolite`) within 14 days. Several accounts would need an account key in `provider_windows`, and neither source names the account.
+- Does the coordinator ceiling accept an `aged` reading, or does it require `fresh` before an autonomous launch?
+- Is attributing Codex metrics to the only working Codex session good enough, or must Codex charts show per-session usage from layer 2 only? Codex metrics carry no conversation ID, and sessions in the shared app-server make the rule weaker.
+- How many `usage_minute` rows do the four machines produce per day? The 30-day retention assumes fewer than 50,000 per day; the deployment measures it after one week.
+- The Fleet chart's parse-reject counts and the machine warnings travel in the heartbeat report (`parse_rejects_1h` and `warnings`, [worker-protocol.md](./worker-protocol.md#heartbeat)). The console keeps the last report of each machine as `machines.last_report`, which `GET /v1/usage/fleet` reads, so the Fleet panel shows the latest values; their history is not stored, so the chart of parse rejects over time is not drawn. Release A4's [resource ring](#resource-ring) keeps 24 hours of load, memory and sessions running in memory, and could carry `parse_rejects_1h` the same way if the owner wants that chart.

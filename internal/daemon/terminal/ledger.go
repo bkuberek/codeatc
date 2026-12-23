@@ -1,0 +1,213 @@
+package terminal
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync"
+	"time"
+)
+
+// The states of a ledger entry: a session whose process runs, one whose process ended and whose pane is kept for
+// the owner to read, and one whose tmux session is closed and that only has a worktree left to clean.
+const (
+	stateLive   = "live"
+	stateDead   = "dead"
+	stateClosed = "closed"
+)
+
+// The states of an entry's worktree.
+const (
+	worktreeNone    = ""
+	worktreePresent = "present"
+	worktreeKept    = "kept"
+)
+
+// entry is what atcd remembers of one managed launch: enough to find its pane after a restart, to end it when the
+// machine rebooted, and to clean its worktree up. It holds no secret: the environment of a launch is never kept.
+type entry struct {
+	LaneID           string `json:"lane_id"`
+	LaunchID         string `json:"launch_id"`
+	Generation       int    `json:"generation"`
+	Provider         string `json:"provider"`
+	Project          string `json:"project,omitempty"`
+	ProjectID        string `json:"project_id,omitempty"`
+	PID              int    `json:"pid"`
+	ProcessStartedAt int64  `json:"process_started_at"`
+	StartedAt        int64  `json:"started_at"`
+	CWD              string `json:"cwd"`
+	TmuxSocket       string `json:"tmux_socket,omitempty"`
+	TmuxTarget       string `json:"tmux_target,omitempty"`
+	CLIVersion       string `json:"cli_version,omitempty"`
+	State            string `json:"state"`
+	// DeadAt is when atcd saw the pane dead, in epoch milliseconds.
+	DeadAt int64 `json:"dead_at,omitempty"`
+	// Checkout, WorktreePath and Branch say where the worktree came from. Worktree is "present" until a cleanup
+	// removes it and "kept" after one that did not.
+	Checkout     string `json:"checkout,omitempty"`
+	WorktreePath string `json:"worktree_path,omitempty"`
+	Branch       string `json:"branch,omitempty"`
+	Worktree     string `json:"worktree,omitempty"`
+}
+
+// ledgerVersion is the format of launches.json.
+const ledgerVersion = 1
+
+type ledgerFile struct {
+	Version int      `json:"version"`
+	Entries []*entry `json:"entries"`
+}
+
+// ledger is launches.json in the state directory: the managed sessions this atcd started. A launch is recorded
+// before it is reported and an entry leaves when nothing is left to do for it. It is safe for concurrent use.
+type ledger struct {
+	path string
+
+	mu      sync.Mutex
+	entries map[string]*entry
+}
+
+// openLedger reads the ledger. A file that is not there is an empty ledger; one that cannot be read is moved aside
+// and an empty one starts, because atcd must run whatever its ledger holds: the sessions are still in tmux and
+// discovery reports them.
+func openLedger(path string) (*ledger, error) {
+	l := &ledger{path: path, entries: map[string]*entry{}}
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("read %s: %w", path, err)
+	}
+	var file ledgerFile
+	if err := json.Unmarshal(raw, &file); err != nil || file.Version != ledgerVersion {
+		aside := fmt.Sprintf("%s.unreadable-%d", path, time.Now().Unix())
+		if renameErr := os.Rename(path, aside); renameErr != nil {
+			return nil, fmt.Errorf("move the unreadable ledger %s aside: %w", path, renameErr)
+		}
+		return l, fmt.Errorf("the ledger %s could not be read and was moved to %s: starting with an empty one", path, aside)
+	}
+	for _, e := range file.Entries {
+		if e != nil && e.LaneID != "" {
+			l.entries[e.LaneID] = e
+		}
+	}
+	return l, nil
+}
+
+// save writes the ledger as a temporary file beside it and renames it, so a crash leaves the old one.
+// The caller holds the lock.
+func (l *ledger) save() error {
+	file := ledgerFile{Version: ledgerVersion, Entries: make([]*entry, 0, len(l.entries))}
+	for _, e := range l.entries {
+		file.Entries = append(file.Entries, e)
+	}
+	slices.SortFunc(file.Entries, func(a, b *entry) int {
+		switch {
+		case a.StartedAt != b.StartedAt:
+			return int(a.StartedAt - b.StartedAt)
+		case a.LaneID < b.LaneID:
+			return -1
+		case a.LaneID > b.LaneID:
+			return 1
+		}
+		return 0
+	})
+	raw, err := json.MarshalIndent(file, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(l.path), ".launches-*")
+	if err != nil {
+		return fmt.Errorf("write the ledger: %w", err)
+	}
+	defer os.Remove(tmp.Name())
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write the ledger: %w", err)
+	}
+	if _, err := tmp.Write(raw); err != nil {
+		_ = tmp.Close()
+		return fmt.Errorf("write the ledger: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("write the ledger: %w", err)
+	}
+	return os.Rename(tmp.Name(), l.path)
+}
+
+// put records an entry, replacing the lane's earlier one (an older generation).
+func (l *ledger) put(e entry) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.entries[e.LaneID] = &e
+	return l.save()
+}
+
+// get returns a copy of a lane's entry.
+func (l *ledger) get(laneID string) (entry, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[laneID]
+	if !ok {
+		return entry{}, false
+	}
+	return *e, true
+}
+
+// update changes a lane's entry. It reports whether there is one.
+func (l *ledger) update(laneID string, change func(*entry)) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[laneID]
+	if !ok {
+		return false, nil
+	}
+	change(e)
+	return true, l.save()
+}
+
+// forget drops an entry that has nothing left to do.
+func (l *ledger) forget(laneID string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if _, ok := l.entries[laneID]; !ok {
+		return nil
+	}
+	delete(l.entries, laneID)
+	return l.save()
+}
+
+// all returns copies of every entry, oldest first.
+func (l *ledger) all() []entry {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := make([]entry, 0, len(l.entries))
+	for _, e := range l.entries {
+		out = append(out, *e)
+	}
+	slices.SortFunc(out, func(a, b entry) int {
+		if a.StartedAt != b.StartedAt {
+			return int(a.StartedAt - b.StartedAt)
+		}
+		switch {
+		case a.LaneID < b.LaneID:
+			return -1
+		case a.LaneID > b.LaneID:
+			return 1
+		}
+		return 0
+	})
+	return out
+}
+
+// active says whether any entry still needs a look: a process that runs, a pane that is kept, or a worktree to clean.
+func (l *ledger) active() bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return len(l.entries) > 0
+}

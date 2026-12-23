@@ -1,0 +1,124 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620532046,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 7970,
+            "process_started_at": 1762620487000,
+            "provider_session_id": "5d8db490-971d-415e-86b6-ee04eadb9c61",
+            "cwd": "/home/user/p4a1f2b/p33c9ef",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "gpt-6.2-astra",
+            "effort": "low",
+            "cli_version": "0.177.3",
+            "entrypoint": "codex-tui",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "rollout",
+            "state_at": 1762620527046,
+            "started_at": 1762620487000,
+            "last_activity_at": 1762620527046,
+            "messaging": {
+              "queue_capable": true
+            }
+          }
+        },
+        {
+          "type": "usage.window",
+          "occurred_at": 1762620527027,
+          "lane_id": null,
+          "data": {
+            "provider": "codex",
+            "window_name": "weekly",
+            "used_pct": 3,
+            "resets_at": 1763130577000,
+            "window_minutes": 10080,
+            "plan_type": "prolite",
+            "source": "codex_token_count"
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620563046,
+          "lane_id": "01HF7YAT0000000000000007S2",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT0000000000000007S2",
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 7970,
+            "process_started_at": 1762620487000,
+            "provider_session_id": "5d8db490-971d-415e-86b6-ee04eadb9c61",
+            "cwd": "/home/user/p4a1f2b/p33c9ef",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "gpt-6.2-astra",
+            "effort": "low",
+            "cli_version": "0.177.3",
+            "entrypoint": "codex-tui",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "rollout",
+            "state_at": 1762620527046,
+            "started_at": 1762620487000,
+            "last_activity_at": 1762620527046,
+            "messaging": {
+              "queue_capable": true
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1762620532046,
+          "lane_id": "01HF7YAT0000000000000007S2",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "5d8db490-971d-415e-86b6-ee04eadb9c61",
+            "method": "writer_lock"
+          }
+        },
+        {
+          "type": "usage.session",
+          "occurred_at": 1762620532046,
+          "lane_id": "01HF7YAT0000000000000007S2",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "model": "gpt-6.2-astra",
+            "input_tokens": 17963,
+            "output_tokens": 179,
+            "cache_read_tokens": 52352,
+            "cache_creation_tokens": 0,
+            "reasoning_tokens": 0,
+            "context_tokens": 17825,
+            "source": "transcript",
+            "context_used_tokens": 17840,
+            "context_window_tokens": 258400,
+            "context_pct": 2.37
+          }
+        }
+      ]
+    }
+  ]
+}

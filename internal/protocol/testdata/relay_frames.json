@@ -1,0 +1,22 @@
+{
+  "console": [
+    {"type": "resize", "cols": 120, "rows": 40},
+    {"type": "input", "req_id": "01JFBREQ000000000000000000", "text": "hello", "keys": ["Enter"]},
+    {"type": "input", "req_id": "01JFBREQ000000000000000001", "keys": ["C-c"]},
+    {"type": "scrollback", "req_id": "01JFBREQ000000000000000002", "lines": 200}
+  ],
+  "daemon": [
+    {"type": "exit", "reason": "detached"},
+    {"type": "exit", "reason": "error", "detail": "tmux exited with status 1"},
+    {"type": "screen", "lane_id": "01JF2SESS10N00000000000000", "generation": 2, "screen": "\u001b[32mready\u001b[0m\n$ "},
+    {"type": "lane", "lane_id": "01JF2SESS10N00000000000000", "generation": 2, "state": "ended"},
+    {"type": "scrollback_result", "req_id": "01JFBREQ000000000000000002", "lines": "one\ntwo\n", "size": 2, "limit": 50000},
+    {"type": "ack", "req_id": "01JFBREQ000000000000000000"},
+    {"type": "error", "req_id": "01JFBREQ000000000000000001", "code": "not_found", "message": "the pane is gone"},
+    {"type": "error", "code": "relay_failed", "message": "tmux is not installed"},
+    {"type": "summary", "at_ms": 1765690012000,
+     "machine": {"load_1": 2.4, "load_5": 1.9, "load_15": 1.5, "memory_total_bytes": 68719476736, "memory_available_bytes": 41231686041, "memory_pressure": "normal"},
+     "sessions": [{"lane_id": "01JF2SESS10N00000000000000", "generation": 2, "state": "working", "last_activity_at": 1765690009000, "context_tokens": 45000,
+                   "input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000, "cache_creation_tokens": 300, "cost_usd": 1.25}]}
+  ]
+}

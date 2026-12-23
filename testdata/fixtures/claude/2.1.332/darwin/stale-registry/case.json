@@ -1,0 +1,18 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "registry.json",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 54,
+  "case": "stale-registry",
+  "os": "darwin",
+  "note": "the claude process crashed: its registry file is left behind and no process has its PID",
+  "synthetic": true,
+  "derived_from": "idle"
+}

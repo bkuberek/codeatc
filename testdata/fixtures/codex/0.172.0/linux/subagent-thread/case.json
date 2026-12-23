@@ -1,0 +1,33 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "rollouts/subagent.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 25,
+  "created_by_cli_version": "0.172.0",
+  "running_cli_version": "codex-cli 0.172.0",
+  "lock_present": true,
+  "case": "subagent-thread",
+  "os": "linux",
+  "note": "a --no-daemon TUI holds its thread and a subagent thread whose source names the first as its parent: one session, subagents 1, tokens of both",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle",
+  "locks": [
+    {
+      "rollout": "rollout.jsonl",
+      "holders": [
+        35647
+      ]
+    },
+    {
+      "rollout": "rollouts/subagent.jsonl",
+      "holders": [
+        35647
+      ]
+    }
+  ]
+}

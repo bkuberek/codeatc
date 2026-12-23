@@ -1,0 +1,22 @@
+{
+  "id": "/",
+  "name": "CodeATC",
+  "short_name": "Lab",
+  "description": "See, start and talk to the Claude Code and Codex sessions of the lab.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#2443c9",
+  "theme_color": "#2443c9",
+  "icons": [
+    { "src": "/ui/brand/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/ui/brand/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/ui/brand/icon-maskable-192.png", "sizes": "192x192", "type": "image/png", "purpose": "maskable" },
+    { "src": "/ui/brand/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" },
+    { "src": "/ui/brand/favicon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }
+  ],
+  "shortcuts": [
+    { "name": "Inbox", "url": "/#/inbox" },
+    { "name": "Usage", "url": "/#/usage" }
+  ]
+}

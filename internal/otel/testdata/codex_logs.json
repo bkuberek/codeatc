@@ -1,0 +1,24 @@
+{
+  "resourceLogs": [{
+    "resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "codex_cli_rs"}}]},
+    "scopeLogs": [{
+      "scope": {"name": "codex"},
+      "logRecords": [
+        {"timeUnixNano": "1765689960000000000", "eventName": "codex.tool_result",
+         "attributes": [
+           {"key": "conversation.id", "value": {"stringValue": "0199-thread-id"}},
+           {"key": "tool_name", "value": {"stringValue": "shell"}},
+           {"key": "success", "value": {"stringValue": "true"}},
+           {"key": "arguments", "value": {"stringValue": "{\"command\":[\"cat\",\"secrets.txt\"]}"}},
+           {"key": "output", "value": {"stringValue": "TOPSECRET file contents"}}
+         ]},
+        {"timeUnixNano": "1765689961000000000", "body": {"stringValue": "codex.user_prompt"},
+         "attributes": [
+           {"key": "conversation.id", "value": {"stringValue": "0199-thread-id"}},
+           {"key": "prompt", "value": {"stringValue": "[REDACTED]"}},
+           {"key": "prompt_length", "value": {"intValue": "77"}}
+         ]}
+      ]
+    }]
+  }]
+}

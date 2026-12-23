@@ -1,0 +1,588 @@
+// The session table, the page of one session, and the dialogs that launch, stop and message sessions
+// (terminal.md, "Launch", "Stop"; console-api.md, "Sessions"). The table follows the console's event feed.
+(function (root) {
+  'use strict';
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, LL = root.LabLaunch;
+  var h = U.h;
+
+  var STATES = ['waiting_for_input', 'working', 'starting', 'pending', 'idle', 'ended'];
+  var PERMISSION_MODES = [
+    ['', 'The project’s default'], ['default', 'default'],
+    ['acceptEdits', 'Claude · acceptEdits'], ['plan', 'Claude · plan'], ['bypassPermissions', 'Claude · bypassPermissions'],
+    ['full_auto', 'Codex · full_auto'], ['bypass', 'Codex · bypass'],
+  ];
+
+  function stored(key, fallback) {
+    try { return Object.assign({}, fallback, JSON.parse(root.localStorage.getItem(key) || '{}')); } catch (e) { return fallback; }
+  }
+  function store(key, value) { try { root.localStorage.setItem(key, JSON.stringify(value)); } catch (e) { /* no storage */ } }
+
+  // context reads the machines and projects that names and menus come from. Projects belong to the coordinators
+  // feature; when its routes are not there the lists are empty and the dialogs take a typed name.
+  function context() {
+    return Promise.all([
+      API.machines().then(function (r) { return r.machines || []; }),
+      API.projects().then(function (r) { return r.projects || []; }, function () { return []; }),
+    ]).then(function (r) {
+      var byId = {};
+      r[1].forEach(function (p) { byId[p.id] = p; });
+      return { machines: r[0], projects: r[1], projectsById: byId };
+    });
+  }
+
+  function projectName(ctx, id) {
+    if (!id) return '';
+    var p = ctx.projectsById[id];
+    return p ? p.slug : U.shortId(id);
+  }
+
+  // projectChip is the chip of a session's project, which links to the project's page, or "No project".
+  function projectChip(ctx, id, large) {
+    if (!id) return UI.projectChip(null, { large: large });
+    var p = ctx.projectsById[id] || { id: id, slug: U.shortId(id) };
+    return UI.projectChip(p, { href: '#/projects/' + id, large: large });
+  }
+
+  function canAttach(s) { return s.state !== 'ended' && !!s.tmux_target; }
+
+  // --- dialogs ---
+
+  // withOption adds [value, label] to a menu's options when the menu lacks the value, so that a value the form starts with
+  // (a schedule's stored machine, project or repository) is not replaced by the first option.
+  function withOption(options, value, label) {
+    if (value && !options.some(function (o) { return String(o[0]) === String(value); })) return options.concat([[value, label || value]]);
+    return options;
+  }
+
+  // launchFields are the fields of the launch form, which the Launch dialog and a schedule's Launch tab share:
+  // machine, project, repository, provider, role, name, directory, branch, issue, model, permission mode, opening
+  // prompt, and the Options section. prefill holds the values to start from. opts.role false leaves the role out,
+  // since a schedule launches workers only.
+  function launchFields(ctx, prefill, opts) {
+    prefill = prefill || {};
+    opts = opts || {};
+    var machines = ctx.machines.filter(function (m) { return m.status !== 'revoked'; });
+    var machineOptions = withOption(machines.map(function (m) { return [m.name, m.name + (m.reachable ? '' : ' (unreachable)')]; }), prefill.machine, prefill.machine + ' (not available)');
+    var projectOptions = withOption(ctx.projects.filter(function (p) { return !p.archived_at; }).map(function (p) { return [p.slug, p.name || p.slug]; }), prefill.project, prefill.project + ' (archived)');
+    var projectField = ctx.projects.length
+      ? { name: 'project', label: 'Project', type: 'select', required: true, value: prefill.project, options: projectOptions }
+      : { name: 'project', label: 'Project (slug)', required: true, value: prefill.project, help: 'The project list is not available, so type the project’s slug.' };
+    // The repository menu lists the repositories of the prefilled project, or of every project as project / repo; the
+    // console refuses one that is not the chosen project's.
+    var repoOptions = [['', 'The home repository']];
+    ctx.projects.filter(function (p) { return !p.archived_at && (!prefill.project || p.slug === prefill.project); }).forEach(function (p) {
+      (p.repositories || []).forEach(function (r) { repoOptions.push([r.id, (prefill.project ? '' : p.slug + ' / ') + r.slug + (r.home ? ' (home)' : '')]); });
+    });
+    repoOptions = withOption(repoOptions, prefill.repository, prefill.repository);
+    return [
+      { name: 'machine', label: 'Machine', type: 'select', required: true, value: prefill.machine, options: machineOptions },
+      projectField,
+      { name: 'repository', label: 'Repository', type: 'select', value: prefill.repository || '', options: repoOptions },
+      { name: 'provider', label: 'Provider', type: 'select', value: prefill.provider || 'claude', options: [['claude', 'Claude Code'], ['codex', 'Codex']] },
+      opts.role === false ? null : { name: 'role', label: 'Role', type: 'select', value: prefill.role || 'worker', options: [['worker', 'Worker'], ['coordinator', 'Coordinator']] },
+      { name: 'name', label: 'Session name', value: prefill.name || '', help: 'Claude Code shows it, and Remote Control uses it. Blank: the session’s handle, such as <project>-<role>-<n>.' },
+      { name: 'mode', label: 'Directory', type: 'select', value: prefill.directory ? 'directory' : (prefill.mode || 'worktree'), options: [['worktree', 'A new worktree'], ['checkout', 'The repository’s checkout'], ['directory', 'A directory I name']] },
+      { name: 'directory', label: 'Working directory', value: prefill.directory || '', placeholder: '/home/user/development/workspace/feature-x',
+        help: 'An absolute path on the machine, used as it is: no clone and no new worktree, and the session runs on that directory’s own branch. Filling it in picks “A directory I name”.' },
+      { name: 'branch', label: 'Branch', value: prefill.branch || '', help: 'Blank: lab/<issue>, else lab/<lane>.' },
+      { name: 'issue_ref', label: 'Issue', value: prefill.issue_ref || '' },
+      { name: 'model', label: 'Model', value: prefill.model || '' },
+      { name: 'permission_mode', label: 'Permission mode', type: 'select', value: prefill.permission_mode || '', options: withOption(PERMISSION_MODES, prefill.permission_mode, prefill.permission_mode), help: 'Claude and Codex take different modes; a wrong one fails the launch.' },
+      { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: prefill.prompt || '' },
+      LL.optionsSection(prefill.provider, prefill),
+    ].concat(prefill.project && root.LabFolders ? root.LabFolders.launchFields(ctx.projects.filter(function (p) { return p.slug === prefill.project; })[0]) : []).filter(Boolean);
+  }
+
+  // launchRequest turns the values of launchFields into the launch's body (without a launch ID): the machine, the project,
+  // the provider, the role when the form has one, a directory that implies its mode, the options, and the optional
+  // texts that are not blank. It throws an Error that names a launch option the browser refuses.
+  function launchRequest(v) {
+    var directory = v.directory.trim();
+    var req = Object.assign({ machine: v.machine, project: v.project.trim(), provider: v.provider, mode: directory ? 'directory' : v.mode },
+      LL.optionsBody(v.options.dirs, v.options.markers, v.provider, false));
+    if (v.role) req.role = v.role;
+    ['repository', 'name', 'branch', 'issue_ref', 'model', 'permission_mode', 'prompt'].forEach(function (k) { if (v[k].trim() !== '') req[k] = v[k]; });
+    if (req.mode === 'directory') { req.directory = directory; delete req.branch; }
+    if (v.folder || (v.folders && v.folders.length)) root.LabFolders.folderLaunch(req, v.folder, v.folders);
+    return req;
+  }
+
+  function launchDialog(ctx, prefill) {
+    prefill = prefill || {};
+    var launchID = U.ulid();
+    return UI.form({
+      title: 'Launch a session',
+      submit: 'Launch',
+      fields: launchFields(ctx, prefill),
+      onSubmit: function (v) {
+        var req = Object.assign({ launch_id: launchID }, launchRequest(v));
+        // A machine safety that blocks it is named in a dialog, with "Launch anyway" (terminal.md, "Owner override").
+        return root.LabOverride.attempt(function (override) {
+          return API.launch(override ? Object.assign({ override: true }, req) : req);
+        }, root.LabOverride.ask);
+      },
+    }).then(function (res) {
+      if (res && res.lane_id) {
+        UI.toast(res.created === false ? 'That launch was already accepted.' : 'Launch requested.');
+        root.location.hash = U.sessionHref({ handle: res.handle, lane_id: res.lane_id });
+      }
+      return res;
+    });
+  }
+
+  // repositoryOf is the repository a session works in: the one it was launched in, or the last part of its directory.
+  function repositoryOf(s) {
+    if (s.repository) return s.repository;
+    var dir = (s.worktree_path || s.cwd || '').replace(/\/+$/, '');
+    return dir ? dir.slice(dir.lastIndexOf('/') + 1) : '';
+  }
+
+  // renameDialog renames a session: its name and its handle, two fields that are sent only when changed (the console
+  // takes either or both). A Claude Code session gets /rename typed into it when its name changes, which renames it in
+  // Claude Code and Remote Control too; a Codex session is renamed in the console only. A refused handle shows the
+  // console's message under the Handle field. It answers {lane_id, name, handle} of the console, or null.
+  function renameDialog(s) {
+    var sent = {};
+    var ended = s.state === 'ended';
+    var fields = [
+      { name: 'name', label: 'Name', value: s.title || '', help: 'Up to 64 characters.' },
+      { name: 'handle', label: 'Handle', value: s.handle || '', mono: true,
+        help: 'Lowercase letters, digits and hyphens, up to 64 characters. It names the session in links, in atc and in message addresses.' },
+    ];
+    var intro = s.provider === 'claude'
+      ? 'The console types /rename into the session when its name changes, which renames it in Claude Code and Remote Control as well. A session that shows a dialog takes it once the dialog is answered.'
+      : 'Codex sessions are renamed in the console only.';
+    if (ended) {
+      // An ended session keeps its name; a new handle frees the one it had for another session.
+      fields = fields.slice(1);
+      intro = 'The session has ended, so only its handle changes. Its old handle is free again for another session.';
+    }
+    return UI.form({
+      title: 'Rename ' + U.sessionName(s),
+      submit: 'Rename',
+      intro: intro,
+      fields: fields,
+      errorField: function (err) { return U.renameErrorField(err, sent); },
+      onSubmit: function (v) {
+        sent = U.renameBody(s, v);
+        if (Object.keys(sent).length === 0) return Promise.reject(new Error('Change the name or the handle first.'));
+        return API.renameSession(s.lane_id, sent);
+      },
+    }).then(function (res) {
+      if (!res) return res;
+      UI.toast(U.renameNotice(res, sent));
+      return res;
+    });
+  }
+
+  // afterRename redraws what a rename changed: a session page whose address was the old handle moves to the new one.
+  function afterRename(res, current, reload) {
+    if (res && res.handle && res.handle !== current.handle && root.location.hash === U.sessionHref(current)) {
+      root.location.hash = U.sessionHref({ handle: res.handle, lane_id: res.lane_id });
+      return;
+    }
+    reload();
+  }
+
+  function stopDialog(s) {
+    var observed = s.kind === 'observed';
+    return UI.form({
+      title: 'Stop ' + U.sessionName(s),
+      danger: true,
+      submit: 'Stop',
+      intro: observed
+        ? 'This session was not launched by the console. Stopping it ends its Claude Code or Codex process on ' + s.machine_name + '.'
+        : 'Graceful asks the CLI to end; kill ends it at once.',
+      confirmText: observed ? { label: 'Type the machine name (' + s.machine_name + ') to confirm', expect: s.machine_name } : null,
+      fields: [{ name: 'mode', label: 'How', type: 'select', value: 'graceful', options: [['graceful', 'Graceful'], ['kill', 'Kill']] }],
+      onSubmit: function (v) { return API.stop(s.lane_id, { mode: v.mode, observed_confirmed: observed }); },
+    }).then(function (res) { if (res) UI.toast('Stop requested.'); return res; });
+  }
+
+  // messageDialog sends the owner's message to an address, such as lane:<id> or coordinator:<project>.
+  // It takes up to 5 files too: photos from the phone's camera or library, other files, or a pasted image.
+  function messageDialog(to, label, replyTo) {
+    var M = root.LabMessages;
+    var files = M.attachPicker();
+    return UI.form({
+      title: 'Message ' + label,
+      submit: 'Send',
+      intro: 'Messages are plain text of at most 8 KiB, with up to 5 files. Do not put secrets in them.',
+      fields: [
+        { name: 'kind', label: 'Kind', type: 'select', value: 'instruction', options: [['instruction', 'Instruction'], ['notice', 'Notice'], ['answer', 'Answer']] },
+        { name: 'body', label: 'Message', type: 'textarea', rows: 6, required: true },
+        M.attachField(files),
+      ],
+      onSubmit: function (v) { return M.sendWith(v.files, to, v.body, replyTo, v.kind); },
+    }).then(function (res) { if (res) UI.toast('Message sent.'); return res; });
+  }
+
+  function worktreeDialog(s) {
+    return UI.form({
+      title: 'Remove the worktree',
+      danger: true,
+      submit: 'Remove',
+      intro: 'Asks ' + s.machine_name + ' to remove ' + (s.worktree_path || 'the worktree') + '. The machine keeps it when it holds uncommitted or unpushed work, unless you force it.',
+      fields: [{ name: 'force', label: 'Remove it even with uncommitted or unpushed work', type: 'checkbox' }],
+      onSubmit: function (v) { return API.removeWorktree(s.lane_id, v.force); },
+    }).then(function (res) { if (res !== null) UI.toast('Worktree removal requested.'); return res; });
+  }
+
+  // relaunchDialog starts the next generation of an ended managed session (console-api.md, "Projects, approvals and
+  // switches"): on the same machine, in the same project, directory and branch.
+  function relaunchDialog(s) {
+    var fields = [];
+    // Resume the conversation: off, with the reason, while the last generation has no provider session ID.
+    fields.push(s.provider_session_id
+      ? { name: 'resume', label: 'Resume the conversation', type: 'checkbox', value: true }
+      : { name: 'resume', label: '', type: 'custom', node: h('p', { class: 'note', text: 'Resume the conversation: not possible, the last generation has no provider session ID.' }), get: function () { return false; } });
+    fields.push({ name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, help: 'Blank: none when it resumes, which holds its task; the last task when it starts fresh.' });
+    var options = LL.optionsSection(s.provider, s.launch_options);
+    fields.push(options);
+    return UI.form({
+      title: 'Relaunch ' + U.sessionName(s),
+      submit: 'Relaunch',
+      intro: 'Starts generation ' + ((s.generation || 0) + 1) + ' on ' + s.machine_name + ' with the provider, directory, branch and options of the last launch.',
+      fields: fields,
+      onSubmit: function (v) {
+        var opts = LL.optionsBody(v.options.dirs, v.options.markers, s.provider, true);
+        return root.LabOverride.attempt(function (override) {
+          return API.relaunch(s.lane_id, !!v.resume, v.resume ? v.prompt : v.prompt.trim(), opts, override);
+        }, function (desc) { return root.LabOverride.ask(desc, 'Relaunch anyway'); }, 'relaunch');
+      },
+    }).then(function (res) { if (res) UI.toast('Relaunch requested.'); return res; });
+  }
+
+  function canRelaunch(s) { return s.state === 'ended' && s.kind === 'managed' && !!s.project_id; }
+
+  // --- the table ---
+
+  // sessionList is the filtered, sorted list of sessions with its controls: search, machine, provider, order and
+  // ended sessions, the state chips, and the table that a phone shows as cards (context bar, project chip, state,
+  // times, actions). The Sessions page shows every session; a project's page shows the project's, with its own
+  // remembered choices (cfg.key) and no project column. It reads again on the feed's session events and on load().
+  function sessionList(cfg) {
+    cfg = cfg || {};
+    var key = cfg.key || 'lab-ui-sessions';
+    var opts = stored(key, { machine: '', provider: '', state: '', q: '', ended: false });
+    var sort = U.sortChoice(stored(key + '-sort', {}));
+    var ctx = cfg.ctx || { machines: [], projects: [], projectsById: {} };
+    var sessions = [];
+    var failure = null;
+    var loaded = false;
+    var controls = h('div', { class: 'toolbar' });
+    var summary = h('div', { class: 'chips' });
+    var list = h('div');
+    var node = h('div', { class: 'session-list' }, controls, summary, list);
+
+    function persist() { store(key, opts); }
+
+    // The order is the choice of the sort menu, the direction button and the column headers, and it outlives a
+    // reload. Picking an order opens it in the direction it had last, or its own.
+    function direction() { return sort.dirs[sort.order]; }
+    function setOrder(order) { sort.order = order; store(key + '-sort', sort); syncSort(); draw(); }
+    function flipDirection() { sort.dirs[sort.order] = direction() === 'asc' ? 'desc' : 'asc'; store(key + '-sort', sort); syncSort(); draw(); }
+    function sortFromHeader(order) { if (order === sort.order) flipDirection(); else setOrder(order); }
+    var sortSelect = null, sortDirection = null;
+    function syncSort() {
+      if (!sortSelect) return;
+      sortSelect.value = sort.order;
+      var dir = sort.order === 'default' ? null : direction();
+      sortDirection.disabled = !dir;
+      sortDirection.textContent = dir === 'asc' ? '▲ Ascending' : dir === 'desc' ? '▼ Descending' : 'Direction';
+      sortDirection.setAttribute('aria-label', dir ? 'Sort direction: ' + (dir === 'asc' ? 'ascending' : 'descending') + '. Press to reverse.' : 'Sort direction (choose an order first)');
+    }
+
+    function buildControls() {
+      U.clear(controls);
+      function select(name, label, options) {
+        var sel = h('select', { 'aria-label': label, onchange: function () { opts[name] = sel.value; persist(); draw(); load(); } },
+          [h('option', { value: '', text: label })].concat(options.map(function (o) { return h('option', { value: o[0], text: o[1], selected: opts[name] === o[0] }); })));
+        return sel;
+      }
+      // The search, then the filters and the order, which a phone shows as one row that scrolls sideways. A project's
+      // list has no project order, since every row has the same project.
+      var orders = Object.keys(U.SORT_ORDERS).filter(function (k) { return !(cfg.project && k === 'project'); });
+      if (cfg.project && sort.order === 'project') sort.order = 'default';
+      controls.appendChild(h('input', { type: 'search', placeholder: 'Search title, branch, directory', 'aria-label': 'Search', value: opts.q, oninput: function (e) { opts.q = e.target.value; persist(); draw(); } }));
+      sortSelect = h('select', { 'aria-label': 'Sort by', 'data-focus-key': key + '-sort-select', onchange: function () { setOrder(sortSelect.value); } },
+        orders.map(function (k) { return h('option', { value: k, text: k === 'default' ? 'Sort: Default' : 'Sort: ' + U.SORT_ORDERS[k].label }); }));
+      sortDirection = h('button', { class: 'btn', type: 'button', 'data-focus-key': key + '-sort-direction', onclick: flipDirection });
+      controls.appendChild(h('div', { class: 'filter-row' },
+        select('machine', 'All machines', ctx.machines.filter(function (m) { return m.status !== 'revoked'; }).map(function (m) { return [m.id, m.name]; })),
+        select('provider', 'All providers', [['claude', 'Claude Code'], ['codex', 'Codex']]),
+        sortSelect, sortDirection,
+        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: opts.ended, onchange: function (e) { opts.ended = e.target.checked; persist(); load(); } }), ' Show ended')));
+      syncSort();
+    }
+
+    function visible() {
+      var q = opts.q.trim().toLowerCase();
+      return U.orderSessions(sessions.filter(function (s) {
+        if (opts.provider && s.provider !== opts.provider) return false;
+        if (opts.state && s.state !== opts.state) return false;
+        if (!q) return true;
+        return U.sessionMatches(s, q, [projectName(ctx, s.project_id)]);
+      }), sort.order, direction(), function (s) { return projectName(ctx, s.project_id); });
+    }
+
+    function draw() {
+      var restore = UI.captureState(node);
+      U.clear(summary);
+      var counts = {};
+      sessions.forEach(function (s) { counts[s.state] = (counts[s.state] || 0) + 1; });
+      STATES.forEach(function (st) {
+        if (!counts[st]) return;
+        summary.appendChild(h('button', {
+          type: 'button', class: 'chip' + (opts.state === st ? ' active' : ''),
+          onclick: function () { opts.state = opts.state === st ? '' : st; persist(); draw(); },
+        }, UI.stateBadge(st), ' ' + counts[st]));
+      });
+      U.clear(list);
+      if (failure) { list.appendChild(UI.errorBox(failure)); restore(); return; }
+      if (!loaded) { list.appendChild(UI.loading()); restore(); return; }
+      var now = Date.now();
+      var coordinator = cfg.coordinator ? cfg.coordinator() : '';
+      // On a phone each session is a card: the context bar along its top edge, the project and the state on the
+      // first line, the title, then the machine, provider and times, then the actions (app.css, "session cards").
+      var columns = [
+        { label: 'State', cls: 'state-cell', cell: function (s) { return h('span', null, UI.stateBadge(s.state), U.sessionFlags(s).map(function (f) { return UI.badge(f, f === 'observed' || f === 'resumed' ? 'dim' : 'bad'); })); } },
+        { label: 'Session', cls: 'main', sort: 'name', cell: function (s) {
+          var role = s.lane_id === coordinator ? 'coordinator' : (s.role !== 'driven' ? s.role : '');
+          return h('div', null, UI.link(U.sessionHref(s), U.sessionName(s), 'title-link'),
+            s.handle ? h('div', { class: 'handle', text: s.handle }) : null,
+            h('div', { class: 'sub', text: [role, repositoryOf(s), s.branch, s.issue_ref].filter(Boolean).join(' · ') }));
+        } },
+        { label: 'Machine', cls: 'meta', cell: function (s) { return UI.link('#/machines/' + s.machine_id, s.machine_name); } },
+        cfg.project ? null : { label: 'Project', cls: 'proj-cell', sort: 'project', cell: function (s) { return projectChip(ctx, s.project_id); } },
+        { label: 'Provider', cls: 'meta', cell: function (s) { return UI.providerBadge(s.provider); } },
+        { label: 'Context', cls: 'ctx-cell', sort: 'context', cell: function (s) { var label = UI.contextLabel(s); return label ? h('span', null, UI.contextBar(s), label) : ''; } },
+        { label: 'Running', cls: 'meta labeled', sort: 'running', cell: function (s) { return s.state === 'ended' ? '' : U.runningFor(s, now); } },
+        { label: 'Active', cls: 'meta labeled', cell: function (s) { return U.ago(s.last_activity_at || s.state_at, now); } },
+        { label: '', cls: 'row-actions', cell: function (s) { return rowActions(s); } },
+      ].filter(Boolean);
+      list.appendChild(UI.table(columns, visible(), {
+        scrollKey: key + '-table',
+        cls: 'session-rows',
+        // The project's chosen colour runs along the row's (the card's) left edge; a project with none shows nothing.
+        stripe: function (s) { return s.project_id ? UI.projectColor(ctx.projectsById[s.project_id]) : ''; },
+        onRow: function (s) { root.location.hash = U.sessionHref(s); },
+        empty: opts.ended || sessions.length ? 'No session matches.' : (cfg.empty || 'No live session. Launch one, or start one by hand on an enrolled machine.'),
+        sort: sort.order === 'default' ? { order: '', dir: '', onSort: sortFromHeader } : { order: sort.order, dir: direction(), onSort: sortFromHeader },
+      }));
+      restore();
+    }
+
+    function rowActions(s) {
+      if (s.state === 'ended') {
+        return canRelaunch(s) ? h('button', { class: 'btn small', type: 'button', text: 'Relaunch', onclick: function () { relaunchDialog(s).then(function (r) { if (r) load(); }); } }) : '';
+      }
+      return h('span', { class: 'btn-row' },
+        canAttach(s) ? h('a', { class: 'btn small', href: U.sessionTerminalHref(s), text: 'Terminal' }) : null,
+        canAttach(s) ? h('a', { class: 'btn small', href: U.sessionPaneHref(s), text: 'Pane' }) : null,
+        h('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: function () { renameDialog(s).then(function (r) { if (r) load(); }); } }),
+        h('button', { class: 'btn small danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
+    }
+
+    function load() {
+      var params = { limit: 1000, live: opts.ended ? '0' : '1' };
+      if (opts.machine) params.machine = opts.machine;
+      if (cfg.project) params.project = cfg.project;
+      return API.sessions(params).then(function (r) { sessions = r.sessions || []; failure = null; }, function (e) { failure = e; })
+        .then(function () { loaded = true; draw(); });
+    }
+
+    var stop = null, gone = false;
+    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : context()).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
+    draw();
+    ready.then(function () {
+      if (gone) return;
+      stop = Live.watch({ types: ['session.', 'machine.', 'project.'], every: 30000 }, function () { context().then(function (c) { ctx = c; }, function () {}).then(load); });
+    });
+    return {
+      node: node,
+      reload: load,
+      // setContext gives the list the machines and projects a page already read, and redraws with them.
+      setContext: function (c) { ctx = c; if (loaded) draw(); },
+      stop: function () { gone = true; if (stop) stop(); },
+    };
+  }
+
+  function sessionsView(host) {
+    var ctx = { machines: [], projects: [], projectsById: {} };
+    var notices = h('div');
+    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Sessions' }),
+      h('button', { class: 'btn primary', type: 'button', text: 'Launch', onclick: function () { launchDialog(ctx); } })));
+    host.appendChild(notices);
+    var sessionsList = sessionList({ key: 'lab-ui-sessions' });
+    host.appendChild(sessionsList.node);
+    context().then(function (c) { ctx = c; }, function () {});
+
+    function drawNotices(awaiting, approvals) {
+      U.clear(notices);
+      if (awaiting > 0) notices.appendChild(h('a', { class: 'banner', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer.' }));
+      if (approvals > 0) notices.appendChild(h('a', { class: 'banner', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval.' }));
+    }
+    function loadNotices() {
+      return Promise.all([
+        API.inbox(1).then(function (r) { return r.awaiting || 0; }, function () { return 0; }),
+        API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
+      ]).then(function (r) { drawNotices(r[0], r[1]); });
+    }
+    loadNotices();
+    var stopNotices = Live.watch({ types: ['message.', 'approval.'], every: 30000 }, loadNotices);
+    return function () { sessionsList.stop(); stopNotices(); };
+  }
+
+  // --- one session ---
+
+  function eventSummary(ev) {
+    var d = ev.data || {};
+    switch (ev.type) {
+      case 'session.state_changed': return d.from + ' → ' + d.to + (d.reason ? ' (' + d.reason + ')' : '');
+      case 'session.launch_failed': return [d.code, d.detail].filter(Boolean).join(': ');
+      case 'session.stop_requested': return d.mode + (d.observed_confirmed ? ' (confirmed)' : '');
+      case 'session.command_sent': case 'session.command_queued': case 'session.command_typed': return d.command || '';
+      case 'session.command_replaced': case 'session.command_expired': return [d.command, d.reason].filter(Boolean).join(': ');
+      case 'session.stopped': case 'session.ended': return d.end_reason || '';
+      case 'session.launch_requested': return [d.provider, d.mode, d.branch, d.issue_ref || d.beads_issue, root.LabOverride.summary(d)].filter(Boolean).join(' · ');
+      case 'session.worktree_kept': return [d.reason, d.detail].filter(Boolean).join(': ');
+      case 'session.worktree_removed': return d.path || '';
+      case 'session.generation_started': return 'generation ' + d.generation + ' (' + d.start_reason + ')';
+      case 'session.activity': return d.model || '';
+      default: return '';
+    }
+  }
+
+  function sessionView(host, params) {
+    var lane = params.lane;
+    var head = h('div', { class: 'page-head' });
+    var body = h('div', null, UI.loading());
+    host.appendChild(head);
+    host.appendChild(body);
+    var ctxCache = null;
+    // The threads this session is part of, with the owner or with other sessions. The panel reads them itself and is
+    // put back after each draw, so a refresh of the page does not read them again.
+    var current = null;
+    var messageButton = h('button', { class: 'btn small', type: 'button', text: 'Message this session', onclick: function () {
+      if (current) messageDialog('lane:' + current.lane_id, U.sessionName(current));
+    } });
+    // The panel filters by the lane ID, which the page knows once the session is read: the address may be a handle.
+    var messages = null;
+
+    function draw(detail, events) {
+      var s = detail.session;
+      current = s;
+      if (!messages) messages = root.LabMessages.threadsPanel({ lane: s.lane_id }, { empty: 'No message to or from this session yet.', actions: messageButton });
+      messageButton.classList.toggle('hidden', s.state === 'ended');
+      U.clear(head);
+      var bar = UI.contextBar(s, true);
+      if (bar) head.appendChild(bar);
+      // The project leads the page, as it leads the session's card.
+      head.appendChild(h('div', { class: 'head-main' }, h('p', { class: 'crumbs' }, UI.link('#/', 'Sessions'), ' / ', s.machine_name),
+        h('div', { class: 'head-project' }, projectChip(ctxCache || { projectsById: {} }, s.project_id, true),
+          h('span', { class: 'sub' }, 'on ', UI.link('#/machines/' + s.machine_id, s.machine_name), ' ', UI.providerBadge(s.provider))),
+        h('h1', null, U.sessionName(s), ' ', UI.stateBadge(s.state), U.sessionFlags(s).map(function (f) { return UI.badge(f, f === 'observed' || f === 'resumed' ? 'dim' : 'bad'); }), ' ', UI.contextLabel(s)),
+        s.handle ? h('div', { class: 'handle', text: s.handle }) : null, LL.resumeLinks(s)));
+      var actions = h('div', { class: 'btn-row wrap' });
+      if (canAttach(s)) {
+        actions.appendChild(h('a', { class: 'btn primary', href: U.sessionTerminalHref(s), text: 'Terminal' }));
+        actions.appendChild(h('a', { class: 'btn', href: U.sessionPaneHref(s), text: 'Pane view' }));
+      }
+      if (s.state !== 'ended') {
+        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { messageDialog('lane:' + s.lane_id, U.sessionName(s)); } }));
+        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Rename', onclick: function () { renameDialog(s).then(function (r) { if (r) afterRename(r, s, load); }); } }));
+        actions.appendChild(h('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
+      } else {
+        if (canRelaunch(s)) actions.appendChild(h('button', { class: 'btn primary', type: 'button', text: 'Relaunch', onclick: function () { relaunchDialog(s).then(function (r) { if (r) load(); }); } }));
+        var here = LL.resumeHereState(s);
+        if (here.shown) {
+          actions.appendChild(h('button', { class: 'btn primary', type: 'button', text: 'Resume here', disabled: !!here.reason, title: here.reason || null,
+            onclick: function () { LL.resumeHereDialog(s, ctxCache || { projects: [], projectsById: {} }); } }));
+          if (here.reason) actions.appendChild(h('span', { class: 'note', text: here.reason }));
+        }
+        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Rename handle', onclick: function () { renameDialog(s).then(function (r) { if (r) afterRename(r, s, load); }); } }));
+        if (s.kind === 'managed' && (s.worktree_state === 'present' || s.worktree_state === 'kept')) {
+          actions.appendChild(h('button', { class: 'btn danger-text', type: 'button', text: 'Remove worktree', onclick: function () { worktreeDialog(s); } }));
+        }
+      }
+      // Files opens the session's working directory in its project's Files view, when it lies in a root (files.md, "Links").
+      var dir = s.worktree_path || s.cwd;
+      if (dir && s.project_id && root.LabBrowse) {
+        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Files', title: 'Browse ' + dir, onclick: function () {
+          root.LabBrowse.openPath({ machine: s.machine_id, path: dir, project: s.project_id });
+        } }));
+      }
+      head.appendChild(actions);
+
+      var restore = UI.captureState(body);
+      U.clear(body);
+      var project = ctxCache && s.project_id ? projectName(ctxCache, s.project_id) : '';
+      body.appendChild(UI.panel('Details', UI.facts([
+        ['Machine', UI.link('#/machines/' + s.machine_id, s.machine_name)],
+        ['Project', s.project_id ? UI.link('#/projects/' + s.project_id, project || U.shortId(s.project_id)) : ''],
+        ['Provider', h('span', null, UI.providerBadge(s.provider), (s.model ? ' · ' + s.model : '') + (s.effort ? ' · ' + s.effort : ''))],
+        ['Kind and role', s.kind + ' · ' + s.role],
+        ['Launched over', root.LabOverride.launchedOver(events)],
+        ['State', s.state + (s.state_reason ? ' (' + s.state_reason + ')' : '') + ' since ' + U.clock(s.state_at) + (s.stalled ? ' · stalled' : '')],
+        ['Last activity', s.last_activity_at ? U.ago(s.last_activity_at) + ' ago' : ''],
+        ['Directory', s.cwd], ['Worktree', s.worktree_path ? s.worktree_path + ' (' + s.worktree_state + ')' : ''],
+        ['Branch', s.branch], ['Issue', s.issue_ref],
+      ].concat(LL.optionsFacts(s.launch_options)).concat([
+        ['Resumed from', s.resumed_from_lane_id ? UI.link(U.sessionHref({ handle: s.resumed_from_handle, lane_id: s.resumed_from_lane_id }), s.resumed_from_handle || U.shortId(s.resumed_from_lane_id)) : ''],
+        ['Terminal', s.tmux_target ? s.tmux_target + (s.tmux_console ? ' (console tmux)' : '') : s.terminal_kind || 'none'],
+        ['Process', s.pid ? 'pid ' + s.pid : ''],
+        ['CLI', [s.cli_version, s.entrypoint].filter(Boolean).join(' · ')],
+        ['Subagents', s.subagents || ''],
+        ['Context', U.contextInfo(s) ? U.contextInfo(s).label + ' (' + U.contextInfo(s).tip + ')' : ''],
+        ['Warnings', (s.warnings || []).join(', ')],
+        ['Ended', s.ended_at ? U.clock(s.ended_at) + ' (' + (s.end_reason || '') + ')' : ''],
+        ['Stop requested', s.stop_requested_at ? U.clock(s.stop_requested_at) + ' (' + (s.stop_mode || '') + ')' : ''],
+        ['Handle', s.handle], ['Lane', s.lane_id], ['Provider session', s.provider_session_id],
+        ['Freshness', s.freshness],
+      ]))));
+      body.appendChild(UI.panel('Generations', UI.table([
+        { label: '#', cell: function (g) { return g.generation; } },
+        { label: 'Started', cell: function (g) { return U.clock(g.started_at); } },
+        { label: 'Reason', cell: function (g) { return g.start_reason; } },
+        { label: 'Ended', cell: function (g) { return g.ended_at ? U.clock(g.ended_at) + (g.end_reason ? ' (' + g.end_reason + ')' : '') : ''; } },
+        { label: 'Provider session', cell: function (g) { return g.provider_session_id || ''; } },
+      ], (detail.generations || []).slice().reverse(), { empty: 'No generation yet.' })));
+      body.appendChild(messages.node);
+      var shown = events.filter(function (e) { return e.type !== 'session.activity'; }).slice(-40).reverse();
+      body.appendChild(UI.panel('History', UI.table([
+        { label: 'When', cell: function (e) { return U.clock(e.occurred_at || e.recorded_at); } },
+        { label: 'Event', cell: function (e) { return e.type; } },
+        { label: 'By', cell: function (e) { return e.actor.kind; } },
+        { label: 'Detail', cls: 'main', cell: function (e) {
+          var text = eventSummary(e);
+          var tail = e.data && e.data.screen_tail;
+          return h('div', null, text, tail ? h('pre', { class: 'screen small', 'data-scroll-key': 'tail-' + e.id, text: tail }) : null);
+        } },
+      ], shown, { empty: 'No events.' })));
+      restore();
+    }
+
+    function load() {
+      // The history is read by the lane ID, which the detail names; the address may be a handle.
+      return API.sessionDetail(lane).then(function (detail) {
+        return API.eventsFor('session', detail.session.lane_id).then(function (events) { return [detail, events]; });
+      }).then(function (r) { draw(r[0], r[1]); }, function (e) {
+        U.clear(body); U.clear(head);
+        head.appendChild(h('h1', { text: 'Session' }));
+        body.appendChild(UI.errorBox(e.status === 404 ? 'This session is not known to the console.' : e));
+      });
+    }
+    var stop = null, gone = false;
+    context().then(function (c) { ctxCache = c; }, function () {}).then(load).then(function () {
+      if (gone) return;
+      stop = Live.watch({ types: ['session.', 'message.'], match: function (ev) { return ev.subject && (ev.subject.id === (current ? current.lane_id : lane) || ev.subject.kind === 'machine'); }, every: 30000 }, load);
+    });
+    return function () { gone = true; if (stop) stop(); if (messages) messages.stop(); };
+  }
+
+  root.LabSessions = {
+    sessionsView: sessionsView, sessionList: sessionList, sessionView: sessionView, launchDialog: launchDialog, launchFields: launchFields, launchRequest: launchRequest, withOption: withOption, stopDialog: stopDialog,
+    relaunchDialog: relaunchDialog, messageDialog: messageDialog, context: context, projectName: projectName, projectChip: projectChip, canAttach: canAttach,
+  };
+})(window);

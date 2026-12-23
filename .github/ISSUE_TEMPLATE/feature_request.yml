@@ -1,0 +1,46 @@
+name: Feature request
+description: Suggest a change to what CodeATC does.
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Check the product requirements (docs/PRD.md), including its non-goals, and the plan (docs/plan.md) first: the
+        feature may be planned or deliberately left out.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What you are trying to do, and what stops you today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed change
+      description: What CodeATC should do. Name the spec in docs/specs/ that it would change, if you know it.
+    validations:
+      required: true
+  - type: dropdown
+    id: mode
+    attributes:
+      label: Mode
+      description: Which mode the change is for.
+      options:
+        - local
+        - fleet
+        - both
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+      description: Other ways to solve the problem, including what you do today.
+  - type: textarea
+    id: security
+    attributes:
+      label: Security
+      description: |
+        Does the change let an agent, or a machine, do something it cannot do today? See the threat model in
+        docs/specs/security.md.

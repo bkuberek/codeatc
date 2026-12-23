@@ -1,0 +1,18 @@
+{
+  "provider": "claude",
+  "version": "2.1.346",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "registry.json",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 87,
+  "case": "pid-reuse",
+  "os": "linux",
+  "note": "the PID of a dead session is now a different claude process started later; the stale registry file names the old start time",
+  "synthetic": true,
+  "derived_from": "idle"
+}

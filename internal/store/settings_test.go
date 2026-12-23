@@ -1,0 +1,338 @@
+package store_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+// With no row, each setting has its default, and local mode turns new_machines_run_workers on.
+func TestSettingsDefaults(t *testing.T) {
+	f := newFixture(t)
+	s, set, err := f.SettingsState(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := store.Settings{DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30}
+	if s != want || len(set) != 0 {
+		t.Fatalf("settings = %+v, set %v, want %+v and none set", s, set, want)
+	}
+	if _, err := f.LoadSettings(f.ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	if s, _ := f.GetSettings(f.ctx); !s.NewMachinesRunWorkers || !f.SettingsLocal() {
+		t.Fatalf("local settings = %+v", s)
+	}
+}
+
+// A change writes only the keys whose value differs, one event with them, and the memory copy; a change that
+// changes nothing writes nothing.
+func TestChangeSettingsWritesOnlyWhatChanged(t *testing.T) {
+	f := newFixture(t)
+	changed, err := f.ChangeSettings(f.ctx, map[string]any{
+		store.SettingDefaultWorkerCap: 4, store.SettingMemoryFloorBytes: int64(2 << 30),
+		store.SettingNewMachinesRunWorkers: nil, // a reset of a key with no row changes nothing
+	}, owner, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(changed, []string{store.SettingDefaultWorkerCap, store.SettingMemoryFloorBytes}) {
+		t.Fatalf("changed = %v", changed)
+	}
+	s, set, _ := f.SettingsState(f.ctx)
+	if s.DefaultWorkerCap != 4 || s.MemoryFloorBytes != 2<<30 || !slices.Equal(set, []string{store.SettingDefaultWorkerCap, store.SettingMemoryFloorBytes}) {
+		t.Fatalf("settings = %+v, set %v", s, set)
+	}
+	evs, _ := f.EventsOfType(f.ctx, "console.settings_changed", 0, 10)
+	if len(evs) != 1 || evs[0].ActorKind != store.ActorOwner {
+		t.Fatalf("events = %+v", evs)
+	}
+	got := jsonField(t, evs[0].Data, "changed").(map[string]any)
+	if len(got) != 2 || got[store.SettingDefaultWorkerCap] != float64(4) {
+		t.Fatalf("changed data = %v", got)
+	}
+
+	// The same values again: nothing is written, not even the event.
+	if changed, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingDefaultWorkerCap: 4}, owner, nil); err != nil || len(changed) != 0 {
+		t.Fatalf("unchanged = %v, %v", changed, err)
+	}
+	if n := f.countEvents(t, "console.settings_changed"); n != 1 {
+		t.Fatalf("events = %d, want 1", n)
+	}
+
+	// A reset deletes the row and brings the default back, with null in the event.
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingDefaultWorkerCap: nil}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.GetSetting(f.ctx, store.SettingDefaultWorkerCap); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("row after reset: %v", err)
+	}
+	s, set, _ = f.SettingsState(f.ctx)
+	if s.DefaultWorkerCap != store.DefaultWorkerCap || slices.Contains(set, store.SettingDefaultWorkerCap) {
+		t.Fatalf("after reset = %+v, set %v", s, set)
+	}
+
+	// The memory copy agrees with a fresh read of the table.
+	if _, err := f.LoadSettings(f.ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if again, _ := f.GetSettings(f.ctx); again != s {
+		t.Fatalf("reloaded %+v, memory had %+v", again, s)
+	}
+}
+
+func TestChangeSettingsRefusesBadValues(t *testing.T) {
+	f := newFixture(t)
+	revoked := f.machine(t, "alpha")
+	if err := f.RevokeMachine(f.ctx, revoked.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	for name, patch := range map[string]map[string]any{
+		"unknown key":           {"colour": "blue"},
+		"cap out of range":      {store.SettingDefaultWorkerCap: 101},
+		"cap of the wrong type": {store.SettingDefaultWorkerCap: "4"},
+		"floor above 1 TiB":     {store.SettingMemoryFloorBytes: int64(1<<40 + 1)},
+		"zone reset":            {store.SettingTimeZone: nil},
+		"zone Local":            {store.SettingTimeZone: "Local"},
+		"zone unknown":          {store.SettingTimeZone: "Mars/Olympus"},
+		"revoked machine":       {store.SettingDefaultCoordinatorMachine: revoked.ID},
+		"unknown machine":       {store.SettingDefaultCoordinatorMachine: "01JE00000000000000000NOPE0"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := f.ChangeSettings(f.ctx, patch, owner, nil); !errors.Is(err, store.ErrInvalid) {
+				t.Fatalf("err = %v, want ErrInvalid", err)
+			}
+		})
+	}
+	if n := f.countEvents(t, "console.settings_changed"); n != 0 {
+		t.Fatalf("events = %d", n)
+	}
+}
+
+// A hook runs inside the transaction with the old and new values; its error rolls the change back.
+func TestChangeSettingsRunsTheHookInTheTransaction(t *testing.T) {
+	f := newFixture(t)
+	var seen []string
+	hook := func(_ context.Context, _ *store.Tx, old, next store.Settings, changed []string) error {
+		seen = changed
+		if old.DefaultWorkerCap != 2 || next.DefaultWorkerCap != 5 {
+			t.Errorf("old %+v, new %+v", old, next)
+		}
+		return errors.New("the hook refuses")
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingDefaultWorkerCap: 5}, owner, hook); err == nil {
+		t.Fatal("the hook's error was not returned")
+	}
+	if !slices.Equal(seen, []string{store.SettingDefaultWorkerCap}) {
+		t.Fatalf("hook saw %v", seen)
+	}
+	if _, err := f.GetSetting(f.ctx, store.SettingDefaultWorkerCap); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("the row survived the rollback: %v", err)
+	}
+	if s, _ := f.GetSettings(f.ctx); s.DefaultWorkerCap != 2 {
+		t.Fatalf("memory changed on rollback: %+v", s)
+	}
+	if n := f.countEvents(t, "console.settings_changed"); n != 0 {
+		t.Fatalf("events = %d", n)
+	}
+}
+
+// The zone changes freely until the first rollup, and never after (data-model.md, "Retention").
+func TestTimeZoneIsFixedOnceDaysAreCounted(t *testing.T) {
+	f := newFixture(t)
+	zone, err := f.SettleTimeZone(f.ctx, "Europe/Berlin")
+	if err != nil || zone != "Europe/Berlin" {
+		t.Fatalf("settle = %q, %v", zone, err)
+	}
+	evs, _ := f.EventsOfType(f.ctx, "console.settings_changed", 0, 10)
+	if len(evs) != 1 || evs[0].ActorKind != store.ActorSystem {
+		t.Fatalf("settle events = %+v", evs)
+	}
+	// A second settle keeps the stored zone and writes nothing.
+	if zone, err := f.SettleTimeZone(f.ctx, "UTC"); err != nil || zone != "Europe/Berlin" {
+		t.Fatalf("second settle = %q, %v", zone, err)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Asia/Tokyo"}, owner, nil); err != nil {
+		t.Fatalf("change before any rollup: %v", err)
+	}
+	m := f.machine(t, "alpha")
+	if err := f.AddUsageMinute(f.ctx, store.UsageMinute{
+		MachineID: m.ID, Provider: store.ProviderClaude, Model: "opus", MinuteAt: f.ms() / 60000 * 60000, InputTokens: 1,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// ccusage days are the machines' own and do not count.
+	if counted, err := f.DaysCounted(f.ctx); err != nil || counted {
+		t.Fatalf("counted before the rollup = %v, %v", counted, err)
+	}
+	if _, err := f.RollupUsageDaily(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if counted, _ := f.DaysCounted(f.ctx); !counted {
+		t.Fatal("the rollup counted no day")
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Europe/Berlin"}, owner, nil); !errors.Is(err, store.ErrDaysCounted) {
+		t.Fatalf("change after the rollup: %v, want ErrDaysCounted", err)
+	}
+	// Naming the zone it has is no change, and is not refused.
+	if changed, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Asia/Tokyo"}, owner, nil); err != nil || len(changed) != 0 {
+		t.Fatalf("same zone = %v, %v", changed, err)
+	}
+	if s, _ := f.GetSettings(f.ctx); s.TimeZone != "Asia/Tokyo" {
+		t.Fatalf("zone = %q", s.TimeZone)
+	}
+}
+
+// The rollup groups days in the stored zone, and refuses to run with none.
+func TestRollupNeedsAZone(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.RollupUsageDaily(f.ctx); !errors.Is(err, store.ErrNoTimeZone) {
+		t.Fatalf("rollup with no zone = %v", err)
+	}
+	if err := f.CheckTimeZone(f.ctx, "Pacific/Chatham"); err != nil {
+		t.Fatalf("a zone the binary loads: %v", err)
+	}
+	if err := f.CheckTimeZone(f.ctx, "Local"); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("Local = %v", err)
+	}
+}
+
+// The default coordinator machine is the setting while it names a live machine, else the only live machine.
+func TestDefaultCoordinatorMachine(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.DefaultCoordinatorMachine(f.ctx); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("no machine: %v", err)
+	}
+	alpha := f.machine(t, "alpha")
+	if m, err := f.DefaultCoordinatorMachine(f.ctx); err != nil || m.ID != alpha.ID {
+		t.Fatalf("the only machine = %v, %v", m.ID, err)
+	}
+	beta := f.machine(t, "beta")
+	if _, err := f.DefaultCoordinatorMachine(f.ctx); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("two machines and no setting: %v", err)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingDefaultCoordinatorMachine: beta.ID}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := f.DefaultCoordinatorMachine(f.ctx); err != nil || m.ID != beta.ID {
+		t.Fatalf("the setting = %v, %v", m.ID, err)
+	}
+	// A revoked machine counts as no row.
+	if err := f.RevokeMachine(f.ctx, beta.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := f.DefaultCoordinatorMachine(f.ctx); err != nil || m.ID != alpha.ID {
+		t.Fatalf("after revoking the setting's machine = %v, %v", m.ID, err)
+	}
+}
+
+func TestSetWorkerCap(t *testing.T) {
+	f := newFixture(t)
+	m := f.machine(t, "alpha")
+	if m.WorkerCap != nil {
+		t.Fatalf("a new machine has a cap: %v", *m.WorkerCap)
+	}
+	s, _ := f.GetSettings(f.ctx)
+	if store.EffectiveWorkerCap(m, s) != store.DefaultWorkerCap {
+		t.Fatal("the effective cap is not the default")
+	}
+	got, err := f.SetWorkerCap(f.ctx, m.ID, ptr(6), owner)
+	if err != nil || got.WorkerCap == nil || *got.WorkerCap != 6 || store.EffectiveWorkerCap(got, s) != 6 {
+		t.Fatalf("set = %+v, %v", got.WorkerCap, err)
+	}
+	// The value it has: nothing written.
+	if _, err := f.SetWorkerCap(f.ctx, m.ID, ptr(6), owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SetWorkerCap(f.ctx, m.ID, nil, owner); err != nil {
+		t.Fatal(err)
+	}
+	evs, _ := f.EventsOfType(f.ctx, "machine.worker_cap_changed", 0, 10)
+	if len(evs) != 2 || jsonField(t, evs[0].Data, "worker_cap") != float64(6) || jsonField(t, evs[1].Data, "worker_cap") != nil {
+		t.Fatalf("events = %+v", evs)
+	}
+	if _, err := f.SetWorkerCap(f.ctx, m.ID, ptr(101), owner); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("cap 101 = %v", err)
+	}
+	if _, err := f.SetWorkerCap(f.ctx, "01JE00000000000000000NOPE0", ptr(1), owner); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("unknown machine = %v", err)
+	}
+	if err := f.RevokeMachine(f.ctx, m.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.SetWorkerCap(f.ctx, m.ID, ptr(1), owner); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("revoked machine = %v", err)
+	}
+}
+
+// A new machine takes new_machines_run_workers; in fleet mode registration changes no project.
+func TestRegistrationTakesNewMachinesRunWorkers(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "empty")
+	if m := f.machine(t, "alpha"); m.AllowWorkers {
+		t.Fatal("fleet default: a new machine runs workers")
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingNewMachinesRunWorkers: true}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if m := f.machine(t, "beta"); !m.AllowWorkers {
+		t.Fatal("the setting is on: a new machine does not run workers")
+	}
+	if got, _ := f.GetProject(f.ctx, p.ID); len(got.AllowedMachineIDs) != 0 {
+		t.Fatalf("fleet mode changed a project: %v", got.AllowedMachineIDs)
+	}
+}
+
+// In local mode a machine that registers with allow_workers on joins every project whose list is empty or names
+// only revoked machines, with project.updated by the system (data-model.md, "Projects").
+func TestLocalRegistrationFillsAllowedMachines(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.LoadSettings(f.ctx, true); err != nil {
+		t.Fatal(err)
+	}
+	empty := f.project(t, "empty") // created before atcd enrolled: no machine yet
+	old := f.machine(t, "alpha")
+	if !old.AllowWorkers {
+		t.Fatal("local default: a new machine does not run workers")
+	}
+	if got, _ := f.GetProject(f.ctx, empty.ID); !slices.Equal(got.AllowedMachineIDs, []string{old.ID}) {
+		t.Fatalf("after the first enrollment = %v", got.AllowedMachineIDs)
+	}
+	kept, err := f.CreateProject(f.ctx, store.NewProject{Slug: "kept", Name: "kept"}, owner)
+	if err != nil || !slices.Equal(kept.AllowedMachineIDs, []string{old.ID}) {
+		t.Fatalf("a project created after enrollment = %v, %v", kept.AllowedMachineIDs, err)
+	}
+
+	// A reinstall: the old machine is revoked and a new one enrolls.
+	if err := f.RevokeMachine(f.ctx, old.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	other, err := f.CreateProject(f.ctx, store.NewProject{Slug: "other", Name: "other", AllowedMachineIDs: []string{}}, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := f.countEvents(t, "project.updated")
+	fresh := f.machine(t, "beta")
+	for _, id := range []string{empty.ID, kept.ID, other.ID} {
+		got, _ := f.GetProject(f.ctx, id)
+		if !slices.Contains(got.AllowedMachineIDs, fresh.ID) {
+			t.Errorf("project %s = %v, want it to hold %s", got.Slug, got.AllowedMachineIDs, fresh.ID)
+		}
+	}
+	if n := f.countEvents(t, "project.updated") - before; n != 3 {
+		t.Fatalf("project.updated events = %d, want 3", n)
+	}
+
+	// A project that names a live machine is the owner's choice and is left alone.
+	third := f.machine(t, "gamma")
+	if got, _ := f.GetProject(f.ctx, other.ID); slices.Contains(got.AllowedMachineIDs, third.ID) {
+		t.Fatalf("a project with a live machine was changed: %v", got.AllowedMachineIDs)
+	}
+	evs, _ := f.EventsOfType(f.ctx, "project.updated", 0, 100)
+	if last := evs[len(evs)-1]; last.ActorKind != store.ActorSystem {
+		t.Fatalf("actor = %s", last.ActorKind)
+	}
+}

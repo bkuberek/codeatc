@@ -1,0 +1,17 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "shell",
+  "waitingFor_present": false,
+  "files": [
+    "registry.json",
+    "transcript.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 92,
+  "case": "working-tool",
+  "os": "darwin",
+  "note": "bypass mode, Bash tool running sleep 25",
+  "normalized": "ps.txt normalized by T5: lstart converted from local time (UTC-5) to UTC."
+}

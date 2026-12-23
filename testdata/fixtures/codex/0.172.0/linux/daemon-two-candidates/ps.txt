@@ -1,0 +1,5 @@
+53872	1	Sat Oct 25 14:50:10 2025	?	codex	--listen --managed-daemon
+35647	3976450	Sat Nov  8 17:26:12 2025	pts/0	codex
+35648	3976450	Sat Nov  8 17:26:12 2025	pts/0	codex
+3976450	2744893	Sat Nov  8 17:17:13 2025	pts/0	zsh
+2744893	1	Sat Oct 25 14:50:10 2025	?	tmux: server

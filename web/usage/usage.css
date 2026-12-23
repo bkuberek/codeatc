@@ -1,0 +1,81 @@
+/* The usage views: one column on a phone, wider panels on a desk. Colors follow the system's light or dark scheme. The
+   accent is the cobalt of the logo; --on-accent is the text on it, and --bar the top and tab bars (the pages'
+   theme-color). The providers' brand colours (--claude, --codex) are the same in both schemes; the text of a provider's
+   label is its ink (--claude-ink, --codex-ink), which reaches 5:1 on the label's tint in each scheme. */
+:root {
+  --bg: #f2f4f8; --panel: #ffffff; --bar: #fbfcfd; --ink: #141b2b; --muted: #5a6478; --line: #dde2ea;
+  --accent: #2a4bd3; --on-accent: #ffffff;
+  --fresh: #2fa66a; --aged: #c9a227; --expired: #d63f6f; --chart-ink: #3a4556; --chart-grid: rgba(120, 130, 145, 0.28);
+  --claude: #d97757; --codex: #10a37f; --claude-ink: #9c4429; --codex-ink: #056b4f;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e121a; --panel: #171c26; --bar: #131821; --ink: #e8ecf3; --muted: #97a1b3; --line: #262e3c;
+    --accent: #8ea2ff; --on-accent: #0c1438;
+    --chart-ink: #b8c2d0; --chart-grid: rgba(150, 160, 175, 0.22);
+    --claude-ink: #e5896a; --codex-ink: #1fb489;
+  }
+}
+/* a provider's label: its name in the brand's ink on a 14% tint of the brand, after a dot of the brand itself */
+.prov {
+  display: inline-flex; align-items: center; gap: 5px; padding: 1px 8px 1px 6px; border-radius: 10px; font-size: 12px; font-weight: 600;
+  line-height: 1.35; white-space: nowrap; vertical-align: middle;
+  color: var(--prov-ink, var(--ink)); background: color-mix(in srgb, var(--prov, var(--muted)) 14%, transparent);
+}
+.prov::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--prov, var(--muted)); }
+.prov-claude { --prov: var(--claude); --prov-ink: var(--claude-ink); }
+.prov-codex { --prov: var(--codex); --prov-ink: var(--codex-ink); }
+html { background: var(--bg); }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+.usage-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); }
+.usage-head a { color: var(--accent); text-decoration: none; }
+.usage-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
+.usage-brand img { border-radius: 6px; }
+.usage-head h1 { font-size: 18px; margin: 0; }
+.lab-usage { padding: 0 16px 32px; max-width: clamp(1100px, 92vw, 1680px); margin: 0 auto; }
+.usage-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
+.tab { border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 16px; padding: 6px 12px; white-space: nowrap; font: inherit; cursor: pointer; }
+.tab.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.usage-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 10px 0; }
+.filter { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
+.filter select, .filter input { font: inherit; font-size: 14px; padding: 5px 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 12px 0; }
+.panel h2 { font-size: 15px; margin: 0 0 8px; }
+.panel h3 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); font-weight: 600; }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; }
+.stat { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; }
+.stat-label { font-size: 12px; color: var(--muted); }
+.stat-value { font-size: 22px; font-weight: 600; }
+.stat-sub { font-size: 12px; color: var(--muted); }
+.limits { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px; }
+.limit { border: 1px solid var(--line); border-left: 4px solid var(--fresh); border-radius: 8px; padding: 8px 10px; }
+.limit.aged { border-left-color: var(--aged); }
+.limit.expired { border-left-color: var(--expired); }
+.limit-name { font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.limit-pct { font-size: 22px; font-weight: 600; }
+.limit-bar { height: 6px; background: var(--line); border-radius: 3px; margin: 4px 0; }
+.limit-fill { height: 100%; background: var(--accent); border-radius: 3px; }
+.limit-sub { font-size: 12px; color: var(--muted); }
+.chart { margin: 14px 0; }
+.chart-title { font-size: 13px; font-weight: 600; margin-bottom: 4px; }
+.chart-canvas { display: block; width: 100%; touch-action: pan-y; }
+.chart-body { width: 100%; }
+.chart-legend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: 12px; color: var(--muted); margin-top: 4px; }
+.chart-legend-item i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 5px; }
+.chart-legend-item b { color: var(--ink); font-weight: 600; }
+.chart-empty, .note { color: var(--muted); font-size: 13px; }
+.error { color: var(--expired); padding: 8px 0; }
+.table-wrap { overflow-x: auto; margin: 6px 0; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 5px 8px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th { color: var(--muted); font-weight: 600; }
+tr.clickable { cursor: pointer; }
+tr.clickable:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.timeline { display: flex; height: 18px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
+.seg { min-width: 2px; background: var(--line); }
+.seg-working { background: var(--accent); }
+.seg-waiting_for_input { background: var(--aged); }
+.seg-idle { background: var(--fresh); }
+.seg-starting { background: #8a95a5; }
+.seg-ended { background: var(--expired); }
+@media (min-width: 800px) { .lab-usage .panel > .chart { max-width: 100%; } }

@@ -1,0 +1,2 @@
+socket	pane_pid	session_name	window_id	pane_id	pane_tty	@lab_lane	@lab_launch	@lab_generation
+lab-console	99961	lab-01jf2aaaaaaaaaaaaaaaaaaaaa	@8	%8	/dev/ttys018	01JF2AAAAAAAAAAAAAAAAAAAAA	01JF2BBBBBBBBBBBBBBBBBBBBB	1

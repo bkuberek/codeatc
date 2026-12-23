@@ -1,0 +1,8 @@
+{
+  "join_token": "01JF3GRANT0000000000000000.012345678901234567890123456789012345678901A",
+  "machine_id": "01JF4MACH1NE00000000000000",
+  "name": "beta",
+  "os": "linux",
+  "arch": "amd64",
+  "labd_version": "0.1.0"
+}

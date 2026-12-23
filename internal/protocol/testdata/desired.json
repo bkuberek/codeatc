@@ -1,0 +1,46 @@
+{
+  "rev": 4190,
+  "accept_launches": true,
+  "projects": [
+    {"id": "01JE0PR0JECT00000000000000", "slug": "configuration", "repo_url": "git@github.com:example/configuration.git",
+     "checkout_path": "/home/user/development/example/configuration", "default_branch": "main", "repository": "configuration",
+     "repositories": [
+       {"id": "01JE0PR0JECT00000000000000", "slug": "configuration", "repo_url": "git@github.com:example/configuration.git",
+        "checkout_path": "/home/user/development/example/configuration", "default_branch": "main"},
+       {"id": "01JE0REP0S1T0RY00000000000", "slug": "tools", "repo_url": "git@github.com:example/tools.git",
+        "checkout_path": "/home/user/development/example/configuration/tools", "default_branch": "main"}
+     ]}
+  ],
+  "launches": [{
+    "launch_id": "01JF6SPAWN0000000000000000", "lane_id": "01JF6SPAWN0000000000000000", "generation": 1,
+    "provider": "codex", "role": "worker",
+    "project": {"id": "01JE0PR0JECT00000000000000", "slug": "configuration", "repo_url": "git@github.com:example/configuration.git",
+                "checkout_path": "/home/user/development/example/configuration", "default_branch": "main", "repository": "configuration"},
+    "mode": "worktree",
+    "worktree": {"path": "/home/user/development/.worktrees/configuration/configuration/01JF6SPAWN0000000000000000", "branch": "lab/cfg-42", "base_ref": "origin/main"},
+    "issue_ref": "cfg-42", "beads_issue": "cfg-42",
+    "prompt": "Implement cfg-42 and open a pull request.",
+    "model": "", "permission_mode": "default",
+    "add_dirs": ["/home/user/development/example/tools"],
+    "codex_config": {"project_root_markers": [".git", "go.mod"]},
+    "resume_provider_session_id": "",
+    "coordinator_lane_id": "01JE9C00RD0000000000000000",
+    "requested_at": 1765690005000, "expires_at": 1765690605000
+  }],
+  "stops": [{"lane_id": "01JF2SESS10N00000000000000", "generation": 2, "kind": "managed", "tmux_target": "lab-01jf2sess10n00000000000000:@1.%1", "pid": 41522,
+             "process_started_at": 1765600000000, "mode": "graceful", "observed_confirmed": false,
+             "requested_at": 1765690007000}],
+  "messages": [{"id": "01JF7MESSAGE00000000000000", "lane_id": "01JF2SESS10N00000000000000", "generation": 2, "provider_session_id": "6f1c0000-0000-4000-8000-000000000000",
+                "thread_id": "01JF7MESSAGE00000000000000",
+                "from": {"kind": "session", "id": "01JE9C00RD0000000000000000", "name": "configuration coordinator",
+                         "address": "coordinator:configuration", "provider": "claude", "machine": "alpha"},
+                "kind": "instruction", "reply_to": "", "body": "Please rebase on origin/main.", "age_ms": 1200,
+                "stale_after_ms": 600000, "expire_after_ms": 3600000,
+                "attachments": [{"id": "01JF7ATTACHMENT00000000000", "filename": "screenshot.png", "media_type": "image/png", "size_bytes": 251187,
+                                 "sha256": "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"}]}],
+  "relays": [{"relay_id": "01JF8RE7AY0000000000000000", "kind": "attach", "lane_id": "01JF2SESS10N00000000000000", "generation": 2,
+              "tmux_socket": "/tmp/tmux-1000/lab-console", "tmux_console": true, "tmux_target": "lab-01jf2sess10n00000000000000:@1.%1", "read_only": false,
+              "cols": 120, "rows": 40, "expires_at": 1765690020000}],
+  "worktree_removals": [{"lane_id": "01JD0DEAD5ESS0000000000000", "path": "/home/user/development/.worktrees/configuration/01JD0DEAD5ESS0000000000000", "force": false}],
+  "commands": [{"id": "01JFACMD000000000000000000", "lane_id": "01JF2SESS10N00000000000000", "generation": 2, "command": "/compact", "text": "/compact keep the test plan", "expires_at": 1765691805000}]
+}

@@ -1,0 +1,18 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "registry.json",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 54,
+  "case": "tmux-mismatch",
+  "os": "darwin",
+  "note": "the registry's tmux field names another pane than the ancestor walk finds: the walk wins, with the warning tmux_mismatch",
+  "synthetic": true,
+  "derived_from": "idle"
+}

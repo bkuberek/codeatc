@@ -1,0 +1,60 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620340000,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 207,
+            "process_started_at": 1762620333000,
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "state": "starting",
+            "state_source": "process",
+            "state_at": 1762620340000,
+            "started_at": 1762620333000,
+            "last_activity_at": 1762620333000
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620371000,
+          "lane_id": "01HF7YAT00000000000000006F",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT00000000000000006F",
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 207,
+            "process_started_at": 1762620333000,
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "state": "starting",
+            "state_source": "process",
+            "state_at": 1762620340000,
+            "started_at": 1762620333000,
+            "last_activity_at": 1762620333000,
+            "warnings": [
+              "no_registry"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

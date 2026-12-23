@@ -1,0 +1,11 @@
+{{define "tracker.goal"}}Work through the ready issues of the Beads database, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- Beads database: {{if eq .Tracker.Ref ".beads"}}the checkout's own .beads{{else}}{{.Tracker.Ref}}{{end}}{{end}}
+{{define "tracker.launch_arg"}}Beads issue, {{end}}
+{{define "tracker.find"}}1. Read bd ready for the project.
+2. Choose an issue and claim it in Beads (bd update <id> --claim, or the equivalent in the installed version).
+{{end}}
+{{define "tracker.launch"}}the issue, a branch named <issue-id>-<slug>{{end}}
+{{define "tracker.progress"}}records progress in Beads, {{end}}
+{{define "tracker.close"}} Then close the Beads issue.{{end}}
+{{define "tracker.rule"}} and Beads database{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the issue, a state and a one-line note at each milestone{{end}}

@@ -1,0 +1,19 @@
+{
+  "daily": [
+    {
+      "date": "2026-12-12",
+      "inputTokens": 900000, "cachedInputTokens": 700000, "outputTokens": 30000, "reasoningOutputTokens": 12000,
+      "totalTokens": 930000, "costUSD": 2.4,
+      "models": {
+        "gpt-5.3-codex": {"inputTokens": 600000, "cachedInputTokens": 500000, "outputTokens": 20000, "reasoningOutputTokens": 8000, "totalTokens": 620000, "isFallback": false},
+        "gpt-5.2": {"inputTokens": 300000, "cachedInputTokens": 200000, "outputTokens": 10000, "reasoningOutputTokens": 4000, "totalTokens": 310000, "isFallback": false}
+      }
+    },
+    {
+      "date": "2026-12-13",
+      "inputTokens": 1000, "cachedInputTokens": 400, "outputTokens": 50, "reasoningOutputTokens": 0,
+      "totalTokens": 1050, "costUSD": 0.02
+    }
+  ],
+  "totals": {"inputTokens": 901000, "costUSD": 2.42}
+}

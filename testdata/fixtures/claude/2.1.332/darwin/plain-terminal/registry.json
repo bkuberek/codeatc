@@ -1,0 +1,25 @@
+{
+  "pid": 207,
+  "sessionId": "827c4ad6-ce54-4ea7-8d91-7715231a0439",
+  "cwd": "/home/user/p4a1f2b/p33c9ef",
+  "startedAt": 1762620333518,
+  "procStart": "Sat Nov  8 16:45:33 2025",
+  "version": "2.1.332",
+  "peerProtocol": 1,
+  "peerFeatures": [
+    "notify_idle",
+    "reply_across_default_dirs",
+    "artifact_yield"
+  ],
+  "kind": "interactive",
+  "entrypoint": "cli",
+  "pidDomain": "darwin",
+  "asksForConvertedSkills": true,
+  "messagingSocketPath": "/tmp/cc-socks/207.sock",
+  "name": "<redacted>",
+  "nameSource": "user",
+  "nameSince": 1762620333534,
+  "status": "idle",
+  "updatedAt": 1762620336118,
+  "statusUpdatedAt": 1762620336118
+}

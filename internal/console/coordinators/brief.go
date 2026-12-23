@@ -1,0 +1,444 @@
+package coordinators
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"text/template"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+//go:embed brief/core.tmpl
+var coreTemplate string
+
+//go:embed brief/role_core.tmpl
+var roleCoreTemplate string
+
+//go:embed brief/tracker_*.tmpl brief/memory_*.tmpl
+var fragments embed.FS
+
+// briefTool is a tracker or a memory as the brief reads it; Layout is a files tracker's layout (files or table), and
+// Root the root its reference is relative to, as text ("the folder notes"), empty for the home repository.
+type briefTool struct{ Kind, Ref, Layout, Root string }
+
+func executeBrief(source string, d briefData) (string, error) {
+	if source == "" {
+		source = coreTemplate
+	}
+	var tools []string
+	if d.Tracker.Kind == "beads" {
+		tools = append(tools, "bd")
+	}
+	if d.Memory.Kind == "engram" {
+		tools = append(tools, "Engram")
+	}
+	d.DirectTools = strings.Join(tools, " and ")
+	tmpl, err := template.New("brief").ParseFS(fragments, "brief/tracker_"+d.Tracker.Kind+".tmpl", "brief/memory_"+d.Memory.Kind+".tmpl")
+	if err == nil {
+		tmpl, err = tmpl.Parse(source)
+	}
+	var b strings.Builder
+	if err == nil {
+		err = tmpl.Execute(&b, d)
+	}
+	if err != nil {
+		return "", protocol.Invalid("brief_template: %s", err)
+	}
+	return b.String(), nil
+}
+
+// briefData is what the template reads.
+type briefData struct {
+	Name, Slug, Machine, Home, DefaultBranch, Goal, DirectTools, MemoryFloor string
+	Autonomy, AutonomyText, MergePolicy, MergeText, CycleMerge               string
+	Machines, MachineCaps, CWD, Branch                                       string
+	Repositories                                                             []briefRepository
+	Folders                                                                  []briefFolder
+	Generation, MaxWorkers, LaunchesPerHour, Ceiling                         int
+	Tracker, Memory                                                          briefTool
+	Supervised, Adopted                                                      bool
+	// Roles are the project's roles, for the coordinator's Roles section, and Reviewer the reviewer role's address,
+	// empty without one (roles.md, "The brief"). Role is the role a role brief is for.
+	Roles    []briefRoleEntry
+	Reviewer string
+	Role     briefRole
+}
+
+// briefRoleEntry is one role of the project as the coordinator's brief lists it.
+type briefRoleEntry struct {
+	Slug, Name, Description, Address, Lifecycle string
+	CoordinatorMayStart, Reviews                bool
+}
+
+// briefRole is the role a role brief is for: who it is, where it runs, and to whom it answers.
+type briefRole struct {
+	Slug, Name, Description, Address, Instructions, Lifecycle string
+	HomeKind, Home, Mode, Path, AnswersTo                     string
+	Reviews                                                   bool
+}
+
+// briefPlace is where the coordinator a brief is for runs. A coordinator the console launches runs on the project's
+// coordinator machine, in the checkout of the home repository; a session the owner adopted runs where it already
+// runs, on any machine and in any directory.
+type briefPlace struct {
+	// machine is the machine whose checkout paths the brief lists; zero when the console does not know it.
+	machine store.Machine
+	// machineName names it, or names the machine the console would launch on when it is not enrolled.
+	machineName string
+	generation  int
+	adopted     bool
+	cwd, branch string
+}
+
+// launchPlace is where the console launches the project's coordinator: its coordinator machine, the default
+// coordinator machine, or the only live machine; with none, the brief says that none is set. It reads through q, so
+// a brief rendered inside a transaction sees the project and machines of that transaction.
+func launchPlace(ctx context.Context, q *store.Queries, p store.Project, generation int) (briefPlace, error) {
+	place := briefPlace{machineName: "(no coordinator machine set)", generation: generation}
+	machine, err := coordinatorMachine(ctx, q, p)
+	if err == nil {
+		place.machine, place.machineName = machine, machine.Name
+		return place, nil
+	}
+	var refused *protocol.Error
+	if !errors.As(err, &refused) {
+		return place, err
+	}
+	return place, nil
+}
+
+// sessionPlace is where a session the owner adopts runs.
+func (m *Module) sessionPlace(ctx context.Context, s store.Session) (briefPlace, error) {
+	machine, err := m.st.GetMachine(ctx, s.MachineID)
+	if err != nil {
+		return briefPlace{}, err
+	}
+	return briefPlace{
+		machine: machine, machineName: machine.Name, generation: s.Generation, adopted: true,
+		cwd: deref(s.CWD), branch: deref(s.Branch),
+	}, nil
+}
+
+// briefRepository is one repository of the project as the brief lists it, with its checkout path on the
+// coordinator's machine.
+type briefRepository struct {
+	Slug, Name, RepoURL, DefaultBranch, Path string
+	Home                                     bool
+}
+
+// briefFolder is one folder of the project as the brief lists it (folders.md, "The brief"): its path on the
+// coordinator's machine, or the machines where it has one. Description has each line after the first indented under
+// its folder.
+type briefFolder struct {
+	Slug, Name, Purpose, Description, Path, Elsewhere, Access, Manager string
+	Writable, GitPush                                                  bool
+}
+
+// briefFolders lists the project's folders by slug, with their paths on the machine the session runs on, whether a
+// session of the role (its ID; empty for the coordinator) may write each, and each one's manager by address.
+func briefFolders(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, names map[string]string, roleID string, roles []store.Role) ([]briefFolder, error) {
+	folders, err := q.ListFolders(ctx, p.ID)
+	if err != nil || len(folders) == 0 {
+		return nil, err
+	}
+	managers := map[string]string{}
+	for _, r := range roles {
+		managers[r.ID] = protocol.RoleAddress(r.Slug, p.Slug)
+	}
+	ids := make([]string, 0, len(folders))
+	for _, f := range folders {
+		ids = append(ids, f.ID)
+	}
+	paths, err := q.ListFolderPaths(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]briefFolder, 0, len(folders))
+	for _, f := range folders {
+		b := briefFolder{
+			Slug: f.Slug, Name: f.Name, Purpose: f.Purpose, Access: f.Access, Writable: f.WritableBy(roleID), GitPush: f.GitPush,
+			Manager:     managers[deref(f.ManagerRoleID)],
+			Description: strings.ReplaceAll(strings.TrimSpace(f.Description), "\n", "\n    "),
+		}
+		var elsewhere []string
+		for _, path := range paths {
+			switch {
+			case path.FolderID != f.ID:
+			case machine.ID != "" && path.MachineID == machine.ID:
+				b.Path = path.Path
+			case names[path.MachineID] != "":
+				elsewhere = append(elsewhere, names[path.MachineID])
+			}
+		}
+		slices.Sort(elsewhere)
+		b.Elsewhere = strings.Join(elsewhere, ", ")
+		if b.Elsewhere == "" {
+			b.Elsewhere = "no machine yet"
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// trackerRoot is the text of a files tracker's root for the brief: empty for the home repository, else the folder or
+// repository its config names.
+func trackerRoot(t briefTool, config json.RawMessage, folders []briefFolder) string {
+	if t.Kind != protocol.TrackerFiles {
+		return ""
+	}
+	c, err := protocol.ParseTrackerConfig(t.Kind, config)
+	if err != nil || c.Root == "" {
+		return ""
+	}
+	if slices.ContainsFunc(folders, func(f briefFolder) bool { return f.Slug == c.Root }) {
+		return "the folder " + c.Root
+	}
+	return "the repository " + c.Root
+}
+
+// briefRepositories lists the project's repositories, the home one first, with their checkout paths on the machine
+// the coordinator runs on (none when the machine is zero), and returns the home one's slug and default branch.
+func briefRepositories(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine) (repos []briefRepository, home, branch string, err error) {
+	list, err := q.ListRepositories(ctx, p.ID)
+	if err != nil {
+		return nil, "", "", err
+	}
+	homeRepo, err := q.HomeRepository(ctx, p)
+	if err != nil && !errors.Is(err, store.ErrNotFound) {
+		return nil, "", "", err
+	}
+	for _, r := range list {
+		path := "a path the console does not know yet"
+		if machine.ID != "" {
+			found, ok, err := q.RepositoryCheckoutPath(ctx, r, machine.ID, machine.Home())
+			if err != nil {
+				return nil, "", "", err
+			}
+			if ok {
+				path = found
+			}
+		}
+		b := briefRepository{Slug: r.Slug, Name: r.Name, RepoURL: r.RepoURL, DefaultBranch: r.DefaultBranch, Path: path, Home: r.ID == homeRepo.ID}
+		if b.Home {
+			repos = append([]briefRepository{b}, repos...)
+			home, branch = r.Slug, r.DefaultBranch
+		} else {
+			repos = append(repos, b)
+		}
+	}
+	return repos, home, branch, nil
+}
+
+// brief renders the coordinator brief of a project for a generation of a coordinator the console launches.
+func (m *Module) brief(ctx context.Context, p store.Project, generation int) (string, error) {
+	return m.renderBrief(ctx, m.st.Queries, p, briefPlace{generation: generation})
+}
+
+// openingPrompt is what a new coordinator of the project gets when the owner gives no prompt: the project's
+// coordinator prompt, or the coordinator brief when the owner saved none.
+func (m *Module) openingPrompt(ctx context.Context, p store.Project, generation int) (string, error) {
+	if own := strings.TrimSpace(p.CoordinatorPrompt); own != "" {
+		return own, nil
+	}
+	return m.brief(ctx, p, generation)
+}
+
+// adoptedBrief renders the coordinator brief of a project for a session the owner makes its coordinator, from where
+// the session runs.
+func (m *Module) adoptedBrief(ctx context.Context, p store.Project, s store.Session) (string, error) {
+	place, err := m.sessionPlace(ctx, s)
+	if err != nil {
+		return "", err
+	}
+	return m.renderBrief(ctx, m.st.Queries, p, place)
+}
+
+// renderBrief renders the coordinator brief of a project for a coordinator that runs at place.
+func (m *Module) renderBrief(ctx context.Context, q *store.Queries, p store.Project, place briefPlace) (string, error) {
+	if !place.adopted {
+		var err error
+		if place, err = launchPlace(ctx, q, p, place.generation); err != nil {
+			return "", err
+		}
+	}
+	d, err := briefDataFor(ctx, q, p, place, "")
+	if err != nil {
+		return "", err
+	}
+	return executeBrief(p.BriefTemplate, d)
+}
+
+// briefDataFor is what a brief of the project reads, for a session that runs at place: the coordinator's (roleID
+// empty) or a role's, which sees the folders it may write.
+func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place briefPlace, roleID string) (briefData, error) {
+	live, err := q.ListMachines(ctx, false)
+	if err != nil {
+		return briefData{}, err
+	}
+	names := make(map[string]string, len(live))
+	for _, machine := range live {
+		names[machine.ID] = machine.Name
+	}
+	settings, err := q.GetSettings(ctx)
+	if err != nil {
+		return briefData{}, err
+	}
+	var allowed []string
+	for _, id := range p.AllowedMachineIDs {
+		if names[id] != "" {
+			allowed = append(allowed, names[id])
+		}
+	}
+	slices.Sort(allowed)
+	machines := strings.Join(allowed, ", ")
+	if machines == "" {
+		machines = "none yet; ask the owner which machines this project may use"
+	}
+	repos, home, branch, err := briefRepositories(ctx, q, p, place.machine)
+	if err != nil {
+		return briefData{}, err
+	}
+	if home == "" {
+		home, branch = "(none yet)", "main"
+	}
+	roles, err := q.ListRoles(ctx, p.ID)
+	if err != nil {
+		return briefData{}, err
+	}
+	folders, err := briefFolders(ctx, q, p, place.machine, names, roleID, roles)
+	if err != nil {
+		return briefData{}, err
+	}
+	tracker := trackerOf(p)
+	tracker.Root = trackerRoot(tracker, p.TrackerConfig, folders)
+	d := briefData{
+		Name: p.Name, Slug: p.Slug, Machine: place.machineName, Home: home, DefaultBranch: branch, Goal: strings.TrimSpace(p.CoordinatorBrief),
+		Repositories: repos, Folders: folders, Tracker: tracker, Memory: briefTool{Kind: p.MemoryKind, Ref: deref(p.MemoryRef)}, Autonomy: p.Autonomy,
+		MergePolicy: p.MergePolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
+		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
+		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
+		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch,
+	}
+	for _, r := range roles {
+		entry := briefRoleEntry{
+			Slug: r.Slug, Name: r.Name, Description: r.Description, Address: protocol.RoleAddress(r.Slug, p.Slug),
+			Lifecycle: r.Lifecycle, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+		}
+		d.Roles = append(d.Roles, entry)
+		if r.Reviews {
+			d.Reviewer = entry.Address
+		}
+	}
+	switch p.Autonomy {
+	case store.AutonomySupervised:
+		d.AutonomyText = "Each atc_launch becomes an approval request in the owner's inbox; it proceeds when the owner approves it, and expires after 2 hours."
+	case store.AutonomyAutonomous:
+		d.AutonomyText = "Your launches proceed within the limits below."
+	default:
+		d.AutonomyText = "Only the owner launches; your atc_launch calls are refused."
+	}
+	switch {
+	case p.MergePolicy == store.MergeCoordinatorAfterReview && d.Reviewer != "":
+		d.MergeText = "You may merge a pull request only after an approving review from a session of the reviewer role (" + d.Reviewer +
+			") of the other provider, recorded on the pull request, with green CI where the repository has it. Check the review on the pull request itself, not in a message."
+		d.CycleMerge = "Once the reviewer's approving review is on the pull request and CI is green where the repository has it, merge it and tell the owner."
+	case p.MergePolicy == store.MergeCoordinatorAfterReview:
+		d.MergeText = "You may merge a pull request only after an approving review from a worker of the other provider, with green CI where the repository has it."
+		d.CycleMerge = "Once the other provider's worker approved the pull request and CI is green where the repository has it, merge it and tell the owner."
+	default:
+		d.MergeText = "The owner merges every pull request; you never merge."
+		d.CycleMerge = "Report the reviewed pull request to the owner, who merges it."
+	}
+	return d, nil
+}
+
+// roleBrief renders the brief of a session of a role that runs on the machine (roles.md, "The brief"): role_core.tmpl
+// with the project's tracker and memory fragments. A project's brief_template replaces the coordinator's core only.
+func (m *Module) roleBrief(ctx context.Context, q *store.Queries, p store.Project, r store.Role, machine store.Machine, generation int) (string, error) {
+	place := briefPlace{machine: machine, machineName: machine.Name, generation: generation}
+	d, err := briefDataFor(ctx, q, p, place, r.ID)
+	if err != nil {
+		return "", err
+	}
+	answersTo := protocol.AddressCoordinator + p.Slug
+	if p.Autonomy == store.AutonomyManual {
+		answersTo = protocol.AddressOwner
+	}
+	d.Role = briefRole{
+		Slug: r.Slug, Name: r.Name, Description: r.Description, Address: protocol.RoleAddress(r.Slug, p.Slug),
+		Instructions: strings.TrimSpace(r.Instructions), Lifecycle: r.Lifecycle, HomeKind: r.HomeKind, Mode: r.Mode,
+		AnswersTo: answersTo, Reviews: r.Reviews,
+	}
+	switch r.HomeKind {
+	case protocol.HomeFolder:
+		f, err := q.GetFolder(ctx, r.HomeID)
+		if err != nil {
+			return "", err
+		}
+		d.Role.Home, d.Role.Path = f.Slug, "a path the console does not know on "+machine.Name
+		for i, bf := range d.Folders {
+			if bf.Slug == f.Slug {
+				if bf.Path != "" {
+					d.Role.Path = bf.Path
+				}
+				// Its home folder first.
+				d.Folders = append(append([]briefFolder{bf}, d.Folders[:i]...), d.Folders[i+1:]...)
+				break
+			}
+		}
+	default:
+		repo, err := q.GetRepository(ctx, r.HomeID)
+		if err != nil {
+			return "", err
+		}
+		d.Role.Home, d.Role.Path = repo.Slug, "a path the console does not know on "+machine.Name
+		for _, br := range d.Repositories {
+			if br.Slug == repo.Slug {
+				d.Role.Path = br.Path
+			}
+		}
+	}
+	return executeBrief(roleCoreTemplate, d)
+}
+
+// machineCapsText lists the workers each machine takes, across every project: each live machine with a cap of its
+// own as "<name> <cap>", highest first and then by name, followed by "any other <default_worker_cap>"
+// (coordinators.md, "The brief").
+func machineCapsText(machines []store.Machine, s store.Settings) string {
+	own := make([]store.Machine, 0, len(machines))
+	for _, machine := range machines {
+		if machine.WorkerCap != nil && !machine.Revoked() {
+			own = append(own, machine)
+		}
+	}
+	slices.SortFunc(own, func(a, b store.Machine) int {
+		if *a.WorkerCap != *b.WorkerCap {
+			return *b.WorkerCap - *a.WorkerCap
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	parts := make([]string, 0, len(own)+1)
+	for _, machine := range own {
+		parts = append(parts, fmt.Sprintf("%s %d", machine.Name, *machine.WorkerCap))
+	}
+	parts = append(parts, fmt.Sprintf("any other %d", s.DefaultWorkerCap))
+	return strings.Join(parts, ", ")
+}
+
+// trackerOf is the project's tracker as the brief reads it.
+func trackerOf(p store.Project) briefTool {
+	t := briefTool{Kind: p.TrackerKind, Ref: deref(p.TrackerRef)}
+	if p.TrackerKind == protocol.TrackerFiles {
+		t.Layout = protocol.LayoutFiles
+		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil && config.TableLayout() {
+			t.Layout = protocol.LayoutTable
+		}
+	}
+	return t
+}

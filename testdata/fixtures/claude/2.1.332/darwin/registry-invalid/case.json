@@ -1,0 +1,24 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "cwd.txt",
+    "ps.txt",
+    "registry.json",
+    "tmux-list-panes.txt",
+    "transcript.jsonl"
+  ],
+  "transcript_lines": 54,
+  "case": "registry-invalid",
+  "os": "darwin",
+  "note": "the registry file has a pid of the wrong type: it is rejected, and the newest transcript of the process's directory decides, with the warning registry_invalid",
+  "synthetic": true,
+  "derived_from": "idle",
+  "invalid_registry": {
+    "pid": 207,
+    "cwd": "/home/user/p4a1f2b/p33c9ef",
+    "session_id": "827c4ad6-ce54-4ea7-8d91-7715231a0439"
+  }
+}

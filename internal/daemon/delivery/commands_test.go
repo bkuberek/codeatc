@@ -1,0 +1,155 @@
+package delivery_test
+
+import (
+	"context"
+	"encoding/json"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/delivery"
+	"github.com/bkuberek/codeatc/internal/protocol"
+)
+
+// command makes the desired-state item of a coordinator's pending command for a lane.
+func command(lane, text string, expires time.Time) protocol.CommandItem {
+	return protocol.CommandItem{
+		ID: protocol.NewULID(), LaneID: lane, Generation: 1, Command: strings.Fields(text)[0], Text: text, ExpiresAt: expires.UnixMilli(),
+	}
+}
+
+func (e *env) applyAll(messages []protocol.MessageItem, commands ...protocol.CommandItem) {
+	e.t.Helper()
+	if err := e.d.Apply(context.Background(), protocol.DesiredState{Rev: 1, Messages: messages, Commands: commands}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+// typedReports lists the session.command_typed events atcd journaled.
+func (e *env) typedReports() []protocol.CommandTyped {
+	e.t.Helper()
+	events, err := e.journal.Pending(context.Background(), 0, 1000, 1<<24)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var out []protocol.CommandTyped
+	for _, ev := range events {
+		if ev.Type != protocol.EventSessionCommandTyped {
+			continue
+		}
+		var c protocol.CommandTyped
+		if err := json.Unmarshal(ev.Data, &c); err != nil {
+			e.t.Fatal(err)
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+func inPane(r *protocol.SessionRow) {
+	r.TmuxSocket, r.TmuxTarget = "/tmp/tmux-1000/default", "work:@1.%1"
+}
+
+// A pending command waits for the worker's prompt, holds back the worker's messages meanwhile, and is typed, then
+// Enter, the moment the worker is at its prompt; the messages follow it. A permission prompt is not a prompt.
+func TestACommandIsTypedAtThePromptBeforeTheMessagesOfItsLane(t *testing.T) {
+	e := newEnv(t)
+	s := e.claude("worker", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateWorking })
+	other := e.claude("other", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateWorking })
+	e.start()
+	cmd := command(s.lane, "/compact keep the plan", time.Now().Add(time.Hour))
+	held, free := message(s.lane, "after the compact"), message(other.lane, "not held")
+	e.applyAll([]protocol.MessageItem{held, free}, cmd)
+
+	// The other lane's message goes by its socket while its session works; this lane's waits with the command.
+	eventually(t, "the other lane's message", func() bool { return len(other.socket.lines()) == 1 })
+	e.source.change(s.lane, func(r *protocol.SessionRow) {
+		r.State, r.StateReason = protocol.StateWaitingForInput, protocol.StateReasonAwaitingPermission
+	})
+	time.Sleep(50 * time.Millisecond)
+	if got := s.socket.lines(); len(got) != 0 {
+		t.Fatalf("a message went before the command: %v", got)
+	}
+	if got := e.panes.all(); len(got) != 0 {
+		t.Fatalf("typed at a permission prompt: %v", got)
+	}
+
+	e.source.change(s.lane, func(r *protocol.SessionRow) { r.State, r.StateReason = protocol.StateIdle, "" })
+	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
+	if got, want := e.panes.all(), []string{"type work:@1.%1 /compact keep the plan", "keys work:@1.%1 Enter"}; !slices.Equal(got, want) {
+		t.Fatalf("typed %v, want %v", got, want)
+	}
+	if got := e.typedReports()[0]; got.CommandID != cmd.ID || got.Command != protocol.CommandCompact || got.Generation != 1 {
+		t.Fatalf("report = %+v", got)
+	}
+	eventually(t, "the held message", func() bool { return len(s.socket.lines()) == 1 })
+
+	// The snapshot still lists the command until the console has the report: it is not typed again, even after a
+	// restart.
+	e.applyAll(nil, cmd)
+	e.restart()
+	e.applyAll(nil, cmd)
+	time.Sleep(50 * time.Millisecond)
+	if got := e.panes.all(); len(got) != 2 || len(e.typedReports()) != 1 {
+		t.Fatalf("typed again: %v, reports %d", got, len(e.typedReports()))
+	}
+}
+
+// A command whose time is up, or whose worker moved to another generation, is dropped untyped and lets the lane's
+// messages go; one the snapshot no longer lists is let go as well.
+func TestACommandThatCannotBeTypedLetsTheMessagesGo(t *testing.T) {
+	e := newEnv(t)
+	expired := e.claude("expired", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateWorking })
+	moved := e.claude("moved", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateIdle; r.Generation = 2 })
+	withdrawn := e.claude("withdrawn", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateWorking })
+	e.start()
+	e.applyAll(
+		[]protocol.MessageItem{message(expired.lane, "a"), message(withdrawn.lane, "c")},
+		command(expired.lane, "/compact", time.Now().Add(-time.Second)),
+		command(moved.lane, "/clear", time.Now().Add(time.Hour)),
+		command(withdrawn.lane, "/compact", time.Now().Add(time.Hour)),
+	)
+	eventually(t, "the message of the expired command's lane", func() bool { return len(expired.socket.lines()) == 1 })
+	time.Sleep(50 * time.Millisecond)
+	if got := withdrawn.socket.lines(); len(got) != 0 {
+		t.Fatalf("a message went before a waiting command: %v", got)
+	}
+	e.applyAll([]protocol.MessageItem{message(withdrawn.lane, "c2")})
+	eventually(t, "the message once the command is withdrawn", func() bool { return len(withdrawn.socket.lines()) == 1 })
+	if got := e.panes.all(); len(got) != 0 || len(e.typedReports()) != 0 {
+		t.Fatalf("typed %v, reports %d", got, len(e.typedReports()))
+	}
+}
+
+// The command reaches a real tmux pane as typed text and Enter.
+func TestACommandIsTypedIntoARealTmuxPane(t *testing.T) {
+	tmux, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Skip("tmux is not installed")
+	}
+	e := newEnv(t)
+	socket := filepath.Join(e.dir, "tmux.sock")
+	if out, err := exec.Command(tmux, "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "120", "-y", "20", "cat").CombinedOutput(); err != nil {
+		t.Fatalf("start tmux: %v %s", err, out)
+	}
+	t.Cleanup(func() { _ = exec.Command(tmux, "-S", socket, "kill-server").Run() })
+	e.d = delivery.New(delivery.Config{
+		Home: e.home, Logger: e.host.log, Timing: daemon.Timing{Scale: scale}, Queue: e.queue.run,
+		Lookup: func(name string) (string, bool) { return tmux, name == "tmux" },
+	})
+	s := e.claude("worker", func(r *protocol.SessionRow) {
+		r.TmuxSocket, r.TmuxTarget, r.State = socket, "work:0.0", protocol.StateIdle
+	})
+	e.start()
+	e.applyAll(nil, command(s.lane, "/compact keep the plan", time.Now().Add(time.Hour)))
+	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
+	eventually(t, "the command and its echo in the pane", func() bool {
+		out, err := exec.Command(tmux, "-S", socket, "capture-pane", "-p", "-t", "work:0.0").Output()
+		// cat echoes the line once Enter submits it, so the text shows twice.
+		return err == nil && strings.Count(string(out), "/compact keep the plan") == 2
+	})
+}

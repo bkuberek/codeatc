@@ -1,0 +1,20 @@
+{
+  "provider": "codex",
+  "files": [
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 36,
+  "created_by_cli_version": "0.177.3",
+  "running_cli_version": "codex-cli 0.177.3",
+  "lock_present": true,
+  "lock_holder_pids": [
+    7970
+  ],
+  "case": "no-daemon-idle",
+  "os": "darwin",
+  "note": "--no-daemon TUI after an approved command; turn complete",
+  "normalized": "ps.txt normalized by T5: lstart converted from local time (UTC-5) to UTC; flags column added (--no-daemon on the lock holder)."
+}

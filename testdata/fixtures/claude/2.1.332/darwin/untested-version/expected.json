@@ -1,0 +1,128 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620341118,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 207,
+            "process_started_at": 1762620333000,
+            "provider_session_id": "827c4ad6-ce54-4ea7-8d91-7715231a0439",
+            "cwd": "/home/user/p4a1f2b/p33c9ef",
+            "branch": "<redacted>",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "claude-haiku-5-5",
+            "cli_version": "2.1.999",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1762620336118,
+            "started_at": 1762620333518,
+            "last_activity_at": 1762620336118,
+            "warnings": [
+              "untested_version"
+            ],
+            "messaging": {
+              "socket_path": "/tmp/cc-socks/207.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620372118,
+          "lane_id": "01HF7YAT00000000000000006F",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT00000000000000006F",
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 207,
+            "process_started_at": 1762620333000,
+            "provider_session_id": "827c4ad6-ce54-4ea7-8d91-7715231a0439",
+            "cwd": "/home/user/p4a1f2b/p33c9ef",
+            "branch": "<redacted>",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "claude-haiku-5-5",
+            "cli_version": "2.1.999",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1762620336118,
+            "started_at": 1762620333518,
+            "last_activity_at": 1762620336118,
+            "warnings": [
+              "untested_version"
+            ],
+            "messaging": {
+              "socket_path": "/tmp/cc-socks/207.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield"
+              ]
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1762620341118,
+          "lane_id": "01HF7YAT00000000000000006F",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "827c4ad6-ce54-4ea7-8d91-7715231a0439",
+            "method": "registry"
+          }
+        },
+        {
+          "type": "usage.session",
+          "occurred_at": 1762620341118,
+          "lane_id": "01HF7YAT00000000000000006F",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "model": "claude-haiku-5-5",
+            "input_tokens": 2,
+            "output_tokens": 140,
+            "cache_read_tokens": 27105,
+            "cache_creation_tokens": 29229,
+            "reasoning_tokens": 0,
+            "context_tokens": 56336,
+            "source": "transcript",
+            "context_used_tokens": 56336,
+            "context_window_tokens": 200000,
+            "context_pct": 28.17
+          }
+        }
+      ]
+    }
+  ]
+}

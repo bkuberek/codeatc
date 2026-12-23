@@ -1,0 +1,128 @@
+# Contributing to CodeATC
+
+Thank you for helping. This guide covers the toolchain, the checks a change must pass, and the workflow. Report security problems as [SECURITY.md](SECURITY.md) describes, not in a public issue or pull request.
+
+## Toolchain
+
+| Tool | Version | Needed for |
+|---|---|---|
+| Go | 1.26.12, pinned in `go.mod` and `mise.toml` | Everything. `mise install` in the repository installs it |
+| tmux | Any recent release | The tests of the tmux adapter, launching and attaching, which run against real tmux on a disposable socket |
+| Git and Perl | As shipped by macOS or your Linux distribution | `make hygiene` |
+| golangci-lint | v2.15, the version CI runs | `make lint` and `make fmt` |
+| Node.js | A release with the built-in test runner (`node --test`) | The web UI's unit tests |
+| Postgres server binaries (`initdb`, `pg_ctl`) | 16 or later | Optional: the suite on Postgres without a running server |
+| Chromium or Chrome | Any recent release | Optional: the browser tests |
+
+The release binaries build with `CGO_ENABLED=0`, so no C toolchain is needed.
+
+## Build
+
+```bash
+make build
+```
+
+The binaries `atc-tower`, `atcd` and `atc` are in `bin/`, with `lab`, a link to `atc` that the compatibility layer keeps until v0.4.0.
+
+## Tests
+
+### The Go suite
+
+```bash
+make test
+```
+
+`make test` runs `go test -race ./...`. On SQLite, the default, the whole suite needs only Go and tmux: each test gets a fresh SQLite file in its temporary directory. Tests that touch tmux or SSH run against real tmux and a disposable directory; a stub alone does not count as passing.
+
+### The suite on Postgres
+
+CI runs the whole suite a second time on Postgres. To do the same locally, use one of these:
+
+- **An existing server.** Set `ATC_TEST_DATABASE_URL` to a URL of a database the tests may use to create and drop their own databases:
+
+  ```bash
+  ATC_TEST_DATABASE_URL='postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' make test
+  ```
+
+- **A disposable cluster.** Set `ATC_TEST_BACKEND=postgres` with `initdb` and `pg_ctl` on your `PATH`. The tests start a cluster on a free loopback port and remove it when the test binary exits.
+
+On SQLite, the few tests about Postgres itself are skipped. On Postgres, a test that finds no server is skipped; set `ATC_TEST_REQUIRE_DATABASE=1`, as CI does, to make it fail instead. `internal/store/storetest` documents these variables.
+
+### The web UI
+
+```bash
+node --test web/app/*.test.js
+```
+
+### Browser tests
+
+The browser tests drive headless Chromium and sit behind the build tag `browser`:
+
+```bash
+go test -tags browser ./internal/integration/browser/
+```
+
+They find Chromium through `ATC_BROWSER_PATH`, then a Chromium or Chrome on your `PATH`, then Playwright's headless shell in its cache. Without a browser they are skipped; `ATC_BROWSER_TESTS=1` makes a missing browser fail the run.
+
+### Setup against real services
+
+`scripts/ci-setup-local.sh` runs `atc-tower setup local` against a real systemd user manager. It installs real user units for the user that runs it, so run it only on a throwaway machine or container, never on your own account.
+
+## Lint and format
+
+```bash
+make lint
+make fmt
+```
+
+## Hygiene check
+
+The repository carries no personal or private data: no home paths, no private network names, no private repository URLs. `make hygiene` runs `scripts/hygiene.sh` and lists every match. To check other paths, give them to the script:
+
+```bash
+scripts/hygiene.sh docs README.md
+```
+
+The script reads only files Git tracks, so `git add` a new file before you check it.
+
+- **Without a private denylist**, the check runs the generic rules only. Set `ATC_HYGIENE_DENYLIST=` (empty) to force that.
+- **With a private denylist**, it also matches your own terms: names, host names, private projects. Keep the file outside the repository, at `~/.config/codeatc/hygiene-denylist` or at the path in `ATC_HYGIENE_DENYLIST`. A match is reported by the rule's line number, never by the text it matched.
+
+[deployment.md, "Hygiene check"](docs/specs/deployment.md#hygiene-check) defines the rules and the denylist format. Tests and fixtures use placeholders: `/home/user/`, `console.example.ts.net`, `example/repo`, and machine names such as `alpha` and `beta`.
+
+## Fixtures for a new agent version
+
+Session discovery is tested against redacted captures of real Claude Code and Codex sessions in `testdata/fixtures/<provider>/<version>/<os>/<case>/`. To add a CLI version:
+
+1. Start a session of that version in tmux, and bring it to the state the case names (for example `idle` or `waiting-permission`).
+2. Capture it on the machine where it runs:
+
+   ```bash
+   atcd fixtures capture --provider claude --case idle --pid <claude pid> \
+     --out testdata/fixtures/claude/<version>/<os>/idle/
+   atcd fixtures capture --provider codex --case no-daemon-idle --thread <thread id> \
+     --out testdata/fixtures/codex/<version>/<os>/no-daemon-idle/
+   ```
+
+   The tool redacts by allowlist and runs the redaction check on its own output. Read every file it wrote before you commit it anyway.
+3. Add the version to `TestedVersions` in `internal/discovery/tested_versions.go`.
+4. Write the golden output with `go test ./internal/discovery/... -update`, read the diff, and run the suite again without `-update`.
+5. List the version in the README's tested versions.
+
+[session-discovery.md, "Test fixtures"](docs/specs/session-discovery.md#test-fixtures) defines the cases, the files of a case and the redaction rules.
+
+## Workflow
+
+- **Specs first.** The [specs](docs/specs/README.md) are the source of truth. When the code and a spec disagree, fix the code or update the spec in the same change; never leave them out of sync. A change in behavior starts with the spec.
+- **Branches.** Work on a feature branch and open a pull request against `main`.
+- **Commits.** Use [Conventional Commits](https://www.conventionalcommits.org/): `feat(console): ...`, `fix(atcd): ...`, `docs(specs): ...`, `test: ...`.
+- **Task records.** A task of more than a small fix gets a record in `odd/tasks/` and one commit, as [odd/README.md](odd/README.md) describes.
+- **Code from RopeShift.** Code copied from RopeShift keeps a header comment with its original path and commit.
+- **Secrets.** Never commit, print or log a secret, a provider credential, `~/.codex/auth.json`, or a file under `~/.claude/sessions/*.key`.
+
+Before you open a pull request, run:
+
+```bash
+make build test lint hygiene
+node --test web/app/*.test.js
+```

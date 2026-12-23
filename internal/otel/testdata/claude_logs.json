@@ -1,0 +1,31 @@
+{
+  "resourceLogs": [{
+    "resource": {"attributes": [
+      {"key": "service.name", "value": {"stringValue": "claude-code"}},
+      {"key": "organization.id", "value": {"stringValue": "org-1"}}
+    ]},
+    "scopeLogs": [{
+      "scope": {"name": "com.anthropic.claude_code.events"},
+      "logRecords": [
+        {"timeUnixNano": "1765689960000000000", "severityText": "INFO", "body": {"stringValue": "claude_code.api_request"},
+         "attributes": [
+           {"key": "event.name", "value": {"stringValue": "api_request"}},
+           {"key": "session.id", "value": {"stringValue": "6f1c0000-0000-4000-8000-000000000000"}},
+           {"key": "model", "value": {"stringValue": "claude-opus-5-5"}},
+           {"key": "input_tokens", "value": {"intValue": "1200"}},
+           {"key": "output_tokens", "value": {"intValue": "340"}},
+           {"key": "duration_ms", "value": {"intValue": "2100"}},
+           {"key": "user.email", "value": {"stringValue": "person@example.com"}}
+         ]},
+        {"timeUnixNano": "1765689961000000000", "body": {"stringValue": "claude_code.user_prompt"},
+         "attributes": [
+           {"key": "session.id", "value": {"stringValue": "6f1c0000-0000-4000-8000-000000000000"}},
+           {"key": "prompt_length", "value": {"intValue": "512"}},
+           {"key": "prompt", "value": {"stringValue": "DO NOT KEEP THIS PROMPT"}}
+         ]},
+        {"timeUnixNano": "1765689962000000000", "body": {"stringValue": "the assistant said something private"},
+         "attributes": [{"key": "session.id", "value": {"stringValue": "6f1c0000-0000-4000-8000-000000000000"}}]}
+      ]
+    }]
+  }]
+}

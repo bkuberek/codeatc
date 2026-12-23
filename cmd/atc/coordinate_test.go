@@ -1,0 +1,512 @@
+package main
+
+import (
+	"encoding/json"
+	"net"
+	"net/http"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/localapi"
+	"github.com/bkuberek/codeatc/internal/protocol"
+)
+
+// coordLabd is an atcd's local socket that answers the coordinator routes, over a real Unix socket.
+type coordLabd struct {
+	mu       sync.Mutex
+	launches []protocol.LabLaunch
+	switches []protocol.LabSwitch
+	commands []protocol.LabCommand
+	answers  []protocol.LabAnswer
+	stops    []protocol.LabStop
+	screens  []protocol.LabScreen
+}
+
+// handleLane is the lane every handle resolves to in the fake: the console resolves a handle, and the fake stands in.
+const handleLane = "01JFAHANDLE00000000000000"
+
+// resolvedLane is the lane a console would resolve the value to: a lane ID is itself, a handle is handleLane.
+func resolvedLane(ref string) string {
+	if protocol.LooksLikeULID(ref) {
+		return ref
+	}
+	return handleLane
+}
+
+// handleOf is the handle of a command's reply: the value when it was a handle, as the console's reply names it.
+func handleOf(ref string) string {
+	if protocol.LooksLikeULID(ref) {
+		return ""
+	}
+	return ref
+}
+
+func startCoordLabd(t *testing.T) *coordLabd {
+	t.Helper()
+	paths := stateDir(t)
+	if err := os.MkdirAll(paths.Dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	ln, err := net.Listen("unix", paths.Socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := &coordLabd{}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+localapi.PathHosts, func(w http.ResponseWriter, _ *http.Request) {
+		protocol.WriteJSON(w, http.StatusOK, protocol.Hosts{Hosts: []protocol.Host{{
+			Name: "beta", Status: "reachable", Workers: 1, WorkerCap: 3, Blocked: []string{},
+			Providers: []protocol.HostCLI{{Provider: "codex", SignIn: protocol.SignedIn, Windows: []protocol.HostWindow{}}},
+		}}})
+	})
+	mux.HandleFunc("POST "+localapi.PathLaunch, func(w http.ResponseWriter, r *http.Request) {
+		var in protocol.LabLaunch
+		if err := protocol.DecodeBody(w, r, &in); err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		f.mu.Lock()
+		f.launches = append(f.launches, in)
+		f.mu.Unlock()
+		if in.Machine == "gamma" {
+			protocol.WriteError(w, protocol.NewError(protocol.CodeLimitReached, "orion: gamma takes no worker now"))
+			return
+		}
+		protocol.WriteJSON(w, http.StatusCreated, protocol.LabLaunchReply{
+			Status: protocol.LabLaunched, LaunchID: in.LaunchID, LaneID: protocol.NewULID(), Machine: in.Machine,
+			Project: "orion", State: "pending", Generation: 1, Created: true,
+		})
+	})
+	mux.HandleFunc("POST "+localapi.PathStop, func(w http.ResponseWriter, r *http.Request) {
+		var in protocol.LabStop
+		if err := protocol.DecodeBody(w, r, &in); err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		f.mu.Lock()
+		f.stops = append(f.stops, in)
+		f.mu.Unlock()
+		protocol.WriteJSON(w, http.StatusOK, protocol.LabStopReply{LaneID: resolvedLane(in.LaneID), State: "working", StopMode: protocol.StopGraceful, Changed: true})
+	})
+	mux.HandleFunc("POST "+localapi.PathScreen, func(w http.ResponseWriter, r *http.Request) {
+		var in protocol.LabScreen
+		if err := protocol.DecodeBody(w, r, &in); err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		f.mu.Lock()
+		f.screens = append(f.screens, in)
+		f.mu.Unlock()
+		protocol.WriteJSON(w, http.StatusOK, protocol.LabScreenReply{
+			LaneID: in.LaneID, Generation: 2, State: "waiting_for_input", StateReason: protocol.StateReasonAwaitingPermission,
+			Lines: "Do you want to proceed?\n> 1. Yes\n  2. No",
+		})
+	})
+	mux.HandleFunc("POST "+localapi.PathAnswer, func(w http.ResponseWriter, r *http.Request) {
+		var in protocol.LabAnswer
+		if err := protocol.DecodeBody(w, r, &in); err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		f.mu.Lock()
+		f.answers = append(f.answers, in)
+		f.mu.Unlock()
+		protocol.WriteJSON(w, http.StatusOK, protocol.LabAnswerReply{LaneID: in.LaneID, Generation: 2})
+	})
+	mux.HandleFunc("POST "+localapi.PathCommand, func(w http.ResponseWriter, r *http.Request) {
+		var in protocol.LabCommand
+		if err := protocol.DecodeBody(w, r, &in); err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		f.mu.Lock()
+		f.commands = append(f.commands, in)
+		f.mu.Unlock()
+		if in.WhenIdle {
+			protocol.WriteJSON(w, http.StatusAccepted, protocol.LabCommandReply{
+				LaneID: resolvedLane(in.LaneID), Handle: handleOf(in.LaneID), Command: in.Command, Generation: 2, Queued: true, CommandID: "01JFACMD000000000000000000",
+				ExpiresAt:         time.Date(2026, time.December, 21, 12, 0, 0, 0, time.UTC).UnixMilli(),
+				ReplacedCommandID: "01JFACMD000000000000000001", ReplacedCommand: "/clear",
+			})
+			return
+		}
+		if in.Command == protocol.CommandClear {
+			protocol.WriteError(w, protocol.NewError(protocol.CodeBusy, "lane:%s is working, not at its prompt: try once the worker is idle", in.LaneID))
+			return
+		}
+		protocol.WriteJSON(w, http.StatusOK, protocol.LabCommandReply{LaneID: resolvedLane(in.LaneID), Handle: handleOf(in.LaneID), Command: in.Command, Generation: 2})
+	})
+	mux.HandleFunc("POST "+localapi.PathSwitch, func(w http.ResponseWriter, r *http.Request) {
+		var in protocol.LabSwitch
+		if err := protocol.DecodeBody(w, r, &in); err != nil {
+			protocol.WriteError(w, err)
+			return
+		}
+		f.mu.Lock()
+		f.switches = append(f.switches, in)
+		f.mu.Unlock()
+		if in.Switch == protocol.SwitchResume || (in.Switch == protocol.SwitchHandsOff && !*in.On) {
+			// What the console answers and atcd passes on (decision A13).
+			protocol.WriteError(w, protocol.NewError(protocol.CodeForbidden, "resuming a project and turning hands-off off are done in the console's page, not through atc: "+
+				"an agent can pass for the owner here, and a kill switch it could undo protects nothing"))
+			return
+		}
+		protocol.WriteJSON(w, http.StatusOK, protocol.Switches{HandsOff: in.On != nil && *in.On, Projects: []protocol.ProjectSwitch{{Slug: "orion"}}})
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	t.Cleanup(func() { _ = srv.Close() })
+	return f
+}
+
+func TestMCPCoordinatorTools(t *testing.T) {
+	f := startCoordLabd(t)
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_hosts","arguments":{}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"beta","provider":"codex","beads_issue":"al-3","branch":"al-3-fix","prompt":"Fix it."}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"gamma","provider":"claude","prompt":"Fix it."}}}`)
+	if len(answers) != 4 {
+		t.Fatalf("answers = %v", answers)
+	}
+	if text, isError := toolText(t, answers[1]); isError || !strings.Contains(text, `"name": "beta"`) {
+		t.Errorf("atc_hosts = %v %q", isError, text)
+	}
+	text, isError := toolText(t, answers[2])
+	if isError || !strings.HasPrefix(text, "launched lane:") || !strings.Contains(text, "on beta") {
+		t.Errorf("atc_launch = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[3]); !isError || !strings.Contains(text, "limit_reached") {
+		t.Errorf("a refused atc_launch = %v %q", isError, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.launches) != 2 || f.launches[0].IssueRef != "al-3" || f.launches[0].BeadsIssue != "al-3" || !protocol.ValidULID(f.launches[0].LaunchID) || f.launches[0].Project != "" {
+		t.Errorf("atcd got %+v", f.launches)
+	}
+}
+
+// atc launch passes -model, -name and the other flags to atcd as the launch.
+func TestLabLaunchFlags(t *testing.T) {
+	f := startCoordLabd(t)
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "-name", "alpha-app-reader", "Fix it.")
+	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
+		t.Fatalf("atc launch = %d %q %q", status, stdout, stderr)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
+		t.Errorf("atcd got %+v", f.launches)
+	}
+}
+
+// atc screen and atc answer, and their tools, read a worker's dialog and type the answer, and refuse a bad answer
+// before they ask.
+func TestLabScreenAndLabAnswerAndTheirTools(t *testing.T) {
+	f := startCoordLabd(t)
+	lane := protocol.NewULID()
+	status, stdout, stderr := atc("screen", "lane:"+lane, "-lines", "20")
+	if status != exitOK || !strings.HasPrefix(stdout, "Do you want to proceed?\n") {
+		t.Fatalf("atc screen = %d %q %q", status, stdout, stderr)
+	}
+	if status, _, _ := atc("screen", lane, "-lines", "301"); status != exitUsage {
+		t.Errorf("atc screen -lines 301 = %d", status)
+	}
+	if status, stdout, stderr := atc("answer", lane, "-key", "Down"); status != exitOK || stdout != "typed keys Down at lane:"+lane+" (generation 2)\n" {
+		t.Errorf("atc answer -key = %d %q %q", status, stdout, stderr)
+	}
+	if status, _, _ := atc("answer", lane, "-key", "1", "also", "text"); status != exitUsage {
+		t.Errorf("atc answer with a key and text = %d", status)
+	}
+	if status, _, _ := atc("answer", lane); status != exitUsage {
+		t.Errorf("atc answer with nothing to type = %d", status)
+	}
+	if status, _, _ := atc("answer", lane, "-enter", "yes", "please"); status != exitOK {
+		t.Errorf("atc answer text = %d", status)
+	}
+
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"atc_screen","arguments":{"lane_id":"`+lane+`"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_answer","arguments":{"lane_id":"`+lane+`","key":"1"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"atc_answer","arguments":{"lane_id":"`+lane+`","text":"x","key":"1"}}}`)
+	if text, isError := toolText(t, answers[0]); isError || !strings.Contains(text, "waiting_for_input (awaiting_permission)") || !strings.Contains(text, "2. No") {
+		t.Errorf("atc_screen = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[1]); isError || text != "typed keys 1 at lane:"+lane+" (generation 2)" {
+		t.Errorf("atc_answer = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[2]); !isError || !strings.Contains(text, "text or presses keys, not both") {
+		t.Errorf("atc_answer with text and key = %v %q", isError, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.answers) != 3 || f.answers[0].Key != "Down" || f.answers[1].Text != "yes please" || !f.answers[1].Enter || f.answers[2].Key != "1" {
+		t.Errorf("atcd got %+v", f.answers)
+	}
+}
+
+// atc command and atc_command send a command of the list to atcd, with the words after it as its instructions, and
+// refuse anything else before they ask.
+func TestLabCommandAndTheTool(t *testing.T) {
+	f := startCoordLabd(t)
+	lane := protocol.NewULID()
+	status, stdout, stderr := atc("command", "lane:"+lane, "/compact", "keep", "the", "plan")
+	if status != exitOK || stdout != "typed /compact at the prompt of lane:"+lane+" (generation 2)\n" {
+		t.Fatalf("atc command = %d %q %q", status, stdout, stderr)
+	}
+	if status, _, stderr := atc("command", lane, "/model", "opus"); status != exitUsage || !strings.Contains(stderr, "/compact (with optional instructions), /clear and /rename") {
+		t.Errorf("atc command /model = %d %q", status, stderr)
+	}
+	if status, _, stderr := atc("command", lane, "/clear"); status != exitFailure || !strings.Contains(stderr, "busy") {
+		t.Errorf("a refused atc command = %d %q", status, stderr)
+	}
+
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"`+lane+`","command":"/new"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"`+lane+`","command":"/clear","instructions":"x"}}}`)
+	if text, isError := toolText(t, answers[0]); isError || text != "typed /new at the prompt of lane:"+lane+" (generation 2)" {
+		t.Errorf("atc_command = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[1]); !isError || !strings.Contains(text, "only /compact and /rename take instructions") {
+		t.Errorf("atc_command with instructions to /clear = %v %q", isError, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.commands) != 3 || f.commands[0].LaneID != lane || f.commands[0].Instructions != "keep the plan" || f.commands[2].Command != "/new" {
+		t.Errorf("atcd got %+v", f.commands)
+	}
+}
+
+// atc command --when-idle and atc_command's when_idle queue the command with its timeout, and say what it replaced;
+// a timeout without when_idle, or out of its range, is refused before atcd is asked.
+func TestLabCommandWhenIdle(t *testing.T) {
+	f := startCoordLabd(t)
+	lane := protocol.NewULID()
+	status, stdout, stderr := atc("command", "--when-idle", "--timeout", "45m", lane, "/compact", "keep", "it")
+	if status != exitOK || !strings.Contains(stdout, "queued /compact for lane:"+lane) || !strings.Contains(stdout, time.Date(2026, time.December, 21, 12, 0, 0, 0, time.UTC).Local().Format(time.RFC3339)) ||
+		!strings.Contains(stdout, "it replaced /clear (command 01JFACMD000000000000000001)") {
+		t.Fatalf("atc command --when-idle = %d %q %q", status, stdout, stderr)
+	}
+	for _, args := range [][]string{
+		{"command", "--timeout", "45m", lane, "/compact"},
+		{"command", "--when-idle", "--timeout", "30s", lane, "/compact"},
+		{"command", "--when-idle", "--timeout", "25h", lane, "/compact"},
+		{"command", "--when-idle", lane, "/rename", "x"},
+	} {
+		if status, _, stderr := atc(args...); status != exitUsage {
+			t.Errorf("atc %v = %d %q, want a usage error", args, status, stderr)
+		}
+	}
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"`+lane+`","command":"/clear","when_idle":true,"timeout":"2h"}}}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"`+lane+`","command":"/clear","when_idle":true,"timeout":"soon"}}}`)
+	if text, isError := toolText(t, answers[0]); isError || !strings.HasPrefix(text, "queued /clear for lane:"+lane) {
+		t.Errorf("atc_command when_idle = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[1]); !isError || !strings.Contains(text, "not a duration") {
+		t.Errorf("atc_command with a bad timeout = %v %q", isError, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.commands) != 2 || !f.commands[0].WhenIdle || f.commands[0].TimeoutMs != (45*time.Minute).Milliseconds() ||
+		f.commands[0].Instructions != "keep it" || !f.commands[1].WhenIdle || f.commands[1].TimeoutMs != (2*time.Hour).Milliseconds() {
+		t.Errorf("atcd got %+v", f.commands)
+	}
+}
+
+func TestHandsOffCommand(t *testing.T) {
+	f := startCoordLabd(t)
+	status, stdout, stderr := atc("hands-off", "on")
+	if status != exitOK || !strings.Contains(stdout, "hands-off  on") {
+		t.Fatalf("atc hands-off on = %d %q %q", status, stdout, stderr)
+	}
+	if len(f.switches) != 1 || f.switches[0].Switch != protocol.SwitchHandsOff || !*f.switches[0].On {
+		t.Errorf("atcd got %+v", f.switches)
+	}
+	if status, _, _ := atc("hands-off", "maybe"); status != exitUsage {
+		t.Errorf("atc hands-off maybe = %d, want usage", status)
+	}
+}
+
+// atc resume and atc hands-off off are still sent, so a caller learns where to go: the console refuses them, and
+// atc prints its message (decision A13).
+func TestSwitchesThatLetThingsRunAgainPrintTheConsolesRefusal(t *testing.T) {
+	f := startCoordLabd(t)
+	for _, args := range [][]string{{"resume", "orion"}, {"hands-off", "off"}} {
+		status, stdout, stderr := atc(args...)
+		if status != exitFailure || stdout != "" || !strings.Contains(stderr, "forbidden: resuming a project and turning hands-off off are done in the console's page") {
+			t.Errorf("atc %v = %d %q %q", args, status, stdout, stderr)
+		}
+	}
+	if status, stdout, _ := atc("pause", "orion"); status != exitOK || !strings.Contains(stdout, "orion") {
+		t.Errorf("atc pause orion = %d %q", status, stdout)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.switches) != 3 || f.switches[0].Switch != protocol.SwitchResume || f.switches[1].Switch != protocol.SwitchHandsOff {
+		t.Errorf("atcd got %+v", f.switches)
+	}
+}
+
+// Each command and tool that takes a lane takes a handle: atc stop, atc command (at once and with --when-idle),
+// atc screen and atc answer send a handle, handle:<h> or lane:<id> to atcd as the bare handle or the lane ID, which the
+// console resolves, and their replies name the lane (and, for a command, the handle).
+func TestLabCommandsTakeAHandle(t *testing.T) {
+	f := startCoordLabd(t)
+	lane := protocol.NewULID()
+	const handle = "codeatc-worker-3"
+	for _, ref := range []string{handle, "handle:" + handle} {
+		for _, args := range [][]string{
+			{"stop", ref}, {"stop", "--kill", ref},
+			{"command", ref, "/compact", "keep", "it"}, {"command", "--when-idle", ref, "/compact"},
+			{"screen", ref, "-lines", "20"},
+			{"answer", ref, "-key", "Down"},
+		} {
+			if status, stdout, stderr := atc(args...); status != exitOK {
+				t.Errorf("atc %v = %d %q %q", args, status, stdout, stderr)
+			}
+		}
+	}
+	f.mu.Lock()
+	for name, got := range map[string][]string{
+		"stop":    {f.stops[0].LaneID, f.stops[1].LaneID, f.stops[2].LaneID, f.stops[3].LaneID},
+		"command": {f.commands[0].LaneID, f.commands[1].LaneID, f.commands[2].LaneID, f.commands[3].LaneID},
+		"screen":  {f.screens[0].LaneID, f.screens[1].LaneID},
+		"answer":  {f.answers[0].LaneID, f.answers[1].LaneID},
+	} {
+		for _, id := range got {
+			if id != handle {
+				t.Errorf("atcd got %s for %s, want the bare handle %s", id, name, handle)
+			}
+		}
+	}
+	f.mu.Unlock()
+
+	// The reply of a command names the handle beside the lane, typed at once or queued.
+	status, stdout, _ := atc("command", handle, "/compact")
+	if want := "typed /compact at the prompt of lane:" + handleLane + " (handle " + handle + ", generation 2)\n"; status != exitOK || stdout != want {
+		t.Errorf("atc command <handle> = %d %q, want %q", status, stdout, want)
+	}
+	status, stdout, _ = atc("command", "--when-idle", "handle:"+handle, "/compact")
+	if status != exitOK || !strings.Contains(stdout, "queued /compact for lane:"+handleLane+" (handle "+handle+", generation 2) as command") {
+		t.Errorf("atc command --when-idle <handle> = %d %q", status, stdout)
+	}
+	// A lane ID, in either case, with or without lane:, still goes as the ID (upper case), and says no handle.
+	for _, ref := range []string{lane, "lane:" + lane, strings.ToLower(lane)} {
+		status, stdout, _ = atc("command", ref, "/compact")
+		if status != exitOK || stdout != "typed /compact at the prompt of lane:"+lane+" (generation 2)\n" {
+			t.Errorf("atc command %s = %d %q", ref, status, stdout)
+		}
+	}
+	if status, stdout, _ := atc("stop", "lane:"+lane); status != exitOK || stdout != "lane:"+lane+" is stopping (graceful)\n" {
+		t.Errorf("atc stop lane:<id> = %d %q", status, stdout)
+	}
+	if status, stdout, _ := atc("stop", "--json", handle); status != exitOK || !strings.Contains(stdout, `"lane_id": "`+handleLane+`"`) {
+		t.Errorf("atc stop --json <handle> = %d %q", status, stdout)
+	}
+	// What names no session is refused before atcd is asked.
+	f.mu.Lock()
+	asked := len(f.stops) + len(f.commands) + len(f.screens) + len(f.answers)
+	f.mu.Unlock()
+	for _, args := range [][]string{
+		{"stop", "Not A Handle"}, {"stop", "lane:worker-3"}, {"stop", "owner"}, {"screen", "handle:"},
+		{"command", "UPPER", "/compact"}, {"answer", "a:b", "-key", "1"},
+	} {
+		if status, _, stderr := atc(args...); status != exitUsage || !strings.Contains(stderr, "usage:") {
+			t.Errorf("atc %v = %d %q, want a usage error", args, status, stderr)
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if after := len(f.stops) + len(f.commands) + len(f.screens) + len(f.answers); after != asked {
+		t.Errorf("atcd was asked %d times about a session that is named wrong", after-asked)
+	}
+}
+
+// The atc commands' help names the handle.
+func TestLabCommandHelpNamesTheHandle(t *testing.T) {
+	status, stdout, _ := atc("stop", "--help")
+	if status != exitOK || !strings.Contains(stdout, "<session>") || !strings.Contains(stdout, "handle:codeatc-worker-3") {
+		t.Errorf("atc stop --help = %d %q", status, stdout)
+	}
+}
+
+// The MCP tools atc_stop, atc_command, atc_screen and atc_answer take a handle in lane_id, say so in their schemas, and
+// atc_command's answer names the handle; atc_sessions lists it.
+func TestMCPToolsTakeAHandle(t *testing.T) {
+	f := startCoordLabd(t)
+	const handle = "codeatc-worker-3"
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_stop","arguments":{"lane_id":"`+handle+`","mode":"kill"}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"handle:`+handle+`","command":"/compact"}}}`,
+		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"`+handle+`","command":"/compact","when_idle":true}}}`,
+		`{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"atc_screen","arguments":{"lane_id":"`+handle+`"}}}`,
+		`{"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"atc_answer","arguments":{"lane_id":"handle:`+handle+`","key":"1"}}}`,
+		`{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"atc_stop","arguments":{"lane_id":"Not A Handle"}}}`)
+	if len(answers) != 7 {
+		t.Fatalf("answers = %v", answers)
+	}
+	for _, tool := range answers[0]["result"].(map[string]any)["tools"].([]any) {
+		tool := tool.(map[string]any)
+		name := tool["name"].(string)
+		schema, _ := json.Marshal(tool["inputSchema"])
+		switch name {
+		case "atc_stop", "atc_command", "atc_screen", "atc_answer":
+			if !strings.Contains(string(schema), "its handle") {
+				t.Errorf("%s: lane_id does not say it takes a handle: %s", name, schema)
+			}
+			if !strings.Contains(tool["description"].(string), "handle") && name != "atc_command" {
+				t.Errorf("%s: the description does not name the handle", name)
+			}
+		case "atc_send":
+			if !strings.Contains(string(schema), `handle:\u003chandle\u003e`) || !strings.Contains(string(schema), "bare handle") {
+				t.Errorf("atc_send: to does not name handle addresses: %s", schema)
+			}
+		case "atc_sessions":
+			if !strings.Contains(tool["description"].(string), "handle") {
+				t.Errorf("atc_sessions does not say it lists the handle: %v", tool["description"])
+			}
+		}
+	}
+	if text, isError := toolText(t, answers[1]); isError || !strings.Contains(text, "lane:"+handleLane) {
+		t.Errorf("atc_stop <handle> = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[2]); isError || text != "typed /compact at the prompt of lane:"+handleLane+" (handle "+handle+", generation 2)" {
+		t.Errorf("atc_command handle:<h> = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[3]); isError || !strings.Contains(text, "queued /compact for lane:"+handleLane+" (handle "+handle+", generation 2) as command") {
+		t.Errorf("atc_command when_idle <handle> = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[4]); isError || !strings.Contains(text, "2. No") {
+		t.Errorf("atc_screen <handle> = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[5]); isError || !strings.HasPrefix(text, "typed keys 1 at lane:") {
+		t.Errorf("atc_answer handle:<h> = %v %q", isError, text)
+	}
+	if text, isError := toolText(t, answers[6]); !isError || !strings.Contains(text, "handle") {
+		t.Errorf("atc_stop with a bad name = %v %q", isError, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.stops) != 1 || f.stops[0].LaneID != handle || f.stops[0].Mode != protocol.StopKill ||
+		len(f.commands) != 2 || f.commands[0].LaneID != handle || f.commands[1].LaneID != handle || !f.commands[1].WhenIdle ||
+		len(f.screens) != 1 || f.screens[0].LaneID != handle || len(f.answers) != 1 || f.answers[0].LaneID != handle {
+		t.Errorf("atcd got stops %+v commands %+v screens %+v answers %+v", f.stops, f.commands, f.screens, f.answers)
+	}
+}
+
+// A coordinator that asks for its own /compact again learns that the first one is still waiting, and why.
+func TestCommandTextOfARepeatedCommandForYourself(t *testing.T) {
+	first := commandText(protocol.LabCommandReply{LaneID: "L", Command: "/compact", Queued: true})
+	if !strings.Contains(first, "queued /compact for yourself") || strings.Contains(first, "replaced") {
+		t.Errorf("first = %q", first)
+	}
+	again := commandText(protocol.LabCommandReply{LaneID: "L", Command: "/compact", Queued: true, ReplacedCommand: "/compact"})
+	if !strings.Contains(again, "it replaced your /compact") || !strings.Contains(again, "you are told") {
+		t.Errorf("again = %q", again)
+	}
+}

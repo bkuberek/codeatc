@@ -1,0 +1,120 @@
+package work
+
+import (
+	"sort"
+	"strings"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+)
+
+// How a session came to be on an item (work.md, "Sessions on an item").
+const (
+	ViaIssue    = "issue"
+	ViaAssignee = "assignee"
+	ViaBranch   = "branch"
+)
+
+// SessionOnItem is a session as the Work view shows it, with what it reported with atc_progress.
+type SessionOnItem struct {
+	LaneID      string `json:"lane_id"`
+	Handle      string `json:"handle"`
+	Title       string `json:"title,omitempty"`
+	Provider    string `json:"provider"`
+	Role        string `json:"role"`
+	State       string `json:"state"`
+	MachineID   string `json:"machine_id"`
+	MachineName string `json:"machine_name,omitempty"`
+	Branch      string `json:"branch,omitempty"`
+	IssueRef    string `json:"issue_ref,omitempty"`
+	Via         string `json:"via,omitempty"`
+	WorkState   string `json:"work_state,omitempty"`
+	WorkNote    string `json:"work_note,omitempty"`
+	WorkAt      int64  `json:"work_at,omitempty"`
+	EndedAt     int64  `json:"ended_at,omitempty"`
+}
+
+// ItemView is an item with the sessions on it.
+type ItemView struct {
+	protocol.WorkItem
+	Sessions []SessionOnItem `json:"sessions"`
+}
+
+func sessionView(s store.Session, names map[string]string) SessionOnItem {
+	return SessionOnItem{
+		LaneID: s.LaneID, Handle: s.Handle, Title: deref(s.Title), Provider: s.Provider, Role: s.Role, State: s.State,
+		MachineID: s.MachineID, MachineName: names[s.MachineID], Branch: deref(s.Branch), IssueRef: deref(s.IssueRef),
+		WorkState: deref(s.WorkState), WorkNote: deref(s.WorkNote), WorkAt: deref(s.WorkAt), EndedAt: deref(s.EndedAt),
+	}
+}
+
+// join puts the sessions onto the items: by issue_ref, then by the item's assignee naming the session's handle, then
+// by the session's branch. A session is on one item at most: the first rule that matches, and within it the longest
+// ID. It answers the items with their sessions and the live sessions on no item.
+func join(items []protocol.WorkItem, sessions []store.Session, names map[string]string) ([]ItemView, []SessionOnItem) {
+	views := make([]ItemView, len(items))
+	byID := make(map[string]int, len(items))
+	byLower := make(map[string]int, len(items))
+	assignees := map[string][]int{}
+	for i, item := range items {
+		views[i] = ItemView{WorkItem: item, Sessions: []SessionOnItem{}}
+		if _, dup := byID[item.ID]; !dup {
+			byID[item.ID] = i
+			byLower[strings.ToLower(item.ID)] = i
+		}
+		if item.Assignee != "" {
+			assignees[item.Assignee] = append(assignees[item.Assignee], i)
+		}
+	}
+	// IDs by length, longest first, for the branch rule.
+	ids := make([]string, 0, len(byLower))
+	for id := range byLower {
+		if len(id) >= 3 {
+			ids = append(ids, id)
+		}
+	}
+	sort.Slice(ids, func(a, b int) bool {
+		if len(ids[a]) != len(ids[b]) {
+			return len(ids[a]) > len(ids[b])
+		}
+		return ids[a] < ids[b]
+	})
+	free := []SessionOnItem{}
+	for _, s := range sessions {
+		v := sessionView(s, names)
+		at, via := -1, ""
+		if i, ok := byID[v.IssueRef]; ok && v.IssueRef != "" {
+			at, via = i, ViaIssue
+		} else if list := assignees[s.Handle]; len(list) > 0 {
+			at, via = list[0], ViaAssignee
+		} else if i, ok := branchItem(v.Branch, ids, byLower); ok {
+			at, via = i, ViaBranch
+		}
+		if at < 0 {
+			if s.State != store.StateEnded {
+				free = append(free, v)
+			}
+			continue
+		}
+		v.Via = via
+		views[at].Sessions = append(views[at].Sessions, v)
+	}
+	return views, free
+}
+
+// branchItem finds the item a branch is for: lab/<id>, <id>, or <id>-<slug>, case ignored.
+func branchItem(branch string, ids []string, byLower map[string]int) (int, bool) {
+	b := strings.ToLower(strings.TrimPrefix(branch, "lab/"))
+	if b == "" {
+		return 0, false
+	}
+	if i, ok := byLower[b]; ok && len(b) >= 3 {
+		return i, true
+	}
+	for _, id := range ids {
+		if strings.HasPrefix(b, id+"-") {
+			return byLower[id], true
+		}
+	}
+	return 0, false
+}

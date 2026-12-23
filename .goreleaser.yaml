@@ -1,0 +1,66 @@
+version: 2
+
+project_name: codeatc
+
+before:
+  hooks:
+    - go mod tidy
+
+builds:
+  - id: atc-tower
+    main: ./cmd/atc-tower
+    binary: atc-tower
+    env: &env
+      - CGO_ENABLED=0
+    goos: &goos
+      - darwin
+      - linux
+    goarch: &goarch
+      - amd64
+      - arm64
+    flags: &flags
+      - -trimpath
+    ldflags: &ldflags
+      - -s -w
+      - -X github.com/bkuberek/codeatc/internal/version.Version={{ .Version }}
+      - -X github.com/bkuberek/codeatc/internal/version.Commit={{ .ShortCommit }}
+      - -X github.com/bkuberek/codeatc/internal/version.Date={{ .Date }}
+  - id: atcd
+    main: ./cmd/atcd
+    binary: atcd
+    env: *env
+    goos: *goos
+    goarch: *goarch
+    flags: *flags
+    ldflags: *ldflags
+  - id: atc
+    main: ./cmd/atc
+    binary: atc
+    env: *env
+    goos: *goos
+    goarch: *goarch
+    flags: *flags
+    ldflags: *ldflags
+
+archives:
+  - id: codeatc
+    ids:
+      - atc-tower
+      - atcd
+      - atc
+    formats:
+      - tar.gz
+    name_template: "codeatc_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files:
+      # lab, a symbolic link to atc, kept until v0.4.0 (deployment.md, "Renamed from Lab Console").
+      - src: deploy/release/lab
+        strip_parent: true
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  disable: true
+
+release:
+  draft: false

@@ -1,0 +1,21 @@
+{
+  "provider": "codex",
+  "files": [
+    "ps.txt",
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "tmux-list-panes.txt"
+  ],
+  "rollout_lines": 36,
+  "created_by_cli_version": "0.177.3",
+  "running_cli_version": "codex-cli 0.177.3",
+  "lock_present": true,
+  "lock_holder_pids": [
+    7970
+  ],
+  "case": "window-weekly-only",
+  "os": "darwin",
+  "note": "a plan with only a 10,080-minute window, in the secondary slot: windows are named by duration, never by position",
+  "synthetic": true,
+  "derived_from": "no-daemon-idle"
+}

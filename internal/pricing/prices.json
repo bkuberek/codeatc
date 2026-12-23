@@ -1,0 +1,54 @@
+{
+  "as_of": "2026-12-13",
+  "unit": "USD per million tokens",
+  "sources": [
+    "https://platform.claude.com/docs/en/about-claude/pricing",
+    "https://developers.openai.com/api/docs/pricing"
+  ],
+  "notes": [
+    "List prices at the standard tier. They estimate what the same tokens would cost through the API; they are never billing.",
+    "claude cache_creation is the 5-minute cache write price.",
+    "claude-haiku-5-5 carries the price for prompts up to 100,000 tokens; a request over that is priced higher and a rollup cannot tell.",
+    "OpenAI models carry the price for requests up to 272K input tokens. OpenAI does not charge for cache writes, and reasoning tokens are part of output tokens, so neither has a price of its own.",
+    "A model that is not listed has no estimate: the estimate is null, never 0."
+  ],
+  "models": [
+    {"provider": "claude", "id": "claude-fable-5-2",   "input": 8,    "cache_read": 0.2,   "cache_creation": 10,    "output": 40},
+    {"provider": "claude", "id": "claude-mythos-5-2",  "input": 8,    "cache_read": 0.2,   "cache_creation": 10,    "output": 40},
+    {"provider": "claude", "id": "claude-fable-5-1",   "input": 10,   "cache_read": 0.25,  "cache_creation": 12.5,  "output": 50},
+    {"provider": "claude", "id": "claude-mythos-5-1",  "input": 10,   "cache_read": 0.25,  "cache_creation": 12.5,  "output": 50},
+    {"provider": "claude", "id": "claude-fable-5",     "input": 10,   "cache_read": 1,     "cache_creation": 12.5,  "output": 50},
+    {"provider": "claude", "id": "claude-mythos-5",    "input": 10,   "cache_read": 1,     "cache_creation": 12.5,  "output": 50},
+    {"provider": "claude", "id": "claude-opus-5-5",    "input": 4,    "cache_read": 0.2,   "cache_creation": 5,     "output": 20},
+    {"provider": "claude", "id": "claude-opus-5",      "input": 5,    "cache_read": 0.5,   "cache_creation": 6.25,  "output": 25},
+    {"provider": "claude", "id": "claude-opus-4-8",    "input": 5,    "cache_read": 0.5,   "cache_creation": 6.25,  "output": 25},
+    {"provider": "claude", "id": "claude-opus-4-7",    "input": 5,    "cache_read": 0.5,   "cache_creation": 6.25,  "output": 25},
+    {"provider": "claude", "id": "claude-opus-4-6",    "input": 5,    "cache_read": 0.5,   "cache_creation": 6.25,  "output": 25},
+    {"provider": "claude", "id": "claude-opus-4-5",    "input": 5,    "cache_read": 0.5,   "cache_creation": 6.25,  "output": 25},
+    {"provider": "claude", "id": "claude-opus-4-1",    "input": 15,   "cache_read": 1.5,   "cache_creation": 18.75, "output": 75},
+    {"provider": "claude", "id": "claude-opus-4",      "input": 15,   "cache_read": 1.5,   "cache_creation": 18.75, "output": 75},
+    {"provider": "claude", "id": "claude-sonnet-5-5",  "input": 2,    "cache_read": 0.1,   "cache_creation": 2.5,   "output": 10},
+    {"provider": "claude", "id": "claude-sonnet-5",    "input": 2,    "cache_read": 0.2,   "cache_creation": 2.5,   "output": 10},
+    {"provider": "claude", "id": "claude-sonnet-4-6",  "input": 3,    "cache_read": 0.3,   "cache_creation": 3.75,  "output": 15},
+    {"provider": "claude", "id": "claude-sonnet-4-5",  "input": 3,    "cache_read": 0.3,   "cache_creation": 3.75,  "output": 15},
+    {"provider": "claude", "id": "claude-sonnet-4",    "input": 3,    "cache_read": 0.3,   "cache_creation": 3.75,  "output": 15},
+    {"provider": "claude", "id": "claude-haiku-5-5",   "input": 0.1,  "cache_read": 0.01,  "cache_creation": 0.125, "output": 0.5},
+    {"provider": "claude", "id": "claude-haiku-4-5",   "input": 1,    "cache_read": 0.1,   "cache_creation": 1.25,  "output": 5},
+
+    {"provider": "codex", "id": "gpt-5.6-sol",   "input": 5,    "cache_read": 0.5,   "output": 30},
+    {"provider": "codex", "id": "gpt-5.6-terra", "input": 2,    "cache_read": 0.2,   "output": 12},
+    {"provider": "codex", "id": "gpt-5.6-luna",  "input": 0.2,  "cache_read": 0.02,  "output": 1.2},
+    {"provider": "codex", "id": "gpt-5.6-cyber", "input": 12.5, "cache_read": 1.25,  "output": 75},
+    {"provider": "codex", "id": "gpt-5.5",       "input": 5,    "cache_read": 0.5,   "output": 30},
+    {"provider": "codex", "id": "gpt-5.5-pro",   "input": 30,   "cache_read": 30,    "output": 180},
+    {"provider": "codex", "id": "gpt-5.5-cyber-preview", "input": 12.5, "cache_read": 1.25, "output": 75},
+    {"provider": "codex", "id": "gpt-5.4",       "input": 2.5,  "cache_read": 0.25,  "output": 15},
+    {"provider": "codex", "id": "gpt-5.4-pro",   "input": 30,   "cache_read": 30,    "output": 180},
+    {"provider": "codex", "id": "gpt-5.4-mini",  "input": 0.75, "cache_read": 0.075, "output": 4.5},
+    {"provider": "codex", "id": "gpt-5.4-nano",  "input": 0.2,  "cache_read": 0.02,  "output": 1.25},
+    {"provider": "codex", "id": "gpt-5.3-codex", "input": 1.75, "cache_read": 0.175, "output": 14},
+    {"provider": "codex", "id": "gpt-5.2",       "input": 1.75, "cache_read": 0.175, "output": 14},
+    {"provider": "codex", "id": "gpt-5.2-pro",   "input": 21,   "cache_read": 21,    "output": 168},
+    {"provider": "codex", "id": "gpt-5.1",       "input": 1.25, "cache_read": 0.125, "output": 10}
+  ]
+}

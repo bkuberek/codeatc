@@ -1,0 +1,496 @@
+# Deployment
+
+This spec defines how CodeATC is installed and run: the release archives, the commands of each binary and their defaults, the service units, setup and teardown, the names kept from before the rename to CodeATC, the upgrades that need a step of the owner's, and the hygiene check that keeps any one owner's deployment out of this repository.
+
+CodeATC runs in one of two modes, from the same binaries ([proposal 0001](../proposals/0001-portable-deployments.md)):
+
+- **Local:** the console and one `atcd` on one machine, reached only from that machine's browser, with the database in a SQLite file. [docs/deployments/local.md](../deployments/local.md) walks through an install.
+- **Fleet:** one console and an `atcd` on each of several machines, reached over a private network that proves who the caller is: Tailscale, in this release. [docs/deployments/fleet-tailscale.md](../deployments/fleet-tailscale.md) walks through an install with placeholder machines.
+
+Each machine that runs agent sessions needs tmux and at least one of Claude Code and Codex. The console needs no other service: its database is a SQLite file unless the owner gives it a Postgres database ([data-model.md](./data-model.md#storage)). Metrics are built into the console and `atcd`, so no observability stack is needed; an owner who runs an OpenTelemetry collector can have `atcd` forward to it ([metrics.md](./metrics.md#optional-forwarding)).
+
+## Releases
+
+This repository publishes releases with GoReleaser from GitHub Actions on each `v*` tag:
+
+- Archives for `darwin/arm64`, `darwin/amd64`, `linux/amd64`, and `linux/arm64`, named `codeatc_<version>_<os>_<arch>.tar.gz` (`<version>` without the tag's `v`), each holding `atc-tower`, `atcd`, `atc` and `lab` (a symbolic link to `atc`, [Renamed from Lab Console](#renamed-from-lab-console)) at the archive root, plus `checksums.txt`.
+- The web UI is embedded in `atc-tower`, so there are no separate assets.
+
+The Homebrew formula and the install script install these archives ([packaging/README.md](../../packaging/README.md)); so can any tool that installs GitHub release assets at a pinned version, such as mise's `github:` backend. A service runs its binary by the path setup was started as ([Units](#units)), so an upgrade replaces the binaries and restarts the services, and needs no new setup.
+
+### Go version
+
+The whole module builds with Go 1.26.12, pinned in `go.mod` (`go 1.26.12`), in `mise.toml` for development, and in CI through `setup-go` reading `go.mod`. The `darwin` archives start on macOS 12 Monterey and later, which matters for Intel Macs that cannot upgrade past macOS 12, and the Go release notes set each release's minimum macOS:
+
+- Go 1.25: "Go 1.25 requires macOS 12 Monterey or later." (<https://go.dev/doc/go1.25#darwin>)
+- Go 1.26: "Go 1.26 is the last release that will run on macOS 12 Monterey. Go 1.27 will require macOS 13 Ventura or later." (<https://go.dev/doc/go1.26#darwin>)
+- Go 1.27: "Go 1.27 requires macOS 13 Ventura or later; support for previous versions has been discontinued." Its linker also defaults the Mach-O minimum macOS to 13.0.0 (<https://go.dev/doc/go1.27#darwin>), so a `darwin/amd64` binary built with Go 1.27 does not start on macOS 12.
+
+Go 1.26 is therefore the newest release whose binaries start on macOS 12. A snapshot build of the `darwin/amd64` binaries with Go 1.26.12 reports `minos 12.0` in `otool -l` (`LC_BUILD_VERSION`). One toolchain for every target is simpler than a split build, so all four platforms use it. Go 1.26 stops receiving fixes when Go 1.28 ships. Before then, either drop macOS 12 or build only the `darwin/amd64` archive with Go 1.26 and the rest with a newer Go.
+
+## Commands and defaults
+
+The services run each binary with exactly these commands and no flags. Everything a command needs comes from its environment and its state directory, so a service unit never changes with a release.
+
+### `atc-tower serve`
+
+`atc-tower serve` is the console. It reads its configuration from the environment only. The service unit loads the environment from a file the owner's configuration writes (mode 0600), and the binary never reads that file itself.
+
+The environment holds the **bootstrap settings**: what the console needs before it can read its database. Everything else the owner can change is a **runtime setting**, stored in the database and changed in the console's Settings page ([data-model.md](./data-model.md#settings)). No hostname, tailnet, user, home path or time zone is a default in the code.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `ATC_TOWER_MODE` | `fleet` | `fleet` (a console and an `atcd` on each of several machines) or `local` (the console and one `atcd` on one machine). The mode picks the defaults marked below and nothing else: no build flag, no other behavior. Any other value is a configuration error. An existing install leaves it unset |
+| `ATC_TOWER_DATABASE_URL` | none: SQLite | The database ([data-model.md](./data-model.md#storage)). Unset, the console uses SQLite in the file `atc-tower.db` of `ATC_TOWER_DATA_DIR`, or `lab-console.db` there from before the rename ([Old directories](#old-directories)). `sqlite:///absolute/path/atc-tower.db` names another SQLite file. A `postgres://` or `postgresql://` URL selects Postgres, for example `postgres://codeatc:<url-encoded password>@db.example.internal:5432/codeatc?sslmode=prefer`; an existing install keeps its URL and stays on Postgres. Any other scheme, or a relative SQLite path, is a configuration error |
+| `ATC_TOWER_OWNER_TOKEN_HASH` | none, required | SHA-256 of the owner token: 64 hexadecimal characters, in either case (kept in lowercase) |
+| `ATC_TOWER_ACCESS` | `tailscale` in `fleet` mode, `local` in `local` mode | The access provider: who may use the console ([security.md](./security.md#access-to-the-console)). `tailscale` or `local`. `proxy-header` is refused with a message that it is not in this release; any other value is a configuration error |
+| `ATC_TOWER_OWNER_LOGIN` | With `tailscale` access: none, required. With `local` access: the OS user (`USER`, else the name `os/user` gives for the process's user ID) | The owner's login: what events, join tokens and sessions record as the owner. With `tailscale` access it is the owner's Tailscale login name, in email format, and the `Tailscale-User-Login` header must equal it, compared case-insensitively after trimming whitespace. It holds no space or control character |
+| `ATC_TOWER_BASE_URL` | `fleet` mode: none, required. `local` mode: `http://codeatc.localhost:` and the port of `ATC_TOWER_LISTEN` (`http://codeatc.localhost:8741`), a host name of the console's own, so its session cookie reaches no other server on the machine ([security.md](./security.md#the-local-provider)) | The console's public address. Join strings carry it, the `Origin` check compares with it, the `local` provider's Host check compares with it, and the session cookie is `Secure` when it is `https://`. An `http://` value is accepted for a loopback host only (a loopback address, `localhost`, or a name that ends in `.localhost`), as the join string requires. **In `fleet` mode an unset value stops the start with a message that names the variable** |
+| `ATC_TOWER_LISTEN` | `127.0.0.1:8741` | Where the console listens: a loopback address and a port (or `localhost`). Any other address is refused in every mode and with every provider. Port 0 picks a free port, for tests |
+| `ATC_TOWER_DATA_DIR` | `~/.local/share/atc-tower` (below `HOME`) | An absolute path (mode 0700): the console's files. On SQLite, the database `atc-tower.db` (0600) with its WAL files and its lock file `atc-tower.db.lock`, and the nightly copies in `backups/` ([data-model.md](./data-model.md#sqlite-file)); the console makes the directory at start. The files of messages, in `attachments/` (mode 0700, each file 0600, kept 7 days; [messaging.md](./messaging.md#attachments)), made at the first upload. Without it and without `HOME`, a Postgres console takes no attachment, and a SQLite console without `ATC_TOWER_DATABASE_URL` cannot start (a configuration error). A relative path is a configuration error |
+| `ATC_TOWER_TIME_ZONE` | none | An IANA zone name, read only while the `time_zone` setting is not stored yet: the start stores it, and from then on the variable is not needed (step 4 below). An invalid name, one that `time.LoadLocation` does not load from the zone data embedded in the binary, is a configuration error |
+
+The constants these variables and the runtime settings replace are listed in [architecture.md](./architecture.md#configuration).
+
+At start the console does these things in this order, and each failure ends the process:
+
+1. It reads and checks the environment. A missing or invalid variable is a fatal configuration error. The message names every variable that is wrong and never repeats a value.
+2. It opens the database. On SQLite it makes the data directory (0700), takes the lock file, and stops with exit status 1 when another process holds it ([data-model.md](./data-model.md#sqlite-file)); then it opens the file. On Postgres it connects: an unreachable database (connection refused, a server that is starting up, a timeout) is retried 5 times, waiting 1, 2, 4 and 8 seconds, which is 15 seconds in all, and is then fatal. A refusal the database gives (a wrong password, no such database) is fatal at once, because waiting cannot cure it. A connection string the driver cannot read is a configuration error.
+3. It applies the migrations ([Database migrations](#database-migrations)) and logs the backend and the schema version (`the database is ready`). A schema newer than the binary, or an applied file that differs from the embedded one, is fatal, and the message says to run a newer `atc-tower`.
+4. It reads the runtime settings into memory ([data-model.md](./data-model.md#settings)) and settles the time zone, in this order:
+   - A stored `time_zone` is the zone. When `ATC_TOWER_TIME_ZONE` is also set, the console logs that the variable can be removed, or, when it names another zone, that it is ignored and the zone is changed in Settings.
+   - With no stored zone and `ATC_TOWER_TIME_ZONE` set, the console stores it (`console.settings_changed`, actor `system`) and logs it. Step 1 has checked that the binary loads it, which is all the rollup needs: it computes the days in Go ([data-model.md](./data-model.md#storage)).
+   - With neither, and daily rollups already counted (`usage_daily` holds a `rollup` row), the console refuses to start, with exit status 2 and the message `the time zone is not set and this console has counted days before: set ATC_TOWER_TIME_ZONE to the zone they were counted in (releases before this one used America/New_York) and start it again`. Days already rolled up must not move, so no install of that kind silently takes its host's zone.
+   - With neither and no daily rollup, the install has counted no day, and the console stores the zone of its machine: `TZ` when it names a zone `time.LoadLocation` loads, else the zone `/etc/localtime` links to (the part of the link target after `zoneinfo/`), else `UTC`. It logs a warning that names the zone and says to change it in Settings. An install made with `setup` never comes here: `setup` stores the zone before the console's first start ([Setup and teardown](#setup-and-teardown)), so this is what a console started by hand gets.
+5. It listens on `ATC_TOWER_LISTEN`, logs one line with the address, the version, the mode and the access provider, and serves. Background jobs start with it: the expiry sweep every 5 seconds (machines whose heartbeat is older than 30 seconds, launches no machine took, messages and approvals nobody answered), the retention job every night at 03:30 in the console's time zone ([data-model.md](./data-model.md#retention)), and the sweep of attachments every 10 minutes.
+
+Step 1 also applies the access provider's own checks, and a failure is a configuration error (exit status 2) that names the variable: the `tailscale` provider needs `ATC_TOWER_OWNER_LOGIN`, and the `local` provider needs a loopback host in `ATC_TOWER_BASE_URL` ([security.md](./security.md#what-refuses-startup)).
+
+`GET /healthz` answers `200 {"status":"ok"}` while the database answers, and `503` when it does not. It takes no credential and shows nothing else, so a supervisor can use it.
+
+The console logs to standard error in `slog` text form, which the journal collects: one line per request with the route pattern, the status and the duration, and one line per notable event. It never logs a secret, a credential, a join token, a session token, an owner token, a request header or a body.
+
+On `SIGTERM` or `SIGINT` the console stops taking requests, ends its open streams (the watch streams and the browser's event stream), gives requests in flight 10 seconds to finish, stops its jobs, closes the database pool and exits 0. Agent sessions are never touched, because they belong to `atcd` and tmux.
+
+| Exit status | Meaning |
+|---|---|
+| 0 | Stopped on request |
+| 1 | A fatal error at start or at run: the database is unreachable or refuses the connection, the schema is newer than the binary, the address is taken, the server failed |
+| 2 | The command line or the environment is wrong: an unknown command, extra arguments, a missing or invalid variable, a check of the access provider, or a time zone the console needs and has not got (step 4) |
+
+`atc-tower version` prints the version and exits 0. `atc-tower` with no command prints its usage and exits 2.
+
+### atcd
+
+| Command | What it does |
+|---|---|
+| `atcd join <join-string>` | One-time enrollment: exchanges the join string's token for a machine credential, writes it with the machine's identity, and exits. The string may come in `ATCD_JOIN` instead of the argument, never in both. `--name <machine>` gives the machine name when it is not the short host name |
+| `atcd run` | The daemon, started by the service unit: opens the link to the console, serves the local socket and the telemetry receiver, and runs until it is stopped (`SIGTERM` or `SIGINT`) |
+| `atcd version` | Prints the version |
+| `atc send --to <address> [--reply <id>] [--kind k] [--expires-in d] [--attach <file>]... [--json] <body>` | Sends a message through the running `atcd`, as the session the command runs in, or as the owner at a shell with a terminal ([messaging.md](./messaging.md#sending)); `--attach` adds up to 5 files ([messaging.md](./messaging.md#attachments)) |
+| `atc sessions [--json]` | Lists the live sessions and the addresses that reach them |
+| `atc inbox [--count \| --json]` | Lists the messages that wait for the session it runs in, not yet in a turn ([messaging.md](./messaging.md#waiting-messages)); `--codex-hook` is the hook `atcd` gives the Codex sessions it launches |
+| `atc mcp` | Serves the MCP tools `atc_send` and `atc_sessions` on standard input and output, for an agent |
+| `atc status [--json]` | Asks the running `atcd` over the local socket what it is doing: its link to the console, its journal, its sessions, its receiver and the caller it took the request for. It exits 1, saying so, when nothing listens on the socket |
+
+**State.** `atcd` keeps everything in `~/.local/state/atcd/`, or in the directory named by `ATCD_STATE_DIR`, which tests use. The directory is mode 0700, and `atcd` makes one that is looser private before it writes anything:
+
+| File | Holds | Mode |
+|---|---|---|
+| `credential` | The machine credential and nothing else | 0600 |
+| `identity.json` | `console_url`, `ca_sha256` (when the join string pinned one), `machine_id` and `name` | 0600 |
+| `journal.db` | The durable event queue ([worker-protocol.md](./worker-protocol.md#event-upload)) | 0600 |
+| `lanes.json` | The lane assignments the console made to observed sessions, keyed by process key, with each session's generation and last reported provider session. Session discovery writes it and no other part of `atcd` does; it is a cache for restarts | 0600 |
+| `offsets.json` | Where the background usage scan of each transcript stands, with the totals and no content | 0600 |
+| `launches.json` | The managed sessions this `atcd` launched and what is left to do for them: their process, pane and worktree ([terminal.md](./terminal.md#launch-flow)) | 0600 |
+| `terminals.json` | The machine terminals this `atcd` opened ([terminal.md](./terminal.md#machine-terminals)) | 0600 |
+| `backfill.json` | When the first ccusage backfill succeeded ([metrics.md](./metrics.md)) | 0600 |
+| `claude-limits/<session_id>.json` | The Claude rate-limit drop files the status line writes ([metrics.md](./metrics.md)) | 0600, in a 0700 directory |
+| `launch/<launch_id>/prompt.md` | An opening prompt too long for an argument ([terminal.md](./terminal.md#launch-command)) | 0600, in a 0700 directory |
+| `attachments/<message_id>/<file name>` | The files of a message `atcd` delivered, which the wrapped message names by these paths; deleted 7 days after the fetch ([messaging.md](./messaging.md#attachments)) | 0600, in 0700 directories |
+| `atcd.lock` | A lock that one `atcd` holds for as long as it runs, with its PID | 0600 |
+| `atcd.sock` | The local socket of `atc` ([security.md](./security.md#local-socket)) | 0600 |
+
+A path of the socket longer than 103 bytes cannot be bound on macOS, so `atcd` refuses a state directory that makes one with a message that says so.
+
+**`atcd join`.** It reads the join string, refuses one that is not a join string without repeating it, takes the machine name (the short host name: lowercase, the first label, with anything but letters, digits and hyphens turned into a hyphen), generates the machine ID, and registers. A console that does not answer, or answers 5xx, is tried again up to six times with backoff, always as the same registration. It writes the credential and then the identity, each as a file that appears whole or not at all and never over another. A machine that has either file exits with status 2 at once and changes nothing, without calling the console. On success it prints the console, the name and the machine ID.
+
+**`atcd run`.** Its steps, in order, each a reason to exit before the next:
+
+1. It makes the state directory private and takes `atcd.lock`. A second `atcd` on the machine exits with status 4.
+2. It loads `identity.json` and `credential`. A machine that never joined exits with status 1 and the message `this machine has not joined a console: run `atcd join <join-string>` with the join string from the console`. Half a join, a credential file that others can read, a console address `atcd` may not reach and a file that holds no credential each exit with status 1 and a message that names the file and never what is in it.
+3. It opens the journal. A journal that belongs to another machine (the owner revoked the machine and joined it again, so the console knows it by a new ID) is moved aside as `journal.db.replaced-<time>`, and a new one starts: those events are not the new machine's.
+4. It binds the local socket and starts the telemetry receiver on `127.0.0.1:7319` (`ATCD_OTLP_ADDR` overrides the address for tests; the receiver refuses any address off loopback). A receiver that cannot bind does not stop `atcd`: it raises the machine warning `otlp_unavailable`, which the next heartbeat carries.
+5. It runs the link to the console, session discovery and the journal's upkeep, until the context ends. Session discovery is the engine of [session-discovery.md](./session-discovery.md#inside-atcd) over `$HOME` (`~/.claude`, `~/.codex`), the tmux sockets of `${TMUX_TMPDIR:-/tmp}/tmux-<uid>` and the state directory, with no setting but those environment variables. It sends no snapshot until it has looked at the whole machine once, so the console never takes the silence of an `atcd` that has just started for sessions that ended; a daemon built with no source (`daemon.NoSource`) never sends one.
+
+`atcd` logs to standard error with `log/slog` (`ATCD_LOG_LEVEL` is `debug`, `info`, `warn` or `error`, and `info` by default). A console that does not answer is not a reason to exit: `atcd` retries for ever with backoff and queues its events on disk. A machine credential that the console refuses stops every call, keeps `atcd` running (its sessions, its socket and its receiver go on), and logs `machine credential refused: join again`. The owner removes `identity.json` and `credential` and runs `atcd join` again; `atcd` notices within 10 seconds and exits with status 0, and the service unit starts it with the new identity.
+
+**Exit statuses of `atcd`:**
+
+| Status | Meaning |
+|---|---|
+| 0 | A clean stop, or the machine joined again |
+| 1 | `atcd run` could not start: not joined, an identity or a state directory it cannot use, a socket it cannot bind. For `atcd join`: the console did not answer, or asks the owner to wait more than a minute |
+| 2 | `atcd join`: the join string, the token or the machine name is refused, or the machine joined already. Also a command line that makes no sense |
+| 3 | The console accepts none of the protocol versions of this `atcd` (the message names both) |
+| 4 | Another `atcd` of this machine holds the lock, or the console said twice within 60 seconds that this `atcd`'s epoch is stale |
+
+**Environment of `atcd`:** `ATCD_STATE_DIR`, `ATCD_JOIN`, `ATCD_OTLP_ADDR` and `ATCD_LOG_LEVEL`, as above, and the settings of the metrics part ([metrics.md](./metrics.md)): `ATCD_CCUSAGE` (the absolute path of ccusage; unset turns the scheduled backfill off), `ATCD_OTLP_FORWARD_ENDPOINT` (an external OTLP collector, such as RopeShift's `ropeshiftd` at `http://127.0.0.1:7318` on a machine that runs it; unset forwards nothing), `ATCD_OTLP_FORWARD_PASS_HEADERS` (comma list of headers forwarded besides every `x-*` header; optional), `ATCD_OTLP_FORWARD_REQUIRE_HEADER` (forward only requests that carry this header; a machine that runs RopeShift sets `x-ropeshift-telemetry`; optional), `ATCD_OTLP_FORWARD_LABELS` (`1` adds the labels of metrics.md to forwarded records; off by default) and `ATCD_CODEX_RATE_LIMIT_PROBE` (`1` asks the Codex app-server for the account's limits; off by default). A malformed value stops `atcd run` with status 1 and a message that names the variable, never its value. `atcd backfill [--since YYYYMMDD] [--until YYYYMMDD] [--provider claude|codex] [--dry-run]` runs one ccusage backfill by hand. `atcd` reads nothing else: the secrets of the machine are the credential file and, for launched sessions, `~/.config/atcd/env` ([terminal.md](./terminal.md#environment)).
+
+### The other commands
+
+These complete the commands of the console.
+
+- `atc-tower db copy --from URL --to URL` copies the console's database to another backend, or to another database of the same one, with the console stopped ([data-model.md](./data-model.md#moving-between-backends)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///absolute/path` for a file. It migrates the destination, refuses a source whose migrations are not exactly the binary's and a destination that holds any row, copies every table in one transaction, prints the rows copied per table, and exits 0. It exits 1 with nothing copied on any failure, and 2 for a wrong command line. It prints no URL, because a URL can hold a password.
+
+- Owner sign-in is a page of the web UI that asks for the owner token, a 64-hexadecimal-character string that setup printed once and the owner keeps, in a password manager for example. The console compares the SHA-256 of what it is given with `ATC_TOWER_OWNER_TOKEN_HASH` in constant time and sets the session cookie ([security.md](./security.md#access-to-the-console)).
+- A release is tagged `v<version>`: `v0.1.0` was the first, `v0.2.0` adds projects with several repositories and the context use of a session (its migrations `0002_repositories.sql` and `0003_session_context.sql` run when the console starts), and `v0.2.3` adds the files of messages and the inbox's unread count and filters (its migration `0004_attachments.sql` runs when the console starts, and the console then needs a data directory, `ATC_TOWER_DATA_DIR` or its default). The archives are those of [Releases](#releases).
+
+## Service units
+
+Two kinds of unit exist. The **templates** in `deploy/templates/` are what `setup` renders and installs on any machine ([Setup and teardown](#setup-and-teardown), [Units](#units)). The **reference units** are examples for an owner who installs units by hand or with a configuration management tool; nothing in this repository installs them, and their paths name the placeholder user:
+
+| File | For | Copied to |
+|---|---|---|
+| `deploy/systemd/atcd.service` | A Linux machine | `~/.config/systemd/user/atcd.service` |
+| `deploy/systemd/atc-tower.service` | A Linux console machine | `~/.config/systemd/user/atc-tower.service` |
+| `deploy/launchd/com.codeatc.atcd.plist` | A macOS machine | `~/Library/LaunchAgents/com.codeatc.atcd.plist` |
+
+Both kinds carry the settings this section requires, for the reasons given with each, and `deploy/deploy_test.go` fails when a later edit drops one from either.
+
+`atcd`'s systemd user unit, as setup renders it (the template's comments are left out, and `<…>` marks what setup fills in; the reference unit has no `EnvironmentFile=` and names the mise shim with `%h`):
+
+```ini
+[Unit]
+Description=CodeATC machine daemon
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60
+StartLimitBurst=10
+
+[Service]
+Type=simple
+EnvironmentFile=<home>/.config/atcd/service.env
+Environment="PATH=<the PATH of Units>"
+ExecStart="<the atcd binary>" run
+KillMode=process
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+```
+
+- **`Environment=PATH=`** gives the unit a PATH with the directories of the tools and the mise shims; a user unit's own holds none (see [Tools](#tools)).
+- **`KillMode=process`** keeps the tmux server of managed sessions alive when the unit stops or restarts (see below).
+- **`Restart=always`**, not `on-failure`, because `atcd` exits with status 0 on purpose in one case: when the machine joined again after the console refused its credential, so that the service manager starts it with the new identity ([Commands and defaults](#commands-and-defaults)). The other exit statuses are for the log.
+- **`StartLimitBurst=10` in `StartLimitIntervalSec=60`**: an `atcd` that cannot start (not joined yet, or a lock another process holds) exits at once, and the unit would otherwise restart every 5 seconds for ever. With a 5-second pause the limit is reached after about 50 seconds. The unit then stays failed, `systemctl --user status atcd` shows the message that `atcd` printed, and the owner runs `systemctl --user start atcd` after fixing the cause (`atcd join` usually). Nothing in `atcd` ends for a console that is away, so a start limit never meets an outage.
+
+The macOS LaunchAgent runs the same command, through `/bin/sh` so that it loads the env file ([Units](#units)), with `RunAtLoad`, `KeepAlive` set to `true` and `ThrottleInterval` 5 (launchd's `RestartSec`), and sets `AbandonProcessGroup` to true. It has no start limit: launchd keeps starting an `atcd` that cannot start, every 5 seconds, which is harmless and means `atcd join` takes effect without a restart. Its standard output and error go to `~/Library/Logs/atcd.log`, and systemd's journal holds the same lines on Linux (`journalctl --user -u atcd`). launchd expands neither `~` nor `$HOME`, so every path in the plist is absolute. It sets `EnvironmentVariables` → `PATH`, because launchd's default (`/usr/bin:/bin:/usr/sbin:/sbin`) holds neither Homebrew's tmux nor the mise shims.
+
+### Tools
+
+`atcd` does not rely on the PATH that its service manager gave it. Every external tool it runs (tmux, git for worktrees, `codex queue`, the provider CLIs, `ps`, `lsof`) is looked up in this order: the entries of its own `PATH`, `~/.local/share/mise/shims`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `/usr/bin`, `/bin`. A found path is remembered and looked for again when it stops being executable; a tool that was not found is looked for again on every use, so installing it needs no restart. When tmux is found nowhere, discovery logs one warning (`tmux was not found on PATH or in the usual tool directories`), not one per socket per cycle, and its snapshot stays incomplete; the terminal part logs `tmux_missing` for launches, and the heartbeat's `tmux.present` is false, which is how the console learns of it, so there is no separate machine warning. A socket whose panes cannot be listed is logged once, and again only when its error changes.
+
+`atc-tower`'s unit has the same shape: it loads the console's env file and runs `atc-tower serve` with no flags, so the binary only reads its environment. Its reference unit instead starts a wrapper script, `~/.local/bin/atc-tower-serve`, for an owner who keeps the console's secrets in a shell file: the script sources that file and executes `atc-tower serve`. The console starts no tmux server, so its unit keeps the default `KillMode`. Its start limit is 30 starts in 5 minutes, because the console exits after a bounded retry when its Postgres database is away, and a database server can be slow to come up after a reboot.
+
+`atcd` units must not kill tmux sessions on stop, so both settings are required: `KillMode=process` on Linux and `AbandonProcessGroup` on macOS (see [terminal.md](./terminal.md#keep-the-server-alive-across-atcd-restarts)). Spike S4 checks that sessions survive stopping and restarting `atcd` with these settings. The macOS half ran on December 13, 2026 (launchd, tmux 3.8). A test LaunchAgent started a tmux server and session on its own socket, then stayed alive. The tmux session and its pane process survived `launchctl kickstart -k` (restart), `launchctl bootout` (unload), and a second `bootstrap` (reload), both with `AbandonProcessGroup` true and without it. The tmux server daemonizes into its own session and process group, so launchd's process-group kill never reaches it. The LaunchAgent keeps `AbandonProcessGroup` true anyway, so that a `tmux` client `atcd` runs at the moment of a stop isn't killed mid-command. The Linux half ran the same day (systemd user manager, tmux 3.6). A throwaway user unit started a tmux session the same way. With the default `KillMode` (`control-group`), `systemctl --user restart` and `stop` killed the tmux server and its session. With `KillMode=process`, the session survived `start`, `restart`, `stop`, and a second `start` with the same pane process. So `KillMode=process` is required on Linux.
+
+## Setup and teardown
+
+Phase C of [proposal 0001](../proposals/0001-portable-deployments.md#setup-and-services) replaces hand-copied units and hand-placed secrets with commands that install the services, start them, and remove them. `atc-tower serve` and `atcd run` stay the foreground commands that the services run and that development uses. [docs/deployments/local.md](../deployments/local.md) walks through a local install for a new reader.
+
+| Command | Mode | Does |
+|---|---|---|
+| `atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE] [--machine NAME] [--new-token]` | local | The console and one `atcd` on this machine: checks the tools, writes the console's env file with a new owner token's digest, prepares the database, installs and starts the console's service, then runs `atcd setup` with a join string for this machine, and prints the owner token once and the address to sign in at |
+| `atc-tower setup console --base-url URL [--access tailscale\|local] [--owner-login LOGIN] [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE] [--machine NAME] [--new-token]` | fleet | The console half: env file, owner token, database, service. It prints the owner token once, the `tailscale serve` command to run (with `tailscale` access), and a join string for the first machine |
+| `atcd setup [--name NAME] [<join-string>]` | both | Joins the console when this machine has not joined, writes `atcd`'s service env file, and installs and starts `atcd`'s service. The join string comes as the argument or in `ATCD_JOIN`, never both, as for `atcd join` |
+| `atc-tower teardown [--purge]` | both | Stops and removes the console's service; after `setup local`, also `atcd`'s (it runs `atcd teardown` with the same flag). With `--purge`, also the env file and the console's files |
+| `atcd teardown [--purge]` | both | Stops and removes `atcd`'s service. With `--purge`, also its service env file and its state |
+
+`--listen` defaults to `127.0.0.1:8741`, `--data-dir` to `~/.local/share/atc-tower`, and `--time-zone` to the machine's zone (the rule of step 4 of [`atc-tower serve`](#atc-tower-serve)). `--access` defaults to `tailscale`, which needs `--owner-login`. `--machine` and `--name` default to the short host name, as `atcd join` takes it; `setup local` passes its `--machine` to `atcd setup --name`, and a host name that gives no valid machine name (one that starts with a digit, say) needs the flag. With no `--database-url` the console uses SQLite in the data directory. Every flag is checked before anything is written: setup builds the console's environment from its flags and checks it with the console's own configuration rules, so it never installs a unit that `atc-tower serve` would refuse. A wrong flag or value exits with status 2 and names it. Before it writes anything, setup also checks that every unit and env file it would write is its own (`setup local`: the console's and `atcd`'s units and `atcd`'s `service.env`), so a refusal leaves the machine as it was.
+
+### Files
+
+| File | Written by | Holds | Mode |
+|---|---|---|---|
+| `~/.config/atc-tower/env` | `atc-tower setup` | The console's bootstrap settings ([`atc-tower serve`](#atc-tower-serve)): `ATC_TOWER_MODE`, `ATC_TOWER_LISTEN`, `ATC_TOWER_DATA_DIR`, `ATC_TOWER_OWNER_TOKEN_HASH`, and the ones its flags set (`ATC_TOWER_DATABASE_URL`, `ATC_TOWER_BASE_URL`, `ATC_TOWER_ACCESS`, `ATC_TOWER_OWNER_LOGIN`) | 0600, in a 0700 directory |
+| `~/.config/atcd/service.env` | `atcd setup` | The `atcd` variables of setup's own environment that `atcd run` reads ([Environment of `atcd`](#atcd)), so that a value the owner set at setup reaches the service: `ATCD_STATE_DIR` (written as an absolute path), `ATCD_OTLP_ADDR`, `ATCD_LOG_LEVEL`, `ATCD_CCUSAGE`, `ATCD_OTLP_FORWARD_ENDPOINT`, `ATCD_OTLP_FORWARD_PASS_HEADERS`, `ATCD_OTLP_FORWARD_REQUIRE_HEADER`, `ATCD_OTLP_FORWARD_LABELS`, `ATCD_CODEX_RATE_LIMIT_PROBE`. Each run writes the ones its environment sets and removes the others. Never `ATCD_JOIN`. Empty but for its header when none is set | 0600, in a 0700 directory |
+| Linux: `atc-tower.service`, `atcd.service` in `${XDG_CONFIG_HOME:-~/.config}/systemd/user/` | each `setup` | The rendered systemd user units | 0644 |
+| macOS: `com.codeatc.tower.plist`, `com.codeatc.atcd.plist` in `~/Library/LaunchAgents/` | each `setup` | The rendered LaunchAgents, which log to `~/Library/Logs/atc-tower.log` and `~/Library/Logs/atcd.log` | 0644 |
+
+The env files are `KEY='value'` lines, which both systemd's `EnvironmentFile=` and a POSIX shell read; a value that holds a single quote, a backslash, a newline or another control character is refused. Setup owns its keys in the file and keeps every other line, a comment or a variable the owner added, as it is. `atcd`'s `~/.config/atcd/env`, the owner's secrets for launched sessions ([terminal.md](./terminal.md#environment)), is a different file, which setup never writes, reads or removes.
+
+Every file setup writes starts with a comment that names the command that wrote it (`Written by atc-tower setup` or `Written by atcd setup`); in a LaunchAgent the comment is the line after the XML declaration, which must come first. Setup never overwrites, and teardown never removes, a unit or env file without that line: it exits with status 1 and says to move the file away first. So a unit of the same name that the owner installed by hand is never replaced by accident; the owner removes it, then runs setup. Every write is a new file renamed into place, so a file is whole or absent.
+
+### Units
+
+The units are rendered from `deploy/templates/` (embedded in both binaries by the `deploy` package) with absolute paths, because launchd expands neither `~` nor `$HOME`, and a rendered path cannot depend on a specifier:
+
+- **The binary** is the path the command was started as, made absolute without resolving symlinks: an `exec.LookPath` of its name when it has no slash. So a mise shim (`~/.local/share/mise/shims/atcd`) or a Homebrew link (`/opt/homebrew/bin/atcd`) stays in the unit, and an upgrade needs no new setup. `atc-tower setup local` finds `atcd` beside itself, else on `PATH`, and exits with status 1 when it finds none.
+- **`PATH`** is, in this order and without repeats: the directories where setup found tmux, `claude`, `codex` and the binaries, then the directories of [Tools](#tools) (`~/.local/share/mise/shims`, `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`, `/home/linuxbrew/.linuxbrew/bin`, `/usr/bin`, `/bin`), then `/usr/sbin` and `/sbin`.
+- **systemd** units load the env file with `EnvironmentFile=` and set `Environment=PATH=`. A path is quoted where systemd reads quotes, and `%` is written `%%`.
+- **launchd** has no env file, so a LaunchAgent runs `/bin/sh -c 'set -a; . "$0"; set +a; exec "$1" serve' <env file> <binary>` (`run` for `atcd`), and sets `PATH` in `EnvironmentVariables`. The binary still reads only its environment.
+
+The settings of [Service units](#service-units) hold in the templates, and `deploy/deploy_test.go` checks each in the rendered output:
+
+| Setting | `atc-tower` | `atcd` |
+|---|---|---|
+| Restart | `Restart=always`, `RestartSec=5`; `KeepAlive` true, `ThrottleInterval` 5 | the same |
+| Start limit (systemd only) | `StartLimitBurst=30` in `StartLimitIntervalSec=300` | `StartLimitBurst=10` in `StartLimitIntervalSec=60` |
+| Keep tmux alive | default `KillMode`; no `AbandonProcessGroup` (it starts no tmux server) | `KillMode=process`; `AbandonProcessGroup` true |
+| Start at login | `WantedBy=default.target`; `RunAtLoad` true | the same |
+
+### `atc-tower setup local`
+
+In this order, each failure ending the command before the next step:
+
+1. **Tools.** tmux must be found, and at least one of `claude` and `codex`, by the lookup of [Tools](#tools); a missing one exits with status 1 and names it. The other agent CLI missing is a warning.
+2. **Binaries.** It finds itself and `atcd` (see [Units](#units)).
+3. **Env file.** It reads the env file when one exists (refusing one without its header), takes the existing values, puts over them the values of the flags that were given, and fills in the defaults for keys still missing: `ATC_TOWER_MODE=local`, the listen address, the data directory (always written, as an absolute path), and the database URL only when given. It checks the result with the console's configuration rules. The owner token is made when the file holds no valid `ATC_TOWER_OWNER_TOKEN_HASH`, or with `--new-token`: 32 random bytes as 64 lowercase hexadecimal characters, of which only the SHA-256 is written. The file is written only when its content changes.
+4. **Database**, only when `atcd` must join (its state directory holds no `identity.json` and `credential`) or the env file is new. It opens the database the env file names; on SQLite it makes the data directory (0700). When the SQLite file's lock is held by the console's own running service, it stops that service first (step 5 starts it again); held by anything else, it exits with status 1 (`another process uses <path>`). It migrates the database, settles the time zone, and, when `atcd` must join, makes a join token for this machine's name with the console's default lifetime, recorded as made by the owner's login (`join_grant.created`).
+
+   When `atcd` must join and an unrevoked machine of that name is in the store (`atcd`'s state was removed, by `atcd teardown --purge` say, and the console's database kept), setup decides whether it is live, meaning an `atcd` is connected for it. The store's `reachable` is that notion, and only a running console keeps it current: a heartbeat sets it, and the console's sweep clears it once the machine missed `protocol.MachineStaleAfter` (30 seconds). So, before it stops the console, setup reads the machine while the console runs (on SQLite without the file's lock, writing nothing) and gives a reachable one 40 seconds, the stale interval and two sweeps, to be marked unreachable, saying that it waits. A machine still reachable then is live: setup exits with `atcd join`'s refusal, status 2 and `another machine holds the name "<name>": revoke it in the console first`, and revokes nothing. With the console stopped, no `atcd` is connected, so no machine is live. A machine that is not live is revoked as the owner's revoke route does (`RevokeMachine`, `machine.revoked` with the owner's login as actor), and setup prints one line, `revoked the earlier machine <name> (<id>): no atcd runs for it`, before it makes the join token. A machine that `atcd`'s `identity.json` names never comes here, because that `atcd` has joined. The time zone is stored when none is: the `--time-zone` value, else the machine's zone; a database that has counted days and stores no zone needs `--time-zone`, or setup exits with status 2 and the console's message ([`atc-tower serve`](#atc-tower-serve), step 4). A stored zone is never changed, and a `--time-zone` that differs from it is a warning that says to change it in Settings.
+5. **The console's service.** It renders the unit and writes it when it differs from the installed one (`systemctl --user daemon-reload` after a write). It enables the service when it is not enabled, starts it when it is not running, and restarts it when it runs and its unit or env file changed in this run.
+6. **Ready.** It asks `GET /healthz` at the listen address, with the base URL's host in `Host` (the `local` provider's Host check covers it), until it answers 200, for at most 30 seconds. No answer exits with status 1 and names where the console's log is (`journalctl --user -u atc-tower`, or `~/Library/Logs/atc-tower.log`).
+7. **`atcd`.** It runs `atcd setup --name <machine>`, with the join string of step 4 in `ATCD_JOIN` (not in the arguments, which other processes can read), or with none when `atcd` has joined already. Its exit status is setup's.
+8. **Report.** It prints the owner token when step 3 made one, once, on standard output, with a line that says it is shown once and how to make a new one (`--new-token`); then the address to sign in at (the base URL); then, on Linux when lingering is off (no `/var/lib/systemd/linger/<user>`), that user services stop at logout unless the owner runs `loginctl enable-linger`. A step after 3 that fails still prints the token step 3 wrote the digest of, before the error, so the run that finishes the work needs no new one.
+
+A second run on a working install writes nothing, restarts nothing and prints no token: it reports that the console and `atcd` run. A run after a partial failure finishes what the last one did not. Setup prints the owner token and a join string on standard output only, never in a log, a file or an error, and never prints the token's digest or a database URL.
+
+### `atc-tower setup console`
+
+The console half of a fleet, with the same steps as `setup local` but these:
+
+- Step 1 requires no tool, because the console runs none; the tools it finds still go first in the unit's `PATH`.
+- The env file holds `ATC_TOWER_MODE=fleet` and the base URL, access and owner login given.
+- Step 4 runs when the env file is new. It makes a join token for `--machine` only when the database has no machine and no open join token, so it never revokes a machine.
+- Steps 7 and 8: it runs no `atcd setup`. It prints the owner token (when made), the `tailscale serve --bg --https=443 http://<listen address>` command with `tailscale` access, which needs root and which setup never runs, and the join string as the command to run on the first machine: `atcd setup <join-string>`. A later run, which made no join token, says to make one in the console's Machines page.
+
+### `atcd setup`
+
+1. **Join.** A machine without `identity.json` and `credential` joins as `atcd join` does, and a failure exits with `atcd join`'s status ([atcd](#atcd)). A machine that has joined keeps its identity; a join string given then is not used, and setup says so.
+2. **Service env file.** It writes `~/.config/atcd/service.env` when its content changes.
+3. **Service.** As step 5 of `setup local`, for `atcd`'s unit.
+4. **Report.** It prints the machine's name and the console it reports to.
+
+### Teardown
+
+- **`atcd teardown`** stops `atcd`'s service (`systemctl --user disable --now atcd.service`, or `launchctl bootout`), removes its unit, and reloads systemd. Stopping `atcd` stops no agent session ([Service units](#service-units)). With `--purge` it also removes `service.env`, the macOS log file and, from the state directory (`ATCD_STATE_DIR`, else the one `service.env` names, else the default), the files of `atcd`'s [state](#atcd) and nothing else (`credential`, `identity.json`, `journal.db` with its WAL files and `journal.db.replaced-*`, `lanes.json`, `offsets.json`, `launches.json`, `terminals.json`, `backfill.json`, `launch/`, `attachments/`, `claude-limits/`, `atcd.lock`, `atcd.sock`), then the directory when it is empty. It never removes `~/.config/atcd/env`, which the owner wrote, and says so when it exists.
+- **`atc-tower teardown`** stops and removes the console's service the same way, and runs `atcd teardown` with the same flag when the env file says `ATC_TOWER_MODE=local`. With `--purge` it also removes the env file; the SQLite database the env file names (`atc-tower.db` of the data directory unless `ATC_TOWER_DATABASE_URL` names another file) with its WAL, shared-memory and lock files and the `backups/` beside it; from the data directory, `attachments/`, then the directory when it is empty; and the macOS log file. A Postgres database is never dropped; teardown says it was kept.
+- Removing names files one by one, never a directory tree it did not make, so a data directory set to a wrong path loses nothing else: in `launch/`, `attachments/`, `backups/` and `claude-limits/` it removes files only as deep as their program writes them, and keeps, and names, anything deeper. A directory of setup's own (`~/.config/atc-tower`, `~/.config/atcd`) is removed when it is left empty.
+- Teardown with nothing installed exits 0 and says so. A unit or env file without setup's header is left in place, and teardown exits with status 1 after doing the rest; with `--purge`, the rest leaves the state or the data that the service of a unit left in place may still use.
+
+### Service managers
+
+| Action | systemd (`systemctl --user`) | launchd (`launchctl`, domain `gui/<uid>`) |
+|---|---|---|
+| Installed and loaded? | `is-enabled <unit>` | `print gui/<uid>/<label>` |
+| Running? | `is-active <unit>` | `print gui/<uid>/<label>` shows a PID |
+| After a unit is written | `daemon-reload` | `bootout gui/<uid>/<label>` when loaded, then `bootstrap gui/<uid> <plist>` |
+| Enable and start | `enable <unit>` when `is-enabled` fails; `start <unit>` when `is-active` fails, after `reset-failed <unit>` when it says `failed` (a unit that hit its start limit refuses a start until then) | `bootstrap gui/<uid> <plist>` (`RunAtLoad` starts it); `kickstart -k gui/<uid>/<label>` when it is loaded and shows no PID |
+| Restart | `restart <unit>` | `kickstart -k gui/<uid>/<label>` |
+| Stop and remove | `disable --now <unit>`, then `daemon-reload` after the file is gone | `bootout gui/<uid>/<label>` |
+
+The manager is chosen by the operating system: launchd on macOS, systemd on Linux. Setup runs `systemctl` and `launchctl` by name from `PATH`, which is how the tests replace them. A manager that fails names the command and its output, and exits with status 1. On Linux without a user manager (`systemctl --user` fails to connect), setup exits with status 1 and says that it needs a systemd user session.
+
+### Exit statuses of setup and teardown
+
+| Status | Meaning |
+|---|---|
+| 0 | Done, or nothing to do |
+| 1 | A tool, a binary or the service manager failed, a file is not setup's, the database could not be prepared, or the console did not answer; for `atcd setup`, also the statuses of `atcd join` (1, 2 and 3) |
+| 2 | The command line or a value is wrong, or the time zone setup needs and has not got |
+
+### Tests
+
+- **Units:** `deploy/deploy_test.go` renders each template for Linux and macOS, checks the table of [Units](#units), and checks that a path with a space or a `%` survives (quoted for systemd, XML-escaped for launchd).
+- **Setup:** tests run every command with a throwaway `HOME` and `XDG_*` directories, a throwaway data directory, `TMUX_TMPDIR` in the test's directory, loopback ports from 18000 up for the console and the telemetry receiver, the fake agent CLI of `internal/daemon/terminal/testdata` installed as `claude` and `codex`, and real tmux. `PATH` starts with fake `systemctl` and `launchctl` scripts (`internal/setup/testdata/`) that record every call and never reach the real managers. The fake `systemctl` also runs a unit's `ExecStart` with its `EnvironmentFile` in the background on `start` and `restart` and stops it on `stop`, so the Linux test goes from `setup local` to a console that answers and an `atcd` that reports, then reruns setup (no write, no restart, no token), then `teardown --purge` (no file left). The fake `launchctl` records only, so the macOS path is tested by its calls and its rendered plists. Tests read the owner token from setup's standard output.
+- **CI:** the `setup-local` job runs `scripts/ci-setup-local.sh` on `ubuntu-latest`, with a real systemd user manager (lingering on for the runner's user) and the fake agent CLI. It builds the binaries, runs `atc-tower setup local` on a loopback port from 18000 up, signs in with the printed token, checks that the machine reports, checks that only loopback listens, reruns setup, restarts both services and checks that a tmux session survives, and runs `atc-tower teardown --purge` and checks that no unit and no file is left.
+
+Of the [local mode release checks](../proposals/0001-portable-deployments.md#local-mode-release-checks), the CI job covers on Linux: setup with no database server and no Docker, only loopback listening, a second console on the same file refused, a restart that kills no session, and `teardown --purge`. The others need a person on clean machines: the five-minute run to a signed-in browser on macOS and Linux, real Claude Code and Codex sessions that message and wake, the browser's Host, Origin and WebSocket refusals, the attempts at an owner session from an agent's shell, and a backup restore, though tests cover parts of the last three.
+
+## Renamed from Lab Console
+
+Phase D renames the product to CodeATC ([proposal 0001](../proposals/0001-portable-deployments.md#name)). An install of Lab Console upgrades in place: every old name below keeps working for one minor release, v0.3.x, so that no agent session restarts and no owner edits a file before the upgrade. v0.4.0 removes the old names.
+
+| What | CodeATC | Lab Console | Kept for v0.3.x |
+|---|---|---|---|
+| Module | `github.com/bkuberek/codeatc` | `github.com/<owner>/lab-console`, the same owner's private repository | — |
+| Console | `atc-tower`, `cmd/atc-tower` | `lab-console` | — |
+| Daemon | `atcd`, `cmd/atcd` | `labd` | — |
+| CLI and MCP server | `atc`, `cmd/atc` | `lab` | `lab`, a symbolic link to `atc`: in the release archive and `make build`'s `bin/`, and made by `atcd setup` in `atcd`'s directory when `atc` is there and `lab` is not |
+| MCP tools | `atc_send`, `atc_launch`, … | `lab_send`, `lab_launch`, … | [MCP tools](#old-mcp-tool-names) |
+| Environment | `ATC_TOWER_*`, `ATCD_*`, `ATC_*` | `LAB_CONSOLE_*`, `LABD_*`, `LAB_*` | [Environment](#old-environment-names) |
+| Console's directories | `~/.config/atc-tower`, `~/.local/share/atc-tower` | `~/.config/lab-console`, `~/.local/share/lab-console` | [Directories](#old-directories) |
+| `atcd`'s directories | `~/.config/atcd`, `~/.local/state/atcd` | `~/.config/labd`, `~/.local/state/labd` | [Directories](#old-directories) |
+| Local socket and lock | `atcd.sock`, `atcd.lock` | `labd.sock`, `labd.lock` | [Directories](#old-directories) |
+| SQLite file and backups | `atc-tower.db`, `backups/atc-tower-YYYY-MM-DD.db` | `lab-console.db`, `backups/lab-console-YYYY-MM-DD.db` | [Directories](#old-directories) |
+| tmux | socket `codeatc`, sessions `atc-<handle>` | socket `lab-console`, sessions `lab-<handle>` | [tmux](#old-tmux-socket) |
+| Message header | `[atc message …]`, `Reply with: atc send …` | `[lab message …]` | [Message header](#old-message-header) |
+| Services | `atc-tower.service`, `atcd.service`; `com.codeatc.tower`, `com.codeatc.atcd` | `lab-console.service`, `labd.service`; the LaunchAgents `<old prefix>console` and `<old prefix>labd`, where the old prefix (`deploy.OldLabelPrefix`) is the reverse-DNS form of the old module path | [Services](#old-service-units) |
+| Logs (macOS) | `~/Library/Logs/atc-tower.log`, `~/Library/Logs/atcd.log` | `lab-console.log`, `labd.log` | Left in place, never written again |
+| UI | CodeATC | Lab Console | — |
+
+**Names that do not change**, because a running peer, a stored row or the owner's browser holds them: the database (its name, tables and columns, `labd_version` included, and no migration), the worker protocol's fields, headers (`Lab-Epoch`), subprotocols (`lab.relay.v1`, `lab.attach.v1`), join strings (`lab-join-1.`) and error codes (`labd_outdated`, `labd_too_old`), the tmux session options (`@lab_lane`, `@lab_launch`, `@lab_generation`, `@lab_terminal`), the telemetry labels (`lab.provider`, `lab.kind`, `lab.role`), the session cookie (`lab_session`), the UI's `localStorage` keys (`lab-ui-*`), and the default branch of a launch (`lab/<issue>`).
+
+### Old environment names
+
+Every variable a binary reads has its new name, and each is read through one lookup (`internal/compat`, which `setup.Host` and every binary use): when the new name is unset or empty and the old name is set, the old one's value is used, and the binary warns once per variable on standard error, which a service's log holds: `atcd: LABD_STATE_DIR is deprecated: set ATCD_STATE_DIR`. The old name is the new one with its prefix swapped: `ATC_TOWER_` for `LAB_CONSOLE_`, `ATCD_` for `LABD_`, and `ATC_` for `LAB_`. The new name wins when both are set. The tests' variables follow the same rule (`ATC_TEST_DATABASE_URL`, `ATC_TEST_BACKEND`, `ATC_TEST_REQUIRE_DATABASE`, `ATC_HYGIENE_DENYLIST`); the fake agent CLI's and the fixture tools' variables are renamed with no old name.
+
+- **A session's variables** ([terminal.md](./terminal.md#environment)): `atcd` sets each `ATC_*` variable of a launch and, for v0.3.x, the same value under its `LAB_*` name too, so a script in a repository that reads the old name keeps working. No binary reads them: `atcd` knows a session by its process, not by its environment.
+- **Env files of setup.** Setup owns an env file whose header the old setup wrote (`Written by lab-console setup`, `Written by labd setup`) and writes its own header in its place. Each `LAB_CONSOLE_*` and `LABD_*` line takes its new name, or goes when the file also sets the new name. Every other line stays, as before.
+
+### Old directories
+
+On its first start, and at the start of every command that uses them, each binary moves its old directories to the new ones: `atc-tower` the console's and `atcd` its own. `atc` moves nothing.
+
+1. A directory is moved only when it is the default, not named by `ATC_TOWER_DATA_DIR`, `ATCD_STATE_DIR` or their old names, and only when the old path is a directory and the new path does not exist. The move is one `rename`, so it is whole or not done.
+2. The old path then becomes a symbolic link to the new one, so a unit, an env file, a running `labd` or `lab`, or a database URL that names an old path still finds its file. A new install makes no link.
+3. When both exist, the new one is used, the old one is left as it is, and the binary warns once that it holds files it no longer reads. An old path that is already a link is left as it is.
+4. In `atcd`'s state directory, `atcd` makes `labd.sock` a link to `atcd.sock` while it serves, so a `lab mcp` started before the upgrade, which dials `~/.local/state/labd/labd.sock`, reaches it. It takes its lock as `atcd.lock`, and refuses to start while another process holds `labd.lock` in the same directory: a `labd` that still runs.
+5. `atc` dials `atcd.sock` of the state directory, and, when `ATCD_STATE_DIR` is unset and `atcd.sock` does not exist, `labd.sock` of the old state directory, so it reaches a `labd` that runs until the owner restarts it.
+6. The console's SQLite file is `atc-tower.db` in the data directory. When the database URL is unset, `atc-tower.db` does not exist and `lab-console.db` does, the console uses `lab-console.db`, and its backups keep the name `lab-console-YYYY-MM-DD.db`; a database file is never renamed. Retention deletes old backups of both names. `teardown --purge` removes both files and both links, and `atcd teardown --purge` removes `labd.sock`, `labd.lock` and the old state directory's link.
+
+A test binary never moves, links or dials an old path outside the temporary directory (`compat.MayTouch`), so no test touches the directories of the person who runs it.
+
+### Old tmux socket
+
+`atcd` makes new sessions only on the `codeatc` socket, and it never starts a server on `lab-console`. The server on `lab-console` holds the managed sessions of a `labd` from before the upgrade, so `atcd` treats it as a second console server for as long as it runs ([terminal.md](./terminal.md#tmux-sockets)):
+
+- **Discovery** marks a pane on either socket `tmux_console` true, and a session on either with `@lab_lane` is managed ([session-discovery.md](./session-discovery.md#tmux-sockets)).
+- **The terminal part** lists the sessions of both servers, and runs every command on the server that holds the session: stop, type, capture, rename, attach and the upkeep. A session ID of the old server is tagged (`old:$3`), so that an ID never names a session of the other server; a name is looked up on `codeatc` first, then on `lab-console`. An attach of a session on `lab-console` uses `-L lab-console`.
+- **Names.** The upkeep renames a session on either server to `atc-<handle>` on its own server, as it renames any session whose name is not its handle's, so a `lab-<handle>` session is adopted under the new name. tmux cannot move a session between servers, so it stays on `lab-console` until it ends.
+- **The end.** When the last session on `lab-console` ends, its server exits, and `atcd` finds no server there ("no server running", which is not an error). Nothing else is needed.
+
+### Old MCP tool names
+
+`atc mcp` serves each tool under its `atc_*` name and answers a call to its `lab_*` name the same way. The list it answers (`tools/list`) depends on the name it was started as: `atc mcp` lists the `atc_*` names only; `lab mcp`, through the `lab` symlink, also lists each `lab_*` name, with the description `Alias of atc_<name>, kept until v0.4.0.` and the same schema. An agent whose MCP configuration still says `lab mcp` therefore keeps the tool names its session already used, and sees the new ones the brief names. The MCP server's instructions name the `atc_*` tools.
+
+### Old message header
+
+`atcd` writes `[atc message <id> from …]` and `Reply with: atc send --reply <id> "<text>"  (or the atc_send tool with reply_to)` ([messaging.md](./messaging.md#what-the-recipient-sees)). A session started before the upgrade may still hold messages with `[lab message …]`. The brief ([coordinators.md](./coordinators.md)), the session rules and the MCP server's instructions say that a message starts with `[atc message …]` or, from before the rename, `[lab message …]`, and that both mean the same.
+
+### Old service units
+
+`atc-tower setup` and `atcd setup` replace the units the old setup wrote: before they install their own, they stop and remove `lab-console.service` and `labd.service`, or the LaunchAgents with the old label prefix ([Renamed from Lab Console](#renamed-from-lab-console)), when the file starts with `Written by lab-console setup` or `Written by labd setup`, as teardown removes its own. An old unit without that header (one installed by hand) is never touched: setup warns that it is there and may run the old binary, and goes on. `teardown` removes the old units with the header as well. Setup writes `atc-tower`'s and `atcd`'s units with the new names and labels, and the header `Written by atc-tower setup` or `Written by atcd setup`.
+
+### Tests of the compatibility
+
+One test for each rule, each with a throwaway `HOME`, `XDG_*` directories and tmux sockets:
+
+- an old variable is read, with its warning, and the new one wins over it;
+- the old directories are moved and linked on first start, left alone when both exist, and the old SQLite file is used;
+- a `lab-*` session that one handler launched on a disposable socket is managed by a second handler that has that socket as its old server: renamed to `atc-<handle>` and stopped there, with nothing started on its own server. In production the old server is `lab-console` only when the socket is the default, so a test with a disposable socket never reads the real one;
+- a call to each `lab_*` tool reaches the `atc_*` handler, and `lab mcp` lists the aliases while `atc mcp` does not;
+- the brief, the session rules and the MCP instructions name both headers;
+- setup removes the old units it wrote and keeps a hand-installed one.
+
+## Database migrations
+
+`atc-tower` embeds its SQL migrations, one directory per backend, and applies them at startup, each file in its own transaction, recording the version and checksum in `schema_migrations`. A newer schema than the binary knows, or an applied file that differs from the embedded one, stops the console with an error ([data-model.md](./data-model.md#migrations)).
+
+Tests run against a real database on either backend ([data-model.md](./data-model.md#tests)): SQLite in a temporary directory when `ATC_TEST_DATABASE_URL` is unset, and Postgres when it is set. CI runs the suite twice: once on SQLite, and once on a PostgreSQL 16 service container (`postgres:16-alpine`, the oldest major version the store supports) through `ATC_TEST_DATABASE_URL`. `ATC_TEST_BACKEND=postgres` without a URL starts a disposable cluster with `initdb`.
+
+Backups: on SQLite, the nightly copies in `backups/` of the data directory ([data-model.md](./data-model.md#sqlite-file)). On Postgres they are the owner's, with `pg_dump` or the server's own backups.
+
+## Enrolling a machine
+
+To enroll a machine in a fleet, the owner:
+
+1. Installs the binaries on it ([Releases](#releases)).
+2. Creates a join string for the machine in the console's Machines page. It names the machine and expires after one hour.
+3. Runs `atcd setup <join-string>` on the machine, which joins the console and installs and starts `atcd`'s service ([`atcd setup`](#atcd-setup)).
+4. Confirms that the machine appears in the console with its sessions.
+
+[docs/deployments/fleet-tailscale.md](../deployments/fleet-tailscale.md) walks through a fleet from the console's setup to its last machine.
+
+## Upgrading an existing install to phase A
+
+Phase A of [proposal 0001](../proposals/0001-portable-deployments.md#plan) moves the settings that earlier releases compiled in (a base URL, a time zone, worker caps by host name, a coordinator machine by name, a memory floor) into the environment and the database, and gives projects a tracker and a memory instead of Beads and Engram columns. An existing install is a fleet with Tailscale access, and keeps working if the owner takes these steps in this order. The steps that must happen before the upgrade come first.
+
+**Before upgrading:**
+
+1. Back up the console's database (`pg_dump`). Migration `0011_settings_access.sql` moves two project columns into new ones and drops them, and migrations only go forward ([data-model.md](./data-model.md#migrations)).
+2. In the console's environment, wherever the owner's configuration management writes it, set `ATC_TOWER_BASE_URL` to the address the console is served at now, and `ATC_TOWER_TIME_ZONE` to the zone the install counted its days in: every release before this one used `America/New_York`. This zone is final: an install that has counted days cannot change its time zone later ([data-model.md](./data-model.md#retention)). Both are safe to roll out first: the release that runs now reads the base URL as before (an explicit value equal to its compiled default changes nothing) and ignores the time zone. Leave `ATC_TOWER_MODE` and `ATC_TOWER_ACCESS` unset, and keep `ATC_TOWER_OWNER_LOGIN`, which the `tailscale` provider still requires.
+
+**Upgrading:**
+
+3. Upgrade the console. On its first start it applies migration 0011, stores the time zone from `ATC_TOWER_TIME_ZONE` and logs it. Without that variable it refuses to start and says so (step 4 of [`atc-tower serve`](#atc-tower-serve)); set it and start again.
+4. Upgrade `atcd` and `atc` on each machine, at any pace. Until v0.3.0 a console and an `atcd` of either release work together: both write the issue field under its old and its new name, and a launched session gets `LAB_BEADS_ISSUE` beside `ATC_ISSUE` ([worker-protocol.md](./worker-protocol.md#issue-references-across-versions)).
+
+**After upgrading, in the console's Settings page:**
+
+5. Set each machine's worker cap. Earlier releases compiled the caps in by host name and gave 2 to every other machine; now every machine takes the default of 2 until its cap is set.
+6. Set the default coordinator machine. Earlier releases started a coordinator on a machine of a compiled-in name when the project named none; now, until the owner sets it, such a start is refused, unless exactly one machine is enrolled.
+7. Check the other settings: "New machines run workers" is off and the memory floor is 4 GiB, as before, and the time zone is the one set in step 2.
+8. Check each project's tracker and memory. A project with a Beads database now has the `beads` tracker with it, and every existing project has the `engram` memory with its Engram project, or its slug where it named none, which is what its brief said before.
+9. Remove `ATC_TOWER_TIME_ZONE` from the console's environment. A console that finds it while the zone is stored only logs that it is not needed.
+10. Restart running coordinators when convenient, so they get the new brief. Until then their `atc_launch` calls with `beads_issue` keep working.
+
+**What behaves differently for the owner:**
+
+- `atc resume <project>` and `atc hands-off off` no longer work: they answer `403 forbidden` and say to use the console's page. Resume a project, and turn hands-off off, in the console's page. `atc pause`, `atc stop-workers` and `atc hands-off on` work as before. An agent can pass for the owner at `atcd`'s socket, and a kill switch it could undo protects nothing ([coordinators.md](./coordinators.md#kill-switches)).
+
+The checks of this phase: the install runs on it after these steps, the generic [hygiene check](#hygiene-check) passes over `cmd/` and `internal/`, and a project with tracker `none` and memory `none` runs a supervised coordinator cycle (a coordinator starts, a launch waits for approval, the approved worker runs and reports).
+
+## Upgrading to release A2
+
+Release A2 of [proposal 0002](../proposals/0002-schedules-handles-terminals.md) needs no step of the owner's beyond the backup every upgrade starts with. On its first start the console applies four migrations, each in its own transaction, before it serves ([data-model.md](./data-model.md#migrations)):
+
+1. `0012_session_handles.sql` gives every session, live or ended, a handle in the default form (`<project slug, else machine name>-<role>-<n>`) and seeds the counters.
+2. `0013_terminals.sql` creates `terminals` and widens the subject kinds of `events`. Checking the new constraint reads every row of `events`, the largest table, once, so this start takes longer than others; nothing waits on it, because the console serves only after its migrations.
+3. `0014_session_resume.sql` adds the coordinator's restart setting, the link of a lane resumed from an observed one, the index of the launch rate and the approval kind `relaunch`.
+4. `0015_owner_requests.sql` creates `owner_requests` and widens the attachments' types.
+
+Then upgrade `atcd` and `atc` on each machine, at any pace. An A2 `atcd` names its features at session open ([worker-protocol.md](./worker-protocol.md#open-a-session-and-negotiate)); until a machine's `atcd` is upgraded:
+
+- its running managed sessions keep their `atc-<lane>` tmux names, and are renamed to `atc-<handle>` while they run, with any browser still attached, the first time the upgraded `atcd` reads desired state ([terminal.md](./terminal.md#session-naming));
+- its New terminal button is off, and a launch with launch options to it is refused (`409 launch_options_unsupported`);
+- wrapper lines on every machine keep naming senders by `name:` or `lane:`, until every machine's `atcd` names `handles`;
+- `atc ask` and the other request commands answer `404` there.
+
+### What owner requests change
+
+[Owner requests](./owner-requests.md) behave differently in these ways:
+
+- **Attachments refuse more paths.** `atc send --attach` and `atc_send` now refuse, besides `*.key`, `auth.json`, `.credentials.json` and `atcd`'s files, every file inside `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.claude`, `~/.codex`, `~/.config`, `~/.local/share/atc-tower`, `~/.local/share/keyrings` and `~/Library/Keychains`, and every `.env*`, `*.pem` and `id_*` file ([messaging.md](./messaging.md#attachment-paths)). A message that attached one of them before is refused with `403 forbidden`, naming the file.
+- **Markdown and HTML files** can be attached, and an HTML file runs on the Approvals page and in the inbox in a sandbox ([messaging.md](./messaging.md#html-artifacts)).
+- **The Approvals badge** counts the requests that wait on the owner besides the pending approvals.
+
+## Upgrading to release A3
+
+On its first start the console applies `0016_schedules.sql`, which creates `schedules` and `schedule_runs` and adds `messages.schedule_id`; no schedule exists until the owner makes one. `atc schedule` and `atc_schedules` answer `404` from an `atcd` older than A3. The schedules read the console's time zone, which phase A stored ([schedules.md](./schedules.md#timing)).
+
+## Upgrading to phase B
+
+Phase B of proposal 0001 changes the store, not the database server. An install with a `postgres://` `ATC_TOWER_DATABASE_URL` stays on Postgres.
+
+1. **Before upgrading, take a `pg_dump` of the console's database.**
+2. Install the release and restart the console. It applies the new Postgres migrations, if the release has any, and logs its schema version. Nothing else changes: no variable, no unit and no setting.
+3. To move to SQLite later, stop the console, run `atc-tower db copy --from <the postgres URL> --to sqlite:///<data dir>/atc-tower.db`, unset `ATC_TOWER_DATABASE_URL`, and start it.
+
+## Hygiene check
+
+The repository carries nothing of any one owner's deployment ([proposal 0001](../proposals/0001-portable-deployments.md#hygiene-check)). `make hygiene` runs `scripts/hygiene.sh`, which fails and lists each match when a tracked file under the paths it is given matches one of the generic rules. It runs over the whole tree, in CI too, with the private denylist when one is configured ([Private denylist](#private-denylist)). `make hygiene HYGIENE_PATHS='docs web'` checks only the paths given.
+
+- **Home paths:** `/Users/<name>/` and `/home/<name>/`, except the placeholder `user` and `linuxbrew` (the Homebrew prefix `/home/linuxbrew/.linuxbrew`). Tests and fixtures use `/home/user/` and `/Users/user/`.
+- **Tailnet names:** a `<name>.ts.net` name other than one below `example.ts.net`. Tests use `console.example.ts.net`.
+- **Private repository URLs:** a GitHub URL (`https://github.com/<owner>/<repo>`, `git@github.com:<owner>/<repo>`, `ssh://git@github.com/<owner>/<repo>`) whose owner is the owner of the module path in `go.mod` and whose repository is not the module's own. The rule reads both from `go.mod`, so it names no one. Tests use `example/repo`.
+
+A source file that must name such a shape to look for it (the fixture redactor's check, say) builds the pattern from parts, so the file itself does not match.
+
+### Private denylist
+
+The generic rules name no one. The owner's own terms (names, hostnames, the tailnet, machine names, emails, private repositories and projects) are in a private denylist that is never committed:
+
+- **Where.** The file named by `ATC_HYGIENE_DENYLIST`, or, when that variable is unset, `${XDG_CONFIG_HOME:-~/.config}/codeatc/hygiene-denylist` if it exists. `ATC_HYGIENE_DENYLIST=` (set and empty) runs the generic rules only. A denylist inside the repository is refused, and so is a path that is not a readable file.
+- **Format.** One Perl regular expression per line, matched case-insensitively against each line of each tracked text file. Blank lines and lines starting with `#` are ignored. A line starting with `!` is an allow pattern: its matches are removed from a line before the deny patterns run, for a copyright line or a unit such as `250 ms` that shares a word with a machine name. The module path from `go.mod` is always allowed.
+- **Output.** A denylist match is reported as `<file>:<line>: denylist: rule <n>`, where `<n>` is the rule's line number in the denylist, never with the text it matched, so a public CI log does not publish the terms.
+- **CI.** The `hygiene` job writes the repository secret `ATC_HYGIENE_DENYLIST`, when it is set, to a file in the runner's temporary directory and points the variable at it. Without the secret, CI runs the generic rules only.
+
+`make hygiene` needs `git` and `perl`, which macOS and the common Linux distributions ship. `scripts/hygiene_test.go` runs the script in a throwaway repository.
+
+## Open questions
+
+- When to stop building for macOS 12 ([Go version](#go-version)).

@@ -1,0 +1,17 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "waiting",
+  "waitingFor_present": true,
+  "files": [
+    "registry.json",
+    "transcript.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 44,
+  "case": "waiting-permission",
+  "os": "darwin",
+  "note": "default mode, Bash permission prompt open",
+  "normalized": "ps.txt normalized by T5: lstart converted from local time (UTC-5) to UTC."
+}

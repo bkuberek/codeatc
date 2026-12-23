@@ -1,0 +1,124 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620450383,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 5155,
+            "process_started_at": 1762620403000,
+            "provider_session_id": "0f6849f7-04bc-447f-8834-442871f47c96",
+            "cwd": "/home/user/p4a1f2b/p33c9ef",
+            "branch": "<redacted>",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "claude-haiku-5-5",
+            "cli_version": "2.1.332",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1762620445383,
+            "started_at": 1762620403762,
+            "last_activity_at": 1762620445383,
+            "subagents": 1,
+            "messaging": {
+              "socket_path": "/tmp/cc-socks/5155.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield"
+              ]
+            }
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620481383,
+          "lane_id": "01HF7YAT000000000000000513",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT000000000000000513",
+            "generation": 1,
+            "provider": "claude",
+            "kind": "observed",
+            "pid": 5155,
+            "process_started_at": 1762620403000,
+            "provider_session_id": "0f6849f7-04bc-447f-8834-442871f47c96",
+            "cwd": "/home/user/p4a1f2b/p33c9ef",
+            "branch": "<redacted>",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "title": "<redacted>",
+            "model": "claude-haiku-5-5",
+            "cli_version": "2.1.332",
+            "entrypoint": "cli",
+            "state": "idle",
+            "state_reason": "turn_finished",
+            "state_source": "registry",
+            "state_at": 1762620445383,
+            "started_at": 1762620403762,
+            "last_activity_at": 1762620445383,
+            "subagents": 1,
+            "messaging": {
+              "socket_path": "/tmp/cc-socks/5155.sock",
+              "peer_protocol": 1,
+              "peer_features": [
+                "notify_idle",
+                "reply_across_default_dirs",
+                "artifact_yield"
+              ]
+            }
+          }
+        },
+        {
+          "type": "session.provider_session_bound",
+          "occurred_at": 1762620450383,
+          "lane_id": "01HF7YAT000000000000000513",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "provider_session_id": "0f6849f7-04bc-447f-8834-442871f47c96",
+            "method": "registry"
+          }
+        },
+        {
+          "type": "usage.session",
+          "occurred_at": 1762620450383,
+          "lane_id": "01HF7YAT000000000000000513",
+          "generation": 1,
+          "data": {
+            "generation": 1,
+            "model": "claude-haiku-5-5",
+            "input_tokens": 10,
+            "output_tokens": 253,
+            "cache_read_tokens": 201633,
+            "cache_creation_tokens": 141548,
+            "reasoning_tokens": 0,
+            "context_tokens": 73722,
+            "source": "transcript",
+            "context_used_tokens": 73722,
+            "context_window_tokens": 200000,
+            "context_pct": 36.86
+          }
+        }
+      ]
+    }
+  ]
+}

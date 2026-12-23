@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Written by atcd setup. Run `atcd setup` again to change this agent and `atcd teardown` to remove it. -->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  launchd has no environment file, so a shell loads atcd's (the first argument after the script) and executes the
+  binary (the second) with no flags. launchd expands neither ~ nor $HOME, so every path is absolute.
+-->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>{{.Label}}</string>
+
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>set -a; . "$0"; set +a; exec "$1" run</string>
+		<string>{{.EnvFile}}</string>
+		<string>{{.Binary}}</string>
+	</array>
+
+	<!-- launchd's own PATH holds neither Homebrew's tmux nor the mise shims; the tools atcd starts inherit this one. -->
+	<key>EnvironmentVariables</key>
+	<dict>
+		<key>PATH</key>
+		<string>{{.Path}}</string>
+	</dict>
+
+	<key>WorkingDirectory</key>
+	<string>{{.Home}}</string>
+
+	<key>RunAtLoad</key>
+	<true/>
+
+	<!-- atcd exits 0 on purpose when the machine joined again, so it restarts whatever the status. -->
+	<key>KeepAlive</key>
+	<true/>
+
+	<key>ThrottleInterval</key>
+	<integer>5</integer>
+
+	<!-- A stop or a restart of atcd must not kill a tmux client it runs at that moment. -->
+	<key>AbandonProcessGroup</key>
+	<true/>
+
+	<key>ProcessType</key>
+	<string>Background</string>
+
+	<key>StandardOutPath</key>
+	<string>{{.LogFile}}</string>
+	<key>StandardErrorPath</key>
+	<string>{{.LogFile}}</string>
+</dict>
+</plist>

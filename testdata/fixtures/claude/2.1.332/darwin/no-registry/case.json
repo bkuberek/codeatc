@@ -1,0 +1,17 @@
+{
+  "provider": "claude",
+  "version": "2.1.332",
+  "registry_status": "idle",
+  "waitingFor_present": false,
+  "files": [
+    "ps.txt",
+    "tmux-list-panes.txt"
+  ],
+  "transcript_lines": 54,
+  "case": "no-registry",
+  "os": "darwin",
+  "note": "a claude process that has written no registry file: starting, then the warning no_registry after 30 seconds",
+  "synthetic": true,
+  "derived_from": "idle",
+  "now": "2025-11-08T16:45:40Z"
+}

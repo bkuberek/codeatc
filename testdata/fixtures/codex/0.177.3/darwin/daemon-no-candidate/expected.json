@@ -1,0 +1,72 @@
+{
+  "steps": [
+    {
+      "at_seconds": 0,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620532046,
+          "lane_id": null,
+          "data": {
+            "lane_id": null,
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 7970,
+            "process_started_at": 1762620487000,
+            "client_pid": 7970,
+            "cwd": "/home/user/p0nothread",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "cli_version": "0.177.3",
+            "state": "starting",
+            "state_source": "process",
+            "state_at": 1762620532046,
+            "started_at": 1762620487000,
+            "last_activity_at": 1762620487000
+          }
+        }
+      ]
+    },
+    {
+      "at_seconds": 31,
+      "events": [
+        {
+          "type": "session.updated",
+          "occurred_at": 1762620563046,
+          "lane_id": "01HF7YAT0000000000000007S2",
+          "generation": 1,
+          "data": {
+            "lane_id": "01HF7YAT0000000000000007S2",
+            "generation": 1,
+            "provider": "codex",
+            "kind": "observed",
+            "pid": 7970,
+            "process_started_at": 1762620487000,
+            "client_pid": 7970,
+            "cwd": "/home/user/p0nothread",
+            "tmux_socket": "/tmp/tmux-1000/pc60667",
+            "tmux_target": "p452615:@8.%8",
+            "terminal_kind": "tmux",
+            "cli_version": "0.177.3",
+            "state": "starting",
+            "state_source": "process",
+            "state_at": 1762620532046,
+            "started_at": 1762620487000,
+            "last_activity_at": 1762620487000
+          }
+        },
+        {
+          "type": "session.unbound",
+          "occurred_at": 1762620563046,
+          "lane_id": "01HF7YAT0000000000000007S2",
+          "generation": 1,
+          "data": {
+            "reason": "no_rollout"
+          }
+        }
+      ]
+    }
+  ]
+}
