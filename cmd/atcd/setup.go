@@ -266,6 +266,7 @@ func purgeState(dir string, report *setup.Report) {
 	report.RemoveGlob(paths.Journal + ".replaced-*")
 	report.RemoveTree(filepath.Join(dir, "launch"), 2)
 	report.RemoveTree(paths.Attachments(), 2)
+	report.RemoveTree(paths.Uploads(), 2)
 	report.RemoveTree(filepath.Join(dir, "claude-limits"), 1)
 	report.RemoveDir(dir)
 }

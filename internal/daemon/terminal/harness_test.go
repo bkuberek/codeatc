@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -134,6 +135,42 @@ type fakeHost struct {
 	seq     int64
 	relayTo string // the URL relay sockets are dialed at, with no path
 	dials   []string
+	// served are the files the console would answer GET /v1/machines/{id}/attachments/{id} with, and fetches
+	// counts the fetches of each.
+	served  map[string][]byte
+	fetches map[string]int
+}
+
+// FetchAttachment answers a file of served, as the console's machine route would, and not_found for any other.
+func (h *fakeHost) FetchAttachment(_ context.Context, id string, w io.Writer) error {
+	h.mu.Lock()
+	data, ok := h.served[id]
+	if h.fetches == nil {
+		h.fetches = map[string]int{}
+	}
+	h.fetches[id]++
+	h.mu.Unlock()
+	if !ok {
+		return protocol.NewError(protocol.CodeNotFound, "no such file")
+	}
+	_, err := w.Write(data)
+	return err
+}
+
+// serve makes the stand-in console answer a file.
+func (h *fakeHost) serve(id string, data []byte) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.served == nil {
+		h.served = map[string][]byte{}
+	}
+	h.served[id] = data
+}
+
+func (h *fakeHost) fetched(id string) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.fetches[id]
 }
 
 var _ daemon.HandlerHost = (*fakeHost)(nil)

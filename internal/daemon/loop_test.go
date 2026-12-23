@@ -83,6 +83,7 @@ func TestOpensASessionAndHeartbeats(t *testing.T) {
 		protocol.FeatureFolders,
 		protocol.FeatureFiles,
 		protocol.FeatureRoles,
+		protocol.FeatureTerminalFiles,
 	}
 	if !slices.Equal(session.Features, wantFeatures) {
 		t.Fatalf("features = %v, want %v", session.Features, wantFeatures)

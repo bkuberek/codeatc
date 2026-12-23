@@ -73,7 +73,7 @@ func TestUsageScriptsPassTheirNodeTests(t *testing.T) {
 	if err != nil {
 		t.Skip("node is not installed")
 	}
-	out, err := exec.Command(node, "--test", "usage/data.test.js", "app/util.test.js", "app/termsize.test.js").CombinedOutput()
+	out, err := exec.Command(node, "--test", "usage/data.test.js", "app/util.test.js", "app/termsize.test.js", "app/termfiles.test.js").CombinedOutput()
 	if err != nil {
 		t.Fatalf("node --test failed: %v\n%s", err, out)
 	}

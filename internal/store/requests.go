@@ -210,7 +210,7 @@ func (q *Queries) claimRequestFiles(ctx context.Context, n NewRequest) ([]Attach
 	}
 	claimed, err := queryAll[Attachment](ctx, q.db, `
 UPDATE attachments SET request_id = $1, expires_at = $5
-WHERE id = ANY($2::text[]) AND message_id IS NULL AND request_id IS NULL AND uploaded_by_kind = 'session'
+WHERE id = ANY($2::text[]) AND message_id IS NULL AND request_id IS NULL AND delivery_id IS NULL AND uploaded_by_kind = 'session'
   AND uploaded_by_id = $3 AND expires_at > $4
 RETURNING `+attachmentCols, n.ID, n.Attachments, n.AskerLaneID, q.nowMs(), n.ExpiresAt+protocol.RequestFilesKeep.Milliseconds())
 	if err != nil {

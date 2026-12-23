@@ -168,7 +168,7 @@ const (
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles}
+var KnownFeatures = []string{FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32

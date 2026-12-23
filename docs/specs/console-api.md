@@ -295,6 +295,8 @@ The console computes what a launch needs. The repository's checkout path on the 
 | `GET /v1/panes/{lane_id}` | The pane view's server-sent events: `screen` and `lane` ([terminal.md](./terminal.md#pane-view)) |
 | `POST /v1/panes/{lane_id}/input[?confirm=observed]` | Types text or keys into a pane: `{"text", "enter", "key"}`, answered `204` |
 | `GET /v1/panes/{lane_id}/scrollback?lines=<n>` | `{"lane_id", "generation", "lines", "size", "limit"}` |
+| `POST /v1/sessions/{lane_id}/files` | Puts the owner's uploads on the session's machine and types their paths at its prompt ([terminal.md](./terminal.md#files-from-the-browser)): `{"id", "attachments", "confirm"}`, `id` a ULID the browser makes, `attachments` 1 to 5 IDs of `POST /v1/attachments`, `confirm` `observed` for a session the console did not launch. `202 {"delivery"}`, or `200` for a repeat of the same `id`; `400 invalid`, `403 observed_confirmation_required`, `404 not_found`, `409 lane_ended`, `409 no_pane`, `409 machine_unreachable`, `409 terminal_files_unsupported`, `409 delivery_id_conflict` |
+| `GET /v1/file-deliveries/{id}` | `{"delivery"}`: the row of [data-model.md](./data-model.md#file-deliveries) with `machine` (the name) and `expired` (true while it is `pending` past `expires_at`) |
 
 Machine terminals ([terminal.md](./terminal.md#machine-terminals)) have routes of their own. A terminal is its row of [data-model.md](./data-model.md#terminals) with its column names, plus `machine` (the name) and `attached` (the number of browsers attached now, from the relays in memory).
 
@@ -308,6 +310,7 @@ Machine terminals ([terminal.md](./terminal.md#machine-terminals)) have routes o
 | `GET /v1/terminals/{id}/pane` | The pane view's server-sent events; a `screen` event carries `{"terminal_id", "screen"}` |
 | `POST /v1/terminals/{id}/pane/input` | `{"text", "enter", "key"}`, answered `204` |
 | `GET /v1/terminals/{id}/pane/scrollback?lines=<n>` | `{"terminal_id", "lines", "size", "limit"}` |
+| `POST /v1/terminals/{id}/files` | As a session's: `{"id", "attachments"}`, with `409 terminal_pending` and `409 terminal_closed` in place of the session's refusals and no confirmation |
 
 No route of a daemon, no `atc` command and no MCP tool names a terminal.
 
@@ -435,6 +438,8 @@ Stats in the UI (release A4). A machine's page and a project's page have a **Sta
 - **Project tables:** Usage by machine (machine, provider, tokens, input, output, cache read, cache creation, the estimate), Launch failures, Ended sessions by reason, Recent sessions, Approvals and Owner requests by state, and Schedules (name as a link to the schedule's page, the action's kind, done, skipped with the reasons as its title, failed, the last run and its outcome, the next run, "paused").
 - **Layout.** On a desk the tiles are the `.stats` grid, and the charts and tables a grid of columns at least 420 px wide, two side by side on a wide page. On a phone (up to 720 px) everything is one column: the range buttons share the panel's width, the tiles two to a row, each chart the full width with touch tooltips, and the tables cards (`UI.table`'s `data-label`); the Recent sessions and Schedules cards show the first 5 with "Show all". Nothing scrolls sideways.
 - **States.** Until the panel's first answer the range tiles show "…" and the charts a loading line; the empty states are those of [metrics.md](./metrics.md#empty-states); a failed request shows its message and "Try again" in place of the range part, and the live tiles stay.
+
+The terminal page's files (release F4). In control, its key bar has Add photo and Add file, and it takes a pasted image or files dropped on the screen; the page uploads them, asks for a file delivery and shows its progress above the key bar until `atcd` typed the paths or failed ([terminal.md](./terminal.md#files-from-the-browser)).
 
 Terminals in the UI. A machine's page has a Terminals panel: each terminal that is not closed (its directory, when it opened, how many browsers are attached), with Open (the terminal page) and Close (which asks to confirm), and a New terminal button with an optional directory, off with the reason while the machine is unreachable, its `atcd` offers no terminals, or it has 4. The live feed's `terminal.` events refresh the panel.
 

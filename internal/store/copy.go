@@ -17,7 +17,7 @@ import (
 var copyOrder = []string{
 	"machines", "join_grants", "projects", "repositories", "repository_checkouts", "console_settings", "owner_sessions",
 	"schedules", "sessions", "session_generations", "session_usage", "approvals", "owner_requests", "messages",
-	"attachments", "pending_commands", "terminals", "schedule_runs", "project_roles", "folders", "folder_paths",
+	"terminals", "file_deliveries", "attachments", "pending_commands", "schedule_runs", "project_roles", "folders", "folder_paths",
 	"project_work", "events", "usage_minute", "usage_session", "usage_daily", "usage_daily_project", "provider_windows",
 	"handle_counters",
 }

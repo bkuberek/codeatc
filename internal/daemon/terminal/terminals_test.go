@@ -14,7 +14,12 @@ import (
 )
 
 func shellRig(t *testing.T) (*rig, *atomic.Int64) {
-	r := newRig(t, func(o *rigOptions) { o.noBind = true })
+	return shellRigWith(t, terminal.Timing{})
+}
+
+// shellRigWith is shellRig with the handler's timing.
+func shellRigWith(t *testing.T, timing terminal.Timing) (*rig, *atomic.Int64) {
+	r := newRig(t, func(o *rigOptions) { o.noBind = true; o.timing = timing })
 	clock := &atomic.Int64{}
 	clock.Store(time.Now().UnixMilli())
 	r.cfg.Now = func() time.Time { return time.UnixMilli(clock.Load()) }

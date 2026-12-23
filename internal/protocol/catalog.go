@@ -171,6 +171,11 @@ var catalog = []EventInfo{
 	entry[TerminalOpenFailed](EventTerminalOpenFailed, WriterFact, SubjectTerminal, ActorMachine, ActorSystem),
 	entry[TerminalCloseRequested](EventTerminalCloseRequested, WriterConsole, SubjectTerminal, ActorOwner),
 	entry[TerminalClosed](EventTerminalClosed, WriterFact, SubjectTerminal, ActorMachine, ActorOwner, ActorSystem),
+	// A file delivery's events are about its session, or its machine terminal: Subject is empty, and the console
+	// names the subject when it writes terminal.files_requested and SubjectOf when atcd uploads the others.
+	entry[TerminalFilesRequested](EventTerminalFilesRequested, WriterConsole, "", ActorOwner),
+	entry[TerminalFilesDelivered](EventTerminalFilesDelivered, WriterFact, "", ActorMachine),
+	entry[TerminalFilesFailed](EventTerminalFilesFailed, WriterFact, "", ActorMachine),
 
 	entry[ScheduleChanges](EventScheduleCreated, WriterConsole, SubjectSchedule, ActorOwner),
 	entry[ScheduleChanges](EventScheduleUpdated, WriterConsole, SubjectSchedule, ActorOwner),

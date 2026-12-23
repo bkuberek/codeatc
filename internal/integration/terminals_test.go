@@ -55,6 +55,12 @@ func TestAgentInsideMachineTerminalIsObserved(t *testing.T) {
 
 func terminalOwner(t *testing.T) *owner {
 	t.Helper()
+	return terminalOwnerWith(t, cterm.New())
+}
+
+// terminalOwnerWith is the owner of a console with the modules given.
+func terminalOwnerWith(t *testing.T, modules ...console.Module) *owner {
+	t.Helper()
 	st := storetest.New(t)
 	server := httptest.NewUnstartedServer(nil)
 	addr := server.Listener.Addr().String()
@@ -65,7 +71,7 @@ func terminalOwner(t *testing.T) *owner {
 	if err != nil {
 		t.Fatal(err)
 	}
-	con, err := console.New(cfg, st, console.WithModules(cterm.New()), console.WithWatchPoll(20*time.Millisecond))
+	con, err := console.New(cfg, st, console.WithModules(modules...), console.WithWatchPoll(20*time.Millisecond))
 	if err != nil {
 		t.Fatal(err)
 	}

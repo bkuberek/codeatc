@@ -122,6 +122,8 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		return err
 	}
 	switch p := payload.(type) {
+	case protocol.FileDeliveryEvent:
+		return tx.ApplyFileDeliveryFact(ctx, a.machine.ID, string(ev.LaneID), p)
 	case protocol.TerminalEvent:
 		if ev.LaneID != "" {
 			return refuse("a terminal fact cannot name a lane")

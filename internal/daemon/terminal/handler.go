@@ -144,6 +144,10 @@ func (h *Handler) Apply(_ context.Context, desired protocol.DesiredState) error 
 			h.spawn(relayKey(item.RelayID), func() { h.openRelay(item) })
 		}
 	}
+	// The owner's files from the terminal page are typed while the machine takes no launches too.
+	for _, item := range desired.FileDeliveries {
+		h.spawn(filesKey(item.DeliveryID), func() { h.deliverFiles(item) })
+	}
 	for _, item := range desired.WorktreeRemovals {
 		h.spawn(removalKey(item), func() { h.removeRequested(item) })
 	}
