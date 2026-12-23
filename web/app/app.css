@@ -858,6 +858,10 @@ dialog.modal.work-sheet { width: min(40rem, calc(100vw - 24px)); margin: 0 0 0 a
 /* The console's version: a quiet footer on a desk, a line at the end of the More menu on a phone. */
 .app-footer { padding: 18px var(--gutter) 22px; color: var(--muted); font: 12px var(--font-mono); text-align: right; }
 .app-footer:empty { display: none; }
+.app-footer a, .sheet-version a { color: inherit; }
+.credits-lead p { margin: 0 0 10px; }
+.credits-author { font-weight: 650; }
+.btn.sponsor { text-decoration: none; }
 .version { color: inherit; text-decoration: none; }
 a.version { text-decoration: underline dotted; text-underline-offset: 3px; }
 a.version:hover { color: var(--ink); }

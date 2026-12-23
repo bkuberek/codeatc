@@ -143,7 +143,32 @@
     host.appendChild(head);
     host.appendChild(body);
 
+    // While the owner types a worker cap, a refresh waits, so it neither drops the value nor the focus.
+    var editing = false;
+
+    // capEditor is the machine's worker cap, editable in place: empty is the default cap, saved with
+    // PUT /v1/machines/{id}/worker-cap as the Settings page does.
+    function capEditor(m) {
+      var own = m.worker_cap !== null && m.worker_cap !== undefined;
+      if (m.status === 'revoked') return m.effective_worker_cap + (own ? '' : ' (the default)');
+      var input = h('input', { type: 'number', min: '0', max: '100', step: '1', class: 'narrow', placeholder: own ? '' : String(m.effective_worker_cap),
+        'aria-label': 'Worker cap of ' + m.name, 'data-focus-key': 'cap-' + m.id });
+      input.value = own ? m.worker_cap : '';
+      input.addEventListener('focus', function () { editing = true; });
+      input.addEventListener('blur', function () { editing = false; });
+      function save() {
+        var value = input.value === '' ? null : Number(input.value);
+        editing = false;
+        UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(load);
+      }
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+      return h('span', { class: 'btn-row' }, input,
+        h('span', { class: 'note', text: own ? 'effective ' + m.effective_worker_cap : 'the default, ' + m.effective_worker_cap }),
+        h('button', { class: 'btn small', type: 'button', text: 'Save', onmousedown: function (e) { e.preventDefault(); }, onclick: save }));
+    }
+
     function load() {
+      if (editing) return Promise.resolve();
       return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; })]).then(function (r) {
         var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
         var now = Date.now();
@@ -168,7 +193,7 @@
           ['System', [m.os, m.arch].filter(Boolean).join('/')],
           ['atcd', m.labd_version ? h('span', null, m.labd_version + (m.protocol ? ' (protocol ' + m.protocol + ')' : ''), ' ', flagBadge(U.atcdFlag(r[4], m.labd_version))) : ''],
           ['Takes workers', m.allow_workers ? 'yes' : 'no'],
-          ['Worker cap', m.effective_worker_cap + (m.worker_cap === null || m.worker_cap === undefined ? ' (the default)' : '')],
+          ['Worker cap', capEditor(m)],
           ['Has capacity', m.capacity_available ? 'yes' : 'no'],
           ['Warnings', (m.warnings || []).join(', ')],
           ['Joined', U.clock(m.created_at)],

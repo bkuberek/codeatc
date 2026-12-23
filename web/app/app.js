@@ -41,6 +41,7 @@
     { re: /^usage$/, nav: 'usage', view: function (el, m, q) { return root.LabControl.usageView(el, q); } },
     { re: /^switches$/, nav: 'switches', view: function (el) { return root.LabControl.switchesView(el); } },
     { re: /^settings$/, nav: 'settings', view: function (el) { return root.LabSettings.settingsView(el); } },
+    { re: /^credits$/, nav: 'settings', title: 'Credits', up: '#/settings', view: function (el) { return root.LabCredits.creditsView(el); } },
   ];
 
   function start() {
@@ -72,13 +73,13 @@
       h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
 
     app.appendChild(main);
-    // A quiet footer with the console's version, on a desk; a phone has it in the More menu.
+    // A quiet footer with the console's version and a link to the credits, on a desk; a phone has both in the More menu.
     var footer = h('footer', { class: 'app-footer' });
     app.appendChild(footer);
     var consoleVersion = '';
     API.consoleInfo().then(function (c) {
       consoleVersion = c.version || '';
-      footer.appendChild(h('span', null, 'atc-tower ', UI.versionLink(consoleVersion)));
+      footer.appendChild(h('span', null, 'atc-tower ', UI.versionLink(consoleVersion), ' · ', h('a', { href: '#/credits', class: 'credits-link', text: 'Credits' })));
     }, function () { /* the footer stays empty */ });
 
     // --- the tab bar of a phone ---
@@ -109,7 +110,7 @@
         h('div', { class: 'sheet-account' },
           UI.brandMark(36),
           h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }),
-            consoleVersion ? h('div', { class: 'sub sheet-version' }, 'atc-tower ', UI.versionLink(consoleVersion)) : null)),
+            consoleVersion ? h('div', { class: 'sub sheet-version' }, 'atc-tower ', UI.versionLink(consoleVersion), ' · ', h('a', { href: '#/credits', class: 'credits-link', text: 'Credits' })) : null)),
         h('nav', { class: 'sheet-list', 'aria-label': 'More sections' }, items),
         h('button', { class: 'sheet-item danger-text', type: 'button', onclick: signOut }, UI.icon('signout'), h('span', { class: 'grow', text: 'Sign out' }))));
     }
