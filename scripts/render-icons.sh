@@ -1,29 +1,43 @@
 #!/bin/sh
-# render-icons.sh draws the PNG icons of the web UI from its SVG logo (web/app/favicon.svg and icon-maskable.svg):
-# the 32 px favicon, the 180 px apple-touch-icon (square and opaque: iOS rounds it and would fill transparency with
-# black), and the manifest's 192 and 512 px icons, plain and maskable. Run it after changing either SVG and commit the
-# PNGs it writes. It needs rsvg-convert (librsvg); oxipng, when present, makes the files smaller.
+# render-icons.sh draws the PNG icons of the web UI from the brand's SVGs in web/app: app-icon.svg (the mark on Night,
+# rounded) for the 32 px favicon, the 180 px apple-touch-icon (square and opaque: iOS rounds it and would fill
+# transparency with black) and the manifest's 192 and 512 px icons, and icon-maskable.svg (full bleed, the mark in the
+# safe zone) for the maskable ones. favicon.svg, which follows the browser's scheme, needs no PNG of its own: the
+# 32 px PNG is the fallback of browsers without SVG favicons, and the Night tile reads on a light and a dark tab bar.
+# Run it after changing an SVG and commit the PNGs it writes. It needs rsvg-convert (librsvg) or, failing that, uv
+# (it runs CairoSVG with uvx); oxipng, when present, makes the files smaller.
 set -eu
 
 dir="$(cd "$(dirname "$0")/../web/app" && pwd)"
-logo="$dir/favicon.svg"
+icon="$dir/app-icon.svg"
 maskable="$dir/icon-maskable.svg"
-tile='#2443c9' # the logo's background, which fills the corners of the apple-touch-icon
+tile='#070B14' # Night, the icon's background, which fills the corners of the apple-touch-icon
 
-command -v rsvg-convert >/dev/null || { echo "render-icons.sh: rsvg-convert is not installed" >&2; exit 1; }
+if command -v rsvg-convert >/dev/null; then
+	render() { # render <svg> <size> <out> [background]
+		if [ -n "${4:-}" ]; then
+			rsvg-convert -w "$2" -h "$2" --background-color="$4" "$1" -o "$dir/$3"
+		else
+			rsvg-convert -w "$2" -h "$2" "$1" -o "$dir/$3"
+		fi
+	}
+elif command -v uvx >/dev/null; then
+	render() {
+		if [ -n "${4:-}" ]; then
+			uvx -q cairosvg "$1" -o "$dir/$3" --output-width "$2" --output-height "$2" --background "$4"
+		else
+			uvx -q cairosvg "$1" -o "$dir/$3" --output-width "$2" --output-height "$2"
+		fi
+	}
+else
+	echo "render-icons.sh: neither rsvg-convert nor uvx is installed" >&2
+	exit 1
+fi
 
-render() { # render <svg> <size> <out> [background]
-	if [ -n "${4:-}" ]; then
-		rsvg-convert -w "$2" -h "$2" --background-color="$4" "$1" -o "$dir/$3"
-	else
-		rsvg-convert -w "$2" -h "$2" "$1" -o "$dir/$3"
-	fi
-}
-
-render "$logo" 32 favicon-32.png
-render "$logo" 180 apple-touch-icon.png "$tile"
-render "$logo" 192 icon-192.png
-render "$logo" 512 icon-512.png
+render "$icon" 32 favicon-32.png
+render "$icon" 180 apple-touch-icon.png "$tile"
+render "$icon" 192 icon-192.png
+render "$icon" 512 icon-512.png
 render "$maskable" 192 icon-maskable-192.png
 render "$maskable" 512 icon-maskable-512.png
 

@@ -3,6 +3,7 @@
 // that runs), drives the web UI through the storyboard below, and writes screenshots, clips, posters and index.json.
 //
 //   node record.mjs [--out DIR] [--bin PATH] [--demo-dir DIR] [--listen ADDR] [--browser PATH] [--only a,b] [--no-clips]
+//                   [--schemes light,dark]
 //
 // The media go outside the repository; nothing here writes into it.
 
@@ -29,6 +30,7 @@ function parseArgs(argv) {
     only: null,
     clips: true,
     shots: true,
+    schemes: ['light', 'dark'],
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -41,6 +43,7 @@ function parseArgs(argv) {
     else if (a === '--only') opts.only = new Set(next().split(','));
     else if (a === '--no-clips') opts.clips = false;
     else if (a === '--no-shots') opts.shots = false;
+    else if (a === '--schemes') opts.schemes = next().split(',').filter((x) => x === 'light' || x === 'dark');
     else { console.error(`unknown option ${a}`); process.exit(2); }
   }
   if (opts.out.startsWith(repo + path.sep)) {
@@ -65,8 +68,20 @@ function findBrowser(given) {
 }
 
 function hasFfmpeg() {
-  return spawnSync('ffmpeg', ['-hide_banner', '-version'], { stdio: 'ignore' }).status === 0;
+  return spawnSync('ffmpeg', ['-hide_banner', '-version'], { stdio: 'ignore' }).status === 0 &&
+    spawnSync('ffprobe', ['-hide_banner', '-version'], { stdio: 'ignore' }).status === 0;
 }
+
+// duration is a media file's length in seconds, to a tenth, as ffprobe reads it from the file.
+function duration(file) {
+  const r = spawnSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file], { encoding: 'utf8' });
+  const seconds = Number.parseFloat(r.stdout);
+  if (r.status !== 0 || !Number.isFinite(seconds)) throw new Error('ffprobe could not read the length of ' + file);
+  return Math.round(seconds * 10) / 10;
+}
+
+// variant is the file and ID suffix of a scheme: none for light, the scheme's first media, and -dark for dark.
+const variant = (scheme) => (scheme === 'dark' ? '-dark' : '');
 
 const sleep = (millis) => new Promise((r) => setTimeout(r, millis));
 
@@ -196,7 +211,7 @@ const SCREENSHOTS = [
   { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its coordinator, repositories, folders, roles and the sessions working on it.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id) },
   { name: 'work', title: 'The Work board', caption: 'The tracker read live from the checkout: Beads issues by state, with the sessions on each.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=work]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); } },
   { name: 'files', title: 'The file browser', caption: 'Read-only browsing of a project\'s checkouts, worktrees and folders on any machine.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); } },
-  { name: 'stats', title: 'Stats', caption: 'Thirty days of tokens, cost estimates, launches and outcomes for one project.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, '.stats-panel'); } },
+  { name: 'stats', title: 'Stats', caption: 'Thirty days of tokens, cost estimates, launches and outcomes for one project.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollToTop(p, '.stats-panel'); } },
   { name: 'roles', title: 'Roles', caption: 'Planners and reviewers beside the coordinator and workers, each with its own brief and provider.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); } },
   { name: 'inbox', title: 'The inbox', caption: 'Messages from coordinators and workers, threaded, with the questions that wait for an answer.', go: (p) => p.goto('/#/inbox') },
   { name: 'approvals', title: 'Approvals', caption: 'A worker\'s question, escalated by its coordinator, with an HTML table attached; and a launch that waits for clearance.', go: (p) => p.goto('/#/approvals') },
@@ -211,23 +226,30 @@ const CLIPS = [
     run: async (p, f) => { await p.goto('/#/machines'); await quiet(p); await p.waitForTimeout(5000); await p.goto('/#/machines/' + f.orion.id); await quiet(p); await slowScroll(p, 900, 6000); } },
   { name: 'live-sessions', seconds: 20, featured: true, title: 'Live sessions', caption: 'States, context and activity change as the agents work, with no refresh.',
     run: async (p) => { await p.goto('/#/'); await quiet(p); await p.waitForTimeout(8000); await slowScroll(p, 700, 6000); } },
-  { name: 'coordinator-launch', seconds: 30, restart: true, featured: true, title: 'A coordinator launches workers', caption: 'The Harbor coordinator reads the ready work, checks the fleet and launches two workers on two machines.',
+  { name: 'coordinator-launch', seconds: 30, poster: 24, restart: true, featured: true, title: 'A coordinator launches workers', caption: 'The Harbor coordinator reads the ready work, checks the fleet and launches two workers on two machines.',
     run: async (p, f) => { await p.goto('/#/sessions/' + f.harborCoordinator + '/pane'); await quiet(p, 500); await p.waitForTimeout(24000); } },
-  { name: 'work-board', seconds: 14, title: 'The Work board', caption: 'Beads issues by state, ready and blocked, with the sessions working on each.',
-    run: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=work]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); await p.waitForTimeout(3000); await slowScroll(p, 500, 5000); } },
+  // The four clips of Harbor's page each open on their own part of it (prepare runs before the clip starts), so no two
+  // first frames are the same page.
+  { name: 'work-board', seconds: 14, poster: 4, title: 'The Work board', caption: 'Beads issues by state, ready and blocked, with the sessions working on each.',
+    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=work]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); },
+    run: async (p) => { await p.waitForTimeout(3000); await slowScroll(p, 500, 5000); await p.waitForTimeout(4000); } },
   { name: 'roles', seconds: 12, title: 'Roles', caption: 'A standing planner and an on-demand reviewer of the other provider.',
-    run: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); await p.waitForTimeout(8000); } },
-  { name: 'file-browser', seconds: 20, title: 'The file browser', caption: 'Browse a checkout on any machine and read a file, without a shell.',
-    run: async (p, f) => {
-      await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel');
+    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); },
+    run: async (p) => { await p.waitForTimeout(11000); } },
+  { name: 'file-browser', seconds: 20, poster: 15, title: 'The file browser', caption: 'Browse a checkout on any machine and read a file, without a shell.',
+    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); },
+    run: async (p) => {
+      await p.waitForTimeout(1500);
       for (const name of ['internal', 'orders', 'handler.go']) {
-        const link = p.getByRole('link', { name, exact: true }).or(p.getByRole('button', { name, exact: true })).first();
+        // A row of the listing is a button whose name also carries the entry's size and age: match its name part.
+        const link = p.locator('.browse-row', { has: p.locator('.browse-name', { hasText: new RegExp('^' + name.replace('.', '\\.') + '/?$') }) }).first();
         if (await link.count()) { await link.click(); await quiet(p, 2200); }
       }
       await p.waitForTimeout(3000);
     } },
-  { name: 'stats', seconds: 18, title: 'Stats', caption: 'Thirty days of tokens and estimated cost, launches and how sessions ended.',
-    run: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, '.stats-panel'); await p.waitForTimeout(3000); const r30 = p.getByRole('button', { name: '30d' }).or(p.getByRole('radio', { name: '30d' })).first(); if (await r30.count()) { await r30.click(); } await quiet(p, 3000); await slowScroll(p, 600, 6000); } },
+  { name: 'stats', seconds: 18, poster: 7, title: 'Stats', caption: 'Thirty days of tokens and estimated cost, launches and how sessions ended.',
+    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollToTop(p, '.stats-panel'); },
+    run: async (p) => { await p.waitForTimeout(3000); const r30 = p.getByRole('button', { name: '30d' }).or(p.getByRole('radio', { name: '30d' })).first(); if (await r30.count()) { await r30.click(); } await quiet(p, 3000); await slowScroll(p, 600, 6000); } },
   { name: 'terminal', seconds: 20, title: 'The terminal', caption: 'Attach to a running agent from the browser and watch it work.',
     run: async (p, f) => { await p.goto('/terminal?lane=' + (f.busyWorker || f.harborCoordinator)); await p.waitForTimeout(18000); } },
   { name: 'approvals', seconds: 16, title: 'Approvals', caption: 'A supervised coordinator\'s launch waits for clearance; one click lets it through.',
@@ -262,6 +284,13 @@ async function scrollTo(page, selector) {
   await page.waitForTimeout(600);
 }
 
+// scrollToTop brings the top of an element under the sticky bars, where scrollTo would show the bottom of a tall one.
+async function scrollToTop(page, selector) {
+  const el = page.locator(selector).first();
+  if (await el.count()) await el.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 116)).catch(() => {});
+  await page.waitForTimeout(600);
+}
+
 async function slowScroll(page, pixels, millis) {
   const steps = Math.max(1, Math.round(millis / 50));
   for (let i = 0; i < steps; i++) {
@@ -291,11 +320,11 @@ function still(png, withFfmpeg) {
   return webp;
 }
 
-async function shoot(browser, state, info, scenes, opts, index, withFfmpeg) {
+async function shoot(browser, state, info, scenes, scheme, opts, index, withFfmpeg) {
   const dir = opts.out;
   for (const sizeName of ['desktop', 'retina', 'phone']) {
     const size = SIZES[sizeName];
-    const ctx = await browser.newContext({ ...size, baseURL: info.url, storageState: state, colorScheme: 'light' });
+    const ctx = await browser.newContext({ ...size, baseURL: info.url, storageState: state, colorScheme: scheme });
     const page = await ctx.newPage();
     await page.goto('/#/');
     await quiet(page, 500);
@@ -305,12 +334,12 @@ async function shoot(browser, state, info, scenes, opts, index, withFfmpeg) {
       try {
         await scene.go(page, f);
         await quiet(page, scene.wait || 2000);
-        const id = `${scene.name}-${size.suffix}`;
+        const id = `${scene.name}-${size.suffix}${variant(scheme)}`;
         const png = path.join(dir, `${id}.png`);
         await page.screenshot({ path: png });
         const dims = pngSize(png);
         const file = still(png, withFfmpeg);
-        index.push({ id, kind: 'screenshot', title: scene.title, caption: scene.caption, src: path.basename(file), width: dims.width, height: dims.height, device: size.device, scale: size.deviceScaleFactor, size: fs.statSync(file).size });
+        index.push({ id, kind: 'screenshot', title: scene.title, caption: scene.caption, src: path.basename(file), width: dims.width, height: dims.height, device: size.device, scale: size.deviceScaleFactor, scheme, size: fs.statSync(file).size });
         console.log(`  screenshot ${path.basename(file)}`);
       } catch (err) {
         console.warn(`  screenshot ${scene.name}-${size.suffix} failed: ${err.message}`);
@@ -320,7 +349,10 @@ async function shoot(browser, state, info, scenes, opts, index, withFfmpeg) {
   }
 }
 
-async function record(browser, state, info, scenes, sizeName, opts, index, withFfmpeg) {
+// record films each scene. The clip starts once the scene's prepare (when it has one) has brought the page to where the
+// clip opens; its poster is the clip's first frame, or the frame at the scene's poster seconds; its duration is the
+// encoded file's, as ffprobe reads it.
+async function record(browser, state, info, scenes, sizeName, scheme, opts, index, withFfmpeg) {
   const dir = opts.out;
   const raw = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-record-'));
   const size = SIZES[sizeName];
@@ -332,30 +364,40 @@ async function record(browser, state, info, scenes, sizeName, opts, index, withF
         await sleep(1500);
       }
       // A page to learn the facts, outside the recording.
-      const probe = await browser.newContext({ ...size, baseURL: info.url, storageState: state });
+      const probe = await browser.newContext({ ...size, baseURL: info.url, storageState: state, colorScheme: scheme });
       const pp = await probe.newPage();
       await pp.goto('/#/');
       await quiet(pp, 300);
       const f = await facts(pp);
       await probe.close();
 
-      const ctx = await browser.newContext({ ...size, deviceScaleFactor: 1, baseURL: info.url, storageState: state, recordVideo: { dir: raw, size: size.viewport } });
+      const ctx = await browser.newContext({ ...size, deviceScaleFactor: 1, baseURL: info.url, storageState: state, colorScheme: scheme, recordVideo: { dir: raw, size: size.viewport } });
       const opened = Date.now();
       const page = await ctx.newPage();
-      const done = scene.run(page, f);
-      // The clip starts when the first view has rendered.
-      await page.waitForLoadState('domcontentloaded');
-      await quiet(page, 300);
+      let done;
+      if (scene.prepare) {
+        await scene.prepare(page, f);
+        await quiet(page, 300);
+      } else {
+        done = scene.run(page, f);
+        // The clip starts when the first view has rendered.
+        await page.waitForLoadState('domcontentloaded');
+        await quiet(page, 300);
+      }
       const start = (Date.now() - opened) / 1000;
-      await done;
-      const posterFile = path.join(dir, `${scene.name}-poster.png`);
-      await page.screenshot({ path: posterFile });
+      await (done || scene.run(page, f));
+      // A scene that ends early holds its last view, so the clip fills the length the storyboard gives it.
+      const left = scene.seconds - ((Date.now() - opened) / 1000 - start);
+      if (left > 0) await page.waitForTimeout(Math.ceil(left * 1000) + 300);
+      const name = scene.name + variant(scheme);
+      const posterFile = path.join(dir, `${name}-poster.png`);
+      if (!withFfmpeg) await page.screenshot({ path: posterFile });
       const video = page.video();
       await ctx.close();
       const webmRaw = await video.path();
-      const out = { webm: path.join(dir, `${scene.name}.webm`), mp4: path.join(dir, `${scene.name}.mp4`) };
+      const out = { webm: path.join(dir, `${name}.webm`), mp4: path.join(dir, `${name}.mp4`) };
       const formats = [];
-      const item = { id: scene.name, kind: 'clip', title: scene.title, caption: scene.caption, width: size.viewport.width, height: size.viewport.height, device: size.device };
+      const item = { id: name, kind: 'clip', title: scene.title, caption: scene.caption, width: size.viewport.width, height: size.viewport.height, device: size.device, scheme };
       if (scene.featured) item.featured = true;
       if (withFfmpeg) {
         const trim = ['-ss', start.toFixed(2), '-i', webmRaw, '-t', String(scene.seconds), '-r', '30'];
@@ -363,7 +405,10 @@ async function record(browser, state, info, scenes, sizeName, opts, index, withF
         ffmpeg([...trim, '-an', '-c:v', 'libx264', '-preset', 'slow', '-crf', '24', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', out.mp4]);
         formats.push({ type: 'video/mp4', src: path.basename(out.mp4), size: fs.statSync(out.mp4).size });
         formats.push({ type: 'video/webm', src: path.basename(out.webm), size: fs.statSync(out.webm).size });
-        Object.assign(item, { src: path.basename(out.mp4), duration: scene.seconds, size: fs.statSync(out.mp4).size });
+        Object.assign(item, { src: path.basename(out.mp4), duration: duration(out.mp4), size: fs.statSync(out.mp4).size });
+        // The poster is a frame of the clip itself: the first, or the scene's chosen moment.
+        const at = Math.min(scene.poster || 0, Math.max(item.duration - 0.5, 0));
+        ffmpeg(['-ss', at.toFixed(2), '-i', out.mp4, '-frames:v', '1', posterFile]);
       } else {
         fs.copyFileSync(webmRaw, out.webm);
         formats.push({ type: 'video/webm', src: path.basename(out.webm), size: fs.statSync(out.webm).size });
@@ -372,9 +417,9 @@ async function record(browser, state, info, scenes, sizeName, opts, index, withF
       item.poster = path.basename(still(posterFile, withFfmpeg));
       item.formats = formats;
       index.push(item);
-      console.log(`  clip ${scene.name}`);
+      console.log(`  clip ${name}`);
     } catch (err) {
-      console.warn(`  clip ${scene.name} failed: ${err.message}`);
+      console.warn(`  clip ${scene.name} (${scheme}) failed: ${err.message}`);
     }
   }
   fs.rmSync(raw, { recursive: true, force: true });
@@ -393,14 +438,20 @@ async function main() {
     // The scenario settles: every session started, the request escalated, the approval asked, the short sessions
     // ended.
     await sleep(75_000);
-    if (opts.shots) {
-      console.log('screenshots');
-      await shoot(browser, state, demo.info, SCREENSHOTS, opts, index, withFfmpeg);
+    for (const scheme of opts.schemes) {
+      if (opts.shots) {
+        console.log(`screenshots, ${scheme}`);
+        await shoot(browser, state, demo.info, SCREENSHOTS, scheme, opts, index, withFfmpeg);
+      }
     }
-    if (opts.clips) {
-      console.log('clips');
-      await record(browser, state, demo.info, CLIPS, 'desktop', opts, index, withFfmpeg);
-      await record(browser, state, demo.info, PHONE_CLIPS, 'phone', opts, index, withFfmpeg);
+    // The clips change the demo (an approval, an answer), so each scheme films the whole list before the next: the
+    // story asks again in a later run, and the dark films wait for it.
+    for (const scheme of opts.schemes) {
+      if (opts.clips) {
+        console.log(`clips, ${scheme}`);
+        await record(browser, state, demo.info, CLIPS, 'desktop', scheme, opts, index, withFfmpeg);
+        await record(browser, state, demo.info, PHONE_CLIPS, 'phone', scheme, opts, index, withFfmpeg);
+      }
     }
   } finally {
     await browser.close();
@@ -419,7 +470,8 @@ async function main() {
   if (opts.only && fs.existsSync(indexFile)) {
     const old = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
     const ids = new Set(doc.items.map((i) => i.id));
-    doc.items = [...(old.items || []).filter((i) => !ids.has(i.id)), ...doc.items];
+    const items = [...(old.items || []).filter((i) => !ids.has(i.id)), ...doc.items];
+    doc.items = [...items.filter((i) => i.kind === 'clip'), ...items.filter((i) => i.kind !== 'clip')];
   }
   fs.writeFileSync(indexFile, JSON.stringify(doc, null, 2) + '\n');
   console.log(`wrote ${index.length} items to ${opts.out}`);

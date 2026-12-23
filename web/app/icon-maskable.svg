@@ -1,12 +1,8 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <!-- The logo of favicon.svg for a maskable icon: the colour fills the square, and the drawing sits inside the
-       circle of 40% radius that every launcher's mask keeps. -->
-  <rect width="64" height="64" fill="#2443c9"/>
-  <g transform="translate(32 32) scale(0.72) translate(-30.1 -30.4)">
-    <circle cx="45.5" cy="14" r="3.4" fill="#ffc24b"/>
-    <circle cx="51.5" cy="7.5" r="2.1" fill="#ffc24b"/>
-    <rect x="17" y="10" width="22" height="6" rx="3" fill="#fff"/>
-    <path d="M21 14H35V26.5L47.2 47C49.4 50.7 46.7 55.4 42.4 55.4H13.6C9.3 55.4 6.6 50.7 8.8 47L21 26.5Z" fill="#fff"/>
-    <path d="M17 39L23.5 43.7L17 48.4M28 48.4H38" fill="none" stroke="#2443c9" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
-  </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="CodeATC">
+  <rect width="64" height="64" fill="#070B14"/>
+  <g transform="translate(9.6 9.6) scale(.7)">
+  <path d="M48.55 44.93A21 21 0 1 1 48.55 19.07" fill="none" stroke="#F4F6FB" stroke-width="7" stroke-linecap="round"/>
+  <path d="M32 32L48.46 30.85A16.5 16.5 0 0 0 40.74 18.01Z" fill="#4DE3C1"/>
+  <circle cx="32" cy="32" r="4" fill="#4DE3C1"/>
+  <circle cx="53.5" cy="32" r="4.5" fill="#FFB547"/></g>
 </svg>

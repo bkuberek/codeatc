@@ -181,7 +181,8 @@
 
   // --- badges and rows ---
 
-  var STATE_KIND = { working: 'accent', waiting_for_input: 'warn', idle: 'ok', starting: 'muted', pending: 'muted', ended: 'dim' };
+  // A session's state takes the brand's fixed colours: working is Radar, waiting for input Beacon, idle and ended Ink.
+  var STATE_KIND = { working: 'ok', waiting_for_input: 'warn', idle: 'muted', starting: 'info', pending: 'muted', ended: 'dim' };
   function stateBadge(state) {
     return h('span', { class: 'badge badge-' + (STATE_KIND[state] || 'muted'), text: String(state || '').replace(/_/g, ' ') });
   }
@@ -262,32 +263,59 @@
 
   // --- icons ---
 
-  // The line icons of the navigation, as path data on a 24 px grid, drawn with the current colour.
+  // The line icons: the brand's icon set (a 24 px grid, a 1.75 px stroke in the current colour, round caps and joins,
+  // no fill but a dot), and a few of the UI's own drawn to the same rules. Each is a list of shapes separated by "|":
+  // "p" and path data, "c" and a circle's cx cy r, "C" the same circle filled, "r" and a rectangle's x y width height rx.
   var ICONS = {
-    sessions: 'M5.5 4h13A1.5 1.5 0 0 1 20 5.5v13a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 18.5v-13A1.5 1.5 0 0 1 5.5 4zM8 9.5l3 2.5-3 2.5M13 15h3',
-    projects: 'M 3.5 7A1.5 1.5 0 0 1 5 5.5h4l2 2h8A1.5 1.5 0 0 1 20.5 9v8.5A1.5 1.5 0 0 1 19 19H5a1.5 1.5 0 0 1-1.5-1.5z',
-    inbox: 'M 3.5 13.5 6 6.1A1.5 1.5 0 0 1 7.4 5h9.2a1.5 1.5 0 0 1 1.4 1.1l2.5 7.4V18a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 18zM3.5 13.5h4.5l1.2 2.5h5.6l1.2-2.5h4.5',
-    machines: 'M5 4h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V5a1 1 0 0 1 1-1zM5 13h14a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM7.5 7.5h.01M7.5 16.5h.01',
-    more: 'M5 12h.01M12 12h.01M19 12h.01',
-    back: 'M15 5l-7 7 7 7',
-    approvals: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM8.5 12.2l2.4 2.4 4.6-4.9',
-    threads: 'M4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17h-1A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z',
-    usage: 'M4 20h16M7 16.5V11M12 16.5V5.5M17 16.5v-8',
-    switches: 'M12 3.5v8M7 6.5a7.5 7.5 0 1 0 10 0',
-    schedules: 'M12 20.5a8.5 8.5 0 1 0 0-17 8.5 8.5 0 0 0 0 17zM12 7.5V12l3 2',
-    settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
-    signout: 'M14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 16l-4-4 4-4M6 12h9',
+    sessions: 'c12 12 9|c12 12 4.5|pM12 12 18.4 5.6|C16 15.5 .9',
+    projects: 'pM6.5 4.5h11l-2 5h-7z|pM9.5 9.5 9 20.5M14.5 9.5l.5 11M6 20.5h12M12 4.5V2.5',
+    inbox: 'c12 12 1.8|pM8.6 8.6a4.8 4.8 0 0 0 0 6.8M15.4 8.6a4.8 4.8 0 0 1 0 6.8M5.6 5.6a9 9 0 0 0 0 12.8M18.4 5.6a9 9 0 0 1 0 12.8',
+    machines: 'r3 4 18 6.5 1.8|r3 13.5 18 6.5 1.8|pM7 7.25h.01M7 16.75h.01M11 7.25h6M11 16.75h6',
+    approvals: 'r3.5 3.5 17 17 4.5|pm8.2 12.4 2.6 2.6 5-6',
+    usage: 'pM4 17.5a8 8 0 1 1 16 0|pm12 17.5 4.2-5|c12 17.5 1.2',
+    switches: 'pM8.3 3h7.4L21 8.3v7.4L15.7 21H8.3L3 15.7V8.3z|pM8 12h8',
+    schedules: 'c12 12 9|pM12 7v5l3.2 2',
+    board: 'r3 4 18 16 2.5|pM9 4v16M15 4v16M5.5 8h1.5M11 8h2M11 11.5h2M17 8h1.5M17 11.5h1.5M17 15h1.5',
+    stats: 'pM3 20.5h18|pM6.5 17v-4M11 17V8M15.5 17v-6M20 17V5',
+    files: 'pM3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|pM7 12.5h10M7 15.5h6',
+    roles: 'c9 8 3|pM3.5 20a5.5 5.5 0 0 1 11 0|pM15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.2a5.5 5.5 0 0 1 3 5.8',
+    terminal: 'r3 4 18 16 2.5|pm7 9 3 3-3 3M12.5 15H17',
+    launch: 'pM3.5 20.5h17|pM6.5 16.5 17 6|pM10 6h7v7',
+    copy: 'r8.5 8.5 12 12 2.2|pM15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3',
+    threads: 'pM4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17h-1A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z',
+    settings: 'pM4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+    more: 'pM5 12h.01M12 12h.01M19 12h.01',
+    back: 'pM15 5l-7 7 7 7',
+    signout: 'pM14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 16l-4-4 4-4M6 12h9',
   };
   var SVG = 'http://www.w3.org/2000/svg';
+
+  // brandMark is the logo's mark, which follows the scheme (favicon.svg), and brandWordmark the name in the brand's
+  // outlined Space Grotesk, the file for the scheme's background: together the lockup of the top bar.
+  function brandMark(size) {
+    return h('img', { class: 'brand-logo', src: '/ui/brand/favicon.svg', alt: '', width: String(size), height: String(size) });
+  }
+  function brandWordmark() {
+    return h('picture', { class: 'brand-name' },
+      h('source', { srcset: '/ui/brand/wordmark-on-dark.svg', media: '(prefers-color-scheme: dark)' }),
+      h('img', { src: '/ui/brand/wordmark-on-light.svg', alt: '', width: '79', height: '20' }));
+  }
+  var SHAPE = { p: ['path', ['d']], c: ['circle', ['cx', 'cy', 'r']], C: ['circle', ['cx', 'cy', 'r']], r: ['rect', ['x', 'y', 'width', 'height', 'rx']] };
   function icon(name) {
     var svg = document.createElementNS(SVG, 'svg');
     svg.setAttribute('viewBox', '0 0 24 24');
     svg.setAttribute('class', 'icon icon-' + name);
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('focusable', 'false');
-    var path = document.createElementNS(SVG, 'path');
-    path.setAttribute('d', ICONS[name] || '');
-    svg.appendChild(path);
+    (ICONS[name] || '').split('|').forEach(function (part) {
+      var kind = SHAPE[part.charAt(0)];
+      if (!kind) return;
+      var el = document.createElementNS(SVG, kind[0]);
+      var values = kind[0] === 'path' ? [part.slice(1)] : part.slice(1).split(' ');
+      kind[1].forEach(function (attr, i) { el.setAttribute(attr, values[i]); });
+      if (part.charAt(0) === 'C') el.setAttribute('fill', 'currentColor');
+      svg.appendChild(el);
+    });
     return svg;
   }
 
@@ -410,7 +438,12 @@
   }
 
   function errorBox(err) { return h('p', { class: 'error', role: 'alert', text: messageOf(err) }); }
-  function loading() { return h('p', { class: 'note', text: 'Loading…' }); }
+  // loading is the placeholder of a view or a panel while it reads: three shimmering rows, which a screen reader
+  // announces as "Loading…".
+  function loading() {
+    return h('div', { class: 'skeleton', role: 'status' }, h('span', { class: 'sr-only', text: 'Loading…' }),
+      h('span', { class: 'skeleton-row', 'aria-hidden': 'true' }), h('span', { class: 'skeleton-row', 'aria-hidden': 'true' }), h('span', { class: 'skeleton-row', 'aria-hidden': 'true' }));
+  }
 
   // run shows the outcome of a button's call as a toast, and answers whether it worked.
   function run(promise, okMessage) {
@@ -418,7 +451,7 @@
   }
 
   root.LabUI = {
-    toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
+    toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };

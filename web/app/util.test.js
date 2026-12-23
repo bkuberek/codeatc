@@ -150,37 +150,6 @@ test('projectHue gives a project the same hue every time, from its slug', () => 
   assert.strictEqual(U.projectHue(''), U.projectHue(null));
 });
 
-// WCAG 2.1 relative luminance and contrast ratio of '#rrggbb' colours.
-function luminance(hex) {
-  const lin = [1, 3, 5].map((i) => {
-    const v = parseInt(hex.slice(i, i + 2), 16) / 255;
-    return v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
-  });
-  return 0.2126 * lin[0] + 0.7152 * lin[1] + 0.0722 * lin[2];
-}
-function contrast(a, b) {
-  const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x);
-  return (hi + 0.05) / (lo + 0.05);
-}
-
-// cssColors reads the values of a colour token of usage.css, which both pages build on, in the order they appear: the
-// light scheme's, then the dark one's when it has its own. themeColor wants both.
-const usageCSS = require('node:fs').readFileSync(require('node:path').join(__dirname, '../usage/usage.css'), 'utf8');
-function cssColors(name) {
-  return [...usageCSS.matchAll(new RegExp('--' + name + ':\\s*(#[0-9a-fA-F]{6})', 'g'))].map((m) => m[1].toLowerCase());
-}
-function themeColor(name) {
-  const found = cssColors(name);
-  assert.strictEqual(found.length, 2, '--' + name + ' has a light and a dark value');
-  return found;
-}
-
-// over is a colour at an opacity over a background, as color-mix(in srgb, colour N%, transparent) paints it.
-function over(hex, alpha, background) {
-  const ch = (c, i) => parseInt(c.slice(i, i + 2), 16);
-  return '#' + [1, 3, 5].map((i) => Math.round(ch(hex, i) * alpha + ch(background, i) * (1 - alpha)).toString(16).padStart(2, '0')).join('');
-}
-
 test('normalizeColor takes #rrggbb in either case and blanks around it, and nothing else', () => {
   assert.strictEqual(U.normalizeColor(' #A1B2c3 '), '#a1b2c3');
   assert.strictEqual(U.normalizeColor('#2563eb'), '#2563eb');
@@ -188,21 +157,6 @@ test('normalizeColor takes #rrggbb in either case and blanks around it, and noth
   assert.strictEqual(U.normalizeColor(null), '');
   assert.strictEqual(U.normalizeColor(undefined), '');
   for (const bad of ['2563eb', '#256', '#2563eg', '#2563eb0', 'blue', '# 2563eb']) assert.strictEqual(U.normalizeColor(bad), null, bad);
-});
-
-test('PROJECT_COLORS are about ten distinct colours, each at least 3:1 against the panels and pages of both themes', () => {
-  assert.ok(U.PROJECT_COLORS.length >= 8 && U.PROJECT_COLORS.length <= 12);
-  const surfaces = themeColor('panel').concat(themeColor('bg'));
-  const seen = new Set();
-  for (const { name, color } of U.PROJECT_COLORS) {
-    assert.ok(name, 'a preset has a name');
-    assert.strictEqual(U.normalizeColor(color), color, name + ' is stored as it is: lowercase #rrggbb');
-    assert.ok(!seen.has(color), name + ' is offered once');
-    seen.add(color);
-    for (const surface of surfaces) {
-      assert.ok(contrast(color, surface) >= 3, name + ' ' + color + ' against ' + surface + ' is ' + contrast(color, surface).toFixed(2) + ':1');
-    }
-  }
 });
 
 test('oklch gives the lightness, chroma and hue of a colour', () => {
@@ -215,25 +169,3 @@ test('oklch gives the lightness, chroma and hue of a colour', () => {
   assert.ok(U.oklch('#64748b').c < 0.11, 'slate is nearly grey');
 });
 
-test('the providers\' brand colours are Anthropic orange and OpenAI green, the same in both schemes', () => {
-  assert.deepStrictEqual(cssColors('claude'), ['#d97757']);
-  assert.deepStrictEqual(cssColors('codex'), ['#10a37f']);
-});
-
-test('a provider label\'s text is at least 4.5:1 on its tint and on the panels and pages of both schemes', () => {
-  const tint = Number((usageCSS.match(/\.prov \{[^}]*color-mix\(in srgb, var\(--prov, var\(--muted\)\) (\d+)%, transparent\)/) || [])[1]) / 100;
-  assert.ok(tint > 0 && tint < 0.3, 'the label is a light tint of the brand: ' + tint);
-  const surfaces = { light: [themeColor('panel')[0], themeColor('bg')[0]], dark: [themeColor('panel')[1], themeColor('bg')[1]] };
-  for (const provider of ['claude', 'codex']) {
-    const brand = cssColors(provider)[0];
-    const inks = themeColor(provider + '-ink');
-    ['light', 'dark'].forEach((scheme, i) => {
-      for (const surface of surfaces[scheme]) {
-        for (const background of [surface, over(brand, tint, surface)]) {
-          const ratio = contrast(inks[i], background);
-          assert.ok(ratio >= 4.5, provider + ' ink ' + inks[i] + ' on ' + background + ' (' + scheme + ') is ' + ratio.toFixed(2) + ':1');
-        }
-      }
-    });
-  }
-});

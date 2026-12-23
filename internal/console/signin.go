@@ -18,7 +18,7 @@ const maxSignInBody = 4 << 10
 
 // pageCSP is the policy of the pages of this package: no script, no outside resource, forms to this origin only.
 // The web UI of a later task serves its own pages with its own policy.
-const pageCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+const pageCSP = "default-src 'none'; style-src 'unsafe-inline'; img-src 'self'; font-src 'self'; manifest-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
 
 // SessionInfo is the answer to a sign-in and to a read of the session.
 type SessionInfo struct {
@@ -227,24 +227,36 @@ const pageHead = `<!doctype html>
 <link rel="icon" href="/ui/brand/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/ui/brand/favicon-32.png" type="image/png" sizes="32x32">
 <link rel="apple-touch-icon" href="/ui/brand/apple-touch-icon.png">
-<meta name="theme-color" content="#2443c9">
+<meta name="theme-color" content="#f4f6fb" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#070b14" media="(prefers-color-scheme: dark)">
 <style>
-:root{--bg:#f6f7f9;--panel:#fff;--ink:#1c2330;--muted:#5d6877;--line:#d9dee6;--accent:#2f7fd6;--bad:#d63f6f}
-@media (prefers-color-scheme:dark){:root{--bg:#12161d;--panel:#1b212b;--ink:#e6eaf0;--muted:#9aa5b5;--line:#2c3544;--accent:#5aa2f0;--bad:#ff7a9c}}
-body{font:16px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0 auto;max-width:60rem;padding:16px;background:var(--bg);color:var(--ink)}
+@font-face{font-family:"Inter Variable";font-display:swap;font-weight:100 900;src:url(/ui/brand/inter.woff2) format("woff2")}
+:root{--bg:#f4f6fb;--panel:#fff;--ink:#0b1220;--muted:#4a5874;--line:#c5cddc;--accent:#ffb547;--on-accent:#070b14;--focus:#2f5bd3;--bad:#c42b2b}
+@media (prefers-color-scheme:dark){:root{--bg:#070b14;--panel:#111a2c;--ink:#e8edf7;--muted:#8d9bb8;--line:#26344f;--focus:#ffb547;--bad:#ff6b6b}}
+body{font:16px/1.5 "Inter Variable",system-ui,-apple-system,"Segoe UI",sans-serif;margin:0 auto;max-width:60rem;padding:16px;background:var(--bg);color:var(--ink)}
 h1{font-size:1.4rem}
-input,button{font:inherit;padding:.65rem .8rem;box-sizing:border-box;border-radius:8px;min-height:44px}
-input{width:100%;margin:.25rem 0 .75rem;border:1px solid var(--line);background:var(--panel);color:var(--ink)}
-button{border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
-form.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;max-width:26rem;margin:12vh auto 0}
+.lockup{display:flex;align-items:center;justify-content:center;gap:10px;margin:12vh 0 20px}
+.lockup img{display:block}
+input,button{font:inherit;padding:.65rem .8rem;box-sizing:border-box;border-radius:10px;min-height:44px}
+input{width:100%;margin:.35rem 0 1rem;border:1px solid var(--line);background:var(--bg);color:var(--ink)}
+:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+button{border:1px solid var(--accent);background:var(--accent);color:var(--on-accent);font-weight:650;cursor:pointer}
+form.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:22px;max-width:24rem;margin:0 auto}
+form.card button{width:100%}
+label{font-size:14px;color:var(--muted)}
 table{border-collapse:collapse;width:100%;margin:.5rem 0 1.5rem}
 th,td{text-align:left;padding:.25rem .5rem;border-bottom:1px solid var(--line)}
 .wrap{overflow-x:auto}.err{color:var(--bad)}.dim{color:var(--muted)}
 </style></head><body>`
 
-var signInPage = template.Must(template.New("sign-in").Parse(pageHead + `
+// lockup is the brand's mark and wordmark, each in the file for the scheme: the logo of the sign-in page.
+const lockup = `<div class="lockup"><img src="/ui/brand/favicon.svg" alt="" width="40" height="40">
+<picture><source srcset="/ui/brand/wordmark-on-dark.svg" media="(prefers-color-scheme: dark)">
+<img src="/ui/brand/wordmark-on-light.svg" alt="CodeATC" width="111" height="28"></picture></div>`
+
+var signInPage = template.Must(template.New("sign-in").Parse(pageHead + lockup + `
 <form class="card" method="post" action="/v1/session">
-<h1>CodeATC</h1>
+<h1>Sign in</h1>
 {{if .Failed}}<p class="err" role="alert">The owner token was refused.</p>{{end}}
 {{if .TooMany}}<p class="err" role="alert">Too many wrong tokens are waiting for their answer. Try again in a moment.</p>{{end}}
 <label for="token">Owner token</label>
