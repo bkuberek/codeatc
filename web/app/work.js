@@ -7,8 +7,8 @@
 (function (root) {
   'use strict';
 
-  var STATES = [['backlog', 'Backlog'], ['todo', 'To do'], ['in_progress', 'In progress'], ['in_review', 'In review'],
-    ['blocked', 'Blocked'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']];
+  var STATES = [['backlog', 'Backlog'], ['todo', 'To do'], ['in_progress', 'In progress'], ['blocked', 'Blocked'],
+    ['in_review', 'In review'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']];
   var STATE_NAME = {};
   STATES.forEach(function (s) { STATE_NAME[s[0]] = s[1]; });
   var STATE_KIND = { backlog: 'dim', todo: 'muted', in_progress: 'accent', in_review: 'warn', blocked: 'bad', done: 'ok', canceled: 'dim', unknown: 'warn' };
