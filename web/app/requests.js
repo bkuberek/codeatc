@@ -211,14 +211,17 @@
 
     var foot = h('footer', { class: 'req-answer' });
     var node = h('article', { class: 'message request-card' + (r.state === 'at_owner' ? ' needs-answer' : ''), id: 'request-' + r.id, 'data-request': r.id },
-      head, detail, root.LabFiles ? root.LabFiles.node(r.attachments) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? ' · ' + esc.text : '') : null,
+      head, detail, root.LabFiles ? root.LabFiles.node(r.attachments) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? [' · ', linked(esc.text)] : null) : null,
       coordinator, times, foot);
     if (opts.expand) node.classList.add('focus');
+
+    // linked shows text with its URLs as links that open in a new tab (markdown.js, linkText).
+    function linked(t) { return root.LabMarkdown.linkFragment(t, null, null); }
 
     function result(text, comment) {
       U.clear(foot);
       foot.appendChild(h('p', { class: 'req-result', role: 'status', text: text }));
-      if (comment) foot.appendChild(h('blockquote', { class: 'quote', text: comment }));
+      if (comment) foot.appendChild(h('blockquote', { class: 'quote' }, linked(comment)));
     }
 
     if (state.answered[r.id]) { result('Answered: ' + state.answered[r.id].option, state.answered[r.id].comment); return node; }

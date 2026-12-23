@@ -50,7 +50,7 @@ Every entry point sends through the local `atcd`, which identifies the sender:
 
 The sender gives each send an `id`, a ULID that `atc` makes for each call, so that a retry after a lost answer sends once: the console answers a message it already stored with the stored message and `duplicate`. For a project broadcast the ID is the broadcast's, and the recipients' IDs are the console's. A sender may not reuse the ID of another sender's message (`invalid`). `sender_seq` is the console's: one more than the sender's largest, per sender, assigned in the transaction that stores the message.
 
-The body is plain text up to 8 KiB. For anything larger, the sender writes it to a file in the repository, or saves it to the project's memory (Engram, when the project has it), and sends a reference. The limit is checked on the body as sent, and again after the console has taken credentials out of it ([Guards](#guards)).
+The body is plain text up to 8 KiB; the console shows it as text, with its URLs as links that open in a new tab ([console-api.md](./console-api.md#web-ui), "Links in messages"). For anything larger, the sender writes it to a file in the repository, or saves it to the project's memory (Engram, when the project has it), and sends a reference. The limit is checked on the body as sent, and again after the console has taken credentials out of it ([Guards](#guards)).
 
 A reply names the message it answers (`reply_to`), which must be a message that was sent to the sender: only the recipient of a message can reply to it (`forbidden`), a message of the console cannot be answered (`invalid`), and the answer joins the thread of the message and moves it to `replied`.
 

@@ -105,7 +105,7 @@ Every link opens the view at a place: `#/projects/<project>?tab=files&machine=<m
 | From | The link |
 |---|---|
 | An owner request's detail (the Approvals page) | A code span that holds a path (`` `docs/design.html` ``): a relative path is read against the asker's working directory (`cwd`), an absolute one as it is, on the asker's machine, resolved when clicked (`lane=<asker>`) |
-| A message's body | The same, against the sending session (`lane=<sender>`); the body stays plain text otherwise |
+| A message's body | The same, against the sending session (`lane=<sender>`); the body stays plain text otherwise, apart from its URLs, which are links that open in a new tab ([console-api.md](./console-api.md), "Links in messages") |
 | A task-file Work item | `path`, relative to the tracker's root, on the item; the item's detail links to it (File) on the tracker machine ([work.md](./work.md#the-work-item)) |
 | A folder's path row, a repository's checkout row | **Browse**, on the project page |
 | A session's page | **Files**, when its working directory lies inside a root of its project |

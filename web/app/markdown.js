@@ -44,6 +44,9 @@
 
   function linkNode(u, children) { return node('a', children, { href: u.href, host: u.host }); }
 
+  // bareNode is a link whose text is the URL itself, so the host is not shown after it again (build leaves it out).
+  function bareNode(u, shown) { return node('a', [text(shown)], { href: u.href, host: u.host, bare: true }); }
+
   // relativeLinks is set while parse reads with {relative: true}: the file browser's markdown, whose links to its
   // neighbours ([plan](../plan.md)) may open in the view. Elsewhere a relative link stays text, as before.
   var relativeLinks = false;
@@ -137,7 +140,7 @@
 
   // bareURL reads a URL in running text at i, without the punctuation that ends a sentence. It answers {end, raw}.
   function bareURL(s, i) {
-    var m = /^https?:\/\/[^\s<>]+/i.exec(s.slice(i, i + MAX_LINK_URL + 1));
+    var m = /^(?:https?:\/\/|www\.)[^\s<>]+/i.exec(s.slice(i, i + MAX_LINK_URL + 1));
     if (!m) return null;
     var raw = m[0];
     for (;;) {
@@ -148,6 +151,12 @@
     }
     return { end: i + raw.length, raw: raw };
   }
+
+  // startsURL says whether a bare URL may begin at i: http://, https:// or a www. host.
+  function startsURL(s, i) { return /^(?:https?:\/\/|www\.[^\s.<>])/i.test(s.slice(i, i + 9)); }
+
+  // bareSafe is safeURL for a bare URL; one that starts with www. is read as https.
+  function bareSafe(raw) { return safeURL(/^www\./i.test(raw) ? 'https://' + raw : raw); }
 
   function count(s, ch) { var n = 0; for (var i = 0; i < s.length; i++) if (s.charAt(i) === ch) n++; return n; }
 
@@ -216,14 +225,62 @@
         if (au) { flush(); out.push(linkNode(au, [text(auto[1])])); i += auto[0].length; continue; }
         buf += c; i++; continue;
       }
-      if ((c === 'h' || c === 'H') && !noLinks && !/[A-Za-z0-9]/.test(s.charAt(i - 1)) && /^https?:\/\//i.test(s.slice(i, i + 8))) {
+      if ((c === 'h' || c === 'H' || c === 'w' || c === 'W') && !noLinks && !/[A-Za-z0-9]/.test(s.charAt(i - 1)) && startsURL(s, i)) {
         var bare = bareURL(s, i);
         if (bare) {
-          var bu = safeURL(bare.raw);
+          var bu = bareSafe(bare.raw);
           if (bu) { flush(); out.push(linkNode(bu, [text(bare.raw)])); } else buf += bare.raw;
           i = bare.end;
           continue;
         }
+      }
+      buf += c; i++;
+    }
+    flush();
+    return out;
+  }
+
+  // --- plain text ---
+
+  // linkText reads plain text (a message's body, a note) into tree nodes, where the markdown rules for links apply and
+  // nothing else does: [text](url), <url>, a bare http(s):// URL and a bare www. host become links (https for www.);
+  // code spans and fenced blocks stay text, and each single-backtick code span goes to opts.code(text) first, which may
+  // answer a DOM node for it (the path links of F2). Everything else, emphasis and HTML-looking text included, is text.
+  function linkText(src, opts) {
+    var s = String(src === undefined || src === null ? '' : src).replace(/\u0000/g, '');
+    var out = [], buf = '', i = 0;
+    function flush() { if (buf) { out.push(text(buf)); buf = ''; } }
+    while (i < s.length) {
+      var c = s.charAt(i);
+      if (c === '\\' && i + 1 < s.length && PUNCT.test(s.charAt(i + 1)) && /[\[`<]/.test(s.charAt(i + 1))) { buf += s.charAt(i + 1); i += 2; continue; }
+      if (c === '`') {
+        var run = 1;
+        while (s.charAt(i + run) === '`') run++;
+        var end = findBackticks(s, i + run, run);
+        if (end < 0) { buf += s.slice(i, i + run); i += run; continue; }
+        var inner = s.slice(i + run, end), shown = s.slice(i, end + run);
+        var made = opts && opts.code && run === 1 && inner.indexOf('\n') < 0 ? opts.code(inner) : null;
+        flush();
+        out.push(made ? { tag: '#dom', dom: made } : text(shown));
+        i = end + run;
+        continue;
+      }
+      if (c === '[') {
+        var link = matchLink(s, i, MAX_DEPTH, false);
+        if (link && link.node.tag === 'a') { flush(); out.push(link.node); i = link.end; continue; }
+        buf += c; i++; continue;
+      }
+      if (c === '<') {
+        var auto = /^<([^\s<>]+)>/.exec(s.slice(i, i + MAX_LINK_URL + 3));
+        var au = auto && safeURL(auto[1]);
+        if (au) { flush(); out.push(bareNode(au, auto[1])); i += auto[0].length; continue; }
+        buf += c; i++; continue;
+      }
+      if ((c === 'h' || c === 'H' || c === 'w' || c === 'W') && !/[A-Za-z0-9]/.test(s.charAt(i - 1)) && startsURL(s, i)) {
+        var bare = bareURL(s, i);
+        var bu = bare && bareSafe(bare.raw);
+        if (bu) { flush(); out.push(bareNode(bu, bare.raw)); i = bare.end; continue; }
+        if (bare) { buf += bare.raw; i = bare.end; continue; }
       }
       buf += c; i++;
     }
@@ -377,6 +434,7 @@
     opts = opts || {};
     function make(n) {
       if (n.tag === '#text') return doc.createTextNode(n.text);
+      if (n.tag === '#dom') return n.dom;
       if (n.tag === 'rel') {
         var href = opts.relative ? opts.relative(n.rel) : null;
         if (!href) return doc.createTextNode(n.raw);
@@ -398,11 +456,13 @@
         el.setAttribute('href', n.href);
         el.setAttribute('target', '_blank');
         el.setAttribute('rel', 'noopener noreferrer');
+        el.setAttribute('title', n.href);
+        el.setAttribute('class', 'md-link');
       }
       if (n.start !== undefined) el.setAttribute('start', String(n.start));
       (n.children || []).forEach(function (c) { el.appendChild(make(c)); });
       if (n.tag === 'code' && opts.code) return opts.code(textOf(n), el) || el;
-      if (n.tag === 'a') {
+      if (n.tag === 'a' && !n.bare) {
         var host = doc.createElement('span');
         host.setAttribute('class', 'md-host');
         host.textContent = ' (' + n.host + ')';
@@ -425,6 +485,14 @@
     return box;
   }
 
-  var M = { parse: parse, build: build, render: render, safeURL: safeURL };
+  // linkFragment answers a fragment that shows plain text with its URLs as links (see linkText); opts.code is linkText's.
+  function linkFragment(src, doc, opts) {
+    doc = doc || root.document;
+    var frag = doc.createDocumentFragment();
+    frag.appendChild(build(linkText(src, opts), doc));
+    return frag;
+  }
+
+  var M = { parse: parse, build: build, render: render, safeURL: safeURL, linkText: linkText, linkFragment: linkFragment };
   if (typeof module !== 'undefined' && module.exports) module.exports = M; else root.LabMarkdown = M;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -155,6 +155,15 @@
     }).then(function (res) { if (res) UI.toast('Message sent.'); return res; });
   }
 
+  // bodyNodes is a message's body: its URLs as links, and for a session's, its code spans that name a file as links.
+  function bodyNodes(m) {
+    if (m.from && m.from.kind === 'session' && m.from.id && root.LabBrowse) return root.LabBrowse.pathText(m.body, { lane: m.from.id });
+    return root.LabMarkdown.linkFragment(m.body, null, null);
+  }
+
+  // quoted is a message's body cut to n characters, with its URLs as links.
+  function quoted(body, n) { return root.LabMarkdown.linkFragment(cut(body, n), null, null); }
+
   function replyDialog(m) {
     var files = attachPicker();
     // A reply to a pending approval's request is a message to the coordinator; only the decision answers the request.
@@ -162,8 +171,8 @@
     var note = m.approval_pending ? 'This goes to the coordinator as a message. It does not approve or deny the launch: decide it in Approvals.'
       : Sel.openRequest(m) ? 'This goes to the session as a message. It does not answer the request: choose an answer in Approvals.' : '';
     var intro = note
-      ? h('div', null, h('blockquote', { class: 'quote', text: cut(m.body, 400) }), h('p', { class: 'note', text: note }))
-      : h('blockquote', { class: 'quote', text: cut(m.body, 400) });
+      ? h('div', null, h('blockquote', { class: 'quote' }, quoted(m.body, 400)), h('p', { class: 'note', text: note }))
+      : h('blockquote', { class: 'quote' }, quoted(m.body, 400));
     return UI.form({
       title: 'Reply to ' + party(m.from),
       submit: 'Send',
@@ -181,7 +190,7 @@
     var ordered = list.slice().sort(function (a, b) { return a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0); });
     var intro = h('div', null,
       h('p', { class: 'note', text: 'One message goes to ' + party(ordered[0].from) + ', as a reply to the newest of these. Its first line names each message it answers, and none of them waits for you after it.' }),
-      h('div', { class: 'quotes' }, ordered.map(function (m) { return h('blockquote', { class: 'quote', text: cut(m.body, 300) }); })));
+      h('div', { class: 'quotes' }, ordered.map(function (m) { return h('blockquote', { class: 'quote' }, quoted(m.body, 300)); })));
     return UI.form({
       title: 'Answer ' + ordered.length + (ordered.length === 1 ? ' message' : ' messages'),
       submit: 'Send',
@@ -226,9 +235,8 @@
         UI.badge(m.kind, m.kind === 'instruction' ? 'accent' : 'muted'), stateBadge(m),
         m.needs_answer ? UI.badge('needs your answer', 'warn') : null),
       // A code span that names a file opens it in the Files view, read against the sending session (files.md, "Links").
-      m.from && m.from.kind === 'session' && m.from.id && root.LabBrowse
-        ? h('div', { class: 'body' }, root.LabBrowse.pathText(m.body, { lane: m.from.id }))
-        : h('div', { class: 'body', text: m.body }),
+      // A URL opens in a new tab, from whoever sent it (markdown.js, linkText).
+      h('div', { class: 'body' }, bodyNodes(m)),
       root.LabFiles.node(m.attachments),
       m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
