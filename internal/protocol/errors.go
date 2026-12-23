@@ -122,6 +122,8 @@ var statuses = map[string]int{
 	CodeTooManyTerminals:         http.StatusConflict,
 	CodeTerminalPending:          http.StatusConflict,
 	CodeTerminalClosed:           http.StatusConflict,
+	CodeTerminalFilesUnsupported: http.StatusConflict,
+	CodeDeliveryIDConflict:       http.StatusConflict,
 	CodeRequestClosed:            http.StatusConflict,
 	CodeRequestEscalated:         http.StatusConflict,
 	CodeNotOpen:                  http.StatusConflict,

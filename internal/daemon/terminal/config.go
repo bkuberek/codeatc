@@ -79,6 +79,9 @@ type Timing struct {
 	SweepHour int
 	// RecoverWait is how long atcd waits for tmux to recreate its socket after SIGUSR1. The default is 3 seconds.
 	RecoverWait time.Duration
+	// FilesRetry is the first wait between the tries of fetching a file delivery's files, doubling after each
+	// (terminal.md, "Files from the browser"). The default is 3 seconds.
+	FilesRetry time.Duration
 }
 
 func (t Timing) withDefaults() Timing {
@@ -106,6 +109,7 @@ func (t Timing) withDefaults() Timing {
 	set(&t.FetchLimit, 60*time.Second)
 	set(&t.GitLimit, 30*time.Second)
 	set(&t.RecoverWait, 3*time.Second)
+	set(&t.FilesRetry, 3*time.Second)
 	if t.SweepHour == 0 {
 		t.SweepHour = 4
 	}

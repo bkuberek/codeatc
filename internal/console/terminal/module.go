@@ -89,6 +89,7 @@ func New(opts ...Option) *Module {
 func (m *Module) Register(r *console.Routes) error {
 	m.routes = r
 	m.registerTerminals(r)
+	m.registerFiles(r)
 	r.Owner(protocol.PatternAttach, m.attach, console.Streaming())
 	r.Owner("GET "+protocol.PanePath, m.paneStream, console.Streaming())
 	r.Owner("POST "+protocol.PaneInputPath, m.paneInput)

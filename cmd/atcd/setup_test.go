@@ -83,7 +83,7 @@ func TestSetupJoinsInstallsAndTearsDown(t *testing.T) {
 	// Teardown --purge removes atcd's files one by one, and nothing it does not know.
 	state := filepath.Join(box.Home, ".local", "state", "atcd")
 	for _, file := range []string{"journal.db", "journal.db-wal", "journal.db.replaced-1700000000000", "lanes.json",
-		"terminals.json", "launch/01J/prompt.md", "attachments/01M/report.md", "claude-limits/abc.json", "atcd.lock"} {
+		"terminals.json", "launch/01J/prompt.md", "attachments/01M/report.md", "uploads/01N/photo.png", "claude-limits/abc.json", "atcd.lock"} {
 		touch(t, filepath.Join(state, file))
 	}
 	touch(t, filepath.Join(state, "notes.txt"))

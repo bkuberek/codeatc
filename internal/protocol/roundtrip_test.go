@@ -274,6 +274,8 @@ func TestEventSubjectsAreWhatTheConsoleStores(t *testing.T) {
 		{protocol.EventUsageMinute, true, `{"minute_at":60000,"dropped":true}`, protocol.Ref{Kind: "machine", ID: machine}},
 		{protocol.EventTerminalClosed, false, `{"terminal_id":"01JG0TERM1NA10000000000000","reason":"exited"}`, protocol.Ref{Kind: "terminal", ID: "01JG0TERM1NA10000000000000"}},
 		{protocol.EventTerminalOpenFailed, false, `{"terminal_id":"01JG0TERM1NA10000000000000","code":"shell_missing"}`, protocol.Ref{Kind: "terminal", ID: "01JG0TERM1NA10000000000000"}},
+		{protocol.EventTerminalFilesDelivered, true, `{"delivery_id":"01JGADE11VERY0000000000000","file_count":1,"total_bytes":9}`, protocol.Ref{Kind: "session", ID: lane}},
+		{protocol.EventTerminalFilesFailed, false, `{"delivery_id":"01JGADE11VERY0000000000000","terminal_id":"01JG0TERM1NA10000000000000","code":"no_pane"}`, protocol.Ref{Kind: "terminal", ID: "01JG0TERM1NA10000000000000"}},
 	}
 	for _, tt := range tests {
 		event := protocol.Event{Seq: 1, ID: protocol.NewULID(), Type: tt.eventType, OccurredAt: 1, Data: json.RawMessage(tt.data)}
@@ -288,6 +290,19 @@ func TestEventSubjectsAreWhatTheConsoleStores(t *testing.T) {
 	event := protocol.Event{Seq: 1, ID: protocol.NewULID(), Type: protocol.EventSessionStopped, OccurredAt: 1, Data: json.RawMessage(`{}`)}
 	if _, err := event.SubjectOf(machine); err == nil {
 		t.Error("an event about a session with no lane has a subject")
+	}
+	// A file delivery's event names its lane or its terminal, exactly one.
+	for _, c := range []struct {
+		lane bool
+		data string
+	}{{false, `{"delivery_id":"01JGADE11VERY0000000000000","code":"no_pane"}`}, {true, `{"delivery_id":"01JGADE11VERY0000000000000","terminal_id":"01JG0TERM1NA10000000000000","code":"no_pane"}`}} {
+		event := protocol.Event{Seq: 1, ID: protocol.NewULID(), Type: protocol.EventTerminalFilesFailed, OccurredAt: 1, Data: json.RawMessage(c.data)}
+		if c.lane {
+			event.LaneID, event.Generation = lane, 1
+		}
+		if got, err := event.SubjectOf(machine); err == nil {
+			t.Errorf("a file delivery's event %s (lane %v) has the subject %+v", c.data, c.lane, got)
+		}
 	}
 }
 

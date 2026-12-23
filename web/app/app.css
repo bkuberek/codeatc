@@ -366,7 +366,7 @@ body.terminal-page { background: var(--screen-bg); color: var(--screen-ink); hei
 .term-title { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .term-status { font-size: 12px; color: var(--muted); max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .term-status.ok { color: var(--ok-ink); } .term-status.bad { color: var(--bad-ink); }
-.term-screen { flex: 1 1 auto; min-height: 0; padding: 6px; background: var(--screen-bg); }
+.term-screen { flex: 1 1 auto; min-height: 0; padding: 6px; background: var(--screen-bg); box-sizing: content-box; }
 /* In control a drag scrolls tmux (terminal.js), so the browser must not pan or zoom the page under it. */
 .term-screen:not(.term-fixed) { touch-action: none; }
 .term-screen .xterm { height: 100%; }
@@ -374,7 +374,7 @@ body.terminal-page { background: var(--screen-bg); color: var(--screen-ink); hei
 .term-screen.term-fixed { overflow: auto; }
 .term-screen.term-fixed .xterm { height: auto; width: max-content; }
 .term-keys { padding: 6px 8px; padding-bottom: max(6px, env(safe-area-inset-bottom)); background: var(--panel); border-top: 1px solid var(--line); overflow-x: auto; flex-wrap: nowrap; }
-.term-keys .btn { min-width: 44px; min-height: 40px; }
+.term-keys .btn { flex: 0 0 auto; min-width: 44px; min-height: 40px; white-space: nowrap; }
 .term-compose { display: flex; align-items: flex-end; gap: 6px; padding: 6px 8px 0; background: var(--panel); border-top: 1px solid var(--line); }
 .term-compose-input { flex: 1 1 auto; min-width: 0; min-height: 40px; max-height: 96px; resize: none; padding: 8px 10px; box-sizing: border-box; color: var(--ink); background: var(--bg); border: 1px solid var(--field-line); border-radius: 10px; font: 16px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .term-compose .btn { min-height: 40px; }
@@ -383,6 +383,10 @@ body.terminal-page { background: var(--screen-bg); color: var(--screen-ink); hei
 .term-select-bar { display: flex; align-items: center; gap: 8px; padding: 6px 10px; padding-top: max(6px, env(safe-area-inset-top)); background: var(--panel); border-bottom: 1px solid var(--line); color: var(--ink); }
 .term-select-text { flex: 1 1 auto; min-height: 0; margin: 0; padding: 8px; border: 0; resize: none; background: var(--screen-bg); color: var(--screen-ink); font: 13px/1.35 var(--font-mono); white-space: pre; overflow: auto; -webkit-user-select: text; user-select: text; }
 .term-clip { position: fixed; top: 0; left: 0; width: 1px; height: 1px; opacity: 0; }
+.term-files { padding: 6px 10px; background: var(--panel); border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; line-height: 1.35; }
+.term-files.ok { color: var(--ok-ink); } .term-files.bad { color: var(--bad-ink); }
+.term-files + .term-compose, .term-files + .term-keys { border-top: 0; }
+.term-screen.term-drop { outline: 2px dashed var(--beacon-400); outline-offset: -4px; }
 @media (max-width: 520px) { .term-status { display: none; } .term-bar .btn { min-height: 38px; } .term-bar { flex-wrap: wrap; row-gap: 6px; overflow-x: visible; } .term-bar .term-title { flex: 1 1 calc(100% - 80px); } .term-bar > .grow { display: none; } }
 .usage-mount { min-width: 0; }
 .usage-mount .lab-usage { padding: 0; max-width: none; }

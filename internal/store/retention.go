@@ -88,6 +88,7 @@ func (q *Queries) RunRetention(ctx context.Context) (RetentionReport, error) {
 		arg                int64
 	}{
 		{"terminals", "terminals", "state = 'closed' AND closed_at < $1", ago(30 * 24 * time.Hour)},
+		{"file_deliveries", "file_deliveries", "created_at < $1", ago(FileDeliveryKeep)},
 		{"usage_events", "events", "type LIKE 'usage.%' AND recorded_at < $1", ago(retentionUsageEvents)},
 		{"events", "events", "type NOT LIKE 'usage.%' AND recorded_at < $1", ago(retentionEvents)},
 		{"usage_minute", "usage_minute", "minute_at < $1", minuteCutoff},

@@ -72,6 +72,11 @@
     openTerminal: function (machine, cwd) { return post('/v1/machines/' + enc(machine) + '/terminals', cwd ? { cwd: cwd } : {}); },
     closeTerminal: function (id) { return post('/v1/terminals/' + enc(id) + '/close'); },
     terminalHistory: function (id, lines) { return get('/v1/terminals/' + enc(id) + '/pane/scrollback', { lines: lines }); },
+    // --- files from the terminal page (terminal.md, "Files from the browser") ---
+    // body is {id, attachments, confirm}; the answer is {delivery}, 202 for a new one and 200 for a repeat of its id.
+    sessionFiles: function (lane, body) { return post('/v1/sessions/' + enc(lane) + '/files', body); },
+    terminalFiles: function (id, body) { return post('/v1/terminals/' + enc(id) + '/files', body); },
+    fileDelivery: function (id) { return get('/v1/file-deliveries/' + enc(id)); },
     terminalURL: function (id, p) {
       var scheme = root.location.protocol === 'https:' ? 'wss:' : 'ws:';
       return scheme + '//' + root.location.host + '/v1/terminals/' + enc(id) + '/attach' + U.query(p);

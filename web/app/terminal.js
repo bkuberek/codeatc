@@ -9,7 +9,7 @@
 // screen, so the history is tmux's, and the drag becomes mouse-wheel input for it.
 (function (root) {
   'use strict';
-  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize;
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, SIZE = root.LabTermSize, FILES = root.LabTermFiles;
   var h = U.h;
 
   var CLOSE_DETACHED = 1000, CLOSE_ENDED = 4409, CLOSE_UNREACHABLE = 4504;
@@ -86,7 +86,7 @@
     var paneLink = h('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane) + '/pane', text: 'Pane' });
     host.appendChild(h('div', { class: 'term-bar' },
       backLink, title, h('span', { class: 'grow' }), status,
-      copyButton, selectButton, modeButton, reconnectButton,
+      selectButton, modeButton, reconnectButton,
       paneLink));
     host.appendChild(termEl);
     host.appendChild(keysEl);
@@ -500,11 +500,128 @@
         term.paste(text); term.focus();
       }, function () { flash('Paste was not allowed', 'bad'); });
     } }));
+    // Copy sits beside Paste, at the foot of the page. It stays there read-only, where the other keys hide.
+    copyButton.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
+    keysEl.appendChild(copyButton);
+
+    // --- files (terminal.md, "Files from the browser") ---
+    // Add photo, Add file, a pasted image or files dropped on the screen go up as a file delivery: the page uploads
+    // them, the machine's atcd fetches them and types their paths at the prompt, and the page follows it there.
+    var machineView = null, sending = false, noteTimer = null;
+    var photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'hidden', 'aria-hidden': 'true', tabindex: '-1' });
+    var fileInput = h('input', { type: 'file', accept: FILES.ACCEPT, multiple: true, class: 'hidden', 'aria-hidden': 'true', tabindex: '-1' });
+    var photoButton = h('button', { class: 'btn small', type: 'button', text: 'Add photo' });
+    var fileButton = h('button', { class: 'btn small', type: 'button', text: 'Add file' });
+    var filesNote = h('div', { class: 'term-files hidden', role: 'status', 'aria-live': 'polite' });
+    host.appendChild(photoInput);
+    host.appendChild(fileInput);
+    host.insertBefore(filesNote, composeEl || keysEl);
+    keysEl.insertBefore(fileButton, keysEl.firstChild);
+    keysEl.insertBefore(photoButton, fileButton);
+    [photoButton, fileButton].forEach(function (b) {
+      b.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
+    });
+    photoButton.addEventListener('click', function () { photoInput.click(); });
+    fileButton.addEventListener('click', function () { fileInput.click(); });
+    [photoInput, fileInput].forEach(function (input) {
+      input.addEventListener('change', function () { var picked = input.files; sendFiles(picked); input.value = ''; });
+    });
+    // drawFiles turns the buttons off, with the reason as their title, while files cannot go.
+    function drawFiles() {
+      var why = FILES.reason(machineView);
+      [photoButton, fileButton].forEach(function (b) {
+        b.disabled = !!why || sending;
+        b.title = why || (sending ? 'Sending files…' : b === photoButton ? 'Send a photo: its path is typed at the prompt' : 'Send a file: its path is typed at the prompt');
+      });
+    }
+    function loadMachine(id) {
+      API.machine(id).then(function (m) { machineView = m; drawFiles(); }, function () { drawFiles(); });
+    }
+    // note shows how far a delivery got above the key bar; a success goes after a while, a failure stays until the next.
+    function note(text, cls, fade) {
+      root.clearTimeout(noteTimer);
+      filesNote.textContent = text;
+      filesNote.className = 'term-files ' + (cls || '');
+      if (fade) noteTimer = root.setTimeout(function () { filesNote.classList.add('hidden'); layoutSoon(); }, fade);
+      layoutSoon();
+    }
+    function sendFiles(picked) {
+      if (readOnly || sending) return;
+      var checked = FILES.check(picked);
+      if (checked.error) { note(checked.error, 'bad'); return; }
+      if (!checked.files.length) return;
+      var why = FILES.reason(machineView);
+      if (why) { note(why, 'bad'); return; }
+      sending = true;
+      drawFiles();
+      var id = U.ulid(), ids = [];
+      var uploads = checked.files.reduce(function (p, f, i) {
+        return p.then(function () {
+          note(FILES.uploading(i, checked.files.length));
+          return API.uploadAttachment(f).then(function (r) { ids.push(r.attachments[0].id); });
+        });
+      }, Promise.resolve());
+      uploads.then(function () {
+        var body = { id: id, attachments: ids };
+        if (session && session.kind === 'observed' && confirmed) body.confirm = 'observed';
+        return terminalID ? API.terminalFiles(terminalID, body) : API.sessionFiles(lane, body);
+      }).then(function (r) {
+        note(FILES.typing(r.delivery.machine));
+        return follow(id, Date.now() + FILES.DEADLINE_MS);
+      }).then(function (done) {
+        note(done.text, done.ok ? 'ok' : 'bad', done.ok ? 8000 : 0);
+      }, function (e) {
+        note(UI.messageOf(e), 'bad');
+      }).then(function () { sending = false; drawFiles(); });
+    }
+    // follow reads the delivery every second until atcd typed the paths or failed, or the page stops waiting.
+    function follow(id, deadline) {
+      return new Promise(function (resolve) { root.setTimeout(resolve, FILES.POLL_MS); }).then(function () {
+        return API.fileDelivery(id);
+      }).then(function (r) {
+        var done = FILES.outcome(r.delivery);
+        if (done) return done;
+        return Date.now() > deadline ? FILES.timedOut() : follow(id, deadline);
+      }, function (e) {
+        if (Date.now() > deadline) throw e;
+        return follow(id, deadline);
+      });
+    }
+    // A paste that holds files sends them; a paste of text stays text, for xterm.js or the compose line.
+    document.addEventListener('paste', function (e) {
+      if (readOnly || !FILES.hasFiles(e.clipboardData) || !e.clipboardData.files.length) return;
+      e.preventDefault();
+      e.stopPropagation();
+      sendFiles(e.clipboardData.files);
+    }, true);
+    // Files dragged over the screen are dropped there; anywhere else on the page a drop does nothing, rather than the
+    // browser leaving the page for the file.
+    function dragging(e) { return FILES.hasFiles(e.dataTransfer); }
+    termEl.addEventListener('dragover', function (e) {
+      if (!dragging(e)) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = readOnly ? 'none' : 'copy';
+      if (!readOnly) termEl.classList.add('term-drop');
+    });
+    termEl.addEventListener('dragleave', function () { termEl.classList.remove('term-drop'); });
+    termEl.addEventListener('drop', function (e) {
+      if (!dragging(e)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      termEl.classList.remove('term-drop');
+      if (!readOnly) sendFiles(e.dataTransfer.files);
+    });
+    ['dragover', 'drop'].forEach(function (type) {
+      document.addEventListener(type, function (e) { if (dragging(e)) e.preventDefault(); });
+    });
+    drawFiles();
 
     function drawMode() {
       modeButton.textContent = readOnly ? 'Take control' : 'Read-only';
-      keysEl.classList.toggle('hidden', readOnly);
+      // Read-only, the key bar keeps Copy alone: nothing else of it can reach the program.
+      Array.prototype.forEach.call(keysEl.children, function (b) { if (b !== copyButton) b.classList.toggle('hidden', readOnly); });
       if (composeEl) composeEl.classList.toggle('hidden', readOnly);
+      filesNote.classList.toggle('hidden', readOnly || !filesNote.textContent);
       // A read-only terminal takes no typing, so a tap on it must not raise the keyboard; on a phone xterm.js's input
       // never takes typing (the compose line does).
       if (term.textarea) term.textarea.readOnly = readOnly || touchScreen;
@@ -624,6 +741,7 @@
       API.terminal(terminalID).then(function (r) {
         shell = r.terminal;
         backLink.setAttribute('href', '/#/machines/' + encodeURIComponent(shell.machine_id));
+        loadMachine(shell.machine_id);
         document.title = title.textContent = shell.machine + ' · shell';
         if (shell.state === 'closed') { shellEnded(shell.close_reason); return; }
         readOnly = new URLSearchParams(root.location.search).get('ro') === '1';
@@ -647,6 +765,7 @@
 
     API.sessionDetail(lane).then(function (r) {
       session = r.session;
+      loadMachine(session.machine_id);
       backLink.setAttribute('href', '/' + U.sessionHref(session));
       paneLink.setAttribute('href', '/' + U.sessionPaneHref(session));
       title.textContent = U.sessionName(session) + ' · ' + session.machine_name;

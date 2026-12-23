@@ -20,15 +20,22 @@ import (
 type AttachmentHost interface {
 	// AttachmentsDir is the directory the files of messages are kept in, one directory per message.
 	AttachmentsDir() string
-	// FetchAttachment writes the bytes of a file of a message to a session of this machine, at most
-	// protocol.MaxAttachmentBytes, over the session that is open with the console.
-	FetchAttachment(ctx context.Context, id string, w io.Writer) error
+	// UploadsDir is the directory the owner's files from the terminal page are kept in, one directory per delivery
+	// (terminal.md, "Files from the browser"); the delivery's hourly upkeep prunes it with AttachmentsDir.
+	UploadsDir() string
+	// FetchAttachment writes the bytes of a file of a message to a session of this machine, or of a file delivery to
+	// one of its sessions or terminals, at most protocol.MaxAttachmentBytes, over the session that is open with the
+	// console.
+	FileFetcher
 }
 
 var _ AttachmentHost = hostOf{}
 
 // AttachmentsDir is the attachments directory of the state directory.
 func (h hostOf) AttachmentsDir() string { return h.d.cfg.Paths.Attachments() }
+
+// UploadsDir is the uploads directory of the state directory.
+func (h hostOf) UploadsDir() string { return h.d.cfg.Paths.Uploads() }
 
 // FetchAttachment fetches a file over the link, with the epoch of the session that is open now.
 func (h hostOf) FetchAttachment(ctx context.Context, id string, w io.Writer) error {
@@ -41,6 +48,10 @@ func (h hostOf) FetchAttachment(ctx context.Context, id string, w io.Writer) err
 
 // Attachments is the directory of the files of messages that atcd delivered, below the state directory.
 func (p Paths) Attachments() string { return filepath.Join(p.Dir, "attachments") }
+
+// Uploads is the directory of the files the owner sent from the terminal page, one directory per delivery
+// (terminal.md, "Files from the browser").
+func (p Paths) Uploads() string { return filepath.Join(p.Dir, "uploads") }
 
 // attachment is a file a caller attached to a send, open and checked.
 type attachment struct {

@@ -30,10 +30,13 @@ type Attachment struct {
 	ExpiresAt      int64   `db:"expires_at"`
 	// RequestID is the owner request whose own file this is (owner-requests.md, "Files"), nil for none.
 	RequestID *string `db:"request_id"`
+	// DeliveryID is the file delivery from the terminal page this file belongs to (data-model.md, "File
+	// deliveries"), nil for none.
+	DeliveryID *string `db:"delivery_id"`
 }
 
 const attachmentCols = `id, message_id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id,
-  created_at, expires_at, request_id`
+  created_at, expires_at, request_id, delivery_id`
 
 // NewAttachment is an upload to store. The caller has written the bytes, sniffed the type and hashed them.
 type NewAttachment struct {
@@ -87,7 +90,7 @@ func (q *Queries) AttachToMessage(ctx context.Context, ids []string, uploaderKin
 			if err != nil && !errors.Is(err, ErrNotFound) {
 				return fmt.Errorf("store: attach: %w", err)
 			}
-			if err != nil || a.MessageID != nil || a.RequestID != nil || a.UploadedByKind != uploaderKind || a.UploadedByID != uploaderID || a.ExpiresAt <= now {
+			if err != nil || a.MessageID != nil || a.RequestID != nil || a.DeliveryID != nil || a.UploadedByKind != uploaderKind || a.UploadedByID != uploaderID || a.ExpiresAt <= now {
 				return invalid("attachment %s is no upload of this sender that waits for its message: upload the file again", id)
 			}
 			a, err = queryOne[Attachment](ctx, q.db, `UPDATE attachments SET message_id = $2, expires_at = created_at + $3
@@ -137,13 +140,15 @@ func (q *Queries) MessageAttachments(ctx context.Context, messageIDs []string) (
 	return out, nil
 }
 
-// MachineAttachment returns an attachment of a message to a session of the machine, and ErrNotFound for any other:
-// a machine fetches the files of its own sessions' messages only.
+// MachineAttachment returns an attachment of a message to a session of the machine, or of a file delivery to a
+// session or a terminal of the machine, and ErrNotFound for any other: a machine fetches the files of its own
+// sessions' messages and its own deliveries only.
 func (q *Queries) MachineAttachment(ctx context.Context, id, machineID string) (Attachment, error) {
 	return queryOne[Attachment](ctx, q.db, `
 SELECT `+prefixed("a", attachmentCols)+` FROM attachments a
-JOIN messages m ON m.id = a.message_id JOIN sessions s ON s.lane_id = m.to_lane_id
-WHERE a.id = $1 AND s.machine_id = $2`, id, machineID)
+LEFT JOIN messages m ON m.id = a.message_id LEFT JOIN sessions s ON s.lane_id = m.to_lane_id
+LEFT JOIN file_deliveries d ON d.id = a.delivery_id
+WHERE a.id = $1 AND (s.machine_id = $2 OR d.machine_id = $2)`, id, machineID)
 }
 
 // DeleteExpiredAttachments deletes the attachments whose time is up (uploads that no send named within

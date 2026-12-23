@@ -118,8 +118,8 @@ func (l *linkLoop) run(ctx context.Context) error {
 // launch item's add_dirs and codex_config), `terminals` (the terminals item and machine terminals) and `tmux_rename`
 // (the tmux_renames item), `owner_override` (a launch item with owner_override while it reports no capacity) and `work`
 // (work relays, BEADS_ACTOR and atc progress), and `folders` (a launch's folders, the registry's folders and folder
-// relays), `files` (files relays) and `roles` (a launch item whose role is a project role's slug), in KnownFeatures
-// order.
+// relays), `files` (files relays), `roles` (a launch item whose role is a project role's slug) and `terminal_files`
+// (the file_deliveries item), in KnownFeatures order.
 func features() []string {
 	return []string{
 		protocol.FeatureHandles,
@@ -131,6 +131,7 @@ func features() []string {
 		protocol.FeatureFolders,
 		protocol.FeatureFiles,
 		protocol.FeatureRoles,
+		protocol.FeatureTerminalFiles,
 	}
 }
 

@@ -16,7 +16,7 @@ import (
 
 // wantTables is every table data-model.md defines, plus the bookkeeping table.
 var wantTables = []string{
-	"approvals", "attachments", "console_settings", "events", "folder_paths", "folders", "handle_counters", "join_grants", "machines", "messages",
+	"approvals", "attachments", "console_settings", "events", "file_deliveries", "folder_paths", "folders", "handle_counters", "join_grants", "machines", "messages",
 	"owner_requests", "owner_sessions", "pending_commands", "project_roles", "project_work", "projects", "provider_windows", "repositories",
 	"repository_checkouts", "schedule_runs", "schedules",
 	"schema_migrations", "session_generations", "session_usage", "sessions", "terminals",

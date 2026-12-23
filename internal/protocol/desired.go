@@ -526,6 +526,8 @@ type DesiredState struct {
 	Commands         []CommandItem     `json:"commands"`
 	// TmuxRenames is sent only to an atcd whose features name tmux_rename.
 	TmuxRenames []TmuxRenameItem `json:"tmux_renames,omitempty"`
+	// FileDeliveries is sent only to an atcd whose features name terminal_files.
+	FileDeliveries []FileDeliveryItem `json:"file_deliveries,omitempty"`
 }
 
 // UnchangedState is the answer when the machine's revision is current.
@@ -615,6 +617,11 @@ func (d DesiredState) Validate() error {
 			return fmt.Errorf("tmux rename %d: %w", i, err)
 		}
 	}
+	for i, f := range d.FileDeliveries {
+		if err := f.Validate(); err != nil {
+			return fmt.Errorf("file delivery %d: %w", i, err)
+		}
+	}
 	return nil
 }
 
@@ -655,6 +662,9 @@ func (d DesiredState) Sanitize() (DesiredState, []error) {
 	d.Commands = valid(d.Commands, "command", &dropped)
 	if d.TmuxRenames != nil {
 		d.TmuxRenames = valid(d.TmuxRenames, "tmux rename", &dropped)
+	}
+	if d.FileDeliveries != nil {
+		d.FileDeliveries = valid(d.FileDeliveries, "file delivery", &dropped)
 	}
 	return d, dropped
 }

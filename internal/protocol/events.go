@@ -218,6 +218,26 @@ func (e Event) SubjectOf(machineID string) (Ref, error) {
 		}
 		return Ref{Kind: SubjectTerminal, ID: terminal.TerminalRef()}, nil
 	}
+	if e.Type == EventTerminalFilesDelivered || e.Type == EventTerminalFilesFailed {
+		payload, err := e.Payload()
+		if err != nil {
+			return Ref{}, err
+		}
+		delivery, ok := payload.(FileDeliveryEvent)
+		if !ok {
+			return Ref{}, errors.New("an event about a file delivery names it")
+		}
+		_, terminal := delivery.DeliveryRef()
+		switch {
+		case e.LaneID != "" && terminal != "":
+			return Ref{}, errors.New("a file delivery is to a session or to a terminal, not both")
+		case e.LaneID != "":
+			return Ref{Kind: SubjectSession, ID: string(e.LaneID)}, nil
+		case terminal != "":
+			return Ref{Kind: SubjectTerminal, ID: terminal}, nil
+		}
+		return Ref{}, errors.New("an event about a file delivery names its lane or its terminal")
+	}
 	if e.Type == EventUsageMinute {
 		payload, err := e.Payload()
 		if err != nil {

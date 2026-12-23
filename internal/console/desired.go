@@ -58,6 +58,11 @@ func (c *Console) buildDesired(ctx context.Context, m store.Machine) (protocol.D
 			return state, err
 		}
 	}
+	if protocol.HasFeature(machineFeatures(m), protocol.FeatureTerminalFiles) {
+		if err := c.st.DesiredFileDeliveries(ctx, m.ID, &state); err != nil {
+			return state, err
+		}
+	}
 	if protocol.HasFeature(machineFeatures(m), protocol.FeatureTmuxRename) {
 		if state.TmuxRenames, err = c.desiredTmuxRenames(ctx, m); err != nil {
 			return state, err

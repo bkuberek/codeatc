@@ -372,6 +372,7 @@ CREATE TABLE attachments (
   id               TEXT   PRIMARY KEY,               -- ULID; the name of the file
   message_id       TEXT   REFERENCES messages (id) ON DELETE CASCADE, -- NULL while the upload waits for its send
   request_id       TEXT   REFERENCES owner_requests (id) ON DELETE CASCADE, -- migration 0015; a request's own files
+  delivery_id      TEXT   REFERENCES file_deliveries (id) ON DELETE CASCADE, -- migration 0022; a file delivery's files
   filename         TEXT   NOT NULL CHECK (octet_length(filename) BETWEEN 1 AND 128), -- sanitized
   media_type       TEXT   NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif',
                                                           'image/heic', 'text/plain', 'application/pdf',
@@ -385,6 +386,7 @@ CREATE TABLE attachments (
 );
 CREATE INDEX attachments_message ON attachments (message_id);
 CREATE INDEX attachments_expiry  ON attachments (expires_at);
+CREATE INDEX attachments_delivery ON attachments (delivery_id) WHERE delivery_id IS NOT NULL; -- migration 0022
 ```
 
 Rules the store adds:
@@ -392,7 +394,8 @@ Rules the store adds:
 - An upload is stored with no message and expires 1 hour after `created_at` (`CreateAttachment`).
 - An ask claims its uploads for the request (`request_id`) and copies them to the request's messages, every row expiring 7 days after the request's `expires_at` ([owner-requests.md](./owner-requests.md#files)). A row with a `request_id` and no `message_id` is the request's own, which the Approvals page shows.
 - A send attaches uploads of its own sender that have no message and have not expired, in the transaction that stores the message, and moves `expires_at` to 7 days after `created_at` (`AttachToMessage`); any other ID refuses the whole send. The other rows of a project broadcast get copies with new IDs (`CopyAttachments`).
-- A machine reads an attachment only when its message is to a lane of the machine (`MachineAttachment`).
+- A file delivery claims its uploads (`delivery_id`) in the transaction that stores it, under the rule of a send (uploads of the owner with no message, request or delivery, not expired), and moves `expires_at` to 7 days after `created_at` ([File deliveries](#file-deliveries)).
+- A machine reads an attachment only when its message is to a lane of the machine, or its file delivery is to a session or a terminal of the machine (`MachineAttachment`).
 - The sweep deletes the rows whose `expires_at` has passed, at most 5,000 a statement, and their files (`DeleteExpiredAttachments`). A message that is deleted takes its rows with it, and the sweep deletes their files as files with no row.
 
 ## Events
@@ -630,6 +633,36 @@ How the store moves terminals:
 - A pending terminal past `expires_at` is closed by a timer in the console's memory, set when the terminal is opened: the console is the only writer of pending terminals, so it knows each expiry without reading the table. At start it reads the pending terminals once (`terminals_machine_live`) and sets their timers. The timer's transaction writes `terminal.open_failed` with `open_expired` (actor `system`) and closes the row with `close_reason` `open_expired`, only if the row is still pending. Revoking a machine closes its terminals with `machine_revoked`.
 - Every change of a terminal that desired state carries (a new pending one, a close request, a close) raises the machine's `desired_rev`.
 
+## File deliveries
+
+A file delivery is the owner's upload from the terminal page to a session's or a machine terminal's pane (release F4, [terminal.md](./terminal.md#files-from-the-browser)): its files are attachments (`attachments.delivery_id`), and `atcd` types their paths.
+
+```sql
+CREATE TABLE file_deliveries (
+  id           TEXT   PRIMARY KEY,                               -- ULID, the browser's: a retry makes no second delivery
+  machine_id   TEXT   NOT NULL REFERENCES machines (id),
+  lane_id      TEXT   REFERENCES sessions (lane_id) ON DELETE CASCADE,
+  generation   INT,                                              -- the lane's, when it was asked for
+  terminal_id  TEXT   REFERENCES terminals (id) ON DELETE CASCADE,
+  state        TEXT   NOT NULL CHECK (state IN ('pending', 'delivered', 'failed')),
+  code         TEXT   CHECK (code IN ('expired', 'fetch_failed', 'no_pane', 'type_failed')),
+  file_count   INT    NOT NULL CHECK (file_count BETWEEN 1 AND 5),
+  total_bytes  BIGINT NOT NULL,
+  requested_by TEXT   NOT NULL,                                  -- the owner's login
+  created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, settled_at BIGINT,
+  CHECK ((lane_id IS NULL) <> (terminal_id IS NULL)),
+  CHECK ((state = 'failed') = (code IS NOT NULL))
+);
+CREATE INDEX file_deliveries_pending ON file_deliveries (machine_id) WHERE state = 'pending';
+```
+
+How the store moves deliveries:
+
+- `CreateFileDelivery` stores a `pending` row with `expires_at` 2 minutes ahead, claims its attachments, writes `terminal.files_requested` and raises the machine's `desired_rev`, in one transaction. The same ID again answers the stored row when its target and files are the same, and `409 delivery_id_conflict` otherwise.
+- Desired state reads the machine's pending rows that have not expired (`file_deliveries_pending`) with their files, and the pane of their session or terminal.
+- `pending` to `delivered` on `terminal.files_delivered`, and to `failed` with its `code` on `terminal.files_failed`, setting `settled_at` and raising `desired_rev`; a settled row does not change again. A row left `pending` past `expires_at` is not written: it leaves desired state by its time, and a read says `expired`.
+- Retention deletes a row 7 days after `created_at`, its attachment rows with it.
+
 ## Schedules
 
 The owner's schedules ([schedules.md](./schedules.md)) and their runs.
@@ -695,6 +728,7 @@ A retention job inside `atc-tower` runs daily at 03:30 in the console's time zon
 | `approvals` not `pending` | 180 days after `decided_at` or `expires_at` |
 | `owner_requests` answered, expired or canceled | 180 days after `closed_at`; their files go 7 days after the request's `expires_at`, with the attachments' sweep |
 | `terminals` closed | 30 days after `closed_at` |
+| `file_deliveries` | 7 days after `created_at`, with their attachment rows; the attachments' sweep deletes the files |
 | `schedule_runs` | 90 days after `fired_at`, and beyond the newest 1,000 of each schedule; a deleted schedule's runs go with it |
 | `join_grants` used, revoked or expired | 30 days after the later of `used_at`, `revoked_at`, `expires_at` |
 | `owner_sessions` | Deleted at `expires_at` |
@@ -918,7 +952,8 @@ Migrations are plain SQL files embedded in the `atc-tower` binary. They run at s
 - Proposal 0005 adds `0017_usage_daily_project.sql` (release A4), which creates `usage_daily_project`, empty. It adds nothing to an existing table and reads none.
 - Proposal 0003 adds `0018_work.sql` (release A5): it widens `projects.tracker_kind` to `files` (drop and add `projects_tracker_kind_check`), adds `projects.tracker_config` (`JSONB NOT NULL DEFAULT '{}'`) and `projects.tracker_machine_id`, adds `sessions.work_state`, `work_note` and `work_at` (all nullable, with no default, so no row is rewritten), and creates `project_work`, empty. - Proposal 0004 adds `0019_folders.sql` (release A6): it creates `folders`, `folder_paths` and the index `folder_paths_machine`, all empty ([folders.md](./folders.md#data)). `folders.manager_role_id` has no foreign key until release A7 creates `project_roles` and adds it.
 - Proposal 0004 adds `0020_roles.sql` (release A7): it creates `project_roles` and its partial unique index `project_roles_reviewer`, empty, drops `sessions_role_check`, and adds the foreign key of `folders.manager_role_id` (`ON DELETE SET NULL`), which every row passes ([roles.md](./roles.md#data)).
-- Release F4 adds `0021_work_steps.sql`, the first migration with a twin in each directory: `sessions.work_done` and `work_total`, nullable with no default, so no row is rewritten ([work.md](./work.md#atc_progress)). Postgres also adds `sessions_work_steps_check` (both set or both null, done at most total), which SQLite cannot add to a table and the store checks instead. Later changes take the next free number.
+- Release F4 adds `0021_work_steps.sql`, the first migration with a twin in each directory: `sessions.work_done` and `work_total`, nullable with no default, so no row is rewritten ([work.md](./work.md#atc_progress)). Postgres also adds `sessions_work_steps_check` (both set or both null, done at most total), which SQLite cannot add to a table and the store checks instead.
+- Release F4 adds `0022_file_deliveries.sql`, in both dialects: it creates `file_deliveries` and `file_deliveries_pending`, empty, adds `attachments.delivery_id` with no default (a change of the catalog only; no row is rewritten) and the partial index `attachments_delivery` ([File deliveries](#file-deliveries)). It changes no CHECK of an existing table, so SQLite needs no table rebuilt. Later changes take the next free number.
 - SQLite is the one linked into the binary by `modernc.org/sqlite` (SQLite 3.54 with v1.61.0), so every install runs the same release; the queries need 3.39 or later (`IS DISTINCT FROM`, `->>`, `RETURNING`, `FILTER`).
 - Verified on PostgreSQL 16 by CI: 16 is the oldest release the store supports, and CI runs every store test against a `postgres:16-alpine` service container. A local run uses the `initdb` cluster of whatever release is installed (18 on the macOS machine where this was checked). The schema and the queries keep to what 16 has: an audit of `0001_init.sql` and every SQL string in the Go code found nothing newer than PostgreSQL 13 (`DROP DATABASE ... WITH (FORCE)` in the test helper). They use no `MERGE`, `JSON_TABLE` or other SQL/JSON query function, `RETURNING OLD`/`NEW`, `uuidv7()`, virtual generated column, temporal constraint or `COPY ... ON_ERROR`; a change that needs one waits until the supported minimum moves past 16.
 
@@ -984,6 +1019,9 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `terminal.open_failed` (atcd; the console writes it with `open_expired` as actor system for a terminal no machine opened in time) | machine or system | terminal | `terminal_id`, `code` (`open_expired`, `tmux_missing`, `cwd_missing`, `shell_missing`, `spawn_failed`), `detail` |
 | `terminal.close_requested` | owner | terminal | `terminal_id` |
 | `terminal.closed` (atcd; the owner for a pending terminal; system for `machine_revoked`) | machine, owner or system | terminal | `terminal_id`, `reason` (`closed`, `exited`, `idle`, `process_gone`, `machine_revoked`) |
+| `terminal.files_requested` | owner | session, or terminal for a machine terminal | `delivery_id`, `machine_id`, `lane_id` and `generation` or `terminal_id`, `file_count`, `total_bytes` ([terminal.md](./terminal.md#files-from-the-browser)); never a file's name or contents |
+| `terminal.files_delivered` (atcd) | machine | session (the event's lane), or terminal for a machine terminal | `delivery_id`, `terminal_id` (a machine terminal's), `file_count`, `total_bytes` |
+| `terminal.files_failed` (atcd) | machine | session (the event's lane), or terminal for a machine terminal | `delivery_id`, `terminal_id` (a machine terminal's), `code` (`expired`, `fetch_failed`, `no_pane`, `type_failed`), `detail` (at most 512 bytes, naming no path) |
 | `folder.created`, `folder.updated`, `folder.deleted` | owner | project | `folder_id` and `slug`; the folder's fields when created, the changed ones (`fields`, with their values) when updated, with `description` only as `description_bytes`, and a path as `path` (`{"machine_id", "path"}`, `path` null when removed) ([folders.md](./folders.md#events)) |
 | `schedule.created`, `schedule.updated` | owner | schedule | the changed fields with their new values; `action`'s `body` or `prompt` as `body_bytes` or `prompt_bytes`, never the text |
 | `schedule.paused`, `schedule.resumed` | owner, or system for a pause by a project's archive, a machine's revocation or retention deleting a `resume` schedule's lane | schedule | `reason` (system only: `project_archived`, `machine_revoked`, `lane_deleted`) |
