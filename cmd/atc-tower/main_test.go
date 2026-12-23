@@ -88,7 +88,6 @@ func TestServeExitsTwoOnAWrongEnvironment(t *testing.T) {
 		{"a token hash that is not one", map[string]string{console.EnvOwnerTokenHash: "not-a-hash"}, console.EnvOwnerTokenHash},
 		{"no owner login: serve refuses to start", map[string]string{console.EnvOwnerLogin: ""}, console.EnvOwnerLogin},
 		{"a base URL that atcd cannot reach", map[string]string{console.EnvBaseURL: "http://alpha.example.ts.net"}, console.EnvBaseURL},
-		{"no base URL in fleet mode", map[string]string{console.EnvBaseURL: ""}, console.EnvBaseURL},
 		{"an unknown access provider", map[string]string{console.EnvAccess: "vpn"}, console.EnvAccess},
 		{"proxy-header access", map[string]string{console.EnvAccess: "proxy-header"}, "not in this release"},
 		{"local access off loopback", map[string]string{console.EnvAccess: "local"}, console.EnvBaseURL},
@@ -192,10 +191,10 @@ func TestNothingMovesBeforeACommandStartsItsWork(t *testing.T) {
 }
 
 // The usage names every bootstrap variable of this phase and no tailnet name: the base URL has no default in fleet
-// mode.
+// mode, where each request gives it.
 func TestTheUsageNamesTheVariables(t *testing.T) {
 	_, _, stderr := invoke(t, environ(nil))
-	for _, name := range []string{console.EnvMode, console.EnvAccess, console.EnvBaseURL, console.EnvOwnerLogin, console.EnvListen, "required in fleet mode", "http://codeatc.localhost:"} {
+	for _, name := range []string{console.EnvMode, console.EnvAccess, console.EnvBaseURL, console.EnvOwnerLogin, console.EnvListen, console.EnvTimeZone, "Host and X-Forwarded-Proto", "http://codeatc.localhost:"} {
 		if !strings.Contains(stderr, name) {
 			t.Errorf("the usage does not name %q:\n%s", name, stderr)
 		}

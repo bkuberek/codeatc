@@ -171,15 +171,18 @@ type SettingDefaults struct {
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
 type BootstrapInfo struct {
-	Mode    string `json:"mode"`
-	Access  string `json:"access"`
+	Mode   string `json:"mode"`
+	Access string `json:"access"`
+	// BaseURL is ATC_TOWER_BASE_URL, or, when it is unset, the address the request was sent to (Config.BaseURLFor).
 	BaseURL string `json:"base_url"`
-	Version string `json:"version"`
+	// BaseURLSet says whether ATC_TOWER_BASE_URL is set.
+	BaseURLSet bool   `json:"base_url_set"`
+	Version    string `json:"version"`
 }
 
 // getSettings answers the runtime settings from memory.
 func (c *Console) getSettings(w http.ResponseWriter, r *http.Request, _ Owner) error {
-	resp, err := c.settingsResponse(r.Context())
+	resp, err := c.settingsResponse(r)
 	if err != nil {
 		return err
 	}
@@ -187,7 +190,9 @@ func (c *Console) getSettings(w http.ResponseWriter, r *http.Request, _ Owner) e
 	return nil
 }
 
-func (c *Console) settingsResponse(ctx context.Context) (SettingsResponse, error) {
+func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
+	ctx := r.Context()
+	base, _ := c.cfg.BaseURLFor(r)
 	s, set, err := c.st.SettingsState(ctx)
 	if err != nil {
 		return SettingsResponse{}, err
@@ -203,7 +208,7 @@ func (c *Console) settingsResponse(ctx context.Context) (SettingsResponse, error
 			DefaultWorkerCap: def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers,
 		},
-		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: c.cfg.BaseURL, Version: version.Version},
+		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version},
 	}
 	// The machine a coordinator with no machine of its own would start on now, which the start reads anyway.
 	m, err := c.st.DefaultCoordinatorMachine(ctx)

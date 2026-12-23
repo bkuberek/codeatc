@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bytes"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -9,7 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/setup/setuptest"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -59,7 +63,7 @@ func TestSetupChecksEverythingBeforeItWrites(t *testing.T) {
 		{"a public listen address", []string{"setup", "local", "--listen", "0.0.0.0:18741", "--machine", "box"}, 2, "ATC_TOWER_LISTEN"},
 		{"a value the env file cannot hold", []string{"setup", "local", "--database-url", "postgres://u:it's@db/x", "--machine", "box"}, 2, "ATC_TOWER_DATABASE_URL"},
 		{"a relative SQLite path", []string{"setup", "local", "--database-url", "sqlite://lab.db", "--machine", "box"}, 2, "ATC_TOWER_DATABASE_URL"},
-		{"a fleet without a base URL", []string{"setup", "console", "--machine", "box"}, 2, "--base-url"},
+		{"a fleet without a base URL or a login", []string{"setup", "console", "--machine", "box"}, 2, "ATC_TOWER_OWNER_LOGIN"},
 		{"tailscale access without a login", []string{"setup", "console", "--base-url", "https://console.example.ts.net", "--machine", "box"}, 2, "ATC_TOWER_OWNER_LOGIN"},
 	}
 	for _, tt := range tests {
@@ -237,5 +241,31 @@ func TestSetupRefusesTheNameOfALiveMachine(t *testing.T) {
 	}
 	if grants, err := st.ListOpenJoinGrants(ctx); err != nil || len(grants) != 0 {
 		t.Errorf("setup made a join token: %v, %v", grants, err)
+	}
+}
+
+// setup console needs no --base-url with tailscale access: the env file leaves ATC_TOWER_BASE_URL out, the console
+// takes its address from each request, and the report sends the owner to the Machines page for a join string.
+func TestSetupConsoleNeedsNoBaseURL(t *testing.T) {
+	setupSandbox(t)
+	o, err := parseSetup([]string{"console", "--owner-login", "owner@example.com", "--machine", "alpha"}, io.Discard, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := setup.NewHost()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var stdout, stderr bytes.Buffer
+	in := &installer{o: o, host: host, stdout: &stdout, stderr: &stderr}
+	if err := in.composeEnv(); err != nil {
+		t.Fatalf("composeEnv: %v", err)
+	}
+	if _, ok := in.env.Get(console.EnvBaseURL); ok || in.cfg.BaseURL != "" || in.cfg.Mode != console.ModeFleet {
+		t.Fatalf("base URL %q in the env file, mode %q", in.cfg.BaseURL, in.cfg.Mode)
+	}
+	in.report()
+	if !strings.Contains(stdout.String(), "tailscale serve --bg") || !strings.Contains(stdout.String(), "Machines page") {
+		t.Errorf("report:\n%s", stdout.String())
 	}
 }

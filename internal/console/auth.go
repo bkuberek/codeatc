@@ -125,12 +125,13 @@ func changesState(r *http.Request) bool {
 	return true
 }
 
-// checkOrigin compares the Origin header with the console's exact origin. A request with no Origin, or with
+// checkOrigin compares the Origin header with the console's exact origin: the base URL's, or, with none configured,
+// the origin the request was sent to (Config.OriginFor), which a page of another site cannot send. A request with no Origin, or with
 // the opaque "null", is refused: a browser always sends one with a POST and with a WebSocket upgrade.
 func (c *Console) checkOrigin(r *http.Request) error {
 	values := r.Header.Values("Origin")
 	if len(values) == 1 {
-		if got, ok := canonicalOrigin(values[0]); ok && got == c.cfg.Origin() {
+		if got, ok := canonicalOrigin(values[0]); ok && got != "" && got == c.cfg.OriginFor(r) {
 			return nil
 		}
 	}

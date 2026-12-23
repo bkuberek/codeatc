@@ -2,6 +2,8 @@ package console_test
 
 import (
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -46,15 +48,65 @@ func TestLoadConfigReadsTheEnvironmentAndAppliesTheDefaults(t *testing.T) {
 	}
 }
 
-// No tailnet name is a default in the code: fleet mode needs the base URL.
-func TestLoadConfigNeedsTheBaseURLInFleetMode(t *testing.T) {
+// No tailnet name is a default in the code: in fleet mode with tailscale access and no base URL, each request
+// gives the console's address, from its Host and X-Forwarded-Proto. Local access keeps a base URL of its own name.
+func TestLoadConfigTakesTheBaseURLFromEachRequestInFleetMode(t *testing.T) {
 	for _, mode := range []string{"", "fleet"} {
-		_, err := console.LoadConfig(lookup(map[string]string{
+		cfg, err := console.LoadConfig(lookup(map[string]string{
 			console.EnvMode: mode, console.EnvDatabaseURL: "postgres://x", console.EnvOwnerTokenHash: protocol.Digest("t"), console.EnvOwnerLogin: "o@x",
 		}))
-		if !errors.Is(err, console.ErrConfig) || !strings.Contains(err.Error(), console.EnvBaseURL) {
-			t.Errorf("mode %q with no base URL: %v, want a configuration error that names %s", mode, err, console.EnvBaseURL)
+		if err != nil || cfg.BaseURL != "" || cfg.Origin() != "" {
+			t.Fatalf("mode %q with no base URL: %q, %v", mode, cfg.BaseURL, err)
 		}
+		request := func(host string, header map[string]string) *http.Request {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.Host = host
+			for k, v := range header {
+				r.Header.Set(k, v)
+			}
+			return r
+		}
+		tests := []struct {
+			name           string
+			r              *http.Request
+			base, origin   string
+			secure, joinOK bool
+		}{
+			{"through tailscale serve", request("console.example.ts.net", map[string]string{"X-Forwarded-Proto": "https"}), "https://console.example.ts.net:443", "https://console.example.ts.net", true, true},
+			{"a proxy that names no scheme", request("console.example.ts.net", nil), "https://console.example.ts.net:443", "https://console.example.ts.net", true, true},
+			{"a browser on this machine", request("127.0.0.1:8741", nil), "http://127.0.0.1:8741", "http://127.0.0.1:8741", false, true},
+			{"http off loopback", request("console.example.ts.net", map[string]string{"X-Forwarded-Proto": "http"}), "", "http://console.example.ts.net", false, false},
+			{"no Host", request("", nil), "", "", true, false},
+		}
+		for _, tt := range tests {
+			base, err := cfg.BaseURLFor(tt.r)
+			if base != tt.base || (err == nil) != tt.joinOK || cfg.OriginFor(tt.r) != tt.origin || cfg.SecureCookieFor(tt.r) != tt.secure {
+				t.Errorf("%s: base %q (%v), origin %q, secure %v", tt.name, base, err, cfg.OriginFor(tt.r), cfg.SecureCookieFor(tt.r))
+			}
+			if err != nil && !strings.Contains(err.Error(), console.EnvBaseURL) {
+				t.Errorf("%s: the refusal does not say to set %s: %v", tt.name, console.EnvBaseURL, err)
+			}
+		}
+	}
+	// A configured base URL wins over every request.
+	cfg, err := console.LoadConfig(lookup(map[string]string{
+		console.EnvDatabaseURL: "postgres://x", console.EnvOwnerTokenHash: protocol.Digest("t"), console.EnvOwnerLogin: "o@x",
+		console.EnvBaseURL: "https://console.example.ts.net",
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.Host = "other.example.ts.net"
+	if base, _ := cfg.BaseURLFor(r); base != "https://console.example.ts.net:443" || cfg.OriginFor(r) != "https://console.example.ts.net" {
+		t.Errorf("configured: base %q, origin %q", base, cfg.OriginFor(r))
+	}
+	// Fleet mode with local access defaults the base URL as local mode does: its Host check needs one.
+	cfg, err = console.LoadConfig(lookup(map[string]string{
+		console.EnvAccess: "local", console.EnvDatabaseURL: "postgres://x", console.EnvOwnerTokenHash: protocol.Digest("t"), "USER": "someone",
+	}))
+	if err != nil || cfg.BaseURL != "http://codeatc.localhost:8741" {
+		t.Errorf("fleet mode, local access: %q, %v", cfg.BaseURL, err)
 	}
 }
 
@@ -186,8 +238,7 @@ func TestLoadConfigRefusesWhatCannotRunAndNeverEchoesAValue(t *testing.T) {
 		change func(map[string]string)
 		names  []string
 	}{
-		{"nothing set", func(v map[string]string) { clear(v) }, []string{console.EnvDatabaseURL, console.EnvOwnerTokenHash, console.EnvOwnerLogin, console.EnvBaseURL}},
-		{"no base URL in fleet mode", func(v map[string]string) { delete(v, console.EnvBaseURL) }, []string{console.EnvBaseURL}},
+		{"nothing set", func(v map[string]string) { clear(v) }, []string{console.EnvDatabaseURL, console.EnvOwnerTokenHash, console.EnvOwnerLogin}},
 		{"an unknown mode", func(v map[string]string) { v[console.EnvMode] = "cluster" }, []string{console.EnvMode}},
 		{"an unknown access provider", func(v map[string]string) { v[console.EnvAccess] = "vpn" }, []string{console.EnvAccess}},
 		{"proxy-header access, which is not in this release", func(v map[string]string) { v[console.EnvAccess] = "proxy-header" }, []string{console.EnvAccess, "proxy header provider, which is not in this release"}},

@@ -93,7 +93,7 @@ func parseSetup(args []string, stdout, stderr io.Writer) (setupOptions, error) {
 	fs.StringVar(&o.machine, "machine", "", "the name of this machine (local) or of the first machine (console)")
 	fs.BoolVar(&o.newToken, "new-token", false, "make a new owner token")
 	if o.kind == setupConsole {
-		fs.StringVar(&o.baseURL, "base-url", "", "the console's public address")
+		fs.StringVar(&o.baseURL, "base-url", "", "the console's public address (default: taken from each request)")
 		fs.StringVar(&o.accessName, "access", access.NameTailscale, "tailscale or local")
 		fs.StringVar(&o.ownerLogin, "owner-login", "", "the owner's login")
 	}
@@ -246,7 +246,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	if err := in.waitReady(ctx); err != nil {
 		return err
 	}
-	fmt.Fprintf(stdout, "%s at %s\n", outcome.Says("the console"), in.cfg.BaseURL)
+	fmt.Fprintf(stdout, "%s at %s\n", outcome.Says("the console"), in.address())
 	if o.kind == setupLocal {
 		if err := in.setupLabd(ctx); err != nil {
 			return err
@@ -288,9 +288,6 @@ func (in *installer) composeEnv() error {
 		pick(console.EnvBaseURL, "base-url", in.o.baseURL, "")
 		pick(console.EnvAccess, "access", in.o.accessName, access.NameTailscale)
 		pick(console.EnvOwnerLogin, "owner-login", in.o.ownerLogin, "")
-		if values[console.EnvBaseURL] == "" {
-			return setup.Usagef("setup console needs --base-url: the console's public address, such as https://console.example.ts.net")
-		}
 	}
 	pick(console.EnvListen, "listen", in.o.listen, console.DefaultListen)
 	pick(console.EnvDataDir, "data-dir", in.o.dataDir, filepath.Join(in.host.Home, ".local", "share", "atc-tower"))
@@ -433,7 +430,10 @@ func (in *installer) prepareDatabase(ctx context.Context, labdJoins bool) error 
 		}
 	}
 	needsToken := labdJoins
-	if in.o.kind == setupConsole {
+	if in.o.kind == setupConsole && in.cfg.BaseURL == "" {
+		// No address to put in a join string: the Machines page makes one, with the address the browser uses.
+		needsToken = false
+	} else if in.o.kind == setupConsole {
 		machines, err := st.ListMachines(ctx, true)
 		if err != nil {
 			return setup.Failf("read the machines: %v", err)
@@ -602,9 +602,14 @@ func (in *installer) settleTimeZone(ctx context.Context, st *store.Store) error 
 // waitReady is step 6: GET /healthz at the listen address, with the base URL's host in Host, which the local
 // provider's Host check requires, until it answers 200.
 func (in *installer) waitReady(ctx context.Context) error {
-	base, err := url.Parse(in.cfg.BaseURL)
-	if err != nil {
-		return setup.Failf("read the base URL: %v", err)
+	// With no base URL (tailscale access, which has no Host check) the listen address is the Host.
+	host := in.cfg.Listen
+	if in.cfg.BaseURL != "" {
+		base, err := url.Parse(in.cfg.BaseURL)
+		if err != nil {
+			return setup.Failf("read the base URL: %v", err)
+		}
+		host = base.Host
 	}
 	client := &http.Client{
 		Timeout:   2 * time.Second,
@@ -616,7 +621,7 @@ func (in *installer) waitReady(ctx context.Context) error {
 		if err != nil {
 			return setup.Failf("ask the console: %v", err)
 		}
-		req.Host = base.Host
+		req.Host = host
 		if resp, err := client.Do(req); err == nil {
 			_, _ = io.Copy(io.Discard, resp.Body)
 			_ = resp.Body.Close()
@@ -661,18 +666,28 @@ func (in *installer) printToken() {
 	fmt.Fprintf(in.stdout, "\nThe owner token, shown this once (`atc-tower setup %s --new-token` makes a new one):\n\n    %s\n\n", in.o.kind, in.token)
 }
 
+// address is where the owner signs in: the base URL, or, without one, the https address tailscale serve publishes.
+func (in *installer) address() string {
+	if in.cfg.BaseURL != "" {
+		return in.cfg.BaseURL
+	}
+	return "the https:// address tailscale serve publishes for this machine (the console takes it from each request)"
+}
+
 // report is step 8.
 func (in *installer) report() {
 	if in.token != "" {
 		in.printToken()
 	}
-	fmt.Fprintf(in.stdout, "Sign in at %s\n", in.cfg.BaseURL)
+	fmt.Fprintf(in.stdout, "Sign in at %s\n", in.address())
 	if in.o.kind == setupConsole {
 		if in.cfg.Access == access.NameTailscale {
 			fmt.Fprintf(in.stdout, "Publish it on the tailnet with this command, as root (setup never runs it):\n\n    tailscale serve --bg --https=443 http://%s\n\n", in.cfg.Listen)
 		}
 		if in.joinString != "" {
 			fmt.Fprintf(in.stdout, "On the first machine, %s, run:\n\n    atcd setup %s\n\n", in.o.machine, in.joinString)
+		} else if in.cfg.BaseURL == "" {
+			fmt.Fprintf(in.stdout, "Sign in, make a join string for %s in the Machines page, then run `atcd setup <join-string>` there.\n", in.o.machine)
 		} else {
 			fmt.Fprintln(in.stdout, "Make a join string for each machine in the console's Machines page, then run `atcd setup <join-string>` there.")
 		}

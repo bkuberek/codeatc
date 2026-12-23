@@ -153,7 +153,9 @@
     function thisConsolePanel(state) {
       var c = state.console || {};
       return UI.panel('This console', h('div', null,
-        UI.facts([['Mode', c.mode], ['Access', c.access], ['Base URL', c.base_url], ['Version', c.version]]),
+        UI.facts([['Mode', c.mode], ['Access', c.access],
+          ['Base URL', c.base_url_set || !c.base_url ? c.base_url : c.base_url + ' (from this request; ATC_TOWER_BASE_URL is unset)'],
+          ['Version', c.version]]),
         h('p', { class: 'note', text: 'These are set in the console\'s environment, and change only when it restarts.' })));
     }
 

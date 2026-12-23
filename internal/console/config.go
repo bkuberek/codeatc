@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/user"
@@ -89,6 +90,8 @@ type Config struct {
 	// (the default in local mode).
 	Access string
 	// BaseURL is the console's public URL in the one form join strings carry, with its port ("https://host:443").
+	// It is empty under tailscale access when ATC_TOWER_BASE_URL is unset: each request then gives the console's
+	// address, from its Host and X-Forwarded-Proto (BaseURLFor).
 	BaseURL string
 	// Listen is the loopback address the console listens on.
 	Listen string
@@ -165,8 +168,8 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 	base := value(EnvBaseURL)
 	switch {
 	case base != "":
-	case cfg.Mode != ModeLocal:
-		fail("%s is not set: in fleet mode it is required, the console's public address, for example https://console.example.ts.net", EnvBaseURL)
+	case cfg.Mode != ModeLocal && cfg.Access != access.NameLocal:
+		// The address comes from each request (BaseURLFor): tailscale serve sends the console's tailnet name in Host.
 	case err != nil:
 		// The listen address was refused above, so there is no port to default to.
 	case listenPort == 0:
@@ -259,16 +262,84 @@ func checkLoopback(addr string) (int, error) {
 }
 
 // Origin returns the console's exact origin as a browser sends it in the Origin header: scheme and host, with
-// the port only when it is not the default one.
+// the port only when it is not the default one. It is empty when the base URL comes from each request; OriginFor
+// gives it for a request.
 func (c Config) Origin() string {
 	origin, _ := canonicalOrigin(c.BaseURL)
 	return origin
 }
 
+// OriginFor is the console's origin for a request: Origin, or, with no base URL configured, the origin the request
+// was sent to (requestOrigin). Empty when the request names none.
+func (c Config) OriginFor(r *http.Request) string {
+	if c.BaseURL != "" {
+		return c.Origin()
+	}
+	origin, _ := canonicalOrigin(requestOrigin(r))
+	return origin
+}
+
+// BaseURLFor is the console's address for a request, in the form join strings carry: BaseURL, or, with no base URL
+// configured, the address the request was sent to, which must be one atcd may reach (https://, or http:// on a
+// loopback host). The request has passed the access provider's gate: under tailscale access it came through
+// tailscale serve, which sends the name it serves the console at in Host, since the console listens on loopback only.
+func (c Config) BaseURLFor(r *http.Request) (string, error) {
+	if c.BaseURL != "" {
+		return c.BaseURL, nil
+	}
+	base, err := protocol.CheckConsoleURL(requestOrigin(r))
+	if err != nil {
+		return "", fmt.Errorf("the address this request was sent to is not one atcd can reach a console at (%w): set %s", err, EnvBaseURL)
+	}
+	return base, nil
+}
+
 // SecureCookie says whether the session cookie carries the Secure attribute: it does whenever the console's
 // address is https, which it always is behind tailscale serve. A console on http:// (local access, or a development
-// setup) gets no Secure, because a browser would not send the cookie back.
+// setup) gets no Secure, because a browser would not send the cookie back. With no base URL configured, the
+// request's scheme decides (SecureCookieFor).
 func (c Config) SecureCookie() bool { return strings.HasPrefix(c.BaseURL, "https://") }
+
+// SecureCookieFor is SecureCookie for a request: with no base URL configured, whether the request was sent over https.
+func (c Config) SecureCookieFor(r *http.Request) bool {
+	if c.BaseURL != "" {
+		return c.SecureCookie()
+	}
+	return requestScheme(r) == "https"
+}
+
+// requestOrigin is scheme://host of the address a request was sent to: its Host, with requestScheme.
+func requestOrigin(r *http.Request) string {
+	if r.Host == "" {
+		return ""
+	}
+	return requestScheme(r) + "://" + r.Host
+}
+
+// requestScheme is the scheme a request was sent with: X-Forwarded-Proto when the proxy in front of the console sent
+// it (tailscale serve does), else https when the console terminated TLS itself, else http for a loopback Host, which
+// a browser on this machine reaches directly, and https for any other: a request for another host reached the
+// loopback listener through the proxy, which serves https only.
+func requestScheme(r *http.Request) string {
+	if proto := r.Header.Values("X-Forwarded-Proto"); len(proto) == 1 {
+		first, _, _ := strings.Cut(proto[0], ",")
+		switch scheme := strings.ToLower(strings.TrimSpace(first)); scheme {
+		case "http", "https":
+			return scheme
+		}
+	}
+	if r.TLS != nil {
+		return "https"
+	}
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	if protocol.IsLoopbackHost(strings.ToLower(strings.Trim(host, "[]"))) {
+		return "http"
+	}
+	return "https"
+}
 
 // canonicalOrigin reduces an Origin header value or a base URL to scheme://host[:port] with the host in lowercase
 // and the default port left out, so "https://console.example.ts.net" and "https://console.example.ts.net:443" are one origin.

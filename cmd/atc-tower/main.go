@@ -54,7 +54,7 @@ const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
        atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep] [--verbose]
        atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE]
                                [--machine NAME] [--new-token]
-       atc-tower setup console --base-url URL [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
+       atc-tower setup console [--base-url URL] [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
                                [--data-dir DIR] [--database-url URL] [--time-zone ZONE] [--machine NAME]
                                [--new-token]
        atc-tower teardown [--purge]
@@ -63,7 +63,8 @@ setup local installs the console and atcd on this machine as user services (syst
 it writes ~/.config/atc-tower/env with a new owner token's digest, prepares the database, starts the console,
 runs atcd setup, and prints the owner token once and the address to sign in at. Run again, it repairs what is
 missing and changes nothing that works; --new-token makes a new owner token. setup console installs the console
-half of a fleet and prints a join string for the first machine (--machine, the short host name by default).
+half of a fleet and, with --base-url, prints a join string for the first machine (--machine, the short host name
+by default); without it, the console takes its address from each request and the Machines page makes join strings.
 teardown stops and removes the services; --purge also removes the env files and the console's and atcd's files,
 and never drops a Postgres database.
 
@@ -83,10 +84,14 @@ serve reads its configuration from the environment:
                                 fleet mode, local in local mode)
   ATC_TOWER_OWNER_LOGIN       the owner's login: the Tailscale login name, required with tailscale
                                 access; the OS user by default with local access
-  ATC_TOWER_BASE_URL          the console's public URL: required in fleet mode; in local mode
+  ATC_TOWER_BASE_URL          the console's public URL (optional): unset with tailscale access, each
+                                request's Host and X-Forwarded-Proto give it; with local access
                                 http://` + console.DefaultLocalHost + `: and the listen port
   ATC_TOWER_LISTEN            loopback address to listen on (default ` + console.DefaultListen + `)
   ATC_TOWER_DATA_DIR          the directory of the console's files (default ~/.local/share/atc-tower)
+  ATC_TOWER_TIME_ZONE         an IANA zone stored on the first start only (optional; default: the
+                                machine's zone, or America/New_York for a database with daily
+                                rollups from before phase A); later, change it in Settings
 `
 
 func main() {
