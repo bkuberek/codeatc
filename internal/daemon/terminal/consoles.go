@@ -24,7 +24,9 @@ type consoles struct {
 	legacy *tmux.Console
 }
 
-// on runs fn on the server that holds the session ref names, with ref as that server knows it.
+// on runs fn on the server that holds the session ref names, with ref as that server knows it. It tries a name on
+// the new server first, and on the old one when the new one answers tmux.ErrNotFound, so it serves only a method
+// whose answer says that a session is missing; holderOf serves the others.
 func on[T any](c *consoles, ref string, fn func(*tmux.Console, string) (T, error)) (T, error) {
 	if id, ok := strings.CutPrefix(ref, legacyID); ok {
 		if c.legacy == nil {
@@ -38,6 +40,38 @@ func on[T any](c *consoles, ref string, fn func(*tmux.Console, string) (T, error
 		return fn(c.legacy, ref)
 	}
 	return v, err
+}
+
+// holderOf is the server that holds the session ref names, with ref as that server knows it, found by asking before
+// fn runs, for a method whose answer does not say that a session is missing: one that only builds a command
+// (AttachCommand), one that takes a missing session for done (Close), one that reads a missing session's option as ""
+// (SessionOption), and one whose display-message answers "" for a missing session (WindowSize). A tagged ID is the old server's; a name the new server does not hold and the old one does is
+// the old server's; anything else is the new server's.
+func holderOf[T any](ctx context.Context, c *consoles, ref string, fn func(*tmux.Console, string) (T, error)) (T, error) {
+	var zero T
+	if id, ok := strings.CutPrefix(ref, legacyID); ok {
+		if c.legacy == nil {
+			return zero, tmux.ErrNotFound
+		}
+		return fn(c.legacy, id)
+	}
+	if c.legacy == nil || strings.HasPrefix(ref, "$") {
+		return fn(c.Console, ref)
+	}
+	onNew, err := c.HasSession(ctx, ref)
+	if err != nil {
+		return zero, err
+	}
+	if !onNew {
+		onOld, err := c.legacy.HasSession(ctx, ref)
+		if err != nil {
+			return zero, err
+		}
+		if onOld {
+			return fn(c.legacy, ref)
+		}
+	}
+	return fn(c.Console, ref)
 }
 
 // do is on for a method that answers only an error.
@@ -124,7 +158,7 @@ func (c *consoles) Clients(ctx context.Context, name string) (int, error) {
 }
 
 func (c *consoles) WindowSize(ctx context.Context, name string) (cols, rows int, err error) {
-	size, err := on(c, name, func(s *tmux.Console, r string) ([2]int, error) {
+	size, err := holderOf(ctx, c, name, func(s *tmux.Console, r string) ([2]int, error) {
 		cols, rows, err := s.WindowSize(ctx, r)
 		return [2]int{cols, rows}, err
 	})
@@ -132,7 +166,7 @@ func (c *consoles) WindowSize(ctx context.Context, name string) (cols, rows int,
 }
 
 func (c *consoles) SessionOption(ctx context.Context, name, key string) (string, error) {
-	return on(c, name, func(s *tmux.Console, r string) (string, error) { return s.SessionOption(ctx, r, key) })
+	return holderOf(ctx, c, name, func(s *tmux.Console, r string) (string, error) { return s.SessionOption(ctx, r, key) })
 }
 
 func (c *consoles) Type(ctx context.Context, name, text string) error {
@@ -144,13 +178,17 @@ func (c *consoles) Signal(ctx context.Context, name string, signal tmux.Signal) 
 }
 
 func (c *consoles) Close(ctx context.Context, name string) error {
-	return do(c, name, func(s *tmux.Console, r string) error { return s.Close(ctx, r) })
+	_, err := holderOf(ctx, c, name, func(s *tmux.Console, r string) (struct{}, error) { return struct{}{}, s.Close(ctx, r) })
+	return err
 }
 
 func (c *consoles) AttachCommand(ctx context.Context, name string, readOnly bool) (*exec.Cmd, error) {
-	return on(c, name, func(s *tmux.Console, r string) (*exec.Cmd, error) { return s.AttachCommand(ctx, r, readOnly) })
+	return holderOf(ctx, c, name, func(s *tmux.Console, r string) (*exec.Cmd, error) { return s.AttachCommand(ctx, r, readOnly) })
 }
 
 func (c *consoles) Attach(ctx context.Context, name string, readOnly bool, term tmux.Terminal) error {
-	return do(c, name, func(s *tmux.Console, r string) error { return s.Attach(ctx, r, readOnly, term) })
+	_, err := holderOf(ctx, c, name, func(s *tmux.Console, r string) (struct{}, error) {
+		return struct{}{}, s.Attach(ctx, r, readOnly, term)
+	})
+	return err
 }

@@ -58,3 +58,42 @@ func TestAtcdManagesTheSessionsALabdLaunchedOnTheOldServer(t *testing.T) {
 		t.Errorf("atcd's own server holds %v (%v)", sessions, err)
 	}
 }
+
+// The browser's terminal reaches a session that labd launched on the old server: the attach relay finds it by its
+// lane there, attaches a client to the old server, and the owner's typing reaches its pane (deployment.md, "Old tmux
+// socket"). Before the fix the client was built for atcd's own server, which holds no such session.
+func TestAnAttachRelayReachesASessionOnTheOldServer(t *testing.T) {
+	labd, stub, rp := relayRig(t)
+	item := labd.legacyItem(rp)
+	started := labd.launchedAs(item, "lab-"+strings.ToLower(item.LaneID))
+
+	labd.cfg.LegacySocketName, labd.cfg.SocketName = labd.socket, labd.socket+"-new"
+	r := newRigOn(t, labd)
+	r.host.mu.Lock()
+	r.host.relayTo = stub.wsURL()
+	r.host.mu.Unlock()
+	own, err := tmux.NewConsole(tmux.Options{SocketName: r.cfg.SocketName})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// atcd's own server runs a session of its own, as it does after its first launch.
+	if _, err := own.Open(context.Background(), tmux.PaneSpec{Name: "atc-other", Dir: labd.home, Command: []string{"sleep", "300"}}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_ = own.KillServer(ctx)
+	})
+
+	relay := r.relayItem(protocol.RelayAttach, item, started)
+	r.applyRelay(relay)
+	tm := &terminalOf{t: t, conn: stub.accepted(t, relay.RelayID)}
+	if !tm.until("fake claude ready", 10*time.Second) {
+		t.Fatalf("the attach did not reach the old server's session: %q", tm.seen.String())
+	}
+	tm.send("one\r")
+	if !tm.until("echo: one", 10*time.Second) {
+		t.Fatalf("the typed line did not reach the pane: %q", tm.seen.String())
+	}
+}
