@@ -510,3 +510,17 @@ func TestCommandTextOfARepeatedCommandForYourself(t *testing.T) {
 		t.Errorf("again = %q", again)
 	}
 }
+
+// atc project prints each repository's checkout paths under it.
+func TestProjectTextListsTheCheckouts(t *testing.T) {
+	text := projectText(protocol.ProjectSettings{Slug: "lyra", Name: "Lyra", Autonomy: "manual", Repositories: []protocol.ProjectRepository{
+		{Slug: "lyra", RepoURL: "git@github.com:example/lyra.git", DefaultBranch: "main", Home: true, Checkouts: []protocol.ProjectCheckout{}},
+		{Slug: "site", RepoURL: "git@github.com:example/site.git", DefaultBranch: "main", Checkouts: []protocol.ProjectCheckout{{Machine: "beta", Path: "/srv/site"}}},
+	}})
+	if !strings.Contains(text, "repository   site: git@github.com:example/site.git (main)\n  checkout   beta: /srv/site\n") {
+		t.Errorf("text:\n%s", text)
+	}
+	if strings.Count(text, "checkout ") != 1 {
+		t.Errorf("a repository with no checkout printed one:\n%s", text)
+	}
+}
