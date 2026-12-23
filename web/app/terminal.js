@@ -86,7 +86,7 @@
     var paneLink = h('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane) + '/pane', text: 'Pane' });
     host.appendChild(h('div', { class: 'term-bar' },
       backLink, title, h('span', { class: 'grow' }), status,
-      copyButton, selectButton, modeButton, reconnectButton,
+      selectButton, modeButton, reconnectButton,
       paneLink));
     host.appendChild(termEl);
     host.appendChild(keysEl);
@@ -500,10 +500,14 @@
         term.paste(text); term.focus();
       }, function () { flash('Paste was not allowed', 'bad'); });
     } }));
+    // Copy sits beside Paste, at the foot of the page. It stays there read-only, where the other keys hide.
+    copyButton.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
+    keysEl.appendChild(copyButton);
 
     function drawMode() {
       modeButton.textContent = readOnly ? 'Take control' : 'Read-only';
-      keysEl.classList.toggle('hidden', readOnly);
+      // Read-only, the key bar keeps Copy alone: nothing else of it can reach the program.
+      Array.prototype.forEach.call(keysEl.children, function (b) { if (b !== copyButton) b.classList.toggle('hidden', readOnly); });
       if (composeEl) composeEl.classList.toggle('hidden', readOnly);
       // A read-only terminal takes no typing, so a tap on it must not raise the keyboard; on a phone xterm.js's input
       // never takes typing (the compose line does).
