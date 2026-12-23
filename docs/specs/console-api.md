@@ -99,7 +99,7 @@ The answer of `GET` and `PATCH`:
 - `settings` holds the value each setting has now: the stored one, or the default. `default_coordinator_machine` is the machine (`{"id", "name"}`) a coordinator of a project with no machine of its own would start on now, or `null` when there is none.
 - `set` names the settings with a stored row, so the page shows which are defaults.
 - `defaults` holds what a reset gives; `time_zone` has none.
-- `console` holds the bootstrap settings the owner may want to see: the mode, the access provider, the base URL (`ATC_TOWER_BASE_URL`, or the address of the request when it is unset), `base_url_set` (whether the variable is set) the console's version, and its build's `commit` and `built` date (`none` and `unknown` for a build without them). No other variable, and never a secret.
+- `console` holds the bootstrap settings the owner may want to see: the mode, the access provider, the base URL (`ATC_TOWER_BASE_URL`, or the address of the request when it is unset), `base_url_set` (whether the variable is set), the console's version, and its build's `commit` and `built` date (`none` and `unknown` for a build without them). No other variable, and never a secret.
 - In a `PATCH`, `default_coordinator_machine` is a machine's ID or name; it is stored as the ID.
 - A change runs the modules' settings hooks inside its transaction, and writes `console.settings_changed` with the owner as actor ([data-model.md](./data-model.md#settings)); a hook's error rolls it back. The console's memory changes after the transaction commits, and a new `time_zone` moves the next retention run at once.
 
