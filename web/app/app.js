@@ -29,6 +29,8 @@
     { re: /^machines$/, nav: 'machines', view: function (el) { return root.LabMachines.machinesView(el); } },
     { re: /^machines\/([^/]+)$/, nav: 'machines', title: 'Machine', up: '#/machines', view: function (el, m) { return root.LabMachines.machineView(el, { id: m[1] }); } },
     { re: /^projects$/, nav: 'projects', view: function (el) { return root.LabProjects.projectsView(el); } },
+    { re: /^projects\/([^/]+)\/work$/, nav: 'projects', title: 'Work', wide: true, up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
+      view: function (el, m) { return root.LabProjects.workView(el, { id: m[1] }); } },
     { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
     { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
     { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
@@ -206,6 +208,7 @@
       main.setAttribute('data-level', level);
       document.body.classList.toggle('has-up', !!up);
       document.body.classList.toggle('immersive', !!(found && found.immersive));
+      main.classList.toggle('wide', !!(found && found.wide));
       title.textContent = found ? (found.title || '') : 'Not found';
       enter();
       if (!found) {

@@ -635,7 +635,7 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
   .stats-collapsed .stats-show-all { display: inline-block; }
 }
 
-/* The Work view (work.md, "The Work view"): a project's Sessions and Work tabs, the tracker's header, the ready queue,
+/* The Work view (work.md, "The Work view"): a project's Sessions and Files tabs with the Work page's link, the tracker's header, the ready queue,
    the board's columns and cards, the list, and an item's sheet, which rises from the right on a desk and from the bottom
    on a phone. */
 .ptabs { display: flex; gap: 6px; margin-bottom: 12px; }
@@ -857,7 +857,10 @@ a.version:hover { color: var(--ink); }
 .seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .session-list.as-radar .sort-control { display: none; }
 .radar-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
-@media (min-width: 1000px) { .radar-layout { grid-template-columns: minmax(0, 1fr) 280px; } }
+@media (min-width: 1000px) {
+  .radar-layout { grid-template-columns: min(calc(100% - 296px), max(340px, calc(100dvh - 340px))) 280px; justify-content: center; }
+  .radar-layout .radar-frame { width: 100%; }
+}
 .radar { margin: 0; }
 .radar-frame { position: relative; width: min(100%, max(340px, calc(100dvh - 340px))); margin: 0 auto; }
 .radar-scope { position: relative; aspect-ratio: 1 / 1; width: 100%; border-radius: var(--radius); background: var(--night); border: 1px solid var(--ink-700); outline: none; touch-action: manipulation; }
@@ -904,3 +907,15 @@ a.version:hover { color: var(--ink); }
   .radar-frame { width: 100%; }
   .radar-legend { padding: 10px 12px; }
 }
+/* the Work page uses the page's full width, for a board of many columns and a large radar */
+.view.wide { max-width: none; }
+.work-page { padding: 14px 16px; }
+.ptab-link { text-decoration: none; display: inline-flex; align-items: center; }
+.work-summary-link { color: inherit; text-decoration: none; }
+.work-summary-link:hover { text-decoration: underline; }
+.rl-faint { background: var(--dim); opacity: .55; }
+.rl-white { border-color: var(--ink); }
+.rl-mark { width: 7px; height: 7px; border-radius: 50%; flex: none; margin-right: -4px; }
+.rl-claude { background: var(--claude); } .rl-codex { background: var(--codex); }
+.radar-card .rc-meta.rc-always { display: block; }
+.radar-card .rc-chips { margin-top: 6px; }

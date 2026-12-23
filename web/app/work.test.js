@@ -131,3 +131,31 @@ test('what an item waits on that names no item is a note, not a count', () => {
   assert.equal(W.unresolvedNote(item('x', { unresolved: ['the owner: Apple signing'] })), 'also waits on: the owner: Apple signing');
   assert.equal(W.unresolvedNote(item('x', { unresolved: ['a', 'b', 'c'] })), 'also waits on: a (+2)');
 });
+
+test('the radar groups items by their first label: the most common each a sector, the rest together', () => {
+  const items = [];
+  const labels = ['api', 'ui', 'db', 'docs', 'ci', 'infra', 'perf', 'auth', 'billing'];
+  labels.forEach((l, i) => { for (let n = 0; n <= 10 - i; n++) items.push(item(l + '-' + n, { labels: [l, 'extra'] })); });
+  items.push(item('bare-1'), item('bare-2', { labels: [] }));
+  const g = W.radarGroups(items);
+  const names = g.sectors.map((s) => s.name);
+  assert.deepEqual(names.slice(0, W.RADAR_GROUPS), ['api', 'ci', 'db', 'docs', 'infra', 'perf', 'ui'], 'the seven most common, in name order');
+  assert.deepEqual(names.slice(W.RADAR_GROUPS), ['other labels', 'no label']);
+  assert.equal(g.sectors.reduce((n, s) => n + s.count, 0), items.length, 'every item is in one sector');
+  assert.equal(g.keyOf(items[0]), 'label:api');
+  assert.equal(g.keyOf(item('x', { labels: ['billing'] })), '~other');
+  assert.equal(g.keyOf(item('y')), '~none');
+  const none = W.radarGroups([item('a'), item('b')]);
+  assert.deepEqual(none.sectors, [{ key: '~none', name: 'every item', count: 2 }], 'no labels at all: one sector');
+});
+
+test('the radar shows what the columns show: recent done only, canceled only when asked', () => {
+  const f = W.loadPrefs(null);
+  const items = [
+    item('a', { state: 'in_progress' }), item('b', { state: 'done', closed_at: NOW - DAY }), item('c', { state: 'done', closed_at: NOW - 30 * DAY }),
+    item('d', { state: 'canceled' }), item('e', { state: 'backlog' }),
+  ];
+  assert.deepEqual(W.radarShown(items, f, NOW).map((x) => x.id).sort(), ['a', 'b', 'e']);
+  assert.deepEqual(W.radarShown(items, Object.assign({}, f, { state: 'canceled' }), NOW).map((x) => x.id).sort(), ['a', 'b', 'd', 'e']);
+  assert.deepEqual(W.MODES.map((m) => m[1]), ['List', 'Columns', 'Radar']);
+});

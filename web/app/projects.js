@@ -542,7 +542,7 @@
     return {
       name: 'tracker_kind', label: 'Tracker', type: 'custom',
       node: h('div', { class: 'tracker-field' }, kind, details,
-        h('span', { class: 'help', text: 'The Work tab reads it on the tracker machine while you look; the console stores no item. Beads reads the checkout’s database with bd, read-only; task files are markdown in the home repository.' })),
+        h('span', { class: 'help', text: 'The Work page reads it on the tracker machine while you look; the console stores no item. Beads reads the checkout’s database with bd, read-only; task files are markdown in the home repository.' })),
       get: function () { return kind.value; },
       update: function (patch) { Object.assign(patch, W.trackerPatch(p, form())); },
     };
@@ -703,11 +703,13 @@
           } },
           { label: 'Workers', cell: function (p) { return (workers[p.id] || 0) + ' / ' + p.max_workers; } },
           { label: 'Approvals', cell: function (p) { return pending[p.id] ? UI.badge(String(pending[p.id]), 'warn') : ''; } },
+          // The Work column links to the project's Work page, with the summary as its text.
           { label: 'Work', cell: function (p) {
-            if (p.tracker_kind === 'none') return '';
+            var href = '#/projects/' + encodeURIComponent(p.id) + '/work';
+            if (p.tracker_kind === 'none') return UI.link(href, 'Work', 'work-summary-link');
             var w = summaries[p.id];
-            if (!w) return h('span', { class: 'sub', text: 'not read yet' });
-            return h('span', { class: 'work-summary' }, w.error_code ? UI.badge(w.error_code.replace(/_/g, ' '), 'warn') : null, root.LabWork.summaryText(w, Date.now()));
+            if (!w) return h('a', { class: 'work-summary-link sub', href: href, text: 'not read yet' });
+            return h('a', { class: 'work-summary work-summary-link', href: href }, w.error_code ? UI.badge(w.error_code.replace(/_/g, ' '), 'warn') : null, root.LabWork.summaryText(w, Date.now()));
           } },
         ], (r[0].projects || []).filter(function (p) { return !p.archived_at; }), { empty: 'No project yet. Create one to launch work into it.' }));
         restore();
@@ -733,30 +735,27 @@
     // The Stats panel is built once, from the first read; each refresh puts the same node back and updates its live
     // tiles, so its charts are not drawn again and it reads its range on its own schedule.
     var stats = null;
-    // The Sessions and Work tabs share one panel (work.md, "The Work view"); the Work tab reads its tracker only while
-    // it is shown.
-    var work = null;
     // The Files tab (files.md, "UI") reads the project's files only while it is shown; a link opens it at a place.
     var browse = null;
     var query = params.query || {};
     var TAB_KEY = 'lab-ui-project-tab';
     var tab = 'sessions';
-    try { var kept = root.localStorage.getItem(TAB_KEY); if (kept === 'work' || kept === 'files') tab = kept; } catch (e) { /* the default */ }
+    try { var kept = root.localStorage.getItem(TAB_KEY); if (kept === 'files') tab = kept; } catch (e) { /* the default */ }
     if (query.tab === 'files') tab = 'files';
     var tabsHost = h('div', { class: 'ptab-body' });
     function tabButton(key, text) {
       return h('button', { type: 'button', class: 'tab', role: 'tab', 'aria-selected': String(tab === key), 'data-tab': key, text: text, onclick: function () { pick(key); } });
     }
-    var tabRow = h('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Sessions, work and files' }, tabButton('sessions', 'Sessions'), tabButton('work', 'Work'), tabButton('files', 'Files'));
+    // Work is a page of its own (work.md, "The Work view"), which a ledger of a thousand items needs: its tab is a link.
+    var tabRow = h('div', { class: 'ptabs', role: 'tablist', 'aria-label': 'Sessions and files' }, tabButton('sessions', 'Sessions'), tabButton('files', 'Files'),
+      h('a', { class: 'tab ptab-link', href: '#/projects/' + encodeURIComponent(id) + '/work', 'data-tab': 'work', text: 'Work →' }));
     function pick(key) {
       tab = key;
       try { root.localStorage.setItem(TAB_KEY, key); } catch (e) { /* private mode */ }
       tabRow.querySelectorAll('[role=tab]').forEach(function (b) { b.setAttribute('aria-selected', String(b.getAttribute('data-tab') === key)); });
       U.clear(tabsHost);
-      if (key !== 'work' && work) work.hide();
       if (key !== 'files' && browse) browse.hide();
-      if (key === 'work' && work) { tabsHost.appendChild(work.node); work.show(); }
-      else if (key === 'files' && browse) { tabsHost.appendChild(browse.node); browse.show(); }
+      if (key === 'files' && browse) { tabsHost.appendChild(browse.node); browse.show(); }
       else tabsHost.appendChild(sessionsList.node);
     }
     // openFiles shows the Files tab at a place (a folder's or a checkout's Browse).
@@ -805,9 +804,6 @@
         body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
         sessionsList.setContext(ctx);
         coordinatorLane = p.coordinator_lane_id || '';
-        if (!work) work = root.LabWork.panel(p);
-        work.setContext(ctx);
-        work.update(p);
         if (!browse) {
           browse = root.LabBrowse.panel(p);
           if (query.tab === 'files') browse.open(query);
@@ -847,8 +843,36 @@
     }
     load();
     var stop = Live.watch({ types: ['project.', 'approval.', 'session.'], every: 30000 }, load);
-    return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (work) work.stop(); if (browse) browse.stop(); };
+    return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
   }
 
-  root.LabProjects ={ projectsView: projectsView, projectView: projectView };
+  // workView is a project's Work page (work.md, "The Work view"): its tracker as a list, columns or a radar, at the
+  // page's full width. The panel reads the tracker while the page is open.
+  function workView(host, params) {
+    var id = params.id;
+    var head = h('div', { class: 'page-head' }, h('h1', { text: 'Work' }));
+    var body = h('div', null, UI.loading());
+    host.appendChild(head);
+    host.appendChild(body);
+    var work = null, gone = false;
+    Promise.all([API.project(id), S.context()]).then(function (r) {
+      if (gone) return;
+      var p = r[0].project || r[0];
+      U.clear(head);
+      head.appendChild(h('div', { class: 'head-main' },
+        h('p', { class: 'crumbs' }, UI.link('#/projects', 'Projects'), ' / ', UI.link('#/projects/' + encodeURIComponent(p.id), p.slug), ' / Work'),
+        h('h1', null, UI.projectDot(p), 'Work · ' + (p.name || p.slug))));
+      U.clear(body);
+      work = root.LabWork.panel(p);
+      work.setContext(r[1]);
+      body.appendChild(h('section', { class: 'panel work-page' }, work.node));
+      work.show();
+    }, function (e) {
+      U.clear(body);
+      body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
+    });
+    return function () { gone = true; if (work) work.stop(); };
+  }
+
+  root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView };
 })(typeof window !== 'undefined' ? window : globalThis);

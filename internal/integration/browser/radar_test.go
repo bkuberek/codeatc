@@ -288,3 +288,81 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 		}
 	}
 }
+
+// The radar stays quick with a thousand blips, the size of a large Work ledger: a full update, which rebuilds the
+// options and draws one frame, takes well under a tenth of a second, and while the sweep turns the page still gets
+// most of its frames.
+func TestTheRadarDrawsAThousandBlips(t *testing.T) {
+	path := chromium(t)
+	w := newWorld(t)
+	cookie := w.signIn()
+	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(1440, 900))
+	alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+	defer cancelAlloc()
+	ctx, cancel := chromedp.NewContext(alloc)
+	defer cancel()
+	httpOnly := true
+	media := func(motion string) chromedp.Action[chromedp.Void] {
+		return chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+			_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
+				{Name: "prefers-reduced-motion", Value: motion}}})
+			return err
+		})
+	}
+	if err := chromedp.Do(ctx, chromedp.EmulateViewport(1440, 900), media("reduce"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+		_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
+			Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
+		return err
+	}), chromedp.Navigate(w.base+"/#/machines")); err != nil {
+		t.Fatal(err)
+	}
+	type timing struct{ Update, Options float64 }
+	var got timing
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		var err error
+		got, err = chromedp.Run(ctx, chromedp.Evaluate[timing](`(function(){
+			if (!window.LabRadar || !document.querySelector('main')) return { Update: -1, Options: 0 };
+			var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
+			var blips = [];
+			for (var i = 0; i < 1000; i++) blips.push({ id: 'item-' + i, sector: 's' + (i % 8), r: (i % 97) / 97, tone: tones[i % tones.length],
+				shape: 'circle', size: 2.6, label: 'item-' + i, sub: 'An item of the ledger', text: 'item ' + i, marks: i % 9 ? [] : ['#d97757'] });
+			var sectors = []; for (var s = 0; s < 8; s++) sectors.push({ key: 's' + s, name: 'label ' + s });
+			var r = LabRadar.scope({ label: 'Load' });
+			document.querySelector('main').appendChild(r.node);
+			r.update(blips, sectors, '');
+			var t0 = performance.now();
+			for (var n = 0; n < 10; n++) r.update(blips, sectors, '');
+			window.__radar = r;
+			return { Update: (performance.now() - t0) / 10, Options: document.querySelectorAll('.radar-scope [role=option]').length };
+		})()`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got.Update >= 0 || time.Now().After(deadline) {
+			break
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	t.Logf("a full update of 1,000 blips: %.1f milliseconds", got.Update)
+	if got.Options != 1000 || got.Update < 0 || got.Update > 100 {
+		t.Errorf("1,000 blips: %+v", got)
+	}
+	// With motion, the sweep turns: a probe counts the frames the page gets in a second.
+	if err := chromedp.Do(ctx, media("no-preference")); err != nil {
+		t.Fatal(err)
+	}
+	frames, err := chromedp.Run(ctx, chromedp.Evaluate[int](`new Promise(function (done) {
+		window.__radar.attached();
+		var n = 0, t0 = performance.now();
+		function tick(t) { n++; if (t - t0 < 1000) requestAnimationFrame(tick); else done(n); }
+		requestAnimationFrame(tick);
+	})`, chromedp.EvalAwaitPromise))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("frames in a second with 1,000 blips and the sweep: %d", frames)
+	if frames < 30 {
+		t.Errorf("only %d frames in a second", frames)
+	}
+}

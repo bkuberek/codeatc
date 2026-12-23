@@ -1,7 +1,8 @@
 // The Work view (work.md, "The Work view"; console-api.md, "Work in the UI"): a project's tracker, read by the tracker
-// machine's atcd while the tab is shown, as a board and a list, with the ready queue, filters, the sessions on each item
-// and an item's detail; and the one line of a project's work on the project list. The first half is the logic that
-// node tests (filters, sorting, columns, the ready queue, the texts); the second draws the panel. Text from a tracker
+// machine's atcd while its Work page is open, as a list, columns or a radar, with the ready queue, filters, the sessions
+// on each item and an item's detail; and the one line of a project's work on the project list. The first half is the
+// logic that node tests (filters, sorting, columns, the ready queue, the radar's groups, the texts); the second draws
+// the panel. Text from a tracker
 // goes into the page as text, and an item's body through markdown.js, never as markup.
 (function (root) {
   'use strict';
@@ -16,6 +17,8 @@
   var READY_SHOWN = 10;
   var DAY = 86400000;
   var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files' };
+  // The Work page's views: the mode stored in the preferences, and its name.
+  var MODES = [['list', 'List'], ['board', 'Columns'], ['radar', 'Radar']];
 
   // What a read's error means to the owner, by code (work.md, "The work relay").
   var ERROR_HELP = {
@@ -114,6 +117,38 @@
     });
   }
 
+  // radarShown is what the radar draws of the filtered items: what the columns would show, so done keeps its last 7
+  // days and its 30 most recent, and canceled shows only when the state filter names it.
+  function radarShown(items, f, now) {
+    var out = [];
+    columns(items, f, now).forEach(function (c) { out = out.concat(c.items); });
+    return out;
+  }
+
+  // radarGroups are the sectors of the Work radar. The distance already says the state, so the angle says what an item
+  // is about: its first label. The RADAR_GROUPS most common first labels each have a sector, in name order; the rest
+  // share "other labels", and items with no label "no label" (or "every item" when no item has one). It answers the
+  // sectors, {key, name, count}, and keyOf(item), the key of an item's sector.
+  var RADAR_GROUPS = 7;
+  function radarGroups(items) {
+    var counts = {};
+    (items || []).forEach(function (it) { var g = (it.labels && it.labels[0]) || ''; counts[g] = (counts[g] || 0) + 1; });
+    var named = Object.keys(counts).filter(function (k) { return k !== ''; })
+      .sort(function (a, b) { return counts[b] - counts[a] || (a < b ? -1 : 1); });
+    var top = {};
+    named.slice(0, RADAR_GROUPS).forEach(function (k) { top[k] = true; });
+    function keyOf(it) {
+      var g = (it.labels && it.labels[0]) || '';
+      return g === '' ? '~none' : top[g] ? 'label:' + g : '~other';
+    }
+    var tally = {};
+    (items || []).forEach(function (it) { var k = keyOf(it); tally[k] = (tally[k] || 0) + 1; });
+    var sectors = Object.keys(top).sort().map(function (k) { return { key: 'label:' + k, name: k, count: tally['label:' + k] }; });
+    if (tally['~other']) sectors.push({ key: '~other', name: 'other labels', count: tally['~other'] });
+    if (tally['~none']) sectors.push({ key: '~none', name: named.length ? 'no label' : 'every item', count: tally['~none'] });
+    return { sectors: sectors, keyOf: keyOf };
+  }
+
   // choices lists the distinct labels and assignees of the items, for the filters.
   function choices(items) {
     var labels = {}, assignees = {};
@@ -202,6 +237,7 @@
     STATES: STATES, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
+    radarShown: radarShown, radarGroups: radarGroups, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
@@ -232,7 +268,7 @@
     return h('span', { class: 'work-progress' }, bar, h('span', { class: 'sub', text: p.done + '/' + p.total }));
   }
 
-  // panel is a project's Work tab. It reads only while shown: show() opens the stream, hide() and stop() close it.
+  // panel is a project's Work page: list, columns or radar. It reads only while shown: show() opens the stream, hide() and stop() close it.
   function panel(project) {
     var p = project, ctx = null;
     var prefs = loadPrefs(root.localStorage);
@@ -280,8 +316,8 @@
       var parts = [h('strong', { text: TRACKER_NAME[t.kind] || t.kind }), t.ref ? h('code', { class: 'work-ref', text: t.ref }) : null];
       if (m) parts.push(h('span', { class: 'sub', text: 'on ' + m.name + (t.machine_default ? ' (default)' : '') + ' · ' + m.status }));
       if (view && view.at_ms && t.kind !== 'none') parts.push(h('span', { class: 'sub', text: 'as of ' + U.clock(view.at_ms) }));
-      var modes = h('div', { class: 'stats-ranges', role: 'group', 'aria-label': 'Show as' }, [['board', 'Board'], ['list', 'List']].map(function (x) {
-        return h('button', { type: 'button', class: 'tab', 'aria-pressed': String(mode() === x[0]), text: x[1], onclick: function () { prefs.mode = x[0]; save(); draw(); } });
+      var modes = h('div', { class: 'stats-ranges', role: 'group', 'aria-label': 'Show as' }, MODES.map(function (x) {
+        return h('button', { type: 'button', class: 'tab', 'data-mode': x[0], 'aria-pressed': String(mode() === x[0]), text: x[1], onclick: function () { prefs.mode = x[0]; save(); draw(); } });
       }));
       head.appendChild(h('div', { class: 'work-tracker' }, parts));
       head.appendChild(h('div', { class: 'btn-row' }, modes,
@@ -394,11 +430,83 @@
       withCtx.then(function (c) { root.LabSessions.launchDialog(c, { project: p.slug, issue_ref: item.id }); });
     }
 
+    // --- the radar ---
+
+    var radar = null, radarBox = null;
+
+    function itemCard(it) {
+      var note = latestNote(it);
+      return h('div', { class: 'rc' },
+        h('div', { class: 'rc-head' }, stateBadge(it), it.priority !== undefined && it.priority !== null ? UI.badge('P' + it.priority, it.priority <= 1 ? 'warn' : 'muted') : null,
+          it.ready ? UI.badge('ready', 'ok') : null),
+        h('div', { class: 'rc-name', text: it.id }),
+        h('div', { class: 'rc-title', text: it.title || '' }),
+        it.progress && it.progress.total ? h('div', { class: 'rc-work' }, progressBar(it.progress)) : null,
+        note ? h('div', { class: 'rc-note', text: note }) : null,
+        (it.sessions || []).length ? h('div', { class: 'work-chips rc-chips' }, it.sessions.map(sessionChip)) : null,
+        h('div', { class: 'rc-meta rc-always', text: [(it.labels || []).join(', '), it.assignee].filter(Boolean).join(' · ') }));
+    }
+
+    function itemText(it) {
+      return [it.id, it.title, STATE_NAME[it.state] || it.state, it.priority !== undefined && it.priority !== null ? 'priority ' + it.priority : '',
+        it.ready ? 'ready' : '', it.progress && it.progress.total ? it.progress.done + ' of ' + it.progress.total + ' done' : '',
+        (it.sessions || []).length ? (it.sessions.length === 1 ? '1 session: ' : it.sessions.length + ' sessions: ') + it.sessions.map(function (x) { return x.handle; }).join(', ') : '',
+        (it.labels || []).length ? 'labels ' + it.labels.join(', ') : ''].filter(Boolean).join(', ');
+    }
+
+    // radarView draws the filtered items on the radar, which keeps its canvas between draws: by state from the edge
+    // (backlog) to the centre (done), in a sector per first label, with a provider mark per session on the item.
+    function radarView(items) {
+      var R = root.LabRadar;
+      if (!radar) {
+        radar = R.scope({ label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
+        radarBox = h('div', { class: 'radar-layout' }, radar.node, workLegend());
+      }
+      var shown = radarShown(items, prefs, Date.now());
+      var groups = radarGroups(shown);
+      var tones = {};
+      var blips = shown.map(function (it) {
+        var tone = R.itemTone(it);
+        tones[it.state] = (tones[it.state] || 0) + 1;
+        var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
+        return {
+          id: it.id, item: it, sector: groups.keyOf(it), r: R.itemRadius(it), tone: tone, shape: 'circle', size: shown.length > 300 ? 2.6 : 3.6,
+          ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
+          label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
+          text: itemText(it), card: function () { return itemCard(it); },
+        };
+      });
+      var words = STATES.filter(function (st) { return tones[st[0]]; }).map(function (st) { return tones[st[0]] + ' ' + st[1].toLowerCase(); });
+      var caption = shown.length ? shown.length + (shown.length === 1 ? ' item' : ' items') + ' in ' + groups.sectors.length +
+        (groups.sectors.length === 1 ? ' group' : ' groups') + ': ' + words.join(', ') + '. The closer to the centre, the nearer done.' : '';
+      if (radarBox.parentNode !== itemsHost) { itemsHost.appendChild(radarBox); radar.attached(); }
+      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption);
+    }
+
+    function workLegend() {
+      function swatch(cls, text) { return h('li', null, h('span', { class: 'rl-dot ' + cls, 'aria-hidden': 'true' }), text); }
+      return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
+        h('h2', { text: 'Reading the radar' }),
+        h('p', { text: 'An item comes in from the edge as it moves on: backlog outside, then to do, in progress (further in as its checklist fills), in review, and done at the centre. Each sector is a first label.' }),
+        h('ul', { class: 'rl-list' },
+          swatch('rl-faint', 'Backlog or unknown, the outer ring'), swatch('rl-idle', 'To do'), swatch('rl-ok', 'In progress'),
+          swatch('rl-warn', 'Blocked, held mid-way'), swatch('rl-info', 'In review, near the centre'), swatch('rl-done', 'Done, at the centre')),
+        h('ul', { class: 'rl-list' },
+          h('li', null, h('span', { class: 'rl-shape rl-ring rl-white', 'aria-hidden': 'true' }), 'A session works on it'),
+          h('li', null, h('span', { class: 'rl-mark rl-claude', 'aria-hidden': 'true' }), h('span', { class: 'rl-mark rl-codex', 'aria-hidden': 'true' }), 'Its sessions: Claude Code, Codex')),
+        h('p', { class: 'note', text: 'Hover or select an item for its card; click or press Enter for its sheet. Arrow keys move between items.' }));
+    }
+
     var itemsHost = h('div');
     function drawItems() {
+      var items = filterItems(view.items, prefs);
+      if (mode() === 'radar') {
+        if (!radarBox || radarBox.parentNode !== itemsHost) U.clear(itemsHost);
+        radarView(items);
+        return;
+      }
       var restore = UI.captureState(itemsHost);
       U.clear(itemsHost);
-      var items = filterItems(view.items, prefs);
       itemsHost.appendChild(mode() === 'board' ? board(items, Date.now()) : list(items));
       restore();
     }
@@ -508,7 +616,7 @@
       update: function (project) { p = project || p; if (shown && !view) header(); },
       show: function () { shown = true; draw(); open(); },
       hide: function () { shown = false; close(); },
-      stop: function () { shown = false; close(); document.removeEventListener('visibilitychange', onVisibility); },
+      stop: function () { shown = false; close(); document.removeEventListener('visibilitychange', onVisibility); if (radar) radar.stop(); },
     };
   }
 

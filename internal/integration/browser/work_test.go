@@ -23,6 +23,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
@@ -320,13 +321,17 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// The project's page, on its Work tab.
+			// The project's page links to its Work page, which is the page's full width.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
 				t.Fatal(err)
 			}
 			wait(".ptabs")
 			eval(`document.querySelector('.ptabs [data-tab="work"]').click()`)
 			wait(".work-ready-list li")
+			if href, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.hash + ' ' + document.querySelector('main').classList.contains('wide')`)); err != nil ||
+				href != "#/projects/"+w.project.ID+"/work true" {
+				t.Errorf("the Work page = %q, %v", href, err)
+			}
 			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
@@ -417,7 +422,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if got.Mode == "list" {
 				other = "board"
 			}
-			eval(`document.querySelector('.work-head .tab:` + map[string]string{"board": "first-child", "list": "last-child"}[other] + `').click()`)
+			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
 			if err := chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}
@@ -430,6 +435,49 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				checkBoard()
 			}
 			shot(other)
+
+			// The radar: an option per item the columns show, a caption, the keyboard's card, and Enter for the sheet.
+			eval(`document.querySelector('.work-head [data-mode="radar"]').click()`)
+			wait(".work .radar-scope canvas")
+			type radarLook struct {
+				Options        int
+				Caption, First string
+				Pressed        bool
+			}
+			rl, err := chromedp.Run(ctx, chromedp.Evaluate[radarLook](`(function(){
+				var o = document.querySelectorAll('.work .radar-scope [role=option]');
+				return { Options: o.length, Caption: document.querySelector('.work figcaption').textContent, First: o.length ? o[0].textContent : '',
+					Pressed: document.querySelector('.work-head [data-mode="radar"]').getAttribute('aria-pressed') === 'true' };
+			})()`))
+			if err != nil || rl.Options != len(taskFiles) || !strings.HasPrefix(rl.Caption, fmt.Sprintf("%d items in ", len(taskFiles))) || !rl.Pressed {
+				t.Errorf("the radar = %+v, %v", rl, err)
+			}
+			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
+			if shots != "" {
+				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(shots, "work-"+size.name+"-radar.png"), png, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eval(`document.querySelector('.work .radar-scope').focus()`)
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
+				t.Fatal(err)
+			}
+			wait(".work .radar-card:not(.hidden) .rc-name")
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+				t.Fatal(err)
+			}
+			wait("dialog.work-sheet")
+			eval(`document.querySelector('dialog.work-sheet').close()`)
+			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
+			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
+				t.Fatal(err)
+			}
 
 			// A filter: ready only.
 			eval(`document.getElementById('work-ready-only').click()`)

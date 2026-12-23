@@ -522,12 +522,19 @@
         case 'ArrowLeft': case 'ArrowUp': next = order[(i - 1 + order.length) % order.length]; break;
         case 'Home': next = order[0]; break;
         case 'End': next = order[order.length - 1]; break;
-        case 'Enter': case ' ': if (byId[active]) { e.preventDefault(); open(byId[active]); } return;
+        // Enter opens on its release, so that the rest of the key does not reach what the opening shows (a dialog's
+        // first button would take it and close the dialog).
+        case 'Enter': case ' ': if (byId[active]) { e.preventDefault(); pressed = active; } return;
         case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
         default: return;
       }
       e.preventDefault();
       select(next.id, true);
+    });
+    var pressed = '';
+    box.addEventListener('keyup', function (e) {
+      if ((e.key === 'Enter' || e.key === ' ') && pressed && pressed === active && byId[pressed]) { e.preventDefault(); var b = byId[pressed]; pressed = ''; open(b); }
+      else pressed = '';
     });
     box.addEventListener('focus', function () { if (!active && order.length && !touchMode) select(order[0].id, true); });
     box.addEventListener('blur', function () { if (!hover && active && !touchMode) { active = ''; box.removeAttribute('aria-activedescendant'); showCard(); redraw(); } });
