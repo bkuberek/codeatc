@@ -281,10 +281,22 @@
     return out;
   }
 
+  // itemProgress is how far an item has come: its own checklist when it has one, else the steps its live sessions
+  // reported with atc_progress --done/--total (the newest report), so a tracker with no checklists still shows progress.
+  function itemProgress(it) {
+    if (it.progress && it.progress.total >= 1) return it.progress;
+    var best = null;
+    (it.sessions || []).forEach(function (s) {
+      if (s.state === 'ended' || !(s.work_total >= 1) || s.work_done === null || s.work_done === undefined) return;
+      if (!best || (s.work_at || 0) > (best.work_at || 0)) best = s;
+    });
+    return best ? { done: Math.min(best.work_done, best.work_total), total: best.work_total, from: best.handle } : null;
+  }
+
   var X = {
     STATES: STATES, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
-    latestNote: latestNote, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
+    latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
     radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
     COLUMN_PAGE: COLUMN_PAGE, columnPage: columnPage, showsReady: showsReady, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
   };
@@ -411,7 +423,7 @@
         item.assignee ? h('span', { class: 'sub', text: item.assignee }) : null,
         (item.sessions || []).length ? h('span', { class: 'work-chips' }, item.sessions.map(sessionChip)) : null,
         note ? h('span', { class: 'work-note', text: note }) : null,
-        progressBar(item.progress),
+        progressBar(itemProgress(item)),
         waits ? h('span', { class: 'sub work-waits', text: 'waits on ' + waits }) : null,
         unresolvedNote(item) ? h('span', { class: 'work-note work-unresolved', title: (item.unresolved || []).join('\n'), text: unresolvedNote(item) }) : null);
     }
@@ -450,7 +462,7 @@
           var note = latestNote(it);
           var waits = unresolvedNote(it);
           return h('div', null, h('span', { text: it.title || it.id }), note ? h('div', { class: 'work-note', text: note }) : null,
-            waits ? h('div', { class: 'work-note work-unresolved', title: it.unresolved.join('\n'), text: waits }) : null, progressBar(it.progress));
+            waits ? h('div', { class: 'work-note work-unresolved', title: it.unresolved.join('\n'), text: waits }) : null, progressBar(itemProgress(it)));
         } },
         { label: 'Priority', sort: 'priority', cell: function (it) { return it.priority === undefined || it.priority === null ? '' : 'P' + it.priority; } },
         { label: 'State', sort: 'state', cell: function (it) { return h('span', null, stateBadge(it), it.ready ? UI.badge('ready', 'ok') : null); } },
@@ -501,7 +513,7 @@
           it.ready ? UI.badge('ready', 'ok') : null),
         h('div', { class: 'rc-name', text: it.id }),
         h('div', { class: 'rc-title', text: it.title || '' }),
-        it.progress && it.progress.total ? h('div', { class: 'rc-work' }, progressBar(it.progress)) : null,
+        itemProgress(it) ? h('div', { class: 'rc-work' }, progressBar(itemProgress(it))) : null,
         note ? h('div', { class: 'rc-note', text: note }) : null,
         (it.sessions || []).length ? h('div', { class: 'work-chips rc-chips' }, it.sessions.map(sessionChip)) : null,
         h('div', { class: 'rc-meta rc-always', text: [(it.labels || []).join(', '), it.assignee].filter(Boolean).join(' · ') }));
@@ -530,7 +542,7 @@
         tones[it.state] = (tones[it.state] || 0) + 1;
         var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
         return {
-          id: it.id, item: it, sector: groups.keyOf(it), r: R.itemRadius(it), tone: tone, shape: 'circle', size: shown.length > 300 ? 2.6 : 3.6,
+          id: it.id, item: it, sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: 'circle', size: shown.length > 300 ? 2.6 : 3.6,
           ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
           label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
           text: itemText(it), card: function () { return itemCard(it); },
@@ -547,7 +559,7 @@
       function swatch(cls, text) { return h('li', null, h('span', { class: 'rl-dot ' + cls, 'aria-hidden': 'true' }), text); }
       return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
         h('h2', { text: 'Reading the radar' }),
-        h('p', { text: 'An item comes in from the edge as it moves on: backlog outside, then to do, in progress (further in as its checklist fills), in review, and done at the centre. Each sector is a first label.' }),
+        h('p', { text: 'An item comes in from the edge as it moves on: backlog outside, then to do, in progress (further in as its checklist fills, or its session reports steps), in review, and done at the centre. Each sector is a first label.' }),
         h('ul', { class: 'rl-list' },
           swatch('rl-faint', 'Backlog or unknown, the outer ring'), swatch('rl-idle', 'To do'), swatch('rl-ok', 'In progress'),
           swatch('rl-warn', 'Blocked, held mid-way'), swatch('rl-info', 'In review, near the centre'), swatch('rl-done', 'Done, at the centre')),

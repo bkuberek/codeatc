@@ -191,3 +191,15 @@ test('only a manual project shows the ready queue with launches; a coordinator l
   assert.equal(W.showsReady({ autonomy: 'autonomous' }), false);
   assert.equal(W.showsReady(null), false);
 });
+
+test('an item takes its progress from its checklist, else from its newest live session that reported steps', () => {
+  assert.deepEqual(W.itemProgress({ progress: { done: 1, total: 3 }, sessions: [{ state: 'working', work_done: 4, work_total: 5, work_at: 9 }] }), { done: 1, total: 3 });
+  const p = W.itemProgress({ sessions: [
+    { handle: 'a', state: 'working', work_done: 1, work_total: 4, work_at: 1 },
+    { handle: 'b', state: 'idle', work_done: 3, work_total: 5, work_at: 2 },
+    { handle: 'c', state: 'ended', work_done: 5, work_total: 5, work_at: 3 },
+  ] });
+  assert.deepEqual(p, { done: 3, total: 5, from: 'b' });
+  assert.equal(W.itemProgress({ sessions: [{ state: 'working' }] }), null);
+  assert.equal(W.itemProgress({}), null);
+});
