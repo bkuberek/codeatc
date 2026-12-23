@@ -75,10 +75,11 @@ Install the three binaries into one directory on your `PATH`. Use one of these m
 - **Homebrew** (macOS and Linux):
 
   ```bash
+  brew trust bkuberek/tap
   brew install bkuberek/tap/codeatc
   ```
 
-  This installs `atc-tower`, `atcd` and `atc`, plus the `lab` link to `atc`. Upgrade with `brew upgrade codeatc`. Homebrew may ask you to trust the tap first, with `brew trust bkuberek/tap`.
+  Homebrew installs from a third-party tap only after you trust it, so run `brew trust bkuberek/tap` once first. This installs `atc-tower`, `atcd` and `atc`, plus the `lab` link to `atc`. Upgrade with `brew upgrade codeatc`.
 
 - **Release archive.** Each release on the [releases page](https://github.com/bkuberek/codeatc/releases) has a `codeatc_<version>_<os>_<arch>.tar.gz` archive for `darwin` and `linux`, on `amd64` and `arm64`, and a `checksums.txt`. Check the archive against `checksums.txt`, then unpack `atc-tower`, `atcd` and `atc` into a directory on your `PATH`.
 - **`go install`.** With Go 1.26.12 or later:
