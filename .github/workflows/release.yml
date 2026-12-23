@@ -25,8 +25,9 @@ name: Release
 # excepted), so the tag starts no run of this workflow or of any other, and no loop is possible:
 # https://docs.github.com/en/actions/concepts/security/github_token
 # For the same reason a workflow triggered by the tag or the release would never run, so
-# publishing is part of this workflow. Only the homebrew job is in the production environment,
-# which holds HOMEBREW_TAP_GITHUB_TOKEN, the one secret that can push to the tap, and allows
+# publishing is part of this workflow. Only the homebrew and website jobs are in the production environment,
+# which holds HOMEBREW_TAP_GITHUB_TOKEN, the one secret that can push to the tap, and
+# WEBSITE_DEPLOY_HOOK_URL, and allows
 # deployments from main only.
 #
 # A workflow_run run uses this file as it is on the default branch and gets the write
@@ -280,3 +281,23 @@ jobs:
             args+=(-f "sha=$sha")
           fi
           GH_TOKEN=$TAP_TOKEN gh api "${args[@]}" --jq '"Committed " + .commit.html_url'
+
+  # The website builds its changelog and the latest version from the GitHub releases, so each release rebuilds it.
+  website:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    # The deploy hook is a secret of this environment, which allows deployments from main only.
+    environment: production
+    permissions: {}
+    steps:
+      - name: Rebuild the website
+        env:
+          HOOK: ${{ secrets.WEBSITE_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning title=Website::WEBSITE_DEPLOY_HOOK_URL is not set in the production environment, so the website was not rebuilt. The release is published."
+            exit 0
+          fi
+          curl -fsS -X POST --retry 3 --retry-all-errors -o /dev/null "$HOOK"
+          echo "Asked the website to rebuild"

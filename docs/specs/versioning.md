@@ -24,6 +24,7 @@ Every commit since the last tag counts, and the highest bump wins. When none war
 | `version` | When a commit since the last tag warrants a bump, pushes an annotated tag `vX.Y.Z` on the commit CI passed on, then names the tag to publish | `contents: write`, for the tag |
 | `release` | Builds the archives from the tag with GoReleaser and attaches them and `checksums.txt` to the GitHub release, whose notes GoReleaser generates | `contents: write`, for the release |
 | `homebrew` | Renders `Formula/codeatc.rb` from the release's `checksums.txt` and commits it to the tap | `contents: read`, and the `production` environment with its secret |
+| `website` | Calls the website's deploy hook, so the site rebuilds its changelog and latest version from the GitHub releases | none, and the `production` environment with its secret |
 
 The workflow makes no commit. `main` is protected and requires status checks, so a bot commit with a version or a changelog could not be pushed, and the tag lands on the commit that CI passed on. The version is the tag; the release notes are the changelog.
 
@@ -47,15 +48,18 @@ The `homebrew` job downloads `checksums.txt` from the GitHub release, so the for
 
 Without the secret `HOMEBREW_TAP_GITHUB_TOKEN` in the `production` environment, the step warns and the release still succeeds ([One-time setup](#one-time-setup)).
 
+The `website` job sends a `POST` to `WEBSITE_DEPLOY_HOOK_URL`, a secret of the `production` environment: a deploy hook of the website's host that builds its `main`. The site reads the releases when it builds, so the hook carries nothing. Without the secret the job warns and the release still succeeds.
+
 ## One-time setup
 
 Set once in the repository's settings on GitHub:
 
 1. Under Actions, General, Workflow permissions, allow read and write, or the `contents: write` of the `version` and `release` jobs is capped.
 2. If `main` or the `v*` tags are protected by a ruleset, the tag ruleset must let `github-actions[bot]` create tags. Rules about commits on `main` do not matter: the workflow pushes none.
-3. Under Environments, keep an environment named `production` whose deployment branches are limited to `main`. The `homebrew` job is the only job that uses it.
+3. Under Environments, keep an environment named `production` whose deployment branches are limited to `main`. The `homebrew` and `website` jobs are the only ones that use it.
 4. Create a fine-grained personal access token whose resource owner is the repository's owner, with access to the repository `homebrew-tap` only and the repository permission Contents set to read and write. Save it as `HOMEBREW_TAP_GITHUB_TOKEN`, a secret of the `production` environment and not a repository secret: `gh secret set HOMEBREW_TAP_GITHUB_TOKEN --env production --repo <owner>/codeatc`. Renew it before it expires; when it does, the step fails with an authorization error, and a manual run after renewing repairs the tap.
-5. Branch protection on `main` requires CI. The workflow depends on a CI workflow named `CI`, and a job that CI skips does not fail it.
+5. Optional: create a deploy hook for the website's `main` in its host's project settings, and save its URL as `WEBSITE_DEPLOY_HOOK_URL`, a secret of the `production` environment: `gh secret set WEBSITE_DEPLOY_HOOK_URL --env production --repo <owner>/codeatc`.
+6. Branch protection on `main` requires CI. The workflow depends on a CI workflow named `CI`, and a job that CI skips does not fail it.
 
 The first merge to `main` after this workflow lands releases `v0.3.0`, once CI passes: there is no tag yet, and `v0.3.0` is the first release.
 
