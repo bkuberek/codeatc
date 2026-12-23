@@ -22,8 +22,9 @@ It starts `bin/atc-tower demo` in a directory of its own (`atc-demo-record` in t
 | `--browser PATH` | The newest Chromium headless shell in `~/.cache/ms-playwright` | The browser |
 | `--only a,b` | every scene | Only the scenes named |
 | `--no-clips`, `--no-shots` | | Skip the clips or the screenshots |
+| `--schemes light,dark` | both | The colour schemes to record in, emulated in the browser |
 
-`ffmpeg` on the `PATH` trims each clip to its length and writes it as MP4 (H.264, 30 fps, no audio) and WebM (VP9), and writes screenshots and posters as WebP. Without it, the clips stay as Playwright's untrimmed WebM and the stills as PNG.
+`ffmpeg` and `ffprobe` on the `PATH` trim each clip to its length and write it as MP4 (H.264, 30 fps, no audio) and WebM (VP9), read each clip's real length for the index, take each poster from the clip (its first frame, or the scene's chosen moment), and write screenshots and posters as WebP. Without them, the clips stay as Playwright's untrimmed WebM, the stills as PNG, and the poster is a screenshot of the clip's end.
 
 ## Output
 
@@ -33,10 +34,11 @@ The layout and the index follow the website's media contract (`docs/media.md` of
 <scene>-desk.webp, <scene>-desk-2x.webp, <scene>-phone.webp   screenshots: 1440x900, the same at twice the pixels, 390x844
 <clip>.mp4, <clip>.webm                                          clips of 10 to 30 seconds
 <clip>-poster.webp                                               a frame of each clip
+<name>-dark.<ext>                                                the same in the dark scheme (-dark after the name)
 index.json                                                       every item
 ```
 
-`index.json` is `{version: 1, base: "/media/demo/", generated_at, generator, note, items}`. Each item has `id`, `kind` (`clip` or `screenshot`), `title`, `caption`, `src` (relative to `base`), `width`, `height`, `device` (`desk` or `phone`) and `size` in bytes; a screenshot also has `scale`, and a clip `duration`, `poster`, `formats` (each `type`, `src`, `size`) and, for the two the home page should show, `featured`. A run with `--only` keeps the other items of an existing index.
+`index.json` is `{version: 1, base: "/media/demo/", generated_at, generator, note, items}`. Each item has `id`, `kind` (`clip` or `screenshot`), `title`, `caption`, `src` (relative to `base`), `width`, `height`, `device` (`desk` or `phone`) `size` in bytes, and `scheme` (`light` or `dark`; optional, and an item without it is light); a screenshot also has `scale`, and a clip `duration` (the file's real length, from `ffprobe`), `poster`, `formats` (each `type`, `src`, `size`) and, for the two the home page should show, `featured`. A dark item's `id` is its light twin's with `-dark` at the end. A run with `--only` keeps the other items of an existing index.
 
 ## Storyboard
 

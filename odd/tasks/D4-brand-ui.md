@@ -35,11 +35,14 @@ steps, each a green commit:
 - **The artifact frame stays white** in both themes: its page is its author's, and nothing of the console's styles
   crosses the sandbox.
 - **`render-icons.sh` falls back to CairoSVG through `uvx`** when `rsvg-convert` is missing.
-
 - **A list is a card on a desk** and stays the phone's cards on a phone; a table inside a panel, a dialog or a message
   keeps no card of its own. A row's actions are quiet (no border) until the pointer reaches them, so a list of twenty
   sessions reads as titles and states, not as eighty buttons.
 - **Loading is a skeleton** of three shimmering rows with a hidden "Loading…" for screen readers.
+- **The demo records both schemes, and the index stays backward compatible.** Each item gains an optional `scheme`;
+  the light items keep their IDs and file names, and a dark item is its light twin's name with `-dark` at the end.
+- **Posters come from the encoded clip** (ffmpeg at the scene's moment, the first frame by default), durations from
+  `ffprobe`, and the four clips of Harbor's page open on their own part of it (a `prepare` step runs before filming).
 
 ## Tests
 
@@ -47,7 +50,14 @@ steps, each a green commit:
   4.5:1 and meaningful shapes at 3:1 (states, badges on their tints, the tab bar, chart series, ANSI colours on Night,
   every project hue from 35 to 324 degrees, the preset colours, the providers' labels).
 - `go test ./internal/console/...`: the brand files, fonts and licences are served without a session, with their types.
+- `go test -tags browser -run TestTheThemeFollowsTheSystemScheme ./internal/integration/browser/`: the dark theme
+  applies under an emulated `prefers-color-scheme: dark`, the light one under light, on the sign-in, UI and terminal
+  pages.
 
 ## Not done
 
-Step 3 lands in the next commit.
+- **Varied start times of the demo's sessions.** A session's "running" age is its process's start time, and the
+  console sends that time with every stop, which the machine checks against the process table before it signals the
+  process. Backdating it in the demo would make the demo's stops fail, or need a fake process table that the launch,
+  the upkeep and the stops all agree on; that is more than a cosmetic change should touch, so the demo's sessions
+  still start together.
