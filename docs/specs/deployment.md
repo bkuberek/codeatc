@@ -141,6 +141,7 @@ A path of the socket longer than 103 bytes cannot be bound on macOS, so `atcd` r
 
 These complete the commands of the console.
 
+- `atc-tower demo` runs a synthetic console with six invented machines and scripted agents, on a throwaway SQLite file and a loopback port from 18000 up, all under one directory it removes when it stops ([demo.md](./demo.md)).
 - `atc-tower db copy --from URL --to URL` copies the console's database to another backend, or to another database of the same one, with the console stopped ([data-model.md](./data-model.md#moving-between-backends)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///absolute/path` for a file. It migrates the destination, refuses a source whose migrations are not exactly the binary's and a destination that holds any row, copies every table in one transaction, prints the rows copied per table, and exits 0. It exits 1 with nothing copied on any failure, and 2 for a wrong command line. It prints no URL, because a URL can hold a password.
 
 - Owner sign-in is a page of the web UI that asks for the owner token, a 64-hexadecimal-character string that setup printed once and the owner keeps, in a password manager for example. The console compares the SHA-256 of what it is given with `ATC_TOWER_OWNER_TOKEN_HASH` in constant time and sets the session cookie ([security.md](./security.md#access-to-the-console)).

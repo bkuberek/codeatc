@@ -33,6 +33,14 @@ type Machine struct {
 	rejects     int
 	available   *bool
 	osVersionIs string
+	// facts, when set, replace what the manifest says of the host (Config.Facts).
+	facts *Facts
+}
+
+// Facts are what a manifest says of the host: its name, system and architecture. Only the demo sets them (demo.md,
+// "Machines"), so that several daemons on one host present the invented machines of its fleet.
+type Facts struct {
+	Hostname, OS, OSVersion, Arch string
 }
 
 // measured is a report that the console has not acknowledged.
@@ -84,10 +92,14 @@ func (m *Machine) Manifest(ctx context.Context) protocol.Manifest {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	return protocol.Manifest{
+	manifest := protocol.Manifest{
 		Hostname: hostname, OS: runtime.GOOS, OSVersion: m.osVersionIs, Arch: runtime.GOARCH,
 		Tmux: m.tmux, Providers: slices.Clone(m.providers),
 	}
+	if f := m.facts; f != nil {
+		manifest.Hostname, manifest.OS, manifest.OSVersion, manifest.Arch = f.Hostname, f.OS, f.OSVersion, f.Arch
+	}
+	return manifest
 }
 
 // Availability is the machine's capacity, and whether it changed since atcd last looked.

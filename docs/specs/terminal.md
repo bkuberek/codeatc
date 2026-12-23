@@ -26,6 +26,8 @@ Code copied from these RopeShift files keeps a header comment `Copied from RopeS
 
 Until v0.4.0 a second console server may run: `tmux -L lab-console`, which holds the managed sessions a `labd` launched before the rename. `atcd` treats it as the console's server for every session in it and never starts it or makes a session there ([deployment.md](./deployment.md#old-tmux-socket)).
 
+The demo alone gives the terminal handler a `TMUX_TMPDIR` of its own (`terminal.Config.TmuxTmpDir`), so that each of its invented machines' servers is `<demo dir>/tmux/tmux-<uid>/atc-demo-<machine>` ([demo.md](./demo.md#isolation)); `atcd` itself always runs with it unset.
+
 On any server other than the console's, `atcd` never runs `start-server`, `new-session`, `kill-*`, `set-option`, `load-buffer` or `paste-buffer`.
 
 Every call on the console server follows RopeShift's `invoke`: `tmux -u -f /dev/null -L codeatc ...`, a 10-second limit per call, and "can't find", "no server running", "error connecting", "server exited" and "no current target" read as not found. `-f /dev/null` keeps your `~/.tmux.conf` out, so managed sessions behave the same on every machine. `atcd`'s own tmux clients run with the base environment of [Environment](#environment) (steps 1 to 3, without `SSH_AUTH_SOCK`, which each launch sets itself), so the server it starts has that environment and not the service manager's.

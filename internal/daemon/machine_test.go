@@ -207,3 +207,13 @@ func TestWatchSleepSignalsOnlyOnAWake(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 }
+
+func TestFactsReplaceWhatTheManifestSaysOfTheHost(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	m := newTestMachine(t, &staticSampler{healthySample()}, &now)
+	m.facts = &Facts{Hostname: "alpha", OS: "darwin", OSVersion: "15.2", Arch: "arm64"}
+	got := m.Manifest(context.Background())
+	if got.Hostname != "alpha" || got.OS != "darwin" || got.OSVersion != "15.2" || got.Arch != "arm64" || !got.Tmux.Present {
+		t.Fatalf("manifest = %+v", got)
+	}
+}

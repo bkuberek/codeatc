@@ -2,6 +2,7 @@ package schedules
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -97,8 +98,11 @@ func newRigTick(t *testing.T, tick time.Duration) *rig {
 	term := terminal.New()
 	msgs := messaging.New(messaging.WithAttachmentSweepEvery(0))
 	coord := coordinators.New(term, coordinators.WithTick(tick))
+	// The tests fire schedules themselves. The timer loop sees no run, so it never fires one beside them: with the
+	// store's next run in view, a poke after a change would let it fire a schedule the test has just made due.
 	never := make(chan time.Time)
 	sched := New(msgs, term, coord, WithTimer(func(time.Duration) <-chan time.Time { return never }))
+	sched.timer = noRuns{}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 		console.WithModules(term, msgs, coord, sched))
 	if err != nil {
@@ -438,3 +442,10 @@ func paris(t *testing.T, local string) time.Time {
 func ptr[T any](v T) *T { return &v }
 
 func reasonOf(run store.ScheduleRun) string { return deref(run.Reason) }
+
+// noRuns is a timer store with no schedule to run, for a rig whose tests fire schedules themselves.
+type noRuns struct{}
+
+func (noRuns) EarliestScheduleRun(context.Context) (int64, bool, error) { return 0, false, nil }
+
+func (noRuns) DueSchedules(context.Context, int64, int) ([]store.Schedule, error) { return nil, nil }

@@ -270,6 +270,54 @@ RETURNING `+returning,
 	})
 }
 
+// seedUsageBatch is how many rows SeedUsageMinutes writes in one statement. Measured under the race detector on
+// SQLite, 20 rows a statement is fastest: fewer pay more statements, more pay a rewrite and a parse that grow faster
+// than the statement.
+const seedUsageBatch = 20
+
+// SeedUsageMinutes writes new usage_minute rows many to a statement. Only the demo calls it, to write its invented
+// usage history (demo.md, "History"), which would take minutes as one AddUsageMinute each under the race detector.
+// Unlike AddUsageMinute it adds to no row: a row that is already there, or two rows with the same key, fail the call.
+func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) error {
+	for _, u := range rows {
+		if u.MinuteAt%minuteMs != 0 {
+			return invalid("minute_at %d is not the start of a UTC minute", u.MinuteAt)
+		}
+	}
+	return q.atomic(ctx, func(q *Queries) error {
+		for len(rows) > 0 {
+			batch := rows[:min(len(rows), seedUsageBatch)]
+			rows = rows[len(batch):]
+			var sql strings.Builder
+			sql.WriteString("INSERT INTO usage_minute (" + usageMinuteCols + ") VALUES ")
+			args := make([]any, 0, 18*len(batch))
+			for i, u := range batch {
+				if u.Model == "" {
+					u.Model = unknownModel
+				}
+				if i > 0 {
+					sql.WriteString(", ")
+				}
+				sql.WriteString("(")
+				for c := range 18 {
+					if c > 0 {
+						sql.WriteString(", ")
+					}
+					fmt.Fprintf(&sql, "$%d", len(args)+c+1)
+				}
+				sql.WriteString(")")
+				args = append(args, u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.LaneID, u.Generation,
+					u.ProjectID, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens,
+					u.CostUSD, u.ActiveMs, u.RequestCount, u.ErrorCount, jsonArg(u.Detail, "{}"))
+			}
+			if _, err := q.db.Exec(ctx, sql.String(), args...); err != nil {
+				return fmt.Errorf("store: seed usage minutes: %w", mapErr(err))
+			}
+		}
+		return nil
+	})
+}
+
 // mergeMinuteDetail sums the new detail into the stored row's. The row is
 // locked by this transaction's upsert, so the read-merge-write cannot race.
 func (q *Queries) mergeMinuteDetail(ctx context.Context, u UsageMinute, detail []byte) error {

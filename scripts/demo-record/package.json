@@ -1,0 +1,13 @@
+{
+  "name": "codeatc-demo-record",
+  "private": true,
+  "description": "Records the CodeATC demo (docs/specs/demo.md, \"Recorder\"): screenshots, clips, posters and an index for the website.",
+  "type": "module",
+  "license": "Apache-2.0",
+  "scripts": {
+    "record": "node record.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.66.1"
+  }
+}

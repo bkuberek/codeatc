@@ -175,3 +175,10 @@ func sampleOf(raw json.RawMessage) (ResourceSample, bool) {
 func (q *Queries) ResourceSamples(machineID string, stepMs int64) []ResourceSample {
 	return q.stats.ring.samples(machineID, q.nowMs(), stepMs)
 }
+
+// SeedResourceSample puts a sample into a machine's ring at a time, as a heartbeat's report would. Only the demo calls
+// it, to give its invented machines a day of history (demo.md, "History"); the console itself feeds the ring from the
+// heartbeat alone.
+func (q *Queries) SeedResourceSample(machineID string, at int64, s ResourceSample) {
+	q.stats.ring.add(machineID, at, s)
+}

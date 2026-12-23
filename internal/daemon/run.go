@@ -64,6 +64,8 @@ type Config struct {
 	Now func() time.Time
 	// JournalOptions adjust the journal (caps and retention, for tests).
 	JournalOptions []journal.Option
+	// Facts replace what the manifest says of the host. The default reads this host; only the demo sets them.
+	Facts *Facts
 }
 
 func (c Config) withDefaults() (Config, error) {
@@ -214,6 +216,7 @@ func Run(ctx context.Context, cfg Config) error {
 
 	d.queue = NewQueue(d.journal, cfg.Now)
 	d.machine = NewMachine(cfg.Prober, cfg.Sampler, cfg.Now, d.log)
+	d.machine.facts = cfg.Facts
 	d.state = newLinkState(identity.ConsoleURL, credential, cfg.Now)
 	d.resolver = &localsock.Resolver{Procs: cfg.Procs, Sessions: d.liveRows}
 
