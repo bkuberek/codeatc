@@ -1,7 +1,7 @@
 #!/bin/sh
 # Renders the Homebrew formula for one release from packaging/homebrew/codeatc.rb: it sets the version and replaces
 # each REPLACE_WITH_SHA256_<OS>_<ARCH> with the sha256 that the release's checksums file lists for that archive.
-# The release workflow runs it, and so does a person who releases by hand (docs/development/releasing.md).
+# The release workflow runs it, and so does a person who releases by hand (docs/specs/versioning.md).
 #
 # Usage: scripts/homebrew-formula.sh CHECKSUMS OUTPUT
 #
