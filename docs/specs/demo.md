@@ -127,8 +127,8 @@ Every time is relative to the demo's start, so the dates look current in any rec
 
 - screenshots at 1440×900, at 1440×900 with a device scale factor of 2, and at 390×844;
 - clips of 10 to 30 seconds, as WebM from Playwright's recorder and as MP4 when `ffmpeg` is on the `PATH`;
-- a poster frame for each clip;
-- `index.json`: for each file its path, title, caption, kind, size and dimensions.
+- a poster frame for each clip (screenshots and posters as WebP when `ffmpeg` is there);
+- `index.json` in the website's media contract (`version: 1`, `base`, and `items` with `id`, `kind`, `title`, `caption`, `src`, `poster`, `width`, `height`, `duration`, `device`, `featured` and `size`).
 
 The output goes to `~/development/lab-console-workspace/codeatc-website/public/media/demo` by default, or to `--out`; the repository never holds the media. The browser is the Chromium headless shell under `~/.cache/ms-playwright`, or `--browser`. [scripts/demo-record/README.md](../../scripts/demo-record/README.md) lists the storyboard and the options.
 

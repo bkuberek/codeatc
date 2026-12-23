@@ -261,11 +261,20 @@ func workerAsksOwner(p *play) {
 		p.idle()
 		p.d.escalate(p.ctx, s.Project, asked.RequestID)
 		p.drain()
-		answer, ok := p.input(30 * time.Minute)
-		if !ok {
-			return
+		// The coordinator's escalation tells the asker too; only a message that names an option is the answer.
+		answer := ""
+		for answer == "" {
+			text, ok := p.input(30 * time.Minute)
+			if !ok {
+				return
+			}
+			for _, o := range options {
+				if strings.Contains(text, o) {
+					answer = o
+				}
+			}
 		}
-		p.say("Got the answer: " + firstLineOf(answer) + "\nApplying it and finishing the item.")
+		p.say("The owner chose " + answer + ". Applying it and finishing the item.")
 		if !p.work("Updating the retention job", 6*time.Second) {
 			return
 		}

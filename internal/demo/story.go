@@ -114,19 +114,28 @@ func harborCoordinator(p *play) {
 			harborRun(&play{d: p.d, l: p.l, ctx: ctx})
 		}()
 		timer := time.NewTimer(RunLength)
+		restarted := false
 		select {
 		case <-p.ctx.Done():
 		case <-timer.C:
 		case <-p.d.story.restart:
+			restarted = true
 		}
 		timer.Stop()
-		for _, lane := range p.d.story.end() {
+		ended := p.d.story.end()
+		for _, lane := range ended {
 			p.d.push(lane, actor.Step{Op: actor.OpExit, Text: "\nSession ended by the coordinator."})
 		}
 		<-done
+		// The next run launches the same items on the same branches: the run's worktrees go, as the owner removes them.
+		p.d.removeWorktrees(p.ctx, ended)
 		p.drain()
 		if !p.alive() {
 			return
+		}
+		if restarted {
+			// A restart starts the next run at once, so that a recording starts at the run's first step.
+			continue
 		}
 		pause := time.NewTimer(RunPause)
 		select {
@@ -277,6 +286,30 @@ func storyReviewer(p *play) {
 	p.send("coordinator:harbor", "Approved PR #214 with two nits: round Retry-After up, inject the clock. Safe to merge.", "")
 	p.idle()
 	<-p.ctx.Done()
+}
+
+// removeWorktrees waits for each lane to end, then asks its machine to remove its worktree.
+func (d *director) removeWorktrees(ctx context.Context, lanes []string) {
+	if d.owner == nil {
+		return
+	}
+	for _, lane := range lanes {
+		deadline := time.Now().Add(20 * time.Second)
+		for time.Now().Before(deadline) && ctx.Err() == nil {
+			var view struct {
+				Session struct {
+					State string `json:"state"`
+				} `json:"session"`
+			}
+			if raw, err := d.owner.get(ctx, "/v1/sessions/"+lane); err == nil && json.Unmarshal(raw, &view) == nil && view.Session.State == protocol.StateEnded {
+				if err := d.owner.call(ctx, http.MethodPost, "/v1/sessions/"+lane+"/worktree/remove", map[string]bool{"force": true}, nil); err != nil {
+					d.log.Info("demo: a worktree was not removed", "lane", lane, "error", err)
+				}
+				break
+			}
+			time.Sleep(500 * time.Millisecond)
+		}
+	}
 }
 
 // escalate makes a project's coordinator hand a worker's request to the owner, as its brief tells it to for a

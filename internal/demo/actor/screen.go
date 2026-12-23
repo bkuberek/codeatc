@@ -209,8 +209,11 @@ func (s *screen) spin(ctx context.Context, text string, d time.Duration) {
 		s.mu.Lock()
 		s.unbox()
 		tokens := 180 + int(elapsed.Milliseconds()/9)
-		fmt.Fprintf(s.w, "\r\033[K%s%s %s…%s %s(%ds · ↓ %s tokens · esc to interrupt)%s", s.accent(), frames[i%len(frames)], text, reset, gray,
-			int(elapsed.Seconds()), formatTokens(tokens), reset)
+		// The line never wraps, so that the carriage return redraws all of it, however narrow a browser made the pane.
+		room := s.width() - 1
+		head := clip(frames[i%len(frames)]+" "+text+"…", room)
+		tail := clip(fmt.Sprintf(" (%ds · ↓ %s tokens · esc to interrupt)", int(elapsed.Seconds()), formatTokens(tokens)), room-len([]rune(head)))
+		fmt.Fprintf(s.w, "\r\033[K%s%s%s%s%s%s", s.accent(), head, reset, gray, tail, reset)
 		s.mu.Unlock()
 		if elapsed >= d {
 			break
@@ -224,6 +227,18 @@ func (s *screen) spin(ctx context.Context, text string, d time.Duration) {
 	s.mu.Lock()
 	fmt.Fprint(s.w, "\r\033[K")
 	s.mu.Unlock()
+}
+
+// clip keeps the first n runes of text.
+func clip(text string, n int) string {
+	r := []rune(text)
+	if n <= 0 {
+		return ""
+	}
+	if len(r) > n {
+		return string(r[:n])
+	}
+	return text
 }
 
 func formatTokens(n int) string {

@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"os/signal"
 	"path/filepath"
 	"strings"
@@ -187,6 +188,10 @@ func (a *agent) run() int {
 		cancel()
 	}()
 
+	// The pane shows what the actor draws, not the terminal's echo of what is typed.
+	noEcho := exec.Command("stty", "-echo")
+	noEcho.Stdin = os.Stdin
+	_ = noEcho.Run()
 	a.out.banner(a.cwd, flagValue(a.args, "--model"), flagValue(a.args, "--name"))
 	if prompt := lastArgument(a.args); prompt != "" {
 		a.out.userPrompt(firstLine(prompt))
