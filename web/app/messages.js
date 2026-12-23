@@ -414,7 +414,7 @@
         } },
         { label: 'State', cell: function (t) { return t.root ? stateBadge(t.root) : ''; } },
         { label: 'Messages', cell: function (t) { return t.messages; } },
-        { label: 'Open', cell: function (t) { return t.open ? UI.badge(String(t.open), 'accent') : ''; } },
+        { label: 'Open', title: 'Not yet delivered, or an instruction the recipient has not taken up', cell: function (t) { return t.open ? UI.badge(String(t.open), 'accent') : ''; } },
         { label: 'Waiting', cell: function (t) { return t.awaiting ? UI.badge(String(t.awaiting), 'warn') : ''; } },
         { label: 'New', cell: function (t) { return t.unread ? UI.badge(String(t.unread), 'accent') : ''; } },
         { label: 'Last', cell: function (t) { return U.ago(t.last_at, now) + ' ago'; } },

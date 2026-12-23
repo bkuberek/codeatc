@@ -311,3 +311,27 @@ func TestDesiredMessagesWaitPastTheProjectLimitUntilTheHourHasRoom(t *testing.T)
 	}
 	_ = first
 }
+
+func TestThreadOpenCountsOnlyWhatStillNeedsTheRecipient(t *testing.T) {
+	f := newMsgFixture(t)
+	// A handed-off instruction stays open; a handed-off answer or notice does not.
+	for i, kind := range []string{store.MsgInstruction, store.MsgAnswer, store.MsgNotice} {
+		m := f.send(t, int64(100+i), func(n *store.NewMessage) { n.Kind = kind })
+		if _, _, err := f.TransitionMessage(f.ctx, m.ID, store.MsgAtWorker, store.Transition{Actor: store.MachineActor(f.host.ID)}); err != nil {
+			t.Fatal(err)
+		}
+		if _, _, err := f.TransitionMessage(f.ctx, m.ID, store.MsgHandedOff, store.Transition{DeliveredVia: "claude_socket"}); err != nil {
+			t.Fatal(err)
+		}
+		all, err := f.ListThreads(f.ctx, 10, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := map[string]int{store.MsgInstruction: 1}[kind]
+		for _, th := range all {
+			if th.ThreadID == m.ID && th.Open != want {
+				t.Errorf("handed-off %s: open = %d, want %d", kind, th.Open, want)
+			}
+		}
+	}
+}

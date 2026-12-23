@@ -352,7 +352,10 @@
     opts = opts || {};
     if (!rows.length) return h('p', { class: 'note empty', text: opts.empty || 'Nothing to show.' });
     var head = h('tr', null, cols.map(function (c) {
-      return opts.sort && c.sort ? sortHeader(c, opts.sort) : h('th', { text: c.label, class: c.cls });
+      if (opts.sort && c.sort) return sortHeader(c, opts.sort);
+      var th = h('th', { text: c.label, class: c.cls });
+      if (c.title) th.title = c.title;
+      return th;
     }));
     var body = rows.map(function (row) {
       var stripe = opts.stripe ? opts.stripe(row) : '';
