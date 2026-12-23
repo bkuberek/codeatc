@@ -324,7 +324,7 @@ details > summary { cursor: pointer; color: var(--muted); font-size: 13px; paddi
 dialog.modal { border: 1px solid var(--line); border-radius: 16px; padding: 0; background: var(--panel); color: var(--ink); width: min(34rem, calc(100vw - 24px)); max-height: calc(100vh - 24px); overflow: auto; overscroll-behavior: contain; }
 dialog.modal[open] { animation: pop-in .18s var(--ease-out); }
 dialog.modal { box-shadow: var(--pop-shadow); }
-dialog.modal::backdrop { background: rgba(7, 11, 20, .55); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: fade-in .2s ease-out; }
+dialog.modal::backdrop { background: rgba(7, 11, 20, .5); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); animation: fade-in .2s ease-out; }
 .form { padding: 16px 18px 18px; }
 .form h2 { font-size: 19px; margin: 0 0 10px; }
 .field { display: flex; flex-direction: column; gap: 4px; margin: 10px 0; }

@@ -46,13 +46,16 @@ steps, each a green commit:
 
 ## Tests
 
-- `node --test web/app/*.test.js`: `theme.test.js` resolves both themes from the style sheets and checks text at
-  4.5:1 and meaningful shapes at 3:1 (states, badges on their tints, the tab bar, chart series, ANSI colours on Night,
-  every project hue from 35 to 324 degrees, the preset colours, the providers' labels).
-- `go test ./internal/console/...`: the brand files, fonts and licences are served without a session, with their types.
-- `go test -tags browser -run TestTheThemeFollowsTheSystemScheme ./internal/integration/browser/`: the dark theme
-  applies under an emulated `prefers-color-scheme: dark`, the light one under light, on the sign-in, UI and terminal
-  pages.
+- `go test -p 4 ./...` on SQLite, and again with `ATC_TEST_DATABASE_URL` on a Postgres 17 on tmpfs: both pass.
+- `node --test web/app/*.test.js`: 199 pass. `theme.test.js` resolves both themes from the style sheets and checks
+  text at 4.5:1 and meaningful shapes at 3:1 (states, badges on their tints, the tab bar, chart series, ANSI colours
+  on Night, every project hue from 35 to 324 degrees, the preset colours, the providers' labels).
+- `go test -tags browser ./internal/integration/browser/` with `ATC_BROWSER_TESTS=1`: all pass, among them
+  `TestTheThemeFollowsTheSystemScheme`, which proves the dark theme under an emulated `prefers-color-scheme: dark`
+  and the light one under light, on the sign-in, UI and terminal pages.
+- `golangci-lint run ./...` (2.15.0), with and without the `browser` tag: no issues. `make hygiene`: no match.
+- Screenshots of every page in both themes at 1440×900 and 390×844, looked at; the demo recorded in both schemes,
+  with every clip at its planned length by `ffprobe` and its poster checked.
 
 ## Not done
 
