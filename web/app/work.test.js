@@ -177,3 +177,17 @@ test('the sheet drops a first heading that only repeats the title', () => {
   assert.equal(W.bodyWithoutTitle('# A5 Work view\n', 'A5 Work view'), '');
   assert.equal(W.bodyWithoutTitle('', 'x'), '');
 });
+
+test('a board column draws its cards a page at a time', () => {
+  const items = Array.from({ length: 740 }, (_, i) => item('d-' + i, { state: 'done' }));
+  assert.deepEqual([W.columnPage(items).shown.length, W.columnPage(items).rest], [W.COLUMN_PAGE, 740 - W.COLUMN_PAGE]);
+  assert.deepEqual([W.columnPage(items, 100).shown.length, W.columnPage(items, 100).rest], [100, 640]);
+  assert.deepEqual([W.columnPage(items.slice(0, 3)).shown.length, W.columnPage(items.slice(0, 3)).rest], [3, 0]);
+});
+
+test('only a manual project shows the ready queue with launches; a coordinator launches for the others', () => {
+  assert.equal(W.showsReady({ autonomy: 'manual' }), true);
+  assert.equal(W.showsReady({ autonomy: 'supervised' }), false);
+  assert.equal(W.showsReady({ autonomy: 'autonomous' }), false);
+  assert.equal(W.showsReady(null), false);
+});

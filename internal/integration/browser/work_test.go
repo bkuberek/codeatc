@@ -133,7 +133,7 @@ func (w *workWorld) seed(checkout string) {
 		t.Fatal(err)
 	}
 	w.machine = m
-	p, err := w.st.CreateProject(ctx, store.NewProject{Slug: "lab-console", Name: "Lab Console", TrackerKind: "files", TrackerRef: "odd/tasks/*.md",
+	p, err := w.st.CreateProject(ctx, store.NewProject{Slug: "lab-console", Name: "Lab Console", Autonomy: store.AutonomyManual, TrackerKind: "files", TrackerRef: "odd/tasks/*.md",
 		TrackerMachineID: m.ID, AllowedMachineIDs: []string{m.ID}, Color: "#2563eb",
 		Repositories: []store.NewRepository{{Slug: "lab-console", RepoURL: "git@github.com:example/lab-console.git"}}}, "owner")
 	if err != nil {
@@ -330,6 +330,13 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			wait(".ptabs")
 			eval(`document.querySelector('.ptabs [data-tab="work"]').click()`)
+			// A manual project's ready queue is a strip, closed until opened, with a launch per item.
+			wait("details.work-ready > summary")
+			if strip, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(function(){ var d = document.querySelector('details.work-ready');
+				return d.open + ' ' + d.querySelector('summary').textContent; })()`)); err != nil || strip != "false Ready (2)" {
+				t.Errorf("the ready strip = %q, %v", strip, err)
+			}
+			eval(`document.querySelector('details.work-ready > summary').click()`)
 			wait(".work-ready-list li")
 			if href, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.hash + ' ' + document.querySelector('main').classList.contains('wide')`)); err != nil ||
 				href != "#/projects/"+w.project.ID+"/work true" {
@@ -514,6 +521,24 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			shot("detail")
 			eval(`document.querySelector('dialog.work-sheet').close()`)
+
+			// A project with a coordinator has no ready strip: the coordinator launches, and ready items keep their badge.
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {
+				t.Fatal(err)
+			}
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/work")); err != nil {
+				t.Fatal(err)
+			}
+			wait(".work-filters")
+			if n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.querySelectorAll('.work-ready, .work-ready-list').length`)); err != nil || n != 0 {
+				t.Errorf("a supervised project shows %d ready blocks, %v", n, err)
+			}
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
+				t.Fatal(err)
+			}
 
 			// The project list: the summary the views stored.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {

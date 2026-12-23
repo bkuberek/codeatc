@@ -672,6 +672,10 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .work-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
 .work-check input { width: 18px; height: 18px; min-height: 0; }
 .work-ready { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; }
+.work-ready > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; padding: 2px 0; }
+.work-ready[open] > summary { margin-bottom: 6px; }
+.work-col-body { display: flex; flex-direction: column; gap: 6px; max-height: max(360px, calc(100dvh - 300px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
+.work-more { align-self: center; margin: 4px 0; }
 .work-ready h3, .work-col h3 { font-size: 13px; margin: 4px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .work-ready-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .work-ready-list li { display: flex; align-items: center; gap: 8px; justify-content: space-between; }

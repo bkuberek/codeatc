@@ -184,6 +184,19 @@
     return /\S/.test(s) ? s : '';
   }
 
+  // COLUMN_PAGE is how many cards a board column draws at a time; "Show more" draws the next page.
+  var COLUMN_PAGE = 50;
+
+  // columnPage is what a column draws with a limit: its first cards, and how many wait for "Show more".
+  function columnPage(items, limit) {
+    var n = Math.max(COLUMN_PAGE, limit || 0);
+    return { shown: items.slice(0, n), rest: Math.max(0, items.length - n) };
+  }
+
+  // showsReady says whether the Work page shows its ready queue with launch buttons: only for a manual project, which
+  // has no coordinator to launch its workers (work.md, "The Work page").
+  function showsReady(project) { return !!project && project.autonomy === 'manual'; }
+
   // choices lists the distinct labels and assignees of the items, for the filters.
   function choices(items) {
     var labels = {}, assignees = {};
@@ -272,7 +285,8 @@
     STATES: STATES, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
-    radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
+    radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
+    COLUMN_PAGE: COLUMN_PAGE, columnPage: columnPage, showsReady: showsReady, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
@@ -404,12 +418,18 @@
 
     // board is the columns in a frame that scrolls sideways when they do not fit: a thin scrollbar stays visible, and
     // the frame's edge fades on the side where more columns are.
+    // A column scrolls inside itself and draws COLUMN_PAGE cards at a time, so a long one does not make the page long.
     function board(items, now) {
       var grid = h('div', { class: 'work-board', 'data-scroll-key': 'work-board' }, columns(items, prefs, now).map(function (col) {
+        var page = columnPage(col.items, colLimit[col.state]);
+        var more = page.rest ? h('button', { class: 'btn small work-more', type: 'button', 'data-focus-key': 'work-more-' + col.state,
+          text: 'Show ' + Math.min(COLUMN_PAGE, page.rest) + ' more (' + page.rest + ' left)',
+          onclick: function () { colLimit[col.state] = page.shown.length + COLUMN_PAGE; drawItems(); } }) : null;
         return h('section', { class: 'work-col', 'aria-label': col.name },
           h('h3', null, col.name, h('span', { class: 'sub', text: ' ' + (col.items.length + col.more) })),
-          col.items.length ? col.items.map(card) : h('p', { class: 'note', text: 'Nothing here.' }),
-          col.more ? h('p', { class: 'note', text: 'and ' + col.more + ' more' }) : null);
+          h('div', { class: 'work-col-body', 'data-scroll-key': 'work-col-' + col.state },
+            col.items.length ? page.shown.map(card) : h('p', { class: 'note', text: 'Nothing here.' }), more,
+            col.more ? h('p', { class: 'note', text: 'and ' + col.more + ' more' }) : null));
       }));
       var frame = h('div', { class: 'work-board-frame' }, grid);
       function edges() {
@@ -447,10 +467,13 @@
       });
     }
 
+    // readyPanel is a manual project's ready queue, a strip closed until opened, with a launch per item; a project with
+    // a coordinator has none, since the coordinator launches, and its ready items carry their badge.
     function readyPanel(items) {
       var queue = readyQueue(items);
-      if (!queue.length) return null;
-      return h('section', { class: 'work-ready', 'aria-label': 'Ready' }, h('h3', null, 'Ready', h('span', { class: 'sub', text: ' next to pick' })),
+      if (!queue.length || !showsReady(p)) return null;
+      var total = items.filter(function (it) { return it.ready; }).length;
+      return h('details', { class: 'work-ready', 'data-key': 'work-ready' }, h('summary', { text: 'Ready (' + total + ')' + (total > queue.length ? ', the first ' + queue.length + ' by priority' : '') }),
         h('ol', { class: 'work-ready-list' }, queue.map(function (it) {
           return h('li', null,
             h('button', { type: 'button', class: 'work-ready-item', onclick: function () { detail(it); } },
@@ -468,6 +491,8 @@
     // --- the radar ---
 
     var radar = null, radarBox = null;
+    // colLimit is how many cards each board column draws, by state, after its "Show more".
+    var colLimit = {};
 
     function itemCard(it) {
       var note = latestNote(it);

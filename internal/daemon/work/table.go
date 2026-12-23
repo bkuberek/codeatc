@@ -194,8 +194,8 @@ func splitRow(line string) []string {
 	return append(cells, strings.TrimSpace(cur.String()))
 }
 
-// columnIndexes are where a table's columns are; -1 is none.
-type columnIndexes struct{ id, state, deps, owner int }
+// columnIndexes are where a table's columns are; -1 is none. title is a column named Title, Name or Summary.
+type columnIndexes struct{ id, state, deps, owner, title int }
 
 func columnsOf(header []string, cols protocol.TrackerColumns) columnIndexes {
 	find := func(named string, defaults ...string) int {
@@ -221,6 +221,10 @@ func columnsOf(header []string, cols protocol.TrackerColumns) columnIndexes {
 	if cols.ID != "" {
 		at.id = find(cols.ID)
 	}
+	at.title = find("", "title", "name", "summary")
+	if at.title == at.id {
+		at.title = -1
+	}
 	if cols.Owner != "" {
 		at.owner = find(cols.Owner)
 	}
@@ -238,6 +242,18 @@ func parseRow(header, cells []string, at columnIndexes, headings [6]string, cols
 	name, id, title := idAndTitle(cell(at.id))
 	if id == "" {
 		return tableRow{}, false
+	}
+	switch {
+	case at.title >= 0 && stripEmphasis(cell(at.title)) != "":
+		title = shortTitle(stripEmphasis(cell(at.title)))
+	case title == name && protocol.ItemPattern.MatchString(name):
+		// An ID with no text after it: the first other column that is not the state, the dependencies or the owner.
+		for i := range header {
+			if i != at.id && i != at.state && i != at.deps && i != at.owner && stripEmphasis(cell(i)) != "" {
+				title = shortTitle(stripEmphasis(cell(i)))
+				break
+			}
+		}
 	}
 	label := declaredState(cell(at.state))
 	row := tableRow{name: name, waits: cell(at.deps)}
@@ -298,14 +314,54 @@ func idAndTitle(cell string) (name, id, title string) {
 		return "", "", ""
 	}
 	rest = strings.TrimLeft(stripEmphasis(rest), " :—–-")
-	if end := strings.Index(rest, ". "); end >= 0 {
-		rest = rest[:end]
+	// A bold phrase is the unit's title, and what follows it its description: a name of three words or more, or a
+	// name with no digit followed by a sentence longer than a title. A bold ID (PH1 (a), B4), a short name or a first
+	// word is followed by the title.
+	words := len(strings.Fields(name))
+	if !protocol.ItemPattern.MatchString(name) &&
+		(words >= 3 || (!strings.ContainsAny(name, "0123456789") && len([]rune(firstSentence(rest))) > maxTitle)) {
+		return name, id, shortTitle(name)
 	}
-	rest = strings.TrimSuffix(strings.TrimSpace(rest), ".")
+	rest = shortTitle(rest)
 	if rest == "" {
 		rest = name
 	}
 	return name, id, rest
+}
+
+// maxTitle is how long a title taken from running text may be before it is cut.
+const maxTitle = 90
+
+// firstSentence is running text up to its first sentence's end, without the full stop.
+func firstSentence(text string) string {
+	text = strings.Join(strings.Fields(text), " ")
+	if end := strings.Index(text, ". "); end >= 0 {
+		text = text[:end]
+	}
+	return strings.TrimSuffix(text, ".")
+}
+
+// shortTitle makes a title of running text: its first sentence, and when that is longer than maxTitle, cut at the
+// last clause boundary (a semicolon, colon, dash, comma or parenthesis) inside it, else at a word, with an ellipsis.
+func shortTitle(text string) string {
+	text = firstSentence(text)
+	if len([]rune(text)) <= maxTitle {
+		return text
+	}
+	head := string([]rune(text)[:maxTitle])
+	cut := -1
+	for _, mark := range []string{"; ", ": ", " — ", " – ", " - ", ", ", " ("} {
+		if i := strings.LastIndex(head, mark); i > cut {
+			cut = i
+		}
+	}
+	if cut >= maxTitle/3 {
+		return strings.TrimSpace(head[:cut]) + "…"
+	}
+	if i := strings.LastIndex(head, " "); i > 0 {
+		head = head[:i]
+	}
+	return strings.TrimRight(head, " ,;:") + "…"
 }
 
 // itemID makes an item ID of a unit's name (work.md, "One table"): the name when it is one already, else the name
