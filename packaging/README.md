@@ -2,11 +2,12 @@
 
 How CodeATC reaches a machine without a build: a Homebrew formula and an install script. Both install the release archives that GoReleaser builds ([deployment.md, "Releases"](../docs/specs/deployment.md#releases)).
 
-**Nothing here is published.** No tap exists, `https://codeatc.com/install.sh` is not served, and the repository `github.com/bkuberek/codeatc` has no release yet (the first is v0.3.0). The files are ready for the publish step of [proposal 0001, phase D](../docs/proposals/0001-portable-deployments.md#plan).
+**The release workflow publishes the formula.** Each release commits it to the owner's `homebrew-tap` repository ([versioning.md](../docs/specs/versioning.md#the-homebrew-tap)). `https://codeatc.com/install.sh` is not served yet, and the owner publishes it. Until a release exists, neither channel has anything to install.
 
 | File | What it is |
 |---|---|
-| `homebrew/codeatc.rb` | The formula, for a tap such as `<owner>/homebrew-tap` (as `Formula/codeatc.rb`) |
+| `homebrew/codeatc.rb` | The formula template, rendered by `../scripts/homebrew-formula.sh` into `Formula/codeatc.rb` of the tap |
+| `../scripts/homebrew-formula.sh` | Fills in the version and the four sha256 values from a release's `checksums.txt` |
 | `../scripts/install.sh` | The install script, served at `https://codeatc.com/install.sh` |
 | `../scripts/install_test.go` | Tests of the script and a check of the formula against the archive names |
 
@@ -18,25 +19,9 @@ GoReleaser builds `codeatc_<version>_<os>_<arch>.tar.gz` for `os` `darwin` or `l
 
 `homebrew/codeatc.rb` installs the four files from the archive that matches the machine (`on_macos` and `on_linux`, each with `on_arm` and `on_intel`), depends on `tmux`, and tests `atc --version` and `atcd --version`. Its caveat points to `atc-tower setup local`.
 
-For a release, the person who publishes it fills the formula before copying it into the tap:
+The release workflow renders it with `scripts/homebrew-formula.sh CHECKSUMS OUTPUT`, which sets `version` and replaces each `REPLACE_WITH_SHA256_<OS>_<ARCH>` with that archive's line of the release's `checksums.txt`, and commits the result to the tap. [versioning.md](../docs/specs/versioning.md#releasing-by-hand) gives the steps by hand. In the tap, `brew style Formula/codeatc.rb`, `brew audit --strict codeatc`, `brew install codeatc` and `brew test codeatc` run the style check, the audit, the install and the formula's `test do`.
 
-1. Set `version` to the release's version, without the `v`.
-2. Replace each `REPLACE_WITH_SHA256_<OS>_<ARCH>` with that archive's line from the release's `checksums.txt`. From a directory that holds `checksums.txt`:
-
-   ```sh
-   v=0.3.0
-   for p in darwin_arm64 darwin_amd64 linux_arm64 linux_amd64; do
-     sum=$(awk -v f="codeatc_${v}_${p}.tar.gz" '$2 == f { print $1 }' checksums.txt)
-     [ -n "$sum" ] || { echo "no checksum for $p" >&2; exit 1; }
-     P=$(echo "$p" | tr 'a-z' 'A-Z')
-     sed -i.bak "s/REPLACE_WITH_SHA256_$P/$sum/" packaging/homebrew/codeatc.rb
-   done
-   rm packaging/homebrew/codeatc.rb.bak
-   ```
-
-3. Check it with `brew style packaging/homebrew/codeatc.rb`. In the tap, `brew audit --strict codeatc`, `brew install codeatc` and `brew test codeatc` run the audit, the install and the formula's `test do`.
-
-Until step 2, an install fails on the placeholder, so an unfilled formula cannot install an unchecked archive. GoReleaser's `brews` section could write and push this file on each release instead; `.goreleaser.yaml` does not use it, and switching means deleting the manual steps here.
+Installed from the template as it is, an install fails on the placeholder, so an unfilled formula cannot install an unchecked archive. GoReleaser's `brews` section is deprecated and is not used.
 
 ## The install script
 

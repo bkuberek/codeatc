@@ -33,7 +33,8 @@ The binaries are `atc-tower`, `atcd` and `atc`, the module is `github.com/bkuber
 - [x] README, CONTRIBUTING, SECURITY, issue templates, and the task record workflow ([odd/README.md](../odd/README.md)).
 - [x] UI text names the access provider only in fleet mode.
 - [x] The Homebrew formula ([packaging/homebrew](../packaging/homebrew/codeatc.rb)) and the install script ([scripts/install.sh](../scripts/install.sh)), in this repository and tested.
-- [ ] The tap repository and `codeatc.com/install.sh`, which the owner publishes.
+- [x] The tap: the release workflow commits `Formula/codeatc.rb` to the owner's `homebrew-tap` repository on each release ([versioning.md](./specs/versioning.md)).
+- [ ] `codeatc.com/install.sh`, which the owner publishes.
 - [ ] The public repository, with a clean history, at v0.3.0.
 
 ## Release checks

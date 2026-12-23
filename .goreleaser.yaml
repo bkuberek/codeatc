@@ -59,8 +59,34 @@ archives:
 checksum:
   name_template: checksums.txt
 
+# The release notes come from the Conventional Commits since the previous tag, grouped by type. A commit of a type that
+# changes nothing a user runs is left out. There is no CHANGELOG.md in the repository: a release commit cannot be pushed
+# to main, which is protected (docs/specs/versioning.md).
 changelog:
-  disable: true
+  sort: asc
+  filters:
+    exclude:
+      - '^(docs|test|chore|ci|build|style|refactor)(\(.+\))?!?:'
+      - "^Merge "
+  groups:
+    - title: Breaking changes
+      regexp: '^.*?(\(.+\))?!:.+$'
+      order: 0
+    - title: Features
+      regexp: '^.*?feat(\(.+\))?:.+$'
+      order: 1
+    - title: Bug fixes
+      regexp: '^.*?fix(\(.+\))?:.+$'
+      order: 2
+    - title: Performance
+      regexp: '^.*?perf(\(.+\))?:.+$'
+      order: 3
+    - title: Other changes
+      order: 999
 
+# The release job runs GoReleaser from a tag that the version job pushed. A rerun, which repairs a release whose upload
+# stopped partway, keeps the release's notes and replaces its files.
 release:
   draft: false
+  mode: keep-existing
+  replace_existing_artifacts: true

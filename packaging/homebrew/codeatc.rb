@@ -1,8 +1,8 @@
-# Homebrew formula for CodeATC, for a tap (for example <owner>/homebrew-tap, as Formula/codeatc.rb).
-#
-# Not published: no tap exists yet. A release fills in the version and the four sha256 values from the release's
-# checksums.txt (see packaging/README.md); until then each REPLACE_WITH_SHA256_* value makes an install fail, which is
-# the point. GoReleaser's `brews` section could generate this file instead; it is not configured.
+# Homebrew formula for CodeATC, as a template. On each release, scripts/homebrew-formula.sh sets the version and
+# replaces each REPLACE_WITH_SHA256_* value with the archive's sha256 from the release's checksums.txt, and the
+# release workflow commits the result to the owner's homebrew-tap, as Formula/codeatc.rb
+# (docs/development/releasing.md). Installed from this file as it is, each placeholder makes the install fail, which
+# is the point: an unfilled formula cannot install an unchecked archive.
 class Codeatc < Formula
   desc "Supervise Claude Code and Codex sessions from one console"
   homepage "https://codeatc.com"
