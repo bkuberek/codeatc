@@ -112,7 +112,7 @@
 
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
-        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Days of usage are counted in this zone. It cannot change once the first day is counted.' })),
+        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Days of usage, the nightly backup and schedules follow this zone. The first start chose it (ATC_TOWER_TIME_ZONE, else the zone of earlier days, else this machine\'s). It can change until the first night\'s count at 03:30; counted days keep their zone, so it is fixed after that.' })),
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),

@@ -68,6 +68,8 @@ Local mode is for a machine with one user account: every account on a machine ca
 - Claude Code (`claude`), Codex (`codex`), or both, signed in with your own account.
 - On Linux, a systemd user session. To keep the services running after you log out, turn on lingering with `loginctl enable-linger`.
 
+No environment variable is required. Setup writes the owner token's digest, the one setting the console cannot do without, and every other setting has a default. The console's time zone, which sets where a day of usage starts and when schedules fire, is the machine's zone unless you pass `--time-zone`; [local.md, "Time zone"](docs/deployments/local.md#time-zone) says how to see and change it.
+
 ## Install
 
 Install the three binaries into one directory on your `PATH`. Use one of these methods:
@@ -137,7 +139,7 @@ The tmux versions are those the terminal behavior was checked on.
 
 ## Renamed from Lab Console
 
-CodeATC was called Lab Console before v0.3.0. An existing install upgrades in place: until v1.0.0 the old names keep working (the `lab` command, as a link to `atc`; the `LAB_CONSOLE_*`, `LABD_*` and `LAB_*` variables, with a warning; the `lab_*` MCP tools; the old directories, tmux socket and services), so no agent session restarts. v1.0.0 removes them. [deployment.md, "Renamed from Lab Console"](docs/specs/deployment.md#renamed-from-lab-console) lists every name.
+CodeATC was called Lab Console before v0.3.0. An existing install upgrades in place, with no variable to set first: the console keeps the time zone its days were counted in (`America/New_York`) and takes its address from each request. Until v1.0.0 the old names keep working (the `lab` command, as a link to `atc`; the `LAB_CONSOLE_*`, `LABD_*` and `LAB_*` variables, with a warning; the `lab_*` MCP tools; the old directories, tmux socket and services), so no agent session restarts. v1.0.0 removes them. [deployment.md, "Renamed from Lab Console"](docs/specs/deployment.md#renamed-from-lab-console) lists every name.
 
 ## Documentation
 

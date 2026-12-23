@@ -39,7 +39,7 @@ Run every command below as yourself, not as root, except `tailscale serve`.
 atc-tower setup console --base-url https://alpha.example.ts.net --owner-login owner@example.com
 ```
 
-`--base-url` is the console machine's MagicDNS name, the address you will open in a browser. `--owner-login` is your Tailscale login, in email format: the console lets a browser in only when the `Tailscale-User-Login` header that `tailscale serve` adds equals it.
+`--base-url` is the console machine's MagicDNS name, the address you will open in a browser. It is optional: without it, the console takes its address from each request `tailscale serve` sends, and setup prints no join string for the first machine, so you make one in the Machines page after you sign in ([deployment.md, "The address of each request"](../specs/deployment.md#the-address-of-each-request)). `--owner-login` is your Tailscale login, in email format: the console lets a browser in only when the `Tailscale-User-Login` header that `tailscale serve` adds equals it.
 
 Expected output, abridged:
 
@@ -63,7 +63,7 @@ On the first machine, alpha, run:
 
 Copy the owner token into your password manager now. Setup prints it once and writes only its SHA-256 digest to disk.
 
-Setup writes the console's env file (`~/.config/atc-tower/env`, mode 0600) with `ATC_TOWER_MODE='fleet'`, the base URL, the access provider (`tailscale`), your login and the token's digest, prepares the SQLite database in `~/.local/share/atc-tower/`, and installs and starts the console as a user service. It takes the same `--listen`, `--data-dir`, `--database-url`, `--time-zone` and `--new-token` flags as local mode ([local.md](./local.md#quick-start)). `--machine` names the machine the first join string is for: by default the console machine's short host name.
+Setup writes the console's env file (`~/.config/atc-tower/env`, mode 0600) with `ATC_TOWER_MODE='fleet'`, the base URL when you gave one, the access provider (`tailscale`), your login and the token's digest, prepares the SQLite database in `~/.local/share/atc-tower/`, and installs and starts the console as a user service. It takes the same `--listen`, `--data-dir`, `--database-url`, `--time-zone` and `--new-token` flags as local mode ([local.md](./local.md#quick-start)); the time zone works as in local mode ([local.md, "Time zone"](./local.md#time-zone)). `--machine` names the machine the first join string is for: by default the console machine's short host name.
 
 ## 2. Publish the console on the tailnet
 

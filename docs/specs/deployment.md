@@ -48,7 +48,7 @@ The environment holds the **bootstrap settings**: what the console needs before 
 | `ATC_TOWER_BASE_URL` | With `tailscale` access: none, and the console takes its address from each request ([The address of each request](#the-address-of-each-request)). With `local` access, in either mode: `http://codeatc.localhost:` and the port of `ATC_TOWER_LISTEN` (`http://codeatc.localhost:8741`), a host name of the console's own, so its session cookie reaches no other server on the machine ([security.md](./security.md#the-local-provider)) | The console's public address. Join strings carry it, the `Origin` check compares with it, the `local` provider's Host check compares with it, and the session cookie is `Secure` when it is `https://`. An `http://` value is accepted for a loopback host only (a loopback address, `localhost`, or a name that ends in `.localhost`), as the join string requires. Optional: set it only when the address the console's requests arrive with is not the one machines should join, or to pin it |
 | `ATC_TOWER_LISTEN` | `127.0.0.1:8741` | Where the console listens: a loopback address and a port (or `localhost`). Any other address is refused in every mode and with every provider. Port 0 picks a free port, for tests |
 | `ATC_TOWER_DATA_DIR` | `~/.local/share/atc-tower` (below `HOME`) | An absolute path (mode 0700): the console's files. On SQLite, the database `atc-tower.db` (0600) with its WAL files and its lock file `atc-tower.db.lock`, and the nightly copies in `backups/` ([data-model.md](./data-model.md#sqlite-file)); the console makes the directory at start. The files of messages, in `attachments/` (mode 0700, each file 0600, kept 7 days; [messaging.md](./messaging.md#attachments)), made at the first upload. Without it and without `HOME`, a Postgres console takes no attachment, and a SQLite console without `ATC_TOWER_DATABASE_URL` cannot start (a configuration error). A relative path is a configuration error |
-| `ATC_TOWER_TIME_ZONE` | none | An IANA zone name, read only while the `time_zone` setting is not stored yet: the start stores it, and from then on the variable is not needed (step 4 below). An invalid name, one that `time.LoadLocation` does not load from the zone data embedded in the binary, is a configuration error |
+| `ATC_TOWER_TIME_ZONE` | none: the console picks the zone ([The time zone](#the-time-zone)) | Optional. An IANA zone name, read only while the `time_zone` setting is not stored yet: the start stores it, and from then on the variable is not needed (step 4 below). An invalid name, one that `time.LoadLocation` does not load from the zone data embedded in the binary, is a configuration error |
 
 Two variables are required, because no default can be safe:
 
@@ -74,6 +74,13 @@ At start the console does these things in this order, and each failure ends the 
 5. It listens on `ATC_TOWER_LISTEN`, logs one line with the address, the version, the mode and the access provider, and serves. Background jobs start with it: the expiry sweep every 5 seconds (machines whose heartbeat is older than 30 seconds, launches no machine took, messages and approvals nobody answered), the retention job every night at 03:30 in the console's time zone ([data-model.md](./data-model.md#retention)), and the sweep of attachments every 10 minutes.
 
 Step 1 also applies the access provider's own checks, and a failure is a configuration error (exit status 2) that names the variable: the `tailscale` provider needs `ATC_TOWER_OWNER_LOGIN`, and the `local` provider needs a loopback host in `ATC_TOWER_BASE_URL` ([security.md](./security.md#what-refuses-startup)).
+
+### The time zone
+
+- **What it is for.** The console's day: where a day of usage starts and ends in the daily rollup, the usage page and the stats ("today", 7 and 30 days), when the nightly retention and backup run (03:30), and when cron schedules fire ([data-model.md](./data-model.md#settings)).
+- **No variable is required.** On its first start the console stores one zone and logs it (step 4): the stored zone if there is one; else `ATC_TOWER_TIME_ZONE`; else `America/New_York` when the database holds daily rollups from a release before phase A, the zone those were counted in; else the machine's zone (`TZ`, else `/etc/localtime`); else `UTC`. `setup` does the same, with `--time-zone` in the variable's place.
+- **Changing it.** In the Settings page (`PATCH /v1/settings`), until the first nightly rollup (03:30 of the first night). A change moves the boundaries of days not yet counted, and the next run of each cron schedule; a once-schedule keeps its instant. Once a day is counted the zone is fixed and a change is refused (`409 days_counted`): counted days keep the zone they were counted in, and counting the last 30 days again in another zone would count hours twice ([data-model.md](./data-model.md#retention)). `ATC_TOWER_TIME_ZONE` changes nothing once a zone is stored; the console logs that it is ignored.
+- **Seeing it.** The Settings page, `GET /v1/settings` (`time_zone`), the usage page, which names the zone of its days, and the console's log line at the start that stored it.
 
 ### The address of each request
 
@@ -431,12 +438,12 @@ To enroll a machine in a fleet, the owner:
 
 ## Upgrading an existing install to phase A
 
-Phase A of [proposal 0001](../proposals/0001-portable-deployments.md#plan) moves the settings that earlier releases compiled in (a base URL, a time zone, worker caps by host name, a coordinator machine by name, a memory floor) into the environment and the database, and gives projects a tracker and a memory instead of Beads and Engram columns. An existing install is a fleet with Tailscale access, and keeps working if the owner takes these steps in this order. The steps that must happen before the upgrade come first.
+Phase A of [proposal 0001](../proposals/0001-portable-deployments.md#plan) moves the settings that earlier releases compiled in (a base URL, a time zone, worker caps by host name, a coordinator machine by name, a memory floor) into the environment and the database, and gives projects a tracker and a memory instead of Beads and Engram columns. An existing install is a fleet with Tailscale access, and keeps working if the owner takes these steps in this order. The steps that must happen before the upgrade come first. The release needs no new variable.
 
 **Before upgrading:**
 
 1. Back up the console's database (`pg_dump`). Migration `0011_settings_access.sql` moves two project columns into new ones and drops them, and migrations only go forward ([data-model.md](./data-model.md#migrations)).
-2. In the console's environment, wherever the owner's configuration management writes it, set `ATC_TOWER_BASE_URL` to the address the console is served at now, and `ATC_TOWER_TIME_ZONE` to the zone the install counted its days in: every release before this one used `America/New_York`. This zone is final: an install that has counted days cannot change its time zone later ([data-model.md](./data-model.md#retention)). Both are safe to roll out first: the release that runs now reads the base URL as before (an explicit value equal to its compiled default changes nothing) and ignores the time zone. Leave `ATC_TOWER_MODE` and `ATC_TOWER_ACCESS` unset, and keep `ATC_TOWER_OWNER_LOGIN`, which the `tailscale` provider still requires.
+2. Keep `ATC_TOWER_OWNER_TOKEN_HASH`, `ATC_TOWER_OWNER_LOGIN`, which the `tailscale` provider requires, and `ATC_TOWER_DATABASE_URL`, without which the console would start on a new SQLite file. Leave `ATC_TOWER_MODE` and `ATC_TOWER_ACCESS` unset. Nothing else needs setting: the console takes its address from each request that `tailscale serve` sends ([The address of each request](#the-address-of-each-request)), and stores the time zone the earlier release counted its days in ([The time zone](#the-time-zone)). `ATC_TOWER_BASE_URL` and `ATC_TOWER_TIME_ZONE` remain optional overrides.
 
 **Upgrading:**
 
@@ -447,9 +454,9 @@ Phase A of [proposal 0001](../proposals/0001-portable-deployments.md#plan) moves
 
 5. Set each machine's worker cap. Earlier releases compiled the caps in by host name and gave 2 to every other machine; now every machine takes the default of 2 until its cap is set.
 6. Set the default coordinator machine. Earlier releases started a coordinator on a machine of a compiled-in name when the project named none; now, until the owner sets it, such a start is refused, unless exactly one machine is enrolled.
-7. Check the other settings: "New machines run workers" is off and the memory floor is 4 GiB, as before, and the time zone is the one set in step 2.
+7. Check the other settings: "New machines run workers" is off and the memory floor is 4 GiB, as before, and the time zone is `America/New_York`, or the zone `ATC_TOWER_TIME_ZONE` named. An install that has counted days cannot change it.
 8. Check each project's tracker and memory. A project with a Beads database now has the `beads` tracker with it, and every existing project has the `engram` memory with its Engram project, or its slug where it named none, which is what its brief said before.
-9. Remove `ATC_TOWER_TIME_ZONE` from the console's environment. A console that finds it while the zone is stored only logs that it is not needed.
+9. If `ATC_TOWER_TIME_ZONE` is set, remove it from the console's environment when convenient. A console that finds it while the zone is stored only logs that it is not needed.
 10. Restart running coordinators when convenient, so they get the new brief. Until then their `atc_launch` calls with `beads_issue` keep working.
 
 **What behaves differently for the owner:**
