@@ -25,6 +25,9 @@ type record struct {
 	undeclared bool
 }
 
+// checklistLabel is the state label of a task file whose state comes from its checkboxes.
+const checklistLabel = "checklist"
+
 // dep is one ID an item depends on; approved relaxes it to an approved item.
 type dep struct {
 	id       string
@@ -93,7 +96,7 @@ func parseRecord(rel string, data []byte, st states) record {
 		r.item.StateLabel = clip(label, protocol.MaxWorkLabel)
 		r.item.State = st.category(label)
 	case total > 0:
-		r.item.StateLabel = "checklist"
+		r.item.StateLabel = checklistLabel
 		switch done {
 		case 0:
 			r.item.State = protocol.WorkTodo

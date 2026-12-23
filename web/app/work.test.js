@@ -71,6 +71,10 @@ test('the board shows canceled only on request, unknown only when present, and t
   let cols = W.columns(items, f, NOW);
   assert.deepEqual(cols.map((c) => c.state), ['backlog', 'todo', 'in_progress', 'blocked', 'in_review', 'done']);
   assert.deepEqual(cols[1].items.map((x) => x.id), ['b', 'a']);
+  // Each column carries its meaning, the heading's tooltip.
+  assert.equal(cols[0].meaning, 'Pending, in the queue');
+  assert.equal(cols[1].meaning, 'Opened, or next in line, for workers to claim');
+  cols.forEach((c) => assert.ok(c.meaning, c.state + ' has a meaning'));
   assert.deepEqual(cols[5].items.map((x) => x.id).sort(), ['ledger', 'new']);
   cols = W.columns(items.concat([item('u', { state: 'unknown' })]), Object.assign({}, f, { state: 'canceled' }), NOW);
   assert.deepEqual(cols.map((c) => c.state).slice(-2), ['canceled', 'unknown']);

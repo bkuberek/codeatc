@@ -81,10 +81,16 @@ func (s *snapshot) blockers(files bool) {
 		for _, u := range meta.unresolved {
 			item.Unresolved = appendLimited(item.Unresolved, u)
 		}
-		if meta.explicit {
+		switch {
+		case meta.explicit:
 			item.Ready = protocol.NormalizeStateWord(item.StateLabel) == "ready"
-		} else {
-			item.Ready = (item.State == protocol.WorkTodo || meta.undeclared) && met && len(item.Unresolved) == 0
+		case (meta.undeclared && item.State == protocol.WorkUnknown) || (item.State == protocol.WorkTodo && item.StateLabel == checklistLabel):
+			// No declared state: to do once ready, backlog while it waits on something (work.md, "Ready").
+			item.Ready = met && len(item.Unresolved) == 0
+			item.State = protocol.WorkBacklog
+			if item.Ready {
+				item.State = protocol.WorkTodo
+			}
 		}
 	}
 }

@@ -66,19 +66,19 @@ func TestALedgersRowsAreItems(t *testing.T) {
 	}
 	check("U1", protocol.WorkDone, "landed", "Parse the feed", "design-session", false)
 	check("U2", protocol.WorkInProgress, "building", "Render the feed", "design-session", false)
-	check("U3", protocol.WorkTodo, "queued", "Ship it", "design-session", false) // queued is not ready, whatever it waits on
-	check("U4", protocol.WorkTodo, "queued", "Wait on review", "design-session", false)
+	check("U3", protocol.WorkBacklog, "queued", "Ship it", "design-session", false) // queued is not ready, whatever it waits on
+	check("U4", protocol.WorkBacklog, "queued", "Wait on review", "design-session", false)
 	check("U5", protocol.WorkCanceled, "retired", "Retired row", "design-session", false)
 	check("U6", protocol.WorkInProgress, "fix round", "Pipes | in a cell", "design-session", false)
 	check("U0", protocol.WorkDone, "approved", "Old unit", "design-session", false)        // a Landed heading names no owner
 	check("U7", protocol.WorkTodo, "ready", "Ready by the ledger", "design-session", true) // the ledger says so, U2 or not
 	listening := got["Listening-core-the-prompt-and-choose-listening-F"]
-	if listening.State != protocol.WorkUnknown || listening.Ready || !slices.Equal(listening.Unresolved, []string{"the owner: Apple signing"}) {
+	if listening.State != protocol.WorkBacklog || listening.Ready || !slices.Equal(listening.Unresolved, []string{"the owner: Apple signing"}) {
 		t.Errorf("a unit waiting on the owner = %+v", listening)
 	}
 	// A name with commas and a note, (approved) after it, and a unit with a note: all resolve; no status, so the
 	// dependencies decide, and the first is not approved.
-	if u := got["U9b"]; len(u.Unresolved) != 0 || u.Ready || u.State != protocol.WorkUnknown || !slices.Equal(u.BlockedBy, []string{"Listening-core-the-prompt-and-choose-listening-F"}) {
+	if u := got["U9b"]; len(u.Unresolved) != 0 || u.Ready || u.State != protocol.WorkBacklog || !slices.Equal(u.BlockedBy, []string{"Listening-core-the-prompt-and-choose-listening-F"}) {
 		t.Errorf("U9b = %+v", u)
 	}
 	if !slices.Equal(got["U3"].BlockedBy, []string{"U2"}) || len(got["U6"].BlockedBy) != 0 || !slices.Equal(got["U6"].Unresolved, []string{"U9"}) {

@@ -11,8 +11,8 @@ import (
 // its category.
 var defaultStates = func() map[string]string {
 	table := map[string][]string{
-		protocol.WorkTodo:       {"todo", "to do", "open", "queued", "ready", "proposed", "planned", "not started", "new"},
-		protocol.WorkBacklog:    {"backlog", "paused", "deferred", "icebox", "later"},
+		protocol.WorkTodo:       {"todo", "to do", "open", "ready", "next", "up next"},
+		protocol.WorkBacklog:    {"backlog", "queued", "proposed", "planned", "not started", "new", "pending", "paused", "deferred", "icebox", "later"},
 		protocol.WorkInProgress: {"in progress", "building", "doing", "started", "fix round", "wip", "active"},
 		protocol.WorkInReview:   {"in review", "review", "approved", "approved on condition"},
 		protocol.WorkBlocked:    {"blocked", "waiting", "hold", "on hold"},

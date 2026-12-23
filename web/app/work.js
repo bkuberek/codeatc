@@ -11,6 +11,12 @@
     ['in_review', 'In review'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']];
   var STATE_NAME = {};
   STATES.forEach(function (s) { STATE_NAME[s[0]] = s[1]; });
+  // MEANING is what each board column holds (work.md, "The Work page"), its heading's tooltip.
+  var MEANING = {
+    backlog: 'Pending, in the queue', todo: 'Opened, or next in line, for workers to claim', in_progress: 'A session works on it',
+    blocked: 'Waits on something it cannot do itself', in_review: 'Its work is with a reviewer', done: 'Finished',
+    canceled: 'Will not be done', unknown: 'A state the tracker\u2019s mapping does not know: map it in Settings',
+  };
   var STATE_KIND = { backlog: 'dim', todo: 'muted', in_progress: 'accent', in_review: 'warn', blocked: 'bad', done: 'ok', canceled: 'dim', unknown: 'warn' };
   var PREFS_KEY = 'lab-ui-project-work';
   var DONE_SHOWN = 30;
@@ -101,7 +107,7 @@
   // Unknown only when an item is. Done keeps what closed in the last 7 days, or what has no close time, the most recent
   // first, at most 30, and counts the rest.
   function columns(items, f, now) {
-    var cols = STATES.map(function (s) { return { state: s[0], name: s[1], items: [], more: 0 }; });
+    var cols = STATES.map(function (s) { return { state: s[0], name: s[1], meaning: MEANING[s[0]], items: [], more: 0 }; });
     var at = {};
     cols.forEach(function (c) { at[c.state] = c; });
     (items || []).forEach(function (it) { (at[it.state] || at.unknown).items.push(it); });
@@ -294,7 +300,7 @@
   }
 
   var X = {
-    STATES: STATES, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
+    STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
     radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
@@ -438,7 +444,7 @@
           text: 'Show ' + Math.min(COLUMN_PAGE, page.rest) + ' more (' + page.rest + ' left)',
           onclick: function () { colLimit[col.state] = page.shown.length + COLUMN_PAGE; drawItems(); } }) : null;
         return h('section', { class: 'work-col', 'aria-label': col.name },
-          h('h3', null, col.name, h('span', { class: 'sub', text: ' ' + (col.items.length + col.more) })),
+          h('h3', { title: col.meaning }, col.name, h('span', { class: 'sub', text: ' ' + (col.items.length + col.more) })),
           h('div', { class: 'work-col-body', 'data-scroll-key': 'work-col-' + col.state },
             col.items.length ? page.shown.map(card) : h('p', { class: 'note', text: 'Nothing here.' }), more,
             col.more ? h('p', { class: 'note', text: 'and ' + col.more + ' more' }) : null));
