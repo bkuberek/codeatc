@@ -68,6 +68,9 @@ type Options struct {
 	Logger *slog.Logger
 	// Ready is called once the demo runs, with where to reach it.
 	Ready func(Info)
+	// Progress is called as the demo starts, with the step it now waits for, so that a caller that gives up can say
+	// where the demo stood.
+	Progress func(step string)
 }
 
 // Info is how to reach a running demo, which it also writes to InfoFile.
@@ -86,6 +89,13 @@ func Run(ctx context.Context, opts Options) (err error) {
 		return err
 	}
 	log := opts.Logger
+	step := func(s string) {
+		log.Info("demo: " + s)
+		if opts.Progress != nil {
+			opts.Progress(s)
+		}
+	}
+	step("preparing the directory")
 	root, err := prepareDir(opts.Dir)
 	if err != nil {
 		return err
@@ -121,6 +131,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	if err != nil {
 		return fmt.Errorf("the demo's console: %w", err)
 	}
+	step("starting the console")
 	hook := &storeHook{ready: make(chan *store.Store, 1)}
 	served := make(chan error, 1)
 	go func() {
@@ -155,6 +166,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 			log.Error("demo: the director stopped", "error", err)
 		}
 	}()
+	step("joining the machines")
 	f := &fleet{}
 	for _, m := range Fleet {
 		h, err := newHost(root, m)
@@ -178,15 +190,19 @@ func Run(ctx context.Context, opts Options) (err error) {
 			h.stopTmux(t.tmux)
 		}
 	}()
+	step("making the repositories and folders")
 	if err := seedDisk(ctx, root, f, t.git, now); err != nil {
 		return err
 	}
+	step("writing the projects and settings")
 	if err := seedConfig(ctx, st, f, d, opts.Zone, now); err != nil {
 		return err
 	}
+	step("writing the usage history")
 	if err := seedHistory(ctx, st, f, opts.Seed, now); err != nil {
 		return err
 	}
+	step("starting the atcds")
 	daemons, stopDaemons := context.WithCancel(context.WithoutCancel(ctx))
 	for _, h := range sortedHosts(f) {
 		h.run(daemons, t, d, log.With("part", "atcd"))
@@ -204,13 +220,19 @@ func Run(ctx context.Context, opts Options) (err error) {
 			}
 		}
 	}()
-	if err := waitMachines(ctx, owner, len(f.hosts)); err != nil {
+	step("waiting for the machines to connect")
+	names := make([]string, 0, len(f.hosts))
+	for _, h := range f.hosts {
+		names = append(names, h.m.Name)
+	}
+	if err := waitMachines(ctx, owner, names); err != nil {
 		return err
 	}
+	step("making the schedules")
 	if err := seedSchedules(ctx, owner, d); err != nil {
 		log.Warn("demo: a schedule was not made", "error", err)
 	}
-	if err := launchSessions(ctx, owner, d, f); err != nil {
+	if err := launchSessions(ctx, owner, d, f, step); err != nil {
 		return err
 	}
 
@@ -376,8 +398,8 @@ func (h *storeHook) Register(r *console.Routes) error {
 	return nil
 }
 
-// waitMachines waits until every machine is connected.
-func waitMachines(ctx context.Context, owner *ownerClient, want int) error {
+// waitMachines waits until every machine is connected, and names those that are not when it gives up.
+func waitMachines(ctx context.Context, owner *ownerClient, want []string) error {
 	deadline := time.Now().Add(60 * time.Second)
 	for {
 		var list struct {
@@ -386,19 +408,27 @@ func waitMachines(ctx context.Context, owner *ownerClient, want int) error {
 				Reachable bool   `json:"reachable"`
 			} `json:"machines"`
 		}
-		if err := owner.call(ctx, http.MethodGet, "/v1/machines", nil, &list); err == nil {
-			n := 0
+		err := owner.call(ctx, http.MethodGet, "/v1/machines", nil, &list)
+		var missing []string
+		if err == nil {
+			reachable := map[string]bool{}
 			for _, m := range list.Machines {
-				if m.Reachable {
-					n++
+				reachable[m.Name] = m.Reachable
+			}
+			for _, name := range want {
+				if !reachable[name] {
+					missing = append(missing, name)
 				}
 			}
-			if n >= want {
+			if len(missing) == 0 {
 				return nil
 			}
 		}
 		if time.Now().After(deadline) {
-			return errors.New("the demo's machines did not connect within a minute")
+			if err != nil {
+				return fmt.Errorf("the demo's machines did not connect within a minute: %w", err)
+			}
+			return fmt.Errorf("the demo's machines did not connect within a minute: %s did not", strings.Join(missing, ", "))
 		}
 		select {
 		case <-ctx.Done():
@@ -410,12 +440,13 @@ func waitMachines(ctx context.Context, owner *ownerClient, want int) error {
 
 // launchSessions starts the scenario's sessions through the owner's routes: each project's coordinator, then the
 // other sessions, each attached to its project's coordinator.
-func launchSessions(ctx context.Context, owner *ownerClient, d *director, f *fleet) error {
+func launchSessions(ctx context.Context, owner *ownerClient, d *director, f *fleet, step func(string)) error {
 	coordinators := map[string]string{}
 	for _, s := range Sessions {
 		if s.Part != PartCoordinator {
 			continue
 		}
+		step("launching the " + s.Project + " coordinator")
 		var out struct {
 			Launch struct {
 				LaneID string `json:"lane_id"`
@@ -440,6 +471,7 @@ func launchSessions(ctx context.Context, owner *ownerClient, d *director, f *fle
 		if s.Part == PartCoordinator {
 			continue
 		}
+		step("launching the session " + s.Key)
 		body := map[string]any{
 			"machine": f.byName(s.Machine).id, "project": d.projectID(s.Project), "provider": s.Provider, "model": s.Model,
 			"mode": protocol.ModeWorktree, "override": true, "name": sessionName(s),

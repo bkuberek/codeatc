@@ -272,6 +272,59 @@ func TestAddUsageMinuteValidates(t *testing.T) {
 	}
 }
 
+// The demo's history: many new rows in a few statements, each stored as AddUsageMinute would store a new row, and a
+// key that is already there fails the whole call.
+func TestSeedUsageMinutesWritesNewRows(t *testing.T) {
+	f := newFixture(t)
+	m := f.machine(t, "alpha")
+	project := "example"
+	var rows []store.UsageMinute
+	for i := range 45 { // more than two statements' worth
+		rows = append(rows, store.UsageMinute{
+			MachineID: m.ID, Provider: store.ProviderClaude, ProviderSessionID: "hist", Model: "opus",
+			MinuteAt: minuteAt(time.Duration(i) * time.Minute), ProjectID: &project, InputTokens: int64(i), CostUSD: ptr(0.5),
+			Detail: json.RawMessage(`{"lines_added":2}`),
+		})
+	}
+	rows = append(rows, store.UsageMinute{MachineID: m.ID, Provider: store.ProviderCodex, MinuteAt: minuteAt(0)})
+	if err := f.SeedUsageMinutes(f.ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	got, err := f.ListUsageMinutes(f.ctx, store.UsageMinuteFilter{MachineID: m.ID})
+	if err != nil || len(got) != 46 {
+		t.Fatalf("rows = %d, %v", len(got), err)
+	}
+	var input int64
+	for _, r := range got {
+		input += r.InputTokens
+		switch r.Provider {
+		case store.ProviderClaude:
+			var detail map[string]any
+			_ = json.Unmarshal(r.Detail, &detail)
+			if deref(r.ProjectID) != project || r.CostUSD == nil || !approx(*r.CostUSD, 0.5) || detail["lines_added"] != float64(2) {
+				t.Fatalf("row = %+v detail %s", r, r.Detail)
+			}
+		case store.ProviderCodex:
+			if r.Model != "unknown" || r.CostUSD != nil || string(r.Detail) != "{}" {
+				t.Fatalf("a row with no model, cost or detail = %+v detail %s", r, r.Detail)
+			}
+		}
+	}
+	if input != 44*45/2 {
+		t.Errorf("input tokens = %d", input)
+	}
+	if err := f.SeedUsageMinutes(f.ctx, rows[44:]); err == nil {
+		t.Error("a row that is already there was written again")
+	}
+	if got, _ := f.ListUsageMinutes(f.ctx, store.UsageMinuteFilter{MachineID: m.ID}); len(got) != 46 {
+		t.Errorf("rows after the failed call = %d, want it to write none", len(got))
+	}
+	off := store.UsageMinute{MachineID: m.ID, Provider: store.ProviderClaude, MinuteAt: minuteAt(0) + 1}
+	if err := f.SeedUsageMinutes(f.ctx, []store.UsageMinute{off}); !errors.Is(err, store.ErrInvalid) {
+		t.Errorf("minute_at off the minute: %v", err)
+	}
+}
+
 func TestUsageDailyUpsertAndChecks(t *testing.T) {
 	f := newFixture(t)
 	m := f.machine(t, "alpha")

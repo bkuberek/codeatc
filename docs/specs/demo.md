@@ -117,7 +117,7 @@ Meanwhile the Lumen coordinator's launch waits for the owner's approval and asks
 
 ### History
 
-So that the charts have a past, the demo writes 30 days of usage before the sessions start: a `usage_minute` row an hour apart for each machine, provider, model and project, shaped by the time of day, the weekday and a slow growth, from a generator seeded with `--seed`. It then runs the daily rollup, which writes `usage_daily` and `usage_daily_project` from those rows as it does every night, so every chart and stats panel reads what the console itself made. It also records each machine's provider windows, sets each machine's `created_at` to the day it "joined", and fills each machine's resource ring with a day of the sampler's measures, a minute apart (`store.SeedResourceSample`, which only the demo calls; [metrics.md](./metrics.md#resource-ring)).
+So that the charts have a past, the demo writes 30 days of usage before the sessions start: a `usage_minute` row an hour apart for each machine, provider, model and project the machine holds a checkout of, shaped by the time of day, the weekday and a slow growth, from a generator seeded with `--seed`. It writes the rows, some twenty-four thousand, twenty to a statement (`store.SeedUsageMinutes`, which only the demo calls): one `AddUsageMinute` upsert a row took a minute on the pure-Go SQLite under the race detector. It then runs the daily rollup, which writes `usage_daily` and `usage_daily_project` from those rows as it does every night, so every chart and stats panel reads what the console itself made. It also records each machine's provider windows, sets each machine's `created_at` to the day it "joined", and fills each machine's resource ring with a day of the sampler's measures, a minute apart (`store.SeedResourceSample`, which only the demo calls; [metrics.md](./metrics.md#resource-ring)).
 
 Every time is relative to the demo's start, so the dates look current in any recording.
 
@@ -137,7 +137,7 @@ The output goes to `~/development/lab-console-workspace/codeatc-website/public/m
 - The scenario is consistent: every machine, project, item and script it names exists, and every item ID is a tracker's.
 - The trackers parse: the Beads actor answers `bd`'s queries from the issues, and every task file has a status and a title.
 - The demo refuses a port below 18000, an address that is not loopback, and a directory that holds someone else's files.
-- The demo starts, with six machines connected and the scenario's sessions running in tmux servers inside its directory, with its usage history; and it stops with no directory, no tmux server and no listener left, and nothing written into the home directory it was started with.
+- The demo starts, with six machines connected and the scenario's sessions running in tmux servers inside its directory, with its usage history; and it stops with no directory, no tmux server and no listener left, and nothing written into the home directory it was started with. The demo reports each step of its start (`Options.Progress`), and a demo that is not ready within three minutes fails the test with the steps it took, how long each took, and the one it was still waiting for; a machine that does not connect is named.
 
 ## Open questions
 

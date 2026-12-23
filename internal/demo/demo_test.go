@@ -12,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -203,17 +204,19 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 	defer cancel()
 	ready := make(chan Info, 1)
 	done := make(chan error, 1)
+	steps := newStepLog()
 	go func() {
-		done <- Run(ctx, Options{Dir: dir, Listen: listen, Ready: func(i Info) { ready <- i }})
+		done <- Run(ctx, Options{Dir: dir, Listen: listen, Ready: func(i Info) { ready <- i }, Progress: steps.add})
 	}()
 	var info Info
 	select {
 	case info = <-ready:
 	case err := <-done:
-		t.Fatalf("the demo stopped before it was ready: %v", err)
+		t.Fatalf("the demo stopped before it was ready: %v\n%s", err, steps)
 	case <-time.After(3 * time.Minute):
-		t.Fatal("the demo was not ready within 3 minutes")
+		t.Fatalf("the demo was not ready within 3 minutes\n%s", steps)
 	}
+	t.Logf("the demo was ready:\n%s", steps)
 	for name, want := range map[string]string{"HOME": dir, "XDG_CONFIG_HOME": dir, "TMUX_TMPDIR": dir} {
 		if !strings.HasPrefix(os.Getenv(name), dir+string(filepath.Separator)) {
 			t.Errorf("%s is %s, outside the demo's directory %s", name, os.Getenv(name), want)
@@ -307,4 +310,36 @@ func freePort(t *testing.T) string {
 	}
 	t.Fatal("no free port")
 	return ""
+}
+
+// stepLog keeps the steps a starting demo reported, with when each began, so that a demo that is not ready says what
+// it was still waiting for.
+type stepLog struct {
+	mu    sync.Mutex
+	start time.Time
+	steps []string
+	at    []time.Duration
+}
+
+func newStepLog() *stepLog { return &stepLog{start: time.Now()} }
+
+func (l *stepLog) add(step string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.steps = append(l.steps, step)
+	l.at = append(l.at, time.Since(l.start))
+}
+
+func (l *stepLog) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.steps) == 0 {
+		return "it reported no step"
+	}
+	var b strings.Builder
+	for i, s := range l.steps {
+		fmt.Fprintf(&b, "  %6.1fs %s\n", l.at[i].Seconds(), s)
+	}
+	fmt.Fprintf(&b, "still waiting for: %s (for %.1fs)", l.steps[len(l.steps)-1], (time.Since(l.start) - l.at[len(l.at)-1]).Seconds())
+	return b.String()
 }

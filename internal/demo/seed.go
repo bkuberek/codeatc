@@ -290,10 +290,17 @@ func seedHistory(ctx context.Context, st *store.Store, f *fleet, seed uint64, no
 		provider, model, project string
 		weight                   float64
 	}
+	// A machine works on each project it holds a checkout of, once however many of the project's repositories it holds,
+	// so that no two rows share a key.
 	mixes := map[string][]mix{}
+	held := map[[2]string]bool{}
 	for _, p := range Projects {
 		for _, r := range p.Repos {
 			for _, name := range r.Machines {
+				if held[[2]string{name, p.Slug}] {
+					continue
+				}
+				held[[2]string{name, p.Slug}] = true
 				mixes[name] = append(mixes[name],
 					mix{protocol.ProviderClaude, "claude-sonnet-5-5", p.Slug, 1.0},
 					mix{protocol.ProviderClaude, "claude-opus-5-5", p.Slug, 0.35},
@@ -302,42 +309,40 @@ func seedHistory(ctx context.Context, st *store.Store, f *fleet, seed uint64, no
 		}
 	}
 	start := now.Truncate(time.Hour).AddDate(0, 0, -30)
-	err := st.InTx(ctx, func(tx *store.Tx) error {
-		for _, h := range f.hosts {
-			created := now.AddDate(0, 0, -h.m.Created)
-			for at := start; at.Before(now.Add(-time.Hour)); at = at.Add(time.Hour) {
-				if at.Before(created) {
+	var rows []store.UsageMinute
+	for _, h := range f.hosts {
+		created := now.AddDate(0, 0, -h.m.Created)
+		for at := start; at.Before(now.Add(-time.Hour)); at = at.Add(time.Hour) {
+			if at.Before(created) {
+				continue
+			}
+			activity := hourActivity(at, rng)
+			if activity < 0.05 {
+				continue
+			}
+			for _, m := range mixes[h.m.Name] {
+				scale := activity * m.weight * (0.5 + rng.Float64()) * float64(h.m.Cores) / 16
+				if scale < 0.15 {
 					continue
 				}
-				activity := hourActivity(at, rng)
-				if activity < 0.05 {
-					continue
-				}
-				for _, m := range mixes[h.m.Name] {
-					scale := activity * m.weight * (0.5 + rng.Float64()) * float64(h.m.Cores) / 16
-					if scale < 0.15 {
-						continue
-					}
-					u := minuteUsage(m.provider, scale)
-					minute := at.Add(time.Duration(rng.IntN(55))*time.Minute).UnixMilli() / 60_000 * 60_000
-					project := m.project
-					psid := fmt.Sprintf("hist-%s-%s-%d", h.m.Name, m.project, at.Unix()/(4*3600))
-					cost := u.cost
-					detail, _ := json.Marshal(map[string]any{"lines_added": u.output / 40, "lines_removed": u.output / 120, "commits": int(scale), "pull_requests": int(scale / 3)})
-					if err := tx.AddUsageMinute(ctx, store.UsageMinute{
-						MachineID: h.id, Provider: m.provider, ProviderSessionID: psid, Model: m.model, MinuteAt: minute,
-						ProjectID: &project, InputTokens: u.input, OutputTokens: u.output, CacheReadTokens: u.cacheRead,
-						CacheCreationTokens: u.cacheCreation, CostUSD: &cost, ActiveMs: int64(scale * 600_000),
-						RequestCount: int(scale*40) + 1, Detail: detail,
-					}); err != nil {
-						return err
-					}
-				}
+				u := minuteUsage(m.provider, scale)
+				// Within its hour, so that the hours of one four-hour session never share a minute.
+				minute := at.Add(time.Duration(rng.IntN(55))*time.Minute).UnixMilli() / 60_000 * 60_000
+				project := m.project
+				psid := fmt.Sprintf("hist-%s-%s-%d", h.m.Name, m.project, at.Unix()/(4*3600))
+				cost := u.cost
+				detail, _ := json.Marshal(map[string]any{"lines_added": u.output / 40, "lines_removed": u.output / 120, "commits": int(scale), "pull_requests": int(scale / 3)})
+				rows = append(rows, store.UsageMinute{
+					MachineID: h.id, Provider: m.provider, ProviderSessionID: psid, Model: m.model, MinuteAt: minute,
+					ProjectID: &project, InputTokens: u.input, OutputTokens: u.output, CacheReadTokens: u.cacheRead,
+					CacheCreationTokens: u.cacheCreation, CostUSD: &cost, ActiveMs: int64(scale * 600_000),
+					RequestCount: int(scale*40) + 1, Detail: detail,
+				})
 			}
 		}
-		return nil
-	})
-	if err != nil {
+	}
+	// Many rows to a statement: one upsert a row takes minutes under the race detector.
+	if err := st.SeedUsageMinutes(ctx, rows); err != nil {
 		return fmt.Errorf("usage history: %w", err)
 	}
 	if _, err := st.RollupUsageDaily(ctx); err != nil {
