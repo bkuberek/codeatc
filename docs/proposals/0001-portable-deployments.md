@@ -46,7 +46,7 @@ The rename happens in phase D, with the publish, so the homelab moves once:
 | Service labels | `com.codeatc.atcd`, `com.codeatc.tower` ([P5](#open-decisions)) | `setup` replaces the old units |
 | Database | unchanged: tables carry no product name | — |
 
-Known overlaps: Concourse CI calls its web and API component "ATC", and a GitHub user named `codeATC` exists. Neither is a product or a domain of that name, and the binaries are `atc`, `atcd` and `atc-tower`, which no common package installs. A trademark search is part of phase D.
+Known overlaps: Concourse CI calls its web and API component "ATC", and a GitHub user named `codeATC` exists. Neither is a product or a domain of that name, and the binaries are `atc`, `atcd` and `atc-tower`, which no common package installs.
 
 ## Goals
 

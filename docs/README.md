@@ -9,7 +9,6 @@ This directory holds CodeATC's design documents. Read them in this order when yo
 | [deployments/](./deployments/) | Worked examples of installs, with placeholder names | You install CodeATC |
 | [proposals/](./proposals/) | Design records: why a change was made and what was considered | You want the reasoning behind a design |
 | [plan.md](./plan.md) | The phases of the work, what is done, the release checks and the open risks | You want to know what comes next |
-| [trademark-search.md](./trademark-search.md) | What to check before relying on the name CodeATC | You plan to use the name commercially |
 
 ## Specs
 
