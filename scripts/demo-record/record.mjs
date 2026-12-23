@@ -211,7 +211,7 @@ const SCREENSHOTS = [
   { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its coordinator, repositories, folders, roles and the sessions working on it.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id) },
   { name: 'work', title: 'The Work board', caption: 'The tracker read live from the checkout: Beads issues by state, with the sessions on each.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=work]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); } },
   { name: 'files', title: 'The file browser', caption: 'Read-only browsing of a project\'s checkouts, worktrees and folders on any machine.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); } },
-  { name: 'stats', title: 'Stats', caption: 'Thirty days of tokens, cost estimates, launches and outcomes for one project.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, '.stats-panel'); } },
+  { name: 'stats', title: 'Stats', caption: 'Thirty days of tokens, cost estimates, launches and outcomes for one project.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollToTop(p, '.stats-panel'); } },
   { name: 'roles', title: 'Roles', caption: 'Planners and reviewers beside the coordinator and workers, each with its own brief and provider.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); } },
   { name: 'inbox', title: 'The inbox', caption: 'Messages from coordinators and workers, threaded, with the questions that wait for an answer.', go: (p) => p.goto('/#/inbox') },
   { name: 'approvals', title: 'Approvals', caption: 'A worker\'s question, escalated by its coordinator, with an HTML table attached; and a launch that waits for clearance.', go: (p) => p.goto('/#/approvals') },
@@ -241,13 +241,14 @@ const CLIPS = [
     run: async (p) => {
       await p.waitForTimeout(1500);
       for (const name of ['internal', 'orders', 'handler.go']) {
-        const link = p.getByRole('link', { name, exact: true }).or(p.getByRole('button', { name, exact: true })).first();
+        // A row of the listing is a button whose name also carries the entry's size and age: match its name part.
+        const link = p.locator('.browse-row', { has: p.locator('.browse-name', { hasText: new RegExp('^' + name.replace('.', '\\.') + '/?$') }) }).first();
         if (await link.count()) { await link.click(); await quiet(p, 2200); }
       }
       await p.waitForTimeout(3000);
     } },
-  { name: 'stats', seconds: 18, poster: 9, title: 'Stats', caption: 'Thirty days of tokens and estimated cost, launches and how sessions ended.',
-    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, '.stats-panel'); },
+  { name: 'stats', seconds: 18, poster: 7, title: 'Stats', caption: 'Thirty days of tokens and estimated cost, launches and how sessions ended.',
+    prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollToTop(p, '.stats-panel'); },
     run: async (p) => { await p.waitForTimeout(3000); const r30 = p.getByRole('button', { name: '30d' }).or(p.getByRole('radio', { name: '30d' })).first(); if (await r30.count()) { await r30.click(); } await quiet(p, 3000); await slowScroll(p, 600, 6000); } },
   { name: 'terminal', seconds: 20, title: 'The terminal', caption: 'Attach to a running agent from the browser and watch it work.',
     run: async (p, f) => { await p.goto('/terminal?lane=' + (f.busyWorker || f.harborCoordinator)); await p.waitForTimeout(18000); } },
@@ -280,6 +281,13 @@ const PHONE_CLIPS = [
 async function scrollTo(page, selector) {
   const el = page.locator(selector).first();
   if (await el.count()) await el.scrollIntoViewIfNeeded().catch(() => {});
+  await page.waitForTimeout(600);
+}
+
+// scrollToTop brings the top of an element under the sticky bars, where scrollTo would show the bottom of a tall one.
+async function scrollToTop(page, selector) {
+  const el = page.locator(selector).first();
+  if (await el.count()) await el.evaluate((e) => window.scrollTo(0, e.getBoundingClientRect().top + window.scrollY - 116)).catch(() => {});
   await page.waitForTimeout(600);
 }
 
@@ -378,6 +386,9 @@ async function record(browser, state, info, scenes, sizeName, scheme, opts, inde
       }
       const start = (Date.now() - opened) / 1000;
       await (done || scene.run(page, f));
+      // A scene that ends early holds its last view, so the clip fills the length the storyboard gives it.
+      const left = scene.seconds - ((Date.now() - opened) / 1000 - start);
+      if (left > 0) await page.waitForTimeout(Math.ceil(left * 1000) + 300);
       const name = scene.name + variant(scheme);
       const posterFile = path.join(dir, `${name}-poster.png`);
       if (!withFfmpeg) await page.screenshot({ path: posterFile });
@@ -459,7 +470,8 @@ async function main() {
   if (opts.only && fs.existsSync(indexFile)) {
     const old = JSON.parse(fs.readFileSync(indexFile, 'utf8'));
     const ids = new Set(doc.items.map((i) => i.id));
-    doc.items = [...(old.items || []).filter((i) => !ids.has(i.id)), ...doc.items];
+    const items = [...(old.items || []).filter((i) => !ids.has(i.id)), ...doc.items];
+    doc.items = [...items.filter((i) => i.kind === 'clip'), ...items.filter((i) => i.kind !== 'clip')];
   }
   fs.writeFileSync(indexFile, JSON.stringify(doc, null, 2) + '\n');
   console.log(`wrote ${index.length} items to ${opts.out}`);
