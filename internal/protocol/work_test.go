@@ -161,12 +161,16 @@ func TestWorkFramesRoundTrip(t *testing.T) {
 }
 
 func TestProgressBodies(t *testing.T) {
-	for _, b := range []protocol.ProgressBody{{Item: "tst-1"}, {State: protocol.WorkInReview}, {Note: "PR #41 open"}} {
+	n := func(v int) *int { return &v }
+	for _, b := range []protocol.ProgressBody{{Item: "tst-1"}, {State: protocol.WorkInReview}, {Note: "PR #41 open"},
+		{Done: n(0), Total: n(1)}, {Done: n(3), Total: n(7)}, {Done: n(7), Total: n(7), State: protocol.WorkDone}} {
 		if err := b.Check(); err != nil {
 			t.Errorf("%+v: %v", b, err)
 		}
 	}
-	for _, b := range []protocol.ProgressBody{{}, {State: "todo"}, {Note: "two\nlines"}, {Note: strings.Repeat("x", 201)}, {Item: "a\tb"}} {
+	for _, b := range []protocol.ProgressBody{{}, {State: "todo"}, {Note: "two\nlines"}, {Note: strings.Repeat("x", 201)}, {Item: "a\tb"},
+		{Done: n(1)}, {Total: n(3)}, {Done: n(0), Total: n(0)}, {Done: n(-1), Total: n(3)}, {Done: n(4), Total: n(3)},
+		{Done: n(1), Total: n(protocol.MaxProgressSteps + 1)}} {
 		if err := b.Check(); err == nil {
 			t.Errorf("%+v: accepted", b)
 		}

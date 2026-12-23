@@ -127,7 +127,7 @@ The coordinator brief is a **core** and two **fragments**: one for the project's
 | `tracker.progress` | Work cycle step 5 | records progress in Beads, | empty |
 | `tracker.close` | Work cycle step 7 | Then close the Beads issue. | empty |
 | `tracker.rule` | The first rule | ` and Beads database` | empty |
-| `tracker.report` (release A5) | Work cycle step 4, in what the opening prompt says about reporting | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, and with state done when it finishes` |
+| `tracker.report` (release A5) | Work cycle step 4, in what the opening prompt says about reporting | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count, and with state done when it finishes` |
 
 The `files` fragment, and the rule that the coordinator claims and closes while workers report, are in [work.md](./work.md#brief-fragments).
 

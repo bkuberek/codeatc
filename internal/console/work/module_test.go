@@ -347,6 +347,21 @@ func TestTheWorkViewReadsTheTrackerWhileSomeoneLooks(t *testing.T) {
 		ProgressBody: protocol.ProgressBody{Note: "PR #41 open"}}); err != nil || again.Changed {
 		t.Fatalf("a repeat = %+v, %v", again, err)
 	}
+	// Steps reach the reply and the session on the item.
+	three, seven := 3, 7
+	if steps, err := m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: from,
+		ProgressBody: protocol.ProgressBody{Note: "PR #41 open", Done: &three, Total: &seven}}); err != nil || !steps.Changed ||
+		steps.Done == nil || *steps.Done != 3 || steps.Total == nil || *steps.Total != 7 {
+		t.Fatalf("steps = %+v, %v", steps, err)
+	}
+	until(t, views, "the steps on T1", func(v work.View) bool {
+		for _, it := range v.Items {
+			if it.ID == "T1" && len(it.Sessions) == 1 && it.Sessions[0].WorkDone != nil && *it.Sessions[0].WorkDone == 3 {
+				return true
+			}
+		}
+		return false
+	})
 	if _, err := m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner},
 		ProgressBody: protocol.ProgressBody{Note: "x"}}); !protocol.IsCode(err, protocol.CodeForbidden) {
 		t.Fatalf("the owner's progress = %v", err)

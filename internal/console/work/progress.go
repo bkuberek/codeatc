@@ -62,7 +62,7 @@ func (m *Module) postProgress(w http.ResponseWriter, r *http.Request, machine st
 	for len(note) > protocol.MaxProgressNote || !utf8.ValidString(note) {
 		note = note[:min(len(note), protocol.MaxProgressNote)-1]
 	}
-	out, changed, err := m.st.ReportProgress(ctx, s.LaneID, store.Progress{Item: req.Item, State: req.State, Note: note})
+	out, changed, err := m.st.ReportProgress(ctx, s.LaneID, store.Progress{Item: req.Item, State: req.State, Note: note, Done: req.Done, Total: req.Total})
 	if err != nil {
 		return err
 	}
@@ -78,7 +78,8 @@ func (m *Module) postProgress(w http.ResponseWriter, r *http.Request, machine st
 		m.routes.Hub().Poke()
 	}
 	protocol.WriteJSON(w, http.StatusOK, protocol.ProgressReply{
-		LaneID: out.LaneID, Item: deref(out.IssueRef), State: deref(out.WorkState), Note: deref(out.WorkNote), Changed: changed,
+		LaneID: out.LaneID, Item: deref(out.IssueRef), State: deref(out.WorkState), Note: deref(out.WorkNote),
+		Done: out.WorkDone, Total: out.WorkTotal, Changed: changed,
 	})
 	return nil
 }

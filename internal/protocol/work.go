@@ -71,6 +71,7 @@ const (
 	MaxStateMapEntries   = 64
 	MaxTrackerRef        = 256
 	MaxProgressNote      = 200
+	MaxProgressSteps     = 10000
 	MaxWorkStatesSeen    = 200
 	WorkClosedWindowDays = 14
 )
@@ -468,19 +469,28 @@ func (w WorkRead) Validate() error {
 	return nil
 }
 
-// ProgressBody is what atc_progress says (work.md, "atc_progress").
+// ProgressBody is what atc_progress says (work.md, "atc_progress"). Done and Total are the steps of the item the
+// session has finished and the steps it has in all, given together or not at all.
 type ProgressBody struct {
 	Item  string `json:"item,omitempty"`
 	State string `json:"state,omitempty"`
 	Note  string `json:"note,omitempty"`
+	Done  *int   `json:"done,omitempty"`
+	Total *int   `json:"total,omitempty"`
 }
 
-// Check checks the shape: at least one field, a known state, one line of a note. The item's shape is the
-// project's tracker's, which the console checks.
+// Check checks the shape: at least one field, a known state, one line of a note, and steps of 0 <= done <= total
+// with total at least 1. The item's shape is the project's tracker's, which the console checks.
 func (b ProgressBody) Check() *Error {
 	switch {
-	case b.Item == "" && b.State == "" && b.Note == "":
-		return Invalid("atc_progress names an item, a state or a note")
+	case b.Item == "" && b.State == "" && b.Note == "" && b.Done == nil && b.Total == nil:
+		return Invalid("atc_progress names an item, a state, a note or steps")
+	case (b.Done == nil) != (b.Total == nil):
+		return Invalid("done and total come together")
+	case b.Total != nil && (*b.Total < 1 || *b.Total > MaxProgressSteps):
+		return Invalid("total is 1 to %d", MaxProgressSteps)
+	case b.Done != nil && (*b.Done < 0 || *b.Done > *b.Total):
+		return Invalid("done is 0 to total")
 	case b.State != "" && !slices.Contains(ReportStates, b.State):
 		return Invalid("state is one of %s", strings.Join(ReportStates, ", "))
 	case len(b.Note) > MaxProgressNote:
@@ -500,11 +510,13 @@ type ProgressRequest struct {
 	ProgressBody
 }
 
-// ProgressReply is the answer of atc_progress.
+// ProgressReply is the answer of atc_progress. Done and Total are absent while the session has reported no steps.
 type ProgressReply struct {
 	LaneID  string `json:"lane_id"`
 	Item    string `json:"item"`
 	State   string `json:"state"`
 	Note    string `json:"note"`
+	Done    *int   `json:"done,omitempty"`
+	Total   *int   `json:"total,omitempty"`
 	Changed bool   `json:"changed"`
 }

@@ -114,3 +114,47 @@ func TestReportProgressWritesOnlyAChange(t *testing.T) {
 		t.Fatalf("work sessions = %v, %v", sessions, err)
 	}
 }
+
+// atc_progress's steps are kept by a call without them, written only when they change, cleared by another item, and
+// refused unless 0 <= done <= total with total >= 1, given together.
+func TestReportProgressSteps(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "demo")
+	m := f.machine(t, "alpha")
+	s := f.started(t, m.ID, p.ID, 4242)
+	n := func(v int) *int { return &v }
+
+	got, changed, err := f.ReportProgress(f.ctx, s.LaneID, store.Progress{Item: "tst-1", State: "in_progress", Done: n(2), Total: n(5)})
+	if err != nil || !changed || got.WorkDone == nil || *got.WorkDone != 2 || got.WorkTotal == nil || *got.WorkTotal != 5 {
+		t.Fatalf("first report = %+v, %v, %v", got, changed, err)
+	}
+	// A call without steps keeps them; the same steps again change nothing.
+	got, changed, err = f.ReportProgress(f.ctx, s.LaneID, store.Progress{Note: "tests green"})
+	if err != nil || !changed || *got.WorkDone != 2 || *got.WorkTotal != 5 {
+		t.Fatalf("a note = %+v, %v, %v", got, changed, err)
+	}
+	version, _ := f.RowVersion(f.ctx, "sessions", s.LaneID)
+	if _, changed, err := f.ReportProgress(f.ctx, s.LaneID, store.Progress{Note: "tests green", Done: n(2), Total: n(5)}); err != nil || changed {
+		t.Fatalf("a repeat changed: %v, %v", changed, err)
+	}
+	if again, _ := f.RowVersion(f.ctx, "sessions", s.LaneID); again != version {
+		t.Fatalf("a repeat touched the session: %s, then %s", version, again)
+	}
+	got, changed, err = f.ReportProgress(f.ctx, s.LaneID, store.Progress{Done: n(5), Total: n(5), State: "done"})
+	if err != nil || !changed || *got.WorkDone != 5 || *got.WorkState != "done" {
+		t.Fatalf("done = %+v, %v, %v", got, changed, err)
+	}
+	// Another item clears the steps of the last one.
+	got, changed, err = f.ReportProgress(f.ctx, s.LaneID, store.Progress{Item: "tst-2", State: "in_progress"})
+	if err != nil || !changed || got.WorkDone != nil || got.WorkTotal != nil || *got.IssueRef != "tst-2" {
+		t.Fatalf("another item = %+v, %v, %v", got, changed, err)
+	}
+	for _, bad := range []store.Progress{{Done: n(1)}, {Total: n(1)}, {Done: n(0), Total: n(0)}, {Done: n(3), Total: n(2)}, {Done: n(-1), Total: n(2)}} {
+		if _, _, err := f.ReportProgress(f.ctx, s.LaneID, bad); err == nil {
+			t.Errorf("%+v was accepted", bad)
+		}
+	}
+	if n := f.countEvents(t, "session.work_changed"); n != 4 {
+		t.Fatalf("work_changed events = %d, want 4", n)
+	}
+}

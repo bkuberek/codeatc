@@ -214,23 +214,24 @@ The console joins sessions onto items, from data it has, in this order, and mark
 
 The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
 
-Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`) when it made one.
+Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`, and `work_done` and `work_total` while it has steps) when it made one.
 
 ## `atc_progress`
 
 | Tool | `atc` | Body |
 |---|---|---|
-| `atc_progress {item?, state?, note?}` | `atc progress [--item <id>] [--state <state>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes |
+| `atc_progress {item?, state?, note?, done?, total?}` | `atc progress [--item <id>] [--state <state>] [--done <n> --total <n>] [<note>]` | `item` in the tracker's ID shape; `state` one of `in_progress`, `in_review`, `blocked`, `done`; `note` one line of at most 200 bytes; `done` and `total` whole numbers, given together, with `0 <= done <= total` and `1 <= total <= 10000` |
 
-It reaches `atcd` on its local socket (`POST /v1/progress`), which forwards it as the session with its machine credential (`POST /v1/machines/{id}/progress` with `{"epoch", "from", "item", "state", "note"}`), as a send ([worker-protocol.md](./worker-protocol.md#coordination)).
+It reaches `atcd` on its local socket (`POST /v1/progress`), which forwards it as the session with its machine credential (`POST /v1/machines/{id}/progress` with `{"epoch", "from", "item", "state", "note", "done", "total"}`, the last two only when given), as a send ([worker-protocol.md](./worker-protocol.md#coordination)).
 
-- It sets what the session says about its own work: `sessions.issue_ref` when `item` is given, and `work_state`, `work_note` and `work_at`. A call without `item` keeps the session's `issue_ref`; one without `state` keeps the state; one without `note` clears the note. It **never writes to the tracker**.
-- At least one of the three is required (`400 invalid`). The item is validated against the project's tracker as a launch's issue is; a session with no project takes the `none` pattern.
+- It sets what the session says about its own work: `sessions.issue_ref` when `item` is given, and `work_state`, `work_note`, `work_done`, `work_total` and `work_at`. A call without `item` keeps the session's `issue_ref`; one without `state` keeps the state; one without `note` clears the note; one without `done` and `total` keeps the steps, unless it names another item than the stored one, which clears them (the steps were the last item's). It **never writes to the tracker**.
+- **Steps** are how far the session is through its item: `done` of `total`, which the session counts itself (the steps of its plan, the boxes of its task file's checklist). They are optional, for a session that knows its step count; the [radar](./console-api.md#web-ui) places a session by them. `done` without `total`, or the reverse, `total` under 1 or over 10000, and `done` under 0 or over `total` are `400 invalid`. The steps never change the state: a session says `done` with `state` too.
+- At least one of the four (item, state, note, steps) is required (`400 invalid`). The item is validated against the project's tracker as a launch's issue is; a session with no project takes the `none` pattern.
 - The note is redacted as a message body is ([security.md](./security.md#secrets-in-data)), and one line: a line break is `400 invalid`.
-- **Writes only on change.** A call that repeats the stored `issue_ref`, `work_state` and `work_note` writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`; never the note), and pokes the project's open `work` relay with a `refresh`.
+- **Writes only on change.** A call that repeats the stored `issue_ref`, `work_state`, `work_note` and steps writes nothing and answers `200 {"changed": false, ...}`. A change is one `UPDATE` of the session and one event `session.work_changed` (`item`, `state`, `note_bytes`, and `done` and `total` while there are steps; never the note), and pokes the project's open `work` relay with a `refresh`.
 - At most 60 calls an hour per lane (`429 limit_reached`), counted in memory, changed or not.
 - Only a session with a lane calls it, for itself: the owner at a shell is `403 forbidden` with the message `atc_progress reports a session's own work; the owner changes items in the tracker`, and an ended lane is `409 lane_ended`.
-- The answer: `200 {"lane_id", "item", "state", "note", "changed"}`.
+- The answer: `200 {"lane_id", "item", "state", "note", "done", "total", "changed"}`, without `done` and `total` while the session has no steps. `atc progress` prints it as `bd-42: in review (3 of 7) — PR #41 open`.
 
 ## Owner routes
 
@@ -287,7 +288,7 @@ The project's Settings dialog, in the browser only ([security.md](./security.md)
 | Template | `none` | `beads` | `files` |
 |---|---|---|---|
 | `tracker.goal`, `tracker.project`, `tracker.launch_arg`, `tracker.find`, `tracker.launch`, `tracker.progress`, `tracker.close`, `tracker.rule` | As before | As before | Below |
-| `tracker.report` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, and with state done when it finishes` | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone` | `the worker calls atc_progress with the task ID, a state and a one-line note at each milestone` |
+| `tracker.report` | `the worker calls atc_progress with a short name of its task, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count, and with state done when it finishes` | `the worker calls atc_progress with the issue, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count` | `the worker calls atc_progress with the task ID, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count` |
 
 The `files` fragment, with `<ref>` the tracker's reference:
 
@@ -313,7 +314,7 @@ The console's Postgres is shared with other applications. This feature writes no
 | Items, bodies, snapshots | Nothing: `atcd` and the console's memory only | — |
 | `project_work` (one row per project that ever had a snapshot) | `summary`, `error_code`, `machine_id`, `changed_at` | Only when the summary or the error code differs from the stored row; the console keeps the stored row in memory after its first read, so an unchanged snapshot reads nothing either |
 | `projects.tracker_config`, `tracker_machine_id` | The owner's settings | On a Settings save that changes them, as every project field |
-| `sessions.work_state`, `work_note`, `work_at`, `issue_ref` | What `atc_progress` set | On an `atc_progress` that changes a value: one `UPDATE` and one event |
+| `sessions.work_state`, `work_note`, `work_done`, `work_total`, `work_at`, `issue_ref` | What `atc_progress` set | On an `atc_progress` that changes a value: one `UPDATE` and one event |
 
 | Operation | Database cost |
 |---|---|
