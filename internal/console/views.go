@@ -158,6 +158,13 @@ type SessionView struct {
 	LaunchOptions *protocol.LaunchOptions `json:"launch_options,omitempty"`
 	// ResumedFromLaneID is the observed lane a Resume here lane continues (terminal.md, "Resume here").
 	ResumedFromLaneID *string `json:"resumed_from_lane_id"`
+	// WorkState, WorkNote, WorkAt, WorkDone and WorkTotal are what the session last said with atc_progress (work.md,
+	// "atc_progress"): columns of its row, which the radar places it by. All are null until it says them.
+	WorkState *string `json:"work_state"`
+	WorkNote  *string `json:"work_note"`
+	WorkAt    *int64  `json:"work_at"`
+	WorkDone  *int    `json:"work_done"`
+	WorkTotal *int    `json:"work_total"`
 
 	// placeIn is the directory of a directory launch whose repository placeDirectoryLaunches still has to work out,
 	// and launchRepository the repository its launch item names.
@@ -190,6 +197,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		v.Warnings = []string{}
 	}
 	v.ResumedFromLaneID = s.ResumedFromLaneID
+	v.WorkState, v.WorkNote, v.WorkAt, v.WorkDone, v.WorkTotal = s.WorkState, s.WorkNote, s.WorkAt, s.WorkDone, s.WorkTotal
 	if s.Kind == store.KindManaged && len(s.LaunchSpec) > 0 {
 		var item protocol.LaunchItem
 		if json.Unmarshal(s.LaunchSpec, &item) == nil && !item.Options().Empty() {

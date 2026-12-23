@@ -1,0 +1,120 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert');
+const R = require('./radar.js');
+
+const MIN = 60 * 1000;
+const NOW = 1_800_000_000_000;
+
+function session(extra) {
+  return Object.assign({ lane_id: '01JTESTLANE0000000000000001', machine_id: 'm1', machine_name: 'alpha', state: 'working', started_at: NOW - 10 * MIN, state_at: NOW - MIN }, extra || {});
+}
+
+test('steps place a session at the share of its steps left, whatever its state', () => {
+  assert.strictEqual(R.sessionRadius(session({ work_done: 0, work_total: 4 }), NOW), R.RING.outer);
+  assert.strictEqual(R.sessionRadius(session({ work_done: 1, work_total: 4 }), NOW), R.RING.outer * 0.75);
+  assert.strictEqual(R.sessionRadius(session({ work_done: 3, work_total: 4, state: 'waiting_for_input' }), NOW), R.RING.outer * 0.25);
+  assert.strictEqual(R.sessionRadius(session({ work_done: 2, work_total: 4, state: 'idle' }), NOW), R.RING.outer * 0.5);
+  assert.ok(R.sessionRadius(session({ work_done: 3, work_total: 4 }), NOW) < R.sessionRadius(session({ work_done: 1, work_total: 4 }), NOW), 'more done is closer');
+});
+
+test('a session reaches the centre when its steps are all done, it says done, or it ended', () => {
+  assert.strictEqual(R.sessionRadius(session({ work_done: 5, work_total: 5 }), NOW), 0);
+  assert.strictEqual(R.sessionRadius(session({ work_state: 'done' }), NOW), 0);
+  assert.strictEqual(R.sessionRadius(session({ state: 'ended' }), NOW), 0);
+  assert.strictEqual(R.finished(session({ work_done: 5, work_total: 5 })), true);
+  assert.strictEqual(R.sessionTone(session({ work_done: 5, work_total: 5 })), 'done');
+  assert.strictEqual(R.sessionTone(session({ state: 'ended', work_done: 5, work_total: 5 })), 'ended');
+});
+
+test('without steps the state places a session: starting at the edge, idle mid-way, in review near the centre', () => {
+  assert.strictEqual(R.sessionRadius(session({ state: 'starting' }), NOW), R.RING.edge);
+  assert.strictEqual(R.sessionRadius(session({ state: 'pending' }), NOW), R.RING.edge);
+  assert.strictEqual(R.sessionRadius(session({ state: 'idle' }), NOW), R.RING.idle);
+  assert.strictEqual(R.sessionRadius(session({ work_state: 'in_review' }), NOW), R.RING.review);
+  assert.ok(R.RING.edge > R.RING.outer && R.RING.idle > R.RING.inner && R.RING.review < R.RING.inner);
+});
+
+test('a working session drifts in with time and never passes the cap before the inner ring', () => {
+  const start = session({ started_at: NOW });
+  assert.strictEqual(R.sessionRadius(start, NOW), R.RING.outer, 'it starts on the outer ring');
+  const half = R.sessionRadius(start, NOW + R.DRIFT_HALF_MS);
+  assert.ok(Math.abs(half - (R.RING.outer + R.RING.cap) / 2) < 1e-9, 'halfway after the half time');
+  let last = R.RING.outer;
+  for (let h = 1; h <= 48; h++) {
+    const r = R.sessionRadius(start, NOW + h * 60 * MIN);
+    assert.ok(r < last && r > R.RING.cap && R.RING.cap > R.RING.inner, `hour ${h}: ${r}`);
+    last = r;
+  }
+  assert.strictEqual(R.sessionDrifts(start), true);
+  assert.strictEqual(R.sessionDrifts(session({ work_done: 1, work_total: 3 })), false, 'steps hold it');
+  assert.strictEqual(R.sessionDrifts(session({ state: 'idle' })), false);
+});
+
+test('waiting for input and blocked hold a session where it stopped, in amber', () => {
+  const started = NOW - 60 * MIN;
+  const waiting = session({ state: 'waiting_for_input', started_at: started, state_at: NOW - 30 * MIN });
+  const expected = R.band(30 * MIN);
+  assert.strictEqual(R.sessionRadius(waiting, NOW), expected);
+  assert.strictEqual(R.sessionRadius(waiting, NOW + 120 * MIN), expected, 'it does not drift while it waits');
+  assert.strictEqual(R.sessionTone(waiting), 'warn');
+  const blocked = session({ work_state: 'blocked', started_at: started, work_at: NOW - 15 * MIN });
+  assert.strictEqual(R.sessionRadius(blocked, NOW + 60 * MIN), R.band(45 * MIN));
+  assert.strictEqual(R.sessionTone(blocked), 'warn');
+  assert.strictEqual(R.sessionDrifts(blocked), false);
+});
+
+test('the tone: trouble first, then waiting, working, starting and idle', () => {
+  assert.strictEqual(R.sessionTone(session({ unreachable: true, state: 'waiting_for_input' })), 'bad');
+  assert.strictEqual(R.sessionTone(session({ stalled: true })), 'bad');
+  assert.strictEqual(R.sessionTone(session()), 'ok');
+  assert.strictEqual(R.sessionTone(session({ state: 'starting' })), 'info');
+  assert.strictEqual(R.sessionTone(session({ state: 'idle' })), 'idle');
+});
+
+test('steps that make no sense are no steps', () => {
+  assert.strictEqual(R.steps(session({ work_done: 1 })), null);
+  assert.strictEqual(R.steps(session({ work_done: 1, work_total: 0 })), null);
+  assert.strictEqual(R.steps(session({ work_done: null, work_total: null })), null);
+  assert.deepStrictEqual(R.steps(session({ work_done: 9, work_total: 4 })), { done: 4, total: 4 });
+});
+
+test('each machine owns a sector, in name order, and a blip keeps its angle inside it', () => {
+  const machines = [{ id: 'b', name: 'beta' }, { id: 'a', name: 'alpha' }, { id: 'r', name: 'retired', status: 'revoked' }];
+  const secs = R.machineSectors(machines, [{ machine_id: 'a' }, { machine_id: 'a' }, { machine_id: 'g', machine_name: 'gamma' }]);
+  assert.deepStrictEqual(secs.map((s) => [s.key, s.name, s.count]), [['a', 'alpha', 2], ['b', 'beta', 0], ['g', 'gamma', 1]]);
+  const sectors = R.sectors(secs.map((s) => s.key));
+  assert.strictEqual(sectors.length, 3);
+  assert.ok(Math.abs(sectors[0].start + Math.PI / 2) < 1e-12, 'the first sector starts at the top');
+  for (const sec of sectors) {
+    for (let i = 0; i < 200; i++) {
+      const id = '01JLANE' + i;
+      const a = R.angleIn(sec, id);
+      assert.ok(a > sec.start && a < sec.start + sec.width, `${id} inside ${sec.key}`);
+      assert.strictEqual(R.angleIn(sec, id), a, 'the same ID, the same angle');
+    }
+  }
+  const spread = new Set(Array.from({ length: 50 }, (_, i) => R.angleIn(sectors[0], 'lane-' + i).toFixed(3)));
+  assert.ok(spread.size > 40, 'blips spread across the sector');
+});
+
+test('angles do not move when other sessions come and go, nor between refreshes', () => {
+  const sec = R.sectors(['a', 'b'])[0];
+  const before = R.angleIn(sec, '01JSTABLE');
+  R.angleIn(sec, '01JOTHER');
+  assert.strictEqual(R.angleIn(sec, '01JSTABLE'), before);
+  assert.strictEqual(R.hash32('abc'), R.hash32('abc'));
+  assert.notStrictEqual(R.hash32('abc'), R.hash32('abd'));
+});
+
+test('work items: backlog outside, then to do, in progress, in review, and done at the centre', () => {
+  const r = (state, progress) => R.itemRadius({ state, progress });
+  assert.ok(r('backlog') > r('todo') && r('todo') > r('in_progress') && r('in_progress') > r('in_review') && r('in_review') > r('done'));
+  assert.strictEqual(r('unknown'), r('backlog'));
+  assert.strictEqual(r('done'), 0);
+  assert.strictEqual(r('blocked'), r('in_progress'));
+  assert.ok(r('in_progress', { done: 3, total: 4 }) < r('in_progress', { done: 1, total: 4 }), 'a fuller checklist is closer');
+  assert.ok(r('in_progress', { done: 4, total: 4 }) >= R.RING.cap, 'never past the cap while in progress');
+  assert.strictEqual(R.itemTone({ state: 'blocked' }), 'warn');
+  assert.strictEqual(R.itemTone({ state: 'done' }), 'done');
+});

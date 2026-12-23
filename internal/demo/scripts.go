@@ -157,15 +157,19 @@ func cycle(p *play, round int) bool {
 func workerBusy(p *play) {
 	s := p.part()
 	p.sleep(time.Duration(len(s.Key)%5) * 700 * time.Millisecond)
-	p.progress("in_progress", "Picked up "+s.Issue+"; reading the code")
+	// The steps differ by session, so the radar shows busy workers at different distances; a worker comes in one
+	// step a round and stays a step short of done.
+	total, done := 5+len(s.Key)%4, len(s.Key)%3
+	p.steps("in_progress", "Picked up "+s.Issue+"; reading the code", done, total)
 	for round := 0; p.alive(); round++ {
 		if !cycle(p, round) {
 			return
 		}
+		done = min(total-1, done+1)
 		switch round % 3 {
 		case 0:
 			p.say("The change holds for the happy path. Next: the error cases and a test for each.")
-			p.progress("", fmt.Sprintf("Round %d: core change in, %d tests green", round+1, 9+round*3))
+			p.steps("", fmt.Sprintf("Round %d: core change in, %d tests green", round+1, 9+round*3), done, total)
 		case 1:
 			p.say("Edge cases covered. Tidying names and comments before the next pass.")
 		default:
@@ -176,12 +180,12 @@ func workerBusy(p *play) {
 
 func workerFinished(p *play) {
 	s := p.part()
-	p.progress("in_progress", "Picked up "+s.Issue)
+	p.steps("in_progress", "Picked up "+s.Issue, 1, 3)
 	if !cycle(p, 0) {
 		return
 	}
 	p.tool(shellTool(s, "gh pr create --fill"), "https://github.com/example/"+repoOf(s)+"/pull/"+prOf(s.Issue))
-	p.progress("done", "Merged as #"+prOf(s.Issue))
+	p.steps("done", "Merged as #"+prOf(s.Issue), 3, 3)
 	p.say("Done: the change is merged and the item is closed.")
 	p.idle()
 	// atcd watches a new pane for 30 seconds; a session that ends sooner reads as a failed launch.
@@ -206,7 +210,7 @@ func workerStopped(p *play) {
 
 func workerPermission(p *play) {
 	s := p.part()
-	p.progress("in_progress", "Picked up "+s.Issue)
+	p.steps("in_progress", "Picked up "+s.Issue, 2, 6)
 	for round := 0; p.alive(); round++ {
 		if !cycle(p, round) {
 			return
@@ -227,7 +231,7 @@ func workerPermission(p *play) {
 // for the answer.
 func workerAsksOwner(p *play) {
 	s := p.part()
-	p.progress("in_progress", "Picked up "+s.Issue+"; measuring storage")
+	p.steps("in_progress", "Picked up "+s.Issue+"; measuring storage", 1, 4)
 	questions := []struct{ q, detail string }{
 		{"Which retention window should raw station events have?", "Rollups keep every hour forever; this is only the raw events. The attached table has the storage and the monthly cost of each window."},
 		{"May the backfill run during business hours?", "It reads 9 days of raw events and doubles the load on the primary for about 40 minutes."},
@@ -278,7 +282,7 @@ func workerAsksOwner(p *play) {
 		if !p.work("Updating the retention job", 6*time.Second) {
 			return
 		}
-		p.progress("in_progress", "Owner answered; applying the decision")
+		p.steps("in_progress", "Owner answered; applying the decision", 3, 4)
 		p.idle()
 		if !p.sleep(45 * time.Second) {
 			return

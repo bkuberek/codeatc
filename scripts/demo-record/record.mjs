@@ -205,7 +205,8 @@ async function waitFor(what, check, timeoutMs = 120_000) {
 // for its seconds, with a poster frame taken at its pick moment.
 
 const SCREENSHOTS = [
-  { name: 'sessions', title: 'Every session, live', caption: 'Twenty-odd Claude Code and Codex sessions across six machines, each with its state, project, branch and context use.', go: (p) => p.goto('/#/') },
+  { name: 'sessions', title: 'Every session, live', caption: 'Twenty-odd Claude Code and Codex sessions across six machines, each with its state, project, branch and context use.', go: (p) => sessionsAs(p, 'list') },
+  { name: 'radar', title: 'The radar', caption: 'Every session on a radar: a sector per machine, and closer to the centre as its work gets done.', go: (p) => sessionsAs(p, 'radar'), wait: 3000 },
   { name: 'machines', title: 'The fleet', caption: 'Six machines, Linux and macOS, with their load, memory, worker caps and the sessions on each.', go: (p) => p.goto('/#/machines') },
   { name: 'machine', title: 'One machine', caption: 'A machine page: its tools, capacity, the last day of load and memory, and what ran there.', go: (p, f) => p.goto('/#/machines/' + f.orion.id) },
   { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its coordinator, repositories, folders, roles and the sessions working on it.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id) },
@@ -225,7 +226,17 @@ const CLIPS = [
   { name: 'fleet-overview', seconds: 16, title: 'Fleet overview', caption: 'The machines page, then one machine: load, memory and what runs there.',
     run: async (p, f) => { await p.goto('/#/machines'); await quiet(p); await p.waitForTimeout(5000); await p.goto('/#/machines/' + f.orion.id); await quiet(p); await slowScroll(p, 900, 6000); } },
   { name: 'live-sessions', seconds: 20, featured: true, title: 'Live sessions', caption: 'States, context and activity change as the agents work, with no refresh.',
-    run: async (p) => { await p.goto('/#/'); await quiet(p); await p.waitForTimeout(8000); await slowScroll(p, 700, 6000); } },
+    run: async (p) => { await sessionsAs(p, 'list'); await quiet(p); await p.waitForTimeout(8000); await slowScroll(p, 700, 6000); } },
+  // The radar opens on the scope, then steps through a few sessions with the keyboard, each with its card.
+  { name: 'radar', seconds: 18, title: 'The radar', caption: 'Sessions come in from the edge as their work gets done; waiting ones hold in amber. Each machine has a sector.',
+    prepare: async (p) => { await sessionsAs(p, 'radar'); await quiet(p, 1500); await scrollTo(p, '.radar-scope'); },
+    run: async (p) => {
+      await p.waitForTimeout(4000);
+      await p.focus('.radar-scope');
+      for (let i = 0; i < 4; i++) { await p.keyboard.press('ArrowRight'); await p.waitForTimeout(2600); }
+      await p.keyboard.press('Escape');
+      await p.waitForTimeout(2500);
+    } },
   { name: 'coordinator-launch', seconds: 30, poster: 24, restart: true, featured: true, title: 'A coordinator launches workers', caption: 'The Harbor coordinator reads the ready work, checks the fleet and launches two workers on two machines.',
     run: async (p, f) => { await p.goto('/#/sessions/' + f.harborCoordinator + '/pane'); await quiet(p, 500); await p.waitForTimeout(24000); } },
   // The four clips of Harbor's page each open on their own part of it (prepare runs before the clip starts), so no two
@@ -273,10 +284,18 @@ const CLIPS = [
 
 const PHONE_CLIPS = [
   { name: 'phone-sessions', seconds: 12, title: 'Sessions on a phone', caption: 'The same console at phone size: every session and what it is doing.',
-    run: async (p) => { await p.goto('/#/'); await quiet(p); await slowScroll(p, 1200, 8000); } },
+    run: async (p) => { await sessionsAs(p, 'list'); await quiet(p); await slowScroll(p, 1200, 8000); } },
   { name: 'phone-terminal', seconds: 15, title: 'A terminal on a phone', caption: 'An agent\'s terminal, attached from a phone.',
     run: async (p, f) => { await p.goto('/terminal?lane=' + (f.codexWorker || f.harborCoordinator)); await p.waitForTimeout(13000); } },
 ];
+
+// sessionsAs opens the Sessions page as a list or as the radar: the page reads the browser's choice when it opens, so
+// it is stored from another page first.
+async function sessionsAs(page, view) {
+  await page.goto('/#/machines');
+  await page.evaluate((v) => localStorage.setItem('lab-ui-sessions-view', JSON.stringify({ view: v })), view);
+  await page.goto('/#/');
+}
 
 async function scrollTo(page, selector) {
   const el = page.locator(selector).first();

@@ -42,7 +42,7 @@ index.json                                                       every item
 
 ## Storyboard
 
-Screenshots, each at the three sizes: the sessions list, the machines, one machine, a project, its Work board, its file browser, its stats, its roles, the inbox, the approvals with an owner request and its HTML artifact, usage, schedules, a coordinator's pane, and a session's terminal.
+Screenshots, each at the three sizes: the sessions list, the sessions radar, the machines, one machine, a project, its Work board, its file browser, its stats, its roles, the inbox, the approvals with an owner request and its HTML artifact, usage, schedules, a coordinator's pane, and a session's terminal.
 
 Clips, in this order:
 
@@ -50,6 +50,7 @@ Clips, in this order:
 |---|---|---|
 | `fleet-overview` | 16 | The machines page, then one machine's page |
 | `live-sessions` | 20 | The sessions list updating as the agents work |
+| `radar` | 18 | The sessions radar, then four sessions' cards, one after another, by the keyboard |
 | `coordinator-launch` | 30 | The story restarts; the Harbor coordinator plans and launches two workers |
 | `work-board` | 14 | Harbor's Work tab |
 | `roles` | 12 | Harbor's roles |

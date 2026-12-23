@@ -108,12 +108,12 @@ The demo makes them as the owner would: the projects, repositories, checkouts, f
 The Harbor coordinator plays a story in runs of about 150 seconds, with a pause of 20 seconds between runs:
 
 1. It reads the ready work, checks the fleet and launches two workers in worktrees: Claude Code on vega for `hb-118` and Codex on atlas for `hb-119`.
-2. Each worker reads, edits and tests, reports with `atc_progress`, opens a pull request, and messages the coordinator.
+2. Each worker reads, edits and tests, reports with `atc_progress` and its steps (0 of 4 when it picks the item up, 2 of 4 with the change written, 3 of 4 with the pull request open), opens a pull request, and messages the coordinator.
 3. The coordinator asks for a reviewer of the other provider (`role: reviewer`, `for_lane`), which reviews and messages its verdict.
 4. The coordinator merges and closes the item.
 5. At the end of the run every session of the run exits.
 
-Meanwhile the Lumen coordinator's launch waits for the owner's approval and asks again in a run after the owner decided; a Tidewater worker asks the owner which retention window to use, with an HTML table attached, and acts on the answer; a Lumen worker waits on a permission prompt; and other workers, planners and the owner's own sessions work, idle, finish or are stopped.
+Meanwhile the Lumen coordinator's launch waits for the owner's approval and asks again in a run after the owner decided; a Tidewater worker asks the owner which retention window to use, with an HTML table attached, and acts on the answer; a Lumen worker waits on a permission prompt; and other workers, planners and the owner's own sessions work, idle, finish or are stopped. Most workers report steps, which differ by session and grow a step a round, short of done until they finish, so the [sessions radar](./console-api.md#the-radar) shows them at different distances; the coordinators, planners and the owner's sessions report none and are placed by their state.
 
 ### History
 
