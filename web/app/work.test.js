@@ -69,7 +69,7 @@ test('the board shows canceled only on request, unknown only when present, and t
   ];
   const f = W.loadPrefs(null);
   let cols = W.columns(items, f, NOW);
-  assert.deepEqual(cols.map((c) => c.state), ['backlog', 'todo', 'in_progress', 'in_review', 'blocked', 'done']);
+  assert.deepEqual(cols.map((c) => c.state), ['backlog', 'todo', 'in_progress', 'blocked', 'in_review', 'done']);
   assert.deepEqual(cols[1].items.map((x) => x.id), ['b', 'a']);
   assert.deepEqual(cols[5].items.map((x) => x.id).sort(), ['ledger', 'new']);
   cols = W.columns(items.concat([item('u', { state: 'unknown' })]), Object.assign({}, f, { state: 'canceled' }), NOW);

@@ -244,6 +244,19 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				time.Sleep(600 * time.Millisecond)
 				shoot("")
 
+				// Full screen: the button fills the screen with the scope (the Fullscreen API, or the window where the
+				// browser refuses it), the largest square that fits; the button again leaves it.
+				read(`document.querySelector('.radar-full').click(), ''`)
+				waitFor(`document.querySelector('.radar-frame').classList.contains('radar-max')`)
+				waitFor(`Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width - (Math.min(window.innerWidth, window.innerHeight) - 24)) < 2`)
+				if got := read(`document.querySelector('.radar-full').getAttribute('aria-label')`); got != "Exit full screen" {
+					t.Errorf("the full-screen button says %q", got)
+				}
+				time.Sleep(400 * time.Millisecond)
+				shoot("-full")
+				read(`document.querySelector('.radar-full').click(), ''`)
+				waitFor(`!document.querySelector('.radar-frame').classList.contains('radar-max') && document.querySelector('.radar-full').getAttribute('aria-label') === 'Full screen'`)
+
 				// The keyboard moves between the blips and shows each one's card; Enter opens the session.
 				read(`document.querySelector('.radar-scope').focus(), ''`)
 				press(kb.ArrowRight)

@@ -253,13 +253,24 @@
     var node = h('div', { class: 'stat' }, label, value, sub);
     function set(next) {
       U.setText(label, next.label);
-      U.setText(value, next.value === undefined ? '…' : next.value);
+      setValue(value, next.value === undefined ? '…' : String(next.value));
       U.setText(sub, next.sub || '');
       node.classList.toggle('marked', !!next.marked);
       if (next.title) node.title = next.title; else node.removeAttribute('title');
     }
     set(t);
     return { node: node, set: set };
+  }
+
+  // setValue writes a tile's value, with an " of <total>" tail in a smaller type so "42.0 GiB of 64.0 GiB" fits one
+  // line; the text stays the same. It writes only when the text changed, so a refresh does not touch the DOM.
+  function setValue(node, text) {
+    if (node.textContent === text) return;
+    U.clear(node);
+    var at = text.indexOf(' of ');
+    if (at < 0) { node.textContent = text; return; }
+    node.appendChild(h('span', { class: 'stat-main', text: text.slice(0, at) }));
+    node.appendChild(h('span', { class: 'stat-of', text: text.slice(at) }));
   }
 
   // tiles keeps a row of tiles by position and updates them in place.
@@ -449,9 +460,10 @@
         if (res) {
           var note = resourcesNote(res);
           var cols = ringColumns(res, ['load_1', 'load_1_max', 'memory_available_min_bytes', 'sessions_running_max', 'cores']);
-          var resGrid = h('div', { class: 'stats-grid' });
-          var section = h('section', { class: 'stats-resources' }, h('h3', { class: 'stats-subtitle', text: 'Last 24 hours, from heartbeats' }),
-            note ? h('p', { class: 'note', text: note }) : null, resGrid);
+          var resGrid = h('div', { class: 'stats-grid stats-grid-3' });
+          var section = h('section', { class: 'stats-resources' },
+            h('div', { class: 'stats-section-head' }, h('h3', { class: 'stats-subtitle', text: 'Last 24 hours, from heartbeats' }),
+              note ? h('span', { class: 'note', text: note }) : null), resGrid);
           if (res.t.length) {
             var load = h('div', { class: 'chart' });
             charts.push(C.line(load, { title: 'Load', xs: cols.xs, ys: [cols.ys[0], cols.ys[1], cols.ys[4]], labels: ['load_1', 'highest of the step', 'cores'],
@@ -466,17 +478,17 @@
           }
           part.appendChild(section);
         }
-        var tables = h('div', { class: 'stats-grid' });
+        var tables = h('div', { class: 'stats-grid stats-grid-3' });
         part.appendChild(tables);
         tables.appendChild(block('Launch failures', failuresTable(a.launches, 'on this machine')));
         tables.appendChild(block('Ended sessions by reason', countTable('Reason', a.sessions.by_end_reason, 'No session ended in this range.')));
-        tables.appendChild(block('Recent sessions', recentTable(a, ctx || { projectsById: {} }, true), 'wide'));
         var r = a.reachability;
         tables.appendChild(block('Unreachable spans', r.spans.length ? UI.table([
           { label: 'From', cls: 'main', cell: function (s) { return timeText(s.from); } },
           { label: 'To', cell: function (s) { return s.to === null ? 'still' : timeText(s.to); } },
           { label: 'For', cell: function (s) { return D.formatDuration((s.to === null ? a.to : s.to) - s.from); } },
         ], r.spans) : h('p', { class: 'note empty', text: m.last_beat_at ? 'Reachable the whole range.' : 'No heartbeat yet.' })));
+        part.appendChild(block('Recent sessions', recentTable(a, ctx || { projectsById: {} }, true), 'full'));
       },
     });
     function liveTiles() {
