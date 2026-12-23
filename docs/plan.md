@@ -34,8 +34,6 @@ The binaries are `atc-tower`, `atcd` and `atc`, the module is `github.com/bkuber
 - [x] UI text names the access provider only in fleet mode.
 - [x] The Homebrew formula ([packaging/homebrew](../packaging/homebrew/codeatc.rb)) and the install script ([scripts/install.sh](../scripts/install.sh)), in this repository and tested.
 - [ ] The tap repository and `codeatc.com/install.sh`, which the owner publishes.
-- [x] What a trademark search should cover ([trademark-search.md](./trademark-search.md)).
-- [ ] The trademark search itself.
 - [ ] The public repository, with a clean history, at v0.3.0.
 
 ## Release checks
