@@ -1,18 +1,62 @@
-/* The usage views: one column on a phone, wider panels on a desk. Colors follow the system's light or dark scheme. The
-   accent is the cobalt of the logo; --on-accent is the text on it, and --bar the top and tab bars (the pages'
-   theme-color). The providers' brand colours (--claude, --codex) are the same in both schemes; the text of a provider's
-   label is its ink (--claude-ink, --codex-ink), which reaches 5:1 on the label's tint in each scheme. */
+/* The usage views: one column on a phone, wider panels on a desk. This file also holds the design tokens of every
+   page of the console (the UI page and the terminal page load it first): the CodeATC brand's palette, the semantic
+   roles built from it for a light and a dark theme that follow the system's scheme (prefers-color-scheme), and the
+   brand's fonts, self-hosted under /ui/brand/ (SIL Open Font License 1.1, the licence beside each file).
+   web/app/theme.test.js checks every text and shape pair of both themes against WCAG 2.1 AA.
+
+   Roles: --bg the page, --panel a card or dialog, --panel-2 a raised or hovered part, --bar the top and tab bars (the
+   pages' theme-color), --ink the text, --ink-2 secondary text, --muted labels and hints, --line and --line-strong the
+   borders. --accent is Beacon, the main action's fill, with --on-accent on it in both themes; --accent-ink is Beacon as
+   text, --accent-line Beacon as a line. --link is Sky, --focus the focus ring. The states pair a shape colour (dots,
+   bars, tints) with an ink for text: --ok Radar (working, live), --warn Beacon (waiting, asking the owner), --bad Ground
+   stop (errors and kill switches only), --info Sky (starting, messages), --dim Ink (idle, ended). The providers'
+   brand colours (--claude, --codex) are the same in both schemes; the text of a provider's label is its ink
+   (--claude-ink, --codex-ink). Screens (terminals, the pane) are Night in both themes. */
+@font-face { font-family: "Inter Variable"; font-style: normal; font-display: swap; font-weight: 100 900; src: url(/ui/brand/inter.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Space Grotesk Variable"; font-style: normal; font-display: swap; font-weight: 300 700; src: url(/ui/brand/space-grotesk.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "JetBrains Mono Variable"; font-style: normal; font-display: swap; font-weight: 100 800; src: url(/ui/brand/jetbrains-mono.woff2) format("woff2"); unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
 :root {
-  --bg: #f2f4f8; --panel: #ffffff; --bar: #fbfcfd; --ink: #141b2b; --muted: #5a6478; --line: #dde2ea;
-  --accent: #2a4bd3; --on-accent: #ffffff;
-  --fresh: #2fa66a; --aged: #c9a227; --expired: #d63f6f; --chart-ink: #3a4556; --chart-grid: rgba(120, 130, 145, 0.28);
+  /* the brand's palette */
+  --night: #070b14; --ink-900: #0b1220; --ink-800: #111a2c; --ink-700: #1a2640; --ink-600: #26344f;
+  --ink-400: #5b6b8c; --ink-300: #8d9bb8; --ink-200: #c2cbdd; --paper: #f4f6fb;
+  --beacon-400: #ffb547; --beacon-600: #d98200; --beacon-800: #8a4f00;
+  --radar-400: #4de3c1; --radar-600: #0fa888; --radar-800: #0a6b57;
+  --sky-400: #7aa2ff; --sky-700: #2f5bd3; --red-400: #ff6b6b; --red-700: #c42b2b;
+  --font-display: "Space Grotesk Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+
+  /* the light theme */
+  color-scheme: light;
+  --bg: var(--paper); --panel: #ffffff; --panel-2: #ebeff6; --bar: #ffffff;
+  --ink: var(--ink-900); --ink-2: #2a3651; --muted: #4a5874; --line: #dde3ee; --line-strong: #c5cddc;
+  --accent: var(--beacon-400); --on-accent: var(--night); --accent-ink: var(--beacon-800);
+  --accent-line: color-mix(in srgb, var(--beacon-600) 60%, var(--beacon-800));
+  --link: var(--sky-700); --focus: var(--sky-700);
+  /* on a light page Radar 600 and Beacon 600 fall just short of 3:1, so a shape takes them a third of the way to 800 */
+  --ok: color-mix(in srgb, var(--radar-600) 65%, var(--radar-800)); --ok-ink: var(--radar-800);
+  --warn: var(--accent-line); --warn-ink: var(--beacon-800);
+  --bad: var(--red-700); --bad-ink: var(--red-700); --info: var(--sky-700); --info-ink: var(--sky-700);
+  --dim: var(--ink-400);
+  --fresh: var(--ok); --aged: var(--warn); --expired: var(--bad);
+  --field-line: #7d8aa5;
+  --chart-ink: #3a4763; --chart-grid: rgba(11, 18, 32, 0.12);
+  --chart-1: #2f5bd3; --chart-2: #b86e00; --chart-3: #0a8a70; --chart-4: #8b4fd1; --chart-5: #c0397a; --chart-6: #4a5874; --chart-7: #0e7c9a; --chart-8: #7a5c00;
   --claude: #d97757; --codex: #10a37f; --claude-ink: #9c4429; --codex-ink: #056b4f;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0e121a; --panel: #171c26; --bar: #131821; --ink: #e8ecf3; --muted: #97a1b3; --line: #262e3c;
-    --accent: #8ea2ff; --on-accent: #0c1438;
-    --chart-ink: #b8c2d0; --chart-grid: rgba(150, 160, 175, 0.22);
+    color-scheme: dark;
+    --bg: var(--night); --panel: var(--ink-800); --panel-2: var(--ink-700); --bar: var(--ink-900);
+    --ink: #e8edf7; --ink-2: var(--ink-200); --muted: var(--ink-300); --line: #1d2a44; --line-strong: var(--ink-600);
+    --accent-ink: var(--beacon-400); --accent-line: var(--beacon-400);
+    --link: var(--sky-400); --focus: var(--beacon-400);
+    --ok: var(--radar-400); --ok-ink: var(--radar-400); --warn: var(--beacon-400); --warn-ink: var(--beacon-400);
+    --bad: var(--red-400); --bad-ink: var(--red-400); --info: var(--sky-400); --info-ink: var(--sky-400);
+    --dim: var(--ink-300);
+    --field-line: #5b6b8c;
+    --chart-ink: var(--ink-200); --chart-grid: rgba(194, 203, 221, 0.12);
+    --chart-1: #7aa2ff; --chart-2: #ffb547; --chart-3: #4de3c1; --chart-4: #c99bf0; --chart-5: #ff8fb8; --chart-6: #8d9bb8; --chart-7: #5fd4e6; --chart-8: #e0d07a;
     --claude-ink: #e5896a; --codex-ink: #1fb489;
   }
 }
@@ -26,11 +70,11 @@
 .prov-claude { --prov: var(--claude); --prov-ink: var(--claude-ink); }
 .prov-codex { --prov: var(--codex); --prov-ink: var(--codex-ink); }
 html { background: var(--bg); }
-body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.5 var(--font-body); font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; }
 .usage-head { display: flex; align-items: center; gap: 12px; padding: 12px 16px; padding-top: max(12px, env(safe-area-inset-top)); }
-.usage-head a { color: var(--accent); text-decoration: none; }
+.usage-head a { color: var(--ink); text-decoration: none; }
 .usage-brand { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
-.usage-brand img { border-radius: 6px; }
+.usage-brand img { display: block; }
 .usage-head h1 { font-size: 18px; margin: 0; }
 .lab-usage { padding: 0 16px 32px; max-width: clamp(1100px, 92vw, 1680px); margin: 0 auto; }
 .usage-tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 6px; }
@@ -38,7 +82,7 @@ body { margin: 0; color: var(--ink); background: var(--bg); font: 15px/1.45 syst
 .tab.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
 .usage-filters { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: end; margin: 10px 0; }
 .filter { display: flex; flex-direction: column; font-size: 12px; color: var(--muted); }
-.filter select, .filter input { font: inherit; font-size: 14px; padding: 5px 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+.filter select, .filter input { font: inherit; font-size: 14px; padding: 5px 6px; color: var(--ink); background: var(--panel); border: 1px solid var(--field-line); border-radius: var(--radius-xs); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 12px 0; }
 .panel h2 { font-size: 15px; margin: 0 0 8px; }
 .panel h3 { font-size: 13px; margin: 12px 0 4px; color: var(--muted); font-weight: 600; }
@@ -73,9 +117,9 @@ tr.clickable { cursor: pointer; }
 tr.clickable:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .timeline { display: flex; height: 18px; border-radius: 4px; overflow: hidden; border: 1px solid var(--line); }
 .seg { min-width: 2px; background: var(--line); }
-.seg-working { background: var(--accent); }
-.seg-waiting_for_input { background: var(--aged); }
-.seg-idle { background: var(--fresh); }
-.seg-starting { background: #8a95a5; }
-.seg-ended { background: var(--expired); }
+.seg-working { background: var(--ok); }
+.seg-waiting_for_input { background: var(--warn); }
+.seg-idle { background: var(--dim); }
+.seg-starting { background: var(--dim); }
+.seg-ended { background: var(--line-strong); }
 @media (min-width: 800px) { .lab-usage .panel > .chart { max-width: 100%; } }

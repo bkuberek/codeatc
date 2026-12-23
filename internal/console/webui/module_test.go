@@ -224,7 +224,7 @@ func TestTheUIIsAnInstallableApp(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw.Body), &manifest); err != nil {
 		t.Fatal(err)
 	}
-	if manifest.Name != "CodeATC" || manifest.ShortName != "Lab" || manifest.StartURL != "/" || manifest.Scope != "/" || manifest.Display != "standalone" {
+	if manifest.Name != "CodeATC" || manifest.ShortName != "CodeATC" || manifest.StartURL != "/" || manifest.Scope != "/" || manifest.Display != "standalone" {
 		t.Errorf("manifest = %+v", manifest)
 	}
 	maskable := map[string]bool{}
@@ -238,6 +238,15 @@ func TestTheUIIsAnInstallableApp(t *testing.T) {
 	}
 	if !maskable["192x192"] || !maskable["512x512"] {
 		t.Errorf("maskable icons = %v, want 192 and 512", maskable)
+	}
+	// The brand's fonts, their licences and the wordmark need no session either: the sign-in page uses them.
+	for file, want := range map[string]string{
+		"inter.woff2": "font/woff2", "space-grotesk.woff2": "font/woff2", "jetbrains-mono.woff2": "font/woff2",
+		"inter-OFL.txt": "text/plain", "wordmark-on-dark.svg": "image/svg+xml",
+	} {
+		if got := u.get("/ui/brand/" + file); got.StatusCode != http.StatusOK || !strings.HasPrefix(got.Header.Get("Content-Type"), want) {
+			t.Errorf("/ui/brand/%s = %d %s, want %s", file, got.StatusCode, got.Header.Get("Content-Type"), want)
+		}
 	}
 	if page := u.get("/sign-in"); !strings.Contains(page.Body, `rel="manifest" href="/ui/brand/manifest.webmanifest"`) {
 		t.Error("the sign-in page does not link the manifest")

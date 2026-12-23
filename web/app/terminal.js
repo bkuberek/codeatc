@@ -23,7 +23,33 @@
   var WHEEL_MAX_BATCH = 6, WHEEL_WAIT_MS = 250, WHEEL_FRAME_MS = 16, LONG_PRESS_MS = 500;
   // The compose line's Enter waits ENTER_DELAY_MS behind its text (protocol.PaneEnterDelay).
   var ENTER_DELAY_MS = 700;
-  var FONT_FAMILY = 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+  var FONT_FAMILY = '"JetBrains Mono Variable", ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace';
+  // The font may wait this long to load before the terminal measures its cells; past it the fallback is measured.
+  var FONT_WAIT_MS = 1500;
+
+  // screenTheme is xterm.js's theme from the screen's tokens of the style sheets (app.css: --screen-bg, --screen-ink
+  // and --ansi-0 to --ansi-15), the one place the colours of a screen are written. A screen is Night in both themes.
+  var ANSI_NAMES = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white', 'brightBlack', 'brightRed',
+    'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'];
+  function screenTheme() {
+    var css = getComputedStyle(document.documentElement);
+    function v(name, fallback) { return css.getPropertyValue(name).trim() || fallback; }
+    var theme = { background: v('--screen-bg', '#070b14'), foreground: v('--screen-ink', '#e8edf7') };
+    theme.cursor = v('--beacon-400', '#ffb547');
+    theme.cursorAccent = theme.background;
+    theme.selectionBackground = 'rgba(122, 162, 255, 0.35)';
+    ANSI_NAMES.forEach(function (name, i) { var c = v('--ansi-' + i, ''); if (c) theme[name] = c; });
+    return theme;
+  }
+
+  // fontReady settles when the terminal font has loaded, or after FONT_WAIT_MS, whichever comes first.
+  function fontReady() {
+    if (!document.fonts || !document.fonts.load) return Promise.resolve();
+    return Promise.race([
+      document.fonts.load('14px "JetBrains Mono Variable"').catch(function () {}),
+      new Promise(function (resolve) { setTimeout(resolve, FONT_WAIT_MS); }),
+    ]);
+  }
 
   // cellRatio measures the width of a cell of the terminal font as a share of its size.
   function cellRatio() {
@@ -85,7 +111,7 @@
     var term = new root.Terminal({
       cursorBlink: true, scrollback: 5000, fontSize: defaultFont, fontFamily: FONT_FAMILY,
       macOptionClickForcesSelection: true,
-      theme: { background: '#0d1117', foreground: '#e6edf3' },
+      theme: screenTheme(),
     });
     var fit = new root.FitAddon.FitAddon();
     term.loadAddon(fit);
@@ -634,5 +660,6 @@
     });
   }
 
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start); else start();
+  function boot() { fontReady().then(start); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot();
 })(window);

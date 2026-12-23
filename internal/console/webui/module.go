@@ -130,12 +130,16 @@ func appFile(name string) bool {
 	return assetPattern.MatchString(name) && !strings.HasSuffix(name, ".html") && !strings.HasSuffix(name, ".go") && name != "sw.js"
 }
 
-// brandFile is the web app manifest or one of the logo's icons: files with no data in them that a browser and its
-// installer fetch without the session cookie, so they need the owner's identity only.
+// brandFile is the web app manifest, one of the logo's icons, the wordmark, or one of the brand's fonts and its
+// licence: files with no data in them that a browser and its installer fetch without the session cookie (the sign-in
+// page uses the mark and the fonts too), so they need the owner's identity only.
 func brandFile(name string) bool {
 	switch name {
 	case "manifest.webmanifest", "favicon.svg", "favicon-32.png", "apple-touch-icon.png",
-		"icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png":
+		"icon-192.png", "icon-512.png", "icon-maskable-192.png", "icon-maskable-512.png",
+		"wordmark-on-light.svg", "wordmark-on-dark.svg",
+		"inter.woff2", "space-grotesk.woff2", "jetbrains-mono.woff2",
+		"inter-OFL.txt", "space-grotesk-OFL.txt", "jetbrains-mono-OFL.txt":
 		return true
 	}
 	return false
@@ -178,9 +182,13 @@ func writeFile(w http.ResponseWriter, files fs.FS, name string) error {
 		return err
 	}
 	contentType := mime.TypeByExtension(path.Ext(name))
-	if path.Ext(name) == ".webmanifest" {
+	switch path.Ext(name) {
+	case ".webmanifest":
 		// Not in Go's table, and a system's mime.types may not have it either.
 		contentType = "application/manifest+json"
+	case ".woff2":
+		// Nor is a font.
+		contentType = "font/woff2"
 	}
 	if contentType == "" {
 		contentType = "text/plain; charset=utf-8"

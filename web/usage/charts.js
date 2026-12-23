@@ -4,9 +4,25 @@
 (function (root) {
   'use strict';
 
-  var PALETTE = ['#2f7fd6', '#d6772f', '#2fa66a', '#a45bd6', '#c9a227', '#d63f6f', '#3fb8c9', '#7a8794', '#8a5a2b', '#5b6bd6'];
+  // The series colours are the theme's (--chart-1 to --chart-8 in usage.css, each at least 3:1 on a panel); these
+  // are the light theme's, for a page without the style sheet.
+  var PALETTE = ['#2f5bd3', '#b86e00', '#0a8a70', '#8b4fd1', '#c0397a', '#4a5874', '#0e7c9a', '#7a5c00'];
 
-  function color(i) { return PALETTE[i % PALETTE.length]; }
+  function palette() {
+    var css = root.getComputedStyle ? root.getComputedStyle(document.documentElement) : null;
+    return PALETTE.map(function (fallback, i) { return (css && css.getPropertyValue('--chart-' + (i + 1)).trim()) || fallback; });
+  }
+  function color(i) { var p = palette(); return p[i % p.length]; }
+
+  // theme is the ink, grid and font of a chart's axes, from the theme of the element it is drawn in.
+  function theme(el) {
+    var css = getComputedStyle(el);
+    return {
+      ink: css.getPropertyValue('--chart-ink').trim() || css.color,
+      grid: css.getPropertyValue('--chart-grid').trim() || 'rgba(128,128,128,0.25)',
+      font: '11px ' + (css.getPropertyValue('--font-body').trim() || 'system-ui, sans-serif'),
+    };
+  }
 
   // seriesColor is the colour of series i: the one opts.colors gives it, else the palette's.
   function seriesColor(opts, i) { return (opts.colors && opts.colors[i]) || color(i); }
@@ -71,9 +87,15 @@
     }));
     var data = [opts.xs.map(function (t) { return t / 1000; })].concat(opts.ys);
     var chart = { onCursor: function () {} };
+    var t = theme(body);
+    function axis(more) {
+      var a = { stroke: t.ink, font: t.font, grid: { stroke: t.grid, width: 1 }, ticks: { stroke: t.grid, width: 1 } };
+      Object.keys(more || {}).forEach(function (k) { a[k] = more[k]; });
+      return a;
+    }
     var plot = new root.uPlot({
       width: width, height: opts.height || 220, series: series, legend: { show: false },
-      axes: [{}, { values: function (_, ticks) { return ticks.map(opts.format); }, size: 56 }],
+      axes: [axis(), axis({ values: function (_, ticks) { return ticks.map(opts.format); }, size: 56 })],
       cursor: { drag: { x: false, y: false } },
       hooks: { setCursor: [function (u) { chart.onCursor(u.cursor.idx === null || u.cursor.idx === undefined ? null : u.cursor.idx); }] }
     }, data, body);
@@ -108,11 +130,10 @@
       canvas.style.height = height + 'px';
       var g = canvas.getContext('2d');
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
-      var css = getComputedStyle(body);
-      var ink = css.getPropertyValue('--chart-ink').trim() || css.color;
-      var grid = css.getPropertyValue('--chart-grid').trim() || 'rgba(128,128,128,0.25)';
+      var t = theme(body);
+      var ink = t.ink, grid = t.grid;
       g.clearRect(0, 0, width, height);
-      g.font = '11px system-ui, sans-serif';
+      g.font = t.font;
       var w = width - pad.l - pad.r, h = height - pad.t - pad.b;
       var x0 = opts.xs[0], x1 = opts.xs[opts.xs.length - 1];
       var span = Math.max(x1 - x0, 1);

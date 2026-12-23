@@ -1,0 +1,48 @@
+# D4 Brand UI
+
+Branch `feat/brand-ui`. Specs: console-api.md ("Web UI": the installed app, "Themes and the brand", providers),
+security.md (the sign-in page's policy).
+
+## Scope
+
+Brings the CodeATC brand into the console's web UI, with a light and a dark theme that follow the system. Done in
+steps, each a green commit:
+
+1. Tokens and the theme: the brand's palette and semantic roles for both themes in `web/usage/usage.css`, the fonts,
+   the logo, favicon, app icons and manifest, the `theme-color` meta tags, the sign-in page, the terminal's colours,
+   the chart colours, and a contrast test of every pair.
+2. Components and pages: navigation, tables and cards, buttons, fields, badges, dialogs, empty states and loading
+   skeletons, page by page on a desk and a phone.
+3. The demo recorder's fixes, varied start times in the demo, browser tests and screenshots in both themes, and the
+   demo recorded in both themes.
+
+## Decisions
+
+- **Screens stay Night in both themes.** The brand draws every screen (the radar, a terminal) on Night, and the
+  agents' TUIs assume a dark screen. The terminal page's bars follow the theme; the xterm.js screen and the pane's
+  text are Night with a brand-tuned ANSI palette, written once as CSS custom properties (`--screen-*`, `--ansi-*`)
+  that `terminal.js` reads, so a light screen would be a change of tokens alone.
+- **No toggle.** The owner asked for the system's scheme; the UI follows `prefers-color-scheme` and offers no switch.
+- **The three fonts are self-hosted.** The Latin subset of each variable font (Inter 48 KB, Space Grotesk 22 KB,
+  JetBrains Mono 40 KB) under `/ui/brand/`, beside its OFL text. The bytes earn their place: the recordings and a phone
+  without the brand's fonts render in DejaVu or Roboto, and the terminal's cells need a known monospace. The terminal
+  waits up to 1.5 s for JetBrains Mono before it measures a cell.
+- **Fonts, the wordmark and the licences need no session**, like the icons: the sign-in page uses them.
+- **Light shapes take Radar and Beacon a third of the way toward 800.** Radar 600 and Beacon 600, the brand's shape
+  colours on light, are 2.8:1 and 2.6:1 on Paper, short of the 3:1 a state dot or a focus ring needs.
+- **Field borders get their own role,** `--field-line`, at 3:1, so a field is visible without its label; the
+  dividers stay light.
+- **The artifact frame stays white** in both themes: its page is its author's, and nothing of the console's styles
+  crosses the sandbox.
+- **`render-icons.sh` falls back to CairoSVG through `uvx`** when `rsvg-convert` is missing.
+
+## Tests
+
+- `node --test web/app/*.test.js`: `theme.test.js` resolves both themes from the style sheets and checks text at
+  4.5:1 and meaningful shapes at 3:1 (states, badges on their tints, the tab bar, chart series, ANSI colours on Night,
+  every project hue from 35 to 324 degrees, the preset colours, the providers' labels).
+- `go test ./internal/console/...`: the brand files, fonts and licences are served without a session, with their types.
+
+## Not done
+
+Steps 2 and 3 land in the next commits.

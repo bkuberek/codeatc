@@ -57,8 +57,7 @@
     var title = h('div', { class: 'bar-title' });
     app.appendChild(h('header', { class: 'topbar' },
       back,
-      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' },
-        h('img', { class: 'brand-logo', src: '/ui/brand/favicon.svg', alt: '', width: '28', height: '28' }), h('span', { class: 'brand-name', text: 'CodeATC' })),
+      h('a', { class: 'brand', href: '#/', 'aria-label': 'CodeATC' }, UI.brandMark(28), UI.brandWordmark()),
       title, h('span', { class: 'grow' }), liveDot, login,
       h('button', { class: 'btn small signout', type: 'button', text: 'Sign out', onclick: signOut })));
 
@@ -66,7 +65,7 @@
     var nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, NAV.map(function (n) {
       var badge = h('span', { class: 'nav-badge hidden' });
       badges[n[2]] = [badge];
-      var a = h('a', { href: n[0] }, n[1], badge);
+      var a = h('a', { href: n[0] }, UI.icon(n[2]), h('span', { text: n[1] }), badge);
       navLinks[n[2]] = a;
       return a;
     }));
@@ -99,7 +98,7 @@
       });
       UI.sheet('More', h('div', { class: 'sheet-menu' },
         h('div', { class: 'sheet-account' },
-          h('img', { class: 'brand-logo', src: '/ui/brand/favicon.svg', alt: '', width: '36', height: '36' }),
+          UI.brandMark(36),
           h('div', { class: 'grow' }, h('strong', { text: 'CodeATC' }), h('div', { class: 'sub', text: login.textContent ? 'Signed in as ' + login.textContent : '' }))),
         h('nav', { class: 'sheet-list', 'aria-label': 'More sections' }, items),
         h('button', { class: 'sheet-item danger-text', type: 'button', onclick: signOut }, UI.icon('signout'), h('span', { class: 'grow', text: 'Sign out' }))));
