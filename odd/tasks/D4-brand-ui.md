@@ -36,6 +36,11 @@ steps, each a green commit:
   crosses the sandbox.
 - **`render-icons.sh` falls back to CairoSVG through `uvx`** when `rsvg-convert` is missing.
 
+- **A list is a card on a desk** and stays the phone's cards on a phone; a table inside a panel, a dialog or a message
+  keeps no card of its own. A row's actions are quiet (no border) until the pointer reaches them, so a list of twenty
+  sessions reads as titles and states, not as eighty buttons.
+- **Loading is a skeleton** of three shimmering rows with a hidden "Loading…" for screen readers.
+
 ## Tests
 
 - `node --test web/app/*.test.js`: `theme.test.js` resolves both themes from the style sheets and checks text at
@@ -45,4 +50,4 @@ steps, each a green commit:
 
 ## Not done
 
-Steps 2 and 3 land in the next commits.
+Step 3 lands in the next commit.

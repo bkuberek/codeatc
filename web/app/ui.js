@@ -438,7 +438,12 @@
   }
 
   function errorBox(err) { return h('p', { class: 'error', role: 'alert', text: messageOf(err) }); }
-  function loading() { return h('p', { class: 'note', text: 'Loading…' }); }
+  // loading is the placeholder of a view or a panel while it reads: three shimmering rows, which a screen reader
+  // announces as "Loading…".
+  function loading() {
+    return h('div', { class: 'skeleton', role: 'status' }, h('span', { class: 'sr-only', text: 'Loading…' }),
+      h('span', { class: 'skeleton-row', 'aria-hidden': 'true' }), h('span', { class: 'skeleton-row', 'aria-hidden': 'true' }), h('span', { class: 'skeleton-row', 'aria-hidden': 'true' }));
+  }
 
   // run shows the outcome of a button's call as a toast, and answers whether it worked.
   function run(promise, okMessage) {
