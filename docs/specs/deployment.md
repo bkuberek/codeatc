@@ -11,7 +11,7 @@ Each machine that runs agent sessions needs tmux and at least one of Claude Code
 
 ## Releases
 
-This repository publishes releases with GoReleaser from GitHub Actions on each `v*` tag:
+This repository publishes a release with GoReleaser from GitHub Actions each time a merge to `main` passes CI and holds a `feat`, `fix`, `perf` or breaking commit ([versioning.md](./versioning.md)). The workflow tags the commit `v<version>`, and GoReleaser builds the release from that tag:
 
 - Archives for `darwin/arm64`, `darwin/amd64`, `linux/amd64`, and `linux/arm64`, named `codeatc_<version>_<os>_<arch>.tar.gz` (`<version>` without the tag's `v`), each holding `atc-tower`, `atcd`, `atc` and `lab` (a symbolic link to `atc`, [Renamed from Lab Console](#renamed-from-lab-console)) at the archive root, plus `checksums.txt`.
 - The web UI is embedded in `atc-tower`, so there are no separate assets.

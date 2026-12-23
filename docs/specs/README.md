@@ -21,6 +21,7 @@ These specs define how CodeATC meets the [product requirements](../PRD.md). Star
 | [metrics.md](./metrics.md) | The OTLP receiver in `atcd`, usage rollups, subscription windows, console charts |
 | [security.md](./security.md) | Access, credentials, and guardrails |
 | [demo.md](./demo.md) | `atc-tower demo`: a synthetic console, six invented machines running real `atcd`s, scripted agents in tmux, and the recorder of the website's media |
+| [versioning.md](./versioning.md) | How a merge to `main` becomes a tagged release, its GitHub release and the Homebrew formula: version rules, the workflow, the tap's token, and releasing by hand |
 | [deployment.md](./deployment.md) | Releases, commands and defaults, service units, setup and teardown, the rename from Lab Console, upgrades, and the hygiene check |
 
 Two worked examples follow the specs with placeholder machines: [local.md](../deployments/local.md) (the console and `atcd` on one machine) and [fleet-tailscale.md](../deployments/fleet-tailscale.md) (a console and several machines on a tailnet).

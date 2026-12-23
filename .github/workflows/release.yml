@@ -1,26 +1,281 @@
 name: Release
 
-on:
-  push:
-    tags: ["v*"]
+# Versions the code and publishes each release. Rules: docs/specs/versioning.md.
+#
+# 1. version: svu reads the Conventional Commits since the last tag, and when one warrants a bump
+#    this job pushes an annotated tag vX.Y.Z on the commit CI passed on. It makes no commit: main
+#    is protected, so a bot commit could not be pushed, and the version lives only in the tag.
+# 2. release: GoReleaser builds the archives from the tag and attaches them and checksums.txt to
+#    the GitHub release vX.Y.Z, whose notes it generates from the commits, grouped by type.
+# 3. homebrew: renders Formula/codeatc.rb from the release's checksums.txt and commits it to
+#    the tap, homebrew-tap in this repository's owner.
+#
+# A release is cut only after CI passes on the commit it releases. The workflow runs when a run
+# of ci.yml completes on main, and the version job goes on only when that run succeeded, was for
+# a push, and its commit is still the tip of main. A job that ci.yml skips does not fail the run.
+#
+# Release and homebrew run for the tag this run created on main. A manual run on main publishes
+# the newest tag reachable from it instead, so it repairs a failed or missing publish. It cuts a
+# release first only when CI passed on a push of the commit it runs on. Both jobs skip what is
+# already done: a release that has its files keeps them, and an unchanged formula is not
+# committed.
+#
+# The tag is pushed with GITHUB_TOKEN, never a personal access token. Events caused by
+# GITHUB_TOKEN do not start new workflow runs (workflow_dispatch and repository_dispatch
+# excepted), so the tag starts no run of this workflow or of any other, and no loop is possible:
+# https://docs.github.com/en/actions/concepts/security/github_token
+# For the same reason a workflow triggered by the tag or the release would never run, so
+# publishing is part of this workflow. Only the homebrew job is in the production environment,
+# which holds HOMEBREW_TAP_GITHUB_TOKEN, the one secret that can push to the tap, and allows
+# deployments from main only.
+#
+# A workflow_run run uses this file as it is on the default branch and gets the write
+# permissions below whatever started it, so it must never check out or run code from a fork or
+# a pull request. `branches: [main]` keeps out CI runs of other branches, and the version job's
+# `event == 'push'` keeps out those of pull requests, a fork's branch named main included: a push
+# to main is the only CI run that leads here, and it is of this repository's main.
+# https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
 
-permissions:
-  contents: write
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+# A run that can release waits for the one in progress instead of cancelling it, so two runs
+# never race on the tag. A workflow_run run's github.ref is the default branch, so it shares the
+# group with a manual run on main. GitHub keeps one pending run per group and cancels the pending
+# one when another arrives, so a run the version job's condition rules out (a failed CI run, a
+# pull request's) gets a group of its own and never displaces one that can release. The
+# condition here is the version job's.
+concurrency:
+  group: >-
+    ${{ (github.event_name == 'workflow_dispatch'
+    || (github.event.workflow_run.conclusion == 'success'
+    && github.event.workflow_run.event == 'push'))
+    && format('release-{0}', github.ref)
+    || format('release-skip-{0}', github.run_id) }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
 
 jobs:
-  release:
+  version:
+    # A CI run that passed on a push to main, or a manual run. A failed, cancelled or pull
+    # request CI run versions nothing.
+    if: >-
+      github.event_name == 'workflow_dispatch'
+      || (github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read # to list the CI runs of a commit, on a manual run
+      contents: write # the tag
+    outputs:
+      tag: ${{ steps.publish.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      # The branch, not a detached commit, so that a manual run on another branch is recognised
+      # as one. In a workflow_run run, github.ref_name is the default branch. The credentials
+      # stay for the tag's push, which is this job's only write.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-go@v7
+          ref: ${{ github.ref_name }}
+
+      # The commit CI passed on is versioned only while it is the tip of the branch. When main
+      # has moved past it, this run versions nothing: the newer commit's own CI run versions
+      # both once it passes, since the next version counts every commit since the last tag.
+      # A manual run versions the commit it was started on, whatever reached the branch while it
+      # was queued, and bumps only when a CI run of a push of that commit to the branch passed.
+      # Otherwise it only publishes the newest tag, which repairs a publish.
+      - name: Pin the branch to the commit this run is for
+        id: pin
+        env:
+          EVENT: ${{ github.event_name }}
+          CI_SHA: ${{ github.event.workflow_run.head_sha }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          if [ "$EVENT" = workflow_run ]; then
+            tip=$(git rev-parse HEAD)
+            if [ "$tip" != "$CI_SHA" ]; then
+              echo "CI passed on $CI_SHA, but the branch is at $tip now: its CI run versions it"
+              echo "current=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            bump=true
+          else
+            git reset --hard "$GITHUB_SHA"
+            passed='any(.[]; .conclusion == "success")'
+            if ci=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME" \
+                --event push --limit 100 --json conclusion --jq "$passed") && [ "$ci" = true ]; then
+              bump=true
+            else
+              echo "CI has not passed on $GITHUB_SHA: no new release, the newest tag is published"
+              bump=false
+            fi
+          fi
+          echo "current=true" >> "$GITHUB_OUTPUT"
+          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.pin.outputs.bump == 'true'
         with:
           go-version-file: go.mod
-      - uses: goreleaser/goreleaser-action@v7
+          cache: false
+
+      # Only main is a release branch: on any other ref (a manual run from a feature branch)
+      # this makes no tag. svu prints the current tag when no commit since it warrants a bump:
+      # feat bumps the minor version, fix and perf the patch, a breaking change the minor while
+      # the major version is 0 (--v0) and the major from 1.0.0, and every other type nothing. With
+      # no tag at all, the first release is v0.3.0. The module is pinned by version, and go
+      # checks its hash against the checksum database.
+      - name: Tag the commit when one since the last tag warrants a release
+        if: steps.pin.outputs.bump == 'true' && github.ref == 'refs/heads/main'
+        run: |
+          current=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          if [ -z "$current" ]; then
+            next=v0.3.0
+          else
+            next=$(go run github.com/caarlos0/svu/v3@v3.4.4 next --v0 --tag.mode current)
+          fi
+          if [ "$next" = "$current" ]; then
+            echo "No commit since $current warrants a release"
+            exit 0
+          fi
+          echo "$current -> $next"
+          git -c user.name="github-actions[bot]" \
+            -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            tag --annotate --message "$next" "$next" HEAD
+          git push origin "refs/tags/$next"
+
+      # An empty tag publishes nothing. After a tag was made, it points at HEAD; a run on a
+      # commit that is tagged already, such as a rerun, publishes that tag again, and the jobs
+      # below skip what is done.
+      - name: Choose the tag to publish
+        id: publish
+        if: steps.pin.outputs.current == 'true' && github.ref == 'refs/heads/main'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = workflow_dispatch ]; then
+            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          else
+            tag=$(git tag --points-at HEAD --list 'v[0-9]*' --sort=-version:refname | head -n 1)
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Tag to publish: ${tag:-none}"
+
+  release:
+    needs: version
+    if: needs.version.outputs.tag != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # the release and its files
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # The release is built from the tag, with the tag's own .goreleaser.yaml.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ needs.version.outputs.tag }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      # Skips a release that has its four archives and its checksums, so that a rerun, or a manual
+      # run, builds nothing twice. A release with some of its files, from an upload that stopped,
+      # is built again and its files replaced.
+      - name: Check whether the release is complete
+        id: state
+        run: |
+          complete='([.assets[].name] | map(select(endswith(".tar.gz"))) | length) == 4 and any(.assets[].name; . == "checksums.txt")'
+          done=$(gh release view "$TAG" --json assets --jq "$complete" 2>/dev/null || true)
+          if [ "$done" = true ]; then
+            echo "$TAG already has its files"
+            echo "complete=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        if: steps.state.outputs.complete != 'true'
+        with:
+          go-version-file: go.mod
+
+      # GoReleaser builds every archive from the tag, creates the GitHub release with notes from
+      # the commits since the previous tag, grouped by type, and uploads the archives and
+      # checksums.txt (.goreleaser.yaml).
+      - name: Build the release and upload its files with GoReleaser
+        if: steps.state.outputs.complete != 'true'
+        uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
-          version: "~> v2"
+          version: v2.20.6
           args: release --clean
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GORELEASER_CURRENT_TAG: ${{ needs.version.outputs.tag }}
+
+  homebrew:
+    needs: [version, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    # The tap's token is a secret of this environment, which allows deployments from main only.
+    environment: production
+    permissions:
+      contents: read # the release's checksums.txt, which is public
+    env:
+      TAG: ${{ needs.version.outputs.tag }}
+    steps:
+      # The formula's template and script come from the commit this run is for.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The formula hashes the archives the release serves, not a rebuild of them.
+      - name: Download the release's checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release download "$TAG" --repo "$GITHUB_REPOSITORY" --dir assets --pattern checksums.txt
+
+      - name: Render the formula
+        run: |
+          sh scripts/homebrew-formula.sh assets/checksums.txt dist/Formula/codeatc.rb
+          if ! grep -q "^  version \"${TAG#v}\"$" dist/Formula/codeatc.rb; then
+            echo "::error::The formula's version is not ${TAG#v}"
+            exit 1
+          fi
+          ruby -c dist/Formula/codeatc.rb
+
+      # The tap is shared with other tools, so this writes Formula/codeatc.rb and nothing else.
+      - name: Commit the formula to the tap
+        env:
+          TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning title=Homebrew tap::HOMEBREW_TAP_GITHUB_TOKEN is not set in the production environment, so the formula was not committed to the owner's homebrew-tap. The release is published; docs/specs/versioning.md describes the formula by hand."
+            exit 0
+          fi
+          path="repos/$GITHUB_REPOSITORY_OWNER/homebrew-tap/contents/Formula/codeatc.rb"
+          content=$(base64 -w0 dist/Formula/codeatc.rb)
+          current=$(GH_TOKEN=$TAP_TOKEN gh api "$path" --jq '.sha + " " + (.content | gsub("\n"; ""))' 2>/dev/null || true)
+          sha=${current%% *}
+          case $sha in
+          *[!0-9a-f]* | "") sha= ;;
+          esac
+          if [ -n "$sha" ] && [ "${current#* }" = "$content" ]; then
+            echo "Formula/codeatc.rb is already at $TAG"
+            exit 0
+          fi
+          args=(--method PUT "$path" -f "message=codeatc ${TAG#v}" -f "content=$content")
+          if [ -n "$sha" ]; then
+            args+=(-f "sha=$sha")
+          fi
+          GH_TOKEN=$TAP_TOKEN gh api "${args[@]}" --jq '"Committed " + .commit.html_url'
