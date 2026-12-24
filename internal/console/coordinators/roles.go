@@ -527,6 +527,9 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			return terminal.LaunchRequest{}, machine, protocol.Invalid("a coordinator's role launch provider must be claude or codex")
 		}
 		if !r.CoordinatorChooses {
+			if r.Provider == protocol.ProviderRandom && in.Provider != "" && !in.resolvedProvider {
+				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s picks its provider at random; omit provider when coordinator_chooses is false", r.Slug)
+			}
 			if in.resolvedProvider && r.Provider == protocol.ProviderRandom && protocol.ValidProvider(in.Provider) {
 				provider = in.Provider
 			} else {

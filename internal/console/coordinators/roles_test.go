@@ -651,3 +651,33 @@ func TestRandomRoleApprovalKeepsResolvedProvider(t *testing.T) {
 		t.Fatalf("approved = %+v %v", s, err)
 	}
 }
+
+func TestRandomRoleRefusesNamedCoordinatorProviderBeforeDrawing(t *testing.T) {
+	for pick, resolved := range []string{"claude", "codex"} {
+		t.Run(resolved, func(t *testing.T) {
+			var draws atomic.Int64
+			r := newRig(t, coordinators.WithRoleRandomSource(func(int) int { draws.Add(1); return pick }))
+			alpha := r.machine("alpha", protocol.FeatureRoles)
+			p := roleProject(r, "example", "autonomous", nil)
+			coord := r.coordinator(alpha, p.ID)
+			r.role("example", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "example", "provider": "random"})
+			for _, named := range []string{"claude", "codex"} {
+				_, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", Provider: named})
+				if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "picks its provider at random") {
+					t.Fatalf("provider %s with draw %s = %v", named, resolved, err)
+				}
+			}
+			if draws.Load() != 0 {
+				t.Fatalf("refused launches drew %d times", draws.Load())
+			}
+			reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := r.st.GetSession(t.Context(), reply.LaneID)
+			if err != nil || session.Provider != resolved || draws.Load() != 1 {
+				t.Fatalf("omitted provider = %+v, %v; draws %d", session, err, draws.Load())
+			}
+		})
+	}
+}
