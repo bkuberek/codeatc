@@ -1,3 +1,6 @@
+---
+status: landed
+---
 # F6 The Work page
 
 Branch `feat/radar-view`. Specs: work.md ("The Work page", "On the project list"), console-api.md ("Web UI", "Work in the UI", "Tests of the UI").

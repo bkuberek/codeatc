@@ -11,9 +11,10 @@ The capabilities the phases start from (discovery, launching and attaching, mess
 | **A. Settings and access** | Done | Bootstrap settings in the environment and runtime settings in the database, with a Settings page and API; time zone, worker caps, the coordinator machine and the memory floor out of the code; the `local` access provider with the Host check; tracker and memory columns with `none` and `beads`; the split coordinator brief | The generic hygiene check passes over `cmd/` and `internal/`. A project with tracker `none` runs a supervised coordinator cycle |
 | **B. Storage** | Done | The store on `database/sql` with a dialect; the SQLite backend and its migrations; Postgres migrations for the portable schema; the schema-equivalence test; the contract suite on both backends in CI; the lock file; nightly SQLite backups; `db copy` | The full suite passes on SQLite and on Postgres. A copy from Postgres to SQLite starts a console with the same sessions, projects, messages and usage |
 | **C. Local mode and setup** | Done | `atc-tower setup local`, `atc-tower setup console`, `atcd setup`, `teardown`; service templates; [local.md](./deployments/local.md); a CI job that runs `setup local` on Linux with a fake agent CLI | CI runs `setup local`, a rerun, a restart and `teardown --purge` against a real systemd user manager. The local mode release checks below are part of v0.3.0's gate |
-| **D. Publish** | In progress | D1: the rename to CodeATC with its compatibility layer. D2: everything else the public repository needs (below) | The checklist in D2 is complete, the hygiene check passes over the whole tree with the private denylist, and v0.3.0 is released from the public repository |
+| **D. Publish** | Done | D1: the rename to CodeATC with its compatibility layer. D2: everything else the public repository needs (below) | The checklist in D2 is complete, the hygiene check passes over the whole tree with the private denylist, and v0.3.0 is released from the public repository |
 | **E. More trackers** | Future | `github`, `linear`, `youtrack` and `jira` brief fragments, readers and issue patterns ([proposal 0003](./proposals/0003-trackers-and-work.md)) | A GitHub, a Linear, a YouTrack and a Jira project each run a supervised coordinator cycle |
 | **F. More access** | Future | The `proxy-header` access provider and a fleet example behind an authenticating reverse proxy | A fleet without Tailscale passes the fleet release checks below |
+| **G. Work board** | In progress | Owner blockers with answers on the board, swimlanes by lane, landed items hidden past 7 days, the head commit with a stale badge ([odd/tasks](../odd/tasks/), G1 to G4) | A ledger project and a task-files project run a week from the board alone |
 
 ### D1: rename (done)
 
@@ -35,7 +36,7 @@ The binaries are `atc-tower`, `atcd` and `atc`, the module is `github.com/bkuber
 - [x] The Homebrew formula ([packaging/homebrew](../packaging/homebrew/codeatc.rb)) and the install script ([scripts/install.sh](../scripts/install.sh)), in this repository and tested.
 - [x] The tap: the release workflow commits `Formula/codeatc.rb` to the owner's `homebrew-tap` repository on each release ([versioning.md](./specs/versioning.md)).
 - [ ] `codeatc.com/install.sh`, which the owner publishes.
-- [ ] The public repository, with a clean history, at v0.3.0.
+- [x] The public repository, with a clean history, at v0.3.0.
 
 ## Release checks
 
