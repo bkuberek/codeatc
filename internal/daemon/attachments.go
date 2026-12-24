@@ -102,14 +102,14 @@ func (d *daemon) openAttachment(path string) (attachment, error) {
 	if err != nil {
 		return attachment{}, err
 	}
-	return attachment{file: opened.File, name: opened.Name, sourcePath: path}, nil
+	return attachment{file: opened.File, name: opened.Name, sourcePath: protocol.AttachmentSourcePathForHeader(path)}, nil
 }
 
 // uploadAttachments sends the files of a send to the console, and answers their IDs.
 func (d *daemon) uploadAttachments(ctx context.Context, epoch int64, from protocol.SendFrom, files []attachment) ([]string, error) {
 	uploads := make([]link.Upload, 0, len(files))
 	for _, a := range files {
-		uploads = append(uploads, link.Upload{Name: a.name, Body: a.file, SourcePath: a.sourcePath})
+		uploads = append(uploads, link.Upload{Name: a.name, Body: a.file, SourcePath: protocol.AttachmentSourcePathForHeader(a.sourcePath)})
 	}
 	return d.upload(ctx, epoch, from, uploads)
 }

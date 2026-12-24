@@ -68,3 +68,27 @@ test('text becomes numbered lines without a last empty one', () => {
   assert.deepStrictEqual(B.numbered('a\r\nb\n'), ['a', 'b']);
   assert.deepStrictEqual(B.numbered(''), ['']);
 });
+
+
+test('file links remain retryable after resolver or preview authentication failure', async () => {
+  const fs = require('node:fs'), vm = require('node:vm');
+  for (const failure of ['resolver', 'preview']) {
+    let listener, replaced = false, attempts = 0, toasts = 0;
+    const node = { addEventListener: (_name, fn) => { listener = fn; }, replaceWith: () => { replaced = true; } };
+    const window = {
+      LabUtil: { h: tag => tag === 'a' ? node : {} },
+      LabUI: { toast: () => { toasts++; } },
+      LabAPI: { resolveFile: () => { attempts++; return failure === 'resolver' ? Promise.reject({ status: attempts === 1 ? 401 : 404 }) : Promise.resolve({}); }, fileURL: () => '/example' },
+      fetch: () => Promise.resolve({ ok: false, status: attempts === 1 ? 401 : 404 }),
+    };
+    vm.runInNewContext(fs.readFileSync(__dirname + '/browse.js', 'utf8'), { window });
+    window.LabBrowse.fileLink({ lane: 'alpha' })('plan.md', 'Plan');
+    const event = { preventDefault() {}, stopPropagation() {} };
+    await listener(event);
+    assert.equal(replaced, false, failure + ' 401 replaced the link');
+    assert.equal(toasts, 1);
+    await listener(event);
+    assert.equal(attempts, 2);
+    assert.equal(replaced, true, failure + ' 404 did not show missing');
+  }
+});
