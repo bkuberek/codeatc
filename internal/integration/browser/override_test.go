@@ -316,7 +316,15 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	time.Sleep(300 * time.Millisecond)
+	// Wait for the redraw itself: the dismissed card says so and has lost its new ring and needs-answer border.
+	settled := `(function(){var c=[].filter.call(document.querySelectorAll('article.message'),function(a){return a.querySelector('.body').textContent===` + strconv.Quote(target) + `;})[0];
+		return String(!!c && c.textContent.indexOf('dismissed')>=0 && !c.classList.contains('unread') && !c.classList.contains('needs-answer'));})()`
+	for i := 0; eval(settled) != "true"; i++ {
+		if i == 100 {
+			t.Fatalf("the dismissed card never settled")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	after := eval(`String(Math.round(window.scrollY))`)
 	if !reread || after == "0" || after != before {
 		t.Errorf("after Dismiss the page is at scrollY %s (reread %t), want %s", after, reread, before)
@@ -331,6 +339,50 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	}
 	if got := eval(count); got != "62" {
 		t.Errorf("after Dismiss the inbox holds %s messages, want 62", got)
+	}
+	// Select a card, then Clear: the card is drawn again from the selection, unticked; the same for a card that was
+	// drawn selected and is then unticked before Clear.
+	pickState := `(function(){var a=document.querySelectorAll('article.message input.pick')[0].closest('article.message');
+		return JSON.stringify({checked:a.querySelector('input.pick').checked, selected:a.classList.contains('selected'), bar:!document.querySelector('.select-bar').classList.contains('hidden')});})()`
+	clickPick := `(function(){document.querySelectorAll('article.message input.pick')[0].click();return 'ok';})()`
+	clickClear := `(function(){var b=document.querySelector('.select-bar .select-clear');if(!b)return 'none';b.click();return 'ok';})()`
+	eval(clickPick)
+	if got := eval(pickState); got != `{"checked":true,"selected":true,"bar":true}` {
+		t.Fatalf("after ticking a card: %s", got)
+	}
+	if got := eval(clickClear); got != "ok" {
+		t.Fatalf("Clear: %s", got)
+	}
+	if got := eval(pickState); got != `{"checked":false,"selected":false,"bar":false}` {
+		t.Errorf("after Clear the ticked card = %s, want unticked and the bar hidden", got)
+	}
+	// A card drawn selected: tick it and let the list be read and drawn again (Mark all read), then untick it, tick
+	// another so the bar stays, and Clear.
+	eval(clickPick)
+	mark = w.rec.count()
+	eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Mark all read';})[0];b.click();return 'ok';})()`)
+	for i := 0; ; i++ {
+		redrawn := false
+		for _, s := range w.rec.since(mark) {
+			if s.Method == http.MethodGet && s.Path == "/v1/inbox" {
+				redrawn = true
+			}
+		}
+		if redrawn && eval(pickState) == `{"checked":true,"selected":true,"bar":true}` {
+			break
+		}
+		if i == 100 {
+			t.Fatalf("after a redraw the ticked card = %s", eval(pickState))
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	eval(clickPick)
+	eval(`(function(){document.querySelectorAll('article.message input.pick')[1].click();return 'ok';})()`)
+	if got := eval(clickClear); got != "ok" {
+		t.Fatalf("Clear: %s", got)
+	}
+	if got := eval(`String([].some.call(document.querySelectorAll('article.message'),function(a){return a.classList.contains('selected')||(a.querySelector('input.pick')||{}).checked;}))`); got != "false" {
+		t.Errorf("after the second Clear a card is still drawn selected")
 	}
 	mu.Lock()
 	defer mu.Unlock()
