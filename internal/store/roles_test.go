@@ -379,3 +379,40 @@ func TestTheSwitchesHoldRoleMessages(t *testing.T) {
 		t.Fatalf("desired while hands-off = %v, want the reviewer's and not the planner's (%s)", got, fromPlanner.ID)
 	}
 }
+
+func TestRoleProviderChoiceFields(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "example")
+	n := store.NewRole{Slug: "planner", Name: "Planner", Lifecycle: protocol.LifecycleStanding, HomeKind: protocol.HomeRepository, HomeID: *p.HomeRepositoryID, Provider: protocol.ProviderRandom, CoordinatorChooses: true}
+	if _, err := f.CreateRole(f.ctx, p.ID, n, owner); codeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("standing choice = %v", err)
+	}
+	n.Lifecycle = protocol.LifecycleOnDemand
+	r, err := f.CreateRole(f.ctx, p.ID, n, owner)
+	if err != nil || !r.CoordinatorChooses || r.Provider != "random" {
+		t.Fatalf("created = %+v %v", r, err)
+	}
+	evs, err := f.EventsOfType(f.ctx, protocol.EventRoleCreated, 0, 10)
+	if err != nil || len(evs) != 1 || jsonField(t, evs[0].Data, "coordinator_chooses") != true {
+		t.Fatalf("created event = %+v %v", evs, err)
+	}
+	standing := protocol.LifecycleStanding
+	if _, err := f.UpdateRole(f.ctx, r.ID, store.RoleUpdate{Lifecycle: &standing}, owner); codeOf(err) != protocol.CodeInvalid {
+		t.Fatalf("standing lifecycle = %v", err)
+	}
+	off := false
+	updated, err := f.UpdateRole(f.ctx, r.ID, store.RoleUpdate{Lifecycle: &standing, CoordinatorChooses: &off}, owner)
+	if err != nil || updated.CoordinatorChooses || !updated.Standing() {
+		t.Fatalf("cleared = %+v %v", updated, err)
+	}
+	evs, err = f.EventsOfType(f.ctx, protocol.EventRoleUpdated, 0, 10)
+	if err != nil || len(evs) != 1 || jsonField(t, evs[0].Data, "coordinator_chooses") != false {
+		t.Fatalf("updated event = %+v %v", evs, err)
+	}
+	if _, err := f.UpdateRole(f.ctx, r.ID, store.RoleUpdate{CoordinatorChooses: &off}, owner); err != nil {
+		t.Fatal(err)
+	}
+	if f.countEvents(t, protocol.EventRoleUpdated) != 1 {
+		t.Fatal("no-op changed role")
+	}
+}

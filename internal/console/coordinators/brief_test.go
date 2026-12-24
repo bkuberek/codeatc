@@ -217,7 +217,7 @@ func rolesData() briefData {
 		Roles: []briefRoleEntry{
 			{Slug: "notes-manager", Name: "Notes manager", Description: "Keeps the notes folder committed.", Address: "notes-manager:example", Lifecycle: "standing", CoordinatorMayStart: true},
 			{Slug: "planner", Name: "Planner", Description: "Plans tasks larger than one worker's.", Address: "planner:example", Lifecycle: "standing", CoordinatorMayStart: true},
-			{Slug: "reviewer", Name: "Reviewer", Description: "Reviews pull requests.", Address: "reviewer:example", Lifecycle: "on_demand", CoordinatorMayStart: true, Reviews: true},
+			{Slug: "reviewer", Name: "Reviewer", Description: "Reviews pull requests.", Address: "reviewer:example", Lifecycle: "on_demand", Provider: "other", Model: "review-model", CoordinatorChooses: true, CoordinatorMayStart: true, Reviews: true},
 		},
 		Reviewer: "reviewer:example",
 	}

@@ -420,7 +420,11 @@ func projectText(p protocol.ProjectSettings) string {
 		if sessions == "" {
 			sessions = "no live session"
 		}
-		fmt.Fprintf(&b, "role         %s: %s, %s, %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, sessions)
+		choice := ""
+		if r.CoordinatorChooses {
+			choice = ", coordinator chooses"
+		}
+		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), sessions)
 	}
 	if p.TrackerKind != "" {
 		fmt.Fprintf(&b, "tracker      %s %s\nmemory       %s %s\nmerging      %s\n", p.TrackerKind, orDash(p.TrackerRef), p.MemoryKind, orDash(p.MemoryRef), p.MergePolicy)

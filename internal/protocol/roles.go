@@ -13,7 +13,8 @@ const (
 	HomeRepository    = "repository"
 	HomeFolder        = "folder"
 	// ProviderOther is a role's provider: the one that did not write the work the session serves, resolved at launch.
-	ProviderOther = "other"
+	ProviderOther  = "other"
+	ProviderRandom = "random"
 
 	// MaxRoles is how many roles a project has at most, and MaxRoleSessions the most a role's max_sessions says.
 	MaxRoles           = 8
@@ -52,8 +53,10 @@ func ValidSessionRole(role string) bool { return BuiltinRole(role) || ValidRoleS
 // ValidLifecycle checks a role's lifecycle.
 func ValidLifecycle(s string) bool { return s == LifecycleStanding || s == LifecycleOnDemand }
 
-// ValidRoleProvider checks a role's provider: claude, codex or other.
-func ValidRoleProvider(s string) bool { return ValidProvider(s) || s == ProviderOther }
+// ValidRoleProvider checks a role's provider: claude, codex, other or random.
+func ValidRoleProvider(s string) bool {
+	return ValidProvider(s) || s == ProviderOther || s == ProviderRandom
+}
 
 // OtherProvider is the provider that is not p: codex for claude, and claude for anything else.
 func OtherProvider(p string) string {

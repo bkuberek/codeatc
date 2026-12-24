@@ -73,3 +73,13 @@ test('the summary names the provider, the machine and the home', () => {
   assert.equal(R.summary({ provider: 'claude', model: 'opus', lifecycle: 'standing', home: 'notes', home_kind: 'folder', machine: 'alpha' }),
     'Claude Code (opus) · on alpha · in the folder notes');
 });
+
+test('random role provider and coordinator choice round trip', function () {
+  const project = { repositories: [{ slug: 'example' }] };
+  const values = { slug: 'reviewer', name: 'Reviewer', lifecycle: 'on_demand', home: 'example', provider: 'random', coordinator_chooses: true };
+  const body = R.roleBody(values, null, project);
+  assert.equal(body.provider, 'random');
+  assert.equal(body.coordinator_chooses, true);
+  assert.match(R.summary({ ...body, home_kind: 'repository' }), /Random.*coordinator chooses/);
+  assert.equal(R.roleBody({ ...values, lifecycle: 'standing' }, body, project).coordinator_chooses, false);
+});

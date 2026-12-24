@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -514,5 +515,169 @@ func TestOnlyTheManagerWritesItsFolder(t *testing.T) {
 	}
 	if !strings.Contains(item.Prompt, "read only") {
 		t.Errorf("the worker's note does not say read only:\n%s", item.Prompt)
+	}
+}
+
+func TestCoordinatorRoleProviderAndModelChoices(t *testing.T) {
+	for _, chooses := range []bool{false, true} {
+		t.Run(map[bool]string{false: "bound", true: "chooses"}[chooses], func(t *testing.T) {
+			r := newRig(t)
+			alpha := r.machine("alpha", protocol.FeatureRoles)
+			p := roleProject(r, "example", "autonomous", nil)
+			coord := r.coordinator(alpha, p.ID)
+			r.role("example", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "example", "provider": "codex", "model": "review-model", "coordinator_chooses": chooses, "max_sessions": 5})
+			for _, in := range []protocol.LabLaunch{{Role: "reviewer", Provider: "claude"}, {Role: "reviewer", Model: "small-model"}} {
+				reply, err := alpha.launch(coord.LaneID, in)
+				if !chooses {
+					if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "binds") {
+						t.Fatalf("override = %+v, %v", reply, err)
+					}
+					continue
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				s, err := r.st.GetSession(t.Context(), reply.LaneID)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var spec protocol.LaunchItem
+				if err := json.Unmarshal(s.LaunchSpec, &spec); err != nil {
+					t.Fatal(err)
+				}
+				wantProvider, wantModel := "codex", "review-model"
+				if in.Provider != "" {
+					wantProvider = in.Provider
+				}
+				if in.Model != "" {
+					wantModel = in.Model
+				}
+				if s.Provider != wantProvider || spec.Model != wantModel {
+					t.Fatalf("override session: %+v; model %s", s, spec.Model)
+				}
+			}
+			reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			s, err := r.st.GetSession(t.Context(), reply.LaneID)
+			if err != nil || s.Provider != "codex" {
+				t.Fatalf("fallback = %+v, %v", s, err)
+			}
+			var spec protocol.LaunchItem
+			if err := json.Unmarshal(s.LaunchSpec, &spec); err != nil || spec.Model != "review-model" {
+				t.Fatalf("fallback model = %+v, %v", spec, err)
+			}
+			// Owner launches can still override either field.
+			ownerReply, err := alpha.client.LabLaunch(t.Context(), protocol.LabLaunchRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner}, LabLaunch: protocol.LabLaunch{Project: "example", Role: "reviewer", Provider: "claude", Model: "owner-model"}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ownerSession, err := r.st.GetSession(t.Context(), ownerReply.LaneID)
+			if err != nil || ownerSession.Provider != "claude" {
+				t.Fatalf("owner override = %+v %v", ownerSession, err)
+			}
+		})
+	}
+}
+
+func TestRandomRoleProviderAndStandingRestart(t *testing.T) {
+	for pick, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) {
+			var draws atomic.Int64
+			r := newRig(t, coordinators.WithRoleRandomSource(func(n int) int {
+				if n != 2 {
+					t.Errorf("random bound %d", n)
+				}
+				return (pick + int(draws.Add(1)) - 1) % 2
+			}))
+			r.machine("alpha", protocol.FeatureRoles)
+			roleProject(r, "example", "autonomous", nil)
+			r.role("example", map[string]any{"slug": "planner", "name": "Planner", "lifecycle": "standing", "home": "example", "provider": "random"})
+			got := r.do(http.MethodPost, "/v1/projects/example/roles/planner/start", nil)
+			if got.status != http.StatusCreated {
+				t.Fatalf("start = %d %s", got.status, got.body)
+			}
+			var started struct {
+				LaneID string `json:"lane_id"`
+			}
+			got.json(t, &started)
+			s := r.inPane(started.LaneID, 40)
+			if s.Provider != provider {
+				t.Fatalf("provider %s, want %s", s.Provider, provider)
+			}
+			// Pause automatic supervision while arranging a restart of the other provider.
+			r.do(http.MethodPost, "/v1/projects/example/pause", nil)
+			if _, _, err := r.st.EndSession(t.Context(), s.LaneID, store.EndParams{Reason: store.EndExited, Actor: store.SystemActor}); err != nil {
+				t.Fatal(err)
+			}
+			next := r.do(http.MethodPost, "/v1/projects/example/roles/planner/start", nil)
+			if next.status != http.StatusCreated {
+				t.Fatalf("restart = %d %s", next.status, next.body)
+			}
+			var restarted struct {
+				LaneID string `json:"lane_id"`
+			}
+			next.json(t, &restarted)
+			after, err := r.st.GetSession(t.Context(), restarted.LaneID)
+			if err != nil || after.LaneID != s.LaneID || after.Provider != provider || after.Generation != 2 || draws.Load() != 1 {
+				t.Fatalf("restart = %+v, %v", after, err)
+			}
+		})
+	}
+}
+
+func TestRandomRoleApprovalKeepsResolvedProvider(t *testing.T) {
+	var draws atomic.Int64
+	r := newRig(t, coordinators.WithRoleRandomSource(func(int) int { return int(draws.Add(1)) % 2 }))
+	alpha := r.machine("alpha", protocol.FeatureRoles)
+	p := roleProject(r, "example", "supervised", nil)
+	coord := r.coordinator(alpha, p.ID)
+	r.role("example", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "example", "provider": "random", "model": "review-model"})
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer"})
+	if err != nil || reply.Status != protocol.LabAwaitingApproval {
+		t.Fatalf("approval = %+v, %v", reply, err)
+	}
+	got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", map[string]any{})
+	if got.status != http.StatusOK {
+		t.Fatalf("approve = %d %s", got.status, got.body)
+	}
+	var approved struct {
+		LaneID string `json:"lane_id"`
+	}
+	got.json(t, &approved)
+	s, err := r.st.GetSession(t.Context(), approved.LaneID)
+	if err != nil || s.Provider != "codex" || draws.Load() != 1 {
+		t.Fatalf("approved = %+v %v", s, err)
+	}
+}
+
+func TestRandomRoleRefusesNamedCoordinatorProviderBeforeDrawing(t *testing.T) {
+	for pick, resolved := range []string{"claude", "codex"} {
+		t.Run(resolved, func(t *testing.T) {
+			var draws atomic.Int64
+			r := newRig(t, coordinators.WithRoleRandomSource(func(int) int { draws.Add(1); return pick }))
+			alpha := r.machine("alpha", protocol.FeatureRoles)
+			p := roleProject(r, "example", "autonomous", nil)
+			coord := r.coordinator(alpha, p.ID)
+			r.role("example", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "example", "provider": "random"})
+			for _, named := range []string{"claude", "codex"} {
+				_, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", Provider: named})
+				if codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "picks its provider at random") {
+					t.Fatalf("provider %s with draw %s = %v", named, resolved, err)
+				}
+			}
+			if draws.Load() != 0 {
+				t.Fatalf("refused launches drew %d times", draws.Load())
+			}
+			reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			session, err := r.st.GetSession(t.Context(), reply.LaneID)
+			if err != nil || session.Provider != resolved || draws.Load() != 1 {
+				t.Fatalf("omitted provider = %+v, %v; draws %d", session, err, draws.Load())
+			}
+		})
 	}
 }

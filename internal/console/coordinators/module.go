@@ -30,8 +30,9 @@ const DefaultTick = 5 * time.Second
 
 // Module is the coordinators feature.
 type Module struct {
-	term *terminal.Module
-	tick time.Duration
+	randomIntN func(int) int
+	term       *terminal.Module
+	tick       time.Duration
 
 	st    *store.Store
 	log   *slog.Logger
@@ -78,6 +79,12 @@ type Option func(*Module)
 
 // WithTick sets how often the module looks after the coordinators. The default is DefaultTick.
 func WithTick(d time.Duration) Option { return func(m *Module) { m.tick = d } }
+
+// WithRoleRandomSource injects the uniform index source used for random role providers.
+// The source must be safe for concurrent calls and return an index in [0, n).
+func WithRoleRandomSource(source func(int) int) Option {
+	return func(m *Module) { m.randomIntN = source }
+}
 
 // New returns the module. It launches and stops sessions through the terminal module, which the console must list
 // too.
