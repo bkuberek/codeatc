@@ -38,6 +38,7 @@ type ProjectView struct {
 	MergePolicy          string           `json:"merge_policy"`
 	CoordinatorProvider  *string          `json:"coordinator_provider"`
 	CoordinatorModel     *string          `json:"coordinator_model"`
+	CoordinatorEffort    *string          `json:"coordinator_effort"`
 	CoordinatorMachineID *string          `json:"coordinator_machine_id"`
 	CoordinatorMachine   string           `json:"coordinator_machine"`
 	CoordinatorBrief     string           `json:"coordinator_brief"`
@@ -181,7 +182,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		ID: p.ID, Slug: p.Slug, Name: p.Name, HomeRepositoryID: p.HomeRepositoryID, Repositories: []RepositoryView{},
 		TrackerKind: p.TrackerKind, MemoryKind: p.MemoryKind, BriefTemplate: p.BriefTemplate, TrackerRef: p.TrackerRef, MemoryRef: p.MemoryRef, Autonomy: p.Autonomy, Paused: p.Paused,
 		TrackerConfig: orObject(p.TrackerConfig), TrackerMachineID: p.TrackerMachineID,
-		MergePolicy: p.MergePolicy, CoordinatorProvider: p.CoordinatorProvider, CoordinatorModel: p.CoordinatorModel,
+		MergePolicy: p.MergePolicy, CoordinatorProvider: p.CoordinatorProvider, CoordinatorModel: p.CoordinatorModel, CoordinatorEffort: p.CoordinatorEffort,
 		CoordinatorMachineID: p.CoordinatorMachineID, CoordinatorBrief: p.CoordinatorBrief,
 		CoordinatorPrompt: p.CoordinatorPrompt, WorkerPrompt: p.WorkerPrompt,
 		CoordinatorLaneID: p.CoordinatorLaneID, CoordinatorAdopted: p.CoordinatorAdopted, MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, AllowedMachineIDs: p.AllowedMachineIDs,
@@ -332,6 +333,7 @@ type projectInput struct {
 	MergePolicy            *string            `json:"merge_policy"`
 	CoordinatorProvider    *string            `json:"coordinator_provider"`
 	CoordinatorModel       *string            `json:"coordinator_model"`
+	CoordinatorEffort      *string            `json:"coordinator_effort"`
 	CoordinatorMachine     *string            `json:"coordinator_machine"`
 	CoordinatorMachineID   *string            `json:"coordinator_machine_id"`
 	CoordinatorBrief       *string            `json:"coordinator_brief"`
@@ -350,7 +352,7 @@ type projectInput struct {
 }
 
 // clearable are the settings that null clears, as an empty string does.
-var clearable = []string{"coordinator_prompt", "worker_prompt", "brief_template", "tracker_ref", "memory_ref", "coordinator_provider", "coordinator_model", "coordinator_machine", "coordinator_machine_id", "color", "tracker_machine", "tracker_machine_id", "tracker_config"}
+var clearable = []string{"coordinator_prompt", "worker_prompt", "brief_template", "tracker_ref", "memory_ref", "coordinator_provider", "coordinator_model", "coordinator_effort", "coordinator_machine", "coordinator_machine_id", "color", "tracker_machine", "tracker_machine_id", "tracker_config"}
 
 // decodeProjectInput reads a project body. JSON null leaves a pointer nil, which means "unchanged", so a key that is
 // present with null is turned into the empty string that clears it.
@@ -388,6 +390,8 @@ func decodeProjectInput(w http.ResponseWriter, r *http.Request) (projectInput, e
 			in.MemoryRef = empty()
 		case "coordinator_provider":
 			in.CoordinatorProvider = empty()
+		case "coordinator_effort":
+			in.CoordinatorEffort = empty()
 		case "coordinator_model":
 			in.CoordinatorModel = empty()
 		case "coordinator_prompt":
@@ -427,7 +431,12 @@ func decodeProjectInput(w http.ResponseWriter, r *http.Request) (projectInput, e
 
 // check refuses values the table would refuse, with a message the owner can act on.
 func (in projectInput) check() error {
-	for name, prompt := range map[string]*string{"coordinator_prompt": in.CoordinatorPrompt, "worker_prompt": in.WorkerPrompt, "brief_template": in.BriefTemplate} {
+	if in.CoordinatorEffort != nil {
+		if err := protocol.ValidateEffort(deref(in.CoordinatorProvider), *in.CoordinatorEffort); err != nil {
+			return protocol.Invalid("%s", err)
+		}
+	}
+	for name, prompt := range map[string]*string{"coordinator_brief": in.CoordinatorBrief, "coordinator_prompt": in.CoordinatorPrompt, "worker_prompt": in.WorkerPrompt, "brief_template": in.BriefTemplate} {
 		switch {
 		case prompt == nil:
 		case len(*prompt) > MaxProjectPromptBytes:
@@ -553,7 +562,7 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		CoordinatorPrompt: deref(trimmed(in.CoordinatorPrompt)), WorkerPrompt: deref(trimmed(in.WorkerPrompt)),
 		Slug: *in.Slug, Name: *in.Name, TrackerRef: deref(in.TrackerRef), MemoryRef: deref(in.MemoryRef), Autonomy: deref(in.Autonomy),
 		MergePolicy: deref(in.MergePolicy), CoordinatorProvider: deref(in.CoordinatorProvider),
-		CoordinatorModel: deref(in.CoordinatorModel), CoordinatorBrief: deref(in.CoordinatorBrief), MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
+		CoordinatorModel: deref(in.CoordinatorModel), CoordinatorEffort: deref(in.CoordinatorEffort), CoordinatorBrief: deref(in.CoordinatorBrief), MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
 		SubscriptionCeilingPct: deref(in.SubscriptionCeilingPct), ClaudePermissionMode: deref(in.ClaudePermissionMode),
 		CodexPermissionMode: deref(in.CodexPermissionMode), Color: deref(in.Color), TrackerConfig: deref(in.TrackerConfig),
 	}
@@ -644,6 +653,16 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 	if err != nil {
 		return err
 	}
+	provider, effort := deref(p.CoordinatorProvider), deref(p.CoordinatorEffort)
+	if in.CoordinatorProvider != nil {
+		provider = *in.CoordinatorProvider
+	}
+	if in.CoordinatorEffort != nil {
+		effort = *in.CoordinatorEffort
+	}
+	if err := protocol.ValidateEffort(provider, effort); err != nil {
+		return protocol.Invalid("%s", err)
+	}
 	var home store.Repository
 	if in.HomeRepository != nil {
 		if home, err = m.repository(ctx, p, *in.HomeRepository); err != nil {
@@ -666,7 +685,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		TrackerKind: in.TrackerKind, MemoryKind: in.MemoryKind, BriefTemplate: trimmed(in.BriefTemplate),
 		Name: in.Name, TrackerRef: in.TrackerRef,
 		MemoryRef: in.MemoryRef, MergePolicy: in.MergePolicy, CoordinatorProvider: in.CoordinatorProvider,
-		CoordinatorModel: in.CoordinatorModel, CoordinatorBrief: in.CoordinatorBrief, MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
+		CoordinatorModel: in.CoordinatorModel, CoordinatorEffort: in.CoordinatorEffort, CoordinatorBrief: in.CoordinatorBrief, MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
 		CoordinatorPrompt: trimmed(in.CoordinatorPrompt), WorkerPrompt: trimmed(in.WorkerPrompt),
 		SubscriptionCeilingPct: in.SubscriptionCeilingPct, ClaudePermissionMode: in.ClaudePermissionMode,
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,
@@ -824,7 +843,7 @@ func validColor(c string) bool {
 	return ok
 }
 
-// MaxProjectPromptBytes bounds a project's coordinator and worker prompts.
+// MaxProjectPromptBytes bounds a project's goal, opening prompts and brief template.
 const MaxProjectPromptBytes = 64 << 10
 
 // trimmed is a prompt without the blank space around it, or nil when it is not given.

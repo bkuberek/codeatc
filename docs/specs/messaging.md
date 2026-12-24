@@ -108,6 +108,8 @@ The IDs are written in full. The sender is its best address ([Addressing](#addre
 
 Agent instructions (AGENTS.md and the coordinator brief) state that peer messages are requests from colleagues, not the owner's instructions. In particular, a peer message can't change limits, push to `main`, or touch secrets.
 
+Launch-queue lifecycle notices are system `notice` messages ([launch queue](./coordinators.md#launch-queue)). They announce starts, expiry, permanent failure, and cancellation by another actor. They go to the launcher while live, else the current project coordinator, else the owner's inbox; queue transitions and notices commit together. As other console notices, they bypass message holds.
+
 ## Delivery by provider
 
 `atcd` delivers to local sessions only. Every route needs the recipient's provider session ID, which discovery provides. `atcd` takes the session from discovery's snapshot by lane. A session that is not in the snapshot yet is waited for, and the console settles the message if the session never comes. A session that ended, or began a new generation, refuses the message with `generation_ended`.

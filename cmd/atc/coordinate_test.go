@@ -167,7 +167,7 @@ func TestMCPCoordinatorTools(t *testing.T) {
 	answers := mcpRun(t,
 		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18"}}`,
 		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_hosts","arguments":{}}}`,
-		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"beta","provider":"codex","beads_issue":"al-3","branch":"al-3-fix","prompt":"Fix it."}}}`,
+		`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"beta","provider":"codex","beads_issue":"al-3","effort":"high","branch":"al-3-fix","prompt":"Fix it."}}}`,
 		`{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"gamma","provider":"claude","prompt":"Fix it."}}}`)
 	if len(answers) != 4 {
 		t.Fatalf("answers = %v", answers)
@@ -184,7 +184,7 @@ func TestMCPCoordinatorTools(t *testing.T) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.launches) != 2 || f.launches[0].IssueRef != "al-3" || f.launches[0].BeadsIssue != "al-3" || !protocol.ValidULID(f.launches[0].LaunchID) || f.launches[0].Project != "" {
+	if len(f.launches) != 2 || f.launches[0].IssueRef != "al-3" || f.launches[0].Effort != "high" || f.launches[0].BeadsIssue != "al-3" || !protocol.ValidULID(f.launches[0].LaunchID) || f.launches[0].Project != "" {
 		t.Errorf("atcd got %+v", f.launches)
 	}
 }
@@ -192,13 +192,13 @@ func TestMCPCoordinatorTools(t *testing.T) {
 // atc launch passes -model, -name and the other flags to atcd as the launch.
 func TestLabLaunchFlags(t *testing.T) {
 	f := startCoordLabd(t)
-	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "-name", "alpha-app-reader", "Fix it.")
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "-name", "alpha-app-reader", "Fix it.")
 	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
 		t.Fatalf("atc launch = %d %q %q", status, stdout, stderr)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
+	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
 		t.Errorf("atcd got %+v", f.launches)
 	}
 }

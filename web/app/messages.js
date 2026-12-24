@@ -223,7 +223,10 @@
     var waits = Sel.awaiting(m);
     var sel = waits ? opts.selection : null;
     var picked = !!(sel && sel.has(m.id));
-    function closeAs(as) { return function () { mark([m.id], as).then(function (ok) { if (ok) onChange(); }); }; }
+    // settled drops a message the owner just answered or closed from the view's new ones, so its card loses the new
+    // ring at once instead of after a reload.
+    function settled() { if (opts.fresh) delete opts.fresh[m.id]; onChange(); }
+    function closeAs(as) { return function () { mark([m.id], as).then(function (ok) { if (ok) settled(); }); }; }
     var card = h('article', { class: 'message' + (m.needs_answer ? ' needs-answer' : '') + (mine ? ' mine' : '') + (fresh ? ' unread' : '') + (picked ? ' selected' : '') },
       h('header', null,
         sel ? h('input', { type: 'checkbox', class: 'pick', checked: picked, 'aria-label': 'Select this message from ' + party(m.from),
@@ -241,7 +244,7 @@
       m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
       h('footer', { class: 'btn-row wrap' },
-        Sel.canReply(m) && !opts.noReply ? h('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) onChange(); }); } }) : null,
+        Sel.canReply(m) && !opts.noReply ? h('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) settled(); }); } }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Mark answered', title: 'You answered it elsewhere, such as in the session\'s terminal', onclick: closeAs('answered') }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Dismiss', title: 'It needs no answer', onclick: closeAs('dismissed') }) : null,
         m.approval_pending ? UI.link('#/approvals', 'Decide in Approvals', 'btn small') : null,
@@ -308,9 +311,14 @@
     var loaded = [], next = '';
     var fresh = {}; // what was unread when this view first showed it
     var selected = {}; // the IDs of the selected messages
+    // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
+    // did not change: a dismiss replaces one card, and the rest of the page stays where it is.
+    var cards = {};
     var selection = {
       has: function (id) { return !!selected[id]; },
-      set: function (id, on) { if (on) selected[id] = true; else delete selected[id]; drawBar(); },
+      // A box changes its card in place, so the card drawn before no longer matches what it was drawn from: forget it,
+      // and the next redraw (Clear, a refresh) draws it again from the selection.
+      set: function (id, on) { if (on) selected[id] = true; else delete selected[id]; if (cards[id]) cards[id].sig = ''; drawBar(); },
     };
     host.appendChild(h('div', { class: 'page-head' }, title,
       h('div', { class: 'btn-row wrap' },
@@ -338,16 +346,32 @@
 
     function shown() { return loaded.filter(function (m) { return !waiting || m.needs_answer; }); }
 
+    function cardFor(m) {
+      var sig = JSON.stringify(m) + '|' + !!fresh[m.id] + '|' + !!selected[m.id] + '|' + U.ago(m.created_at);
+      var had = cards[m.id];
+      if (had && had.sig === sig) return had.node;
+      var node = messageCard(m, load, { fresh: fresh, selection: selection });
+      cards[m.id] = { sig: sig, node: node };
+      return node;
+    }
+
+    // draw redraws the list in place, keeping the cards that did not change; the page's scroll, open details and
+    // focus come back once it is refilled, so a dismiss, a mark or a live refresh does not throw the owner back to
+    // the top.
     function draw(r) {
+      var restore = UI.captureState(host);
       if (r) title.textContent = 'Inbox' + (r.unread ? ' (' + r.unread + ' new)' : '') + (r.awaiting ? ' · ' + r.awaiting + ' waiting' : '');
-      U.clear(list);
       U.clear(more);
       var messages = shown();
       selected = Sel.prune(selected, messages);
-      if (!messages.length) list.appendChild(h('p', { class: 'note empty', text: waiting ? 'Nothing waits for you.' : 'No message.' }));
-      messages.forEach(function (m) { list.appendChild(messageCard(m, load, { fresh: fresh, selection: selection })); });
+      var keep = {};
+      var nodes = messages.map(function (m) { keep[m.id] = true; return cardFor(m); });
+      Object.keys(cards).forEach(function (id) { if (!keep[id]) delete cards[id]; });
+      if (!messages.length) nodes = [h('p', { class: 'note empty', text: waiting ? 'Nothing waits for you.' : 'No message.' })];
+      list.replaceChildren.apply(list, nodes);
       if (next) more.appendChild(h('button', { class: 'btn', type: 'button', text: 'Older messages', onclick: loadMore }));
       drawBar();
+      restore();
     }
 
     // drawBar shows what the selection can do. The answer needs one session that can still be answered; marking and
@@ -361,14 +385,14 @@
       bar.appendChild(h('button', { class: 'btn small select-clear', type: 'button', text: 'Clear', onclick: function () { selected = {}; draw(); } }));
       bar.appendChild(h('div', { class: 'btn-row wrap' },
         h('button', { class: 'btn small primary', type: 'button', text: 'Answer together', disabled: !s.canAnswer, title: s.why || null,
-          onclick: function () { answerDialog(s.messages).then(function (res) { if (res) { selected = {}; load(); } }); } }),
+          onclick: function () { answerDialog(s.messages).then(function (res) { if (res) { s.ids.forEach(function (id) { delete fresh[id]; }); selected = {}; load(); } }); } }),
         h('button', { class: 'btn small', type: 'button', text: 'Mark answered', disabled: !s.canMark, onclick: function () { closeSelected(s.ids, 'answered'); } }),
         h('button', { class: 'btn small', type: 'button', text: 'Dismiss', disabled: !s.canMark, onclick: function () { closeSelected(s.ids, 'dismissed'); } })));
       if (s.why) bar.appendChild(h('p', { class: 'help', text: s.why }));
     }
 
     function closeSelected(ids, as) {
-      mark(ids, as).then(function (ok) { if (ok) { selected = {}; load(); } });
+      mark(ids, as).then(function (ok) { if (ok) { ids.forEach(function (id) { delete fresh[id]; }); selected = {}; load(); } });
     }
 
     // load reads the inbox again, as many messages as the view has loaded (the older pages too), so a live refresh

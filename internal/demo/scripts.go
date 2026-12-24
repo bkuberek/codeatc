@@ -351,7 +351,7 @@ func lumenCoordinator(p *play) {
 		if !asked {
 			var reply protocol.LabLaunchReply
 			err := p.call(actor.CallLaunch, protocol.LabLaunch{
-				Machine: "nova", Provider: protocol.ProviderClaude, Project: s.Project, IssueRef: "LUM-022", Model: "sonnet",
+				Machine: "nova", Provider: protocol.ProviderClaude, Project: s.Project, IssueRef: "LUM-022", Model: "sonnet", Queue: true, TTL: "30m",
 				Prompt: "Make the focus rings pass WCAG 2.2 (LUM-022). Report with atc_progress; open a PR when the visual tests pass.",
 			}, &reply)
 			switch {

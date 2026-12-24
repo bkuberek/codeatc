@@ -203,7 +203,8 @@
     // video (iOS Safari), covers the window. The button, F on the scope, and Escape (or the browser's own exit) leave it.
     var fullButton = h('button', { class: 'radar-full', type: 'button' });
     box.appendChild(empty);
-    var frameEl = h('div', { class: 'radar-frame' }, box, fullButton);
+    var actions = h('div', { class: 'radar-actions', role: 'group', 'aria-label': 'Radar controls' });
+    var frameEl = h('div', { class: 'radar-frame' }, box, actions);
     var toolbarConfig = opts.toolbar || {};
     var savedDisplay;
     try { savedDisplay = JSON.parse(root.localStorage.getItem(toolbarConfig.storageKey) || '{}'); } catch (e) { /* defaults */ }
@@ -211,7 +212,7 @@
     var controlsId = 'radar-controls-' + hash32(toolbarConfig.storageKey || opts.label || 'radar').toString(36);
     var toolbarControls = h('div', { id: controlsId, class: 'radar-toolbar-controls' });
     var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'aria-controls': controlsId, onclick: toggleToolbar });
-    var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, optionsButton, toolbarControls);
+    var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, toolbarControls);
     var node = h('figure', { class: 'radar' }, frameEl);
     frameEl.appendChild(toolbar);
     var pageControls = [], controlPlaces = [];
@@ -233,19 +234,41 @@
     var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card,
       h('section', { 'aria-label': 'Needs attention' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
     var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure);
-    var panel = h('details', { class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
-    panel.open = root.innerWidth > 720 || display.panel;
-    panel.addEventListener('toggle', function () { if (root.innerWidth <= 720 && !isFull()) { display.panel = panel.open; persistDisplay(); } });
-    var drawerButton = h('button', { type: 'button', class: 'btn radar-panel-toggle', text: 'Details', 'aria-expanded': 'false', onclick: function () {
-      var open = frameEl.classList.toggle('radar-drawer-open'); panel.open = true; drawerButton.setAttribute('aria-expanded', String(open));
-    } });
-    frameEl.appendChild(panel); frameEl.appendChild(drawerButton);
+    var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
+    var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
+    var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
+    display.panel = panelVisible;
+    panel.open = panelVisible;
+    var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
+      panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
+      syncPanel(); resize(); redraw();
+    } }, controlIcon('panel'));
+    function controlIcon(name) {
+      return root.LabUI && root.LabUI.icon ? root.LabUI.icon(name) : h('span', { 'aria-hidden': 'true', text: name === 'panel' ? '☰' : '▽' });
+    }
+    function syncPanel() {
+      panel.open = panelVisible;
+      panel.hidden = !panelVisible;
+      frameEl.classList.toggle('radar-drawer-open', panelVisible);
+      drawerButton.setAttribute('aria-expanded', String(panelVisible));
+    }
+    panel.addEventListener('toggle', function () {
+      if (panel.open === panelVisible) return;
+      panelVisible = panel.open; display.panel = panelVisible; persistDisplay();
+      syncPanel(); resize(); redraw();
+    });
+    frameEl.appendChild(panel);
+    actions.appendChild(optionsButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    syncPanel();
     function persistDisplay() {
       try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
     }
     function syncToolbar() {
       var expanded = display[isFull() ? 'full' : 'normal'];
-      optionsButton.textContent = (expanded ? '▾' : '▸') + ' Filters' + (filterCount ? ' · ' + filterCount : '');
+      U.clear(optionsButton); optionsButton.appendChild(controlIcon('filter'));
+      if (filterCount) optionsButton.appendChild(h('span', { class: 'radar-filter-count', text: String(filterCount), 'aria-hidden': 'true' }));
+      optionsButton.setAttribute('aria-label', 'Filters' + (filterCount ? ', ' + filterCount + ' active' : ''));
+      optionsButton.title = 'Filters (T)' + (filterCount ? ' · ' + filterCount : '');
       optionsButton.setAttribute('aria-expanded', String(expanded));
       toolbarControls.hidden = !expanded;
     }
@@ -319,9 +342,7 @@
       if (on) lift();
       frameEl.classList.toggle('radar-max', on);
       if (!on) lower();
-      panel.open = on || root.innerWidth > 720 || display.panel;
-      frameEl.classList.remove('radar-drawer-open');
-      drawerButton.setAttribute('aria-expanded', 'false');
+      syncPanel();
       placeControls();
       syncToolbar();
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
@@ -370,11 +391,27 @@
     function fitLayout() {
       if (!frameEl.isConnected) return;
       var rect = frameEl.getBoundingClientRect();
-      var wide = root.innerWidth >= 1100;
-      var availableHeight = Math.max(240, root.innerHeight - (isFull() ? 0 : Math.max(0, rect.top)) - 24);
-      var availableWidth = rect.width - (isFull() ? 24 : 0) - (wide ? 368 : 0);
-      frameEl.style.setProperty('--radar-size', Math.floor(Math.min(availableHeight, Math.max(180, availableWidth))) + 'px');
-      frameEl.style.setProperty('--radar-height', availableHeight + 'px');
+      var padding = isFull() ? 24 : 0;
+      var width = Math.max(0, rect.width - padding);
+      if (width <= 0) return;
+      var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
+      var row = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
+      var portrait = height - row - 16 - 160 >= width;
+      var beside = !portrait && width >= 1100;
+      frameEl.classList.toggle('radar-below', portrait);
+      frameEl.classList.toggle('radar-beside', beside);
+      frameEl.classList.toggle('radar-drawer', !portrait && !beside);
+      if (!panelInitialized) {
+        panelInitialized = true;
+        panelVisible = portrait || beside;
+        display.panel = panelVisible;
+        syncPanel();
+      }
+      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
+      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height - row, width - (beside && panelVisible ? panelWidth : 0))));
+      frameEl.style.setProperty('--radar-size', side + 'px');
+      frameEl.style.setProperty('--radar-height', Math.max(height, row + side) + 'px');
+      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - row - side - 16) + 'px');
     }
     function syncPanelLayout() {
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
@@ -388,7 +425,9 @@
       syncPanelLayout();
       var rect = box.getBoundingClientRect();
       var w = Math.round(rect.width);
-      if (!w || (w === W && dpr === Math.min(2, root.devicePixelRatio || 1))) return false;
+      // A short window can put the normal frame below the viewport during rotation.
+      if (w < 64) return false;
+      if (w === W && dpr === Math.min(2, root.devicePixelRatio || 1)) return false;
       W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
       [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
       canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
@@ -823,7 +862,7 @@
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
     if (ro) { ro.observe(frameEl); ro.observe(node); }
-    function onResize() { if (root.innerWidth > 720 || isFull()) panel.open = true; else panel.open = display.panel; if (resize()) redraw(); }
+    function onResize() { if (resize()) redraw(); }
     root.addEventListener('resize', onResize);
     var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) resume(); else pause(); }) : null;
     if (io) io.observe(box);

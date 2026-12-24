@@ -22,13 +22,32 @@ const MaxRestartsPerHour = 3
 func (m *Module) loop(ctx context.Context) {
 	ticker := time.NewTicker(m.tick)
 	defer ticker.Stop()
+	wake := m.hub.Wait()
+	m.superviseAll(ctx)
+	var queueTimer *time.Timer
+	var queueFire <-chan time.Time
+	defer func() {
+		if queueTimer != nil {
+			queueTimer.Stop()
+		}
+	}()
 	for {
-		m.superviseAll(ctx)
 		select {
+		case <-wake:
+			wake = m.hub.Wait()
+			if queueFire == nil {
+				queueTimer = time.NewTimer(100 * time.Millisecond)
+				queueFire = queueTimer.C
+			}
+		case <-queueFire:
+			queueFire = nil
+			m.runLaunchQueue(ctx)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			m.superviseAll(ctx)
 		case <-m.wake:
+			m.superviseAll(ctx)
 		case <-m.commandFire:
 			m.expireCommands(ctx)
 			continue
@@ -39,6 +58,7 @@ func (m *Module) loop(ctx context.Context) {
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
+	m.runLaunchQueue(ctx)
 	m.typeSelfCommands(ctx)
 	m.loadCommands(ctx)
 	if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {
@@ -198,6 +218,25 @@ func coordinatorMachine(ctx context.Context, q *store.Queries, p store.Project) 
 	}
 	machine, err := q.DefaultCoordinatorMachine(ctx)
 	if errors.Is(err, store.ErrNotFound) {
+		home, homeErr := q.HomeRepository(ctx, p)
+		if homeErr != nil && !errors.Is(homeErr, store.ErrNotFound) {
+			return store.Machine{}, homeErr
+		}
+		if homeErr == nil {
+			checkouts, err := q.ListRepositoryCheckouts(ctx, home.ID)
+			if err != nil {
+				return store.Machine{}, err
+			}
+			for _, checkout := range checkouts {
+				candidate, err := q.GetMachine(ctx, checkout.MachineID)
+				if err != nil && !errors.Is(err, store.ErrNotFound) {
+					return store.Machine{}, err
+				}
+				if err == nil && !candidate.Revoked() {
+					return candidate, nil
+				}
+			}
+		}
 		return store.Machine{}, protocol.Invalid(errNoCoordinatorMachine)
 	}
 	return machine, err
@@ -224,9 +263,16 @@ func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Pr
 		}
 	}
 	opts := body.options(protocol.LaunchOptions{})
+	model, effort := deref(p.CoordinatorModel), deref(p.CoordinatorEffort)
+	if body.Model != nil {
+		model = *body.Model
+	}
+	if body.Effort != nil {
+		effort = *body.Effort
+	}
 	prepared, err := m.term.Prepare(ctx, terminal.LaunchRequest{
 		LaunchID: protocol.NewULID(), Machine: machine.ID, Project: p.ID, Provider: *p.CoordinatorProvider,
-		Role: protocol.RoleCoordinator, Mode: cmpOr(directoryMode(body.Directory), protocol.ModeCheckout), Directory: body.Directory, Name: body.Name, Prompt: brief, Model: deref(p.CoordinatorModel),
+		Role: protocol.RoleCoordinator, Mode: cmpOr(directoryMode(body.Directory), protocol.ModeCheckout), Directory: body.Directory, Name: body.Name, Prompt: brief, Model: model, Effort: effort,
 		AddDirs: opts.AddDirs, CodexConfig: opts.CodexConfig, Safety: body.safety,
 	}, by)
 	if err != nil {
@@ -279,7 +325,7 @@ func (m *Module) restart(ctx context.Context, tx *store.Tx, p store.Project, cur
 		return current, err
 	}
 	req := terminal.RelaunchRequest{
-		Resume: body.Resume, Prompt: prompt, Repository: home.ID, Directory: directory, Name: body.Name,
+		Resume: body.Resume, Prompt: prompt, Model: body.Model, Effort: body.Effort, Repository: home.ID, Directory: directory, Name: body.Name,
 		ResumeSkipped: verdict.skipped, ContextPct: verdict.contextPct, ScheduleID: body.ScheduleID, PromptIsNotice: body.notice,
 		Safety: body.safety,
 	}
@@ -455,6 +501,15 @@ func (m *Module) start(ctx context.Context, tx *store.Tx, p store.Project, body 
 		return store.Session{}, err
 	}
 	var s store.Session
+	if body.Provider != nil {
+		if !protocol.ValidProvider(*body.Provider) {
+			return s, protocol.Invalid("provider is claude or codex")
+		}
+		if body.Resume && current != nil && *body.Provider != current.Provider {
+			return s, protocol.Invalid("a resumed coordinator keeps provider %s", current.Provider)
+		}
+		p.CoordinatorProvider = body.Provider
+	}
 	if body.Resume {
 		// The ended lane resumes on its machine and with its provider, whatever the settings name now, with no
 		// context check: the owner chose. Without a prompt it gets the resume notice.
@@ -523,6 +578,8 @@ func (m *Module) startFresh(ctx context.Context, tx *store.Tx, p store.Project, 
 func (m *Module) postRelaunch(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
 	var in struct {
 		Resume      bool                  `json:"resume"`
+		Model       *string               `json:"model"`
+		Effort      *string               `json:"effort"`
 		Prompt      *string               `json:"prompt"`
 		ExpiresInMs int64                 `json:"expires_in_ms"`
 		AddDirs     *[]string             `json:"add_dirs"`
@@ -540,7 +597,7 @@ func (m *Module) postRelaunch(w http.ResponseWriter, r *http.Request, owner cons
 			return err
 		}
 	}
-	req := terminal.RelaunchRequest{Resume: in.Resume, Prompt: in.Prompt, ExpiresInMs: in.ExpiresInMs, Safety: terminal.OwnerSafety(in.Override)}
+	req := terminal.RelaunchRequest{Resume: in.Resume, Model: in.Model, Effort: in.Effort, Prompt: in.Prompt, ExpiresInMs: in.ExpiresInMs, Safety: terminal.OwnerSafety(in.Override)}
 	if in.AddDirs != nil || in.CodexConfig != nil {
 		s, err := m.st.GetSession(r.Context(), r.PathValue("lane_id"))
 		if err != nil {
@@ -570,7 +627,10 @@ func laneAnswer(s store.Session) map[string]any {
 // Without it a new coordinator gets the project's coordinator prompt, or the coordinator brief when the owner saved
 // none, a resumed one the resume notice, and a restarted one what restart says.
 type StartRequest struct {
-	Prompt *string `json:"prompt"`
+	Provider *string `json:"provider"`
+	Model    *string `json:"model"`
+	Effort   *string `json:"effort"`
+	Prompt   *string `json:"prompt"`
 	// Directory is the coordinator's working directory on its machine, run as it is; empty or absent is the
 	// checkout of the home repository, or, for a restart, the directory of the last generation.
 	Directory string `json:"directory"`

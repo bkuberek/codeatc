@@ -86,10 +86,12 @@
         help: 'An absolute path on the machine, used as it is: no clone and no new worktree, and the session runs on that directory’s own branch. Filling it in picks “A directory I name”.' },
       { name: 'branch', label: 'Branch', value: prefill.branch || '', help: 'Blank: lab/<issue>, else lab/<lane>.' },
       { name: 'issue_ref', label: 'Issue', value: prefill.issue_ref || '' },
-      { name: 'model', label: 'Model', value: prefill.model || '' },
+      LL.modelField(prefill.provider || 'claude', prefill.model),
+      LL.effortField(prefill.provider || 'claude', prefill.effort),
       { name: 'permission_mode', label: 'Permission mode', type: 'select', value: prefill.permission_mode || '', options: withOption(PERMISSION_MODES, prefill.permission_mode, prefill.permission_mode), help: 'Claude and Codex take different modes; a wrong one fails the launch.' },
       { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: prefill.prompt || '' },
       LL.optionsSection(prefill.provider, prefill),
+      opts.role === false ? null : LL.queueSection(),
     ].concat(prefill.project && root.LabFolders ? root.LabFolders.launchFields(ctx.projects.filter(function (p) { return p.slug === prefill.project; })[0]) : []).filter(Boolean);
   }
 
@@ -101,7 +103,8 @@
     var req = Object.assign({ machine: v.machine, project: v.project.trim(), provider: v.provider, mode: directory ? 'directory' : v.mode },
       LL.optionsBody(v.options.dirs, v.options.markers, v.provider, false));
     if (v.role) req.role = v.role;
-    ['repository', 'name', 'branch', 'issue_ref', 'model', 'permission_mode', 'prompt'].forEach(function (k) { if (v[k].trim() !== '') req[k] = v[k]; });
+    if (v.launch_queue && v.launch_queue.queue) { req.queue = true; req.ttl = v.launch_queue.ttl; }
+    ['repository', 'name', 'branch', 'issue_ref', 'model', 'effort', 'permission_mode', 'prompt'].forEach(function (k) { if (v[k].trim() !== '') req[k] = v[k]; });
     if (req.mode === 'directory') { req.directory = directory; delete req.branch; }
     if (v.folder || (v.folders && v.folders.length)) root.LabFolders.folderLaunch(req, v.folder, v.folders);
     return req;
@@ -118,10 +121,12 @@
         var req = Object.assign({ launch_id: launchID }, launchRequest(v));
         // A machine safety that blocks it is named in a dialog, with "Launch anyway" (terminal.md, "Owner override").
         return root.LabOverride.attempt(function (override) {
-          return API.launch(override ? Object.assign({ override: true }, req) : req);
-        }, root.LabOverride.ask);
+          if (override === 'queue') return API.launch(Object.assign({}, req, { queue: true, ttl: req.ttl || '30m' }));
+          return API.launch(override ? Object.assign({}, req, { override: true, queue: false, ttl: undefined }) : req);
+        }, function (desc) { return root.LabOverride.ask(desc, 'Launch anyway', !req.queue && (!req.role || req.role === 'worker')); });
       },
     }).then(function (res) {
+      if (res && res.queued) UI.toast('Launch queued, position ' + res.position + '. The console will notify you when it starts or expires.');
       if (res && res.lane_id) {
         UI.toast(res.created === false ? 'That launch was already accepted.' : 'Launch requested.');
         root.location.hash = U.sessionHref({ handle: res.handle, lane_id: res.lane_id });

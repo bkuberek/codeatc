@@ -46,6 +46,7 @@
         pending ? h('span', { class: 'sub', text: ' expires in ' + U.until(a.expires_at, now) }) : null),
       UI.facts((relaunch ? relaunchFacts(a, req, machine) : [
         ['Launch', h('span', null, req.provider ? UI.providerBadge(req.provider) : null, ' ' + [machine ? 'on ' + machine : '', req.mode].filter(Boolean).join(' '))],
+        ['Queue if blocked', req.queue ? 'Yes, for up to ' + (req.ttl || '30m') + ' after approval' : ''],
         ['Name', req.name], ['Directory', req.directory], ['Issue', req.issue_ref || req.beads_issue], ['Branch', req.branch], ['Model', req.model],
       ].concat(LL.optionsFacts({ add_dirs: req.add_dirs, codex_config: req.codex_config }))).concat([
         ['Asked by', a.requested_by_lane_id ? UI.link('#/sessions/' + a.requested_by_lane_id, 'coordinator ' + U.shortId(a.requested_by_lane_id)) : ''],
@@ -55,7 +56,7 @@
       ])),
       req.prompt ? h('details', { 'data-key': 'prompt-' + a.id }, h('summary', { text: 'Opening prompt (' + U.bytes(req.prompt.length) + ')' }), h('div', { class: 'body' }, root.LabMarkdown.linkFragment(req.prompt, null, null))) : null,
       pending ? h('footer', { class: 'btn-row' },
-        h('button', { class: 'btn primary', type: 'button', text: 'Approve', onclick: function () { UI.run(API.decideApproval(a.id, true, ''), 'Approved. The launch is on its way.').then(function (r) { if (r) onChange(); }); } }),
+        h('button', { class: 'btn primary', type: 'button', text: 'Approve', onclick: function () { UI.run(API.decideApproval(a.id, true, '')).then(function (r) { if (r) { UI.toast(r.queued ? 'Approved. The launch is queued for room.' : 'Approved. The launch is on its way.'); onChange(); } }); } }),
         h('button', { class: 'btn danger-text', type: 'button', text: 'Deny', onclick: function () { denyDialog(a).then(function (r) { if (r) { UI.toast('Denied.'); onChange(); } }); } })) : null);
   }
 
@@ -178,7 +179,7 @@
     }
     drawChips();
     load();
-    return Live.watch({ types: ['request.', 'approval.', 'project.'], every: 20000 }, load);
+    return Live.watch({ types: ['request.', 'approval.', 'project.', 'launch.'], every: 20000 }, load);
   }
 
   // --- kill switches ---

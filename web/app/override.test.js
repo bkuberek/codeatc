@@ -83,3 +83,12 @@ test('the session page says what its launch went over', () => {
   assert.strictEqual(O.label('machine_not_allowed'), 'machine not in the project');
   assert.strictEqual(O.label('something_new'), 'something new');
 });
+
+test('a temporary refusal can queue instead of overriding', async () => {
+  const err = { code: 'launch_blocked', detail: { overridable: true, blocks: [{ code: 'worker_cap', message: 'alpha is full' }] } };
+  const calls = [];
+  const result = await O.attempt((choice) => { calls.push(choice); if (!choice) throw err; return { queued: true }; }, async (desc) => { assert.equal(desc.canQueue, true); return 'queue'; });
+  assert.deepEqual(calls, [false, 'queue']);
+  assert.equal(result.queued, true);
+  assert.equal(O.describe({ code: 'launch_blocked', detail: { blocks: [{ code: 'tmux_missing' }] } }).canQueue, false);
+});

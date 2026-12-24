@@ -4,6 +4,13 @@ This spec defines how `atcd` launches, attaches to and stops Claude Code and Cod
 
 The code is in three places. `internal/daemon/terminal` is `atcd`'s side: a `daemon.DesiredHandler` (and `daemon.Binder`, which hands it the daemon's journal, event queue and relay dialer before the link opens) that launches, stops, renames, relays, cleans worktrees, and opens and closes machine terminals. `internal/console/terminal` is the console's side: a `console.Module` with the attach and pane routes, the relay registry, the owner's launch, stop, rename and worktree routes, and the machine terminals' routes. `internal/tmux` is the adapter. The managed socket's name is a setting of the handler (`terminal.Config.SocketName`, `atc-tower` by default), so tests run on a disposable server and never touch the real one.
 
+## Launch effort
+
+`effort` is an optional launch setting beside `model`. Empty selects the CLI's default. Claude Code takes `low`, `medium`, `high`, `xhigh`, `max` (`claude --help`); atcd passes `--effort <value>`. The Codex UI offers `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, a snapshot of the values advertised in the installed CLI's model cache (`supported_reasoning_levels`, Codex 0.172.0). The console accepts Codex effort matching `^[a-z][a-z0-9_-]{0,31}$`, as its generated app-server JSON schema defines ReasoningEffort as a nonempty string; support varies by model. atcd passes `-c model_reasoning_effort="<value>"` (a TOML string). An unsupported Claude value is `400 invalid`, naming its accepted values. `model_reasoning_effort` is refused in `codex_config`: use `effort` instead.
+
+Every launch entry point accepts effort, including `POST /v1/sessions/{lane_id}/resume-here`: the owner route, coordinator start, role start, schedule launch, `atc_launch`, and `atc launch --effort`. The launch item and stored launch spec carry it; launch events record it. Relaunch and coordinator restart keep the last generation's model and effort unless explicitly replaced, including an empty value to restore the CLI's default. A nonempty effort requires the machine's `launch_effort` manifest feature; otherwise the console refuses `409 launch_effort_unsupported`, naming the machine. Empty effort remains compatible with older daemons.
+
+
 ## Sources and deliberate differences
 
 Code copied from these RopeShift files keeps a header comment `Copied from RopeShift <path> at a830cb4.` The adapter is `internal/tmux`: the `Console`, which has full control of `tmux -L codeatc`, and the `Observer`, which refuses every command outside the table below with `ErrForbidden`. The pane API shapes and the key grammar are in `internal/protocol` (`pane.go`, `panekeys.go`).
@@ -229,7 +236,7 @@ Every other key is refused, and these groups will not be added, whatever a later
 | Instructions | `instructions`, `developer_instructions`, `model_instructions_file`, `compact_prompt`, `experimental_compact_prompt_file` | They replace the guidance the brief and `AGENTS.md` give, and a file path reads any file |
 | Profiles and storage | `profile`, `profiles`, `log_dir`, `sqlite_home`, `history`, `otel` | A profile bundles any of the above; the rest move files or telemetry where the console does not look |
 
-A dotted key (`a.b`) is refused unless the allowlist names it whole. The model stays the launch's `model` field, and the reasoning effort Codex's own setting.
+A dotted key (`a.b`) is refused unless the allowlist names it whole. The model stays the launch's `model` field, and reasoning effort the launch's `effort` field.
 
 **Folders** (release A6) are not launch options: a launch names a project's folders by slug (`folder`, `folders`), and the console puts their paths in the item ([folders.md](./folders.md#launches)). `atcd` adds them to the command line after `add_dirs`: every one for Claude Code, and for Codex only those the session may write.
 
@@ -282,6 +289,8 @@ Its launch item carries the role `driven` (so the session's `ATC_ROLE` is `drive
 The checks, in this order: the owner's session and the Origin; the body (`400 invalid`); the lane exists (`404 not_found`); it is observed (a managed lane is `400 invalid`, with a message to relaunch it); it has ended (`409 session_alive`, "the session is still running: end it before resuming it here"), and not as `dormant` (`409 session_alive`: a dormant Codex thread's app-server daemon still runs and could take it up again); it has a provider session ID and a `cwd` (`400 invalid`); no live session holds the conversation (`409 conversation_in_use`); the machine is not revoked and the project exists and is not archived (`404 not_found`); the launch options pass (`403 forbidden`, `409 launch_options_unsupported`). Pause, hands-off, the limits and the autonomy level are not checked: it is the owner's own launch. An unreachable machine is no refusal: the launch waits in desired state until it expires, and `atcd`'s preflight checks the conversation again when it applies it. A directory that is gone fails with `checkout_missing`, as for any directory launch.
 
 The link shows both ways: the new lane's page says "Resumed from `<handle>`" with a link, and the observed lane's page says "Resumed here as `<handle>`" for each lane resumed from it ([console-api.md](./console-api.md#web-ui)). A lane resumed from an observed session that the owner adopts as a coordinator and releases goes back to `driven` ([coordinators.md](./coordinators.md#how-the-console-applies-this)).
+
+Queue-enabled launches use the [launch queue](./coordinators.md#launch-queue) before creating a pending session. `queue` is a boolean, and `ttl` a duration. A queued response is `202` with its queue ID, position, expiry, and blocking reasons. TTL bounds waiting for room; the existing pending-launch expiry starts only when dequeued. Queue requests validate paths and options before checking capacity and never carry an owner override. CLI launches with `--queue` check safeties even though legacy CLI launches without it remain pending as before.
 
 ## Owner override
 
@@ -563,3 +572,5 @@ These points need a decision or a spike result before implementation.
 
 - Spike S2 must confirm on the pinned CLI versions: `claude auth status`, `codex login status`, that the Codex permission flags and `codex --no-daemon resume` start a thread, and when Codex takes its writer lock and creates its rollout file. Read from `--help` on macOS (Claude Code 2.1.332, Codex 0.177.3): `--session-id`, `--name`, `--permission-mode`, `--resume` and `--fork-session` exist for Claude; `--no-daemon`, `-m`, `--sandbox`, `--ask-for-approval`, `--dangerously-bypass-approvals-and-sandbox` and `resume` exist for Codex, and `--full-auto` does not.
 - Interactive attach to an observed session shares your own tmux client's view of that session. Is a read-only default with a confirm step enough, or do you want interactive attach to observed sessions off entirely?
+
+Launch option path refusals and project scope checks precede effort and options feature gates, so an old daemon cannot hide a forbidden path behind an unsupported-feature response.

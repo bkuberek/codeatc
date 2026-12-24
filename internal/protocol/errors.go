@@ -51,8 +51,9 @@ const (
 	CodeUndeliverable = "undeliverable"
 
 	// Coordinators (coordinators.md, "Kill switches" and "Autonomy levels").
-	CodePaused         = "paused"
-	CodeApprovalClosed = "approval_closed"
+	CodePaused           = "paused"
+	CodeApprovalRequired = "approval_required"
+	CodeApprovalClosed   = "approval_closed"
 	// CodeBusy refuses atc_command to a worker that is not at its prompt.
 	CodeBusy = "busy"
 
@@ -63,6 +64,7 @@ const (
 	CodeHandleTaken = "handle_taken"
 	// Launch options and resuming (terminal.md, "Launch options" and "Resuming a conversation").
 	CodeLaunchOptionsUnsupported = "launch_options_unsupported"
+	CodeLaunchEffortUnsupported  = "launch_effort_unsupported"
 	CodeConversationInUse        = "conversation_in_use"
 	CodeSessionAlive             = "session_alive"
 	// Machine terminals (terminal.md, "Machine terminals").
@@ -110,12 +112,14 @@ var statuses = map[string]int{
 	CodeLimitReached:  http.StatusTooManyRequests,
 	CodeUndeliverable: http.StatusConflict,
 
-	CodePaused:         http.StatusConflict,
-	CodeApprovalClosed: http.StatusConflict,
-	CodeBusy:           http.StatusConflict,
+	CodePaused:           http.StatusConflict,
+	CodeApprovalRequired: http.StatusForbidden,
+	CodeApprovalClosed:   http.StatusConflict,
+	CodeBusy:             http.StatusConflict,
 
 	CodeHandleTaken:              http.StatusConflict,
 	CodeLaunchOptionsUnsupported: http.StatusConflict,
+	CodeLaunchEffortUnsupported:  http.StatusConflict,
 	CodeConversationInUse:        http.StatusConflict,
 	CodeSessionAlive:             http.StatusConflict,
 	CodeTerminalsUnsupported:     http.StatusConflict,

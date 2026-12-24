@@ -100,8 +100,31 @@
     return 'Relaunch ' + (req.handle || req.lane_id || 'the worker') + ' as generation ' + ((req.generation || 0) + 1);
   }
 
+  function effortValues(provider, current) {
+    var values = ['low', 'medium', 'high', 'xhigh', 'max'];
+    if (provider === 'codex') values = values.concat(['ultra']);
+    if (provider === 'codex' && current && values.indexOf(current) < 0) values.push(current);
+    return values;
+  }
+
+  function coordinatorDirectory(project, machines, settings, lane, defaultPath) {
+    if (lane && (lane.launch_directory || lane.cwd)) return lane.launch_directory || lane.cwd;
+    machines = machines.filter(function (m) { return !m.revoked_at; }).slice().sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
+    var home = (project.repositories || []).filter(function (r) { return r.home || r.id === project.home_repository_id || r.slug === project.home_repository; })[0];
+    if (!home) return '';
+    var checkouts = home.checkouts || [];
+    var machine = [project.coordinator_machine_id, (settings || {}).default_coordinator_machine].filter(function (id) {
+      return id && machines.some(function (m) { return m.id === id || m.name === id; });
+    })[0];
+    if (!machine && machines.length === 1) machine = machines[0].id;
+    var chosen = machine ? checkouts.filter(function (c) { return c.machine_id === machine || c.machine === machine; })[0] : machines.map(function (m) { return checkouts.filter(function (c) { return c.machine_id === m.id || c.machine && c.machine === m.name; })[0]; }).filter(Boolean)[0];
+    if (chosen) return chosen.path;
+    var target = machine && machines.filter(function (m) { return m.id === machine || m.name === machine; })[0];
+    return target && defaultPath ? defaultPath(home, target) : '';
+  }
+
   var L = {
-    MAX_ADD_DIRS: MAX_ADD_DIRS, dirProblem: dirProblem, markersOf: markersOf, optionsBody: optionsBody, optionsFacts: optionsFacts,
+    effortValues: effortValues, coordinatorDirectory: coordinatorDirectory, MAX_ADD_DIRS: MAX_ADD_DIRS, dirProblem: dirProblem, markersOf: markersOf, optionsBody: optionsBody, optionsFacts: optionsFacts,
     resumeNotice: resumeNotice, coordinatorResume: coordinatorResume, resumeHereState: resumeHereState, relaunchApprovalTitle: relaunchApprovalTitle,
   };
 
@@ -109,6 +132,46 @@
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
   var h = U.h;
+
+  function followProvider(host, name, initial, update) {
+    var menu = host.querySelector('select[name="' + (name || 'provider') + '"]');
+    update(menu ? menu.value : initial);
+    if (menu) menu.addEventListener('change', function () { update(menu.value); });
+  }
+
+  function effortField(provider, value, name, providerName, label) {
+    return { name: name || 'effort', label: label || 'Effort', type: 'select', value: value || '',
+      options: [['', 'the CLI’s default']].concat(effortValues(provider, value).map(function (v) { return [v, v]; })),
+      mount: function (host, control) {
+        followProvider(host, providerName, provider, function (p) {
+          var selected = control.value;
+          U.clear(control);
+          [['', 'the CLI’s default']].concat(effortValues(p, selected).map(function (v) { return [v, v]; })).forEach(function (v) {
+            control.appendChild(h('option', { value: v[0], text: v[1], selected: selected === v[0] }));
+          });
+          if (effortValues(p, selected).indexOf(selected) < 0) control.value = '';
+        });
+      },
+    };
+  }
+
+  var MODEL_SUGGESTIONS = {
+    claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
+    codex: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+  };
+  function modelField(provider, value, name, providerName, label) {
+    return { name: name || 'model', label: label || 'Model', value: value || '', placeholder: 'the CLI’s default',
+      mount: function (host, control) {
+        var list = h('datalist', { id: control.id + '-suggestions' });
+        control.setAttribute('list', list.id);
+        host.appendChild(list);
+        followProvider(host, providerName, provider, function (p) {
+          U.clear(list);
+          (MODEL_SUGGESTIONS[p] || []).forEach(function (v) { list.appendChild(h('option', { value: v })); });
+        });
+      },
+    };
+  }
 
   // optionsSection is the closed "Options" section of a launch dialog, as a custom field of LabUI.form: Extra
   // directories, a list with Add and Remove (at most 8), and Project root markers while the provider is Codex. provider
@@ -214,6 +277,39 @@
     return out;
   }
 
+  function queueSection() {
+    var id = 'launch-queue-' + U.ulid();
+    var checkbox = h('input', { id: id, type: 'checkbox', 'aria-label': 'Queue it if it cannot start now' });
+    var ttl = h('select', { id: id + '-ttl', 'aria-label': 'Queue TTL' }, ['15m', '30m', '1h', '4h', '24h'].map(function (value) { return h('option', { value: value, text: value }); }));
+    var wait = h('div', { class: 'field hidden' }, h('label', { for: ttl.id, text: 'Maximum wait' }), ttl);
+    ttl.value = '30m'; ttl.disabled = true;
+    checkbox.addEventListener('change', function () { wait.classList.toggle('hidden', !checkbox.checked); ttl.disabled = !checkbox.checked; });
+    return { name: 'launch_queue', type: 'custom', label: '',
+      node: h('div', { class: 'launch-queue-option' },
+        h('div', { class: 'field check' }, checkbox, h('label', { for: id, text: 'Queue it if it cannot start now' })), wait),
+      get: function () { return { queue: checkbox.checked, ttl: ttl.value }; } };
+  }
+
+  function queuePanel(entries, reload) {
+    if (!entries || !entries.length) return null;
+    return UI.panel('Queued launches', UI.table([
+      { label: 'Launch', cls: 'main', cell: function (e) {
+        var reasons = (e.last_reasons || []).map(function (r) { return r.message; }).join('; ');
+        return h('div', null, h('div', { text: e.label }), reasons ? h('div', { class: 'queue-reasons sub', text: 'Last reasons: ' + reasons }) : null);
+      } },
+      { label: 'Machine', cell: function (e) { return e.machine; } },
+      { label: 'Requested by', cell: function (e) { return e.requested_by; } },
+      { label: 'Waiting since', cell: function (e) { return U.clock(e.created_at); } },
+      { label: 'Expires in', cell: function (e) { return Math.max(0, Math.ceil((e.expires_at - Date.now()) / 60000)) + 'm (' + U.clock(e.expires_at) + ')'; } },
+      { label: '', cell: function (e) { return h('button', { class: 'btn small danger-text', text: 'Cancel', type: 'button', 'aria-label': 'Cancel queued ' + e.label,
+        onclick: function () { UI.run(API.unqueue(e.id), 'Queued launch canceled.').then(reload); } }); } },
+    ], entries, { cls: 'launch-queue-rows' }));
+  }
+
+  L.queueSection = queueSection;
+  L.queuePanel = queuePanel;
+  L.effortField = effortField;
+  L.modelField = modelField;
   L.optionsSection = optionsSection;
   L.resumeHereDialog = resumeHereDialog;
   L.resumeLinks = resumeLinks;

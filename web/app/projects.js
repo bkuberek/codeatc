@@ -53,7 +53,7 @@
     return (withPath || (machines || [])[0] || {}).id || '';
   }
 
-  var X = { machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine, settingsPatch: settingsPatch };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -96,7 +96,7 @@
       send.addEventListener('change', function () { text.classList.toggle('hidden', !send.checked); if (send.checked) text.focus(); });
       var briefField = h('div', { class: 'adopt-brief' },
         h('div', { class: 'field check' }, send, h('label', { for: 'adopt-send-brief', text: 'Send it a brief as your message' })),
-        h('span', { class: 'help', text: 'The project’s coordinator prompt from Settings, or the console’s brief when none is saved. Edit it before it is sent.' }),
+        h('span', { class: 'help', text: 'The project’s custom opening prompt from Settings, or the console’s brief when none is saved. Edit it before it is sent.' }),
         text);
       return UI.form({
         title: 'Make this session the coordinator',
@@ -122,16 +122,28 @@
   }
 
   // confirmStart starts or restarts the coordinator the console launches. Its opening prompt is the owner's choice:
-  // the project's coordinator prompt (or the console's brief when none is saved), edited here, or nothing at all.
+  // the project's custom opening prompt (or the console's brief when none is saved), edited here, or nothing at all.
   function confirmStart(p, machines, restart) {
     var brief = API.projectBrief(p.id).then(function (r) { return r; }, function () { return { prompt: '' }; });
     // A restart reads the ended lane, to offer to resume its conversation (coordinators.md, "Opening prompts").
     var last = restart && p.coordinator_lane_id
       ? API.sessionDetail(p.coordinator_lane_id).then(function (d) { return d; }, function () { return null; })
       : Promise.resolve(null);
-    return Promise.all([brief, last]).then(function (both) {
+    return Promise.all([brief, last, API.settings()]).then(function (both) {
       var r = both[0], detail = both[1];
       var lane = detail ? detail.session : null;
+      var provider = lane ? lane.provider : (p.coordinator_provider || 'claude');
+      var model = lane ? (typeof lane.launch_model === 'string' ? lane.launch_model : (lane.model || '')) : p.coordinator_model;
+      var effort = lane ? (lane.launch_effort || '') : p.coordinator_effort;
+      var saveSettings = h('input', { type: 'checkbox', id: 'start-save-settings' });
+      var providerControl;
+      var providerField = { name: 'provider', label: 'Provider', type: 'select', value: provider, options: [['claude', 'Claude Code'], ['codex', 'Codex']],
+        mount: function (form, control) { providerControl = control; } };
+      function fixProvider() {
+        if (!providerControl) return;
+        providerControl.disabled = !!(resume && resume.checked);
+        if (providerControl.disabled && lane) { providerControl.value = lane.provider; providerControl.dispatchEvent(new Event('change', { bubbles: true })); }
+      }
       var send = h('input', { type: 'checkbox', id: 'start-send-prompt', checked: true });
       var text = h('textarea', { rows: 14, spellcheck: 'false', class: 'brief-text', 'aria-label': 'Opening prompt' });
       text.value = r.prompt || '';
@@ -148,6 +160,7 @@
           text.classList.remove('hidden');
         };
         resume.addEventListener('change', useResume);
+        resume.addEventListener('change', fixProvider);
         if (choice.checked) useResume();
         resumeField = h('div', { class: 'field check' }, resume, h('label', { for: 'start-resume', text: 'Resume the last conversation' }),
           h('span', { class: 'help', text: choice.possible
@@ -156,31 +169,37 @@
       }
       var promptField = h('div', { class: 'adopt-brief' },
         h('div', { class: 'field check' }, send, h('label', { for: 'start-send-prompt', text: 'Send it an opening prompt' })),
-        h('span', { class: 'help', text: (r.custom ? 'The project’s coordinator prompt, from Settings.' : 'The console’s coordinator brief; save your own as the coordinator prompt in Settings.') +
+        h('span', { class: 'help', text: (r.custom ? 'The project’s custom opening prompt, replacing the brief. The goal and rules are not sent.' : 'The console’s coordinator brief, rendered from the project’s settings.') +
           ' Edits here apply to this start only; restarts after a crash send the same prompt.' }),
         text);
       return UI.form({
         title: (restart ? 'Restart the coordinator of ' : 'Start a new coordinator for ') + p.name,
         submit: restart ? 'Restart' : 'Start',
         intro: restart
-          ? 'Starts the next generation of the coordinator the console launched; a new ' + newCoordinatorText(p, machines) + ' session if the settings for a new coordinator changed since.'
-          : 'Starts a new ' + newCoordinatorText(p, machines) + ' session in the home repository. The console restarts it if it ends, up to 3 times an hour.',
+          ? 'Starts the next generation with the launch settings below, or a new session when the provider or machine changes.'
+          : 'Starts a coordinator with the launch settings below in the home repository. The console restarts it if it ends, up to 3 times an hour.',
         fields: [
+          providerField, LL.modelField(provider, model), LL.effortField(provider, effort),
+          { name: 'save_settings', label: '', type: 'custom', node: h('div', { class: 'field check' }, saveSettings, h('label', { for: 'start-save-settings', text: 'Save as the project’s settings for a new coordinator' })), get: function () { return saveSettings.checked; }, mount: fixProvider },
           { name: 'name', label: 'Session name', placeholder: p.slug + '-coordinator',
             help: 'Claude Code shows it, and Remote Control uses it. Blank: ' + (restart ? 'the name it had.' : p.slug + '-coordinator-<lane>.') },
-          { name: 'directory', label: 'Working directory', placeholder: '/home/user/development/workspace',
+          { name: 'directory', label: 'Working directory', placeholder: LL.coordinatorDirectory(p, machines, both[2].settings, lane, function (repo, machine) { return defaultCheckoutPath(repo.repo_url, machineHome(machine)); }),
             help: restart ? 'An absolute path on the coordinator’s machine, used as it is. Blank: where it ran last.' : 'An absolute path on the coordinator’s machine, used as it is. Blank: the home repository’s checkout.' },
           resumeField ? { name: 'resume', label: '', type: 'custom', node: resumeField, get: function () { return resume.checked && !resume.disabled; } } : null,
           { name: 'prompt', label: '', type: 'custom', node: promptField, get: function () { return send.checked ? text.value.trim() : ''; } },
-          LL.optionsSection(lane ? lane.provider : p.coordinator_provider, lane ? lane.launch_options : null),
+          LL.optionsSection(provider, lane ? lane.launch_options : null),
         ].filter(Boolean),
         onSubmit: function (v) {
-          var provider = v.resume && lane ? lane.provider : p.coordinator_provider;
+          var provider = v.resume && lane ? lane.provider : v.provider;
           var extra = LL.optionsBody(v.options.dirs, v.options.markers, provider, !!restart);
           if (v.resume) extra.resume = true;
+          extra.provider = provider; extra.model = v.model.trim(); extra.effort = v.effort;
           // A machine safety that blocks it is named in a dialog, with "Start anyway" (terminal.md, "Owner override").
           return root.LabOverride.attempt(function (override) {
-            return API.restartCoordinator(p.id, v.prompt, v.directory.trim(), v.name.trim(), extra, override);
+            return API.restartCoordinator(p.id, v.prompt, v.directory.trim(), v.name.trim(), extra, override).then(function (result) {
+              if (!v.save_settings) return result;
+              return API.updateProject(p.id, { coordinator_provider: provider, coordinator_model: extra.model, coordinator_effort: extra.effort }).then(function () { return result; });
+            });
           }, function (desc) { return root.LabOverride.ask(desc, restart ? 'Restart anyway' : 'Start anyway'); }, restart ? 'restart it' : 'start it');
         },
       }).then(function (res) { if (res) UI.toast('Coordinator requested.'); return res; });
@@ -274,7 +293,7 @@
     content.appendChild(h('div', { class: 'btn-row wrap' },
       h('button', {
         class: candidates.length ? 'btn' : 'btn primary', type: 'button', text: ended ? 'Restart the coordinator' : 'Start a new coordinator',
-        disabled: !p.coordinator_provider, onclick: function () { after(confirmStart(p, machines, ended)); },
+        onclick: function () { after(confirmStart(p, machines, ended)); },
       }),
       failure && PERMANENT_LAUNCH_FAILURE[failure.code] === true ? h('span', { class: 'note', text: 'The console will not retry it. Fix the cause, then restart it.' }) : null));
     content.appendChild(h('p', { class: 'note', text: p.coordinator_provider
@@ -392,19 +411,18 @@
     ], p.repositories || [], { empty: 'No repository yet. Add one to launch work into the project.' }), add);
   }
 
-  // coordinatorPromptField is the project's coordinator prompt in Settings: the opening prompt a new coordinator gets.
-  // Blank means the console's brief, which the owner can load into the field to start from.
+  // A custom opening prompt replaces the rendered brief in full.
   function coordinatorPromptField(p) {
-    var text = h('textarea', { rows: 12, spellcheck: 'false', class: 'brief-text', 'aria-label': 'Coordinator prompt', placeholder: 'Blank: the console’s coordinator brief' });
+    var text = h('textarea', { rows: 12, spellcheck: 'false', class: 'brief-text', 'aria-label': 'Custom opening prompt (replaces the brief)', 'aria-describedby': 'custom-opening-prompt-warning', placeholder: 'Blank: the console’s coordinator brief' });
     text.value = p.coordinator_prompt || '';
     var load = h('button', { class: 'btn small', type: 'button', text: 'Start from the console’s brief', onclick: function () {
       if (text.value.trim() && !root.confirm('Replace the text with the console’s brief?')) return;
       API.projectBrief(p.id).then(function (r) { text.value = r.brief || ''; text.dispatchEvent(new Event('input', { bubbles: true })); text.focus(); }, function () { UI.toast('The brief could not be loaded.'); });
     } });
     return {
-      name: 'coordinator_prompt', label: 'Coordinator prompt', type: 'custom', value: p.coordinator_prompt || '',
+      name: 'coordinator_prompt', label: 'Custom opening prompt (replaces the brief)', type: 'custom', value: p.coordinator_prompt || '',
       node: h('div', { class: 'adopt-brief' }, text,
-        h('span', { class: 'help', text: 'The opening prompt of a coordinator the console starts, and the brief offered when you make a session the coordinator. Blank: the console’s brief, written from these settings.' }),
+        h('span', { id: 'custom-opening-prompt-warning', class: 'help', text: 'Warning: setting this sends your text instead of the brief. The goal and rules are not sent. Leave blank to send the brief from the project’s settings.' }),
         h('div', { class: 'btn-row' }, load)),
       get: function () { return text.value; },
     };
@@ -559,8 +577,14 @@
     return {
       name: 'brief_template', label: 'Brief template', type: 'custom', value: text.value,
       node: h('div', { class: 'adopt-brief' }, text,
-        h('span', { class: 'help', text: 'Leave blank for the console’s template. A coordinator prompt takes precedence.' }),
-        h('div', { class: 'btn-row' }, load)),
+        h('span', { class: 'help', text: 'Optional: replace the brief’s layout using the same project data. Leave blank for the console’s template. A custom opening prompt replaces the rendered brief.' }),
+        h('div', { class: 'btn-row' }, load, h('button', { class: 'btn small', type: 'button', text: 'Preview brief', onclick: function () {
+          API.projectBrief(p.id).then(function (r) {
+            UI.notice('Brief preview', h('div', null,
+              h('p', { class: 'help', tabindex: '-1', autofocus: true, text: 'From saved settings: the goal, repositories, limits, tracker, memory, review policy, and rules. Save changes first to include them in the preview. A custom opening prompt replaces this brief.' }),
+              root.LabMarkdown.render(r.brief || '')));
+          }, function () { UI.toast('The brief could not be loaded.'); });
+        } }))),
       get: function () { return text.value; },
     };
   }
@@ -625,12 +649,15 @@
       { name: 'subscription_ceiling_pct', label: 'Subscription ceiling (%)', type: 'number', min: 1, max: 100, value: p.subscription_ceiling_pct, help: 'No new launches when a provider’s window is above this.' },
       { name: 'coordinator_provider', label: 'New coordinator: provider', type: 'select', value: p.coordinator_provider || '', options: [['', 'Not set'], ['claude', 'Claude Code'], ['codex', 'Codex']],
         help: 'What “Start a new coordinator” on the project’s page starts. Saving these settings starts and stops nothing.' },
-      { name: 'coordinator_model', label: 'New coordinator: model', value: p.coordinator_model || '', placeholder: 'the CLI’s default' },
+      LL.modelField(p.coordinator_provider, p.coordinator_model, 'coordinator_model', 'coordinator_provider', 'New coordinator: model'),
+      LL.effortField(p.coordinator_provider, p.coordinator_effort, 'coordinator_effort', 'coordinator_provider', 'New coordinator: effort'),
       { name: 'coordinator_machine_id', label: 'New coordinator: machine', type: 'select', value: p.coordinator_machine_id || '', options: [['', 'The default machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'claude_permission_mode', label: 'Claude permission mode', type: 'select', value: p.claude_permission_mode, options: [['default', 'default'], ['acceptEdits', 'acceptEdits'], ['plan', 'plan'], ['bypassPermissions', 'bypassPermissions']] },
       { name: 'codex_permission_mode', label: 'Codex permission mode', type: 'select', value: p.codex_permission_mode, options: [['default', 'default'], ['full_auto', 'full_auto'], ['bypass', 'bypass']] },
       trackerField(p, machines),
       toolField(p, 'memory', 'Memory', 'Engram', 'Engram project'),
+      { name: 'coordinator_brief', label: 'Goal', type: 'textarea', rows: 4, value: p.coordinator_brief || '',
+        help: 'What the project is for and what matters now. Included in every brief; without a tracker, the coordinator finds work from this goal.' },
       templateField(p),
       coordinatorPromptField(p),
       { name: 'worker_prompt', label: 'Worker prompt', type: 'textarea', rows: 6, value: p.worker_prompt || '',
@@ -652,7 +679,7 @@
       }
       var now = f.type === 'number' ? Number(v[f.name]) : v[f.name].trim();
       var was = f.type === 'number' ? Number(f.value) : String(f.value === null || f.value === undefined ? '' : f.value);
-      if (now !== was) patch[f.name] = f.type !== 'number' && now === '' && /^coordinator_/.test(f.name) ? null : now;
+      if (now !== was) patch[f.name] = f.type !== 'number' && now === '' && f.name !== 'coordinator_brief' && /^coordinator_/.test(f.name) ? null : now;
     });
     return patch;
   }
@@ -661,10 +688,10 @@
     var gone = false, dirty = false, saving = false, groups = [], observer, saveObserver, currentHash = root.location.hash;
     var base = '#/projects/' + encodeURIComponent(params.id) + '/settings';
     var sections = [
-      ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color']],
+      ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color', 'coordinator_brief']],
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
-      ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
+      ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
@@ -898,7 +925,7 @@
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
     load();
-    return Live.watch({ types: ['project.', 'approval.', 'session.'], every: 30000 }, load);
+    return Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
   }
 
   function projectView(host, params) {
@@ -964,6 +991,7 @@
         API.sessions({ project: id, live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
         API.eventsFor('project', id).catch(function () { return []; }),
+        API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
       ]).then(function (r) {
         var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
         // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.
@@ -982,6 +1010,8 @@
         head.appendChild(actions);
 
         U.clear(body);
+        var queued = root.LabLaunch.queuePanel(r[5].entries, load);
+        if (queued) body.appendChild(queued);
         if (approvals.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
         body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
         sessionsList.setContext(ctx);
@@ -1002,6 +1032,7 @@
         body.appendChild(UI.panel('Settings', UI.facts([
           ['Colour', UI.projectColor(p) ? h('span', { class: 'color-fact' }, UI.projectDot(p), UI.projectColor(p)) : ''],
           ['Home repository', p.home_repository],
+          ['Goal', h('div', { class: 'project-goal-summary', text: p.coordinator_brief || 'Not set' })],
           ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after a cross-provider review'],
           ['New coordinator', p.coordinator_provider ? newCoordinatorLabel(p, ctx.machines) : 'not set'],
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
@@ -1024,7 +1055,7 @@
       });
     }
     load();
-    var stop = Live.watch({ types: ['project.', 'approval.', 'session.'], every: 30000 }, load);
+    var stop = Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
     return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
   }
 

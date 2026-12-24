@@ -21,7 +21,7 @@ import (
 const coordinateUsage = `usage:
   atc hosts [--json]                                          the machines, their state and subscription headroom
   atc launch --machine <m> --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
-             [--branch <b>] [--name <n>] [--model <m>] [--mode worktree|checkout|directory] [--dir <path>]
+             [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
              [--role <slug> [--for-lane <session>]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
@@ -31,7 +31,8 @@ const coordinateUsage = `usage:
                                                               an allowlisted Codex setting (project_root_markers=.git,go.mod);
                                                               --role starts a session of an on-demand role instead, in
                                                               the role's home, on its machine and provider unless named,
-                                                              --for-lane naming the session whose work it serves
+                                                              --for-lane naming the session whose work it serves;
+                                                              --queue waits for room, --ttl 30m bounds the wait
   atc relaunch [--json] [--resume] [--launch-id <id>] <session> [<prompt>...]
                                                               relaunch an ended worker you launched (atc relaunch -h)
   atc stop [--kill] [--confirm-observed] [--json] <session>   stop a session
@@ -171,6 +172,8 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atc launch", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var req protocol.LabLaunch
+	flags.BoolVar(&req.Queue, "queue", false, "queue if temporarily blocked")
+	flags.StringVar(&req.TTL, "ttl", "", "with --queue: 1m to 24h, default 30m")
 	flags.StringVar(&req.Machine, "machine", "", "the machine")
 	flags.StringVar(&req.Provider, "provider", "", "claude or codex")
 	flags.StringVar(&req.Project, "project", "", "the project's slug")
@@ -179,6 +182,7 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&req.Branch, "branch", "", "the worktree's branch")
 	flags.StringVar(&req.Name, "name", "", "the session's name, which Claude Code shows and Remote Control uses")
 	flags.StringVar(&req.Model, "model", "", "the model, when not the CLI's default")
+	flags.StringVar(&req.Effort, "effort", "", "the effort, when not the CLI's default")
 	flags.StringVar(&req.Mode, "mode", "", "worktree, checkout or directory")
 	flags.StringVar(&req.Directory, "dir", "", "the working directory, an absolute path on the machine (implies -mode directory)")
 	flags.StringVar(&req.Folder, "folder", "", "a folder of the project, by slug: the session runs in it")
@@ -424,14 +428,14 @@ func projectText(p protocol.ProjectSettings) string {
 		if r.CoordinatorChooses {
 			choice = ", coordinator chooses"
 		}
-		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), sessions)
+		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s, effort %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), orDash(r.Effort), sessions)
 	}
 	if p.TrackerKind != "" {
 		fmt.Fprintf(&b, "tracker      %s %s\nmemory       %s %s\nmerging      %s\n", p.TrackerKind, orDash(p.TrackerRef), p.MemoryKind, orDash(p.MemoryRef), p.MergePolicy)
 	} else {
 		fmt.Fprintf(&b, "beads        %s\nengram       %s\nmerging      %s\n", orDash(p.BeadsDatabase), orDash(p.EngramProject), p.MergePolicy)
 	}
-	fmt.Fprintf(&b, "coordinator  %s %s on %s %s\n", orDash(p.Coordinator.Provider), p.Coordinator.Model, p.Coordinator.Machine,
+	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), p.Coordinator.Model, orDash(p.Coordinator.Effort), p.Coordinator.Machine,
 		p.Coordinator.Address)
 	rate := "no limit"
 	if p.Limits.LaunchesPerHour > 0 {

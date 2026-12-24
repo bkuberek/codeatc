@@ -16,6 +16,8 @@ import (
 const (
 	hostsSchema  = `{"type":"object","properties":{}}`
 	launchSchema = `{"type":"object","properties":{
+"queue":{"type":"boolean","description":"Wait for temporary capacity or limits to clear instead of retrying in a loop."},
+"ttl":{"type":"string","description":"With queue: maximum wait, default 30m, from 1m to 24h."},
 "machine":{"type":"string","description":"The machine to launch on, by name (atc_hosts lists them and what blocks each)."},
 "provider":{"type":"string","enum":["claude","codex"],"description":"The worker's CLI."},
 "repository":{"type":"string","description":"The project's repository to work in, by slug (atc_project lists them); the home repository when absent."},
@@ -25,13 +27,14 @@ const (
 "name":{"type":"string","description":"The session's name: Claude Code shows it and Remote Control uses it. Default <project>-worker-<issue or lane>."},
 "prompt":{"type":"string","description":"The opening prompt: the task, the acceptance checks, and how to report (send answer to coordinator:<project>)."},
 "model":{"type":"string","description":"The model, when not the CLI's default."},
+"effort":{"type":"string","description":"Provider reasoning effort; empty uses the CLI default."},
 "mode":{"type":"string","enum":["worktree","checkout","directory"],"description":"worktree (the default) gives the worker a new worktree of its own; checkout runs it in the repository's checkout; directory runs it in the directory you name, as it is."},
 "directory":{"type":"string","description":"The worker's working directory on the machine: an absolute path to an existing directory, such as a worktree that is already set up. Naming it implies mode directory; the worker runs on that directory's own branch, so name no branch."},
 "add_dirs":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Extra directories the worker's CLI may use: absolute paths of your project's checkouts or worktrees on that machine (a sibling repository, say). Codex may write in them."},
 "folder":{"type":"string","description":"One of the project's folders, by slug (atc_project lists them): the worker runs in the folder's path on that machine, as a directory launch. Name no directory, branch or other mode with it."},
 "folders":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Folders of the project, by slug, to give the worker beside its directory. Codex may write only a writable one; the opening prompt says which."},
 "role":{"type":"string","description":"An on-demand role of the project, by slug (atc_project lists them): launch a session of that role instead of a worker, in the role's home and, unless you name them, on its machine and with its provider. Provider and model overrides require the role's coordinator_chooses setting; otherwise the role binds them. Random resolves at launch. Name no repository, directory, branch or issue with it."},
-"for_lane":{"type":"string","description":"With role: the session (handle or lane ID) whose work the role's session serves, such as the worker whose pull request a reviewer reviews. A role whose provider is other takes the provider that session is not."},
+"for_lane":{"type":"string","description":"With role: the session (handle or lane ID) whose work the role's session serves, such as the worker whose review target a reviewer reviews. A role whose provider is other takes the provider that session is not."},
 "codex_config":{"type":"object","description":"Allowlisted Codex settings, Codex only: project_root_markers, a list of 1 to 16 file names that end the walk up to the project root, such as [\".git\",\"go.mod\"]. Every other key is refused.","properties":{"project_root_markers":{"type":"array","items":{"type":"string"},"minItems":1,"maxItems":16}},"additionalProperties":false}},
 "required":["prompt"]}`
 	stopSchema = `{"type":"object","properties":{
@@ -63,6 +66,7 @@ const (
 // the session it finds at the socket, and the console allows launches, stops and commands to a project's
 // coordinator only.
 func addCoordinatorTools(server *mcpserver.Server, client *localapi.Client) {
+	addQueueTools(server, client)
 	server.Add(mcpserver.Tool{
 		Name:        "atc_hosts",
 		Description: "List the machines with their state, memory pressure, running sessions and workers, each provider's subscription headroom, and what blocks a launch on each.",
@@ -243,6 +247,17 @@ func jsonResult(v any) mcpserver.Result {
 
 // launchText says what the console did with a launch.
 func launchText(r protocol.LabLaunchReply) string {
+	if r.Queued {
+		var reasons []string
+		for _, reason := range r.Reasons {
+			reasons = append(reasons, reason.Message)
+		}
+		return fmt.Sprintf("queued launch %s (queue %s, position %d); expires at %s: %s\n", r.LaunchID, r.QueueID, r.Position, clock(r.ExpiresAt), strings.Join(reasons, "; "))
+	}
+	if r.Status == "expired" || r.Status == "canceled" || r.Status == "failed" {
+		return fmt.Sprintf("queued launch %s is %s (queue %s)\n", r.LaunchID, r.Status, r.QueueID)
+	}
+
 	if r.Status == protocol.LabAwaitingApproval {
 		return fmt.Sprintf("awaiting the owner's approval %s (launch %s on %s, project %s); it expires at %s. "+
 			"The console tells you when the owner decides.\n", r.ApprovalID, r.LaunchID, r.Machine, r.Project, clock(r.ExpiresAt))

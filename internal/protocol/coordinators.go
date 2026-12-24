@@ -51,6 +51,8 @@ const (
 // LabLaunch is what `atc_launch` asks for. Only Machine and Provider are required of a coordinator, whose project
 // is its own; the owner names the project.
 type LabLaunch struct {
+	Queue bool   `json:"queue,omitempty"`
+	TTL   string `json:"ttl,omitempty"`
 	// LaunchID makes the request idempotent; the tool makes one per call.
 	LaunchID string `json:"launch_id,omitempty"`
 	// Machine is a machine's name or ID.
@@ -65,6 +67,7 @@ type LabLaunch struct {
 	// Prompt is the opening prompt: the task, the acceptance checks and how to report.
 	Prompt string `json:"prompt,omitempty"`
 	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// Name is the session's name: Claude Code shows it and Remote Control uses it. Default
 	// <project>-worker-<issue or lane>.
 	Name string `json:"name,omitempty"`
@@ -96,11 +99,20 @@ type LabLaunch struct {
 
 // Options are the launch options the request names.
 func (l LabLaunch) Options() LaunchOptions {
-	return LaunchOptions{AddDirs: l.AddDirs, CodexConfig: l.CodexConfig}
+	return LaunchOptions{AddDirs: l.AddDirs, CodexConfig: l.CodexConfig, Effort: l.Effort}
 }
 
 // Validate checks what no console state is needed for.
 func (l LabLaunch) Validate() error {
+	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
+		return err
+	}
+	if l.Machine == "any" {
+		return errors.New("machine any is not supported yet; name a machine")
+	}
+	if l.Queue && l.Override {
+		return errors.New("queue and override cannot be combined")
+	}
 	if _, err := ResolveIssue(l.IssueRef, l.BeadsIssue); err != nil {
 		return err
 	}
@@ -171,6 +183,11 @@ func validCaller(epoch int64, from SendFrom) error {
 
 // LabLaunchReply says what the console did with a launch request.
 type LabLaunchReply struct {
+	MachineID string        `json:"machine_id,omitempty"`
+	Queued    bool          `json:"queued,omitempty"`
+	QueueID   string        `json:"queue_id,omitempty"`
+	Position  int           `json:"position,omitempty"`
+	Reasons   []LaunchBlock `json:"reasons,omitempty"`
 	// Status is launched or awaiting_approval.
 	Status     string `json:"status"`
 	LaunchID   string `json:"launch_id"`
@@ -652,6 +669,7 @@ type ProjectRole struct {
 	CoordinatorMayStart bool                 `json:"coordinator_may_start"`
 	CoordinatorChooses  bool                 `json:"coordinator_chooses"`
 	Model               string               `json:"model"`
+	Effort              string               `json:"effort,omitempty"`
 	Reviews             bool                 `json:"reviews,omitempty"`
 	Sessions            []ProjectRoleSession `json:"sessions"`
 }
@@ -686,6 +704,7 @@ type ProjectCheckout struct {
 type ProjectCoordinator struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
 	Machine  string `json:"machine,omitempty"`
 	LaneID   string `json:"lane_id,omitempty"`
 	Address  string `json:"address"`

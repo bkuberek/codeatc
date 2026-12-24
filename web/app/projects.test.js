@@ -44,3 +44,10 @@ test('another machine is filled again: blank, with its default path as the place
   // A machine whose home is not known keeps the generic placeholder.
   assert.deepEqual(P.checkoutPrefill(repo, machines, 'MC'), { path: '', placeholder: '/home/user/development/owner/repo' });
 });
+
+test('clearing the goal sends an empty string while clearing the custom opening prompt sends null', () => {
+  assert.deepEqual(P.settingsPatch([
+    { name: 'coordinator_brief', type: 'textarea', value: 'Ship reliable handoffs.' },
+    { name: 'coordinator_prompt', type: 'custom', value: 'Coordinate the project.' },
+  ], { coordinator_brief: '  ', coordinator_prompt: '' }), { coordinator_brief: '', coordinator_prompt: null });
+});

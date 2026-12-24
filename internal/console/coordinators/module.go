@@ -30,6 +30,7 @@ const DefaultTick = 5 * time.Second
 
 // Module is the coordinators feature.
 type Module struct {
+	queueMu    sync.Mutex
 	randomIntN func(int) int
 	term       *terminal.Module
 	tick       time.Duration
@@ -156,6 +157,10 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Machine(protocol.PatternLabProject, m.postLabProject)
 	r.Machine(protocol.PatternLabSwitch, m.postLabSwitch)
 
+	m.term.SetQueueLaunch(m.browserQueueLaunch)
+	r.Owner("GET /v1/launch-queue", m.listQueue)
+	r.Owner("DELETE /v1/launch-queue/{queue_id}", m.deleteQueue)
+	r.Machine(protocol.PatternLabQueue, m.postLabQueue)
 	r.Go(m.loop)
 	return nil
 }

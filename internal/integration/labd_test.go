@@ -118,15 +118,17 @@ func (r *recordingLink) assignments() []protocol.LaneAssignment {
 
 // machine is one machine of the tests: a home, tmux, and the state directory of atcd, which has joined the console.
 type machine struct {
-	t       *testing.T
-	console *consoleProc
-	owner   *owner
-	home    *home
-	tmux    *tmuxEnv
-	scope   *scope
-	paths   daemon.Paths
-	logs    *syncBuffer
-	id      string
+	// launchWorkers enables the real terminal handler on a disposable tmux socket.
+	launchWorkers bool
+	t             *testing.T
+	console       *consoleProc
+	owner         *owner
+	home          *home
+	tmux          *tmuxEnv
+	scope         *scope
+	paths         daemon.Paths
+	logs          *syncBuffer
+	id            string
 	// codexVersion is what `codex --version` says of the fake Codex process, which is the test binary.
 	codexVersion string
 	// metrics, when a test sets it before startLabd, is the usage collector of the daemon: telemetry is received on a
@@ -231,6 +233,9 @@ func (m *machine) startLabd(prepare ...func(*recordingLink)) *atcd {
 			l.link.Link = client.WithIdentity(id.MachineID, credential)
 			return l.link, nil
 		},
+	}
+	if m.launchWorkers {
+		cfg.Handler = m.launchHandler()
 	}
 	if m.metrics != nil {
 		cfg.Metrics, cfg.OTLPAddr = m.metrics, "127.0.0.1:0"

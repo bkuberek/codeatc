@@ -47,6 +47,9 @@
   {"type": "project.resumed", "data": {}},
   {"type": "project.workers_stopped", "data": {"lane_ids": ["01JF2SESS10N00000000000000"]}},
 
+  {"type": "launch.queued", "data": {"queue_id": "01JF6QUEUE00000000000000000", "launch_id": "01JF6SPAWN0000000000000000", "machine_id": "01JF4MACH1NE00000000000000", "expires_at": 1765691805000, "reasons": [{"code": "worker_cap", "message": "alpha is at its cap"}]}},
+  {"type": "launch.dequeued", "data": {"queue_id": "01JF6QUEUE00000000000000000", "reason": "expired", "reasons": [{"code": "worker_cap", "message": "alpha is at its cap"}]}},
+
   {"type": "approval.requested", "data": {"launch_id": "01JF6SPAWN0000000000000000", "project_id": "01JE0PR0JECT00000000000000", "provider": "codex", "machine_id": "01JF4MACH1NE00000000000000", "issue_ref": "cfg-42"}},
   {"type": "approval.decided", "data": {"state": "approved", "note": "go ahead", "resulting_lane_id": "01JF6SPAWN0000000000000000"}},
   {"type": "approval.expired", "data": {"reason": "no decision within 2 hours"}},

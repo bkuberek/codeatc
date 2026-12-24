@@ -22,7 +22,7 @@ func relaunchRequestedData(r Relaunch, s Session, generation int) map[string]any
 	data := map[string]any{
 		"launch_id": r.LaunchID, "handle": s.Handle, "provider": s.Provider, "project_id": s.ProjectID, "machine_id": s.MachineID,
 		"role": s.Role, "branch": s.Branch, "issue_ref": s.IssueRef, "approval_id": s.ApprovalID,
-		"prompt_bytes": r.PromptBytes, "generation": generation, "start_reason": r.Reason,
+		"model": r.Model, "effort": r.Effort, "prompt_bytes": r.PromptBytes, "generation": generation, "start_reason": r.Reason,
 	}
 	addLaunchOptions(data, r.AddDirs, r.CodexConfig)
 	if r.ResumeSkipped != "" {

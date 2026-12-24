@@ -144,3 +144,5 @@ The output goes to `~/development/lab-console-workspace/codeatc-website/public/m
 ## Open questions
 
 - Recordings show paths under the temporary directory (`/tmp/atc-demo/orion/src/harbor-api`), because the demo cannot make `/home/<user>` paths without privileges.
+
+The supervised Lumen launch requests `queue: true` and `ttl: "30m"`: its approval retains that choice, and approving while the machine has no room shows the queued launch on its project and machine pages. The live story still starts healthy launches immediately.

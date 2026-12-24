@@ -12,6 +12,8 @@ import (
 
 // RelaunchRequest asks for the next generation of an ended managed lane (data-model.md, "Sessions and generations").
 type RelaunchRequest struct {
+	Model  *string
+	Effort *string
 	// Resume passes the provider's resume flag with the session ID of the lane's last generation, so the new process
 	// continues that conversation (start reason resume). Without it the lane starts afresh (start reason relaunch).
 	Resume bool
@@ -131,7 +133,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 	}
 	next := LaunchRequest{
 		LaunchID: launchID, Machine: s.MachineID, Project: *s.ProjectID, Provider: s.Provider, Role: s.Role, Name: last.Name,
-		Repository: cmpOr(req.Repository, last.Project.Repository), Mode: last.Mode, Directory: last.Directory, IssueRef: last.Issue(), Prompt: opening, Model: last.Model,
+		Repository: cmpOr(req.Repository, last.Project.Repository), Mode: last.Mode, Directory: last.Directory, IssueRef: last.Issue(), Prompt: opening, Model: last.Model, Effort: last.Effort,
 		PermissionMode: last.PermissionMode, CoordinatorLaneID: last.CoordinatorLaneID, ExpiresInMs: req.ExpiresInMs,
 		AddDirs: last.AddDirs, CodexConfig: last.CodexConfig, CoordinatorScope: req.CoordinatorScope,
 		openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
@@ -152,6 +154,12 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		next.Prompt = *req.Prompt
 	case req.Resume:
 		next.Prompt = ""
+	}
+	if req.Model != nil {
+		next.Model = *req.Model
+	}
+	if req.Effort != nil {
+		next.Effort = *req.Effort
 	}
 	if req.Options != nil {
 		next.AddDirs, next.CodexConfig = req.Options.AddDirs, req.Options.CodexConfig
@@ -205,7 +213,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 	addDirs, codexConfig := recordedOptions(item)
 	out.Relaunch = store.Relaunch{
 		LaneID: s.LaneID, LaunchID: next.LaunchID, Reason: reason, Spec: stored.Spec, ExpiresAt: stored.ExpiresAt, RequestedBy: by,
-		PromptBytes: len(item.Prompt), AddDirs: addDirs, CodexConfig: codexConfig,
+		PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, AddDirs: addDirs, CodexConfig: codexConfig,
 		ResumeSkipped: req.ResumeSkipped, ContextPct: req.ContextPct, ScheduleID: req.ScheduleID,
 		Override: stored.Override, Overridden: stored.Overridden,
 	}

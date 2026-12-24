@@ -2,6 +2,11 @@
 
 This spec defines how `atcd`, the daemon on each machine, talks to `atc-tower` on the console machine. `atcd` always dials out, over Tailscale HTTPS in a fleet and over HTTP on loopback in local mode: it joins once with a join string, registers for a per-machine credential, opens an epoch, heartbeats every 10 seconds with a resource report, reads a small desired state when a watch stream hints at a new revision, uploads its events in order against a high-water mark, and opens a WebSocket on demand for terminal attach, pane views and live summaries. The console never connects to a machine. The protocol is adapted from RopeShift's plane protocol at commit `a830cb4`, minus work orders, leases, fences and everything above them.
 
+## Launch effort feature
+
+`launch_effort` advertises that atcd applies the optional launch item's `effort` field beside `model`. The console refuses nonempty effort for a machine without it (`409 launch_effort_unsupported`). Daemon launch forwarding, `atc_launch` and `atc launch --effort` carry and validate effort. The project's coordinator summary and role summaries returned by `atc_project` include effort. See terminal.md for values and command flags.
+
+
 ## Sources and deliberate differences
 
 Each part of this protocol names the RopeShift file it mirrors. Code copied from those files keeps a header comment `Copied from RopeShift <path> at a830cb4.`, as [AGENTS.md](../../AGENTS.md) requires.
@@ -158,6 +163,7 @@ Each `atcd` process start opens a new epoch. The console increments `machines.ep
 | Feature | Means | Without it |
 |---|---|---|
 | `handles` | `atc` and `atcd` accept `handle:` addresses and handles where they take a lane ([terminal.md](./terminal.md#session-handles)) | Wrapper lines name senders by `name:` or `lane:` (below) |
+| `launch_effort` | A launch item with nonempty `effort` | `409 launch_effort_unsupported` |
 | `launch_options` | The launch item's `add_dirs` and `codex_config` ([terminal.md](./terminal.md#launch-options)) | A launch with options is refused, `409 launch_options_unsupported` |
 | `terminals` | The `terminals` and `terminal_closes` items and terminal relays ([terminal.md](./terminal.md#machine-terminals)) | Opening a terminal is refused, `409 terminals_unsupported` |
 | `tmux_rename` | The `tmux_renames` item ([terminal.md](./terminal.md#session-naming)) | No rename is sent; the sessions keep their names |
@@ -310,7 +316,7 @@ Desired state is everything the console wants this machine to do now. It stays s
     "worktree": {"path": "/home/user/development/.worktrees/acme/acme/01JF6...", "branch": "lab/acme-42", "base_ref": "origin/main"},
     "issue_ref": "acme-42", "beads_issue": "acme-42",
     "prompt": "Implement acme-42 ...",
-    "model": "", "permission_mode": "default",
+    "model": "", "effort": "", "permission_mode": "default",
     "add_dirs": ["/home/user/development/example/shared"],
     "codex_config": {"project_root_markers": [".git", "go.mod"]},
     "resume_provider_session_id": "",

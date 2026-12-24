@@ -43,6 +43,7 @@ type RoleView struct {
 	Machine             string             `json:"machine"`
 	Provider            string             `json:"provider"`
 	Model               string             `json:"model"`
+	Effort              string             `json:"effort,omitempty"`
 	MaxSessions         int                `json:"max_sessions"`
 	CoordinatorMayStart bool               `json:"coordinator_may_start"`
 	CoordinatorChooses  bool               `json:"coordinator_chooses"`
@@ -127,7 +128,7 @@ func (m *Module) roleViews(ctx context.Context, projects []store.Project, names 
 		v := RoleView{
 			ID: r.ID, ProjectID: r.ProjectID, Slug: r.Slug, Name: r.Name, Description: r.Description, Instructions: r.Instructions,
 			Lifecycle: r.Lifecycle, HomeKind: r.HomeKind, HomeID: r.HomeID, Home: homes[r.HomeID], Mode: r.Mode, MachineID: r.MachineID,
-			Provider: r.Provider, Model: r.Model, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, CoordinatorChooses: r.CoordinatorChooses,
+			Provider: r.Provider, Model: r.Model, Effort: r.Effort, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, CoordinatorChooses: r.CoordinatorChooses,
 			Reviews: r.Reviews, Folders: []string{}, LaneID: r.LaneID, Adopted: r.Adopted,
 			Address: protocol.RoleAddress(r.Slug, slugOf[r.ProjectID]), Sessions: []RoleSessionView{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 		}
@@ -183,6 +184,7 @@ type roleInput struct {
 	Machine             json.RawMessage `json:"machine"`
 	Provider            *string         `json:"provider"`
 	Model               *string         `json:"model"`
+	Effort              *string         `json:"effort,omitempty"`
 	MaxSessions         *int            `json:"max_sessions"`
 	CoordinatorMayStart *bool           `json:"coordinator_may_start"`
 	CoordinatorChooses  *bool           `json:"coordinator_chooses"`
@@ -336,7 +338,7 @@ func (m *Module) createRole(w http.ResponseWriter, r *http.Request, owner consol
 	}
 	n := store.NewRole{
 		Slug: *in.Slug, Name: *in.Name, Description: deref(in.Description), Instructions: deref(in.Instructions),
-		Lifecycle: *in.Lifecycle, Mode: deref(in.Mode), Provider: deref(in.Provider), Model: deref(in.Model),
+		Lifecycle: *in.Lifecycle, Mode: deref(in.Mode), Provider: deref(in.Provider), Model: deref(in.Model), Effort: deref(in.Effort),
 		MaxSessions: deref(in.MaxSessions), CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: deref(in.CoordinatorChooses), Reviews: deref(in.Reviews),
 	}
 	if n.HomeKind, n.HomeID, err = m.roleHome(ctx, p, *in.Home); err != nil {
@@ -379,7 +381,7 @@ func (m *Module) updateRole(w http.ResponseWriter, r *http.Request, owner consol
 	}
 	u := store.RoleUpdate{
 		Name: in.Name, Description: in.Description, Instructions: in.Instructions, Lifecycle: in.Lifecycle, Mode: in.Mode,
-		Provider: in.Provider, Model: in.Model, MaxSessions: in.MaxSessions, CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: in.CoordinatorChooses, Reviews: in.Reviews,
+		Provider: in.Provider, Model: in.Model, Effort: in.Effort, MaxSessions: in.MaxSessions, CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: in.CoordinatorChooses, Reviews: in.Reviews,
 	}
 	if in.Home != nil {
 		kind, id, err := m.roleHome(ctx, p, *in.Home)
@@ -431,7 +433,9 @@ func (m *Module) removeRole(w http.ResponseWriter, r *http.Request, owner consol
 // roleStart is what a launch of a role session names beyond the role: the owner's start, a coordinator's atc_launch
 // {role}, or the console's own restart (all empty).
 type roleStart struct {
-	resolvedProvider bool // approved provider was resolved before the approval was requested
+	Queue            bool   `json:"queue,omitempty"`
+	TTL              string `json:"ttl,omitempty"`
+	resolvedProvider bool   // approved provider was resolved before the approval was requested
 	// Prompt is the opening prompt: nil is the role brief (a restart repeats its last one), empty sends nothing.
 	Prompt *string `json:"prompt"`
 	// Task is a coordinator's prompt: it follows the role brief as the session's task.
@@ -443,6 +447,7 @@ type roleStart struct {
 	Machine  string `json:"machine"`
 	Provider string `json:"-"`
 	Model    string `json:"-"`
+	Effort   string `json:"effort"`
 	// Folders add folders to the role's own; Folder is refused beside a role's home.
 	Folders     []string             `json:"-"`
 	AddDirs     []string             `json:"-"`
@@ -538,6 +543,9 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			if in.Provider != "" && in.Provider != provider {
 				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds provider to %s; coordinator_chooses is false", r.Slug, provider)
 			}
+			if in.Effort != "" && in.Effort != r.Effort {
+				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds effort to %q; coordinator_chooses is false", r.Slug, r.Effort)
+			}
 			if in.Model != "" && in.Model != r.Model {
 				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds model to %q; coordinator_chooses is false", r.Slug, r.Model)
 			}
@@ -548,7 +556,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	}
 	req := terminal.LaunchRequest{
 		LaunchID: cmpOr(in.LaunchID, protocol.NewULID()), Machine: machine.ID, Project: p.ID, Provider: provider,
-		Role: r.Slug, Name: in.Name, Model: cmpOr(in.Model, r.Model), CoordinatorLaneID: in.coordinatorLane,
+		Role: r.Slug, Name: in.Name, Model: cmpOr(in.Model, r.Model), Effort: cmpOr(in.Effort, r.Effort), CoordinatorLaneID: in.coordinatorLane,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: in.coordinatorLane != "", Safety: in.safety,
 	}
 	all, err := m.st.ListFolders(ctx, p.ID)
@@ -699,6 +707,9 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 // the prompt given, or its last one.
 func (m *Module) relaunchRole(ctx context.Context, p store.Project, r store.Role, current store.Session, in roleStart, by store.Actor) (store.Session, error) {
 	req := terminal.RelaunchRequest{Prompt: in.Prompt, Name: in.Name, Safety: in.safety}
+	if in.Effort != "" {
+		req.Effort = &in.Effort
+	}
 	if r.HomeKind == protocol.HomeRepository {
 		req.Repository = r.HomeID
 	}
@@ -729,6 +740,34 @@ func (m *Module) startRole(w http.ResponseWriter, r *http.Request, owner console
 	p, role, err := m.roleOf(r)
 	if err != nil {
 		return err
+	}
+	if _, err := protocol.QueueTTL(in.Queue, in.TTL); err != nil {
+		return protocol.Invalid("%s", err)
+	}
+	if in.Queue {
+		if role.Standing() || in.Override {
+			return protocol.Invalid("queue requires an on-demand role and no override")
+		}
+		m.queueMu.Lock()
+		defer m.queueMu.Unlock()
+		req, _, err := m.roleRequest(r.Context(), p, role, in)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		reply, err := m.submitQueue(r.Context(), queueRequest{Launch: req, Input: raw, TTL: in.TTL}, store.OwnerActor(owner.Login), nil, "", "")
+		if err != nil {
+			return err
+		}
+		status := http.StatusCreated
+		if reply.Queued {
+			status = http.StatusAccepted
+		}
+		protocol.WriteJSON(w, status, reply)
+		return nil
 	}
 	in.safety = terminal.OwnerSafety(in.Override)
 	s, err := m.StartRole(r.Context(), p, role, in, store.OwnerActor(owner.Login))
@@ -923,7 +962,7 @@ func (m *Module) roleForLaunch(ctx context.Context, p store.Project, slug string
 // labRoleStart is what an atc_launch {role} names of a role launch.
 func labRoleStart(in protocol.LabLaunch) roleStart {
 	s := roleStart{
-		Name: in.Name, ForLane: in.ForLane, Machine: in.Machine, Provider: in.Provider, Model: in.Model, Folders: in.Folders,
+		Name: in.Name, ForLane: in.ForLane, Machine: in.Machine, Provider: in.Provider, Model: in.Model, Effort: in.Effort, Folders: in.Folders,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, LaunchID: in.LaunchID,
 	}
 	// The coordinator's prompt is the session's task, after the role's brief.
@@ -976,14 +1015,14 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 		return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeRolesUnsupported,
 			"the atcd of %s cannot launch a session of the role %s: upgrade it, or choose another machine", target.Name, r.Slug)
 	}
-	if err := m.term.CheckOptions(ctx, in.Options(), req.Provider, target, p, true); err != nil {
+	if err := m.term.CheckOptions(ctx, req.Options(), req.Provider, target, p, true); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		in.Machine, in.Provider, in.Model = target.Name, req.Provider, req.Model
+		in.Machine, in.Provider, in.Model, in.Effort = target.Name, req.Provider, req.Model, req.Effort
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}
 	launched, err := m.term.Launch(ctx, req, c.actor(m.owner))

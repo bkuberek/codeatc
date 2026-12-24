@@ -26,7 +26,7 @@
   var OUTCOME_KIND = { done: 'ok', skipped: 'warn', failed: 'bad' };
   // Keys of a launch that the form edits, in the request's own names; a stored action's other keys (the IDs' names,
   // expires_in_ms, the role) are not the form's.
-  var LAUNCH_KEYS = ['machine', 'project', 'repository', 'provider', 'name', 'mode', 'directory', 'branch', 'issue_ref', 'model', 'permission_mode', 'prompt'];
+  var LAUNCH_KEYS = ['machine', 'project', 'repository', 'provider', 'name', 'mode', 'directory', 'branch', 'issue_ref', 'model', 'effort', 'permission_mode', 'prompt'];
   // What an edit sends for an option the form emptied: lists and settings clear to empty, anything else to null.
   var CLEARED = { add_dirs: [], codex_config: {} };
 
@@ -158,13 +158,14 @@
       add('Branch', a.branch, { mono: true });
       add('Issue', a.issue_ref);
       add('Model', a.model);
+      add('Effort', a.effort);
       add('Permission mode', a.permission_mode);
       add('Opening prompt', a.prompt, { block: true });
       options();
     } else if (a.kind === 'coordinator') {
       add('Project', a.project_slug || shortId(a.project));
       if (typeof a.prompt === 'string') { if (a.prompt === '') add('Opening prompt', 'None'); else add('Opening prompt', a.prompt, { block: true }); }
-      else add('Opening prompt', 'The project’s coordinator prompt, else the console’s brief');
+      else add('Opening prompt', 'The project’s custom opening prompt, else the console’s brief');
       add('If the coordinator is running', ifRunning[a.if_running || 'skip'] || a.if_running);
       options();
     } else if (a.kind === 'resume') {
@@ -536,7 +537,7 @@
         ? { name: 'project', label: 'Project', type: 'select', value: cinit.project, options: S.withOption(projects.map(function (p) { return [p.slug, p.name || p.slug]; }), cinit.project, cinit.project + ' (archived)') }
         : { name: 'project', label: 'Project (slug)', value: cinit.project || '', help: 'The project list is not available, so type the project’s slug.' },
       { name: 'prompt_mode', label: 'Opening prompt', type: 'select', value: promptMode, options: [
-        ['default', 'The project’s coordinator prompt (else the console’s brief)'], ['none', 'None: start it without a prompt'], ['custom', 'My own prompt']] },
+        ['default', 'The project’s custom opening prompt (else the console’s brief)'], ['none', 'None: start it without a prompt'], ['custom', 'My own prompt']] },
       { name: 'prompt', label: 'Prompt', type: 'textarea', rows: 5, value: cinit.prompt || '' },
       { name: 'if_running', label: 'If the coordinator is running', type: 'select', value: cinit.if_running || 'skip', options: [['skip', 'Skip the run'], ['send', 'Send it the prompt']],
         help: 'Sending puts the prompt to the running coordinator as your message (at most 64 KiB).' },

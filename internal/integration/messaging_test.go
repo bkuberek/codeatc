@@ -180,6 +180,7 @@ type messagingScene struct {
 
 // sceneOptions say how the sessions are set up.
 type sceneOptions struct {
+	launchWorkers bool
 	// charlieHasNoSocket takes the messaging socket out of charlie's registry, so that only its pane reaches it.
 	charlieHasNoSocket bool
 	// alphaHasNoSocket does the same for alpha, which is working.
@@ -189,6 +190,7 @@ type sceneOptions struct {
 func newMessagingScene(t *testing.T, opts sceneOptions) *messagingScene {
 	t.Helper()
 	m := newMachine(t, "omega")
+	m.launchWorkers = opts.launchWorkers
 	s := &messagingScene{machine: m, atc: buildLab(t)}
 	dir, err := os.MkdirTemp("", "msg")
 	if err != nil {
