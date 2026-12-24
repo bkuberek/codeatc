@@ -587,9 +587,11 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 				defer cancel()
 				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatal(err)
+					state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({hash:location.hash, panels:[...document.querySelectorAll('.project-settings-form .panel')].map(p=>({id:p.id,top:p.getBoundingClientRect().top})), current:document.querySelector('.settings-nav [aria-current]')?.textContent})`))
+					t.Fatalf("condition %s: %v; settings: %s", js, err, state)
 				}
 			}
+			poll(`document.querySelector('.settings-save').classList.contains('hidden') && getComputedStyle(document.querySelector('.settings-save')).display === 'none'`)
 			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
 			poll(`document.querySelector('.settings-nav a[data-section="tracker"][aria-current]') !== null`)
 			eval(`window.settingsOriginal = document.querySelector('[name="max_workers"]').value;
@@ -609,32 +611,46 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			poll(`document.querySelector('[name="max_workers"]').value === window.settingsOriginal && document.querySelector('.settings-save button[type="submit"]').disabled`)
 			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
 			input.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('.settings-save button[type="submit"]').click()`)
-			poll(`document.querySelector('.settings-save button[type="submit"]').disabled && document.querySelector('.settings-save [role="status"]').textContent === '0 unsaved changes'`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
 			poll(`window.settingsPatches.length === 1 && Object.keys(window.settingsPatches[0]).join(',') === 'max_workers'`)
 			// UTF-8 byte counts and field errors stay with the prompt editor.
 			eval(`var text = document.querySelector('[name="worker_prompt"]'); text.value = 'é'.repeat(32769); text.dispatchEvent(new Event('input', {bubbles:true}));`)
 			poll(`!document.querySelector('[name="worker_prompt"]').checkValidity() && document.querySelector('[name="worker_prompt"]').nextElementSibling.textContent.includes('65,538')`)
 			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
-			poll(`document.querySelector('.settings-save [role="status"]').textContent === '0 unsaved changes'`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
 			eval(`var input = document.querySelector('[aria-label="Colour as #rrggbb"]'); input.value = 'invalid'; input.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('.settings-save button[type="submit"]').click()`)
 			wait(".color-field + .field-error")
 			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
-			poll(`document.querySelector('.settings-save [role="status"]').textContent === '0 unsaved changes'`)
-			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 7`))
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 7 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
 			if err != nil || !layoutOK {
 				t.Errorf("settings layout = %v, %v", layoutOK, err)
 			}
-			eval(`window.scrollTo(0, 0)`)
-			poll(`scrollY === 0`)
-			if shots != "" {
+			settingsShot := func(suffix string) {
+				t.Helper()
+				if shots == "" {
+					return
+				}
 				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(shots, "p1-"+size.name+"-settings-page.png"), png, 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(shots, "p1-"+size.name+"-settings-page"+suffix+".png"), png, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
+			eval(`window.scrollTo(0, 0)`)
+			poll(`scrollY === 0`)
+			settingsShot("")
+			eval(`var input = document.querySelector('[name="name"]'); input.value += ' edited'; input.dispatchEvent(new Event('input', {bubbles:true}));`)
+			poll(`(function(){var bar=document.querySelector('.settings-save'), rect=bar.getBoundingClientRect();return !bar.classList.contains('hidden') && getComputedStyle(bar).transform === 'none' && rect.left === 0 && rect.right === innerWidth && getComputedStyle(bar).backgroundColor === getComputedStyle(document.querySelector('#settings-general')).backgroundColor && parseFloat(document.querySelector('main').style.getPropertyValue('--settings-save-height')) === rect.height;})()`)
+			eval(`document.querySelector('.settings-save button[type="submit"]').focus({preventScroll:true})`)
+			poll(`document.activeElement === document.querySelector('.settings-save button[type="submit"]')`)
+			settingsShot("-dirty")
+			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value)+1; input.dispatchEvent(new Event('input',{bubbles:true})); window.scrollTo(0,document.documentElement.scrollHeight)`)
+			poll(`document.querySelector('.settings-save [role="status"]').textContent === '2 unsaved changes' && document.querySelector('#settings-memory select').getBoundingClientRect().bottom <= document.querySelector('.settings-save').getBoundingClientRect().top`)
+			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/settings?section=tracker")); err != nil {
 				t.Fatal(err)
 			}

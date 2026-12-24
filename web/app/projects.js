@@ -658,10 +658,10 @@
   }
 
   function settingsView(host, params) {
-    var gone = false, dirty = false, saving = false, groups = [], observer, currentHash = root.location.hash;
+    var gone = false, dirty = false, saving = false, groups = [], observer, saveObserver, currentHash = root.location.hash;
     var base = '#/projects/' + encodeURIComponent(params.id) + '/settings';
     var sections = [
-      ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'color', 'home_repository']],
+      ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color']],
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
@@ -669,7 +669,7 @@
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
     ];
-    var fields, form, count, save, discard, error, panels, links;
+    var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
     function patch() {
       var values = {};
       groups.forEach(function (g) { Object.assign(values, g.values()); });
@@ -678,6 +678,7 @@
     function changed() {
       var n = Object.keys(patch()).length;
       dirty = n > 0;
+      saveBar.classList.toggle('hidden', !dirty);
       count.textContent = n + ' unsaved change' + (n === 1 ? '' : 's');
       save.disabled = saving || !dirty;
       discard.disabled = saving || !dirty;
@@ -689,7 +690,8 @@
         if (link.dataset.section === id) link.setAttribute('aria-current', 'location');
         else link.removeAttribute('aria-current');
       });
-      if (scroll) panel.scrollIntoView({ block: 'start' });
+      activeSection = id;
+      if (scroll) { sectionScrollVersion += 1; panel.scrollIntoView({ block: 'start' }); }
       currentHash = base + '?section=' + id;
       root.history.replaceState(root.history.state, '', currentHash);
     }
@@ -715,12 +717,14 @@
         if (gone || dirty && !force) return;
         var p = r[0].project || r[0];
         if (observer) observer.disconnect();
+        if (saveObserver) saveObserver.disconnect();
         fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }));
         groups = []; panels = {}; links = [];
         U.clear(host);
         host.appendChild(h('div', { class: 'page-head' }, h('div', null,
           h('p', { class: 'crumbs' }, UI.link('#/projects', 'Projects'), ' / ', UI.link('#/projects/' + encodeURIComponent(p.id), p.slug), ' / Settings'),
-          h('h1', { text: 'Settings · ' + (p.name || p.slug) }))));
+          h('p', { class: 'settings-phone-crumb help', text: 'Settings' }),
+          h('h1', null, h('span', { class: 'settings-title-prefix', text: 'Settings · ' }), p.name || p.slug))));
         var nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
         form = h('form', { class: 'project-settings-form' });
         sections.forEach(function (section) {
@@ -741,8 +745,14 @@
         error = h('span', { class: 'form-error', role: 'alert' });
         discard = h('button', { class: 'btn', type: 'button', text: 'Discard', onclick: function () { load(true).catch(showError); } });
         save = h('button', { class: 'btn primary', type: 'submit', text: 'Save' });
-        form.appendChild(h('div', { class: 'settings-save' }, error, count, discard, save));
+        saveBar = h('div', { class: 'settings-save hidden', role: 'region', 'aria-label': 'Unsaved project settings' },
+          h('div', { class: 'settings-save-actions' }, error, count, discard, save));
+        form.appendChild(saveBar);
         host.appendChild(h('div', { class: 'settings-layout' }, nav, form));
+        saveObserver = new root.ResizeObserver(function () {
+          host.style.setProperty('--settings-save-height', saveBar.getBoundingClientRect().height + 'px');
+        });
+        saveObserver.observe(saveBar);
         function grow(text) {
           var bytes = new TextEncoder().encode(text.value).length;
           text.nextElementSibling.textContent = bytes.toLocaleString() + ' / 65,536 bytes';
@@ -766,10 +776,21 @@
         });
         dirty = false; changed();
         var section = new URLSearchParams(root.location.hash.split('?')[1] || '').get('section');
-        root.requestAnimationFrame(function () { if (!gone && section) selectSection(section, true); });
-        observer = new root.IntersectionObserver(function (entries) {
-          var visible = entries.filter(function (entry) { return entry.isIntersecting; });
-          if (visible.length) selectSection(visible[0].target.id.replace('settings-', ''), false);
+        var scrollVersion = ++sectionScrollVersion, positioning = true;
+        root.requestAnimationFrame(function () {
+          if (!gone && section && scrollVersion === sectionScrollVersion) selectSection(section, true);
+          positioning = false;
+        });
+        observer = new root.IntersectionObserver(function () {
+          if (positioning) return;
+          var line = root.innerHeight * 0.15;
+          var current = panels[activeSection] && panels[activeSection].getBoundingClientRect();
+          if (current && current.top >= line && current.bottom <= root.innerHeight) return;
+          var visible = sections.find(function (section) {
+            var rect = panels[section[0]].getBoundingClientRect();
+            return rect.bottom > line && rect.top < root.innerHeight;
+          });
+          if (visible) selectSection(visible[0], false);
         }, { rootMargin: '-15% 0px -65% 0px' });
         Object.keys(panels).forEach(function (key) { observer.observe(panels[key]); });
       });
@@ -783,7 +804,7 @@
     root.addEventListener('beforeunload', beforeUnload);
     load().catch(function (e) { if (!gone) host.appendChild(UI.errorBox(e)); });
     var stop = Live.watch({ types: ['project.'], every: 30000 }, function () { load().catch(function () {}); });
-    return function () { gone = true; stop(); if (observer) observer.disconnect(); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; delete host.atcSettingsSection; };
+    return function () { gone = true; stop(); if (observer) observer.disconnect(); if (saveObserver) saveObserver.disconnect(); host.style.removeProperty('--settings-save-height'); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; delete host.atcSettingsSection; };
   }
 
   function projectsView(host) {
