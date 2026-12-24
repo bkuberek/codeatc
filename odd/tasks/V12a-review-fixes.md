@@ -15,3 +15,7 @@ Notification keyring failure now disables notifications while keeping the consol
 Targeted notification and store tests pass before the regression additions. Final verification is recorded with each area below.
 
 Notification review verification: notification and store tests pass with the race detector on SQLite and Postgres 16; all 269 Node tests pass; desktop and phone browser notification tests pass, including default link omission and both reset-confirmation outcomes; lint reports zero issues. The worker and synthetic Test route each have a blocked-network mutex regression. Browser screenshots include Settings, device lists, and degraded-key recovery on both viewports.
+
+Console review fix: the project-notification browser assertion polls for layout readiness and tolerates one CSS pixel at phone navigation boundaries, matching fractional browser layout without a fixed delay.
+
+Console review verification: the project-notification browser regression passes twice on both desktop and phone, using condition polling and no timing sleeps.
