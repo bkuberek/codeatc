@@ -24,6 +24,7 @@ type itemMeta struct {
 	explicit   bool
 	undeclared bool
 	unresolved []string
+	outside    []protocol.WorkOutside
 }
 
 func (s *snapshot) add(item protocol.WorkItem, deps []dep) {
@@ -36,7 +37,7 @@ func (s *snapshot) addRecord(r record) {
 	}
 	s.items = append(s.items, r.item)
 	if _, dup := s.meta[r.item.ID]; !dup {
-		s.meta[r.item.ID] = itemMeta{deps: r.deps, explicit: r.explicit, undeclared: r.undeclared, unresolved: r.unresolved}
+		s.meta[r.item.ID] = itemMeta{deps: r.deps, explicit: r.explicit, undeclared: r.undeclared, unresolved: r.unresolved, outside: r.outside}
 	}
 }
 
@@ -73,6 +74,9 @@ func (s *snapshot) blockers(files bool) {
 			}
 			if !protocol.Closed(target.State) && len(item.BlockedBy) < protocol.MaxWorkBlockers && !slices.Contains(item.BlockedBy, d.id) {
 				item.BlockedBy = append(item.BlockedBy, d.id)
+				if target.Kind == protocol.WorkKindOwner && len(item.WaitsOnOwner) < protocol.MaxWorkOwnerItems {
+					item.WaitsOnOwner = append(item.WaitsOnOwner, d.id)
+				}
 			}
 		}
 		if !files {
@@ -81,10 +85,17 @@ func (s *snapshot) blockers(files bool) {
 		for _, u := range meta.unresolved {
 			item.Unresolved = appendLimited(item.Unresolved, u)
 		}
-		if meta.explicit {
+		item.Outside = meta.outside
+		switch {
+		case meta.explicit:
 			item.Ready = protocol.NormalizeStateWord(item.StateLabel) == "ready"
-		} else {
-			item.Ready = (item.State == protocol.WorkTodo || meta.undeclared) && met && len(item.Unresolved) == 0
+		case (meta.undeclared && item.State == protocol.WorkUnknown) || (item.State == protocol.WorkTodo && item.StateLabel == checklistLabel):
+			// No declared state: to do once ready, backlog while it waits on something (work.md, "Ready").
+			item.Ready = met && len(item.Unresolved) == 0 && len(item.Outside) == 0
+			item.State = protocol.WorkBacklog
+			if item.Ready {
+				item.State = protocol.WorkTodo
+			}
 		}
 	}
 }

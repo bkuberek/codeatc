@@ -76,6 +76,8 @@ const (
 	MaxRequestDetail   = 6000
 	MaxRequestNote     = 800
 	MaxRequestComment  = 2000
+	// MaxRequestItem is the most bytes of the tracker item a request names.
+	MaxRequestItem = 200
 
 	MinRequestExpiry     = time.Minute
 	MaxRequestExpiry     = 7 * 24 * time.Hour
@@ -102,6 +104,8 @@ type RequestAsk struct {
 	ExpiresInMs int64 `json:"expires_in_ms,omitempty"`
 	// Attachments are the IDs of the files atcd uploaded as the asker.
 	Attachments []string `json:"attachments,omitempty"`
+	// Item is the tracker item the request is about, as the tracker names it (work.md, "Owner requests on an item").
+	Item string `json:"item,omitempty"`
 }
 
 // Expiry is how long the request waits for an answer.
@@ -135,11 +139,31 @@ func CheckRequest(a RequestAsk) *Error {
 			return Invalid("expires_in is 1 minute to 7 days (168h)")
 		}
 	}
+	if err := CheckRequestItem(a.Item); err != nil {
+		return err
+	}
 	if len(a.Attachments) > MaxRequestFiles {
 		return Invalid("a request carries at most %d files", MaxRequestFiles)
 	}
 	if err := validAttachmentIDs(a.Attachments); err != nil {
 		return Invalid("%s", err)
+	}
+	return nil
+}
+
+// CheckRequestItem checks the item a request names: empty, or 1 to 200 bytes of UTF-8 on one line.
+func CheckRequestItem(item string) *Error {
+	switch {
+	case item == "":
+		return nil
+	case strings.TrimSpace(item) == "":
+		return Invalid("item is the tracker item's ID, not blank")
+	case len(item) > MaxRequestItem:
+		return NewError(CodeTooLarge, "item is at most %d bytes, and is %d", MaxRequestItem, len(item))
+	case !utf8.ValidString(item):
+		return Invalid("item is UTF-8")
+	case hasControl(item, ""):
+		return Invalid("item is one line with no control character")
 	}
 	return nil
 }

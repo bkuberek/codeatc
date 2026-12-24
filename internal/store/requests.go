@@ -50,15 +50,17 @@ type Request struct {
 	CancelReason      *string  `db:"cancel_reason"`
 	OwnerMessageID    *string  `db:"owner_message_id"`
 	AttachmentCount   int      `db:"attachment_count"`
-	CreatedAt         int64    `db:"created_at"`
-	ExpiresAt         int64    `db:"expires_at"`
-	ClosedAt          *int64   `db:"closed_at"`
-	UpdatedAt         int64    `db:"updated_at"`
+	// Item is the tracker item the request is about (work.md, "Owner requests on an item"); nil for none.
+	Item      *string `db:"item"`
+	CreatedAt int64   `db:"created_at"`
+	ExpiresAt int64   `db:"expires_at"`
+	ClosedAt  *int64  `db:"closed_at"`
+	UpdatedAt int64   `db:"updated_at"`
 }
 
 const requestCols = `id, asker_lane_id, asker_generation, project_id, coordinator_lane_id, kind, question, options, detail,
   state, escalated_by, escalation_reason, escalation_note, escalated_at, answer_index, answer_comment, answered_by,
-  cancel_reason, owner_message_id, attachment_count, created_at, expires_at, closed_at, updated_at`
+  cancel_reason, owner_message_id, attachment_count, item, created_at, expires_at, closed_at, updated_at`
 
 // Open says whether the request waits for an answer.
 func (r Request) Open() bool { return protocol.RequestOpen(r.State) }
@@ -99,10 +101,12 @@ type NewRequest struct {
 	CoordinatorGeneration int
 	CoordinatorAddress    string
 	Kind                  string
-	Question              string
-	Options               []string
-	Detail                string
-	ExpiresAt             int64
+	// Item is the tracker item the request is about, empty for none.
+	Item      string
+	Question  string
+	Options   []string
+	Detail    string
+	ExpiresAt int64
 	// Attachments are the uploads of the asker the request claims, in order.
 	Attachments []string
 	Redacted    bool
@@ -136,11 +140,11 @@ func (q *Queries) CreateRequest(ctx context.Context, n NewRequest) (CreatedReque
 		}
 		rows, err := q.db.Query(ctx, `
 INSERT INTO owner_requests (id, asker_lane_id, asker_generation, project_id, coordinator_lane_id, kind, question, options,
-  detail, state, owner_message_id, attachment_count, created_at, expires_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $13)
+  detail, state, owner_message_id, attachment_count, item, created_at, expires_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $15, $13, $14, $13)
 ON CONFLICT (id) DO NOTHING RETURNING `+requestCols,
 			n.ID, n.AskerLaneID, n.AskerGeneration, nullString(n.ProjectID), nullString(n.CoordinatorLaneID), n.Kind,
-			n.Question, n.Options, nullString(n.Detail), state, ownerMessage, len(n.Attachments), now, n.ExpiresAt)
+			n.Question, n.Options, nullString(n.Detail), state, ownerMessage, len(n.Attachments), now, n.ExpiresAt, nullString(n.Item))
 		if err != nil {
 			return fmt.Errorf("store: create request: %w", mapErr(err))
 		}
@@ -195,7 +199,7 @@ ON CONFLICT (id) DO NOTHING RETURNING `+requestCols,
 		}
 		return q.emit(ctx, SessionActor(n.AskerLaneID), protocol.EventRequestCreated, Subject{SubjectRequest, n.ID}, protocol.RequestCreated{
 			Kind: n.Kind, AskerLaneID: n.AskerLaneID, ProjectID: n.ProjectID, To: to, CoordinatorLaneID: n.CoordinatorLaneID,
-			OptionCount: len(n.Options), QuestionBytes: len(n.Question), DetailBytes: detail, Attachments: refs,
+			OptionCount: len(n.Options), QuestionBytes: len(n.Question), DetailBytes: detail, ItemBytes: len(n.Item), Attachments: refs,
 			ExpiresAt: n.ExpiresAt, Redacted: n.Redacted,
 		})
 	})
@@ -766,6 +770,15 @@ WHERE (state = ANY($1::text[]) OR ($2::bigint > 0 AND closed_at >= $2::bigint))
   AND ($3 = '' OR project_id = $3) AND ($4 = '' OR asker_lane_id = $4) AND ($5 = '' OR kind = $5)
   AND ($6::bigint = 0 OR (created_at, id) > ($6::bigint, $7))
 ORDER BY created_at, id LIMIT $8`, states, f.ClosedSince, f.ProjectID, f.AskerLaneID, f.Kind, f.AfterCreated, f.AfterID, limit)
+}
+
+// ListItemRequests lists a project's open requests that name a tracker item, oldest first, for its Work view
+// (work.md, "Owner requests on an item"): one read on owner_requests_open, which the open limit keeps small.
+func (q *Queries) ListItemRequests(ctx context.Context, projectID string) ([]Request, error) {
+	return queryAll[Request](ctx, q.db, `
+SELECT `+requestCols+` FROM owner_requests
+WHERE state IN ('at_coordinator', 'at_owner') AND project_id = $1 AND item IS NOT NULL
+ORDER BY created_at, id LIMIT 1000`, projectID)
 }
 
 // RequestTotals counts the open requests at the owner and at coordinators, on owner_requests_open.

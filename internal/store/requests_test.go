@@ -554,3 +554,59 @@ func TestRetentionDeletesAClosedRequestAfter180Days(t *testing.T) {
 		t.Fatalf("an open request was deleted: %v", err)
 	}
 }
+
+// A request may name the tracker item it is about (migration 0023): the item is stored and read back, its size goes
+// into request.created, and ListItemRequests lists a project's open requests that name one, oldest first.
+func TestARequestNamesItsItem(t *testing.T) {
+	f := newFixture(t)
+	rig := newRequestRig(t, f)
+	other := f.project(t, "other")
+	plain := rig.ask(t, f, false)
+	if plain.Item != nil {
+		t.Fatalf("a request with no item = %v", *plain.Item)
+	}
+	ask := func(projectID, item string) store.Request {
+		t.Helper()
+		got, err := f.CreateRequest(f.ctx, store.NewRequest{
+			ID: f.NewID(), AskerLaneID: rig.worker.LaneID, AskerGeneration: rig.worker.Generation, ProjectID: projectID, Item: item,
+			Kind: protocol.RequestDecision, Question: "Raise the cap?", Options: []string{"Yes", "No"}, ExpiresAt: f.ms() + time.Hour.Milliseconds(),
+		})
+		if err != nil || !got.Created {
+			t.Fatalf("create request: %v", err)
+		}
+		return got.Request
+	}
+	first := ask(rig.p.ID, "Print budget")
+	if first.Item == nil || *first.Item != "Print budget" {
+		t.Fatalf("item = %v", first.Item)
+	}
+	read, err := f.GetRequest(f.ctx, first.ID)
+	if err != nil || read.Item == nil || *read.Item != "Print budget" {
+		t.Fatalf("read back = %+v, %v", read, err)
+	}
+	second := ask(rig.p.ID, "K1")
+	answered := ask(rig.p.ID, "K2")
+	ask(other.ID, "K1")
+	if _, err := f.AnswerRequest(f.ctx, answered.ID, store.RequestAnswer{Index: 0, Owner: owner}); err != nil {
+		t.Fatal(err)
+	}
+	list, err := f.ListItemRequests(f.ctx, rig.p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, r := range list {
+		ids = append(ids, r.ID)
+	}
+	want := []string{first.ID, second.ID}
+	slices.Sort(want) // asked in the same millisecond: by ID
+	if !slices.Equal(ids, want) {
+		t.Fatalf("item requests = %v, want %v", ids, want)
+	}
+	var data protocol.RequestCreated
+	events, err := f.EventsForSubject(f.ctx, store.Subject{Kind: store.SubjectRequest, ID: first.ID}, 0, 10)
+	if err != nil || len(events) == 0 || json.Unmarshal(events[0].Data, &data) != nil || data.ItemBytes != len("Print budget") ||
+		strings.Contains(string(events[0].Data), "Print budget") {
+		t.Fatalf("request.created = %+v, %v", events, err)
+	}
+}

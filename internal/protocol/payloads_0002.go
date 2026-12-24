@@ -20,17 +20,19 @@ type RequestAttachmentRef struct {
 
 // RequestCreated is the data of request.created. It records sizes, never the question, the detail or an option.
 type RequestCreated struct {
-	Kind              string                 `json:"kind"`
-	AskerLaneID       string                 `json:"asker_lane_id"`
-	ProjectID         string                 `json:"project_id,omitempty"`
-	To                string                 `json:"to"`
-	CoordinatorLaneID string                 `json:"coordinator_lane_id,omitempty"`
-	OptionCount       int                    `json:"option_count"`
-	QuestionBytes     int                    `json:"question_bytes"`
-	DetailBytes       int                    `json:"detail_bytes"`
-	Attachments       []RequestAttachmentRef `json:"attachments,omitempty"`
-	ExpiresAt         int64                  `json:"expires_at"`
-	Redacted          bool                   `json:"redacted"`
+	Kind              string `json:"kind"`
+	AskerLaneID       string `json:"asker_lane_id"`
+	ProjectID         string `json:"project_id,omitempty"`
+	To                string `json:"to"`
+	CoordinatorLaneID string `json:"coordinator_lane_id,omitempty"`
+	OptionCount       int    `json:"option_count"`
+	QuestionBytes     int    `json:"question_bytes"`
+	DetailBytes       int    `json:"detail_bytes"`
+	// ItemBytes is the size of the tracker item the request names (work.md, "Owner requests on an item"), never the item.
+	ItemBytes   int                    `json:"item_bytes,omitempty"`
+	Attachments []RequestAttachmentRef `json:"attachments,omitempty"`
+	ExpiresAt   int64                  `json:"expires_at"`
+	Redacted    bool                   `json:"redacted"`
 }
 
 // RequestEscalated is the data of request.escalated.

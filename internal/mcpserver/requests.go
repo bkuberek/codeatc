@@ -29,6 +29,7 @@ const (
 "kind":{"type":"string","enum":["decision","approval","check"],"description":"decision: a choice between ways to go. approval: permission to do something. check: a look at something only a person can see, such as a physical device. It sets the card's label and nothing else."},
 "detail":{"type":"string","description":"Optional markdown with what the owner needs to decide, at most 6000 bytes. The owner's page renders it safely: raw HTML, images and tables show as text."},
 "expires_in":{"type":"string","description":"How long the request waits for an answer, such as 2h. The default is 24h; 1m to 168h."},
+"item":{"type":"string","description":"Optional: the tracker item the question is about, at most 200 bytes: a unit's ID, or an owner item of the ledger's Waiting on the owner table. The owner then sees the question on that item in the Work page."},
 "files":{"type":"array","items":{"type":"string"},"maxItems":5,"description":"Files to show with the question, by path (absolute, or relative to your own working directory): at most 5 of 10 MiB each and 25 MiB together, PNG, JPEG, WebP, GIF or HEIC images, PDF, plain text, markdown or HTML (a prototype runs in a sandbox). They are copied when you ask, so later edits do not change what the owner sees. Never attach a credential."}},
 "required":["question","options","kind"]}`
 	answerRequestSchema = `{"type":"object","properties":{
@@ -119,11 +120,12 @@ func labAsk(ctx context.Context, client RequestClient, describe func(error) stri
 		Kind      string   `json:"kind"`
 		ExpiresIn string   `json:"expires_in"`
 		Files     []string `json:"files"`
+		Item      string   `json:"item"`
 	}
 	if err := decode(raw, &in); err != nil {
-		return failed("the arguments are question, detail, kind and expires_in, strings, options, a list of labels, and files, a list of paths")
+		return failed("the arguments are question, detail, kind, expires_in and item, strings, options, a list of labels, and files, a list of paths")
 	}
-	ask := protocol.RequestAsk{ID: protocol.NewULID(), Question: in.Question, Options: in.Options, Detail: in.Detail, Kind: in.Kind}
+	ask := protocol.RequestAsk{ID: protocol.NewULID(), Question: in.Question, Options: in.Options, Detail: in.Detail, Kind: in.Kind, Item: in.Item}
 	if in.ExpiresIn != "" {
 		millis, err := ExpiryMs(in.ExpiresIn)
 		if err != nil {

@@ -438,7 +438,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			if again := read(); again.Mode != other || again.Sideways {
 				t.Errorf("after switching to %s: %+v", other, again)
-			} else if other == "board" && !slices.Equal(again.Columns[:6], []string{"Backlog 1", "To do 3", "In progress 1", "Blocked 1", "In review 1", "Done 1"}) {
+			} else if other == "board" && !slices.Equal(again.Columns[:6], []string{"Backlog 2", "To do 2", "In progress 1", "Blocked 1", "In review 1", "Done 1"}) {
 				t.Errorf("columns = %q", again.Columns)
 			}
 			if other == "board" {

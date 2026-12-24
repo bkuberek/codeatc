@@ -502,6 +502,12 @@ Phase B of proposal 0001 changes the store, not the database server. An install 
 2. Install the release and restart the console. It applies the new Postgres migrations, if the release has any, and logs its schema version. Nothing else changes: no variable, no unit and no setting.
 3. To move to SQLite later, stop the console, run `atc-tower db copy --from <the postgres URL> --to sqlite:///<data dir>/atc-tower.db`, unset `ATC_TOWER_DATABASE_URL`, and start it.
 
+## Visible changes on upgrade
+
+Changes a release makes to what the owner sees, with no step to take unless the owner wants the old behaviour back:
+
+- **Release G1: Backlog is what is pending, To do what is next.** The task files reader's state table maps `queued`, `proposed`, `planned`, `not started`, `new` and `pending` to `backlog`, and `next` and `up next` to `todo`; `open` stays `todo`. A task file whose state comes from a checklist with nothing checked, or a ledger row with an empty State cell, is `todo` only when it is ready, else `backlog` (a ledger row with an empty State cell was `unknown`). So items move from To do to Backlog on the Work board, and the project list's summary counts them there ([work.md](./work.md#the-state-table)). Beads is unchanged. A project that wants a word back in To do maps it in its tracker's States (`state_map`), such as `queued` → `todo`.
+
 ## Hygiene check
 
 The repository carries nothing of any one owner's deployment ([proposal 0001](../proposals/0001-portable-deployments.md#hygiene-check)). `make hygiene` runs `scripts/hygiene.sh`, which fails and lists each match when a tracked file under the paths it is given matches one of the generic rules. It runs over the whole tree, in CI too, with the private denylist when one is configured ([Private denylist](#private-denylist)). `make hygiene HYGIENE_PATHS='docs web'` checks only the paths given.

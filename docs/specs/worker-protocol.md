@@ -636,7 +636,7 @@ v0.3.0 removes `beads_issue`, `beads_database`, `engram_project` and `LAB_BEADS_
 
 | Route | Body | Answer |
 |---|---|---|
-| `POST /v1/machines/{id}/requests` | `{"epoch", "from", "id", "question", "options", "detail", "kind", "expires_in_ms", "attachments"}`; only a session's `from` (the owner's is `403 forbidden`) | `201`, or `200` with `duplicate` for a repeat of the same `id`: `{"request_id", "thread_id", "state": "at_coordinator"\|"at_owner", "to", "expires_at", "redacted", "duplicate"}` |
+| `POST /v1/machines/{id}/requests` | `{"epoch", "from", "id", "question", "options", "detail", "kind", "expires_in_ms", "attachments", "item"}`; only a session's `from` (the owner's is `403 forbidden`) | `201`, or `200` with `duplicate` for a repeat of the same `id`: `{"request_id", "thread_id", "state": "at_coordinator"\|"at_owner", "to", "expires_at", "redacted", "duplicate"}` |
 | `POST /v1/machines/{id}/requests/{request_id}/answer` | `{"epoch", "from", "option", "comment"}`; only the request's coordinator | `{"request_id", "state": "answered", "option"}` |
 | `POST /v1/machines/{id}/requests/{request_id}/escalate` | `{"epoch", "from", "note"}`; only the request's coordinator | `{"request_id", "state": "at_owner"}` |
 | `POST /v1/machines/{id}/requests/{request_id}/cancel` | `{"epoch", "from"}`; only the asker | `{"request_id", "state": "canceled"}` |

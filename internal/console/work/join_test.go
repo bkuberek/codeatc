@@ -99,3 +99,53 @@ func TestASummaryCountsTheSnapshot(t *testing.T) {
 		t.Fatal("two spellings of one summary differ")
 	}
 }
+
+// Open requests attach to the item they name and to every item that waits on the owner item they name, ignoring case
+// and spacing; a closed request, and one that names no item of the view, attach nowhere.
+func TestRequestsAttachToTheirItemAndWhatWaitsOnIt(t *testing.T) {
+	items := []protocol.WorkItem{
+		{ID: "Print-budget", Kind: protocol.WorkKindOwner, State: protocol.WorkBlocked},
+		{ID: "Mailing-list-consent", Kind: protocol.WorkKindOwner, State: protocol.WorkBlocked},
+		{ID: "K1", State: protocol.WorkBlocked, BlockedBy: []string{"Print-budget"}, WaitsOnOwner: []string{"Print-budget"}},
+		{ID: "K3", State: protocol.WorkBlocked, BlockedBy: []string{"Mailing-list-consent", "Print-budget"}, WaitsOnOwner: []string{"Mailing-list-consent", "Print-budget"}},
+		{ID: "K9", State: protocol.WorkTodo},
+	}
+	open := func(id, item string, at int64) store.Request {
+		return store.Request{ID: id, Item: ptr(item), Kind: protocol.RequestDecision, Question: "q " + id, Options: []string{"Yes", "No"},
+			State: store.RequestAtOwner, CreatedAt: at, ExpiresAt: at + 1000}
+	}
+	closed := open("r-closed", "K9", 4)
+	closed.State = store.RequestAnswered
+	requests := []store.Request{
+		open("r-budget", "print budget", 1), // spaced and in lowercase: the owner item Print-budget
+		open("r-k3", "K3", 2),
+		open("r-consent", "Mailing-list-consent", 3),
+		closed,
+		open("r-other", "Z1", 5),
+		{ID: "r-none", State: store.RequestAtOwner},
+	}
+	views, _ := join(items, nil, map[string]string{})
+	attachRequests(views, requests)
+	want := map[string][]string{
+		"Print-budget": {"r-budget"}, "Mailing-list-consent": {"r-consent"}, "K1": {"r-budget"},
+		"K3": {"r-k3", "r-consent", "r-budget"}, "K9": nil,
+	}
+	for _, v := range views {
+		var got []string
+		for _, r := range v.Requests {
+			got = append(got, r.ID)
+		}
+		if len(got) != len(want[v.ID]) {
+			t.Errorf("%s: requests %v, want %v", v.ID, got, want[v.ID])
+			continue
+		}
+		for i := range got {
+			if got[i] != want[v.ID][i] {
+				t.Errorf("%s: requests %v, want %v", v.ID, got, want[v.ID])
+			}
+		}
+	}
+	if r := views[0].Requests[0]; r.Question != "q r-budget" || len(r.Options) != 2 || r.ExpiresAt != 1001 || r.Kind != protocol.RequestDecision {
+		t.Errorf("the attached request = %+v", r)
+	}
+}

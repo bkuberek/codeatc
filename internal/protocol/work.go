@@ -53,6 +53,13 @@ var WorkStates = []string{WorkBacklog, WorkTodo, WorkInProgress, WorkInReview, W
 // ReportStates are the states a session may report with atc_progress.
 var ReportStates = []string{WorkInProgress, WorkInReview, WorkBlocked, WorkDone}
 
+// WorkKindOwner is the kind of an owner item: a decision or a task only the owner can settle, from a ledger's
+// "Waiting on the owner" table (work.md, "Owner items").
+const WorkKindOwner = "owner"
+
+// DefaultOwnerHeading is the heading of a ledger's owner items' table when columns.owner_heading does not rename it.
+const DefaultOwnerHeading = "Waiting on the owner"
+
 // Closed says whether a work state is finished: done or canceled.
 func Closed(state string) bool { return state == WorkDone || state == WorkCanceled }
 
@@ -65,6 +72,10 @@ const (
 	MaxWorkAssignee      = 128
 	MaxWorkBlockers      = 50
 	MaxWorkUnresolved    = 10
+	MaxWorkOwnerItems    = 10
+	MaxWorkOutside       = 10
+	MaxWorkOutsideWho    = 64
+	MaxWorkOutsideWhat   = 200
 	MaxWorkBody          = 64 << 10
 	MaxWorkChecklist     = 200
 	MaxTrackerConfig     = 16 << 10
@@ -146,6 +157,8 @@ type TrackerColumns struct {
 	State     string `json:"state,omitempty"`
 	DependsOn string `json:"depends_on,omitempty"`
 	Owner     string `json:"owner,omitempty"`
+	// OwnerHeading is the heading of the owner items' table (work.md, "Owner items").
+	OwnerHeading string `json:"owner_heading,omitempty"`
 }
 
 // TrackerConfig is a project's tracker_config: only what the owner set (work.md, "Trackers").
@@ -205,7 +218,7 @@ func (c TrackerConfig) Validate(kind string) error {
 		if c.Layout != LayoutTable {
 			return errors.New("tracker_config.columns is for the table layout only")
 		}
-		for _, name := range []string{c.Columns.ID, c.Columns.State, c.Columns.DependsOn, c.Columns.Owner} {
+		for _, name := range []string{c.Columns.ID, c.Columns.State, c.Columns.DependsOn, c.Columns.Owner, c.Columns.OwnerHeading} {
 			if len(name) > 64 || strings.ContainsAny(name, "|\n\r") {
 				return errors.New("tracker_config.columns: a column is a header text of at most 64 bytes, without |")
 			}
@@ -265,9 +278,15 @@ type WorkItem struct {
 	Labels     []string `json:"labels,omitempty"`
 	Assignee   string   `json:"assignee,omitempty"`
 	Parent     string   `json:"parent,omitempty"`
-	BlockedBy  []string `json:"blocked_by,omitempty"`
-	// Unresolved is what the item waits on that names no item: a person ("the owner: Apple signing"), or a unit the
-	// reader does not find.
+	// Kind is WorkKindOwner for an owner item, empty for every other item.
+	Kind      string   `json:"kind,omitempty"`
+	BlockedBy []string `json:"blocked_by,omitempty"`
+	// WaitsOnOwner are the open owner items the item waits on, a subset of BlockedBy.
+	WaitsOnOwner []string `json:"waits_on_owner,omitempty"`
+	// Outside is what the item waits on outside the tracker: a "the <who>: <what>" entry that names no owner item.
+	Outside []WorkOutside `json:"outside,omitempty"`
+	// Unresolved is what the item waits on that the reader cannot place: a name no item has, or text in no form it
+	// knows.
 	Unresolved []string      `json:"unresolved,omitempty"`
 	Progress   *WorkProgress `json:"progress,omitempty"`
 	// Path is a task file's path relative to the tracker's root, for the file browser's link (files.md, "Links").
@@ -277,6 +296,12 @@ type WorkItem struct {
 	ClosedAt  int64            `json:"closed_at,omitempty"`
 	Body      string           `json:"body,omitempty"`
 	Checklist []ChecklistEntry `json:"checklist,omitempty"`
+}
+
+// WorkOutside is one reason an item waits outside the tracker: who it waits on, and for what.
+type WorkOutside struct {
+	Who  string `json:"who"`
+	What string `json:"what"`
 }
 
 // Validate checks an item's shape and limits.
@@ -300,6 +325,12 @@ func (w WorkItem) Validate() error {
 		return fmt.Errorf("item %s: at most %d blockers", w.ID, MaxWorkBlockers)
 	case len(w.Unresolved) > MaxWorkUnresolved:
 		return fmt.Errorf("item %s: at most %d unresolved dependencies", w.ID, MaxWorkUnresolved)
+	case w.Kind != "" && w.Kind != WorkKindOwner:
+		return fmt.Errorf("item %s: kind is owner or absent", w.ID)
+	case len(w.WaitsOnOwner) > MaxWorkOwnerItems:
+		return fmt.Errorf("item %s: at most %d owner items", w.ID, MaxWorkOwnerItems)
+	case len(w.Outside) > MaxWorkOutside:
+		return fmt.Errorf("item %s: at most %d outside reasons", w.ID, MaxWorkOutside)
 	case len(w.Body) > MaxWorkBody:
 		return fmt.Errorf("item %s: the body is at most %d bytes", w.ID, MaxWorkBody)
 	case len(w.Checklist) > MaxWorkChecklist:
@@ -312,6 +343,11 @@ func (w WorkItem) Validate() error {
 	for _, u := range w.Unresolved {
 		if len(u) > 200 || strings.ContainsAny(u, "\r\n") {
 			return fmt.Errorf("item %s: an unresolved dependency is one line of at most 200 bytes", w.ID)
+		}
+	}
+	for _, o := range w.Outside {
+		if o.Who == "" || len(o.Who) > MaxWorkOutsideWho || len(o.What) > MaxWorkOutsideWhat || strings.ContainsAny(o.Who+o.What, "\r\n") {
+			return fmt.Errorf("item %s: an outside reason is a who of 1 to %d bytes and a what of at most %d, one line each", w.ID, MaxWorkOutsideWho, MaxWorkOutsideWhat)
 		}
 	}
 	for _, l := range w.Labels {
@@ -519,4 +555,44 @@ type ProgressReply struct {
 	Done    *int   `json:"done,omitempty"`
 	Total   *int   `json:"total,omitempty"`
 	Changed bool   `json:"changed"`
+}
+
+// ItemIDOf makes an item ID of a unit's name (work.md, "One table"): the name when it is one already, else the name
+// with every run of other characters as one hyphen, at most 64 bytes (`AB9 (a)` is AB9-a); "" when nothing is left.
+// A dependency names its unit the same way, so the two meet.
+func ItemIDOf(name string) string {
+	name = strings.TrimSpace(name)
+	if ItemPattern.MatchString(name) {
+		return name
+	}
+	var b strings.Builder
+	dash := false
+	for _, r := range name {
+		ok := r < 128 && (r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9' || r == '.' || r == '_')
+		switch {
+		case ok:
+			b.WriteRune(r)
+			dash = false
+		case !dash && b.Len() > 0:
+			b.WriteByte('-')
+			dash = true
+		}
+	}
+	id := strings.Trim(b.String(), "-.")
+	if len(id) > 64 {
+		id = strings.TrimRight(id[:64], "-.")
+	}
+	if !ItemPattern.MatchString(id) {
+		return ""
+	}
+	return id
+}
+
+// ItemKey is how an item is named for a match that ignores case and spacing: an owner request's item against an
+// item's ID (work.md, "Owner requests on an item"). Paid runs cap and Paid-runs-cap have the same key.
+func ItemKey(name string) string {
+	if id := ItemIDOf(name); id != "" {
+		return strings.ToLower(id)
+	}
+	return strings.ToLower(strings.TrimSpace(name))
 }

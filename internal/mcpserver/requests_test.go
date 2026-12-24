@@ -108,7 +108,7 @@ func TestRequestToolsCallLabdAndSayWhatHappened(t *testing.T) {
 	id := protocol.NewULID()
 	answers := serve(t, requestServer(f),
 		call(1, "atc_ask", map[string]any{"question": "Which store?", "options": []string{"Postgres", "SQLite", "Not now"}, "kind": "decision",
-			"detail": "## Notes\n- a", "expires_in": "2h", "files": []string{"shot.png", "/abs/page.html"}}),
+			"detail": "## Notes\n- a", "expires_in": "2h", "files": []string{"shot.png", "/abs/page.html"}, "item": "Print budget"}),
 		call(2, "atc_answer_request", map[string]any{"request_id": id, "option": "sqlite", "comment": "ok"}),
 		call(3, "atc_escalate", map[string]any{"request_id": id, "note": "owner call"}),
 		call(4, "atc_escalate", map[string]any{"request_id": id}),
@@ -127,6 +127,7 @@ func TestRequestToolsCallLabdAndSayWhatHappened(t *testing.T) {
 	ask := f.asks[0]
 	want := protocol.RequestAsk{
 		ID: ask.ID, Question: "Which store?", Options: []string{"Postgres", "SQLite", "Not now"}, Kind: "decision", Detail: "## Notes\n- a", ExpiresInMs: 2 * 3600_000,
+		Item: "Print budget",
 	}
 	if !protocol.ValidULID(ask.ID) || !reflect.DeepEqual(ask.RequestAsk, want) || !reflect.DeepEqual(ask.Files, []string{"shot.png", "/abs/page.html"}) {
 		t.Errorf("atcd was asked %+v", ask)
@@ -184,6 +185,8 @@ func TestRequestToolsRefuseWhatHasNoShape(t *testing.T) {
 		{"a kind that is none", "atc_ask", with("kind", "wish"), "kind"},
 		{"an expiry that is no duration", "atc_ask", with("expires_in", "soon"), "expires_in"},
 		{"an expiry of a second", "atc_ask", with("expires_in", "1s"), "expires_in"},
+		{"an item over 200 bytes", "atc_ask", with("item", strings.Repeat("i", 201)), "item"},
+		{"an item of the wrong type", "atc_ask", with("item", 7), "arguments"},
 		{"six files", "atc_ask", with("files", []string{"1", "2", "3", "4", "5", "6"}), "at most 5 files"},
 		{"a detail of the wrong type", "atc_ask", with("detail", 3), "arguments"},
 		{"an answer with no option", "atc_answer_request", map[string]any{"request_id": id, "option": " "}, "option"},

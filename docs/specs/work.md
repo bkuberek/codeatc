@@ -32,7 +32,7 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 | `state_map` | `beads`, `files` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
-| `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)) |
+| `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
 
 **The tracker machine** (`tracker_machine_id`) is the machine whose `atcd` reads. NULL is the default, resolved whenever a read starts and never written: the project's `coordinator_machine_id`, else the `default_coordinator_machine` setting, else the first machine by name with a checkout path stored for the home repository (for a `files` tracker, the root's path), else the only live machine. A machine that is revoked counts as none. For `beads` and `files` it must hold the checkout; the owner picks another one in Settings.
 
@@ -58,8 +58,11 @@ Every reader returns the same shape. The console never stores it: it lives in `a
 | `priority` | 0 (highest) to 4, or absent |
 | `type`, `labels` | The tracker's type and labels, when it has them (at most 20 labels of 64 bytes) |
 | `assignee` | The tracker's assignee: a name or a session handle (at most 128 bytes) |
-| `parent`, `blocked_by` | Item IDs; `blocked_by` lists only the blockers of the snapshot that are not `done` or `canceled` (at most 50) |
-| `unresolved` | What a task file's item waits on that names no item: a person ("the owner: Apple signing"), or a name the reader does not find; at most 10 of 200 bytes. The view shows them as a note, never as a count |
+| `kind` | `owner` for an [owner item](#owner-items), a decision or a task only the owner can settle; absent for every other item |
+| `parent`, `blocked_by` | Item IDs; `blocked_by` lists only the blockers of the snapshot that are not `done` or `canceled` (at most 50), owner items included |
+| `waits_on_owner` | The IDs of the open owner items the item waits on, a subset of `blocked_by` (at most 10) |
+| `outside` | `[{"who", "what"}]`: what the item waits on outside the tracker, from a `the <who>: <what>` entry that names no owner item ("the native reviewer: round 9", "the owner: restart the build machine"); at most 10, `who` at most 64 bytes and `what` at most 200 |
+| `unresolved` | What a task file's item waits on that the reader cannot place: a name no item has, or text in no form it knows; at most 10 of 200 bytes. The view shows them as a note, never as a count |
 | `progress` | `{done, total}` of a task file's checklist |
 | `path` | A task file's path relative to the tracker's root (release F2), which the card and the detail link to in the Files view ([files.md](./files.md#links)); absent for Beads |
 | `created_at`, `updated_at`, `closed_at` | Epoch milliseconds, when the tracker says |
@@ -159,7 +162,7 @@ The glob's matches, sorted by path. The ID is the file's stem; the title the fir
 
 1. **Front matter**, YAML between `---` lines or TOML between `+++` lines, at the file's start: `status`, and optionally `id` (replaces the stem), `title`, `owner` (the assignee), `depends_on` (a list or a comma-separated string), `parent`, `priority` (0 to 4), `labels`, `type`. Only those keys are read, as strings, numbers or lists of strings; nested tables and other keys are ignored.
 2. **A status line** among the first 10 lines: `Status: <word>`, `**Status:** <word>` or `**Status: <word>.**`, case ignored. The state is the text after the colon up to a period, a comma, a parenthesis or a date (a month's name or a digit), trimmed (`Done November 17, 2026` is `done`).
-3. **Checkboxes** (`- [ ]`, `- [x]`, `* [ ]`, with any indentation): none checked → `todo`, some → `in_progress`, all → `done`, with the label `checklist`.
+3. **Checkboxes** (`- [ ]`, `- [x]`, `* [ ]`, with any indentation): none checked → `todo` when the item is ready and `backlog` while it waits on something ([Ready](#the-state-table)), some → `in_progress`, all → `done`, with the label `checklist`.
 4. **Nothing**: `unknown`, with the label `no status`.
 
 Checkboxes always give `progress`, and the detail's `checklist` lists them, each with its text. The body of the detail is the file without its front matter: a byte order mark before it, Windows line ends and spaces after a fence do not keep it in.
@@ -175,7 +178,23 @@ The file holds markdown tables. A table is an item table when its header row has
 - **Assignee**: the `columns.owner` column when set, else the nearest `##` heading above the table.
 - A row under a heading named `Landed` or `Done` (case ignored) is `done` whatever its cell says.
 
-A row whose ID is empty is skipped. The detail of a row is the row itself as a two-column table of header and cell (`| Column | Value |`, with `\|` for a pipe in a cell), which the sheet shows as a definition list: each header a term and its cell's markdown rendered beside it.
+A row whose ID is empty is skipped.
+
+#### Owner items
+
+A ledger names what waits on the owner in a table of its own, under a heading `Waiting on the owner` (any level, case ignored; `columns.owner_heading` renames it), with the columns `Owner item | Decides or does | What waits on it`. That table needs no state column. Each of its rows is an item of `kind` `owner`:
+
+- **ID**: the first bold text of the first column, made an item ID as a unit's name is (`**Paid runs cap**` is `Paid-runs-cap`).
+- **Title**: the `Decides or does` column (the second column when no header has that name), as a unit's running text becomes a title.
+- **State**: `blocked`, with the label `waiting on the owner`, while the row is open. A row is closed, `done` with the label `landed`, when it stands under a `Landed` or `Done` heading, when its ID is struck through (`~~**Paid runs cap**~~`), or when a cell other than the ID starts with `Landed`, `Done` or `Answered` (emphasis ignored). Removing the row closes it too: the item is gone, and what waited on it is unresolved.
+- **Assignee**: none; the detail is the row as a two-column table, as for any row.
+
+An item's Waits on cell is read first as entries separated by `;` outside parentheses (the ledger's own rule). An entry of the form `the <who>: <what>`, where `<who>` is one to five words, is not read for unit names:
+
+1. **An owner link**: `<who>` is `owner` and `<what>`, without a trailing note in parentheses and without emphasis, names an owner item of the file, matched whole and ignoring case, directly or made an item ID. It becomes a dependency on the owner item: in `blocked_by` and `waits_on_owner` while the owner item is open, and met once it is closed.
+2. **An outside reason** otherwise: `{"who", "what"}` in `outside` ("the owner: restart the build machine", "the native reviewer: round 9"), not `unresolved`.
+
+Every other entry is read for unit names as before; a `the <who>: <what>` part left after a comma is read as above, and what is left besides is `unresolved`. An owner item's name is matched only through `the owner: `, never as a unit's name, and the text of an owner link or an outside reason is not read for unit names, so `the owner: K8 press setup` names the owner item, not the unit `K8`. Without an owner items' table, every `the owner: …` is an outside reason. The detail of a row is the row itself as a two-column table of header and cell (`| Column | Value |`, with `\|` for a pipe in a cell), which the sheet shows as a definition list: each header a term and its cell's markdown rendered beside it.
 
 ### The state table
 
@@ -183,17 +202,17 @@ A declared state is matched in lowercase, trimmed, with `_` and `-` as spaces:
 
 | Category | Words |
 |---|---|
-| `todo` | todo, to do, open, queued, ready, proposed, planned, not started, new |
-| `backlog` | backlog, paused, deferred, icebox, later |
+| `todo` | todo, to do, open, ready, next, up next |
+| `backlog` | backlog, queued, proposed, planned, not started, new, pending, paused, deferred, icebox, later |
 | `in_progress` | in progress, building, doing, started, fix round, wip, active |
 | `in_review` | in review, review, approved, approved on condition |
 | `blocked` | blocked, waiting, hold, on hold |
 | `done` | done, landed, merged, closed, complete, completed, shipped, finished |
 | `canceled` | canceled, cancelled, retired, dropped, won't do, wont do, obsolete |
 
-`state_map` adds words and overrides these. A word nobody maps is `unknown`, shown with its label, so the owner can map it in Settings.
+`state_map` adds words and overrides these. A word nobody maps is `unknown`, shown with its label, so the owner can map it in Settings. The words follow what the board's columns mean ([The Work page](#the-work-page)): backlog is what is pending, in the queue; to do is what was opened or is next in line, for workers to claim. Before release G1, `queued`, `proposed`, `planned`, `not started` and `new` were `todo`; a project that wants one back there maps it in `state_map` (`"queued": "todo"`).
 
-**Ready.** The task files are the coordinator's record (decision W4), so an explicit state wins: an item that declares its own state (front matter, a status line, a State cell) is `ready` only when that state is the word `ready`; a `queued` unit whose dependencies have landed stays `queued` until the coordinator says otherwise. An item that declares none (a checklist's to-do, or a ledger row whose State cell is empty) is `ready` when every dependency names an item of the snapshot that is `done` (or, with `(approved)`, approved or done) and it has nothing `unresolved`. A task file with no status and no checklist is `unknown`, and never ready. Against the ledger of a real project this gives the 17 units it marks ready, and leaves 35 of its dependency entries unresolved, all of them people ("the owner: …") or shorthand for several units.
+**Ready.** The task files are the coordinator's record (decision W4), so an explicit state wins: an item that declares its own state (front matter, a status line, a State cell) is `ready` only when that state is the word `ready`; a `queued` unit whose dependencies have landed stays `queued` until the coordinator says otherwise. An item that declares none (a checklist's to-do, or a ledger row whose State cell is empty) is `ready` when every dependency names an item of the snapshot that is `done` (or, with `(approved)`, approved or done) and it has nothing `unresolved` and nothing `outside`, owner items counting as dependencies; its state is then `todo`, and `backlog` while it is not ready, so an item is never to do while it waits on something (before release G1 such a ledger row was `unknown`). A ledger row with an empty State cell under a `Landed` heading stays `done`. An owner item is never ready. A task file with no status and no checklist is `unknown`, and never ready. Against the ledger of a real project this gives the 17 units it marks ready, and leaves 35 of its dependency entries unresolved, all of them people ("the owner: …") or shorthand for several units.
 
 ### The file reader
 
@@ -215,6 +234,12 @@ The console joins sessions onto items, from data it has, in this order, and mark
 The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
 
 Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`, and `work_done` and `work_total` while it has steps) when it made one.
+
+### Owner requests on an item
+
+An [owner request](./owner-requests.md#a-request) may name the item it is about (`atc ask --item <id>`). The console attaches to each item the open requests (`at_coordinator` or `at_owner`) of the project whose `item` names the item itself, or one of the owner items in its `waits_on_owner`: so a request about an owner item shows on that owner item and on every row it blocks. A request's `item` names an item when the two are equal ignoring case, or equal once each is made an item ID as a unit's name is (`Paid runs cap` and `Paid-runs-cap` meet).
+
+Each attached request is `{"id", "kind", "question", "options", "expires_at", "state"}`, in `requests` on the item, oldest first; the card opens the whole request (`GET /v1/requests/{id}`) only when the owner presses Answer. The requests are read with the sessions: one read of the project's open requests that name an item (`store.ListItemRequests`), when a view opens and then with the sessions after a change the console commits, never per item. An ask, an answer, an expiry and a cancel each commit a change, so the view follows them.
 
 ## `atc_progress`
 
@@ -239,9 +264,9 @@ The work module (`internal/console/work`) adds these owner routes. `{project}` i
 
 | Route | Does |
 |---|---|
-| `GET /v1/projects/{project}/work/stream` | A server-sent event stream: `snapshot` events (`{"at_ms", "items", "dropped", "states", "sessions_free", "error", "machine": {"id", "name", "status"}, "tracker": {"kind", "ref", "machine_default"}}`), each item with its `sessions`. It opens or joins the project's `work` relay; `error` is `{"code", "message", "at_ms"}` of the last failed read, else null. A project whose tracker is `none` gets one snapshot with no items and the sessions only, and holds no relay. With no tracker machine, or one whose `atcd` lacks `work`, the stream sends one snapshot with the error `no_tracker_machine` or `labd_too_old` and the sessions. A `: keepalive` every 15 seconds |
+| `GET /v1/projects/{project}/work/stream` | A server-sent event stream: `snapshot` events (`{"at_ms", "items", "dropped", "states", "sessions_free", "error", "machine": {"id", "name", "status"}, "tracker": {"kind", "ref", "machine_default"}}`), each item with its `sessions` and its `requests` ([Owner requests on an item](#owner-requests-on-an-item)). It opens or joins the project's `work` relay; `error` is `{"code", "message", "at_ms"}` of the last failed read, else null. A project whose tracker is `none` gets one snapshot with no items and the sessions only, and holds no relay. With no tracker machine, or one whose `atcd` lacks `work`, the stream sends one snapshot with the error `no_tracker_machine` or `labd_too_old` and the sessions. A `: keepalive` every 15 seconds |
 | `POST /v1/projects/{project}/work/refresh` | Sends `refresh` to the project's open relay: `200 {"refreshed": true}`, or `false` when none is open |
-| `GET /v1/projects/{project}/work/items/{item}` | One item with `body`, `checklist` and `sessions`, read through the open relay (`409 not_open` when none is), within 10 seconds (`409 machine_unreachable` otherwise) |
+| `GET /v1/projects/{project}/work/items/{item}` | One item with `body`, `checklist`, `sessions` and `requests`, read through the open relay (`409 not_open` when none is), within 10 seconds (`409 machine_unreachable` otherwise) |
 | `POST /v1/projects/{project}/work/test` | Test connection: `{"tracker_kind", "tracker_ref", "tracker_config", "tracker_machine_id"}`, the settings as the dialog has them, unsaved, validated as a change; one `once` read on that machine: `200 {"ok": true, "counts": {"<state>": n}, "total", "dropped", "samples": [3 items], "states"}` or `200 {"ok": false, "error": {"code", "message"}}` |
 | `GET /v1/work/summaries` | `{"summaries": [{"project_id", "summary", "error_code", "machine_id", "changed_at"}]}`: the stored `project_work` rows |
 | `POST /v1/work/summaries/refresh` | One `once` read per project with a tracker other than `none` whose tracker machine can read, at most 4 at a time; `202 {"projects": n}`. The summaries change as the reads land |
@@ -259,11 +284,15 @@ The page shows the items in one of three views, **List**, **Columns** and **Rada
 - **Header.** The tracker (kind and reference), the tracker machine and its state ("alpha", "alpha (default)", "offline"), "as of" the last snapshot, **Refresh**, and the last error when there is one ("Run `bd` on alpha: no Beads database in /path" for `database_not_found`), above the last good snapshot.
 - **Ready.** A project with a coordinator (supervised or autonomous) has no ready queue and no launch buttons: its coordinator launches the workers, and its ready items carry their **ready** badge on the cards, in the list and on the radar's card, with the **Ready only** filter. A manual project has a compact strip, **Ready (N)**, closed by default and remembered open or closed across refreshes: the ready items by priority, then age, at most 10, each with **Launch a worker** (the launch form, with the project and the item as its issue).
 - **Progress.** An item's progress is its own checklist when it has one; otherwise it is the steps its live sessions reported with `atc_progress --done/--total`, the newest report among them. The board's cards, the radar's card and blip, and the list show it the same way, so a tracker whose items carry no checklist (a ledger table) still shows how far each item has come.
+- **What the columns mean.** **Backlog**: pending, in the queue. **To do**: opened, or next in line, for workers to claim. **In progress**: a session works on it. **Blocked**: it waits on something it cannot do itself. **In review**: its work is with a reviewer. **Done**: finished. Each column's heading carries its meaning as its tooltip, and the readers' state tables follow it.
+- **Waiting on you.** Above the filters, a strip **Waiting on you (N)** lists the open owner items, most rows unblocked first ("unblocks 16"), then by ID: each with its title, how many items wait on it (the items whose `waits_on_owner` names it), and **Answer** when an open request is attached to it, otherwise "Not asked yet". It is open when N is at least 1 unless the owner closed it (remembered across refreshes), collapsed with "Nothing waits on you" when every owner item is settled, and absent for a tracker with no owner item. Pressing an owner item opens its sheet.
+- **Why an item is blocked.** A card of an item that is `blocked`, or that waits on something (open blockers, an owner item, an outside reason), says why, above its other lines: with owner items, the badge **Waiting on you** and the first owner item's title (and "+N" for more); else with open blockers, "Waits on X, Y" with each a link to its sheet (at most 3, then "+N"); else the first outside reason, "Waits on the <who>: <what>"; else the first `unresolved` text, or for a `blocked` item with none of these, the latest `atc_progress` note. An owner item's own card carries the **Owner** mark and how many items it unblocks.
+- **Answer.** A card, a list row and the strip with an attached request show **Answer**: it opens the request in a dialog over the page (in the item's sheet, inline below the button), as the Approvals page's card draws it (`requests.js`: its kind, question, detail, files, who asked, one button per option and the comment box). Pressing an option answers through `POST /v1/requests/{id}/answer`; the card says "Answered: <option>", and the page stops attaching the request at once, before the next snapshot drops it. A card is a focusable element with the button role, so its links and Answer are controls of their own.
 - **Columns** (the board). Columns Backlog, To do, In progress, Blocked, In review, Done (closed in the last 7 days, or with no close time, the most recent 30 with a count of the rest), and Unknown when any item is; Canceled only when the state filter names it. Each column scrolls inside itself (no taller than the window leaves room for, at least 360 px), so a long column does not make the page long, and draws 50 cards at a time with **Show 50 more (N left)** below them. A card: the ID, the title, the priority, the labels, the assignee, the sessions as chips (provider dot, handle, a state dot; a link to the session), the latest `atc_progress` note ("worker-a3: in review — PR #41 open"), a checklist bar, and "waits on N" when it has open blockers. On a phone the columns scroll sideways, one column wide each, with scroll snapping.
 - **List.** The same items as rows, sortable by ID, priority, state, updated and session; the default on a phone (up to 720 px), where rows are cards.
-- **Radar.** The items the columns show (the filters apply, done keeps its last 7 days and 30 most recent, canceled shows only when the state filter names it) as blips on the [sessions radar's](./console-api.md#the-radar) scope, with its look, card, keyboard, text alternative and motion rules. The distance is the state: backlog and unknown on the outer ring (0.9), to do inside it (0.74), in progress mid-way (0.52) and further in as its progress fills (to 0.32), blocked held mid-way in Beacon with a pulsing ring, in review near the centre (0.16), done at the centre, faint. The distance says the state, so the angle says what an item is about: a sector per first label, the 7 most common in name order, then "other labels" and "no label" ("every item" when no item has a label), each named with its count; inside its sector an item's place comes from a hash of its ID. A blip is a dot in the state's colour (backlog faint Ink, to do Ink 300, in progress Radar, blocked Beacon, in review Sky, done faint Radar), with a light ring when a live session works on it and a dot of each such session's provider colour. The card shows the state, priority and readiness, the ID and title, the checklist's bar, the latest note, the sessions as chips, the labels and the assignee; a click or Enter opens the item's sheet. Labels go to the items with live sessions first, then the most recently updated, at most 14 when there are more than 300 blips, so a ledger of a thousand items stays readable; the canvas keeps a full update of 1,000 blips under 10 ms.
+- **Radar.** The items the columns show (the filters apply, done keeps its last 7 days and 30 most recent, canceled shows only when the state filter names it) as blips on the [sessions radar's](./console-api.md#the-radar) scope, with its look, card, keyboard, text alternative and motion rules. The distance is the state: backlog and unknown on the outer ring (0.9), to do inside it (0.74), in progress mid-way (0.52) and further in as its progress fills (to 0.32), blocked held mid-way in Beacon with a pulsing ring, in review near the centre (0.16), done at the centre, faint. The distance says the state, so the angle says what an item is about: a sector per first label, the 7 most common in name order, then "other labels" and "no label" ("every item" when no item has a label), each named with its count; inside its sector an item's place comes from a hash of its ID. A blip is a dot in the state's colour (backlog faint Ink, to do Ink 300, in progress Radar, blocked Beacon, in review Sky, done faint Radar), with a light ring when a live session works on it and a dot of each such session's provider colour; an owner item is a square instead of a dot (the sessions radar's diamond is Codex), so it stands apart among the blocked items, and its card names it an owner item with the count it unblocks; a blocked item's card says why, as its board card does. The card shows the state, priority and readiness, the ID and title, the checklist's bar, the latest note, the sessions as chips, the labels and the assignee; a click or Enter opens the item's sheet. Labels go to the items with live sessions first, then the most recently updated, at most 14 when there are more than 300 blips, so a ledger of a thousand items stays readable; the canvas keeps a full update of 1,000 blips under 10 ms.
 - **Filters.** Text (ID and title), state, label, assignee, "has a session", "no session", "ready only". The choices and the view persist in `localStorage` (`lab-ui-project-work`).
-- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the body as safe markdown (`markdown.js`, the renderer of messages and owner requests: headings, lists, checklists, tables, code, rules, quotes and links; no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`) without a first heading that repeats the title, the checklist on its own only when there is no body (a body shows its own), a ledger row's cells as a definition list with each cell's markdown rendered, and the sessions on it with their notes. Escape and the close button close it.
+- **Detail.** Selecting an item opens a side sheet (a bottom sheet on a phone): the title, the state and its label, priority, type, labels, assignee, parent and blockers (each a link within the view), the body as safe markdown (`markdown.js`, the renderer of messages and owner requests: headings, lists, checklists, tables, code, rules, quotes and links; no raw HTML, no images, `http` and `https` links only, opening in a new tab with `rel="noopener noreferrer"`) without a first heading that repeats the title, the checklist on its own only when there is no body (a body shows its own), a ledger row's cells as a definition list with each cell's markdown rendered, and the sessions on it with their notes. Above the facts it says why the item is blocked as its card does, and lists its owner items (each a link, with Waiting on you), its outside reasons, and its attached requests, each with **Answer**, which opens the request inline in the sheet. An owner item's sheet lists the items it unblocks. Escape and the close button close it.
 - **Sessions on no item.** A closed section below, listing the live sessions the join left out.
 - **None.** A project whose tracker is `none` shows the sessions with their `atc_progress` items and notes, grouped by item, and a line that a tracker can be chosen in Settings.
 
@@ -279,7 +308,7 @@ The project's Settings dialog, in the browser only ([security.md](./security.md)
 |---|---|
 | None | — |
 | Beads | Database: "This checkout's `.beads`" or "A database on the server" with its name; the tracker machine |
-| Task files | The layout (one file per item, or a table); the glob or the table file; for a table, the ID, state, depends-on and owner columns, each blank for the default; the tracker machine |
+| Task files | The layout (one file per item, or a table); the glob or the table file; for a table, the ID, state, depends-on and owner columns and the owner items' heading, each blank for the default; the tracker machine |
 
 - **The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.
 - **States** (Beads and task files): the owner's `state_map`, as rows of a state and a category, with Add and Remove.
@@ -306,8 +335,9 @@ The `files` fragment, with `<ref>` the tracker's reference:
 | `tracker.progress` | keeps its record's checklist on its branch, |
 | `tracker.close` | ` Then set the record's status to done with the merge commit, on the default branch.` |
 | `tracker.rule` | ` and its task files` |
+| `tracker.owner` | For the table layout, a rule: `- When a unit waits on the owner, record it in the tracker's "Waiting on the owner" table and raise one atc ask --item <owner item id> per owner item; the answer arrives as a message; then update the table and every row it unblocks.` For one file per item, and for `none` and `beads`, nothing |
 
-The golden tests of [coordinators.md](./coordinators.md#the-brief) gain the `files` cases, and the `beads` and `none` cases change only by the `tracker.report` clause. A Beads claim names the coordinator that made it, because `atcd` sets `BEADS_ACTOR` to every launched session's handle; the worker it launches reports with `atc_progress`.
+The core calls `tracker.owner` in its Rules, after the rule to report to the owner. The golden tests of [coordinators.md](./coordinators.md#the-brief) gain the `files` cases, and the `beads` and `none` cases change only by the `tracker.report` clause. A Beads claim names the coordinator that made it, because `atcd` sets `BEADS_ACTOR` to every launched session's handle; the worker it launches reports with `atc_progress`.
 
 ## Database cost
 
@@ -322,7 +352,7 @@ The console's Postgres is shared with other applications. This feature writes no
 
 | Operation | Database cost |
 |---|---|
-| A Work view open | One read of the project's work sessions and of the project, again after a change the console commits, at most every 5 seconds per project |
+| A Work view open | One read of the project's work sessions, of its open requests that name an item, and of the project, again after a change the console commits, at most every 5 seconds per project |
 | A snapshot that changes nothing | Nothing: `atcd` sends no frame |
 | A snapshot whose summary is unchanged | Nothing |
 | The project list | One read of `project_work` (a row per project) |
@@ -345,12 +375,13 @@ The console's Postgres is shared with other applications. This feature writes no
 ## Tests
 
 - Mapping: Beads JSON captured from a disposable database (`bd` 1.3.4, with the identities replaced), each status and close reason; the default state table and `state_map`.
-- Task files: YAML and TOML front matter, every status-line form, checkboxes, `unknown`; a table with bold IDs, `Waits on` with `(approved)`, a `Landed` section, owners from headings and from a column.
+- Task files: YAML and TOML front matter, every status-line form, checkboxes, `unknown`; a table with bold IDs, `Waits on` with `(approved)`, a `Landed` section, owners from headings and from a column; a `Waiting on the owner` table (renamed by `columns.owner_heading`), its rows open and closed each way, `the owner: <ID>` matched whole and ignoring case, an unmatched one and another person as outside reasons, and a unit sharing a word with an owner item.
 - The file reader against a real disposable directory: `..`, an absolute glob, a symbolic link out of the checkout, `.git/`, `.env.md`, a file over 256 KiB, a swapped inode, the file and byte limits.
 - Beads against a real `bd` in a disposable directory: `--readonly` refuses a write, `DO_NOT_TRACK=1` is set, a claim under `BEADS_ACTOR` shows as the item's assignee and joins the session.
 - The relay: a frame only on a changed hash; refresh at most every 2 seconds; `once`; an `error` frame keeps the last snapshot; the console closes the relay 30 seconds after the last viewer and opens none without one.
 - Store: `project_work` written only on a changed summary or error; `atc_progress` only on change.
-- UI: the board, the list, the filters and the detail at 1440 × 1000 and 390 × 844 in a real browser; `markdown.js` against hostile bodies.
+- The view's join of requests: by the item's ID, by an owner item in `waits_on_owner`, ignoring case and spacing; closed requests and other projects' left out; one read per load, none per item.
+- UI: the board, the list, the filters and the detail at 1440 × 1000 and 390 × 844 in a real browser; `markdown.js` against hostile bodies; a blocked card's reason and badge, the strip and its order, and Answer opening the request inline and clearing it once answered, in the light and dark themes.
 
 ## Deferred
 

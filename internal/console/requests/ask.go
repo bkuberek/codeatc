@@ -66,7 +66,7 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 			"the request's message is %d bytes after credentials are taken out, and at most %d fit: shorten the detail", len(body), protocol.MaxMessageBody)
 	}
 	n := store.NewRequest{
-		ID: ask.ID, AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation, Kind: ask.Kind, Question: ask.Question,
+		ID: ask.ID, AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation, Kind: ask.Kind, Item: ask.Item, Question: ask.Question,
 		Options: ask.Options, Detail: ask.Detail, ExpiresAt: expiresAt, Attachments: ask.Attachments, Redacted: redacted,
 	}
 	if asker.ProjectID != nil {
@@ -198,6 +198,7 @@ func redactAsk(a protocol.RequestAsk) (protocol.RequestAsk, bool, error) {
 	}
 	a.Options = options
 	a.Detail = redact(a.Detail)
+	a.Item = redact(a.Item)
 	if !redacted {
 		return a, false, nil
 	}
@@ -208,6 +209,9 @@ func redactAsk(a protocol.RequestAsk) (protocol.RequestAsk, bool, error) {
 		return a, true, err
 	}
 	if err := protocol.CheckDetail(a.Detail); err != nil {
+		return a, true, err
+	}
+	if err := protocol.CheckRequestItem(a.Item); err != nil {
 		return a, true, err
 	}
 	return a, true, nil

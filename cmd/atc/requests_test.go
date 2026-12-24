@@ -158,6 +158,8 @@ func TestAskSendsTheRequestAndSaysWhereItWent(t *testing.T) {
 				Detail: "See the **photo**.", ExpiresInMs: 2 * 3600_000}, Files: []string{"photo.png", "/abs/notes.md"}}},
 		{"the detail from standard input", "# Plan\n\nline two\n\n", []string{"ask", "--kind", "decision", "--option", "A", "--option", "B", "--detail-file", "-", "Which?"},
 			localapi.AskRequest{RequestAsk: protocol.RequestAsk{Question: "Which?", Options: []string{"A", "B"}, Kind: "decision", Detail: "# Plan\n\nline two"}}},
+		{"the item it is about", "", []string{"ask", "--kind", "decision", "--item", "Print budget", "--option", "Raise", "--option", "Keep", "Raise", "the", "cap?"},
+			localapi.AskRequest{RequestAsk: protocol.RequestAsk{Question: "Raise the cap?", Options: []string{"Raise", "Keep"}, Kind: "decision", Item: "Print budget"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			status, stdout, stderr := labIn(tc.stdin, tc.args...)
@@ -226,6 +228,7 @@ func TestAskRefusesWhatIsWrongWithTheRequestBeforeCallingLabd(t *testing.T) {
 		{"a detail twice", "x", append([]string{"ask", "--kind", "decision", "--detail", "a", "--detail-file", "-", "Which?"}, two...), "not both"},
 		{"a detail over 6000 bytes", strings.Repeat("d", 6001), append([]string{"ask", "--kind", "decision", "--detail-file", "-", "Which?"}, two...), "6000"},
 		{"a missing detail file", "", append([]string{"ask", "--kind", "decision", "--detail-file", "/nonexistent/detail.md", "Which?"}, two...), "detail-file"},
+		{"an item over 200 bytes", "", append([]string{"ask", "--kind", "decision", "--item", strings.Repeat("i", 201), "Which?"}, two...), "item"},
 		{"six files", "", append([]string{"ask", "--kind", "decision", "Which?", "--file", "1", "--file", "2", "--file", "3", "--file", "4", "--file", "5", "--file", "6"}, two...), "at most 5 files"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

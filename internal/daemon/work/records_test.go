@@ -28,13 +28,13 @@ func TestARecordsStateComesFromItsFirstSource(t *testing.T) {
 		{
 			name: "TOML front matter of a plan",
 			text: "+++\nkind = \"milestone\"\nid = \"M03\"\ntitle = \"Third milestone\"\npriority = 2\ndepends_on = [\"M1\", \"M2\"]\nstatus = \"planned\"\n\n[[exit_criteria]]\nstatus = \"done\"\n+++\nBody\n",
-			id:   "M03", title: "Third milestone", state: protocol.WorkTodo, label: "planned", prior: "2",
+			id:   "M03", title: "Third milestone", state: protocol.WorkBacklog, label: "planned", prior: "2",
 			deps: []dep{{id: "M1"}, {id: "M2"}},
 		},
 		{
 			name: "a plain status line",
 			text: "# T9 coordinators\n\nStatus: Proposed\n",
-			id:   "T9-coordinators", title: "T9 coordinators", state: protocol.WorkTodo, label: "Proposed",
+			id:   "T9-coordinators", title: "T9 coordinators", state: protocol.WorkBacklog, label: "Proposed",
 		},
 		{
 			name: "a bold status line",
@@ -132,13 +132,14 @@ func TestReadyFollowsTheTrackersOwnWord(t *testing.T) {
 	for _, r := range []record{
 		explicit("A", protocol.WorkDone, "landed"),
 		explicit("B", protocol.WorkInReview, "approved"),
-		explicit("Q", protocol.WorkTodo, "queued", dep{id: "A"}),  // its deps landed, but the ledger says queued
-		explicit("R", protocol.WorkTodo, "ready", dep{id: "B"}),   // the ledger says ready
-		implicit("C", dep{id: "A"}, dep{id: "B", approved: true}), // no status, deps met
-		implicit("D", dep{id: "B"}),                               // no status, B is not done
-		implicit("E", dep{id: "missing"}),                         // no status, an unknown dependency
+		explicit("Q", protocol.WorkBacklog, "queued", dep{id: "A"}), // its deps landed, but the ledger says queued
+		explicit("R", protocol.WorkTodo, "ready", dep{id: "B"}),     // the ledger says ready
+		implicit("C", dep{id: "A"}, dep{id: "B", approved: true}),   // no status, deps met
+		implicit("D", dep{id: "B"}),                                 // no status, B is not done
+		implicit("E", dep{id: "missing"}),                           // no status, an unknown dependency
 		{item: protocol.WorkItem{ID: "F", State: protocol.WorkTodo, StateLabel: "checklist"}, unresolved: []string{"the owner: signing"}},
 		implicit("G"),
+		{item: protocol.WorkItem{ID: "H", State: protocol.WorkDone, StateLabel: "no status"}, undeclared: true}, // a row under Landed
 	} {
 		snap.addRecord(r)
 	}
@@ -150,6 +151,13 @@ func TestReadyFollowsTheTrackersOwnWord(t *testing.T) {
 	for id, want := range map[string]bool{"A": false, "B": false, "Q": false, "R": true, "C": true, "D": false, "E": false, "F": false, "G": true} {
 		if got[id].Ready != want {
 			t.Errorf("%s ready = %v, want %v", id, got[id].Ready, want)
+		}
+	}
+	// With no declared state, an item is to do once ready and backlog while it waits on something.
+	for id, want := range map[string]string{"Q": protocol.WorkBacklog, "R": protocol.WorkTodo, "C": protocol.WorkTodo, "D": protocol.WorkBacklog,
+		"E": protocol.WorkBacklog, "F": protocol.WorkBacklog, "G": protocol.WorkTodo, "H": protocol.WorkDone} {
+		if got[id].State != want {
+			t.Errorf("%s state = %s, want %s", id, got[id].State, want)
 		}
 	}
 	if !slices.Equal(got["C"].BlockedBy, []string{"B"}) || !slices.Equal(got["E"].Unresolved, []string{"missing"}) || len(got["E"].BlockedBy) != 0 ||

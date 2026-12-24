@@ -19,11 +19,16 @@ type record struct {
 	// explicit says the item declares its own state (front matter, a status line, a State cell), which readiness
 	// honours (work.md, "Ready").
 	explicit bool
-	// unresolved are what the item waits on that names no item: a person, or a unit the reader cannot find.
+	// unresolved are what the item waits on that the reader cannot place: a unit it cannot find.
 	unresolved []string
+	// outside are what the item waits on outside the tracker: "the <who>: <what>" naming no owner item.
+	outside []protocol.WorkOutside
 	// undeclared marks a ledger row whose State cell is empty: ready once nothing it waits on is open.
 	undeclared bool
 }
+
+// checklistLabel is the state label of a task file whose state comes from its checkboxes.
+const checklistLabel = "checklist"
 
 // dep is one ID an item depends on; approved relaxes it to an approved item.
 type dep struct {
@@ -93,7 +98,7 @@ func parseRecord(rel string, data []byte, st states) record {
 		r.item.StateLabel = clip(label, protocol.MaxWorkLabel)
 		r.item.State = st.category(label)
 	case total > 0:
-		r.item.StateLabel = "checklist"
+		r.item.StateLabel = checklistLabel
 		switch done {
 		case 0:
 			r.item.State = protocol.WorkTodo

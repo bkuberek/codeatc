@@ -732,6 +732,33 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .work-free { margin-top: 12px; }
 .work-free ul { list-style: none; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .work-summary { display: inline-flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 13px; }
+.work-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.work-card-blocked { border-left: 3px solid var(--bad); }
+.work-card-owner { border-left: 3px solid var(--warn); }
+.work-reason { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; font-size: 13px; color: var(--bad-ink); font-weight: 600; overflow-wrap: anywhere; }
+.work-reason.work-note { font-weight: 400; }
+.work-reason code { font-size: 13px; }
+.work-reason .link-btn { font-family: inherit; font-size: 13px; font-weight: 600; text-align: left; overflow-wrap: anywhere; }
+.link-btn.link-title { font-family: inherit; font-size: inherit; text-align: left; overflow-wrap: anywhere; }
+.work-reason-owner .link-btn { flex-basis: 100%; }
+.work-reason-owner { color: var(--ink); }
+.work-owner-mark { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.work-card .work-answer { align-self: flex-start; margin-top: 2px; }
+.work-owner { border: 1px solid var(--line); border-left: 3px solid var(--warn); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; background: var(--panel); }
+.work-owner > summary { cursor: pointer; font-size: 13px; font-weight: 600; color: var(--ink); text-transform: uppercase; letter-spacing: .04em; padding: 2px 0; }
+.work-owner[open] > summary { margin-bottom: 6px; }
+.work-owner-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.work-owner-list li { display: flex; align-items: center; gap: 8px; justify-content: space-between; border-top: 1px solid var(--line); padding-top: 4px; }
+.work-owner-list li:first-child { border-top: 0; padding-top: 0; }
+.work-owner-list .work-ready-item { flex-direction: column; align-items: flex-start; gap: 2px; }
+.work-owner-list .work-ready-item .work-title { white-space: normal; }
+.work-not-asked { font-style: italic; white-space: nowrap; }
+.work-sheet-reason { margin: 0 0 8px; }
+.work-sheet-requests { display: flex; flex-direction: column; gap: 6px; margin: 0 0 10px; }
+.work-sheet-request { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px; }
+.work-request { flex-basis: 100%; margin-top: 8px; }
+dialog.modal.work-answer-sheet { width: min(44rem, calc(100vw - 24px)); }
+.rl-shape.rl-square { background: var(--warn); border-radius: 1px; }
 dialog.modal.work-sheet { width: min(40rem, calc(100vw - 24px)); margin: 0 0 0 auto; height: 100vh; height: 100dvh; max-height: none; border-radius: 16px 0 0 16px; }
 .work-sheet-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; }
 .work-sheet-head h2 { margin: 0 0 10px; overflow-wrap: anywhere; }
@@ -754,6 +781,8 @@ dialog.modal.work-sheet { width: min(40rem, calc(100vw - 24px)); margin: 0 0 0 a
   .work-col { scroll-snap-align: start; }
   .work-filters select, .work-filters input[type=search] { flex: 1 1 100%; max-width: none; }
   dialog.modal.work-sheet { width: 100%; height: auto; max-height: calc(100dvh - var(--safe-top) - 12px); margin: auto 0 0; border-radius: 20px 20px 0 0; }
+  .work-owner-list li { flex-wrap: wrap; }
+  dialog.modal.work-answer-sheet { width: 100%; max-height: calc(100dvh - var(--safe-top) - 12px); margin: auto 0 0; border-radius: 20px 20px 0 0; }
   .work-ready-list li { flex-wrap: wrap; }
   .tracker-columns { grid-template-columns: 1fr; }
   .work-list td.main { min-width: 0; }

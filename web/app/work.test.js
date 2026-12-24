@@ -71,6 +71,10 @@ test('the board shows canceled only on request, unknown only when present, and t
   let cols = W.columns(items, f, NOW);
   assert.deepEqual(cols.map((c) => c.state), ['backlog', 'todo', 'in_progress', 'blocked', 'in_review', 'done']);
   assert.deepEqual(cols[1].items.map((x) => x.id), ['b', 'a']);
+  // Each column carries its meaning, the heading's tooltip.
+  assert.equal(cols[0].meaning, 'Pending, in the queue');
+  assert.equal(cols[1].meaning, 'Opened, or next in line, for workers to claim');
+  cols.forEach((c) => assert.ok(c.meaning, c.state + ' has a meaning'));
   assert.deepEqual(cols[5].items.map((x) => x.id).sort(), ['ledger', 'new']);
   cols = W.columns(items.concat([item('u', { state: 'unknown' })]), Object.assign({}, f, { state: 'canceled' }), NOW);
   assert.deepEqual(cols.map((c) => c.state).slice(-2), ['canceled', 'unknown']);
@@ -114,6 +118,9 @@ test('the Settings change of the tracker names only what differs', () => {
     { tracker_config: { state_map: { 'fix round': 'in_progress' } } });
   assert.deepEqual(W.trackerPatch(files, Object.assign({}, same, { layout: 'table', ref: 'docs/ledger.md', columns: { state: 'Stage' } })),
     { tracker_ref: 'docs/ledger.md', tracker_config: { layout: 'table', columns: { state: 'Stage' } } });
+  // The owner items' heading is kept, so a save does not drop it.
+  assert.deepEqual(W.trackerPatch(files, Object.assign({}, same, { layout: 'table', ref: 'docs/ledger.md', columns: { owner_heading: 'Owner queue' } })),
+    { tracker_ref: 'docs/ledger.md', tracker_config: { layout: 'table', columns: { owner_heading: 'Owner queue' } } });
   assert.deepEqual(W.trackerPatch(files, Object.assign({}, same, { machine: 'M1' })), { tracker_machine_id: 'M1' });
   assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, { kind: 'beads', beadsOwn: true, stateMap: {}, machine: '' }),
     { tracker_kind: 'beads', tracker_ref: '.beads', tracker_config: {} });
@@ -202,4 +209,63 @@ test('an item takes its progress from its checklist, else from its newest live s
   assert.deepEqual(p, { done: 3, total: 5, from: 'b' });
   assert.equal(W.itemProgress({ sessions: [{ state: 'working' }] }), null);
   assert.equal(W.itemProgress({}), null);
+});
+
+// Owner items (work.md, "Owner items"): the Waiting on you strip and why a card is blocked.
+const ledger = () => [
+  item('Print-budget', { kind: 'owner', state: 'blocked', title: 'Raise the print budget', requests: [{ id: 'r1', question: 'Raise it?' }] }),
+  item('Consent', { kind: 'owner', state: 'blocked', title: 'Approve the consent text' }),
+  item('Colour', { kind: 'owner', state: 'done', title: 'Pick the colour' }),
+  item('Paper', { kind: 'owner', state: 'blocked', title: 'Choose the paper' }),
+  item('K1', { state: 'blocked', blocked_by: ['Print-budget'], waits_on_owner: ['Print-budget'], requests: [{ id: 'r1', question: 'Raise it?' }] }),
+  item('K2', { state: 'blocked', blocked_by: ['Print-budget', 'K1'], waits_on_owner: ['Print-budget'] }),
+  item('K3', { state: 'blocked', blocked_by: ['Consent', 'Print-budget'], waits_on_owner: ['Consent', 'Print-budget'] }),
+  item('K4', { state: 'backlog', blocked_by: ['K1', 'K2', 'K3', 'K5'] }),
+  item('K5', { state: 'blocked', outside: [{ who: 'courier', what: 'pickup window' }] }),
+  item('K6', { state: 'blocked', unresolved: ['Nobody we know'] }),
+  item('K7', { state: 'blocked', sessions: [{ handle: 'w-1', work_state: 'blocked', work_note: 'the build machine is down', work_at: 5 }] }),
+  item('K8', { state: 'todo' }),
+];
+
+test('the strip lists the open owner items, the most rows unblocked first, with their requests', () => {
+  const q = W.ownerQueue(ledger(), {});
+  assert.equal(q.total, 4);
+  assert.deepEqual(q.open.map((o) => [o.item.id, o.unblocks]), [['Print-budget', 3], ['Consent', 1], ['Paper', 0]]);
+  assert.equal(q.open[0].request.id, 'r1');
+  assert.equal(q.open[1].request, null); // not asked yet
+  // A request answered on the page is no longer offered.
+  assert.equal(W.ownerQueue(ledger(), { r1: { option: 'Yes' } }).open[0].request, null);
+  // Every owner item settled: the strip stays, empty; no owner item at all: no strip.
+  const settled = ledger().map((it) => (it.kind === 'owner' ? Object.assign({}, it, { state: 'done' }) : it));
+  assert.deepEqual([W.ownerQueue(settled, {}).open.length, W.ownerQueue(settled, {}).total], [0, 4]);
+  assert.equal(W.ownerQueue([item('A')], {}).total, 0);
+  assert.equal(W.unblocksText(1), 'unblocks 1 item');
+  assert.equal(W.unblocksText(16), 'unblocks 16 items');
+});
+
+test('a blocked card says why: the owner first, then blockers, an outside reason, the unresolved text or the note', () => {
+  const items = ledger();
+  const byId = {};
+  items.forEach((it) => { byId[it.id] = it; });
+  const why = (id) => W.blockReason(byId[id], byId);
+  assert.deepEqual([why('K1').kind, why('K1').text, why('K1').more], ['owner', 'Raise the print budget', 0]);
+  assert.deepEqual([why('K3').kind, why('K3').owners.map((o) => o.id), why('K3').more], ['owner', ['Consent', 'Print-budget'], 1]);
+  // Open blockers, at most three named, the rest counted; a backlog item that waits is explained too.
+  assert.deepEqual([why('K4').kind, why('K4').text, why('K4').blockers, why('K4').more], ['blockers', 'Waits on K1, K2, K3', ['K1', 'K2', 'K3'], 1]);
+  assert.deepEqual([why('K5').kind, why('K5').text], ['outside', 'Waits on the courier: pickup window']);
+  assert.deepEqual([why('K6').kind, why('K6').text], ['unresolved', 'Nobody we know']);
+  assert.deepEqual([why('K7').kind, why('K7').text], ['note', 'w-1: blocked — the build machine is down']);
+  // Nothing blocks a to-do item, and an owner item is the reason itself.
+  assert.equal(why('K8').kind, '');
+  assert.equal(why('Print-budget').kind, '');
+  assert.equal(W.isOwnerItem(byId['Print-budget']), true);
+  assert.equal(W.isOwnerItem(byId.K1), false);
+});
+
+test('an item offers the requests the page has not answered', () => {
+  const k1 = ledger()[4];
+  assert.deepEqual(W.openRequests(k1, {}).map((r) => r.id), ['r1']);
+  assert.deepEqual(W.openRequests(k1, { r1: { option: 'Yes' } }), []);
+  assert.deepEqual(W.openRequests(item('Z'), {}), []);
+  assert.deepEqual(W.unblockCounts(ledger()), { 'Print-budget': 3, Consent: 1 });
 });

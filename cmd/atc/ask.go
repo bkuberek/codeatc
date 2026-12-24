@@ -17,7 +17,8 @@ import (
 )
 
 const askUsage = `usage: atc ask [--json] --kind decision|approval|check --option <label> --option <label> [...]
-               [--detail <text> | --detail-file <file>] [--file <path>]... [--expires-in <duration>] <question>...
+               [--detail <text> | --detail-file <file>] [--file <path>]... [--expires-in <duration>] [--item <id>]
+               <question>...
 
 Asks a person a question you cannot settle yourself (owner-requests.md): your coordinator when one launched you, the
 owner otherwise. Give 2 to 6 options, each short and each leading somewhere you can act; add "Not now" when waiting is
@@ -28,6 +29,8 @@ message whose first line is [answer <request-id>] <option>.
 --file shows a file with the question (up to 5 of 10 MiB, 25 MiB together: an image, a PDF, a plain text, markdown or
 HTML file). Each is copied when you ask. A relative path is read against your session's working directory.
 --expires-in is how long the request waits: 1m to 168h, 24h by default.
+--item names the tracker item the question is about (at most 200 bytes): a unit's ID, or an owner item of the
+ledger's "Waiting on the owner" table. The owner then sees the question on that item in the Work page.
 --json prints the console's answer. Only a session with a lane asks; the owner answers requests on the Approvals page.
 `
 
@@ -49,6 +52,7 @@ func ask(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	detailFile := flags.String("detail-file", "", "a file holding the detail, or - for standard input")
 	expires := flags.Duration("expires-in", 0, "how long the request waits for an answer, such as 2h")
 	asJSON := flags.Bool("json", false, "print the answer as JSON")
+	item := flags.String("item", "", "the tracker item the question is about")
 	options, files := stringList{flag: "--option"}, stringList{flag: "--file"}
 	flags.Var(&options, "option", "an answer the asker may choose, repeatable")
 	flags.Var(&files, "file", "a file to show with the question, repeatable")
@@ -65,7 +69,7 @@ func ask(args []string, in io.Reader, stdout, stderr io.Writer) int {
 		}
 	}
 	req := protocol.RequestAsk{
-		ID: protocol.NewULID(), Question: strings.Join(words, " "), Options: options.values, Detail: *detail, Kind: *kind,
+		ID: protocol.NewULID(), Question: strings.Join(words, " "), Options: options.values, Detail: *detail, Kind: *kind, Item: *item,
 	}
 	if *expires < 0 {
 		return askUsageError(stderr, errors.New("--expires-in is a duration such as 30m or 2h"))
