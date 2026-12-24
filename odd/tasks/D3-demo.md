@@ -1,6 +1,3 @@
----
-status: landed
----
 # D3 Demo mode
 
 Branch `feat/demo`. Specs: demo.md (new), terminal.md ("tmux sockets"), metrics.md ("Resource ring"), deployment.md ("The other commands").

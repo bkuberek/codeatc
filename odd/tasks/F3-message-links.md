@@ -1,6 +1,3 @@
----
-status: landed
----
 # F3 Links in messages
 
 Branch `feat/message-links`. Specs: console-api.md ("Links in messages"), messaging.md, files.md ("Links").

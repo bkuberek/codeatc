@@ -1,6 +1,6 @@
 # Task records
 
-A task record says what one task changes and why. Records live in `odd/tasks/`, one Markdown file per task, and each task lands as one commit that includes its record. The records are also the project's tracker: CodeATC's Work board reads them (tracker kind `files`, glob `odd/tasks/*.md`), so each carries its status in front matter, and its steps as a checklist that gives the board its progress.
+A task record says what one task changed and why. Records live in `odd/tasks/`, one Markdown file per task, and each task lands as one commit that includes its record. Git is the history: a record has no status to keep up to date. The maintainers plan and track work outside this repository; a record takes the ID of the task it records, so the two match.
 
 A small fix needs no record. A task that implements part of a spec, changes behavior, or makes a decision the spec does not settle gets one.
 
@@ -16,19 +16,6 @@ Records are published with the code. Write each one for a contributor who knows 
 `make hygiene` checks records like every other tracked file ([CONTRIBUTING.md, "Hygiene check"](../CONTRIBUTING.md#hygiene-check)). `git add` the record before you run it.
 
 ## Format
-
-Front matter, then the record. The coordinator keeps `status` current; workers report progress with `atc progress`.
-
-```yaml
----
-status: ready        # queued (in the backlog), ready (next, to claim), building, in review, blocked, landed, retired
-priority: 1          # 0 to 4, optional
-labels: [trackers]   # optional; the first label is the radar's sector
-depends_on: [E1]     # record IDs, or "the owner: <decision>" for an owner blocker; optional
----
-```
-
-A `## Steps` checklist (`- [ ]`, `- [x]`) is the task's progress.
 
 Name the file `<ID>-<slug>.md`, for example `odd/tasks/E1-github-tracker.md`, where the ID is the plan's phase and a number, or the release the task belongs to. Then:
 

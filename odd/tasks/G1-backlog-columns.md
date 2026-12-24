@@ -1,7 +1,3 @@
----
-status: landed
-labels: [work-board]
----
 # G1 Backlog and To do
 
 Branch `feat/owner-blockers`. Specs: work.md ("The state table", "Task files", "The Work page"), deployment.md ("Visible changes on upgrade").

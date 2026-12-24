@@ -1,6 +1,3 @@
----
-status: landed
----
 # F4 Steps in atc_progress
 
 Branch `feat/radar-view`. Specs: work.md ("atc_progress", "Sessions on an item", "Database cost"), coordinators.md ("The brief"), data-model.md ("Sessions and generations", "Migrations", "Event catalog").
