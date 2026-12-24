@@ -10,7 +10,7 @@ Source transactions enqueue references for owner messages, requests entering `at
 
 ## Decisions
 
-- Migration `0027_notifications.sql` is self-contained on SQLite and Postgres for integration renumbering. It adds destinations, devices, rules, encrypted installation secrets, source jobs, attention acknowledgements, and delivery metadata. Database copy includes these tables; the keyring remains separate.
+- Migration `0028_notifications.sql` is self-contained on SQLite and Postgres. It adds destinations, devices, rules, encrypted installation secrets, source jobs, attention acknowledgements, and delivery metadata. Database copy includes these tables; the keyring remains separate.
 - Use `github.com/SherClockHolmes/webpush-go` v1.4.0, MIT, with its pinned JWT and crypto dependencies. Upstream has maintenance activity dated April 22, 2026. License texts accompany the implementation and NOTICE names them. Native typed HTTP adapters own the other contracts.
 - Store versioned AES-256-GCM keys in `notification-keys.json`, mode 0600, inside the console's 0700 data directory. Atomic installation and rotation sync the file and directory before using a new version. Retain old versions for database backups. Back up the keyring separately; database-only backups cannot restore credentials. Startup fails closed for missing or invalid keys. Purge teardown removes the local keyring.
 - A console without HOME must configure its data directory. Validate all encrypted configuration and prepared payloads before serving. Rotation re-encrypts destinations, subscriptions, VAPID secrets, and queued prepared payloads in one database transaction; a failed key-file replacement never changes the active in-memory key.
