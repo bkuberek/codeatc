@@ -425,3 +425,27 @@ test('markdown: a bare www. host is a link too, and markdown links open in a new
   assert.deepStrictEqual(findAll(M.parse('`https://example.com` www.example.com'), 'a').map((n) => n.href), ['https://www.example.com/']);
   assert.ok(built);
 });
+
+
+test('file candidates accept paths and anchors but never schemes or network URLs', () => {
+  for (const dest of ['../specs/messaging.md#owner-inbox', '/home/user/repo/docs/a.md', './README', 'plan.md']) {
+    assert.strictEqual(M.fileTarget(dest), true, dest);
+    const doc = fakeDocument(), seen = [];
+    M.linkFragment('[inbox](' + dest + ')', doc, { file(path, label) { seen.push([path, label]); return doc.createTextNode(label); } });
+    assert.deepStrictEqual(seen, [[dest, 'inbox']]);
+  }
+  for (const dest of ['javascript:alert(1)', 'data:text/html,hi', 'file:/home/user/a.md', 'vbscript:evil', '//example.com/a.md', '#heading', 'word']) {
+    assert.strictEqual(M.fileTarget(dest), false, dest);
+    const doc = fakeDocument();
+    M.render('[unsafe](' + dest + ')', doc, { file() { assert.fail(dest); } });
+  }
+});
+
+test('file hooks receive safe text labels and heading IDs handle duplicate slugs', () => {
+  const doc = fakeDocument(), seen = [];
+  M.render('# Owner inbox!\n\n# Owner inbox!\n\n[x <img>](../plan.md)', doc, { file(dest, label) {
+    seen.push([dest, label]); return doc.createTextNode(label);
+  } });
+  assert.deepStrictEqual(seen, [['../plan.md', 'x <img>']]);
+  assert.deepStrictEqual(doc.created.filter(e => e.attrs.id).map(e => e.attrs.id), ['owner-inbox', 'owner-inbox-1']);
+});

@@ -19,6 +19,7 @@ const (
 // Attachment is one row of attachments: what a file is. Its bytes are in the console's data directory under the ID.
 type Attachment struct {
 	ID             string  `db:"id"`
+	SourcePath     *string `db:"source_path"`
 	MessageID      *string `db:"message_id"` // nil while the upload waits for its send
 	Filename       string  `db:"filename"`
 	MediaType      string  `db:"media_type"`
@@ -36,10 +37,11 @@ type Attachment struct {
 }
 
 const attachmentCols = `id, message_id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id,
-  created_at, expires_at, request_id, delivery_id`
+  created_at, expires_at, request_id, delivery_id, source_path`
 
 // NewAttachment is an upload to store. The caller has written the bytes, sniffed the type and hashed them.
 type NewAttachment struct {
+	SourcePath     *string
 	ID             string // generated when empty
 	Filename       string
 	MediaType      string
@@ -61,9 +63,9 @@ func (q *Queries) CreateAttachment(ctx context.Context, a NewAttachment) (Attach
 	}
 	now := q.nowMs()
 	out, err := queryOne[Attachment](ctx, q.db, `
-INSERT INTO attachments (id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING `+attachmentCols,
-		id, a.Filename, a.MediaType, a.SizeBytes, a.SHA256, a.UploadedByKind, a.UploadedByID, now, now+AttachmentStagedFor.Milliseconds())
+INSERT INTO attachments (id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id, created_at, expires_at, source_path)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+attachmentCols,
+		id, a.Filename, a.MediaType, a.SizeBytes, a.SHA256, a.UploadedByKind, a.UploadedByID, now, now+AttachmentStagedFor.Milliseconds(), a.SourcePath)
 	if err != nil {
 		return Attachment{}, fmt.Errorf("store: create attachment: %w", err)
 	}
@@ -111,9 +113,9 @@ func (q *Queries) CopyAttachments(ctx context.Context, from []Attachment, messag
 	out := make([]Attachment, 0, len(from))
 	for _, a := range from {
 		c, err := queryOne[Attachment](ctx, q.db, `
-INSERT INTO attachments (id, message_id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id, created_at, expires_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+attachmentCols,
-			q.newID(), messageID, a.Filename, a.MediaType, a.SizeBytes, a.SHA256, a.UploadedByKind, a.UploadedByID, a.CreatedAt, a.ExpiresAt)
+INSERT INTO attachments (id, message_id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id, created_at, expires_at, source_path)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+attachmentCols,
+			q.newID(), messageID, a.Filename, a.MediaType, a.SizeBytes, a.SHA256, a.UploadedByKind, a.UploadedByID, a.CreatedAt, a.ExpiresAt, a.SourcePath)
 		if err != nil {
 			return nil, fmt.Errorf("store: copy attachment: %w", err)
 		}

@@ -177,7 +177,7 @@
         U.clear(detail);
         var full = !cut.cut || !!state.expanded[r.id];
         // A code span that names a file opens it in the Files view, read against the asker's directory (files.md, "Links").
-        var opts = root.LabBrowse && r.asker && r.asker.lane_id ? { code: root.LabBrowse.codeLink({ lane: r.asker.lane_id }) } : null;
+        var opts = root.LabBrowse && r.asker && r.asker.lane_id ? { code: root.LabBrowse.codeLink({ lane: r.asker.lane_id }), file: root.LabBrowse.fileLink({ lane: r.asker.lane_id }) } : null;
         detail.appendChild(root.LabMarkdown.render(full ? r.detail : cut.text, null, opts));
         if (cut.cut) {
           detail.appendChild(h('button', { class: 'btn small', type: 'button', text: full ? 'Show less' : 'Show more',
@@ -211,7 +211,7 @@
 
     var foot = h('footer', { class: 'req-answer' });
     var node = h('article', { class: 'message request-card' + (r.state === 'at_owner' ? ' needs-answer' : ''), id: 'request-' + r.id, 'data-request': r.id },
-      head, detail, root.LabFiles ? root.LabFiles.node(r.attachments) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? [' · ', linked(esc.text)] : null) : null,
+      head, detail, root.LabFiles ? root.LabFiles.node(r.attachments, r.asker ? { lane: r.asker.lane_id } : null) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? [' · ', linked(esc.text)] : null) : null,
       coordinator, times, foot);
     if (opts.expand) node.classList.add('focus');
 

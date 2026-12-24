@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/protocol/link"
 )
 
 // pngBytes is the start of a PNG file, which is all the console sniffs.
@@ -242,4 +244,38 @@ func TestTheInboxCountsUnreadAndFilters(t *testing.T) {
 	if read.Unread != 0 || read.Messages[0].Unread {
 		t.Fatalf("after all are read = %+v", read)
 	}
+}
+
+func TestAttachmentSourcePathIsOwnerOnly(t *testing.T) {
+	r := newRig(t, messaging.WithAttachmentSweepEvery(0))
+	alpha := r.machine("alpha")
+	sender, recipient := r.claude(alpha, "sender"), r.claude(alpha, "recipient")
+	source := "/home/user/repo/docs/proposals/plan.md"
+	up, err := alpha.client.UploadAttachments(r.ctx(), alpha.epoch, protocol.SendFrom{Kind: protocol.FromSession, LaneID: sender.LaneID},
+		[]link.Upload{{Name: "plan.md", SourcePath: source, Body: strings.NewReader("# Plan")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(up)
+	if err != nil || bytes.Contains(raw, []byte("source_path")) || bytes.Contains(raw, []byte(source)) {
+		t.Fatal("machine upload response leaked source path")
+	}
+	body := to("lane:"+recipient.LaneID, "Plan")
+	body.Attachments = []string{up.Attachments[0].ID}
+	sent, err := alpha.as(sender.LaneID, body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err = json.Marshal(alpha.desired())
+	if err != nil || bytes.Contains(raw, []byte("source_path")) || bytes.Contains(raw, []byte(source)) {
+		t.Fatal("desired state leaked source path")
+	}
+	var view messaging.MessageView
+	r.owner.get(protocol.PathOwnerMessages+"/"+sent.Messages[0].ID).json(t, &view)
+	if len(view.Attachments) != 1 || view.Attachments[0].SourcePath == nil || *view.Attachments[0].SourcePath != source {
+		t.Fatal("owner view lost source path")
+	}
+	_, err = alpha.client.UploadAttachments(r.ctx(), alpha.epoch, protocol.SendFrom{Kind: protocol.FromSession, LaneID: sender.LaneID},
+		[]link.Upload{{Name: "plan.md", SourcePath: "relative/plan.md", Body: strings.NewReader("# Plan")}})
+	refusedWith(t, err, protocol.CodeInvalid)
 }

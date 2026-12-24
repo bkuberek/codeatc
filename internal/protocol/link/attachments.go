@@ -20,8 +20,9 @@ const transferTimeout = 5 * time.Minute
 
 // Upload is one file of an upload: the name the console keeps (sanitized there again) and its bytes.
 type Upload struct {
-	Name string
-	Body io.Reader
+	Name       string
+	SourcePath string
+	Body       io.Reader
 }
 
 // UploadAttachments uploads the files of a send before atcd forwards it (worker-protocol.md, "Attachments"): a
@@ -76,6 +77,9 @@ func writeUpload(form *multipart.Writer, from protocol.SendFrom, files []Upload)
 		header := textproto.MIMEHeader{}
 		header.Set("Content-Disposition", mimeDisposition(protocol.FormFile, f.Name))
 		header.Set("Content-Type", "application/octet-stream")
+		if f.SourcePath != "" {
+			header.Set("Atc-Source-Path", f.SourcePath)
+		}
 		part, err := form.CreatePart(header)
 		if err != nil {
 			return err

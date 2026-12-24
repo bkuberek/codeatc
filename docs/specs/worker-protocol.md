@@ -594,6 +594,8 @@ It lists the live sessions of every machine. `state_reason` is why the session i
 
 ## Attachments
 
+Attachment file parts may carry `Atc-Source-Path`, the absolute source path on the sender machine. The console validates and stores it but never returns it in machine responses or desired state. Older uploads without it remain valid.
+
 The files of messages ([messaging.md](./messaging.md#attachments)) cross the link in two routes of the messaging module. Neither is in RopeShift. Both carry `Lab-Epoch` (`409 stale_epoch`), and the console lifts its request budget for them and gives each 5 minutes; `atcd`'s client gives each 5 minutes too.
 
 `POST /v1/machines/{id}/attachments` uploads the files of a send before `atcd` forwards it. The body is `multipart/form-data`: first a part `from`, the JSON of the send's `from` (`{"kind": "session", "lane_id": "01JF2...", "generation": 2}` or `{"kind": "owner"}`), which the console checks as it checks a send (a live lane of this machine, `403 forbidden` otherwise), then 1 to 5 parts `file`, each with its file name and at most 10 MiB. The answer is `201`:

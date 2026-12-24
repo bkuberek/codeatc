@@ -57,6 +57,7 @@ type filesWorld struct {
 	home     string
 	checkout string
 	request  string
+	dataDir  string
 }
 
 func newFilesWorld(t *testing.T) *filesWorld {
@@ -88,7 +89,7 @@ func newFilesWorld(t *testing.T) *filesWorld {
 	srv := &http.Server{Handler: rec, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close(); con.Close() })
-	return &filesWorld{world: &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec}}
+	return &filesWorld{world: &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec}, dataDir: cfg.DataDir}
 }
 
 // The design the owner is asked to approve: a self-contained page.

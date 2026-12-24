@@ -86,7 +86,7 @@ The files module (`internal/console/files`) adds these routes, the owner's only,
 | `GET /v1/projects/{project}/files/list?machine=&root=&worktree=&path=&prefix=` | `{"root", "worktree", "path", "entries", "more"}` |
 | `GET /v1/projects/{project}/files/raw?machine=&root=&worktree=&path=&download=` | The file's bytes, streamed as they arrive, with its sniffed type. An image is `inline`, everything else, and everything with `download=1`, `attachment`, under the policy of every attachment download ([security.md](./security.md#attachments)) |
 | `GET /v1/projects/{project}/files/artifact?machine=&root=&worktree=&path=` | A `text/html` file to run, under the artifact sandbox ([HTML artifacts](#html-artifacts)); any other type is `404 not_found` |
-| `GET /v1/files/resolve?machine=&path=&project=`, or `?lane=&path=` | `{"project", "machine", "root", "worktree", "path"}` for a path ([Links](#links)), or `404 not_found` |
+| `GET /v1/files/resolve?machine=&path=&project=`, or `?lane=&path=[&attachment=<id>]` | `{"project", "machine", "root", "worktree", "path"}` for a path ([Links](#links)), or `404 not_found` |
 
 The type of a file is sniffed by `atcd` and again by the console (`protocol.MediaTypeOf` on its first 512 bytes and its name), never taken from the browser. Text that is no allowed type but valid UTF-8 without NUL bytes is `text/plain`; anything else is `application/octet-stream`.
 
@@ -98,9 +98,9 @@ The sandbox loads nothing, the console included (decision O14), so a page that r
 
 ## Links
 
-Every link opens the view at a place: `#/projects/<project>?tab=files&machine=<machine>&root=<slug>[&worktree=<name>]&path=<path>`.
+Full-view links open Files at a place: `#/projects/<project>?tab=files&machine=<machine>&root=<slug>[&worktree=<name>]&path=<path>`.
 
-**The resolver** answers the root that holds a path on a machine. With `lane`, the machine is the session's and a relative path is read against its working directory (`cwd`); with `machine`, the path is absolute. Among the project's (with `project`) or every live project's directories on that machine, the longest that is the path or holds it, on path boundaries, wins: the stored or default checkout paths and the folder paths; each worktree below the worktree root, `<home>/development/.worktrees/<project slug>/<repository slug>/<name>`, and `<project slug>/<name>` for the home repository (the form of v0.1.0, and of worktrees made there by hand); and the `worktree_path` of each live session of the project on that machine, as the home repository's. A worktree is `worktree=<name>`, the last element of its directory; `atcd` takes it as Git's name for the worktree, else as the directory name of exactly one of the checkout's worktrees. A path inside no root is `404 not_found` ("not inside a project's files on <machine>"). `atcd` checks the answer again when the view opens it.
+**The resolver** answers the root that holds a path on a machine. With `lane`, the machine is the session's and a relative path is read against its working directory (`cwd`); with `machine`, the path is absolute. Among the project's (with `project`) or every live project's directories on that machine, the longest that is the path or holds it, on path boundaries, wins: the stored or default checkout paths and the folder paths; each worktree below the worktree root, `<home>/development/.worktrees/<project slug>/<repository slug>/<name>`, and `<project slug>/<name>` for the home repository (the form of v0.1.0, and of worktrees made there by hand); and the `worktree_path` of each live session of the project on that machine, as the home repository's. A worktree is `worktree=<name>`, the last element of its directory; `atcd` takes it as Git's name for the worktree, else as the directory name of exactly one of the checkout's worktrees. A path inside no root is `404 not_found` ("not inside a project's files on <machine>"). `atcd` checks the answer again when the view opens it. With owner-only `attachment=<id>`, the resolver reads a relative path against `dirname(source_path)` when the attachment records it; otherwise it uses the sending session's cwd through `lane`. An attachment source directory never grants access outside registered roots.
 
 | From | The link |
 |---|---|
@@ -111,6 +111,10 @@ Every link opens the view at a place: `#/projects/<project>?tab=files&machine=<m
 | A session's page | **Files**, when its working directory lies inside a root of its project |
 
 A code span is a link candidate when it holds a `/` or ends in a name with an extension, has no space and no control character, and is at most 1,024 bytes; it becomes a link element built from text (never `innerHTML`), and stays a code span when the resolver finds nothing. The tool descriptions of `atc_ask` and `atc_send` say: "Name a file the owner should open as a code span holding its path."
+
+Markdown links naming paths (relative or absolute, optionally followed by `#anchor`, with no scheme) are file-link candidates in messages, request details, and markdown attachments. Unsafe schemes remain text. Candidates are built with text nodes and resolve only on click; an unresolved or unavailable file becomes text with a not-found title. Message links use the sending lane. Attachment links use the recorded source directory, falling back to the sender's cwd when absent.
+
+A markdown file link opens `UI.sheet` over the message: a side drawer on a desk and a bottom sheet on a phone, with the filename, project path, rendered markdown (or the file browser's preview for other types), **Open in Files**, and **Close** (also Escape). Headings have GitHub-style IDs: lowercase, punctuation removed, spaces replaced by hyphens, and duplicate suffixes. A fragment scrolls the drawer to that heading. Links inside the preview resolve from the current file's directory and replace its content, with **Back** restoring the previous file and scroll. Opening, navigating, and closing preserve the message's scroll and page location.
 
 ## UI
 

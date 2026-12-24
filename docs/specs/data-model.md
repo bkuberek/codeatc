@@ -371,6 +371,8 @@ Rules the store adds:
 
 ### Attachments
 
+Attachment migration 0027 adds nullable `source_path` for the absolute path of an uploaded file on the sender machine. Broadcast copies retain it. Only owner views expose this field; delivery metadata omits it.
+
 The files of messages ([messaging.md](./messaging.md#attachments)). A row says what a file is; its bytes are a file of the console's data directory (`$ATC_TOWER_DATA_DIR/attachments/<id>`, mode 0600 in a 0700 directory), never a column, so the database stays small and its backups with it.
 
 ```sql
@@ -379,6 +381,7 @@ CREATE TABLE attachments (
   message_id       TEXT   REFERENCES messages (id) ON DELETE CASCADE, -- NULL while the upload waits for its send
   request_id       TEXT   REFERENCES owner_requests (id) ON DELETE CASCADE, -- migration 0015; a request's own files
   delivery_id      TEXT   REFERENCES file_deliveries (id) ON DELETE CASCADE, -- migration 0022; a file delivery's files
+  source_path      TEXT,                            -- migration 0027; absolute path on sender, owner-only
   filename         TEXT   NOT NULL CHECK (octet_length(filename) BETWEEN 1 AND 128), -- sanitized
   media_type       TEXT   NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif',
                                                           'image/heic', 'text/plain', 'application/pdf',

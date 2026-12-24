@@ -13,10 +13,12 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -58,6 +60,7 @@ func (f files) ensure() error {
 type received struct {
 	id, filename, media, sha string
 	size                     int64
+	sourcePath               *string
 }
 
 // receive writes one part to the directory under a new ID, and refuses a file over the limit or of a type that no
@@ -226,6 +229,14 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, who func(from st
 			if err != nil {
 				return fail(err)
 			}
+			source := part.Header.Get("Atc-Source-Path")
+			if source != "" && strings.HasPrefix(r.URL.Path, "/v1/machines/") {
+				if !path.IsAbs(source) || len(source) > protocol.MaxBrowsePath*2 || strings.ContainsFunc(source, unicode.IsControl) {
+					m.files.remove(got.id)
+					return fail(protocol.Invalid("source_path must be an absolute path without control characters"))
+				}
+				got.sourcePath = &source
+			}
 			stored = append(stored, got)
 		}
 		_ = part.Close()
@@ -240,7 +251,7 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, who func(from st
 	for _, s := range stored {
 		row, err := m.st.CreateAttachment(ctx, store.NewAttachment{
 			ID: s.id, Filename: s.filename, MediaType: s.media, SizeBytes: s.size, SHA256: s.sha,
-			UploadedByKind: from.kind, UploadedByID: from.id,
+			UploadedByKind: from.kind, UploadedByID: from.id, SourcePath: s.sourcePath,
 		})
 		if err != nil {
 			return fail(err)

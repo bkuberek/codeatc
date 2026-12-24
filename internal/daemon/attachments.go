@@ -55,8 +55,9 @@ func (p Paths) Uploads() string { return filepath.Join(p.Dir, "uploads") }
 
 // attachment is a file a caller attached to a send, open and checked.
 type attachment struct {
-	file *os.File
-	name string
+	file       *os.File
+	name       string
+	sourcePath string
 }
 
 // attachRules are the places and names this machine refuses to attach (messaging.md, "Attachment paths").
@@ -101,14 +102,14 @@ func (d *daemon) openAttachment(path string) (attachment, error) {
 	if err != nil {
 		return attachment{}, err
 	}
-	return attachment{file: opened.File, name: opened.Name}, nil
+	return attachment{file: opened.File, name: opened.Name, sourcePath: path}, nil
 }
 
 // uploadAttachments sends the files of a send to the console, and answers their IDs.
 func (d *daemon) uploadAttachments(ctx context.Context, epoch int64, from protocol.SendFrom, files []attachment) ([]string, error) {
 	uploads := make([]link.Upload, 0, len(files))
 	for _, a := range files {
-		uploads = append(uploads, link.Upload{Name: a.name, Body: a.file})
+		uploads = append(uploads, link.Upload{Name: a.name, Body: a.file, SourcePath: a.sourcePath})
 	}
 	return d.upload(ctx, epoch, from, uploads)
 }

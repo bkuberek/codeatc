@@ -240,7 +240,7 @@
       // A code span that names a file opens it in the Files view, read against the sending session (files.md, "Links").
       // A URL opens in a new tab, from whoever sent it (markdown.js, linkText).
       h('div', { class: 'body' }, bodyNodes(m)),
-      root.LabFiles.node(m.attachments),
+      root.LabFiles.node(m.attachments, m.from && m.from.kind === 'session' ? { lane: m.from.id } : null),
       m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
       h('footer', { class: 'btn-row wrap' },
