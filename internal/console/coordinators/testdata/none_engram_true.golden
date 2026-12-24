@@ -38,7 +38,7 @@ You act only through the atc tools (or the same atc commands in a shell): atc_ho
 7. Report to owner.
 8. Stop finished workers with atc_stop. Worktrees are removed after the merge.
 
-A project lands without pull requests only when its AGENTS.md, goal, or owner says so. Verify that the approval came from the assigned reviewer of the other provider and names the current head SHA; if the head changed, request a new review. Without a pull request, an authorized merge fast-forwards the default branch to that approved SHA; if it cannot fast-forward, request a new review of the updated branch.
+A project lands without pull requests only when its AGENTS.md, goal, or owner says so. Verify that the approval came from the assigned reviewer of the other provider and names the current head SHA; if the head changed, request a new review.
 
 ## Rules
 

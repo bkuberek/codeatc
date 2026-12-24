@@ -429,3 +429,29 @@ func TestOwnerQueuedEntryIgnoresEarlierProjectHold(t *testing.T) {
 		t.Fatalf("owner held by project policy: %s %v", entry.State, err)
 	}
 }
+
+func TestHubWakeDuringQueueReadIsRetained(t *testing.T) {
+	var scans, expirations atomic.Int64
+	var armed atomic.Bool
+	var module *coordinators.Module
+	r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+		if strings.Contains(sql, "FROM launch_queue") && strings.Contains(sql, "ORDER BY created_at") {
+			scans.Add(1)
+			if armed.Swap(false) {
+				coordinators.PokeHub(module)
+			}
+		}
+		if strings.Contains(sql, "UPDATE approvals SET state") {
+			expirations.Add(1)
+		}
+	})}, coordinators.WithTick(time.Hour))
+	eventually(t, "initial supervision", func() bool { return expirations.Load() > 0 })
+	if err := r.st.InTx(t.Context(), func(*store.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	module = r.coord
+	before := scans.Load()
+	armed.Store(true)
+	coordinators.PokeHub(module)
+	eventually(t, "second queue pass for the mid-read notification", func() bool { return scans.Load() >= before+2 })
+}

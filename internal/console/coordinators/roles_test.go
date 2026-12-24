@@ -705,12 +705,12 @@ func TestBranchReviewBriefWithoutReviewerRole(t *testing.T) {
 				t.Fatalf("brief = %d %s", got.status, got.body)
 			}
 			got.json(t, &reply)
-			for _, want := range []string{"or pushes the branch", "[review approve] <branch>@<sha>", "answer coordinator:example", "AGENTS.md, goal, or owner", "head changed", "assigned reviewer", "fast-forwards the default branch", "when a review target is ready"} {
+			for _, want := range []string{"or pushes the branch", "[review approve] <branch>@<sha>", "answer coordinator:example", "AGENTS.md, goal, or owner", "head changed", "assigned reviewer", "when a review target is ready"} {
 				if !strings.Contains(reply.Brief, want) {
 					t.Errorf("brief lacks %q", want)
 				}
 			}
-			if policy == "owner-merges" && !strings.Contains(reply.Brief, "you never merge") {
+			if policy == "owner-merges" && (!strings.Contains(reply.Brief, "you never merge") || strings.Contains(reply.Brief, "fast-forwards the default branch")) {
 				t.Fatal("owner policy lost")
 			}
 			if policy != "owner-merges" && !strings.Contains(reply.Brief, "head still matches the approved SHA") {

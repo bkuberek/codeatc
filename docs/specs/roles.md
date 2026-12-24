@@ -91,6 +91,8 @@ The coordinator stays in `projects.coordinator_*` and `coordinator_lane_id` in t
 
 **The supervisor.** The loop that looks after the coordinator ([coordinators.md](./coordinators.md#how-the-console-applies-this)) looks after every standing role the same way, through one small interface (`standing`), with the coordinator and a `project_roles` row as its two implementations, so a standing role reuses the coordinator's code for its start, adoption, release and restart. Every 5 seconds, and at once after a change of a project, a role or a switch:
 
+Relaunching a role retains the previous generation's model and effort, rather than replacing them from the current role defaults.
+
 - A standing session the console launched that ended is restarted as the next generation of its lane, on its machine and with its provider, in its home as it is then, with a fresh start (start reason `relaunch`) and the opening prompt of its last generation. It is not restarted when the owner stopped it, after 3 restarts within an hour (then one notice to the owner, naming the end reason and the last launch failure), or after a launch failure a restart cannot fix (`checkout_missing`, `cli_missing`, `not_logged_in`, `tmux_missing`, `spawn_failed`, `worktree_failed`, `add_dir_missing`, `add_dir_refused`; one notice per generation). A restart checks no machine safety and never goes over one, and its generation counts in the project's launch rate.
 - A standing session the owner adopted is never restarted: when it ends, the console clears `lane_id` and `adopted`, gives the session its earlier role back, and tells the owner once, unless the owner stopped it.
 - Nothing is restarted while the project is at `manual`, paused, or under hands-off, and a running standing session is left alone then. Unlike the coordinator's, a standing role's session is neither stopped nor released at `manual`.
@@ -184,6 +186,8 @@ A launch's folder is writable (`write` in the launch item, [folders.md](./folder
 
 ## The brief
 
+Without pull requests, the project's AGENTS.md, goal, or owner must authorize that workflow. The reviewer's opening prompt states the reply format `[review approve] <branch>@<sha>` or `[review changes] <branch>@<sha>` and the reply address `coordinator:<project>`. The coordinator verifies the assigned reviewer's identity and provider and that the current branch head equals the approved SHA. A changed head requires a new review. An authorized coordinator merge fast-forwards the default branch to the approved SHA; if it cannot fast-forward, it requests review again after the branch is updated. Under `owner-merges`, it reports that exact reviewed target to the owner and never merges.
+
 **The role brief** is a role session's opening prompt: `role_core.tmpl`, embedded beside `core.tmpl`, rendered with the project's tracker and memory fragments, as the coordinator's is ([coordinators.md](./coordinators.md#the-brief)):
 
 - who it is: the role's name, slug, description and address, the project, and who it answers to (`coordinator:<project>`; the owner when the project is at `manual`);
@@ -268,7 +272,3 @@ Launches, adoption and release also write `session.launch_requested` (with the r
 - The browser test of the Roles panel at 1440x1000 and 390x844.
 
 **Acceptance (release A7):** a planner plans a task the coordinator asked for; an on-demand Codex reviewer reviews a Claude Code worker's pull request and the coordinator merges under `coordinator_after_review`; a folder manager keeps a Git notes folder committed while two workers send it notes.
-
-Without pull requests, the project's AGENTS.md, goal, or owner must authorize that workflow. The reviewer's opening prompt states the reply format `[review approve] <branch>@<sha>` or `[review changes] <branch>@<sha>` and the reply address `coordinator:<project>`. The coordinator verifies the assigned reviewer's identity and provider and that the current branch head equals the approved SHA. A changed head requires a new review. An authorized coordinator merge fast-forwards the default branch to the approved SHA; if it cannot fast-forward, it requests review again after the branch is updated. Under `owner-merges`, it reports that exact reviewed target to the owner and never merges.
-
-Relaunching a role retains the previous generation's model and effort, rather than replacing them from the current role defaults.
