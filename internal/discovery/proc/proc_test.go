@@ -322,6 +322,8 @@ func TestLauncherPathRequiresExecutableEvidence(t *testing.T) {
 	}{
 		{"same native direct child", "/opt/codex", "", "/opt/codex", false},
 		{"versioned native", "/opt/codex/0.179/bin/codex", "", "/opt/codex/0.180/bin/codex", false},
+		{"native release asset", "/opt/codex-aarch64-apple-darwin", "", "/opt/codex", false},
+		{"loader is not wrapper evidence", "/usr/lib/dyld", "", "/opt/codex", false},
 		{"non-exec shell", "/opt/launcher", "/bin/bash", "/opt/codex", false},
 		{"node wrapper", "/usr/bin/node", "", "/opt/codex", true},
 		{"different launcher", "/opt/launcher", "", "/opt/codex", true},

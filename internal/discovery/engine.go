@@ -216,6 +216,8 @@ func New(cfg Config) (*Engine, error) {
 		records: map[string]*record{}, ended: map[string]*record{}, launch: map[protocol.ProcessKey]notedLaunch{},
 		orphans: map[string]bool{}, windows: map[string]protocol.UsageWindow{}, abandoned: map[string]time.Time{},
 	}
+	e.executables.Clock = cfg.Clock
+	e.executables.RetryInterval = e.iv.Reconcile
 	if e.cfg.Tmux == nil {
 		e.cfg.Tmux = dtmux.NewSource(e.paths.tmuxDir, cfg.TmuxOptions)
 	}

@@ -59,3 +59,9 @@ Validation:
 ## Not done
 
 No repair of historical split lanes, provider CLI changes, or changes to running agent sessions.
+
+## Review fixes
+
+V12b caches transient executable-lookup failures until one reconcile interval after the failed call. Discovery supplies its configured clock and scaled interval, so slow lsof failures no longer repeat on every cycle while holding discovery's lock. PID reuse and changed command identity invalidate the failure cache immediately; successful resolutions and definitive process-gone results retain their existing cache behavior. Native `codex-*` release assets and loader metadata (`/usr/lib/dyld`) cannot prove a wrapper.
+
+Race-enabled discovery and daemon terminal tests pass, including deterministic retry-deadline, successful-retry caching, PID reuse, command changes, native release assets, and loader evidence. Final whole-repository validation is recorded in V12b.

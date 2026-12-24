@@ -49,20 +49,61 @@ func TestExecutableCacheResolvesTheWholePathAndRejectsPIDReuse(t *testing.T) {
 func TestExecutableCacheRetriesFailedLookups(t *testing.T) {
 	rows := []proc.Proc{{PID: 10, PPID: 1, Comm: "launcher"}, {PID: 20, PPID: 10, Comm: "codex"}}
 	source := transientExecutableSource{&proc.Static{ExeOf: map[int]string{20: "/opt/codex"}}}
-	var cache proc.ExeCache
-	table := proc.NewTable(rows)
-	cache.ResolveAncestors(t.Context(), source, table, 20)
-	if table.LauncherPath(10, 20) {
+	now := time.Unix(100, 0)
+	cache := proc.ExeCache{RetryInterval: time.Minute, Clock: func() time.Time { return now }}
+	resolve := func() *proc.Table {
+		table := proc.NewTable(rows)
+		cache.ResolveAncestors(t.Context(), source, table, 20)
+		return table
+	}
+	if resolve().LauncherPath(10, 20) {
 		t.Fatal("unknown launcher accepted")
 	}
 	source.ExeOf[10] = "/opt/launcher"
-	table = proc.NewTable(rows)
-	cache.ResolveAncestors(t.Context(), source, table, 20)
-	if !table.LauncherPath(10, 20) {
-		t.Fatal("failed lookup was not retried")
+	for _, elapsed := range []time.Duration{0, time.Second, 59 * time.Second} {
+		now = time.Unix(100, 0).Add(elapsed)
+		if resolve().LauncherPath(10, 20) {
+			t.Fatal("retried before retry interval")
+		}
+		if calls := source.Calls.Exe.Load(); calls != 2 {
+			t.Fatalf("early lookup calls=%d", calls)
+		}
 	}
-	if got := source.Calls.Exe.Load(); got != 3 {
-		t.Fatalf("lookup calls = %d, want 3", got)
+	now = time.Unix(100, 0).Add(time.Minute)
+	if !resolve().LauncherPath(10, 20) {
+		t.Fatal("failed lookup not retried at deadline")
+	}
+	if calls := source.Calls.Exe.Load(); calls != 3 {
+		t.Fatalf("lookup calls=%d, want 3", calls)
+	}
+	// A successful retry returns to permanent identity caching.
+	now = now.Add(time.Hour)
+	resolve()
+	if calls := source.Calls.Exe.Load(); calls != 3 {
+		t.Fatalf("success not cached: %d", calls)
+	}
+}
+
+func TestExecutableCacheInvalidatesFailureOnIdentityChange(t *testing.T) {
+	for _, reuse := range []bool{false, true} {
+		t.Run(map[bool]string{false: "exec", true: "pid reuse"}[reuse], func(t *testing.T) {
+			rows := []proc.Proc{{PID: 10, Comm: "launcher"}}
+			source := transientExecutableSource{&proc.Static{ExeOf: map[int]string{}}}
+			cache := proc.ExeCache{RetryInterval: time.Hour}
+			cache.ResolveAncestors(t.Context(), source, proc.NewTable(rows), 10)
+			if reuse {
+				rows[0].Start = time.Unix(100, 0)
+			} else {
+				rows[0].Comm = "node"
+			}
+			source.ExeOf[10] = "/usr/bin/node"
+			table := proc.NewTable(rows)
+			cache.ResolveAncestors(t.Context(), source, table, 10)
+			p, _ := table.Get(10)
+			if p.Exe != "/usr/bin/node" || source.Calls.Exe.Load() != 2 {
+				t.Fatalf("failure inherited: %+v", p)
+			}
+		})
 	}
 }
 

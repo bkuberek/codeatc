@@ -175,7 +175,7 @@ func (t *Table) LauncherPath(root, child int) bool {
 	nativeExe := strings.TrimSuffix(native.Exe, " (deleted)")
 	for _, parent := range t.Ancestors(child, t.Len()) {
 		exe := strings.TrimSuffix(parent.Exe, " (deleted)")
-		if exe == nativeExe || filepath.Base(exe) == "codex" {
+		if exe == nativeExe || filepath.Base(exe) == "codex" || strings.HasPrefix(filepath.Base(exe), "codex-") || exe == "/usr/lib/dyld" {
 			return false
 		}
 		node := parent.Comm == "node" || parent.Comm == "nodejs"
