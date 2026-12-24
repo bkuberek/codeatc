@@ -183,6 +183,8 @@ select:hover, input[type=search]:hover { border-color: var(--muted); }
   table.rows td.row-actions .btn.danger-text { color: var(--bad-ink); }
 }
 table.rows td.main { white-space: normal; min-width: 12rem; }
+table.launch-queue-rows td { white-space: normal; overflow-wrap: anywhere; }
+.queue-reasons { max-width: 28rem; margin-top: 4px; white-space: normal; overflow-wrap: anywhere; }
 table.rows td a { text-decoration: none; }
 table.rows td.row-actions { text-align: right; }
 @media (max-width: 720px) {

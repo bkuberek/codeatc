@@ -61,6 +61,18 @@ func TestLaunchQueueInBrowser(t *testing.T) {
 					t.Fatalf("wait %s: %v\n%s", js, err, text)
 				}
 			}
+			checkPanel := func() {
+				t.Helper()
+				waitFor(`(() => {
+				  const table = document.querySelector('table.launch-queue-rows');
+				  if (!table) return false;
+				  const wrap = table.parentElement, panel = table.closest('.panel'), reasons = table.querySelector('.queue-reasons');
+				  const box = panel.getBoundingClientRect(), text = reasons.getBoundingClientRect();
+				  return wrap.scrollWidth <= wrap.clientWidth + 1 && panel.scrollWidth <= panel.clientWidth + 1 &&
+				    text.left >= box.left && text.right <= box.right && reasons.scrollWidth <= reasons.clientWidth + 1 &&
+				    getComputedStyle(reasons).whiteSpace === 'normal';
+				})()`)
+			}
 			shot := func(name string) {
 				t.Helper()
 				dir := os.Getenv(EnvShots)
@@ -83,18 +95,33 @@ func TestLaunchQueueInBrowser(t *testing.T) {
 			}
 			eval(`document.querySelector('.page-head button.primary').click()`)
 			waitFor(`!!document.querySelector('dialog input[aria-label="Queue it if it cannot start now"]')`)
+			waitFor(`(() => {
+			  const checkbox = document.querySelector('dialog input[aria-label="Queue it if it cannot start now"]');
+			  const label = document.querySelector('label[for="' + checkbox.id + '"]');
+			  const box = checkbox.getBoundingClientRect(), text = label.getBoundingClientRect();
+			  return checkbox.closest('.field.check') && box.width <= 24 && box.height <= 24 &&
+			    text.left >= box.right && Math.abs((box.top + box.bottom - text.top - text.bottom) / 2) < 8 &&
+			    document.querySelector('select[aria-label="Queue TTL"]').getClientRects().length === 0;
+			})()`)
+
 			eval(`(() => { const d=document.querySelector('dialog'); d.querySelector('select[name="mode"]').value='checkout'; d.querySelector('input[name="name"]').value='Example queued task'; d.querySelector('textarea[name="prompt"]').value='Implement a small change'; d.querySelector('input[aria-label="Queue it if it cannot start now"]').click(); d.querySelector('.launch-queue-option').scrollIntoView({block:'center'}); })()`)
-			waitFor(`document.querySelector('select[aria-label="Queue TTL"]').disabled === false`)
+			waitFor(`document.querySelector('select[aria-label="Queue TTL"]').getClientRects().length > 0`)
+			eval(`document.querySelector('input[aria-label="Queue it if it cannot start now"]').click()`)
+			waitFor(`document.querySelector('select[aria-label="Queue TTL"]').getClientRects().length === 0`)
+			eval(`document.querySelector('input[aria-label="Queue it if it cannot start now"]').click()`)
+			waitFor(`document.querySelector('select[aria-label="Queue TTL"]').getClientRects().length > 0`)
 			shot("form")
 			eval(`document.querySelector('dialog button[type="submit"]').click()`)
 			waitFor(`!document.querySelector('dialog') && Array.from(document.querySelectorAll('.panel')).some(p => p.innerText.includes('Queued launches') && p.innerText.includes('Example queued task'))`)
 			eval(`(() => { const p=Array.from(document.querySelectorAll('.panel')).find(p => p.innerText.includes('Queued launches')); p.style.scrollMarginTop='80px'; p.scrollIntoView({block:'start'}); })()`)
+			checkPanel()
 			shot("project")
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/machines/"+w.machine.ID)); err != nil {
 				t.Fatal(err)
 			}
 			waitFor(`Array.from(document.querySelectorAll('.panel')).some(p => p.innerText.includes('Queued launches') && p.innerText.includes('Example queued task'))`)
 			eval(`(() => { const p=Array.from(document.querySelectorAll('.panel')).find(p => p.innerText.includes('Queued launches')); p.style.scrollMarginTop='80px'; p.scrollIntoView({block:'start'}); })()`)
+			checkPanel()
 			shot("machine")
 			eval(`document.querySelector('button[aria-label="Cancel queued Example queued task"]').click()`)
 			waitFor(`!document.querySelector('button[aria-label="Cancel queued Example queued task"]')`)

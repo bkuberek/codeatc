@@ -8,7 +8,7 @@ Launches can opt into a durable queue when machine capacity or a temporary limit
 
 Migration 0025 adds the queue and its indexes on SQLite and Postgres. Listing and cancellation enforce project scope for coordinators. Terminal transitions, notices, and creation of a pending session commit together. An approved queued launch also links its resulting session back to its approval. Launch IDs remain reserved across queue states so another request cannot consume them. Database copying includes the new table.
 
-The project and machine pages show queued launches, their expiry, blocking reasons, and cancellation. The launch refusal dialog offers queueing beside override when its causes can clear. The coordinator brief explains queueing instead of repeated retries. The supervised demo request retains its queue preference through approval.
+The project and machine pages show queued launches, their expiry, blocking reasons, and cancellation. The queue checkbox uses the shared inline `field check` layout, and Maximum wait appears only when it is checked. Blocking reasons wrap beneath the launch label, with wrapping metadata cells, so desktop tables and phone cards remain within their panels. The launch refusal dialog offers queueing beside override when its causes can clear. The coordinator brief explains queueing instead of repeated retries. The supervised demo request retains its queue preference through approval.
 
 ## Decisions
 
@@ -28,7 +28,7 @@ The project and machine pages show queued launches, their expiry, blocking reaso
 - Fake-clock coordinator tests cover classification, FIFO starts, expiry at the deadline, notices, validation before limits, approval before queueing, the resulting approval/session link, role limits and provider selection, paused entries, an ended coordinator's work, fallback notices, cancellation permissions, reserved launch IDs, and permanent failure.
 - A real-tmux integration test invokes the actual CLI from a fake coordinator, queues against the machine cap, restarts the console, frees capacity, verifies the fake worker process starts through the real daemon terminal handler, and verifies expiry reaches the coordinator's message socket.
 - `node --test web/app/*.test.js`: 255 tests, including choosing queueing instead of override and refusing to queue a missing tmux.
-- `go test -tags browser ./internal/integration/browser/`: full browser suite. The queue test covers the launch option and TTL select, project and machine panels, cancellation, and the refusal dialog's queue action at desktop and phone widths. It waits on conditions. Screenshots are `queue-{desk,phone}-{form,project,machine}.png` in the browser screenshot output directory.
+- `go test -tags browser ./internal/integration/browser/`: full browser suite. The queue test covers the launch option and TTL select, project and machine panels, cancellation, and the refusal dialog's queue action at desktop and phone widths. It also verifies the checkbox's inline alignment and normal size, the TTL field's hidden and visible states, and that reasons and tables stay inside their panels. The UI correction reruns this queue test and all 255 Node tests and refreshes the six queue screenshots. It waits on conditions. Screenshots are `queue-{desk,phone}-{form,project,machine}.png` in the browser screenshot output directory.
 - `go build -o <temporary-directory>/ ./cmd/...`, `golangci-lint run` with version 2.15.0, `git diff --check`, and `make hygiene` after committing.
 
 ## Not done
