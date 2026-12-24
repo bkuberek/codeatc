@@ -290,6 +290,8 @@
     settings: 'pM4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
     more: 'pM5 12h.01M12 12h.01M19 12h.01',
     back: 'pM15 5l-7 7 7 7',
+    filter: 'pM3 4h18l-7 8v7l-4 2V12Z',
+    panel: 'pM3 4h18v16H3ZM14 4v16',
     expand: 'pM4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5',
     shrink: 'pM9 4v5H4M15 4v5h5M9 20v-5H4M15 20v-5h5',
     signout: 'pM14 4.5h3.5A1.5 1.5 0 0 1 19 6v12a1.5 1.5 0 0 1-1.5 1.5H14M10 16l-4-4 4-4M6 12h9',
