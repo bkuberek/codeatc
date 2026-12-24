@@ -106,7 +106,7 @@ func TestConsoleIconActions(t *testing.T) {
 					t.Fatalf("%s: icon names, drawings, target sizes, or overflow: %v, %v", page.name, ok, err)
 				}
 				if page.name == "project" {
-					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && !!document.querySelector('.notifications')?.firstElementChild`)
+					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
 					clean, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('main .error')`))
 					if err != nil || !clean {
 						var missing []string
@@ -126,7 +126,7 @@ func TestConsoleIconActions(t *testing.T) {
 					eval(`document.querySelector('.icon-btn[aria-label="Stop workers"]').click()`)
 					wait(`!!document.querySelector('dialog.modal[open] button[type="submit"].danger')`)
 					eval(`document.querySelector('dialog.modal').close(); document.querySelector('.stats-panel').scrollIntoView({block:'start'})`)
-					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && !!document.querySelector('.notifications h2') && !document.querySelector('main .error') && !document.querySelector('.stats-loading')`)
+					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications') && !document.querySelector('main .error') && !document.querySelector('.stats-loading')`)
 					eval(`window.scrollTo(0,0)`)
 				}
 				if page.name == "repositories" {

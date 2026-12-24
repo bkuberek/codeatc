@@ -40,3 +40,12 @@ test('malformed push data does not show an alert', () => {
   w.listeners.push({ data: { json: () => ({ body: 42, id: 'alpha' }) } });
   assert.equal(w.displays.length, 0);
 });
+
+test('project notification summary distinguishes inheritance from an explicit override', () => {
+  const window = { LabUtil: {}, LabUI: {}, LabAPI: {} };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/notifications.js', 'utf8'), { window });
+  const summary = window.LabNotifications.ruleSummary;
+  assert.equal(summary({ rules: { global: { kinds: ['message'] } } }, 'alpha'), 'global defaults');
+  assert.equal(summary({ rules: { global: {}, alpha: { kinds: [] } } }, 'alpha'), 'custom');
+  assert.equal(summary({ rules: { global: {}, beta: { kinds: ['message'] } } }, 'alpha'), 'global defaults');
+});

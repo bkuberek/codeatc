@@ -736,6 +736,7 @@
       ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
+      ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
     var positioning = true, positionFrame = null;
@@ -757,7 +758,13 @@
       var panel = panels && panels[id];
       if (!panel) return;
       links.forEach(function (link) {
-        if (link.dataset.section === id) link.setAttribute('aria-current', 'location');
+        if (link.dataset.section === id) {
+          link.setAttribute('aria-current', 'location');
+          if (root.innerWidth <= 720) {
+            var rail = link.parentElement, item = link.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+            if (item.left < bounds.left || item.right > bounds.right) rail.scrollLeft += item.left + item.width / 2 - bounds.left - bounds.width / 2;
+          }
+        }
         else link.removeAttribute('aria-current');
       });
       activeSection = id;
@@ -859,6 +866,7 @@
           h('h1', null, h('span', { class: 'settings-title-prefix', text: 'Settings · ' }), p.name || p.slug))));
         var nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
         form = h('form', { class: 'project-settings-form' });
+        var ready = [];
         sections.forEach(function (section) {
           var specs = section[3].map(function (name) { return fields.find(function (f) { return f.name === name; }); }).filter(Boolean);
           var group = UI.fieldGroup(specs);
@@ -866,7 +874,11 @@
           specs.forEach(function (f) {
             if (f.type === 'custom' || f.type === 'textarea') group.find(f.name).wrap.classList.add('settings-full');
           });
-          var panel = section[0] === 'repositories' || section[0] === 'folders'
+          var panel;
+          if (section[0] === 'notifications' && root.LabNotifications) {
+            panel = root.LabNotifications.render(form, p.id, { help: section[2] });
+            ready.push(panel.atcReady);
+          } else panel = section[0] === 'repositories' || section[0] === 'folders'
             ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
             : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
           panel.id = 'settings-' + section[0];
@@ -883,7 +895,6 @@
           h('div', { class: 'settings-save-actions' }, error, count, discard, save));
         form.appendChild(saveBar);
         host.appendChild(h('div', { class: 'settings-layout' }, nav, form));
-        if (root.LabNotifications) root.LabNotifications.render(host, p.id);
         saveObserver = new root.ResizeObserver(function () {
           host.style.setProperty('--settings-save-height', saveBar.getBoundingClientRect().height + 'px');
         });
@@ -911,7 +922,9 @@
         });
         dirty = false; changed();
         var renderedForm = form;
-        positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+        Promise.all(ready).then(function () {
+          if (!gone && form === renderedForm && root.location.hash.split('?')[0] === base) positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+        });
         observer = new root.IntersectionObserver(function () {
           if (gone || form !== renderedForm || positioning || root.location.hash !== currentHash) return;
           var line = root.innerHeight * 0.15;
@@ -1081,7 +1094,6 @@
         var queued = root.LabLaunch.queuePanel(r[5].entries, load);
         if (queued) body.appendChild(queued);
         if (approvals.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
-        if (root.LabNotifications) root.LabNotifications.render(body, p.id);
         body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
         sessionsList.setContext(ctx);
         coordinatorLane = p.coordinator_lane_id || '';
@@ -1101,6 +1113,7 @@
         body.appendChild(UI.panel('Settings', UI.facts([
           ['Colour', UI.projectColor(p) ? h('span', { class: 'color-fact' }, UI.projectDot(p), UI.projectColor(p)) : ''],
           ['Home repository', p.home_repository],
+          ['Notifications', root.LabNotifications ? root.LabNotifications.summary(p.id) : ''],
           ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after approval from ' + reviewPolicyText(p.review_policy)],
           ['New coordinator', p.coordinator_provider ? newCoordinatorLabel(p, ctx.machines) : 'not set'],
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],

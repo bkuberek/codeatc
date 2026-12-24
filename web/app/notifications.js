@@ -10,10 +10,23 @@
   function check(label, value) { var input = h('input', { type: 'checkbox', checked: !!value }); var node = field(label, input); node.classList.add('check'); return { input: input, node: node }; }
   function select(values, value) { return h('select', null, values.map(function (v) { return h('option', { value: v[0], text: v[1], selected: value === v[0] }); })); }
   function action(promise, load) { return promise.then(function (r) { if (load) load(); return r; }, function (e) { UI.toast(UI.messageOf(e), 'error'); }); }
-  function render(host, scope) {
-    var box = h('section', { class: 'notifications', 'aria-label': 'Notifications' }); host.appendChild(box);
-    function load() { return call('GET', '').then(function (state) { U.clear(box); box.appendChild(h('h2', { text: 'Notifications' }));
-      if (scope) { box.appendChild(ruleForm(scope, state, load)); return; }
+  function render(host, scope, opts) {
+    var content = h('div', { class: 'notification-content' }, UI.loading());
+    var box = scope ? UI.panel('Notifications', h('div', null,
+      h('p', { class: 'help', text: opts && opts.help || 'Choose which project alerts override global notification defaults.' }), content))
+      : h('section', { class: 'notifications', 'aria-label': 'Notifications' });
+    if (scope) {
+      box.classList.add('notifications', 'project-notifications');
+      function keepProjectDraft(e) {
+        if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.preventDefault();
+      }
+      content.addEventListener('keydown', keepProjectDraft);
+      content.addEventListener('keypress', keepProjectDraft);
+    }
+    host.appendChild(box);
+    function load() { return call('GET', '').then(function (state) {
+      if (scope) { U.clear(content); content.appendChild(ruleForm(scope, state, load)); return; }
+      U.clear(box); box.appendChild(h('h2', { text: 'Notifications' }));
       box.appendChild(h('p', { class: 'note', text: 'Alerts can arrive while signed out or off the private network. Opening the console still requires access and sign-in. Provider acceptance does not prove display or reading.' }));
       if (!state.links_available) box.appendChild(h('p', { class: 'note', text: 'Links are unavailable until canonical HTTPS ATC_TOWER_BASE_URL is configured. You can send alerts without links.' }));
       box.appendChild(h('p', { text: state.pending + ' pending · ' + state.failed + ' failed deliveries' }));
@@ -25,8 +38,8 @@
       box.appendChild(UI.panel('Default triggers, batching, and quiet hours', ruleForm('global', state, load)));
       box.appendChild(UI.panel('Inbox without a project', ruleForm('unprojected', state, load)));
       box.appendChild(logPanel(state));
-    }, function (e) { U.clear(box); box.appendChild(UI.errorBox(e)); }); }
-    load(); return box;
+    }, function (e) { var target = scope ? content : box; U.clear(target); target.appendChild(UI.errorBox(e)); }); }
+    box.atcReady = load(); return box;
   }
   function destination(d, state, load) {
     var last = (state.last_results || {})[d.id];
@@ -66,7 +79,7 @@
     var destinations = (state.destinations || []).map(function (d) { return { id: d.id, control: check(d.label, (rule.destinations || []).indexOf(d.id) >= 0) }; });
     var immediate = check('Immediate requests and approvals', rule.immediate_decisions), bypass = check('Requests and approvals bypass quiet hours', rule.decision_bypass);
     var quiet = check('Enable quiet hours', rule.quiet_start), start = h('input', { type: 'time', value: rule.quiet_start || '22:00' }), end = h('input', { type: 'time', value: rule.quiet_end || '08:00' }), zone = h('input', { type: 'text', value: rule.time_zone || 'UTC', 'aria-label': 'Quiet hours time zone' });
-    return h('div', { class: 'settings-form' }, !own && scope !== 'global' ? h('p', { class: 'note', text: 'Inherits global defaults.' }) : null,
+    return h('div', { class: 'settings-form' }, scope !== 'global' ? h('p', { class: 'note notification-inheritance', role: 'status', text: own ? (scope === 'unprojected' ? 'Custom choices for inbox without a project.' : 'Custom choices for this project.') : 'Inherits global defaults.' }) : null,
       choices.map(function (c) { return c.control.node; }), h('p', { class: 'note', text: 'Collect for 15 seconds; at most one batch per minute per destination. Empty destination selection uses primary and fan-out.' }), destinations.map(function (d) { return d.control.node; }), immediate.node, quiet.node, field('Quiet start', start), field('Quiet end', end), field('IANA time zone', zone), bypass.node,
       h('div', { class: 'btn-row' }, button('Save notification choices', function () { action(call('PUT', '/rules/' + encodeURIComponent(scope), { kinds: choices.filter(function (c) { return c.control.input.checked; }).map(function (c) { return c.kind; }), destinations: destinations.filter(function (d) { return d.control.input.checked; }).map(function (d) { return d.id; }), immediate_decisions: immediate.input.checked, quiet_start: quiet.input.checked ? start.value : '', quiet_end: quiet.input.checked ? end.value : '', time_zone: zone.value, decision_bypass: bypass.input.checked }), load); }), scope !== 'global' ? button('Use global defaults', function () { action(call('PUT', '/rules/' + encodeURIComponent(scope), null), load); }) : null));
   }
@@ -87,6 +100,15 @@
     var rows = h('div'); function load() { call('GET', '/log' + U.query({ status: status.value, kind: kind.value, destination: destination.value })).then(function (r) { U.clear(rows); rows.appendChild(UI.table([{ label: 'When', cell: function (e) { return U.clock(e.time); } }, { label: 'Destination', cell: function (e) { return e.destination_label; } }, { label: 'Kind', cell: function (e) { return e.kind; } }, { label: 'Result', cell: function (e) { return e.status; } }, { label: 'Attempts', cell: function (e) { return String(e.attempts); } }, { label: 'Code', cell: function (e) { return e.error_code || String(e.http_status || ''); } }], r.entries, { empty: 'No deliveries yet.' })); }, function (e) { UI.toast(UI.messageOf(e), 'error'); }); }
     [status, kind, destination].forEach(function (s) { s.addEventListener('change', load); }); load(); return UI.panel('Delivery log (30 days, metadata only)', h('div', null, h('div', { class: 'btn-row' }, field('Result', status), field('Kind', kind), field('Destination', destination)), rows));
   }
+  function ruleSummary(state, scope) {
+    return state.rules && state.rules[scope] ? 'custom' : 'global defaults';
+  }
+  function summary(scope) {
+    var link = UI.link('#/projects/' + encodeURIComponent(scope) + '/settings?section=notifications', 'Loading…', 'notification-summary');
+    call('GET', '').then(function (state) { link.textContent = ruleSummary(state, scope); }, function () { link.textContent = 'unavailable'; });
+    return link;
+  }
+
   // Acknowledge only after insertion, foreground visibility, and actual viewport intersection.
   var acknowledged = new Set();
   function observeAttention(node, kind, id) {
@@ -102,5 +124,5 @@
     }
     root.document.addEventListener('visibilitychange', seen); observer.observe(target);
   }
-  root.LabNotifications = { render: render, stopDevice: stopDevice, observeAttention: observeAttention };
+  root.LabNotifications = { render: render, summary: summary, ruleSummary: ruleSummary, stopDevice: stopDevice, observeAttention: observeAttention };
 })(window);
