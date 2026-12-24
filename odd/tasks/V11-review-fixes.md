@@ -47,3 +47,7 @@ An unapproved entry after a change to supervised autonomy uses `approval_require
 Outside full screen, the radar frame is at least the control row plus the scope side. Its Details drawer retains usable height in a 756×210 viewport, with a browser assertion that opens it before entering full screen. An attachment at zero width does not initialize panel visibility; a browser probe makes the frame narrow afterward and verifies that its drawer starts hidden. Both themes are covered.
 
 The four additional review commits are rebased onto release commit `13d26a2a`, preserving the goal and coordinator-brief changes. After the rebase, all 262 Node tests and the full browser suite pass, including the goal/brief, Work, and radar cases. The full Go race run passes all packages except the documented local `TestInstallScriptShellcheck` mise-shim failure under a temporary home. Postgres store, console, and coordinator suites pass; the rebased coordinator suite also passes with the race detector. golangci-lint reports zero issues. Post-commit hygiene passes the generic rules and private denylist, and the disposable Postgres container is stopped. The earlier accepted deferrals remain unchanged.
+
+## Moved out of v0.11.0
+
+The third review found that the Codex lane-split fix regresses on macOS, where an executable path is often unknown, so a wrapper never hands off. The lane-split change and its two review fixes are reverted from this release and return in the next one with that fixed.
