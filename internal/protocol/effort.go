@@ -11,7 +11,7 @@ import (
 func EffortValues(provider string) []string {
 	values := []string{"low", "medium", "high", "xhigh", "max"}
 	if provider == ProviderCodex || provider == "" {
-		values = append(values, "ultra", "persistent")
+		values = append(values, "ultra")
 	}
 	return values
 }

@@ -90,7 +90,7 @@ func TestRoleEffortSettingsAndLaunch(t *testing.T) {
 	if role.Effort != "ultra" {
 		t.Fatalf("role settings: %+v", role)
 	}
-	got := r.do(http.MethodPatch, "/v1/projects/example/roles/reviewer", map[string]any{"effort": "persistent"})
+	got := r.do(http.MethodPatch, "/v1/projects/example/roles/reviewer", map[string]any{"effort": "future-effort"})
 	if got.status != 200 {
 		t.Fatalf("patch role: %d %s", got.status, got.body)
 	}
@@ -114,7 +114,7 @@ func TestRoleEffortSettingsAndLaunch(t *testing.T) {
 		t.Fatalf("bound effort override: %v", err)
 	}
 	settings, err := alpha.client.LabProject(t.Context(), protocol.LabProjectRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromSession, LaneID: coord.LaneID}})
-	if err != nil || len(settings.Roles) != 1 || settings.Roles[0].Effort != "persistent" {
+	if err != nil || len(settings.Roles) != 1 || settings.Roles[0].Effort != "future-effort" {
 		t.Fatalf("atc_project role effort: %+v %v", settings.Roles, err)
 	}
 }

@@ -102,7 +102,7 @@
 
   function effortValues(provider) {
     var values = ['low', 'medium', 'high', 'xhigh', 'max'];
-    if (provider === 'codex') values = values.concat(['ultra', 'persistent']);
+    if (provider === 'codex') values = values.concat(['ultra']);
     return values;
   }
 

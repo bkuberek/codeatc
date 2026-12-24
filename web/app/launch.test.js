@@ -75,7 +75,7 @@ test('an approval of a relaunch reads Relaunch <handle> as generation <n + 1>', 
 
 test('effort values follow provider, including its CLI default', function () {
   assert.deepEqual(L.effortValues('claude'), ['low', 'medium', 'high', 'xhigh', 'max']);
-  assert.deepEqual(L.effortValues('codex'), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent']);
+  assert.deepEqual(L.effortValues('codex'), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
 });
 
 test('coordinator directory follows project machine, console default, checkout fallback and last generation', function () {

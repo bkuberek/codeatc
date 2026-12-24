@@ -227,7 +227,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			eval(`Array.from(document.querySelectorAll('.role-card button')).find(b=>b.textContent==='Edit')?.click()`)
 			wait(`document.querySelector('dialog [name="effort"]')`)
 			change("provider", "codex")
-			wait(`Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='persistent')`)
+			wait(`Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='ultra') && !Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='persistent')`)
 			change("effort", "ultra")
 			click("Save")
 			wait(`!document.querySelector('dialog')`)
