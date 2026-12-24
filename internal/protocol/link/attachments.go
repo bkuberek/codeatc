@@ -77,8 +77,8 @@ func writeUpload(form *multipart.Writer, from protocol.SendFrom, files []Upload)
 		header := textproto.MIMEHeader{}
 		header.Set("Content-Disposition", mimeDisposition(protocol.FormFile, f.Name))
 		header.Set("Content-Type", "application/octet-stream")
-		if f.SourcePath != "" {
-			header.Set("Atc-Source-Path", f.SourcePath)
+		if source := protocol.AttachmentSourcePathForHeader(f.SourcePath); source != "" {
+			header.Set("Atc-Source-Path", source)
 		}
 		part, err := form.CreatePart(header)
 		if err != nil {

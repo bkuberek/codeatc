@@ -536,8 +536,8 @@
       if (n.cls) el.setAttribute('class', n.cls);
       if (/^h[3-6]$/.test(n.tag)) {
         var slug = textOf(n).toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\-\s]/gu, '').replace(/ /g, '-');
-        var id = slug, suffix = 0;
-        while (headings[id]) id = slug + '-' + (++suffix);
+        var id = 'user-content-' + slug, suffix = 0;
+        while (headings[id]) id = 'user-content-' + slug + '-' + (++suffix);
         headings[id] = true;
         el.setAttribute('id', id);
       }

@@ -65,7 +65,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			}
 			// Fill the public typed form and send Test to the local fake destination only.
 			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Add destination').click()`)
-			wait(`!!document.querySelector('.notification-editor')`)
+			wait(`!!document.querySelector('.notification-editor') && !Array.from(document.querySelectorAll('.notification-editor label')).find(l=>l.textContent==='Include console link').querySelector('input').checked && document.querySelector('.notification-editor').textContent.includes('shares its hostname')`)
 			secret := make([]byte, 32)
 			if _, err := rand.Read(secret); err != nil {
 				t.Fatal(err)
@@ -112,6 +112,15 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			shot("devices", ".notification-devices")
 			eval(`Array.from(document.querySelectorAll('.notification-device button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Revoke device').click()`)
 			wait(`document.body.innerText.includes('No devices registered.')`)
+			// Exercise recovery presentation and both confirmation outcomes without touching real services.
+			eval(`window.originalNotificationRequest=LabAPI.notificationRequest;window.resetCalls=0;window.confirmReset=false;window.confirm=()=>window.confirmReset;LabAPI.notificationRequest=function(method,suffix,body){if(suffix==='/reset'){if(body.confirm!==true)throw new Error('confirmation missing');window.resetCalls++;return Promise.resolve({})}return window.originalNotificationRequest(method,suffix,body).then(state=>{if(method==='GET'&&suffix==='')state.key_unavailable=window.resetCalls===0;return state})};var panel=document.querySelector('.notifications'),parent=panel.parentElement;panel.remove();LabNotifications.render(parent)`)
+			wait(`document.querySelector('.notifications [role="alert"]')?.textContent.includes('key_unavailable') && !document.querySelector('.notification-editor')`)
+			shot("key-unavailable", ".notifications")
+			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Reset notifications').click()`)
+			wait(`window.resetCalls===0 && document.querySelector('.notifications [role="alert"]')?.textContent.includes('key_unavailable')`)
+			eval(`window.confirmReset=true;Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Reset notifications').click()`)
+			wait(`window.resetCalls===1 && !document.querySelector('.notifications [role="alert"]') && Array.from(document.querySelectorAll('.notifications button')).some(b=>(b.getAttribute('aria-label')||b.textContent)==='Add destination')`)
+
 		})
 	}
 }

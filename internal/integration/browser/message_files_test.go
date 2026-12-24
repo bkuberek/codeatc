@@ -123,7 +123,7 @@ func TestMessageFileDrawer(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('.file-drawer-body').scrollTop > 500`)); err != nil {
 				t.Fatal(err)
 			}
-			check(`document.querySelector('dialog.file-drawer #owner-inbox').textContent === 'Owner inbox!' && location.hash === '#/inbox'`)
+			check(`document.querySelector('dialog.file-drawer #user-content-owner-inbox').textContent === 'Owner inbox!' && location.hash === '#/inbox'`)
 			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
 				t.Fatal(err)
 			}
@@ -140,9 +140,9 @@ func TestMessageFileDrawer(t *testing.T) {
 				}
 			}
 			eval(`window.drawerScroll = document.querySelector('.file-drawer-body').scrollTop; document.querySelector('dialog .md-file').click()`)
-			wait("dialog #next-file")
+			wait("dialog #user-content-next-file")
 			eval(`document.querySelector('.drawer-back').click()`)
-			wait("dialog #owner-inbox")
+			wait("dialog #user-content-owner-inbox")
 			check(`Math.abs(document.querySelector('.file-drawer-body').scrollTop - window.drawerScroll) < 2`)
 			eval(`document.querySelector('.drawer-close').click()`)
 			if err := chromedp.Do(ctx, chromedp.WaitNotPresent(chromedp.CSS("dialog.file-drawer"))); err != nil {
@@ -151,7 +151,7 @@ func TestMessageFileDrawer(t *testing.T) {
 			check(`!document.querySelector('dialog.file-drawer') && Math.abs(window.scrollY - window.messageScroll) < 2`)
 			wait(".attachments .md-file")
 			eval(`document.querySelector('.attachments .md-file').click()`)
-			wait("dialog #owner-inbox")
+			wait("dialog #user-content-owner-inbox")
 			check(`document.querySelector('dialog h2').textContent === 'drawer.md'`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape), chromedp.WaitNotPresent(chromedp.CSS("dialog.file-drawer"))); err != nil {
 				t.Fatal(err)

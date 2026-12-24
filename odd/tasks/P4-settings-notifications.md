@@ -22,3 +22,9 @@ Settings waits for the notification content before positioning a deep link, so l
 ## Not done
 
 No API, migration, delivery policy, destination, or credential changes are needed.
+
+## Review fixes
+
+V12a replaces the single layout snapshot with condition polling and a one-CSS-pixel tolerance for phone navigation edges and horizontal containment. Fractional chip widths no longer fail a correctly contained layout. Desktop column, panel, help, and independent-save checks remain in the same assertion.
+
+Console review verification: the project-notification browser regression passes twice on both desktop and phone, using condition polling and no timing sleeps.

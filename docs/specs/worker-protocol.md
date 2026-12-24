@@ -596,7 +596,7 @@ It lists the live sessions of every machine. `state_reason` is why the session i
 
 ## Attachments
 
-Attachment file parts may carry `Atc-Source-Path`, the absolute source path on the sender machine. The console validates and stores it but never returns it in machine responses or desired state. Older uploads without it remain valid.
+Attachment file parts may carry `Atc-Source-Path`, the absolute source path on the sender machine. Before creating multipart headers, atcd and the link writer omit the field when it contains any Unicode control character (including CR, LF, tab, NUL, and DEL), invalid UTF-8, or more than 2,048 bytes. The console validates absolute paths, stores valid metadata, and drops an overlong field instead of failing the upload; a missing or discarded field is stored as NULL. It never returns source paths in machine responses or desired state. Older uploads without it remain valid.
 
 The files of messages ([messaging.md](./messaging.md#attachments)) cross the link in two routes of the messaging module. Neither is in RopeShift. Both carry `Lab-Epoch` (`409 stale_epoch`), and the console lifts its request budget for them and gives each 5 minutes; `atcd`'s client gives each 5 minutes too.
 

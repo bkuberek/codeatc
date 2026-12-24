@@ -21,3 +21,13 @@ Node tests cover path candidates, anchors, unsafe schemes, safe text constructio
 The 260 Node tests, affected Go packages on Postgres, new storage and route cases on SQLite, and golangci-lint pass. The full Go suite passes except the known local `TestInstallScriptShellcheck` failure: mise rejects its configuration as untrusted under a temporary HOME.
 
 The full browser suite passes on Postgres, including the desk and phone regression. Drawer screenshots were captured after animations finished.
+
+## Review fixes
+
+V12a omits optional source paths containing any Unicode control character, invalid UTF-8, or more than 2,048 bytes in both atcd and the link writer before multipart headers exist. The console drops overlong legacy metadata to NULL without rejecting the uploaded file; valid absolute paths at the boundary remain recorded. Wire-level tests cover CR/LF header injection, every ASCII/C1 control character, Unicode paths, invalid UTF-8, and the size boundary. Raw legacy-upload tests cover the console independently of the writer.
+
+Markdown heading DOM IDs now use `user-content-` while ordinary fragments still locate them. Resolver and preview 401 responses keep the link retryable and prompt sign-in; 404 still marks it missing. Node tests cover both authentication paths and duplicate heading slugs. Targeted protocol and messaging suites pass with the race detector.
+
+Message review verification: the drawer browser regression passes on desktop and phone with unprefixed fragments resolving to prefixed heading IDs. The full Node suite passes all 270 tests, and lint reports zero issues.
+
+Final V12a verification: the full browser suite and all 270 Node tests pass. Full SQLite and Postgres race runs pass changed packages and fail only the known local shellcheck shim check. Lint and committed-tree hygiene pass.

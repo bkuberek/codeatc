@@ -11,6 +11,7 @@ import (
 	"net/textproto"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -278,4 +279,71 @@ func TestAttachmentSourcePathIsOwnerOnly(t *testing.T) {
 	_, err = alpha.client.UploadAttachments(r.ctx(), alpha.epoch, protocol.SendFrom{Kind: protocol.FromSession, LaneID: sender.LaneID},
 		[]link.Upload{{Name: "plan.md", SourcePath: "relative/plan.md", Body: strings.NewReader("# Plan")}})
 	refusedWith(t, err, protocol.CodeInvalid)
+}
+
+func TestLegacyUploadDropsOverlongSourcePathWithoutRejectingFile(t *testing.T) {
+	r := newRig(t, messaging.WithAttachmentSweepEvery(0))
+	alpha := r.machine("alpha")
+	sender := r.claude(alpha, "sender")
+	for _, source := range []string{"/" + strings.Repeat("a", protocol.MaxAttachmentSourcePathBytes-1), "/" + strings.Repeat("a", protocol.MaxAttachmentSourcePathBytes), "/home/user/\tplan.md"} {
+		var body bytes.Buffer
+		form := multipart.NewWriter(&body)
+		from, _ := json.Marshal(protocol.SendFrom{Kind: protocol.FromSession, LaneID: sender.LaneID})
+		if err := form.WriteField(protocol.FormFrom, string(from)); err != nil {
+			t.Fatal(err)
+		}
+		header := textproto.MIMEHeader{}
+		header.Set("Content-Disposition", `form-data; name="file"; filename="plan.md"`)
+		header.Set("Content-Type", "application/octet-stream")
+		header.Set("Atc-Source-Path", source)
+		part, err := form.CreatePart(header)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = part.Write([]byte("# Plan")); err != nil {
+			t.Fatal(err)
+		}
+		if err = form.Close(); err != nil {
+			t.Fatal(err)
+		}
+		req, err := http.NewRequestWithContext(r.ctx(), http.MethodPost, r.srv.URL+"/v1/machines/"+alpha.id+"/attachments", &body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", form.FormDataContentType())
+		req.Header.Set("Authorization", "Bearer "+alpha.credential)
+		req.Header.Set(protocol.HeaderEpoch, strconv.FormatInt(alpha.epoch, 10))
+		res, err := r.srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var uploaded protocol.Attachments
+		if strings.Contains(source, "\t") {
+			_ = res.Body.Close()
+			if res.StatusCode != http.StatusBadRequest {
+				t.Fatal("legacy control character accepted")
+			}
+			continue
+		}
+		err = json.NewDecoder(res.Body).Decode(&uploaded)
+		_ = res.Body.Close()
+		if err != nil || res.StatusCode != http.StatusCreated || len(uploaded.Attachments) != 1 {
+			t.Fatal("source metadata rejected upload")
+		}
+		saved, err := r.st.GetAttachment(r.ctx(), uploaded.Attachments[0].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(source) > protocol.MaxAttachmentSourcePathBytes {
+			if saved.SourcePath != nil {
+				t.Fatal("overlong source metadata retained")
+			}
+		} else if saved.SourcePath == nil || *saved.SourcePath != source {
+			t.Fatal("valid boundary source path lost")
+		}
+		bytes, err := os.ReadFile(filepath.Join(r.attachmentsDir(), saved.ID))
+		if err != nil || string(bytes) != "# Plan" {
+			t.Fatal("upload content changed")
+		}
+	}
 }

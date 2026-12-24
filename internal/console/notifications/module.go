@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,35 +23,65 @@ import (
 
 // Module sends alerts only from the console, never from a daemon.
 type Module struct {
-	st   *store.Store
-	hub  *console.Hub
-	v    *vault
-	keys vapidKeys
-	base string
-	mu   sync.Mutex
-	now  func() time.Time
+	st      *store.Store
+	hub     *console.Hub
+	v       *vault
+	keys    vapidKeys
+	base    string
+	dataDir string
+	logger  *slog.Logger
+	mu      sync.Mutex
+	now     func() time.Time
 }
 
 func New() *Module { return &Module{} }
 func (m *Module) Register(r *console.Routes) error {
 	m.st, m.hub, m.now = r.Store(), r.Hub(), r.Store().Now
 	m.base = r.Config().BaseURL
+	m.dataDir = r.Config().DataDir
+	m.logger = r.Logger()
 	if !canonicalRoot(m.base) {
 		m.base = ""
 	}
-	existing, err := m.st.HasNotificationSecrets(context.Background())
+	if err := m.initialize(context.Background()); err != nil {
+		if !errors.Is(err, errKey) {
+			return err
+		}
+		m.v = nil
+		m.keys = vapidKeys{}
+	}
+	r.Owner("GET /v1/notifications", m.get)
+	r.Owner("POST /v1/notifications/destinations", m.save)
+	r.Owner("PUT /v1/notifications/destinations/{id}", m.save)
+	r.Owner("DELETE /v1/notifications/destinations/{id}", m.remove)
+	r.Owner("POST /v1/notifications/destinations/{id}/test", m.test)
+	r.Owner("PUT /v1/notifications/rules/{scope}", m.rule)
+	r.Owner("POST /v1/notifications/devices", m.device)
+	r.Owner("POST /v1/notifications/devices/prepare", m.prepareDevice)
+	r.Owner("POST /v1/notifications/reset", m.reset)
+	r.Owner("DELETE /v1/notifications/devices/{id}", m.remove)
+	r.Owner("GET /v1/notifications/log", m.log)
+	r.Owner("POST /v1/notifications/attention/{kind}/{id}", m.attention)
+	r.Owner("POST /v1/notifications/rotate-key", m.rotate)
+	r.Go(m.run)
+	return nil
+}
+
+// initialize validates encrypted records without creating VAPID keys.
+func (m *Module) initialize(ctx context.Context) error {
+	existing, err := m.st.HasNotificationSecrets(ctx)
 	if err != nil {
 		return err
 	}
-	m.v, err = openVault(r.Config().DataDir, existing)
+	m.v, err = openVault(m.dataDir, existing)
 	if err != nil {
 		return err
 	}
-	if err = m.loadKeys(context.Background()); err != nil {
+	if err = m.loadKeys(ctx); err != nil {
 		return err
 	}
 	// Check every encrypted record before serving, including retained retry payloads.
-	ds, err := m.st.NotificationDestinations(context.Background())
+	ds, err := m.st.NotificationDestinations(ctx)
 	if err != nil {
 		return err
 	}
@@ -56,7 +90,7 @@ func (m *Module) Register(r *console.Routes) error {
 			return err
 		}
 	}
-	prepared, err := m.st.PreparedNotificationJobs(context.Background())
+	prepared, err := m.st.PreparedNotificationJobs(ctx)
 	if err != nil {
 		return err
 	}
@@ -69,34 +103,12 @@ func (m *Module) Register(r *console.Routes) error {
 			return err
 		}
 	}
-	r.Owner("GET /v1/notifications", m.get)
-	r.Owner("POST /v1/notifications/destinations", m.save)
-	r.Owner("PUT /v1/notifications/destinations/{id}", m.save)
-	r.Owner("DELETE /v1/notifications/destinations/{id}", m.remove)
-	r.Owner("POST /v1/notifications/destinations/{id}/test", m.test)
-	r.Owner("PUT /v1/notifications/rules/{scope}", m.rule)
-	r.Owner("POST /v1/notifications/devices", m.device)
-	r.Owner("DELETE /v1/notifications/devices/{id}", m.remove)
-	r.Owner("GET /v1/notifications/log", m.log)
-	r.Owner("POST /v1/notifications/attention/{kind}/{id}", m.attention)
-	r.Owner("POST /v1/notifications/rotate-key", m.rotate)
-	r.Go(m.run)
 	return nil
 }
 func (m *Module) loadKeys(ctx context.Context) error {
 	secret, err := m.st.NotificationSecret(ctx, "vapid")
 	if errors.Is(err, store.ErrNotFound) {
-		private, public, e := webpush.GenerateVAPIDKeys()
-		if e != nil {
-			return errKey
-		}
-		m.keys = vapidKeys{private, public}
-		plain, _ := json.Marshal(m.keys)
-		secret, err = m.v.seal("vapid", "vapid", plain)
-		if err == nil {
-			err = m.st.SaveNotificationSecret(ctx, "vapid", secret)
-		}
-		return err
+		return nil
 	}
 	if err != nil {
 		return err
@@ -109,6 +121,8 @@ func (m *Module) loadKeys(ctx context.Context) error {
 }
 func invalid(message string) error { return protocol.Invalid("%s", message) }
 func (m *Module) get(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
 	ds, err := m.st.NotificationDestinations(r.Context())
 	if err != nil {
 		return err
@@ -142,20 +156,21 @@ func (m *Module) get(w http.ResponseWriter, r *http.Request, _ console.Owner) er
 			return err
 		}
 	}
-	protocol.WriteJSON(w, 200, map[string]any{"last_results": lastResults, "destinations": ds, "devices": devices, "rules": rules, "vapid_public_key": m.keys.Public, "links_available": m.base != "", "pending": pending, "failed": failed})
+	protocol.WriteJSON(w, 200, map[string]any{"key_unavailable": m.v == nil, "last_results": lastResults, "destinations": ds, "devices": devices, "rules": rules, "vapid_public_key": m.keys.Public, "links_available": m.base != "", "pending": pending, "failed": failed})
 	return nil
 }
 
 type destinationInput struct {
-	Label        string      `json:"label"`
-	Provider     string      `json:"provider"`
-	Enabled      bool        `json:"enabled"`
-	Primary      bool        `json:"primary"`
-	Fanout       bool        `json:"fanout"`
-	Private      bool        `json:"private_alert"`
-	Link         bool        `json:"include_link"`
-	AllowPrivate bool        `json:"allow_private"`
-	Credentials  credentials `json:"credentials"`
+	Label              string      `json:"label"`
+	Provider           string      `json:"provider"`
+	Enabled            bool        `json:"enabled"`
+	Primary            bool        `json:"primary"`
+	Fanout             bool        `json:"fanout"`
+	Private            bool        `json:"private_alert"`
+	Link               bool        `json:"include_link"`
+	AllowPrivate       bool        `json:"allow_private"`
+	ConfirmPrivateHost bool        `json:"confirm_private_host"`
+	Credentials        credentials `json:"credentials"`
 }
 
 func validateCredentials(provider string, c credentials, allowPrivate bool) error {
@@ -210,6 +225,9 @@ func mergeCredentials(old, replacement credentials) credentials {
 func (m *Module) save(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v == nil {
+		return keyUnavailable()
+	}
 	var in destinationInput
 	if err := protocol.DecodeBody(w, r, &in); err != nil {
 		return err
@@ -241,6 +259,9 @@ func (m *Module) save(w http.ResponseWriter, r *http.Request, owner console.Owne
 			return err
 		}
 		c = mergeCredentials(old, c)
+		if in.AllowPrivate && destinationHost(old.URL) != destinationHost(c.URL) && !in.ConfirmPrivateHost {
+			in.AllowPrivate = false
+		}
 	}
 	if in.Provider != "webpush" {
 		if err := validateCredentials(in.Provider, c, in.AllowPrivate); err != nil {
@@ -273,6 +294,9 @@ func (m *Module) remove(w http.ResponseWriter, r *http.Request, owner console.Ow
 func (m *Module) device(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v == nil {
+		return keyUnavailable()
+	}
 	var in struct {
 		Label        string               `json:"label"`
 		Subscription webpush.Subscription `json:"subscription"`
@@ -288,6 +312,9 @@ func (m *Module) device(w http.ResponseWriter, r *http.Request, owner console.Ow
 	}
 	if err := validateSubscriptionKeys(in.Subscription.Keys.P256dh, in.Subscription.Keys.Auth); err != nil {
 		return invalid("Invalid push subscription")
+	}
+	if err := m.ensureKeys(r.Context()); err != nil {
+		return err
 	}
 	// Re-registering the same device must not fan out duplicates.
 	ds, err := m.st.NotificationDestinations(r.Context())
@@ -387,6 +414,9 @@ func (m *Module) log(w http.ResponseWriter, r *http.Request, _ console.Owner) er
 func (m *Module) test(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v == nil {
+		return keyUnavailable()
+	}
 	d, err := m.st.NotificationDestination(r.Context(), r.PathValue("id"))
 	if err != nil {
 		return err
@@ -405,7 +435,10 @@ func (m *Module) test(w http.ResponseWriter, r *http.Request, _ console.Owner) e
 	if d.Link {
 		p.URL = m.base
 	}
-	result := m.deliver(r.Context(), d, p)
+	deliver := m.prepareDelivery(r.Context(), d, p)
+	m.mu.Unlock()
+	result := deliver()
+	m.mu.Lock()
 	status := "accepted"
 	if result.Code != "" {
 		status = "failed"
@@ -417,29 +450,42 @@ func (m *Module) test(w http.ResponseWriter, r *http.Request, _ console.Owner) e
 	protocol.WriteJSON(w, 200, map[string]any{"status": status, "result": result})
 	return nil
 }
-func (m *Module) deliver(ctx context.Context, d store.NotificationDestination, p envelope) sendResult {
+
+// prepareDelivery snapshots credentials and keys under m.mu; the returned send runs without it.
+func (m *Module) prepareDelivery(ctx context.Context, d store.NotificationDestination, p envelope) func() sendResult {
 	c, err := m.decrypt(d)
-	if err != nil {
-		return sendResult{Code: "key_unavailable"}
+	keys, now := m.keys, m.now()
+	return func() (result sendResult) {
+		defer func() {
+			if result.Code != "" && m.logger != nil {
+				m.logger.Warn("notification delivery failed", "provider", d.Provider, "error_code", result.Code, "http_status", result.Status)
+			}
+		}()
+		if err != nil {
+			return sendResult{Code: "key_unavailable"}
+		}
+		endpoint := c.URL
+		if d.Provider == "telegram" {
+			endpoint = "https://api.telegram.org"
+		}
+		if d.Provider == "webpush" && c.Subscription != nil {
+			endpoint = c.Subscription.Endpoint
+		}
+		u, err := validateURL(endpoint, d.Provider, d.AllowPrivate)
+		if err != nil {
+			return sendResult{Code: "invalid_destination"}
+		}
+		client := destinationClient(u, d.AllowPrivate)
+		defer client.CloseIdleConnections()
+		return send(ctx, d.Provider, c, p, keys, client, now)
 	}
-	endpoint := c.URL
-	if d.Provider == "telegram" {
-		endpoint = "https://api.telegram.org"
-	}
-	if d.Provider == "webpush" && c.Subscription != nil {
-		endpoint = c.Subscription.Endpoint
-	}
-	u, err := validateURL(endpoint, d.Provider, d.AllowPrivate)
-	if err != nil {
-		return sendResult{Code: "invalid_destination"}
-	}
-	client := destinationClient(u, d.AllowPrivate)
-	defer client.CloseIdleConnections()
-	return send(ctx, d.Provider, c, p, m.keys, client, m.now())
 }
 func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v == nil {
+		return keyUnavailable()
+	}
 	if err := m.v.addVersion(); err != nil {
 		return err
 	}
@@ -483,6 +529,10 @@ func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Ow
 			}
 		}
 		secret, err := tx.NotificationSecret(r.Context(), "vapid")
+		if errors.Is(err, store.ErrNotFound) {
+			_, err = tx.AppendEvent(r.Context(), store.NewEvent{Type: "notification.key_rotated", Actor: store.OwnerActor(owner.Login), Subject: store.Subject{Kind: store.SubjectConsole, ID: store.ConsoleSubjectID}})
+			return err
+		}
 		if err != nil {
 			return err
 		}
@@ -511,4 +561,89 @@ func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Ow
 func canonicalRoot(raw string) bool {
 	u, err := url.Parse(raw)
 	return err == nil && u.Scheme == "https" && u.Host != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && (u.Path == "" || u.Path == "/")
+}
+
+func keyUnavailable() error {
+	return &protocol.Error{Status: 503, Detail: protocol.ErrorDetail{Code: "key_unavailable", Message: "Restore the notification keyring backup or confirm resetting notifications in Settings"}}
+}
+func (m *Module) prepareDevice(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.v == nil {
+		return keyUnavailable()
+	}
+	if err := m.ensureKeys(r.Context()); err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, 200, map[string]string{"vapid_public_key": m.keys.Public})
+	return nil
+}
+func (m *Module) reset(w http.ResponseWriter, r *http.Request, owner console.Owner) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var in struct {
+		Confirm bool `json:"confirm"`
+	}
+	if err := protocol.DecodeBody(w, r, &in); err != nil {
+		return err
+	}
+	if !in.Confirm {
+		return invalid("Confirm discarding notification credentials, devices, rules, and pending deliveries")
+	}
+	if m.dataDir == "" {
+		return keyUnavailable()
+	}
+	if m.v != nil {
+		return invalid("Notifications are available; reset is only for key recovery")
+	}
+	if err := m.st.ResetNotificationCredentials(r.Context(), store.OwnerActor(owner.Login)); err != nil {
+		return err
+	}
+	if err := os.Remove(filepath.Join(m.dataDir, "notification-keys.json")); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return keyUnavailable()
+	}
+	v, err := openVault(m.dataDir, false)
+	if err != nil {
+		return keyUnavailable()
+	}
+	m.v, m.keys = v, vapidKeys{}
+	m.hub.Poke()
+	w.WriteHeader(204)
+	return nil
+}
+
+// destinationHost binds permission to a normalized host and effective port.
+func destinationHost(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	port := u.Port()
+	if port == "" {
+		port = "443"
+		if u.Scheme == "http" {
+			port = "80"
+		}
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+func (m *Module) ensureKeys(ctx context.Context) error {
+	if m.keys.Public == "" {
+		private, public, err := webpush.GenerateVAPIDKeys()
+		if err != nil {
+			return errKey
+		}
+		keys := vapidKeys{private, public}
+		raw, _ := json.Marshal(keys)
+		secret, err := m.v.seal("vapid", "vapid", raw)
+		if err != nil {
+			return err
+		}
+		if err = m.st.SaveNotificationSecret(ctx, "vapid", secret); err != nil {
+			return err
+		}
+		m.keys = keys
+	}
+	return nil
 }

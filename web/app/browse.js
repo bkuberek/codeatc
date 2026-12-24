@@ -155,12 +155,13 @@
         try { path = decodeURIComponent(parts[0]); } catch (_) { missing(); return; }
         var anchor = parts.slice(1).join('#');
         var params = Object.assign({}, ctx, { path: path });
-        root.LabAPI.resolveFile(params).then(function (r) {
+        return root.LabAPI.resolveFile(params).then(function (r) {
           return readPreview(r).then(function (preview) {
             fileDrawer(r, preview, anchor);
           });
         }).catch(missing).finally(function () { pending = false; });
-        function missing() {
+        function missing(err) {
+          if (retryAuthentication(err)) return;
           var text = root.LabUtil.h('span', { class: 'file-not-found', text: label, title: 'File not found: ' + dest });
           a.replaceWith(text);
         }
@@ -169,10 +170,16 @@
     };
   }
 
+  function retryAuthentication(err) {
+    if (!err || err.status !== 401) return false;
+    root.LabUI.toast('Sign in to open this file, then try the link again.', 'error');
+    return true;
+  }
+
   function readPreview(loc) {
     var API = root.LabAPI;
     return root.fetch(API.fileURL(loc.project, loc), { credentials: 'same-origin' }).then(function (res) {
-      if (!res.ok) throw new Error('File not found');
+      if (!res.ok) { var err = new Error('File not found'); err.status = res.status; throw err; }
       var kind = shownAs(res.headers.get('Content-Type'));
       if (kind === 'markdown' || kind === 'text') {
         return root.LabFiles.readText(res, MAX_TEXT).then(function (r) { return { kind: kind, text: r.text, partial: r.partial }; });
@@ -209,7 +216,7 @@
         a.addEventListener('click', function (e) {
           e.preventDefault(); e.stopPropagation();
           var bits = dest.split('#'), path;
-          function missing() { a.replaceWith(h('span', { text: label, title: 'File not found: ' + dest })); }
+          function missing(err) { if (!retryAuthentication(err)) a.replaceWith(h('span', { text: label, title: 'File not found: ' + dest })); }
           try { path = decodeURIComponent(bits[0]); } catch (_) { missing(); return; }
           var request = ++navigation;
           if (path.charAt(0) === '/') {
@@ -233,7 +240,7 @@
       if (data.partial) body.appendChild(h('a', { href: url, text: 'Download the complete file' }));
       if (fragment) root.requestAnimationFrame(function () {
         var id; try { id = decodeURIComponent(fragment); } catch (_) { return; }
-        var heading = Array.prototype.find.call(body.querySelectorAll('[id]'), function (el) { return el.id === id; });
+        var heading = Array.prototype.find.call(body.querySelectorAll('[id]'), function (el) { return el.id === id || el.id === 'user-content-' + id; });
         if (heading) body.scrollTop = heading.offsetTop;
       });
     }

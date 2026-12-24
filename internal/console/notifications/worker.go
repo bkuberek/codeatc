@@ -21,8 +21,17 @@ func (m *Module) run(ctx context.Context) {
 			_ = m.st.PruneNotificationLog(ctx)
 			nextPrune = now.Add(time.Hour)
 		}
-		_ = m.dispatch(ctx)
-		due, err := m.st.NextNotificationDue(ctx)
+		if err := m.dispatch(ctx); err != nil && m.logger != nil {
+			m.logger.Warn("notification dispatch failed", "error_code", "dispatch_error")
+		}
+		// A degraded module waits for recovery rather than spinning on overdue jobs.
+		var due int64
+		var err error
+		m.mu.Lock()
+		if m.v != nil {
+			due, err = m.st.NextNotificationDue(ctx)
+		}
+		m.mu.Unlock()
 		delay := time.Minute
 		if err == nil && due > 0 {
 			delay = time.UnixMilli(due).Sub(m.now())
@@ -90,6 +99,9 @@ func retryDelay(attempt int) time.Duration {
 func (m *Module) dispatch(ctx context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.v == nil {
+		return nil
+	}
 	now := m.now()
 	jobs, err := m.st.DueNotificationJobs(ctx, now.UnixMilli())
 	if err != nil {
@@ -105,6 +117,9 @@ func (m *Module) dispatch(ctx context.Context) error {
 		groups[key] = append(groups[key], j)
 	}
 	for _, key := range order {
+		if m.v == nil {
+			return nil
+		}
 		if err := m.dispatchGroup(ctx, groups[key]); err != nil {
 			return err
 		}
@@ -282,7 +297,10 @@ func (m *Module) dispatchGroup(ctx context.Context, jobs []store.NotificationJob
 			active[i].FirstAttemptAt = now.UnixMilli()
 		}
 	}
-	result := m.deliver(ctx, d, p)
+	deliver := m.prepareDelivery(ctx, d, p)
+	m.mu.Unlock()
+	result := deliver()
+	m.mu.Lock()
 	for _, j := range active {
 		status := "accepted"
 		due := int64(0)

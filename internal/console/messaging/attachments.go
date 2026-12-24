@@ -18,7 +18,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -230,8 +229,8 @@ func (m *Module) upload(w http.ResponseWriter, r *http.Request, who func(from st
 				return fail(err)
 			}
 			source := part.Header.Get("Atc-Source-Path")
-			if source != "" && strings.HasPrefix(r.URL.Path, "/v1/machines/") {
-				if !path.IsAbs(source) || len(source) > protocol.MaxBrowsePath*2 || strings.ContainsFunc(source, unicode.IsControl) {
+			if source != "" && len(source) <= protocol.MaxAttachmentSourcePathBytes && strings.HasPrefix(r.URL.Path, "/v1/machines/") {
+				if !path.IsAbs(source) || protocol.AttachmentSourcePathForHeader(source) == "" {
 					m.files.remove(got.id)
 					return fail(protocol.Invalid("source_path must be an absolute path without control characters"))
 				}

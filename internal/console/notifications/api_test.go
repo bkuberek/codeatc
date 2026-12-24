@@ -63,6 +63,14 @@ func TestOwnerAPIKeepsSecretsWriteOnlyAndRotates(t *testing.T) {
 	if status, _ := request("POST", "/v1/session", map[string]string{"token": token}, false, true); status != 200 {
 		t.Fatal("could not sign in")
 	}
+	for _, route := range []string{"/v1/notifications/devices/prepare", "/v1/notifications/reset"} {
+		if status, _ := request("POST", route, map[string]bool{"confirm": true}, false, true); status != 401 {
+			t.Fatalf("%s accepts unauthenticated writes", route)
+		}
+		if status, _ := request("POST", route, map[string]bool{"confirm": true}, true, false); status != 403 {
+			t.Fatalf("%s accepts missing Origin", route)
+		}
+	}
 	signing := testSecret(t)
 	endpoint := "https://example.com/private-endpoint"
 	input := destinationInput{Label: "Example bridge", Provider: "webhook", Link: true, Credentials: credentials{URL: endpoint, SigningSecret: signing}}

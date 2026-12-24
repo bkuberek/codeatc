@@ -36,6 +36,8 @@ const (
 	AttachmentStagedFor = time.Hour
 	// MaxFilenameBytes is the longest file name the console keeps.
 	MaxFilenameBytes = 128
+	// MaxAttachmentSourcePathBytes bounds optional owner-only source metadata.
+	MaxAttachmentSourcePathBytes = 2048
 	// FormFile is the multipart field of a file, and FormFrom the one that says who uploads on a machine route.
 	FormFile = "file"
 	FormFrom = "from"
@@ -207,4 +209,13 @@ func validAttachmentIDs(ids []string) error {
 		seen[id] = true
 	}
 	return nil
+}
+
+// AttachmentSourcePathForHeader omits unsafe or overlong optional source metadata.
+// Absolute-path validation remains the receiver's responsibility.
+func AttachmentSourcePathForHeader(source string) string {
+	if len(source) > MaxAttachmentSourcePathBytes || !utf8.ValidString(source) || strings.ContainsFunc(source, unicode.IsControl) {
+		return ""
+	}
+	return source
 }

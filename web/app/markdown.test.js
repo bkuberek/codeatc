@@ -447,5 +447,5 @@ test('file hooks receive safe text labels and heading IDs handle duplicate slugs
     seen.push([dest, label]); return doc.createTextNode(label);
   } });
   assert.deepStrictEqual(seen, [['../plan.md', 'x <img>']]);
-  assert.deepStrictEqual(doc.created.filter(e => e.attrs.id).map(e => e.attrs.id), ['owner-inbox', 'owner-inbox-1']);
+  assert.deepStrictEqual(doc.created.filter(e => e.attrs.id).map(e => e.attrs.id), ['user-content-owner-inbox', 'user-content-owner-inbox-1']);
 });

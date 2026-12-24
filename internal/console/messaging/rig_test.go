@@ -195,11 +195,12 @@ func (b *browser) signIn() *browser {
 
 // machine is a registered machine with its session open: atcd's side of the protocol.
 type machine struct {
-	r      *rig
-	name   string
-	id     string
-	client *link.Client
-	epoch  int64
+	r          *rig
+	name       string
+	credential string
+	id         string
+	client     *link.Client
+	epoch      int64
 }
 
 // machine registers a machine the way atcd does, and opens its session.
@@ -226,7 +227,7 @@ func (r *rig) machine(name string) *machine {
 	if err != nil {
 		r.t.Fatalf("register %s: %v", name, err)
 	}
-	m := &machine{r: r, name: name, id: got.MachineID, client: anonymous.WithIdentity(got.MachineID, got.Credential)}
+	m := &machine{r: r, name: name, credential: got.Credential, id: got.MachineID, client: anonymous.WithIdentity(got.MachineID, got.Credential)}
 	m.open()
 	return m
 }
