@@ -6,6 +6,7 @@ The code is in three places. `internal/daemon/terminal` is `atcd`'s side: a `dae
 
 ## Launch effort
 
+
 `effort` is an optional launch setting beside `model`. Empty selects the CLI's default. Claude Code takes `low`, `medium`, `high`, `xhigh`, `max` (`claude --help`); atcd passes `--effort <value>`. The Codex UI offers `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, a snapshot of the values advertised in the installed CLI's model cache (`supported_reasoning_levels`, Codex 0.172.0). The console accepts Codex effort matching `^[a-z][a-z0-9_-]{0,31}$`, as its generated app-server JSON schema defines ReasoningEffort as a nonempty string; support varies by model. atcd passes `-c model_reasoning_effort="<value>"` (a TOML string). An unsupported Claude value is `400 invalid`, naming its accepted values. `model_reasoning_effort` is refused in `codex_config`: use `effort` instead.
 
 Every launch entry point accepts effort, including `POST /v1/sessions/{lane_id}/resume-here`: the owner route, coordinator start, role start, schedule launch, `atc_launch`, and `atc launch --effort`. The launch item and stored launch spec carry it; launch events record it. Relaunch and coordinator restart keep the last generation's model and effort unless explicitly replaced, including an empty value to restore the CLI's default. A nonempty effort requires the machine's `launch_effort` manifest feature; otherwise the console refuses `409 launch_effort_unsupported`, naming the machine. Empty effort remains compatible with older daemons.
@@ -209,6 +210,8 @@ Permission modes, from the launch item's `permission_mode` or the project's defa
 Any other value fails the launch with `spawn_failed`. A Codex launch in a folder it may not write (its item's `folder` with `write` false, release A6) takes `--sandbox read-only` in place of `--sandbox workspace-write`, and `default` gains `--sandbox read-only`; `bypass` is unchanged. Any other Codex launch with folders it may not write gets, after the trust argument, the `-c sandbox_workspace_write.*` arguments that keep its config's writable roots, `/tmp` and `$TMPDIR` off those folders ([folders.md](./folders.md#who-writes)); like the trust argument they are `atcd`'s own, not `codex_config` keys, and they only narrow. `codex --help` of 0.177.3 (on macOS) has no `--full-auto`: `full_auto` passes `--sandbox workspace-write --ask-for-approval never`: commands run inside the workspace-write sandbox, and a command that fails there goes back to the model instead of to a person. `on-request` was rejected because Codex writes no rollout record while it waits for an approval (spike S2), so an unattended worker could block with nothing in the console showing why. `--no-daemon`, `-m`, `--dangerously-bypass-approvals-and-sandbox` and the `resume` subcommand (`codex resume [SESSION_ID] [PROMPT]`) are in that help. Unverified: that a launch with these flags starts a thread; spike S2 confirms it.
 
 ### Launch options
+
+Launch option path refusals and project scope checks precede effort and options feature gates, so an old daemon cannot hide a forbidden path behind an unsupported-feature response.
 
 A launch may carry two typed options, and nothing else reaches the CLI's command line ([proposal 0002](../proposals/0002-schedules-handles-terminals.md#typed-launch-options)). There are no free-form arguments, at any entry point: one would let a coordinator pass `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox` or a sandbox override and get around the project's permission mode, which the launch item sets and nothing else may change.
 
@@ -462,7 +465,7 @@ Stopping ends the provider process. What else it removes depends on whether the 
 Managed session, `mode: "graceful"`:
 
 1. Read the pane. If it is already dead, skip to step 4.
-2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or a descendant of that root on the managed lane; a forking launch wrapper can retain the root PID after an owner handoff. An unrelated process is never signaled.
+2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or descend through proven wrappers with different executables from the native owner. A same-executable native parent is a worker, even when a tool shell execs away and leaves a direct child. Unknown executable identity refuses a descendant stop; a proven forking launch wrapper can retain the root PID after a handoff. An unrelated process is never signaled.
 3. Wait 10 seconds; if it is still alive, send `SIGKILL` and wait 2 more seconds.
 4. Report `session.stopped` with `mode`, `end_reason` (`exited` if it was already dead, `stopped` after `SIGTERM`, `killed` after `SIGKILL`), the exit code and the signal. The console ends the lane on this event.
 5. Run `kill-session` on the session whose `@lab_lane` is the lane, addressed by the tmux session ID found when the stop began, so a rename during the stop changes nothing; a missing session is not an error.
@@ -576,5 +579,3 @@ These points need a decision or a spike result before implementation.
 
 - Spike S2 must confirm on the pinned CLI versions: `claude auth status`, `codex login status`, that the Codex permission flags and `codex --no-daemon resume` start a thread, and when Codex takes its writer lock and creates its rollout file. Read from `--help` on macOS (Claude Code 2.1.332, Codex 0.177.3): `--session-id`, `--name`, `--permission-mode`, `--resume` and `--fork-session` exist for Claude; `--no-daemon`, `-m`, `--sandbox`, `--ask-for-approval`, `--dangerously-bypass-approvals-and-sandbox` and `resume` exist for Codex, and `--full-auto` does not.
 - Interactive attach to an observed session shares your own tmux client's view of that session. Is a read-only default with a confirm step enough, or do you want interactive attach to observed sessions off entirely?
-
-Launch option path refusals and project scope checks precede effort and options feature gates, so an old daemon cannot hide a forbidden path behind an unsupported-feature response.

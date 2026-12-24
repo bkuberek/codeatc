@@ -448,14 +448,14 @@ func joinCodex(in Input) []Session {
 	return sessions
 }
 
-// deepest keeps, of Codex processes that are ancestors of one another, only the one with no Codex
-// process below it: a Node.js wrapper and its native child both match, and the child wins.
+// deepest omits proven executable wrappers of another Codex process. A nested
+// native process with the same executable cannot make its ancestor disappear.
 func deepest(table *proc.Table, procs []CodexProc) []CodexProc {
 	var out []CodexProc
 	for _, c := range procs {
 		hasChild := false
 		for _, other := range procs {
-			if other.Proc.PID != c.Proc.PID && slices.Contains(table.Descendants(c.Proc.PID), other.Proc.PID) {
+			if other.Proc.PID != c.Proc.PID && table.LauncherPath(c.Proc.PID, other.Proc.PID) {
 				hasChild = true
 				break
 			}

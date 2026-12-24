@@ -335,7 +335,7 @@ func (a *applier) advance(ctx context.Context, tx *store.Tx, s store.Session, ro
 		(row.StateSource == protocol.SourceRegistry || row.StateSource == protocol.SourceTranscript || row.StateSource == protocol.SourceRollout) {
 		row.StateAt = max(row.StateAt, s.StateAt+1)
 	}
-	newer := row.StateAt > s.StateAt || (!a.snapshot && row.StateAt == s.StateAt)
+	newer := row.StateAt > s.StateAt
 	if row.State != s.State && newer {
 		if s, _, err = tx.SetSessionState(ctx, s.LaneID, store.StateChange{
 			To: row.State, Reason: row.StateReason, Source: sourceOr(row.StateSource, store.StateSourceProcess),

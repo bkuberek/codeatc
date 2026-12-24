@@ -162,17 +162,20 @@ func isDigits(s string) bool {
 	return true
 }
 
-// LauncherPath proves that child descends from root without an intervening
-// tool shell. A direct child qualifies; longer paths contain only launchers.
+// LauncherPath proves that every ancestor up to root is an executable wrapper
+// rather than another instance of the native provider. Tool shells may exec away,
+// so a direct child alone is not evidence. Missing executable identity refuses it.
 func (t *Table) LauncherPath(root, child int) bool {
+	native, ok := t.Get(child)
+	if !ok || native.Exe == "" {
+		return false
+	}
 	for _, parent := range t.Ancestors(child, t.Len()) {
+		if parent.Exe == "" || parent.Exe == native.Exe {
+			return false
+		}
 		if parent.PID == root {
 			return true
-		}
-		switch parent.Comm {
-		case "codex", "node", "nodejs":
-		default:
-			return false
 		}
 	}
 	return false

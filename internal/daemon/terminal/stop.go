@@ -3,7 +3,6 @@ package terminal
 import (
 	"context"
 	"errors"
-	"slices"
 	"syscall"
 	"time"
 
@@ -96,7 +95,7 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 	}
 	owner, alive := table.Get(item.PID)
 	if !alive || !sameStart(owner.StartedAt(), item.ProcessStartedAt) ||
-		pane.PID != item.PID && !slices.Contains(table.Descendants(pane.PID), item.PID) {
+		pane.PID != item.PID && !table.LauncherPath(pane.PID, item.PID) {
 		// The process the console tracks is not in the pane any more: it ended, and this one is no business of the
 		// stop, nor is the session around it. Upkeep closes the session once its pane dies.
 		return stopResult{endReason: protocol.EndExited, foreign: true}, nil

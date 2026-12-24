@@ -278,8 +278,8 @@ func TestDaemonClientIsUnboundWhenTheMatchCannotBeProved(t *testing.T) {
 func TestNodeWrapperAndNativeChildAreOneSession(t *testing.T) {
 	var r codexRig
 	r.addProc(p(5, 1, "codex"), true, []string{"--listen"}, "")
-	r.addProc(p(10, 3, "codex"), false, nil, "/w")  // the wrapper
-	r.addProc(p(11, 10, "codex"), false, nil, "/w") // the native child
+	r.addProc(p(10, 3, "codex", exe("/opt/launcher/codex")), false, nil, "/w") // the wrapper
+	r.addProc(p(11, 10, "codex", exe("/opt/native/codex")), false, nil, "/w")  // the native child
 	r.addThread("t", 5, "/w", false, t0, codex.Source{})
 	sessions := r.join(t0, nil)
 	if len(sessions) != 1 || sessions[0].Proc.PID != 11 {
@@ -483,7 +483,7 @@ func TestNestedAgentsLoseThePaneWhereverTheyRun(t *testing.T) {
 	plain := tmux.Pane{SocketPath: "/tmp/tmux-1/default", PID: 500, Session: "main", WindowID: "@2", PaneID: "%2"}
 	noDaemon := []string{"--no-daemon"}
 	procs := []proc.Proc{
-		p(300, 1, "codex"), p(301, 300, "codex"), // a managed Codex launch: wrapper and native child
+		p(300, 1, "codex", exe("/opt/launcher/codex")), p(301, 300, "codex", exe("/opt/native/codex")), // a managed Codex launch: wrapper and native child
 		p(400, 1, "claude"), p(401, 400, "bash"), p(402, 401, "codex"), // a worker with no registry file runs codex
 		p(500, 1, "zsh"), p(501, 500, "claude"), p(503, 501, "bash"), p(502, 503, "codex"), // the owner's tmux
 	}
@@ -495,7 +495,7 @@ func TestNestedAgentsLoseThePaneWhereverTheyRun(t *testing.T) {
 			{Proc: p(501, 500, "claude"), Registry: &claude.Registry{SessionID: "owner", CWD: "/o", Status: "idle"}},
 		},
 		Codex: []merge.CodexProc{
-			{Proc: p(300, 1, "codex"), Flags: noDaemon, Cwd: "/w"}, {Proc: p(301, 300, "codex"), Flags: noDaemon, Cwd: "/w"},
+			{Proc: p(300, 1, "codex", exe("/opt/launcher/codex")), Flags: noDaemon, Cwd: "/w"}, {Proc: p(301, 300, "codex", exe("/opt/native/codex")), Flags: noDaemon, Cwd: "/w"},
 			{Proc: p(402, 401, "codex"), Flags: noDaemon, Cwd: "/x"}, {Proc: p(502, 503, "codex"), Flags: noDaemon, Cwd: "/y"},
 		},
 	})
