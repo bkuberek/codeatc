@@ -109,7 +109,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := m.gate(ctx, p); err != nil {
+	if err := m.queueGate(ctx, p, by, "approved"); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	var req terminal.LaunchRequest
@@ -223,7 +223,7 @@ func (m *Module) prepareQueued(ctx context.Context, req queueRequest, by store.A
 	return prepared, p, target, err
 }
 
-func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Project, target store.Machine, req terminal.LaunchRequest) ([]protocol.LaunchBlock, error) {
+func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Project, target store.Machine, req terminal.LaunchRequest, by store.Actor) ([]protocol.LaunchBlock, error) {
 	blocks, err := m.term.MachineSafeties(ctx, target, p, cmpOr(req.Role, protocol.RoleWorker))
 	if err != nil {
 		return nil, err
@@ -235,6 +235,9 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		if !queueableBlock(b.Code) {
 			return nil, protocol.Blocked(blocks, false, "%s", b.Message)
 		}
+	}
+	if by.Kind != store.ActorSession {
+		return blocks, nil
 	}
 	var role *store.Role
 	if req.Role != "" && req.Role != protocol.RoleWorker {
@@ -277,10 +280,10 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 		if err != nil {
 			return err
 		}
-		if err := m.gate(ctx, p); err != nil {
+		if err := m.queueGate(ctx, p, by, "approved"); err != nil {
 			return err
 		}
-		blocks, err := m.queueBlocks(ctx, tx.Queries, p, target, req.Launch)
+		blocks, err := m.queueBlocks(ctx, tx.Queries, p, target, req.Launch, by)
 		if err != nil {
 			return err
 		}
@@ -399,14 +402,25 @@ func (m *Module) runLaunchQueue(ctx context.Context) {
 		machine := deref(entry.MachineID)
 		if entry.ExpiresAt <= m.nowMs() {
 			err = m.endQueued(ctx, entry, "expired", "", nil, store.SystemActor)
-		} else if heldMachines[machine] || heldProjects[entry.ProjectID] {
-			heldMachines[machine], heldProjects[entry.ProjectID] = true, true
+		} else if heldMachines[machine] || entry.RequestedByKind == store.ActorSession && heldProjects[entry.ProjectID] {
 			continue
 		} else {
 			var held bool
 			held, err = m.retryQueued(ctx, entry)
 			if held {
-				heldMachines[machine], heldProjects[entry.ProjectID] = true, true
+				current, readErr := m.st.GetQueuedLaunch(ctx, entry.ID)
+				if readErr != nil {
+					continue
+				}
+				var reasons []protocol.LaunchBlock
+				_ = json.Unmarshal(current.LastReasons, &reasons)
+				for _, reason := range reasons {
+					if reason.Code == protocol.CodeLimitReached || reason.Code == "policy" {
+						heldProjects[entry.ProjectID] = true
+					} else {
+						heldMachines[machine] = true
+					}
+				}
 			}
 		}
 		if err != nil && ctx.Err() == nil {
@@ -423,10 +437,10 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 	by := store.Actor{Kind: entry.RequestedByKind, ID: entry.RequestedByID}
 	p, err := m.liveProject(ctx, entry.ProjectID)
 	if err == nil {
-		if hold := m.gate(ctx, p); hold != nil {
+		if hold := m.queueGate(ctx, p, by, deref(entry.ApprovalID)); hold != nil {
 			var refusal *protocol.Error
 			if errors.As(hold, &refusal) {
-				return true, nil
+				return true, m.st.CheckQueuedLaunch(ctx, entry.ID, []protocol.LaunchBlock{{Code: "policy", Message: hold.Error()}})
 			}
 			return true, hold
 		}
@@ -452,11 +466,11 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 		}
 		prepared.ApprovalID, prepared.QueueID = deref(entry.ApprovalID), entry.ID
 		// The write lock keeps limit reads and the resulting pending session together.
-		if err := m.gate(ctx, p); err != nil {
+		if err := m.queueGate(ctx, p, by, deref(entry.ApprovalID)); err != nil {
 			held = true
-			return nil
+			return tx.CheckQueuedLaunch(ctx, entry.ID, []protocol.LaunchBlock{{Code: "policy", Message: err.Error()}})
 		}
-		blocks, err := m.queueBlocks(ctx, tx.Queries, p, target, req.Launch)
+		blocks, err := m.queueBlocks(ctx, tx.Queries, p, target, req.Launch, by)
 		if err != nil {
 			var refusal *protocol.Error
 			if !errors.As(err, &refusal) {
@@ -533,7 +547,7 @@ func (m *Module) finishQueued(ctx context.Context, tx *store.Tx, entry store.Que
 		if err != nil {
 			return err
 		}
-		text = fmt.Sprintf("queued worker %s started on %s after %s", s.Handle, machine, (time.Duration(m.nowMs()-entry.CreatedAt) * time.Millisecond).Round(time.Second))
+		text = fmt.Sprintf("queued session %s started on %s after %s", s.Handle, machine, (time.Duration(m.nowMs()-entry.CreatedAt) * time.Millisecond).Round(time.Second))
 	case "expired":
 		why := make([]string, len(reasons))
 		for i, r := range reasons {
@@ -715,4 +729,19 @@ func sameQueueInput(a, b json.RawMessage) bool {
 	l, _ := json.Marshal(left)
 	r, _ := json.Marshal(right)
 	return bytes.Equal(l, r)
+}
+
+// queueGate applies project policy only to coordinator requests. An existing
+// unapproved entry cannot bypass a later change to supervised autonomy.
+func (m *Module) queueGate(ctx context.Context, p store.Project, by store.Actor, approval string) error {
+	if by.Kind != store.ActorSession {
+		return nil
+	}
+	if err := m.gate(ctx, p); err != nil {
+		return err
+	}
+	if p.Autonomy == store.AutonomySupervised && approval == "" {
+		return protocol.NewError(protocol.CodeForbidden, "supervised launches require owner approval")
+	}
+	return nil
 }

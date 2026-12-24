@@ -169,7 +169,7 @@
 
     function load() {
       if (editing) return Promise.resolve();
-      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id })]).then(function (r) {
+      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id }).catch(function () { return { entries: [] }; })]).then(function (r) {
         var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
         var now = Date.now();
         U.clear(head);

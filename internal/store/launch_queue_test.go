@@ -66,13 +66,24 @@ func TestLaunchQueueBoundsOrderingAndTransitions(t *testing.T) {
 		t.Fatal("transition did not roll back")
 	}
 	for n := range 2 {
-		changed, err := f.FinishQueuedLaunch(f.ctx, "entry-00", "canceled", "", nil, store.OwnerActor(owner))
+		changed, err := f.FinishQueuedLaunch(f.ctx, "entry-00", "canceled", "", []protocol.LaunchBlock{{Code: "worker_cap", Message: "alpha has no room"}}, store.OwnerActor(owner))
 		if err != nil || changed != (n == 0) {
 			t.Fatalf("finish %d=%v %v", n, changed, err)
 		}
 	}
 	if f.countEvents(t, "launch.queued") != 50 || f.countEvents(t, "launch.dequeued") != 1 {
 		t.Fatal("missing or duplicate events")
+	}
+	events, err := f.EventsOfType(f.ctx, protocol.EventLaunchDequeued, 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var event protocol.LaunchQueueEvent
+	if err := json.Unmarshal(events[0].Data, &event); err != nil {
+		t.Fatal(err)
+	}
+	if len(event.Reasons) != 1 || event.Reasons[0].Code != "worker_cap" {
+		t.Fatalf("event reasons = %+v", event.Reasons)
 	}
 	if _, err := add(2, "reclaimed-slot"); err != nil {
 		t.Fatal(err)

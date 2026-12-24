@@ -22,15 +22,31 @@ const MaxRestartsPerHour = 3
 func (m *Module) loop(ctx context.Context) {
 	ticker := time.NewTicker(m.tick)
 	defer ticker.Stop()
+	m.superviseAll(ctx)
+	var queueTimer *time.Timer
+	var queueFire <-chan time.Time
+	defer func() {
+		if queueTimer != nil {
+			queueTimer.Stop()
+		}
+	}()
 	for {
 		wake := m.hub.Wait()
-		m.superviseAll(ctx)
 		select {
 		case <-wake:
+			if queueFire == nil {
+				queueTimer = time.NewTimer(100 * time.Millisecond)
+				queueFire = queueTimer.C
+			}
+		case <-queueFire:
+			queueFire = nil
+			m.runLaunchQueue(ctx)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+			m.superviseAll(ctx)
 		case <-m.wake:
+			m.superviseAll(ctx)
 		case <-m.commandFire:
 			m.expireCommands(ctx)
 			continue

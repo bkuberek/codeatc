@@ -46,8 +46,13 @@ type rig struct {
 
 func newRig(t *testing.T, opts ...coordinators.Option) *rig {
 	t.Helper()
+	return newRigWithStore(t, nil, opts...)
+}
+
+func newRigWithStore(t *testing.T, storeOpts []store.Option, opts ...coordinators.Option) *rig {
+	t.Helper()
 	clock := storetest.NewClock(time.Date(2026, time.December, 13, 15, 0, 0, 0, time.UTC))
-	st := storetest.New(t, store.WithClock(clock.Now))
+	st := storetest.New(t, append(storeOpts, store.WithClock(clock.Now))...)
 	vars := map[string]string{
 		console.EnvDatabaseURL: "postgres://atc_tower@localhost/atc_tower", console.EnvOwnerTokenHash: protocol.Digest(ownerToken),
 		console.EnvOwnerLogin: ownerLogin, console.EnvBaseURL: baseURL,

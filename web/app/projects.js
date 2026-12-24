@@ -984,7 +984,7 @@
         API.sessions({ project: id, live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
         API.eventsFor('project', id).catch(function () { return []; }),
-        API.launchQueue({ project: id }),
+        API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
       ]).then(function (r) {
         var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
         // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.

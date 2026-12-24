@@ -125,6 +125,9 @@ func (q *Queries) FinishQueuedLaunch(ctx context.Context, id, state, lane string
 		if state != "started" && state != "expired" && state != "canceled" && state != "failed" {
 			return invalid("invalid queue outcome")
 		}
+		if reasons == nil {
+			reasons = []protocol.LaunchBlock{}
+		}
 		raw, err := json.Marshal(reasons)
 		if err != nil {
 			return err
@@ -142,7 +145,7 @@ func (q *Queries) FinishQueuedLaunch(ctx context.Context, id, state, lane string
 			}
 		}
 		return q.emit(ctx, by, "launch.dequeued", Subject{SubjectProject, rows[0].ProjectID},
-			map[string]any{"queue_id": id, "reason": state, "lane_id": nullString(lane), "reasons": raw})
+			map[string]any{"queue_id": id, "reason": state, "lane_id": nullString(lane), "reasons": json.RawMessage(raw)})
 	})
 	return changed, err
 }

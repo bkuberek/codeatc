@@ -24,3 +24,6 @@ func RunLaunchQueue(ctx context.Context, m *Module) { m.runLaunchQueue(ctx) }
 
 // QueueableBlock exposes the allowlist for classification tests.
 func QueueableBlock(code string) bool { return queueableBlock(code) }
+
+// PokeHub exercises a notification from daemon ingestion without a module wake.
+func PokeHub(m *Module) { m.hub.Poke() }
