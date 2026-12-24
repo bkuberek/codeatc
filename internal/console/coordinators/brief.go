@@ -382,10 +382,10 @@ func setReviewPolicy(d *briefData) {
 		requirement = "a session of the reviewer role (" + d.Reviewer + ") of the other provider"
 		d.CycleReview = reviewerStep + " It must review as the other provider, following the role's existing launch rules."
 	}
-	d.CycleReview += " Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt. Never use the session that wrote the work."
+	d.CycleReview += " Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt. Never use the session that wrote the work. Tell the reviewer to answer coordinator:" + d.Slug + " in the same thread with [review approve] <branch>@<sha> or [review changes] <branch>@<sha>, naming the exact reviewed head commit."
 	if d.MergePolicy == store.MergeCoordinatorAfterReview {
-		d.MergeText = "You may merge only after an approving review from " + requirement + ", with green CI where the repository has it. Never use the session that wrote the work. Check the approving review on the pull request itself or, without a pull request, the reviewer's [review approve] <branch> answer in the thread of your message."
-		d.CycleMerge = "Once you have checked the reviewer's approval on the pull request or, without one, its [review approve] <branch> answer in the thread of your message, and CI is green where the repository has it, merge and tell the owner."
+		d.MergeText = "You may merge only after an approving review from " + requirement + ", with green CI where the repository has it. Never use the session that wrote the work. Check the approving review on the pull request itself or, without a pull request, the reviewer's [review approve] <branch>@<sha> answer in the thread of your message."
+		d.CycleMerge = "Once you have checked the reviewer's approval on the pull request or, without one, its [review approve] <branch>@<sha> answer in the thread of your message, and CI is green where the repository has it, verify the sender is the assigned reviewer and the head still matches the approved SHA, then merge and tell the owner. Without a pull request, fast-forward the default branch to the approved SHA; if it cannot fast-forward, request a new review."
 	} else {
 		d.MergeText = "The owner merges every reviewed target; you never merge."
 		d.CycleMerge = "Report the reviewed target to the owner, who merges it."

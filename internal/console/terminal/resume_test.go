@@ -259,6 +259,7 @@ func protocolCode(err error) string {
 func TestResumeHere(t *testing.T) {
 	e := newEnv(t)
 	m := optionsMachine(t, e, "beta")
+	m.reopen(protocol.FeatureHandles, protocol.FeatureLaunchOptions, protocol.FeatureLaunchEffort)
 	owner := e.owner()
 	path := func(lane string) string { return strings.Replace(terminal.PathResumeHere, "{lane_id}", lane, 1) }
 
@@ -317,7 +318,7 @@ func TestResumeHere(t *testing.T) {
 	}
 
 	launchID := protocol.NewULID()
-	r := owner.post(path(ready), map[string]any{"project": "demo", "launch_id": launchID, "add_dirs": []string{"/srv/notes"}})
+	r := owner.post(path(ready), map[string]any{"project": "demo", "launch_id": launchID, "effort": "max", "add_dirs": []string{"/srv/notes"}})
 	var made struct {
 		LaneID            string `json:"lane_id"`
 		Handle            string `json:"handle"`
@@ -335,14 +336,14 @@ func TestResumeHere(t *testing.T) {
 	item := lastItem(t, s)
 	if s.Kind != store.KindManaged || s.Role != store.RoleDriven || item.Mode != protocol.ModeDirectory || item.Directory != m.home+"/development/by-hand" ||
 		item.ResumeProviderSessionID != "provider-5007" || item.Role != protocol.RoleDriven || item.Prompt != "" || item.Project.Repository != "demo" ||
-		len(item.AddDirs) != 1 || item.Name != "fix the login" {
+		len(item.AddDirs) != 1 || item.Name != "fix the login" || item.Effort != "max" {
 		t.Errorf("the new lane = %+v, item %+v", s, item)
 	}
 	gens, _ := e.st.ListGenerations(e.ctx(), s.LaneID)
 	if len(gens) != 1 || gens[0].StartReason != store.StartResume {
 		t.Errorf("generations = %+v", gens)
 	}
-	again := owner.post(path(ready), map[string]any{"project": "demo", "launch_id": launchID, "add_dirs": []string{"/srv/notes"}})
+	again := owner.post(path(ready), map[string]any{"project": "demo", "launch_id": launchID, "effort": "max", "add_dirs": []string{"/srv/notes"}})
 	var repeat struct {
 		LaneID  string `json:"lane_id"`
 		Created bool   `json:"created"`
@@ -433,4 +434,13 @@ func mustJSON(t *testing.T, v any) []byte {
 		t.Fatal(err)
 	}
 	return raw
+}
+
+func TestEffortFeatureGateDoesNotHideForbiddenPaths(t *testing.T) {
+	e := newEnv(t)
+	m := optionsMachine(t, e, "alpha")
+	got := e.owner().post("/v1/launches", map[string]any{"machine": "alpha", "project": "demo", "provider": "codex", "mode": "checkout", "effort": "high", "add_dirs": []string{m.home + "/.aws"}})
+	if got.StatusCode != http.StatusForbidden || got.code() != protocol.CodeForbidden {
+		t.Fatalf("path gate = %d %s", got.StatusCode, got.Body)
+	}
 }

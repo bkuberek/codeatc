@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -21,7 +22,7 @@ func TestLaunchArgumentsEffort(t *testing.T) {
 			}
 			flag, value := "--effort", effort
 			if provider == "codex" {
-				flag, value = "-c", "model_reasoning_effort="+effort
+				flag, value = "-c", "model_reasoning_effort="+strconv.Quote(effort)
 			}
 			idx := slices.Index(args, value)
 			if effort != "" && (idx < 1 || args[idx-1] != flag) {

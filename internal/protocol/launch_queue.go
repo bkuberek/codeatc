@@ -5,6 +5,12 @@ import (
 	"time"
 )
 
+// Queue policy block codes also describe the scope of a waiting entry.
+const (
+	BlockProjectPolicy    = "project_policy"
+	BlockApprovalRequired = CodeApprovalRequired
+)
+
 // QueueTTL validates the opt-in launch waiting period.
 func QueueTTL(queue bool, ttl string) (time.Duration, error) {
 	if !queue {

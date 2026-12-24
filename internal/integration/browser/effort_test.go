@@ -124,7 +124,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			eval(`location.hash='#/projects/` + w.project.ID + `?tab=roles'`)
 			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Start a new coordinator')`)
 			click("Start a new coordinator")
-			wait(`document.querySelector('dialog [name="directory"]')?.value==='/srv/example'`)
+			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)
 			wait(`document.querySelector('dialog [name="effort"]')?.value==='ultra'`)
 			if required, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('dialog [name="directory"]').required`)); err != nil || required {
 				t.Fatalf("directory required: %v %v", required, err)
@@ -149,7 +149,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			if err := json.Unmarshal(lane.LaunchSpec, &item); err != nil {
 				t.Fatal(err)
 			}
-			if item.Directory != "/srv/example" || item.Effort != "max" || p.CoordinatorEffort == nil || *p.CoordinatorEffort != "max" {
+			if item.Mode != protocol.ModeCheckout || item.Project.CheckoutPath != "/srv/example" || item.Effort != "max" || p.CoordinatorEffort == nil || *p.CoordinatorEffort != "max" {
 				t.Fatalf("start/settings: %+v %+v", item, p)
 			}
 			if _, err := st.BindProviderSession(t.Context(), lane.LaneID, lane.Generation, "11111111-1111-4111-8111-111111111111"); err != nil {
@@ -163,7 +163,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			}
 			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Restart the coordinator')`)
 			click("Restart the coordinator")
-			wait(`document.querySelector('dialog [name="directory"]')?.value==='/srv/example'`)
+			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)
 			eval(`(()=>{var n=document.querySelector('#start-resume');n.checked=true;n.dispatchEvent(new Event('change'));})()`)
 			wait(`document.querySelector('dialog [name="provider"]').disabled`)
 			eval(`(()=>{var n=document.querySelector('#start-resume');n.checked=false;n.dispatchEvent(new Event('change'));})()`)
@@ -181,7 +181,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			if err := json.Unmarshal(lane.LaunchSpec, &item); err != nil {
 				t.Fatal(err)
 			}
-			if item.Directory != "/srv/example" || item.Effort != "max" {
+			if item.Mode != protocol.ModeCheckout || item.Project.CheckoutPath != "/srv/example" || item.Effort != "max" {
 				t.Fatalf("blank restart lost launch: %+v", item)
 			}
 			// A blank new start uses the home checkout without browser validation refusing it.
@@ -196,7 +196,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			}
 			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Start a new coordinator')`)
 			click("Start a new coordinator")
-			wait(`document.querySelector('dialog [name="directory"]')?.value==='/srv/example'`)
+			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)
 			change("directory", "")
 			click("Start")
 			wait(`!document.querySelector('dialog')`)

@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/discovery/claude"
-	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // writeFileAtomic writes a file with mode 0600 in a directory of mode 0700, through a temporary file in the
@@ -45,21 +44,15 @@ func writeFileAtomic(path string, data []byte) error {
 // of atcd reuses them. Adopted says the lane came with an assignment that replaced a managed lane the console
 // does not know: only such a lane wins over the lane of a managed pane.
 type laneEntry struct {
-	PID               int                  `json:"pid"`
-	StartedAt         int64                `json:"process_started_at"`
-	Thread            string               `json:"thread,omitempty"`
-	Provider          string               `json:"provider"`
-	LaneID            string               `json:"lane_id,omitempty"`
-	Adopted           bool                 `json:"adopted,omitempty"`
-	Generation        int                  `json:"generation"`
-	ProviderSessionID string               `json:"provider_session_id,omitempty"`
-	LastSeenAt        int64                `json:"last_seen_at"`
-	LaunchID          string               `json:"launch_id,omitempty"`
-	PaneSocket        string               `json:"pane_socket,omitempty"`
-	PaneTarget        string               `json:"pane_target,omitempty"`
-	PaneGeneration    string               `json:"pane_generation,omitempty"`
-	ReplacesProcess   *protocol.ProcessKey `json:"replaces_process,omitempty"`
-	BoundOwner        bool                 `json:"bound_owner,omitempty"`
+	PID               int    `json:"pid"`
+	StartedAt         int64  `json:"process_started_at"`
+	Thread            string `json:"thread,omitempty"`
+	Provider          string `json:"provider"`
+	LaneID            string `json:"lane_id,omitempty"`
+	Adopted           bool   `json:"adopted,omitempty"`
+	Generation        int    `json:"generation"`
+	ProviderSessionID string `json:"provider_session_id,omitempty"`
+	LastSeenAt        int64  `json:"last_seen_at"`
 }
 
 type laneFile struct {

@@ -1,13 +1,16 @@
 package coordinators_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -88,7 +91,7 @@ func TestQueueFIFOExpiryAndNoticesWithClock(t *testing.T) {
 	}
 	var startNotice, expiryNotice int
 	for _, msg := range messages {
-		if strings.Contains(msg.Body, "queued worker") && strings.Contains(msg.Body, "started on alpha") {
+		if strings.Contains(msg.Body, "queued session") && strings.Contains(msg.Body, "started on alpha") {
 			startNotice++
 		}
 		if strings.Contains(msg.Body, "did not start on alpha within 1m0s") {
@@ -199,7 +202,7 @@ func TestQueueHoldsAndEndedCoordinatorFallback(t *testing.T) {
 	}
 	found := false
 	for _, msg := range messages {
-		if strings.Contains(msg.Body, "queued worker") {
+		if strings.Contains(msg.Body, "queued session") {
 			found = true
 		}
 	}
@@ -211,6 +214,9 @@ func TestQueueHoldsAndEndedCoordinatorFallback(t *testing.T) {
 func TestQueueListCancelAndOwnerAPI(t *testing.T) {
 	r := newRig(t)
 	p, alpha, coord := queueProject(r, 0)
+	if got := r.do(http.MethodPut, "/v1/machines/"+alpha.id+"/worker-cap", map[string]int{"worker_cap": 0}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
 	body := map[string]any{"machine": "alpha", "project": p.Slug, "provider": "claude", "mode": "checkout", "queue": true, "ttl": "15m", "prompt": "A task\nPrivate second line"}
 	result := r.do(http.MethodPost, "/v1/launches", body)
 	if result.status != http.StatusAccepted {
@@ -314,5 +320,221 @@ func TestQueueScopeReservedLaunchIDAndPermanentFailure(t *testing.T) {
 	entry, err := r.st.GetQueuedLaunch(t.Context(), queued.QueueID)
 	if err != nil || entry.State != "failed" {
 		t.Fatalf("permanent failure=%+v %v", entry, err)
+	}
+}
+
+func TestOwnerQueueBypassesProjectPolicy(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, _ := queueProject(r, 0)
+	for _, autonomy := range []string{"manual", "autonomous"} {
+		if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": autonomy}); got.status != http.StatusOK {
+			t.Fatal(string(got.body))
+		}
+		got := r.do(http.MethodPost, "/v1/launches", map[string]any{"project": p.Slug, "machine": "alpha", "provider": "claude", "mode": "checkout", "queue": true})
+		if got.status != http.StatusCreated {
+			t.Fatalf("owner at %s = %d %s", autonomy, got.status, got.body)
+		}
+		in := queueInput()
+		in.Project = p.Slug
+		reply, err := alpha.client.LabLaunch(t.Context(), protocol.LabLaunchRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner}, LabLaunch: in})
+		if err != nil || reply.Queued {
+			t.Fatalf("owner CLI at %s: %+v %v", autonomy, reply, err)
+		}
+	}
+}
+
+func TestQueuePolicyHoldDoesNotBlockAnotherProject(t *testing.T) {
+	for _, policy := range []string{"limit", "paused", "manual", "supervised"} {
+		t.Run(policy, func(t *testing.T) {
+			r := newRig(t, coordinators.WithTick(time.Hour))
+			_, alpha, coord := queueProject(r, 0)
+			first, err := alpha.launch(coord.LaneID, queueInput())
+			if err != nil || !first.Queued {
+				t.Fatalf("queue = %+v %v", first, err)
+			}
+			other := r.project(map[string]any{"slug": "other", "name": "Other", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous", "max_workers": 0, "launches_per_hour": 0})
+			otherCoord := r.coordinator(alpha, other.ID)
+			second, err := alpha.launch(otherCoord.LaneID, queueInput())
+			if err != nil || !second.Queued {
+				t.Fatalf("other queue = %+v %v", second, err)
+			}
+			if got := r.do(http.MethodPatch, "/v1/projects/other", map[string]any{"max_workers": 1}); got.status != http.StatusOK {
+				t.Fatal(string(got.body))
+			}
+			if policy == "paused" {
+				r.do(http.MethodPost, "/v1/projects/queue/pause", nil)
+			}
+			if policy == "manual" || policy == "supervised" {
+				r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": policy, "max_workers": 1})
+			}
+			coordinators.RunLaunchQueue(t.Context(), r.coord)
+			a, err := r.st.GetQueuedLaunch(t.Context(), first.QueueID)
+			if err != nil || a.State != "queued" {
+				t.Fatalf("policy entry = %s %v", a.State, err)
+			}
+			b, err := r.st.GetQueuedLaunch(t.Context(), second.QueueID)
+			if err != nil || b.State != "started" {
+				t.Fatalf("other entry = %s %v", b.State, err)
+			}
+		})
+	}
+}
+
+func TestHubWakeRunsOnlyLaunchQueue(t *testing.T) {
+	var scans, expirations atomic.Int64
+	r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+		if strings.Contains(sql, "FROM launch_queue") && strings.Contains(sql, "ORDER BY created_at") {
+			scans.Add(1)
+		}
+		if strings.Contains(sql, "UPDATE approvals SET state") {
+			expirations.Add(1)
+		}
+	})}, coordinators.WithTick(time.Hour))
+	eventually(t, "initial supervision", func() bool { return expirations.Load() > 0 })
+	// The transaction barrier lets the initial expiry transaction complete.
+	if err := r.st.InTx(t.Context(), func(*store.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	baseline := expirations.Load()
+	for range 2 {
+		before := scans.Load()
+		coordinators.PokeHub(r.coord)
+		eventually(t, "hub-triggered queue scan", func() bool { coordinators.PokeHub(r.coord); return scans.Load() > before })
+	}
+	if got := expirations.Load(); got != baseline {
+		t.Fatalf("hub wakes reran approval expiry: %d -> %d", baseline, got)
+	}
+}
+
+func TestOwnerQueuedEntryIgnoresEarlierProjectHold(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := queueProject(r, 0)
+	if reply, err := alpha.launch(coord.LaneID, queueInput()); err != nil || !reply.Queued {
+		t.Fatalf("coordinator queue: %+v %v", reply, err)
+	}
+	if got := r.do(http.MethodPut, "/v1/machines/"+alpha.id+"/worker-cap", map[string]int{"worker_cap": 0}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	got := r.do(http.MethodPost, "/v1/launches", map[string]any{"project": p.Slug, "machine": "alpha", "provider": "claude", "mode": "checkout", "queue": true})
+	if got.status != http.StatusAccepted {
+		t.Fatalf("owner machine safety queue: %d %s", got.status, got.body)
+	}
+	var queued protocol.LabLaunchReply
+	got.json(t, &queued)
+	if got := r.do(http.MethodPut, "/v1/machines/"+alpha.id+"/worker-cap", map[string]int{"worker_cap": 6}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	entry, err := r.st.GetQueuedLaunch(t.Context(), queued.QueueID)
+	if err != nil || entry.State != "started" {
+		t.Fatalf("owner held by project policy: %s %v", entry.State, err)
+	}
+}
+
+func TestHubWakeDuringQueueReadIsRetained(t *testing.T) {
+	var scans, expirations atomic.Int64
+	var armed atomic.Bool
+	var module *coordinators.Module
+	r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+		if strings.Contains(sql, "FROM launch_queue") && strings.Contains(sql, "ORDER BY created_at") {
+			scans.Add(1)
+			if armed.Swap(false) {
+				coordinators.PokeHub(module)
+			}
+		}
+		if strings.Contains(sql, "UPDATE approvals SET state") {
+			expirations.Add(1)
+		}
+	})}, coordinators.WithTick(time.Hour))
+	eventually(t, "initial supervision", func() bool { return expirations.Load() > 0 })
+	if err := r.st.InTx(t.Context(), func(*store.Tx) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	module = r.coord
+	before := scans.Load()
+	armed.Store(true)
+	coordinators.PokeHub(module)
+	eventually(t, "second queue pass for the mid-read notification", func() bool { return scans.Load() >= before+2 })
+}
+
+func TestSupervisedUnapprovedQueueDoesNotHoldApprovedYoungerEntry(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	_, alpha, coord := queueProject(r, 0)
+	in := queueInput()
+	in.TTL = "24h"
+	older, err := alpha.launch(coord.LaneID, in)
+	if err != nil || !older.Queued {
+		t.Fatalf("older queue: %+v %v", older, err)
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	younger, err := alpha.launch(coord.LaneID, queueInput())
+	if err != nil || younger.ApprovalID == "" {
+		t.Fatalf("younger approval: %+v %v", younger, err)
+	}
+	if got := r.do(http.MethodPost, "/v1/approvals/"+younger.ApprovalID+"/approve", nil); got.status != http.StatusOK && got.status != http.StatusAccepted {
+		t.Fatal(string(got.body))
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"max_workers": 1}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	old, err := r.st.GetQueuedLaunch(t.Context(), older.QueueID)
+	if err != nil || old.State != "queued" {
+		t.Fatalf("unapproved entry: %+v %v", old, err)
+	}
+	var blocks []protocol.LaunchBlock
+	if err := json.Unmarshal(old.LastReasons, &blocks); err != nil || len(blocks) != 1 || blocks[0].Code != protocol.BlockApprovalRequired || strings.Contains(blocks[0].Message, "approval_required:") {
+		t.Fatalf("policy block: %+v %v", blocks, err)
+	}
+	approved, err := r.st.GetQueuedLaunchByLaunchID(t.Context(), younger.LaunchID)
+	if err != nil || approved.State != "started" {
+		t.Fatalf("approved younger entry: %+v %v", approved, err)
+	}
+}
+
+func TestQueuePolicyDoesNotRewriteUnchangedReasons(t *testing.T) {
+	var writes atomic.Int64
+	r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+		if strings.Contains(sql, "UPDATE launch_queue SET last_reasons") {
+			writes.Add(1)
+		}
+	})}, coordinators.WithTick(time.Hour))
+	_, alpha, coord := queueProject(r, 0)
+	queued, err := alpha.launch(coord.LaneID, queueInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	before, err := r.st.GetQueuedLaunch(t.Context(), queued.QueueID)
+	if err != nil || before.LastCheckedAt == nil {
+		t.Fatalf("initial hold: %+v %v", before, err)
+	}
+	count := writes.Load()
+	r.clock.Advance(time.Second)
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	after, err := r.st.GetQueuedLaunch(t.Context(), queued.QueueID)
+	if err != nil || after.LastCheckedAt == nil || *after.LastCheckedAt != *before.LastCheckedAt || writes.Load() != count {
+		t.Fatalf("unchanged policy rewrote entry: writes %d -> %d, before %+v after %+v err %v", count, writes.Load(), before.LastCheckedAt, after.LastCheckedAt, err)
+	}
+}
+
+func TestQueueSubmissionRechecksActualApproval(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := queueProject(r, 1)
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	launch := terminal.LaunchRequest{LaunchID: protocol.NewULID(), Machine: alpha.id, Project: p.ID, Provider: "claude", Role: protocol.RoleWorker, Mode: protocol.ModeCheckout, CoordinatorLaneID: coord.LaneID}
+	_, err := coordinators.SubmitQueueWithoutApproval(t.Context(), r.coord, launch, store.SessionActor(coord.LaneID))
+	if codeOf(err) != protocol.CodeApprovalRequired {
+		t.Fatalf("unapproved transactional submission: %v", err)
+	}
+	if _, err := r.st.GetSessionByLaunchID(t.Context(), launch.LaunchID); err == nil {
+		t.Fatal("unapproved launch was created")
 	}
 }

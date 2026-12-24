@@ -280,8 +280,7 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 
 	if h.cfg.Discovery != nil {
 		h.cfg.Discovery.NoteLaunch(Launch{
-			LaunchID: item.LaunchID,
-			LaneID:   item.LaneID, Generation: item.Generation, Provider: item.Provider,
+			LaneID: item.LaneID, Generation: item.Generation, Provider: item.Provider,
 			ProviderSessionID: sessionID, PID: facts.pid, ProcessStartedAt: facts.startedAt,
 		})
 	}
@@ -425,8 +424,7 @@ func (h *Handler) reportRecovered(ctx context.Context, item protocol.LaunchItem,
 	}
 	if h.cfg.Discovery != nil {
 		h.cfg.Discovery.NoteLaunch(Launch{
-			LaunchID: item.LaunchID,
-			LaneID:   item.LaneID, Generation: item.Generation, Provider: item.Provider,
+			LaneID: item.LaneID, Generation: item.Generation, Provider: item.Provider,
 			PID: facts.pid, ProcessStartedAt: facts.startedAt,
 		})
 	}

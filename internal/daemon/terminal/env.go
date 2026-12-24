@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -318,7 +319,7 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 			args = append(args, "-m", item.Model)
 		}
 		if item.Effort != "" {
-			args = append(args, "-c", "model_reasoning_effort="+item.Effort)
+			args = append(args, "-c", "model_reasoning_effort="+strconv.Quote(item.Effort))
 		}
 		args = append(args, flags...)
 		args = append(args, codexTrust(dir)...)

@@ -50,3 +50,10 @@ test('review choice summaries distinguish role fallback, coordinator choice and 
   assert.match(P.reviewPolicyText('coordinator_chooses'), /provider and model the coordinator chooses/);
   assert.equal(P.reviewPolicyText('other_provider'), 'the other provider');
 });
+
+test('clearing the goal sends an empty string while clearing the custom opening prompt sends null', () => {
+  assert.deepEqual(P.settingsPatch([
+    { name: 'coordinator_brief', type: 'textarea', value: 'Ship reliable handoffs.' },
+    { name: 'coordinator_prompt', type: 'custom', value: 'Coordinate the project.' },
+  ], { coordinator_brief: '  ', coordinator_prompt: '' }), { coordinator_brief: '', coordinator_prompt: null });
+});

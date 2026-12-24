@@ -93,3 +93,16 @@ test('coordinator directory uses computed checkout defaults and a failed launch 
   assert.equal(L.coordinatorDirectory(p, [{ id: 'alpha' }], {}, null, function () { return '/home/user/development/example/repo'; }), '/home/user/development/example/repo');
   assert.equal(L.coordinatorDirectory(p, [], {}, { launch_directory: '/srv/last-generation' }), '/srv/last-generation');
 });
+
+test('unknown Codex effort survives edits and directory prefers launch settings', function () {
+ assert.ok(L.effortValues('codex', 'persistent').includes('persistent'));
+ assert.ok(!L.effortValues('claude', 'persistent').includes('persistent'));
+ assert.equal(L.coordinatorDirectory({}, [], {}, {launch_directory:'/srv/checkout',cwd:'/srv/discovered'}), '/srv/checkout');
+});
+
+test('coordinator checkout fallback skips revoked machines and orders by machine ID', function () {
+ const p = { coordinator_machine_id: 'retired', repositories: [{home:true,checkouts:[{machine_id:'beta',path:'/srv/beta'},{machine_id:'alpha',path:'/srv/alpha'},{machine_id:'retired',path:'/srv/old'}]}] };
+ const machines = [{id:'retired',revoked_at:1},{id:'beta'},{id:'alpha'}];
+ assert.equal(L.coordinatorDirectory(p,machines,{}), '/srv/alpha');
+ assert.equal(L.coordinatorDirectory(p,machines,{default_coordinator_machine:'beta'}), '/srv/beta');
+});

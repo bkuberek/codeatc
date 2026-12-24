@@ -15,9 +15,14 @@ func TestLaunchEffortValidation(t *testing.T) {
 			}
 		}
 		if provider == protocol.ProviderCodex {
-			for _, effort := range []string{"future-effort", "HIGH", "high --help", " high"} {
+			for _, effort := range []string{"future-effort", "persistent", "a" + strings.Repeat("0", 31)} {
 				if err := protocol.ValidateEffort(provider, effort); err != nil {
 					t.Errorf("Codex schema string %q: %v", effort, err)
+				}
+			}
+			for _, effort := range []string{"HIGH", "high --help", " high", "[1]", "{a=1}", "high\x00", "high\nother=1", strings.Repeat("a", 33), strings.Repeat("a", 1<<20)} {
+				if err := protocol.ValidateEffort(provider, effort); err == nil {
+					t.Errorf("unsafe effort accepted: length=%d", len(effort))
 				}
 			}
 			continue

@@ -324,7 +324,7 @@ func TestTheCoordinatorLaunchesAnOnDemandRole(t *testing.T) {
 		!strings.Contains(item.Prompt, "You are the project's reviewer.") {
 		t.Fatalf("reviewer item = %+v, %v", item, err)
 	}
-	for _, want := range []string{"git log base..head", "git diff base..head", "the tests the task names", "do not look for or ask for a pull request", "[review changes] <branch>", "findings by file and line", "gh pr review with --approve or --request-changes"} {
+	for _, want := range []string{"git log base..head", "git diff base..head", "the tests the task names", "do not look for or ask for a pull request", "[review changes] <branch>@<sha>", "findings by file and line", "gh pr review with --approve or --request-changes"} {
 		if !strings.Contains(item.Prompt, want) {
 			t.Errorf("reviewer prompt lacks %q", want)
 		}
@@ -388,7 +388,7 @@ func TestTheCoordinatorLaunchesAnOnDemandRole(t *testing.T) {
 	}
 	r.do(http.MethodGet, "/v1/projects/lyra/brief", nil).json(t, &brief)
 	for _, want := range []string{"## Roles", "reviewer:lyra (Reviewer: Reviews pull requests.): on demand; launch it with atc_launch and role reviewer and for_lane",
-		"planner:lyra (Planner): a standing role", "from a session of the reviewer role (reviewer:lyra)", "Launch the reviewer:", "branch and range (base..head)", "[review approve] <branch> answer in the thread of your message"} {
+		"planner:lyra (Planner): a standing role", "from a session of the reviewer role (reviewer:lyra)", "Launch the reviewer:", "branch and range (base..head)", "[review approve] <branch>@<sha> answer in the thread of your message"} {
 		if !strings.Contains(brief.Brief, want) {
 			t.Errorf("the brief lacks %q", want)
 		}
@@ -682,6 +682,39 @@ func TestRandomRoleRefusesNamedCoordinatorProviderBeforeDrawing(t *testing.T) {
 			session, err := r.st.GetSession(t.Context(), reply.LaneID)
 			if err != nil || session.Provider != resolved || draws.Load() != 1 {
 				t.Fatalf("omitted provider = %+v, %v; draws %d", session, err, draws.Load())
+			}
+		})
+	}
+}
+
+func TestBranchReviewBriefWithoutReviewerRole(t *testing.T) {
+	for _, policy := range []string{"coordinator_after_review", "owner-merges"} {
+		t.Run(policy, func(t *testing.T) {
+			r := newRig(t)
+			r.machine("alpha")
+			mergePolicy := policy
+			if policy == "owner-merges" {
+				mergePolicy = "owner"
+			}
+			r.project(map[string]any{"slug": "example", "name": "Example", "autonomy": "autonomous", "merge_policy": mergePolicy})
+			var reply struct {
+				Brief string `json:"brief"`
+			}
+			got := r.do(http.MethodGet, "/v1/projects/example/brief", nil)
+			if got.status != http.StatusOK {
+				t.Fatalf("brief = %d %s", got.status, got.body)
+			}
+			got.json(t, &reply)
+			for _, want := range []string{"or pushes the branch", "[review approve] <branch>@<sha>", "answer coordinator:example", "AGENTS.md, goal, or owner", "head changed", "assigned reviewer", "when a review target is ready"} {
+				if !strings.Contains(reply.Brief, want) {
+					t.Errorf("brief lacks %q", want)
+				}
+			}
+			if policy == "owner-merges" && (!strings.Contains(reply.Brief, "you never merge") || strings.Contains(reply.Brief, "fast-forwards the default branch")) {
+				t.Fatal("owner policy lost")
+			}
+			if policy != "owner-merges" && !strings.Contains(reply.Brief, "head still matches the approved SHA") {
+				t.Fatal("merge did not pin head")
 			}
 		})
 	}

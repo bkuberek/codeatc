@@ -3,7 +3,6 @@ package terminal
 import (
 	"context"
 	"errors"
-	"slices"
 	"syscall"
 	"time"
 
@@ -90,20 +89,14 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 		result.session = info.ID
 		return result, nil
 	}
-	table, err := h.cfg.Procs.Table(ctx)
-	if err != nil {
-		return stopResult{}, err
-	}
-	owner, alive := table.Get(item.PID)
-	if !alive || !sameStart(owner.StartedAt(), item.ProcessStartedAt) ||
-		pane.PID != item.PID && !slices.Contains(table.Descendants(pane.PID), item.PID) {
-		// The process the console tracks is not in the pane any more: it ended, and this one is no business of the
+	if pane.PID != item.PID || !h.startMatches(ctx, item.PID, item.ProcessStartedAt) {
+		// The process the console tracks is not the pane's any more: it ended, and this one is no business of the
 		// stop, nor is the session around it. Upkeep closes the session once its pane dies.
 		return stopResult{endReason: protocol.EndExited, foreign: true}, nil
 	}
 	end, err := h.terminate(ctx, item.Mode, item.PID, func() bool {
 		p, err := h.console.Pane(ctx, info.ID)
-		return err != nil || p.Dead || !h.processExists(item.PID)
+		return err != nil || p.Dead
 	})
 	if err != nil {
 		return stopResult{}, err

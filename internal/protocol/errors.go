@@ -51,8 +51,9 @@ const (
 	CodeUndeliverable = "undeliverable"
 
 	// Coordinators (coordinators.md, "Kill switches" and "Autonomy levels").
-	CodePaused         = "paused"
-	CodeApprovalClosed = "approval_closed"
+	CodePaused           = "paused"
+	CodeApprovalRequired = "approval_required"
+	CodeApprovalClosed   = "approval_closed"
 	// CodeBusy refuses atc_command to a worker that is not at its prompt.
 	CodeBusy = "busy"
 
@@ -111,9 +112,10 @@ var statuses = map[string]int{
 	CodeLimitReached:  http.StatusTooManyRequests,
 	CodeUndeliverable: http.StatusConflict,
 
-	CodePaused:         http.StatusConflict,
-	CodeApprovalClosed: http.StatusConflict,
-	CodeBusy:           http.StatusConflict,
+	CodePaused:           http.StatusConflict,
+	CodeApprovalRequired: http.StatusForbidden,
+	CodeApprovalClosed:   http.StatusConflict,
+	CodeBusy:             http.StatusConflict,
 
 	CodeHandleTaken:              http.StatusConflict,
 	CodeLaunchOptionsUnsupported: http.StatusConflict,

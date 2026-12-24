@@ -609,7 +609,7 @@ Migration 0025 adds `launch_queue` on SQLite and Postgres. Its columns are `id` 
 
 Partial indexes on `(created_at, id)`, `(machine_id, created_at, id)`, and `(project_id, created_at, id)` where state is queued serve the runner and filtered lists. Every insertion and terminal transition writes its event in the same transaction, without prompts in events. Queue state changes and notices are transactional; starting an approved entry also fills its approval's `resulting_lane_id` in that transaction. The existing database-copy operation includes the table after its parents. Active rows are bounded at 50 overall and 20 per project; retained terminal rows are audit data.
 
-`launch.queued` has actor the launcher, subject the project, and data `queue_id`, `launch_id`, `machine_id`, `expires_at`, `reasons`. `launch.dequeued` has actor system (or the canceler), subject the project, and data `queue_id`, `reason` (`started`, `expired`, `canceled`, `failed`), `lane_id` when started, and `reasons`.
+`launch.queued` has actor the launcher, subject the project, and data `queue_id`, `launch_id`, `machine_id`, `expires_at`, `reasons`. `launch.dequeued` has actor system (or the canceler), subject the project, and data `queue_id`, `reason` (`started`, `expired`, `canceled`, `failed`), `lane_id` when started, and `reasons` (a JSON code/message array, never a base64 string).
 
 ## Owner requests
 

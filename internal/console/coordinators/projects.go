@@ -438,7 +438,7 @@ func (in projectInput) check() error {
 			return protocol.Invalid("%s", err)
 		}
 	}
-	for name, prompt := range map[string]*string{"coordinator_prompt": in.CoordinatorPrompt, "worker_prompt": in.WorkerPrompt, "brief_template": in.BriefTemplate} {
+	for name, prompt := range map[string]*string{"coordinator_brief": in.CoordinatorBrief, "coordinator_prompt": in.CoordinatorPrompt, "worker_prompt": in.WorkerPrompt, "brief_template": in.BriefTemplate} {
 		switch {
 		case prompt == nil:
 		case len(*prompt) > MaxProjectPromptBytes:
@@ -847,7 +847,7 @@ func validColor(c string) bool {
 	return ok
 }
 
-// MaxProjectPromptBytes bounds a project's coordinator and worker prompts.
+// MaxProjectPromptBytes bounds a project's goal, opening prompts and brief template.
 const MaxProjectPromptBytes = 64 << 10
 
 // trimmed is a prompt without the blank space around it, or nil when it is not given.

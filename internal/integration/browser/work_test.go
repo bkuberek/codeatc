@@ -512,7 +512,11 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
 			wait(".radar-toolbar-controls .work-filters")
 			shot("radar-open")
-			if wide, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('.radar-panel-wide'))`)); err == nil && !wide {
+			wide, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('.radar-panel-wide'))`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !wide {
 				eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-items').open = true`)
 				waitFor(`JSON.parse(localStorage.getItem('lab-ui-project-work-radar')).items === true`)
 				eval(`(() => { var p = document.querySelector('.radar-panel'), i = document.querySelector('.radar-items'); p.scrollTop += i.getBoundingClientRect().top - p.getBoundingClientRect().top - 12; })()`)
@@ -522,7 +526,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 
 			// A shared state filter narrows the radar and changes the active-filter badge.
 			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'blocked'; s.dispatchEvent(new Event('change')); })()`)
-			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-label').includes('· 1')`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-label') === 'Filters, 1 active'`)
 			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
 			eval(`document.querySelector('.radar-full').click()`)

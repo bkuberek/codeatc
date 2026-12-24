@@ -22,6 +22,7 @@ type ResumeHereRequest struct {
 	Project        string               `json:"project,omitempty"`
 	Name           string               `json:"name,omitempty"`
 	Prompt         string               `json:"prompt,omitempty"`
+	Effort         string               `json:"effort,omitempty"`
 	Model          string               `json:"model,omitempty"`
 	PermissionMode string               `json:"permission_mode,omitempty"`
 	AddDirs        []string             `json:"add_dirs,omitempty"`
@@ -48,7 +49,7 @@ func (b ResumeHereRequest) shape() error {
 			return protocol.Invalid("%s", err)
 		}
 	}
-	if err := protocol.ValidateLaunchOptions(protocol.LaunchOptions{AddDirs: b.AddDirs, CodexConfig: b.CodexConfig}, ""); err != nil {
+	if err := protocol.ValidateLaunchOptions(protocol.LaunchOptions{AddDirs: b.AddDirs, CodexConfig: b.CodexConfig, Effort: b.Effort}, ""); err != nil {
 		return protocol.Invalid("%s", err)
 	}
 	return nil
@@ -112,7 +113,7 @@ func (m *Module) ResumeHere(ctx context.Context, laneID string, body ResumeHereR
 	}
 	return m.Launch(ctx, LaunchRequest{
 		LaunchID: body.LaunchID, Machine: observed.MachineID, Project: project, Provider: observed.Provider, Name: name,
-		Mode: protocol.ModeDirectory, Directory: *observed.CWD, Prompt: body.Prompt, Model: body.Model, PermissionMode: body.PermissionMode,
+		Mode: protocol.ModeDirectory, Directory: *observed.CWD, Prompt: body.Prompt, Model: body.Model, Effort: body.Effort, PermissionMode: body.PermissionMode,
 		ResumeProviderSessionID: *observed.ProviderSessionID, ExpiresInMs: body.ExpiresInMs,
 		AddDirs: body.AddDirs, CodexConfig: body.CodexConfig, resumedFrom: observed.LaneID, Safety: OwnerSafety(body.Override),
 	}, by)
