@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -259,6 +260,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				emulate = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateScale(2))
 			}
 			if err := chromedp.Do(ctx, emulate, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+				if _, err := cdp.Call(ctx, t, emulation.SetCPUThrottlingRate, emulation.SetCPUThrottlingRateParams{Rate: 4}); err != nil {
+					return err
+				}
 				_, err := cdp.Call(ctx, t, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
 					Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
@@ -658,6 +662,22 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
 			input.dispatchEvent(new Event('input', {bubbles:true})); window.confirm = function(){ return true; }; location.hash = '#/projects'`)
 			poll(`!document.querySelector('.project-settings-form') && location.hash === '#/projects'`)
+
+			// Hold font readiness while observers run, then change layout before allowing positioning.
+			eval(`window.settingsFonts = new Promise(function(resolve){window.releaseSettingsFonts=resolve;});
+			Object.defineProperty(document.fonts,'ready',{configurable:true,get:function(){return window.settingsFonts;}});
+			location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
+			wait("#settings-tracker")
+			eval(`window.fontWaitFrames=0; requestAnimationFrame(function frame(){window.fontWaitFrames++;if(window.fontWaitFrames<4)requestAnimationFrame(frame);});`)
+			poll(`window.fontWaitFrames === 4`)
+			poll(`location.hash.endsWith('section=tracker') && document.querySelector('#settings-tracker').getBoundingClientRect().top > innerHeight`)
+			// The latest request wins even when fonts and the form are not ready for scrolling yet.
+			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=workers'`)
+			poll(`location.hash.endsWith('section=workers')`)
+			eval(`document.querySelector('#settings-coordinator').style.paddingBottom='400px'; window.releaseSettingsFonts();`)
+			poll(`location.hash.endsWith('section=workers') && document.querySelector('.settings-nav a[data-section="workers"][aria-current]') !== null && document.querySelector('#settings-workers').getBoundingClientRect().top < innerHeight`)
+			eval(`delete document.fonts.ready; location.hash='#/projects'`)
+			poll(`!document.querySelector('.project-settings-form')`)
 
 			mu.Lock()
 			if len(errs) > 0 {
