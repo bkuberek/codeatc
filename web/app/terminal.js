@@ -489,7 +489,10 @@
       key.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
       keysEl.appendChild(key);
     });
-    // Paste reads the clipboard (the browser may ask once) and pastes it as the terminal would, bracketed when the
+    // Copy comes after Enter, before Paste, at the foot of the page. It stays there read-only, where the other keys hide.
+    copyButton.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
+    keysEl.appendChild(copyButton);
+    // Paste, after Copy, reads the clipboard (the browser may ask once) and pastes it as the terminal would, bracketed when the
     // program asked for that.
     keysEl.appendChild(h('button', { class: 'btn small', type: 'button', text: 'Paste', onclick: function () {
       if (!root.navigator.clipboard || !root.navigator.clipboard.readText) { flash('This browser cannot paste here', 'bad'); return; }
@@ -500,9 +503,6 @@
         term.paste(text); term.focus();
       }, function () { flash('Paste was not allowed', 'bad'); });
     } }));
-    // Copy sits beside Paste, at the foot of the page. It stays there read-only, where the other keys hide.
-    copyButton.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
-    keysEl.appendChild(copyButton);
 
     // --- files (terminal.md, "Files from the browser") ---
     // Add photo, Add file, a pasted image or files dropped on the screen go up as a file delivery: the page uploads
@@ -516,8 +516,9 @@
     host.appendChild(photoInput);
     host.appendChild(fileInput);
     host.insertBefore(filesNote, composeEl || keysEl);
-    keysEl.insertBefore(fileButton, keysEl.firstChild);
-    keysEl.insertBefore(photoButton, fileButton);
+    // They come last in the key bar, after Paste.
+    keysEl.appendChild(photoButton);
+    keysEl.appendChild(fileButton);
     [photoButton, fileButton].forEach(function (b) {
       b.addEventListener('pointerdown', function (e) { if (touchScreen) e.preventDefault(); });
     });

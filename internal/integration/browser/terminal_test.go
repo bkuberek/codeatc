@@ -194,7 +194,7 @@ const fitted = `(() => { const box = document.querySelector('.term-screen'), row
 const keyBar = `[...document.querySelectorAll('.term-keys > button')].filter((b) => !b.classList.contains('hidden') && b.offsetParent !== null).map((b) => b.textContent).join(',')`
 
 // The terminal page at a desk's and a phone's size, light and dark: Copy is in the key bar at the foot of the page,
-// after Paste, and not in the top bar; read-only, the key bar keeps Copy alone.
+// after Enter and before Paste, and not in the top bar; read-only, the key bar keeps Copy alone.
 func TestTheTerminalPageInABrowser(t *testing.T) {
 	path := chromium(t)
 	w := newTerminalWorld(t, `"terminals"`)
@@ -207,8 +207,8 @@ func TestTheTerminalPageInABrowser(t *testing.T) {
 				p.navigate(page)
 				p.waitFor(`document.querySelector('.term-keys') && document.querySelector('.term-title').textContent.includes('beta')`)
 				keys := p.read(keyBar)
-				if !strings.HasSuffix(keys, "Paste,Copy") {
-					t.Errorf("the key bar = %s, want Copy after Paste", keys)
+				if !strings.Contains(keys, "Enter,Copy,Paste") {
+					t.Errorf("the key bar = %s, want Copy then Paste after Enter", keys)
 				}
 				if got := p.read(`[...document.querySelectorAll('.term-bar button')].map((b) => b.textContent).join(',')`); strings.Contains(got, "Copy") {
 					t.Errorf("the top bar still has Copy: %s", got)
@@ -217,7 +217,7 @@ func TestTheTerminalPageInABrowser(t *testing.T) {
 				if got := p.read(`String(document.querySelector('.term-keys').getBoundingClientRect().top >= document.querySelector('.term-screen').getBoundingClientRect().bottom - 1)`); got != "true" {
 					t.Error("the key bar is not below the screen")
 				}
-				// A phone's key bar scrolls sideways: the shot shows its end, where Paste and Copy are.
+				// A phone's key bar scrolls sideways: the shot shows its end, where Copy, Paste and the file buttons are.
 				p.read(`String(document.querySelector('.term-keys').scrollLeft = document.querySelector('.term-keys').scrollWidth)`)
 				p.shoot("control")
 
@@ -333,7 +333,7 @@ func TestTheTerminalPagesFilesInABrowser(t *testing.T) {
 				p.navigate(page)
 				p.waitFor(`document.querySelector('.term-title').textContent.includes('beta')`)
 				p.waitFor(`[...document.querySelectorAll('.term-keys button')].some((b) => b.textContent === 'Add photo' && !b.disabled)`)
-				if keys := p.read(keyBar); !strings.HasPrefix(keys, "Add photo,Add file,Esc") || !strings.HasSuffix(keys, "Paste,Copy") {
+				if keys := p.read(keyBar); !strings.HasPrefix(keys, "Esc,") || !strings.HasSuffix(keys, "Enter,Copy,Paste,Add photo,Add file") {
 					t.Errorf("the key bar = %s", keys)
 				}
 				before := len(w.deliveries())
@@ -346,7 +346,7 @@ func TestTheTerminalPagesFilesInABrowser(t *testing.T) {
 				p.waitFor(note + `.startsWith('Typed 1 path.')`)
 				// The line of the files takes its room from the screen: the terminal is refitted above it.
 				p.waitFor(fitted + ` && document.querySelector('.term-screen').getBoundingClientRect().bottom <= document.querySelector('.term-files').getBoundingClientRect().top + 0.5`)
-				p.read(`String(document.querySelector('.term-keys').scrollLeft = 0)`)
+				p.read(`String(document.querySelector('.term-keys').scrollLeft = document.querySelector('.term-keys').scrollWidth)`)
 				p.shoot("photo-typed")
 
 				// A pasted image and its note, then the same dropped on the screen.
