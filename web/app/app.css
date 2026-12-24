@@ -1004,3 +1004,39 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 .rl-claude { background: var(--claude); } .rl-codex { background: var(--codex); }
 .radar-card .rc-meta.rc-always { display: block; }
 .radar-card .rc-chips { margin-top: 6px; }
+
+/* Project settings keeps related controls together and actions within reach. */
+.settings-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; align-items: start; }
+.settings-nav { position: sticky; top: calc(var(--topbar-h) + 20px); display: flex; flex-direction: column; gap: 6px; }
+.settings-nav a { padding: 10px 14px; border-radius: var(--radius); color: var(--muted); text-decoration: none; }
+.settings-nav a[aria-current] { color: var(--ink); background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
+.project-settings-form { min-width: 0; }
+.project-settings-form .panel { scroll-margin-top: calc(var(--topbar-h) + 24px); margin-bottom: 24px; }
+.project-settings-form .field-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin-top: 20px; }
+.project-settings-form .field { min-width: 0; margin: 0; }
+.project-settings-form .field-group > .field:first-child { margin-top: 0; }
+.project-settings-form .settings-full { grid-column: 1 / -1; }
+.project-settings-form textarea { width: 100%; min-height: 10rem; font-family: var(--font-mono); resize: vertical; }
+.settings-phone-crumb { display: none; }
+.view:has(.settings-layout) { padding-bottom: calc(56px + var(--settings-save-height, 0px)); }
+.settings-save { position: fixed; left: 0; right: 0; bottom: 0; z-index: 7; padding: 14px max(var(--gutter), var(--safe-right)) 14px max(var(--gutter), var(--safe-left)); border-top: 1px solid var(--line); background: var(--panel); box-shadow: 0 -4px 16px #00000012; }
+.settings-save:not(.hidden) { animation: settings-save-in .18s var(--ease-out); }
+.settings-save-actions { max-width: clamp(1100px, 92vw, 1680px); margin: 0 auto; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+@keyframes settings-save-in { from { transform: translateY(100%); } to { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .settings-save:not(.hidden) { animation: none; } }
+.settings-save .form-error:empty { display: none; }
+.settings-save .form-error { flex-basis: 100%; }
+@media (max-width: 720px) {
+  .settings-layout { display: block; }
+  .settings-nav { top: calc(var(--topbar-h) + var(--safe-top)); flex-direction: row; overflow-x: auto; padding: 8px 0; margin-bottom: 16px; background: var(--bg); z-index: 6; }
+  .settings-nav a { white-space: nowrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; }
+  .project-settings-form .field-group { grid-template-columns: minmax(0, 1fr); }
+  .project-settings-form .panel { scroll-margin-top: calc(var(--topbar-h) + var(--safe-top) + 80px); }
+  .settings-save { bottom: calc(var(--tabbar-h) + var(--safe-bottom)); padding: 12px max(var(--gutter), var(--safe-right)) 12px max(var(--gutter), var(--safe-left)); }
+  .settings-save-actions { gap: 8px; }
+  .view:has(.settings-layout) { padding-bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 28px + var(--settings-save-height, 0px)); }
+  .settings-title-prefix { display: none; }
+  .settings-phone-crumb { display: block; margin: 0 0 4px; }
+}
+
+.project-settings-form .field.check .help { grid-column: 2 / -1; }
