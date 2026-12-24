@@ -1,3 +1,6 @@
+---
+status: landed
+---
 # F5 The sessions radar
 
 Branch `feat/radar-view`. Specs: console-api.md ("The radar", "Sessions", "Tests of the UI"), demo.md ("Live story"), work.md ("atc_progress").

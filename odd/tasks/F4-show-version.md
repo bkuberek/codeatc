@@ -1,3 +1,6 @@
+---
+status: landed
+---
 # F4 Show the version
 
 Branch `feat/show-version`. Specs: console-api.md ("Web UI", Versions; `GET /v1/settings`).

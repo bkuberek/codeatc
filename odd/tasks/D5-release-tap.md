@@ -1,3 +1,6 @@
+---
+status: landed
+---
 # D5 Release workflow and Homebrew tap
 
 Branch `ci/release-tap`. Specs: versioning.md (new), deployment.md ("Releases").
