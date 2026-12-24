@@ -424,6 +424,8 @@ func nonNil(s []string) []string {
 
 // LaunchRequest is a managed launch the console accepts.
 type LaunchRequest struct {
+	// QueueID permits only the runner to consume a launch ID reserved by this queued entry.
+	QueueID           string
 	LaneID            string // generated when empty
 	LaunchID          string // required; a retry reuses it and creates nothing
 	MachineID         string
@@ -500,6 +502,13 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 		if existing, err := q.GetSessionByLaunchID(ctx, r.LaunchID); err == nil {
 			out = existing
 			return nil
+		} else if !errors.Is(err, ErrNotFound) {
+			return err
+		}
+		if entry, err := q.GetQueuedLaunchByLaunchID(ctx, r.LaunchID); err == nil {
+			if r.QueueID != entry.ID || entry.State != "queued" || entry.RequestedByKind != r.RequestedBy.Kind || entry.RequestedByID != r.RequestedBy.ID {
+				return protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id is reserved by a queued launch")
+			}
 		} else if !errors.Is(err, ErrNotFound) {
 			return err
 		}

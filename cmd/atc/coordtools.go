@@ -16,6 +16,8 @@ import (
 const (
 	hostsSchema  = `{"type":"object","properties":{}}`
 	launchSchema = `{"type":"object","properties":{
+"queue":{"type":"boolean","description":"Wait for temporary capacity or limits to clear instead of retrying in a loop."},
+"ttl":{"type":"string","description":"With queue: maximum wait, default 30m, from 1m to 24h."},
 "machine":{"type":"string","description":"The machine to launch on, by name (atc_hosts lists them and what blocks each)."},
 "provider":{"type":"string","enum":["claude","codex"],"description":"The worker's CLI."},
 "repository":{"type":"string","description":"The project's repository to work in, by slug (atc_project lists them); the home repository when absent."},
@@ -63,6 +65,7 @@ const (
 // the session it finds at the socket, and the console allows launches, stops and commands to a project's
 // coordinator only.
 func addCoordinatorTools(server *mcpserver.Server, client *localapi.Client) {
+	addQueueTools(server, client)
 	server.Add(mcpserver.Tool{
 		Name:        "atc_hosts",
 		Description: "List the machines with their state, memory pressure, running sessions and workers, each provider's subscription headroom, and what blocks a launch on each.",
@@ -243,6 +246,17 @@ func jsonResult(v any) mcpserver.Result {
 
 // launchText says what the console did with a launch.
 func launchText(r protocol.LabLaunchReply) string {
+	if r.Queued {
+		var reasons []string
+		for _, reason := range r.Reasons {
+			reasons = append(reasons, reason.Message)
+		}
+		return fmt.Sprintf("queued launch %s (queue %s, position %d); expires at %s: %s\n", r.LaunchID, r.QueueID, r.Position, clock(r.ExpiresAt), strings.Join(reasons, "; "))
+	}
+	if r.Status == "expired" || r.Status == "canceled" || r.Status == "failed" {
+		return fmt.Sprintf("queued launch %s is %s (queue %s)\n", r.LaunchID, r.Status, r.QueueID)
+	}
+
 	if r.Status == protocol.LabAwaitingApproval {
 		return fmt.Sprintf("awaiting the owner's approval %s (launch %s on %s, project %s); it expires at %s. "+
 			"The console tells you when the owner decides.\n", r.ApprovalID, r.LaunchID, r.Machine, r.Project, clock(r.ExpiresAt))

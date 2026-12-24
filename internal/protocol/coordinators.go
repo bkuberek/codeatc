@@ -51,6 +51,8 @@ const (
 // LabLaunch is what `atc_launch` asks for. Only Machine and Provider are required of a coordinator, whose project
 // is its own; the owner names the project.
 type LabLaunch struct {
+	Queue bool   `json:"queue,omitempty"`
+	TTL   string `json:"ttl,omitempty"`
 	// LaunchID makes the request idempotent; the tool makes one per call.
 	LaunchID string `json:"launch_id,omitempty"`
 	// Machine is a machine's name or ID.
@@ -101,6 +103,15 @@ func (l LabLaunch) Options() LaunchOptions {
 
 // Validate checks what no console state is needed for.
 func (l LabLaunch) Validate() error {
+	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
+		return err
+	}
+	if l.Machine == "any" {
+		return errors.New("machine any is not supported yet; name a machine")
+	}
+	if l.Queue && l.Override {
+		return errors.New("queue and override cannot be combined")
+	}
 	if _, err := ResolveIssue(l.IssueRef, l.BeadsIssue); err != nil {
 		return err
 	}
@@ -171,6 +182,11 @@ func validCaller(epoch int64, from SendFrom) error {
 
 // LabLaunchReply says what the console did with a launch request.
 type LabLaunchReply struct {
+	MachineID string        `json:"machine_id,omitempty"`
+	Queued    bool          `json:"queued,omitempty"`
+	QueueID   string        `json:"queue_id,omitempty"`
+	Position  int           `json:"position,omitempty"`
+	Reasons   []LaunchBlock `json:"reasons,omitempty"`
 	// Status is launched or awaiting_approval.
 	Status     string `json:"status"`
 	LaunchID   string `json:"launch_id"`

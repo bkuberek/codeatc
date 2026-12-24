@@ -214,6 +214,37 @@
     return out;
   }
 
+  function queueSection() {
+    var id = 'launch-queue-' + U.ulid();
+    var checkbox = h('input', { id: id, type: 'checkbox', 'aria-label': 'Queue it if it cannot start now' });
+    var ttl = h('select', { id: id + '-ttl', 'aria-label': 'Queue TTL' }, ['15m', '30m', '1h', '4h', '24h'].map(function (value) { return h('option', { value: value, text: value }); }));
+    var wait = h('div', { class: 'field hidden' }, h('label', { for: ttl.id, text: 'Maximum wait' }), ttl);
+    ttl.value = '30m'; ttl.disabled = true;
+    checkbox.addEventListener('change', function () { wait.classList.toggle('hidden', !checkbox.checked); ttl.disabled = !checkbox.checked; });
+    return { name: 'launch_queue', type: 'custom', label: '',
+      node: h('div', { class: 'launch-queue-option' },
+        h('div', { class: 'field check' }, checkbox, h('label', { for: id, text: 'Queue it if it cannot start now' })), wait),
+      get: function () { return { queue: checkbox.checked, ttl: ttl.value }; } };
+  }
+
+  function queuePanel(entries, reload) {
+    if (!entries || !entries.length) return null;
+    return UI.panel('Queued launches', UI.table([
+      { label: 'Launch', cls: 'main', cell: function (e) {
+        var reasons = (e.last_reasons || []).map(function (r) { return r.message; }).join('; ');
+        return h('div', null, h('div', { text: e.label }), reasons ? h('div', { class: 'queue-reasons sub', text: 'Last reasons: ' + reasons }) : null);
+      } },
+      { label: 'Machine', cell: function (e) { return e.machine; } },
+      { label: 'Requested by', cell: function (e) { return e.requested_by; } },
+      { label: 'Waiting since', cell: function (e) { return U.clock(e.created_at); } },
+      { label: 'Expires in', cell: function (e) { return Math.max(0, Math.ceil((e.expires_at - Date.now()) / 60000)) + 'm (' + U.clock(e.expires_at) + ')'; } },
+      { label: '', cell: function (e) { return h('button', { class: 'btn small danger-text', text: 'Cancel', type: 'button', 'aria-label': 'Cancel queued ' + e.label,
+        onclick: function () { UI.run(API.unqueue(e.id), 'Queued launch canceled.').then(reload); } }); } },
+    ], entries, { cls: 'launch-queue-rows' }));
+  }
+
+  L.queueSection = queueSection;
+  L.queuePanel = queuePanel;
   L.optionsSection = optionsSection;
   L.resumeHereDialog = resumeHereDialog;
   L.resumeLinks = resumeLinks;

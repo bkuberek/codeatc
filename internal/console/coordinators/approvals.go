@@ -20,6 +20,7 @@ import (
 // approvalRequest is what an approval stores of an atc_launch: the arguments as sent, and what the console resolved
 // them to.
 type approvalRequest struct {
+	QueuedRequest *queueRequest `json:"queued_request,omitempty"`
 	protocol.LabLaunch
 	MachineID         string `json:"machine_id"`
 	MachineName       string `json:"machine_name"`
@@ -32,9 +33,14 @@ const promptExcerpt = 1500
 
 // requestApproval turns a supervised project's atc_launch into an approval request, and asks the owner in the inbox.
 // The inbox message has the approval's ID, so the decision can answer it.
-func (m *Module) requestApproval(ctx context.Context, p store.Project, target store.Machine, lane store.Session, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+func (m *Module) requestApproval(ctx context.Context, p store.Project, target store.Machine, lane store.Session, in protocol.LabLaunch, queued ...*queueRequest) (protocol.LabLaunchReply, error) {
+	var queuedRequest *queueRequest
+	if len(queued) > 0 {
+		queuedRequest = queued[0]
+	}
 	raw, err := json.Marshal(approvalRequest{
-		LabLaunch: in, MachineID: target.ID, MachineName: target.Name, ProjectID: p.ID, CoordinatorLaneID: lane.LaneID,
+		QueuedRequest: queuedRequest,
+		LabLaunch:     in, MachineID: target.ID, MachineName: target.Name, ProjectID: p.ID, CoordinatorLaneID: lane.LaneID,
 	})
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -55,7 +61,7 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 		}
 		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
-			Kind: store.MsgInstruction, Body: approvalText(p, target, a, in),
+			Kind: store.MsgInstruction, Body: approvalText(p, target, a, in) + queueApprovalText(in),
 		})
 		return err
 	})
@@ -112,6 +118,11 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 
 // approvalReply is atc_launch's answer for an approval: waiting, or what the owner's decision made of it.
 func (m *Module) approvalReply(ctx context.Context, a store.Approval, created bool) (protocol.LabLaunchReply, error) {
+	if a.State == store.ApprovalApproved && a.ResultingLaneID == nil {
+		if entry, err := m.st.GetQueuedLaunchByLaunchID(ctx, a.LaunchID); err == nil {
+			return m.queuedReply(ctx, entry)
+		}
+	}
 	if a.State == store.ApprovalApproved && a.ResultingLaneID != nil {
 		s, err := m.st.GetSession(ctx, *a.ResultingLaneID)
 		if err == nil {
@@ -266,7 +277,18 @@ func (m *Module) decide(approve bool) console.OwnerHandler {
 			answer["lane_id"] = lane.LaneID
 			m.hub.Poke()
 		}
-		protocol.WriteJSON(w, http.StatusOK, answer)
+		status := http.StatusOK
+		if approve && a.State == store.ApprovalApproved && lane == nil {
+			if entry, err := m.st.GetQueuedLaunchByLaunchID(ctx, a.LaunchID); err == nil && entry.State == "queued" {
+				queued, err := m.queuedReply(ctx, entry)
+				if err != nil {
+					return err
+				}
+				answer["queued"], answer["queue_id"], answer["position"], answer["expires_at"], answer["reasons"] = true, queued.QueueID, queued.Position, queued.ExpiresAt, queued.Reasons
+				status = http.StatusAccepted
+			}
+		}
+		protocol.WriteJSON(w, status, answer)
 		return nil
 	}
 }
@@ -282,6 +304,9 @@ func (m *Module) approve(ctx context.Context, a store.Approval, by, note string)
 	var req approvalRequest
 	if err := json.Unmarshal(a.Request, &req); err != nil {
 		return nil, a, protocol.Invalid("the approval's request cannot be read")
+	}
+	if req.QueuedRequest != nil {
+		return m.approveQueued(ctx, a, req, by, note)
 	}
 	p, err := m.liveProject(ctx, a.ProjectID)
 	if err != nil {
@@ -374,6 +399,9 @@ func outcomeText(a store.Approval) string {
 	}
 	switch a.State {
 	case store.ApprovalApproved:
+		if a.ResultingLaneID == nil {
+			return "approved by the owner; the launch is queued for capacity." + note
+		}
 		return fmt.Sprintf("approved by the owner; the worker is lane:%s.%s", deref(a.ResultingLaneID), note)
 	case store.ApprovalDenied:
 		return "denied by the owner." + note
@@ -382,4 +410,12 @@ func outcomeText(a store.Approval) string {
 	default:
 		return "canceled: the project was paused, removed or set to manual, or hands-off was turned on."
 	}
+}
+
+func queueApprovalText(in protocol.LabLaunch) string {
+	if !in.Queue {
+		return ""
+	}
+	ttl, _ := protocol.QueueTTL(true, in.TTL)
+	return fmt.Sprintf("\n\nIf approved while capacity or limits block it, queue this launch for up to %s. The wait starts after approval.", ttl)
 }

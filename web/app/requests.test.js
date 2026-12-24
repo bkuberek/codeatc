@@ -397,7 +397,7 @@ test('the page lists requests at the owner oldest first, above the launch approv
   const order = host.all((e) => e.classList.contains('request-card') || e.classList.contains('req-coordinators') || (e.classList.contains('message') && !e.classList.contains('request-card')));
   assert.strictEqual(order.findIndex((e) => !e.classList.contains('request-card') && !e.classList.contains('req-coordinators')) > 1, true, 'the launch approval comes after the owner requests');
   assert.deepStrictEqual(JSON.parse(JSON.stringify(h.asked.find((a) => a.state))), { state: 'open', limit: 100, cursor: '' });
-  assert.deepStrictEqual(Array.from(h.ctx.watched.types), ['request.', 'approval.', 'project.']);
+  assert.deepStrictEqual(Array.from(h.ctx.watched.types), ['request.', 'approval.', 'project.', 'launch.']);
 });
 
 test('the filters narrow the page, and Approvals keeps the launch approvals', async () => {
