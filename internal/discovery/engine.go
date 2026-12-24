@@ -287,6 +287,7 @@ func (e *Engine) save() {
 // Launch is what a managed launch tells discovery before the provider writes anything: the process it
 // started, the session ID it passed with --session-id for Claude, and the lane.
 type Launch struct {
+	LaunchID          string
 	LaneID            string
 	Generation        int
 	Provider          string
@@ -309,6 +310,12 @@ type notedLaunch struct {
 func (e *Engine) NoteLaunch(l Launch) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	// Startup replays the original pane PID. A persisted native-owner handoff has already superseded it.
+	for _, entry := range e.lanes.entries {
+		if l.LaunchID != "" && entry.LaunchID == l.LaunchID && entry.ReplacesProcess != nil {
+			return
+		}
+	}
 	e.launch[protocol.ProcessKey{PID: l.PID, ProcessStartedAt: l.ProcessStartedAt}] = notedLaunch{Launch: l, at: e.cfg.Clock().UTC()}
 }
 

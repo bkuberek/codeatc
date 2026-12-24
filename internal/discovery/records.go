@@ -220,7 +220,14 @@ func (e *Engine) compose(ctx context.Context, claudes []merge.ClaudeInput, codex
 			live[key] = true
 		}
 	}
-	sessions := merge.Join(merge.Input{Now: e.now, Table: e.table, Panes: e.paneBy, Claude: claudes, Codex: codexes, Threads: threads, Live: live})
+	boundOwners := map[protocol.ProcessKey]bool{}
+	for _, entry := range e.lanes.entries {
+		if entry.Provider == protocol.ProviderCodex && entry.ProviderSessionID != "" {
+			boundOwners[protocol.ProcessKey{PID: entry.PID, ProcessStartedAt: entry.StartedAt}] = true
+		}
+	}
+	sessions := merge.Join(merge.Input{BoundOwners: boundOwners, Now: e.now, Table: e.table, Panes: e.paneBy, Claude: claudes, Codex: codexes, Threads: threads, Live: live})
+	e.prepareHandoffs(sessions)
 	seen := make(map[string]bool, len(sessions))
 	for _, s := range sessions {
 		seen[s.Key] = true
@@ -333,6 +340,7 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 	r.usageNow = e.usageOf(r)
 	e.checkContext(r)
 	row := e.buildRow(r, s)
+	e.rememberOwner(r, &row)
 	r.cur = row
 
 	e.emitRow(r, row)
@@ -675,6 +683,7 @@ func (e *Engine) end(r *record) {
 	e.emitUsage(r, true)
 	row := r.cur
 	row.LaneID = protocol.NullString(r.laneID)
+	row.ReplacesProcess = nil
 	row.State, row.StateReason, row.StateSource, row.StateAt = protocol.StateEnded, merge.ReasonProcessExited, protocol.SourceProcess, e.now.UnixMilli()
 	e.emit(protocol.EventSessionEnded, e.now.UnixMilli(), r.laneID, laneGen(r), protocol.SessionEnded{
 		SessionRow: row, SessionEndInfo: protocol.SessionEndInfo{EndReason: reason},

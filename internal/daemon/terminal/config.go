@@ -30,6 +30,7 @@ import (
 // process, and for Claude the session ID that was passed with --session-id. Its fields are those of
 // discovery.Launch, so an adapter is a conversion.
 type Launch struct {
+	LaunchID          string
 	LaneID            string
 	Generation        int
 	Provider          string

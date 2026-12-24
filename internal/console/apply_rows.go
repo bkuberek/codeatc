@@ -191,7 +191,13 @@ func (a *applier) resolve(ctx context.Context, tx *store.Tx, row protocol.Sessio
 			return store.Session{}, false, false, nil, refuse("the row is of a %s process, and the lane runs %s", row.Provider, s.Provider)
 		case err == nil && s.Live():
 			if s.PID != nil && s.ProcessStartedAt != nil && (*s.PID != row.PID || *s.ProcessStartedAt != row.ProcessStartedAt) {
-				return store.Session{}, false, false, nil, refuse("the row is of another process than the lane")
+				if !matchesHandoff(s, row) {
+					return store.Session{}, false, false, nil, refuse("the row is of another process than the lane")
+				}
+				s, err = tx.UpdateSession(ctx, s.LaneID, store.SessionUpdate{PID: &row.PID, ProcessStartedAt: &row.ProcessStartedAt, Actor: a.actor()})
+				if err != nil {
+					return store.Session{}, false, false, nil, err
+				}
 			}
 			return s, true, true, nil, nil
 		case err == nil && s.Kind == store.KindManaged && outlived(s, row):
@@ -213,6 +219,25 @@ func (a *applier) resolve(ctx context.Context, tx *store.Tx, row protocol.Sessio
 		return store.Session{}, false, false, orphan, nil
 	}
 	return store.Session{}, false, false, orphan, err
+}
+
+// matchesHandoff checks the daemon's attestation against this exact launch and pane. The daemon proves
+// the former owner's absence (or launch-wrapper ancestry); pane membership alone cannot change the owner.
+func matchesHandoff(s store.Session, row protocol.SessionRow) bool {
+	previous := row.ReplacesProcess
+	return previous != nil && s.Kind == store.KindManaged && row.Kind == protocol.KindManaged &&
+		row.State != protocol.StateEnded &&
+		(row.Generation == s.Generation || row.Generation == s.Generation+1 && row.ProviderSessionID != "" &&
+			deref(s.ProviderSessionID) != "" && row.ProviderSessionID != deref(s.ProviderSessionID)) &&
+		previous.PID == *s.PID && previous.ProcessStartedAt == *s.ProcessStartedAt &&
+		row.LaunchID != "" && row.LaunchID == deref(s.LaunchID) && s.TmuxConsole && row.TmuxConsole &&
+		row.TmuxSocket == deref(s.TmuxSocket) && samePane(row.TmuxTarget, deref(s.TmuxTarget))
+}
+
+func samePane(a, b string) bool {
+	_, paneA, okA := strings.Cut(a, ":")
+	_, paneB, okB := strings.Cut(b, ":")
+	return okA && okB && paneA != "" && paneA == paneB
 }
 
 // outlived says a row reports the process of a managed lane that the console ended as gone (process_gone or
