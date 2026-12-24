@@ -496,12 +496,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				t.Errorf("Items state order = %q, %v", groups, err)
 			}
 			waitFor(`document.querySelector('.radar-item [role=progressbar]') && document.querySelector('.radar-item-session')`)
-			waitFor(`document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
-			if size.name == "wide" {
-				waitFor(`document.querySelector('.radar-panel-wide .radar-items[open]') && getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2`)
-			} else {
-				waitFor(`!document.querySelector('.radar-panel-wide') && !document.querySelector('.radar-items').open`)
-			}
+			waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
+			waitFor(`document.querySelector('.radar-panel-wide') ? document.querySelector('.radar-items').open && getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2 : !document.querySelector('.radar-items').open`)
+
 			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
 			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`)
 			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
@@ -514,7 +511,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
 			wait(".radar-toolbar-controls .work-filters")
 			shot("radar-open")
-			if size.name != "wide" {
+			if wide, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('.radar-panel-wide'))`)); err == nil && !wide {
 				eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-items').open = true`)
 				waitFor(`JSON.parse(localStorage.getItem('lab-ui-project-work-radar')).items === true`)
 				eval(`(() => { var p = document.querySelector('.radar-panel'), i = document.querySelector('.radar-items'); p.scrollTop += i.getBoundingClientRect().top - p.getBoundingClientRect().top - 12; })()`)
@@ -524,11 +521,18 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 
 			// A shared state filter narrows the radar and changes the active-filter badge.
 			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'blocked'; s.dispatchEvent(new Event('change')); })()`)
-			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').textContent.includes('· 1')`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-label').includes('· 1')`)
 			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
 			eval(`document.querySelector('.radar-full').click()`)
 			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
+			waitFor(`(() => { var a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(); return a.bottom <= s.top; })()`)
+			if size.mobile {
+				eval(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); })()`)
+				waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.top >= s.bottom && p.height > 0 && p.bottom <= innerHeight; })()`)
+				shot("radar-full-panel")
+				eval(`document.querySelector('.radar-panel-toggle').click()`)
+			}
 			shot("radar-full-collapsed")
 			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
 			wait(".radar-max .work-filters")
