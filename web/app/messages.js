@@ -338,16 +338,35 @@
 
     function shown() { return loaded.filter(function (m) { return !waiting || m.needs_answer; }); }
 
+    // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
+    // did not change: a dismiss replaces one card, and the rest of the page stays where it is.
+    var cards = {};
+    function cardFor(m) {
+      var sig = JSON.stringify(m) + '|' + !!fresh[m.id] + '|' + !!selected[m.id] + '|' + U.ago(m.created_at);
+      var had = cards[m.id];
+      if (had && had.sig === sig) return had.node;
+      var node = messageCard(m, load, { fresh: fresh, selection: selection });
+      cards[m.id] = { sig: sig, node: node };
+      return node;
+    }
+
+    // draw redraws the list in place, keeping the cards that did not change; the page's scroll, open details and
+    // focus come back once it is refilled, so a dismiss, a mark or a live refresh does not throw the owner back to
+    // the top.
     function draw(r) {
+      var restore = UI.captureState(host);
       if (r) title.textContent = 'Inbox' + (r.unread ? ' (' + r.unread + ' new)' : '') + (r.awaiting ? ' · ' + r.awaiting + ' waiting' : '');
-      U.clear(list);
       U.clear(more);
       var messages = shown();
       selected = Sel.prune(selected, messages);
-      if (!messages.length) list.appendChild(h('p', { class: 'note empty', text: waiting ? 'Nothing waits for you.' : 'No message.' }));
-      messages.forEach(function (m) { list.appendChild(messageCard(m, load, { fresh: fresh, selection: selection })); });
+      var keep = {};
+      var nodes = messages.map(function (m) { keep[m.id] = true; return cardFor(m); });
+      Object.keys(cards).forEach(function (id) { if (!keep[id]) delete cards[id]; });
+      if (!messages.length) nodes = [h('p', { class: 'note empty', text: waiting ? 'Nothing waits for you.' : 'No message.' })];
+      list.replaceChildren.apply(list, nodes);
       if (next) more.appendChild(h('button', { class: 'btn', type: 'button', text: 'Older messages', onclick: loadMore }));
       drawBar();
+      restore();
     }
 
     // drawBar shows what the selection can do. The answer needs one session that can still be answered; marking and

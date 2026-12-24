@@ -285,6 +285,42 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	if got := eval(count); !refreshed || got != "62" {
 		t.Errorf("after a refresh the inbox holds %s messages (refreshed %t), want 62", got, refreshed)
 	}
+	// Dismiss far down the list keeps the page where it was: the list is rebuilt in place, not from the top. Safari
+	// has no scroll anchoring, which hid this in Chromium: it is turned off here as Safari has it.
+	eval(`document.documentElement.style.overflowAnchor = 'none'; document.body.style.overflowAnchor = 'none'; 'ok'`)
+	before := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return b.textContent==='Dismiss';});
+		var x=b[Math.floor(b.length/2)];if(!x)return 'none';x.scrollIntoView({block:'center'});return String(Math.round(window.scrollY));})()`)
+	if before == "none" || before == "0" {
+		t.Fatalf("no Dismiss far down the inbox (scrollY %s)", before)
+	}
+	// The cards that did not change are kept, not rebuilt: mark the first one and find it again after the redraw.
+	eval(`document.querySelector('article.message').dataset.kept = 'yes'; 'ok'`)
+	mark = w.rec.count()
+	eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return b.textContent==='Dismiss';});
+		var x=b[Math.floor(b.length/2)];var r=x.getBoundingClientRect();document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).click();return 'ok';})()`)
+	reread := false
+	for range 60 {
+		for _, s := range w.rec.since(mark) {
+			if s.Method == http.MethodGet && s.Path == "/v1/inbox" {
+				reread = true
+			}
+		}
+		if reread {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	time.Sleep(300 * time.Millisecond)
+	after := eval(`String(Math.round(window.scrollY))`)
+	if !reread || after == "0" || after != before {
+		t.Errorf("after Dismiss the page is at scrollY %s (reread %t), want %s", after, reread, before)
+	}
+	if got := eval(`String(!!document.querySelector('article.message[data-kept="yes"]'))`); got != "true" {
+		t.Errorf("after Dismiss the unchanged cards were rebuilt")
+	}
+	if got := eval(count); got != "62" {
+		t.Errorf("after Dismiss the inbox holds %s messages, want 62", got)
+	}
 	mu.Lock()
 	defer mu.Unlock()
 	if len(errs) > 0 {
