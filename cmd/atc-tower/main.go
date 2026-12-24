@@ -75,6 +75,7 @@ directory (default atc-demo in the temporary directory) that it removes when it 
 
 db copy copies the console's database to another backend, or to another database of the same backend, with the
 console stopped. Each URL is a postgres:// URL or sqlite:///absolute/path. The destination must hold no row.
+Copy notification-keys.json separately with mode 0600 to restore encrypted notification credentials.
 
 serve reads its configuration from the environment:
   ATC_TOWER_MODE              fleet or local; picks the defaults below (default fleet)

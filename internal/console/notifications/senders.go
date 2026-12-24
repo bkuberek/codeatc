@@ -64,8 +64,26 @@ func preview(text string) string {
 	}
 	return strings.TrimSpace(b.String())
 }
-func escapeMarkup(s string) string {
-	return strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;", "*", "\\*", "_", "\\_", "`", "\\`", "~", "\\~").Replace(s)
+
+// Discord's markdown and automatic links are independent of allowed_mentions.
+func escapeDiscord(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if strings.ContainsRune("\\*_`~|[]()#<>-+!", r) {
+			b.WriteByte('\\')
+		}
+		b.WriteRune(r)
+		if r == ':' || r == '.' {
+			b.WriteRune('\u200b')
+		}
+	}
+	return b.String()
+}
+
+// Google Chat's text contract has no plain-text flag. Neutralize its formatting
+// delimiters without displaying backslash escapes as literal text.
+func escapeGoogleChat(s string) string {
+	return strings.NewReplacer("*", "＊", "_", "＿", "~", "～", "`", "｀", "<", "＜", ">", "＞", ":", ":\u200b", ".", ".\u200b").Replace(s)
 }
 func retryAfter(h string, now time.Time) time.Duration {
 	if n, err := strconv.ParseInt(h, 10, 64); err == nil && n > 0 {
@@ -170,16 +188,16 @@ func providerRequest(ctx context.Context, provider, endpoint string, c credentia
 		u.RawQuery = query.Encode()
 		endpoint = u.String()
 		if p.URL != "" {
-			text = escapeMarkup(p.Body) + "\n<" + p.URL + ">"
+			text = escapeDiscord(p.Body) + "\n<" + p.URL + ">"
 		}
 		if p.URL == "" {
-			text = escapeMarkup(p.Body)
+			text = escapeDiscord(p.Body)
 		}
 		data = map[string]any{"content": text, "flags": 4, "allowed_mentions": map[string]any{"parse": []string{}}}
 	case "slack":
-		data = map[string]any{"text": escapeMarkup(text), "mrkdwn": false, "unfurl_links": false, "unfurl_media": false}
+		data = map[string]any{"text": text, "mrkdwn": false, "parse": "none", "unfurl_links": false, "unfurl_media": false, "blocks": []any{map[string]any{"type": "section", "text": map[string]any{"type": "plain_text", "text": text, "emoji": false}}}}
 	case "google_chat":
-		data = map[string]string{"text": escapeMarkup(text)}
+		data = map[string]string{"text": escapeGoogleChat(text)}
 	case "telegram":
 		data = map[string]any{"chat_id": c.ChatID, "text": text, "link_preview_options": map[string]bool{"is_disabled": true}}
 	case "webhook":

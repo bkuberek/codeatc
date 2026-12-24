@@ -535,3 +535,16 @@ func (q *Queries) BeginNotificationAttempt(ctx context.Context, jobs []Notificat
 func (q *Queries) NotificationLastResult(ctx context.Context, id string) (NotificationLogEntry, error) {
 	return queryOne[NotificationLogEntry](ctx, q.db, `SELECT id,delivery_id,destination_id,destination_label,kind,source_id,time,attempts,status,http_status,error_code FROM notification_log WHERE destination_id=$1 ORDER BY time DESC,id DESC LIMIT 1`, id)
 }
+
+// ResetNotificationCredentials discards encrypted configuration, cascading devices and jobs.
+// Metadata and attention acknowledgements remain, but stale destination selections do not.
+func (q *Queries) ResetNotificationCredentials(ctx context.Context, actor Actor) error {
+	return q.atomic(ctx, func(q *Queries) error {
+		for _, table := range []string{"notification_destinations", "notification_secrets", "notification_rules"} {
+			if _, err := q.db.Exec(ctx, "DELETE FROM "+table); err != nil {
+				return err
+			}
+		}
+		return q.emit(ctx, actor, "notification.reset", Subject{SubjectConsole, ConsoleSubjectID}, nil)
+	})
+}
