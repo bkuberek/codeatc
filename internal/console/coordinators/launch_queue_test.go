@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -454,4 +455,86 @@ func TestHubWakeDuringQueueReadIsRetained(t *testing.T) {
 	armed.Store(true)
 	coordinators.PokeHub(module)
 	eventually(t, "second queue pass for the mid-read notification", func() bool { return scans.Load() >= before+2 })
+}
+
+func TestSupervisedUnapprovedQueueDoesNotHoldApprovedYoungerEntry(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	_, alpha, coord := queueProject(r, 0)
+	in := queueInput()
+	in.TTL = "24h"
+	older, err := alpha.launch(coord.LaneID, in)
+	if err != nil || !older.Queued {
+		t.Fatalf("older queue: %+v %v", older, err)
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	younger, err := alpha.launch(coord.LaneID, queueInput())
+	if err != nil || younger.ApprovalID == "" {
+		t.Fatalf("younger approval: %+v %v", younger, err)
+	}
+	if got := r.do(http.MethodPost, "/v1/approvals/"+younger.ApprovalID+"/approve", nil); got.status != http.StatusOK && got.status != http.StatusAccepted {
+		t.Fatal(string(got.body))
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"max_workers": 1}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	old, err := r.st.GetQueuedLaunch(t.Context(), older.QueueID)
+	if err != nil || old.State != "queued" {
+		t.Fatalf("unapproved entry: %+v %v", old, err)
+	}
+	var blocks []protocol.LaunchBlock
+	if err := json.Unmarshal(old.LastReasons, &blocks); err != nil || len(blocks) != 1 || blocks[0].Code != protocol.BlockApprovalRequired || strings.Contains(blocks[0].Message, "approval_required:") {
+		t.Fatalf("policy block: %+v %v", blocks, err)
+	}
+	approved, err := r.st.GetQueuedLaunchByLaunchID(t.Context(), younger.LaunchID)
+	if err != nil || approved.State != "started" {
+		t.Fatalf("approved younger entry: %+v %v", approved, err)
+	}
+}
+
+func TestQueuePolicyDoesNotRewriteUnchangedReasons(t *testing.T) {
+	var writes atomic.Int64
+	r := newRigWithStore(t, []store.Option{store.WithQueryHook(func(_ context.Context, sql string, _ []any) {
+		if strings.Contains(sql, "UPDATE launch_queue SET last_reasons") {
+			writes.Add(1)
+		}
+	})}, coordinators.WithTick(time.Hour))
+	_, alpha, coord := queueProject(r, 0)
+	queued, err := alpha.launch(coord.LaneID, queueInput())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	before, err := r.st.GetQueuedLaunch(t.Context(), queued.QueueID)
+	if err != nil || before.LastCheckedAt == nil {
+		t.Fatalf("initial hold: %+v %v", before, err)
+	}
+	count := writes.Load()
+	r.clock.Advance(time.Second)
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	after, err := r.st.GetQueuedLaunch(t.Context(), queued.QueueID)
+	if err != nil || after.LastCheckedAt == nil || *after.LastCheckedAt != *before.LastCheckedAt || writes.Load() != count {
+		t.Fatalf("unchanged policy rewrote entry: writes %d -> %d, before %+v after %+v err %v", count, writes.Load(), before.LastCheckedAt, after.LastCheckedAt, err)
+	}
+}
+
+func TestQueueSubmissionRechecksActualApproval(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := queueProject(r, 1)
+	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+		t.Fatal(string(got.body))
+	}
+	launch := terminal.LaunchRequest{LaunchID: protocol.NewULID(), Machine: alpha.id, Project: p.ID, Provider: "claude", Role: protocol.RoleWorker, Mode: protocol.ModeCheckout, CoordinatorLaneID: coord.LaneID}
+	_, err := coordinators.SubmitQueueWithoutApproval(t.Context(), r.coord, launch, store.SessionActor(coord.LaneID))
+	if codeOf(err) != protocol.CodeApprovalRequired {
+		t.Fatalf("unapproved transactional submission: %v", err)
+	}
+	if _, err := r.st.GetSessionByLaunchID(t.Context(), launch.LaunchID); err == nil {
+		t.Fatal("unapproved launch was created")
+	}
 }

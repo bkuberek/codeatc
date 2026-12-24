@@ -109,8 +109,10 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := m.queueGate(ctx, p, by, "approved"); err != nil {
-		return protocol.LabLaunchReply{}, err
+	if !c.owner {
+		if err := m.gate(ctx, p); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 	}
 	var req terminal.LaunchRequest
 	var target store.Machine
@@ -274,13 +276,17 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 	var entry *store.QueuedLaunch
 	var session store.Session
 	created := true
+	approvalID := ""
+	if approval != nil {
+		approvalID = approval.ID
+	}
 	err = m.st.InTx(ctx, func(tx *store.Tx) error {
 		// Resolve again under the events lock so a settings or policy change cannot slip between checks and storage.
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
 			return err
 		}
-		if err := m.queueGate(ctx, p, by, "approved"); err != nil {
+		if err := m.queueGate(ctx, p, by, approvalID); err != nil {
 			return err
 		}
 		blocks, err := m.queueBlocks(ctx, tx.Queries, p, target, req.Launch, by)
@@ -405,22 +411,11 @@ func (m *Module) runLaunchQueue(ctx context.Context) {
 		} else if heldMachines[machine] || entry.RequestedByKind == store.ActorSession && heldProjects[entry.ProjectID] {
 			continue
 		} else {
-			var held bool
-			held, err = m.retryQueued(ctx, entry)
-			if held {
-				current, readErr := m.st.GetQueuedLaunch(ctx, entry.ID)
-				if readErr != nil {
-					continue
-				}
-				var reasons []protocol.LaunchBlock
-				_ = json.Unmarshal(current.LastReasons, &reasons)
-				for _, reason := range reasons {
-					if reason.Code == protocol.CodeLimitReached || reason.Code == "policy" {
-						heldProjects[entry.ProjectID] = true
-					} else {
-						heldMachines[machine] = true
-					}
-				}
+			var hold queueHold
+			hold, err = m.retryQueued(ctx, entry)
+			if err == nil {
+				heldMachines[machine] = heldMachines[machine] || hold.machine
+				heldProjects[entry.ProjectID] = heldProjects[entry.ProjectID] || hold.project
 			}
 		}
 		if err != nil && ctx.Err() == nil {
@@ -429,10 +424,10 @@ func (m *Module) runLaunchQueue(ctx context.Context) {
 	}
 }
 
-func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (bool, error) {
+func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (queueHold, error) {
 	var req queueRequest
 	if err := json.Unmarshal(entry.Request, &req); err != nil {
-		return false, m.endQueued(ctx, entry, "failed", "", []protocol.LaunchBlock{{Code: "invalid", Message: "stored launch cannot be read"}}, store.SystemActor)
+		return queueHold{}, m.endQueued(ctx, entry, "failed", "", []protocol.LaunchBlock{{Code: "invalid", Message: "stored launch cannot be read"}}, store.SystemActor)
 	}
 	by := store.Actor{Kind: entry.RequestedByKind, ID: entry.RequestedByID}
 	p, err := m.liveProject(ctx, entry.ProjectID)
@@ -440,9 +435,10 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 		if hold := m.queueGate(ctx, p, by, deref(entry.ApprovalID)); hold != nil {
 			var refusal *protocol.Error
 			if errors.As(hold, &refusal) {
-				return true, m.st.CheckQueuedLaunch(ctx, entry.ID, []protocol.LaunchBlock{{Code: "policy", Message: hold.Error()}})
+				block := queuePolicyBlock(refusal)
+				return holdForQueueBlocks([]protocol.LaunchBlock{block}), checkQueuedReasons(ctx, m.st.Queries, entry, []protocol.LaunchBlock{block})
 			}
-			return true, hold
+			return queueHold{}, hold
 		}
 	}
 	prepared, p, target, err := m.prepareQueued(ctx, req, by)
@@ -453,12 +449,13 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 			if refusal != nil {
 				code = refusal.Code()
 			}
-			return false, m.endQueued(ctx, entry, "failed", "", []protocol.LaunchBlock{{Code: code, Message: err.Error()}}, store.SystemActor)
+			return queueHold{}, m.endQueued(ctx, entry, "failed", "", []protocol.LaunchBlock{{Code: code, Message: err.Error()}}, store.SystemActor)
 		}
-		return true, err
+		return queueHold{}, err
 	}
 	prepared.ApprovalID, prepared.QueueID = deref(entry.ApprovalID), entry.ID
 	var held bool
+	var scope queueHold
 	err = m.st.InTx(ctx, func(tx *store.Tx) error {
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
@@ -468,7 +465,13 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 		// The write lock keeps limit reads and the resulting pending session together.
 		if err := m.queueGate(ctx, p, by, deref(entry.ApprovalID)); err != nil {
 			held = true
-			return tx.CheckQueuedLaunch(ctx, entry.ID, []protocol.LaunchBlock{{Code: "policy", Message: err.Error()}})
+			var refusal *protocol.Error
+			if !errors.As(err, &refusal) {
+				return err
+			}
+			block := queuePolicyBlock(refusal)
+			scope = holdForQueueBlocks([]protocol.LaunchBlock{block})
+			return checkQueuedReasons(ctx, tx.Queries, entry, []protocol.LaunchBlock{block})
 		}
 		blocks, err := m.queueBlocks(ctx, tx.Queries, p, target, req.Launch, by)
 		if err != nil {
@@ -480,7 +483,8 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 		}
 		if len(blocks) > 0 {
 			held = true
-			return tx.CheckQueuedLaunch(ctx, entry.ID, blocks)
+			scope = holdForQueueBlocks(blocks)
+			return checkQueuedReasons(ctx, tx.Queries, entry, blocks)
 		}
 		if entry.ExpiresAt <= m.nowMs() {
 			return m.finishQueued(ctx, tx, entry, "expired", "", nil, store.SystemActor)
@@ -494,7 +498,7 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (boo
 	if err == nil && !held {
 		m.hub.Poke()
 	}
-	return held || err != nil, err
+	return scope, err
 }
 
 func (m *Module) endQueued(ctx context.Context, entry store.QueuedLaunch, state, lane string, reasons []protocol.LaunchBlock, by store.Actor) error {
@@ -741,7 +745,42 @@ func (m *Module) queueGate(ctx context.Context, p store.Project, by store.Actor,
 		return err
 	}
 	if p.Autonomy == store.AutonomySupervised && approval == "" {
-		return protocol.NewError(protocol.CodeForbidden, "supervised launches require owner approval")
+		return protocol.NewError(protocol.CodeApprovalRequired, "supervised launches require owner approval")
 	}
 	return nil
+}
+
+type queueHold struct{ machine, project bool }
+
+func queuePolicyBlock(refusal *protocol.Error) protocol.LaunchBlock {
+	code := protocol.BlockProjectPolicy
+	if refusal.Code() == protocol.CodeApprovalRequired {
+		code = protocol.BlockApprovalRequired
+	}
+	return protocol.LaunchBlock{Code: code, Message: refusal.Detail.Message}
+}
+
+func holdForQueueBlocks(blocks []protocol.LaunchBlock) queueHold {
+	var hold queueHold
+	for _, block := range blocks {
+		switch block.Code {
+		case protocol.BlockApprovalRequired:
+		case protocol.BlockProjectPolicy, protocol.CodeLimitReached:
+			hold.project = true
+		default:
+			hold.machine = true
+		}
+	}
+	return hold
+}
+
+func checkQueuedReasons(ctx context.Context, q *store.Queries, entry store.QueuedLaunch, blocks []protocol.LaunchBlock) error {
+	raw, err := json.Marshal(blocks)
+	if err != nil {
+		return err
+	}
+	if sameQueueInput(entry.LastReasons, raw) {
+		return nil
+	}
+	return q.CheckQueuedLaunch(ctx, entry.ID, blocks)
 }
