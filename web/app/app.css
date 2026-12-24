@@ -279,6 +279,7 @@ table.rows tr.proj-stripe > td:first-child { box-shadow: inset 4px 0 0 var(--pro
 .facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 0; font-size: 14px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; word-break: break-word; }
+.project-goal-summary { white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 520px) { .facts { grid-template-columns: 1fr; gap: 0; } .facts dd { margin-bottom: 6px; } }
 
 /* messages and approvals */

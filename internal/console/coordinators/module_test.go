@@ -998,6 +998,42 @@ func TestTheLaunchRateIsTheProjects(t *testing.T) {
 	}
 }
 
+func TestProjectGoalValidation(t *testing.T) {
+	r := newRig(t)
+	p := r.project(map[string]any{"slug": "goal", "name": "Goal", "coordinator_brief": "Ship reliable handoffs."})
+	path := "/v1/projects/" + p.ID
+	for _, tc := range []struct{ name, goal string }{
+		{"too_many_bytes", strings.Repeat("é", coordinators.MaxProjectPromptBytes/2+1)},
+		{"null_character", "Ship\x00reliable handoffs."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, method := range []string{http.MethodPost, http.MethodPatch} {
+				target := path
+				body := map[string]any{"coordinator_brief": tc.goal}
+				if method == http.MethodPost {
+					target = "/v1/projects"
+					body["slug"], body["name"] = "invalid-goal", "Invalid goal"
+				}
+				got := r.do(method, target, body)
+				if got.status != http.StatusBadRequest || !bytes.Contains(got.body, []byte("coordinator_brief")) {
+					t.Fatalf("%s goal validation = %d %s", method, got.status, got.body)
+				}
+			}
+		})
+	}
+	saved, err := r.st.GetProject(t.Context(), p.ID)
+	if err != nil || saved.CoordinatorBrief != "Ship reliable handoffs." {
+		t.Fatalf("invalid goal changed the project: %v", err)
+	}
+	limit := strings.Repeat("é", coordinators.MaxProjectPromptBytes/2)
+	if got := r.do(http.MethodPost, "/v1/projects", map[string]any{"slug": "valid-goal", "name": "Valid goal", "coordinator_brief": limit}); got.status != http.StatusCreated {
+		t.Fatalf("create goal at byte limit = %d %s", got.status, got.body)
+	}
+	if got := r.do(http.MethodPatch, path, map[string]any{"coordinator_brief": limit}); got.status != http.StatusOK {
+		t.Fatalf("patch goal at byte limit = %d %s", got.status, got.body)
+	}
+}
+
 func TestProjectBriefTemplateRoutes(t *testing.T) {
 	r := newRig(t)
 	p := r.project(map[string]any{"slug": "tools", "name": "Tools", "tracker_kind": "beads", "tracker_ref": " tasks ", "memory_kind": "engram", "brief_template": " {{.Slug}} {{.Memory.Ref}} {{template \"tracker.project\" .}} ", "coordinator_prompt": "own"})
