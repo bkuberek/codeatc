@@ -53,7 +53,13 @@
     return (withPath || (machines || [])[0] || {}).id || '';
   }
 
-  var X = { machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  function reviewPolicyText(policy) {
+    return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
+      : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
+      : 'the other provider';
+  }
+
+  var X = { reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -61,7 +67,7 @@
 
   var AUTONOMY = [['manual', 'Manual: no coordinator, you launch'], ['supervised', 'Supervised: you approve each launch'], ['autonomous', 'Autonomous: launches within limits']];
   var AUTONOMY_KIND = { manual: 'muted', supervised: 'warn', autonomous: 'accent' };
-  var MERGE = [['owner', 'You merge'], ['coordinator_after_review', 'The coordinator merges after a review by the other provider']];
+  var MERGE = [['owner', 'You merge'], ['coordinator_after_review', 'The coordinator merges after an approving review']];
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
 
   function machineName(machines, id) { return (machines.filter(function (m) { return m.id === id; })[0] || {}).name || U.shortId(id); }
@@ -647,6 +653,29 @@
     };
   }
 
+  function reviewPolicyField(p) {
+    return { name: 'review_policy', label: 'Review before merging', type: 'select', value: p.review_policy || 'other_provider',
+      options: [['reviewer_role', "The project's reviewer role"], ['coordinator_chooses', 'Coordinator chooses'], ['other_provider', 'The other provider']],
+      help: 'The reviewer role uses its configured provider and model; without a marked reviewer, the coordinator chooses. The author never reviews its own work.',
+      mount: function (host, control) {
+        function sync() {
+          var merge = host.querySelector('[name="merge_policy"]'), wrap = control.closest('.field');
+          if (!merge || !wrap) return;
+          wrap.classList.add('settings-review-policy');
+          wrap.classList.toggle('hidden', merge.value !== 'coordinator_after_review');
+          var help = wrap.querySelector('.help');
+          if (help) help.textContent = control.value === 'reviewer_role'
+            ? 'Use the marked reviewer role’s provider and model; without one, the coordinator chooses. The author never reviews its own work.'
+            : control.value === 'coordinator_chooses'
+              ? 'The coordinator chooses a provider and model per review, in a separate session from the author; the same provider is allowed.'
+              : 'Require the other provider, using the marked reviewer role when present. The author never reviews its own work.';
+        }
+        host.addEventListener('change', sync);
+        root.queueMicrotask(sync);
+      },
+    };
+  }
+
   function settingsFields(p, machines) {
     var repos = p.repositories || [];
     var fields = [{ name: 'name', label: 'Name', value: p.name, required: true }].concat(repos.length ? [
@@ -654,6 +683,7 @@
     ] : []).concat([
       { name: 'autonomy', label: 'Autonomy', type: 'select', value: p.autonomy, options: AUTONOMY, help: 'Manual has no coordinator: it cancels the pending approvals, stops a coordinator the console launched and releases one you chose.' },
       { name: 'merge_policy', label: 'Merging', type: 'select', value: p.merge_policy, options: MERGE },
+      reviewPolicyField(p),
       allowedMachinesField(p, machines),
       { name: 'max_workers', label: 'Concurrent workers', type: 'number', min: 0, max: 20, value: p.max_workers },
       { name: 'launches_per_hour', label: 'Launches per hour', type: 'number', min: 0, max: 1000, value: p.launches_per_hour, help: 'How many workers the coordinator may launch in an hour. 0: no limit.' },
@@ -700,7 +730,7 @@
       ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color']],
       ['repositories', 'Repositories', 'Manage repositories, checkout paths, and the home for new work.', []],
       ['folders', 'Folders', 'Manage the directories and access rules shared with project sessions.', []],
-      ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
+      ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
@@ -1071,7 +1101,7 @@
         body.appendChild(UI.panel('Settings', UI.facts([
           ['Colour', UI.projectColor(p) ? h('span', { class: 'color-fact' }, UI.projectDot(p), UI.projectColor(p)) : ''],
           ['Home repository', p.home_repository],
-          ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after a cross-provider review'],
+          ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after approval from ' + reviewPolicyText(p.review_policy)],
           ['New coordinator', p.coordinator_provider ? newCoordinatorLabel(p, ctx.machines) : 'not set'],
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],

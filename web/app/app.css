@@ -1183,3 +1183,6 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 @media (pointer: coarse) {
   .btn.icon-btn, .link-btn.icon-btn { min-width: 44px; min-height: 44px; }
 }
+
+.project-settings-form .settings-review-policy { grid-column: 2; }
+@media (max-width: 720px) { .project-settings-form .settings-review-policy { grid-column: 1; } }

@@ -265,3 +265,71 @@ func TestRoleBriefGolden(t *testing.T) {
 	}
 	golden(t, "role_manager", got)
 }
+
+func TestBriefReviewChoices(t *testing.T) {
+	for _, tc := range []struct {
+		name, policy, reviewer, merge, want string
+		other                               bool
+	}{
+		{"role", store.ReviewReviewerRole, "reviewer:example", store.MergeCoordinatorAfterReview, "using the role's configured provider and model", false},
+		{"role fallback", store.ReviewReviewerRole, "", store.MergeCoordinatorAfterReview, "provider and model you choose for each review", false},
+		{"coordinator chooses", store.ReviewCoordinatorChooses, "reviewer:example", store.MergeCoordinatorAfterReview, "provider and model you choose for each review", false},
+		{"other provider role", store.ReviewOtherProvider, "reviewer:example", store.MergeCoordinatorAfterReview, "reviewer role (reviewer:example) of the other provider", true},
+		{"other provider worker", store.ReviewOtherProvider, "", store.MergeCoordinatorAfterReview, "worker of the other provider", true},
+		{"owner", store.ReviewReviewerRole, "", store.MergeOwner, "The owner merges every reviewed target", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := rolesData()
+			d.ReviewPolicy, d.Reviewer, d.MergePolicy = tc.policy, tc.reviewer, tc.merge
+			if tc.reviewer == "" {
+				d.Roles = nil
+			} else {
+				d.Roles = []briefRoleEntry{{Slug: "reviewer", Name: "Reviewer", Address: tc.reviewer, Reviews: true, Provider: "claude", Model: "review-model", Lifecycle: "on_demand", CoordinatorMayStart: true}}
+			}
+			setReviewPolicy(&d)
+			if !strings.Contains(d.MergeText, tc.want) {
+				t.Fatalf("merge text = %s", d.MergeText)
+			}
+			for _, want := range []string{"Never use the session that wrote the work", "branch and range (base..head)"} {
+				if !strings.Contains(d.CycleReview, want) {
+					t.Errorf("review cycle lacks %q: %s", want, d.CycleReview)
+				}
+			}
+			if tc.merge == store.MergeCoordinatorAfterReview {
+				for _, want := range []string{"[review approve] <branch>", "green CI", "Never use the session that wrote the work"} {
+					if !strings.Contains(d.MergeText, want) {
+						t.Errorf("merge text lacks %q", want)
+					}
+				}
+				other := strings.Contains(d.MergeText, "of the other provider")
+				if other != tc.other {
+					t.Errorf("forced other provider = %v", other)
+				}
+			}
+			text, err := executeBrief("", d)
+			if err != nil || !strings.Contains(text, "6. "+d.CycleReview) {
+				t.Fatalf("rendered review step: %v\n%s", err, text)
+			}
+		})
+	}
+}
+
+func TestReviewChoiceRespectsReviewerLifecycle(t *testing.T) {
+	for _, tc := range []struct {
+		name, lifecycle string
+		mayStart        bool
+		want            string
+	}{
+		{"standing", "standing", true, "Ask the standing reviewer role (reviewer:example) by message"},
+		{"owner starts", "on_demand", false, "Ask the owner to launch the reviewer role"},
+		{"coordinator starts", "on_demand", true, "Launch the reviewer: use atc_launch with role reviewer"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := briefData{MergePolicy: store.MergeCoordinatorAfterReview, ReviewPolicy: store.ReviewReviewerRole, Reviewer: "reviewer:example", Roles: []briefRoleEntry{{Slug: "reviewer", Reviews: true, Lifecycle: tc.lifecycle, CoordinatorMayStart: tc.mayStart}}}
+			setReviewPolicy(&d)
+			if !strings.Contains(d.CycleReview, tc.want) {
+				t.Fatalf("review step = %s", d.CycleReview)
+			}
+		})
+	}
+}

@@ -55,14 +55,14 @@ func executeBrief(source string, d briefData) (string, error) {
 
 // briefData is what the template reads.
 type briefData struct {
-	Name, Slug, Machine, Home, DefaultBranch, Goal, DirectTools, MemoryFloor string
-	Autonomy, AutonomyText, MergePolicy, MergeText, CycleMerge               string
-	Machines, MachineCaps, CWD, Branch                                       string
-	Repositories                                                             []briefRepository
-	Folders                                                                  []briefFolder
-	Generation, MaxWorkers, LaunchesPerHour, Ceiling                         int
-	Tracker, Memory                                                          briefTool
-	Supervised, Adopted                                                      bool
+	Name, Slug, Machine, Home, DefaultBranch, Goal, DirectTools, MemoryFloor              string
+	Autonomy, AutonomyText, MergePolicy, ReviewPolicy, MergeText, CycleReview, CycleMerge string
+	Machines, MachineCaps, CWD, Branch                                                    string
+	Repositories                                                                          []briefRepository
+	Folders                                                                               []briefFolder
+	Generation, MaxWorkers, LaunchesPerHour, Ceiling                                      int
+	Tracker, Memory                                                                       briefTool
+	Supervised, Adopted                                                                   bool
 	// Roles are the project's roles, for the coordinator's Roles section, and Reviewer the reviewer role's address,
 	// empty without one (roles.md, "The brief"). Role is the role a role brief is for.
 	Roles    []briefRoleEntry
@@ -320,7 +320,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	d := briefData{
 		Name: p.Name, Slug: p.Slug, Machine: place.machineName, Home: home, DefaultBranch: branch, Goal: strings.TrimSpace(p.CoordinatorBrief),
 		Repositories: repos, Folders: folders, Tracker: tracker, Memory: briefTool{Kind: p.MemoryKind, Ref: deref(p.MemoryRef)}, Autonomy: p.Autonomy,
-		MergePolicy: p.MergePolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
+		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
 		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch,
@@ -343,19 +343,53 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	default:
 		d.AutonomyText = "Only the owner launches; your atc_launch calls are refused."
 	}
+	setReviewPolicy(&d)
+
+	return d, nil
+}
+
+// setReviewPolicy describes review selection separately from the repository's merge tools.
+func setReviewPolicy(d *briefData) {
+	policy := d.ReviewPolicy
+	if d.MergePolicy != store.MergeCoordinatorAfterReview || policy == "" {
+		policy = store.ReviewOtherProvider
+	}
+	requirement := "a worker of the other provider"
+	d.CycleReview = "Ask a worker of the other provider to review: Claude implements and Codex reviews, or the reverse."
+	reviewerStep := ""
+	for _, role := range d.Roles {
+		if !role.Reviews {
+			continue
+		}
+		switch {
+		case role.Lifecycle == "standing":
+			reviewerStep = "Ask the standing reviewer role (" + d.Reviewer + ") by message for this review."
+		case !role.CoordinatorMayStart:
+			reviewerStep = "Ask the owner to launch the reviewer role (" + d.Reviewer + ") with for_lane set to the worker whose work it reviews."
+		default:
+			reviewerStep = "Launch the reviewer: use atc_launch with role " + role.Slug + " and for_lane set to the worker whose work it reviews."
+		}
+		break
+	}
 	switch {
-	case p.MergePolicy == store.MergeCoordinatorAfterReview && d.Reviewer != "":
-		d.MergeText = "You may merge only after an approving review from a session of the reviewer role (" + d.Reviewer +
-			") of the other provider, with green CI where the repository has it. Check the approving review on the pull request itself or, without a pull request, the reviewer's [review approve] <branch> answer in the thread of your message."
+	case policy == store.ReviewReviewerRole && d.Reviewer != "":
+		requirement = "a session of the reviewer role (" + d.Reviewer + "), using the role's configured provider and model"
+		d.CycleReview = reviewerStep + " Use the role's configured provider and model, following its existing launch rules. A different provider is not required."
+	case policy == store.ReviewCoordinatorChooses || policy == store.ReviewReviewerRole:
+		requirement = "a separate reviewer whose provider and model you choose for each review"
+		d.CycleReview = "Choose the reviewer's provider and model for this review, and launch a separate reviewing worker with those choices. The same provider as the author is allowed."
+	case d.Reviewer != "":
+		requirement = "a session of the reviewer role (" + d.Reviewer + ") of the other provider"
+		d.CycleReview = reviewerStep + " It must review as the other provider, following the role's existing launch rules."
+	}
+	d.CycleReview += " Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt. Never use the session that wrote the work."
+	if d.MergePolicy == store.MergeCoordinatorAfterReview {
+		d.MergeText = "You may merge only after an approving review from " + requirement + ", with green CI where the repository has it. Never use the session that wrote the work. Check the approving review on the pull request itself or, without a pull request, the reviewer's [review approve] <branch> answer in the thread of your message."
 		d.CycleMerge = "Once you have checked the reviewer's approval on the pull request or, without one, its [review approve] <branch> answer in the thread of your message, and CI is green where the repository has it, merge and tell the owner."
-	case p.MergePolicy == store.MergeCoordinatorAfterReview:
-		d.MergeText = "You may merge only after an approving review from a worker of the other provider, with green CI where the repository has it. Check the approving review on the pull request itself or, without a pull request, its [review approve] <branch> answer in the thread of your message."
-		d.CycleMerge = "Once you have checked the other provider's approval on the pull request or, without one, its [review approve] <branch> answer in the thread of your message, and CI is green where the repository has it, merge and tell the owner."
-	default:
+	} else {
 		d.MergeText = "The owner merges every reviewed target; you never merge."
 		d.CycleMerge = "Report the reviewed target to the owner, who merges it."
 	}
-	return d, nil
 }
 
 // roleBrief renders the brief of a session of a role that runs on the machine (roles.md, "The brief"): role_core.tmpl

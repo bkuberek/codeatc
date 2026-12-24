@@ -100,6 +100,8 @@ CREATE TABLE projects (
   paused                   BOOLEAN NOT NULL DEFAULT false,
   merge_policy             TEXT    NOT NULL DEFAULT 'owner'
                            CHECK (merge_policy IN ('owner', 'coordinator_after_review')),
+  review_policy            TEXT    NOT NULL DEFAULT 'other_provider' -- migration 0029; creation explicitly uses reviewer_role
+                           CHECK (review_policy IN ('reviewer_role', 'coordinator_chooses', 'other_provider')),
   coordinator_provider     TEXT    CHECK (coordinator_provider IN ('claude', 'codex')), -- a new coordinator's
   coordinator_effort       TEXT,                     -- migration 0026; empty or NULL: the CLI default
   coordinator_model        TEXT,                     -- a new coordinator's model; the CLI's default when NULL
@@ -906,6 +908,8 @@ CI runs the whole suite twice, once per backend. A test of a Postgres-only migra
 **Schema equivalence.** A test applies the Postgres and the SQLite migrations to fresh databases and checks that they end with the same tables, the same columns with the same nullability and type (through the table above), the same primary keys, unique keys and foreign keys with their `ON DELETE`, and the same indexes with their columns and whether they are partial. It reads the catalogs: `information_schema` and `pg_indexes` on Postgres, `pragma_table_info`, `pragma_index_list`, `pragma_index_info` and `pragma_foreign_key_list` on SQLite. `CHECK` constraints are not compared, because the regex checks differ by design; the contract suite covers them through `ErrInvalid`.
 
 ## Migrations
+
+Migration `0029_review_policy.sql` adds `projects.review_policy` on SQLite and Postgres with a CHECK for `reviewer_role`, `coordinator_chooses`, and `other_provider`. The database default `other_provider` preserves every existing row. Project creation explicitly supplies `reviewer_role` unless the caller chooses another value. Updates record the changed policy in `project.updated`; no-op updates write nothing.
 
 Migrations are plain SQL files embedded in the `atc-tower` binary. They run at start, before the HTTP listener opens.
 
