@@ -6,7 +6,6 @@ The code is in three places. `internal/daemon/terminal` is `atcd`'s side: a `dae
 
 ## Launch effort
 
-
 `effort` is an optional launch setting beside `model`. Empty selects the CLI's default. Claude Code takes `low`, `medium`, `high`, `xhigh`, `max` (`claude --help`); atcd passes `--effort <value>`. The Codex UI offers `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, a snapshot of the values advertised in the installed CLI's model cache (`supported_reasoning_levels`, Codex 0.172.0). The console accepts Codex effort matching `^[a-z][a-z0-9_-]{0,31}$`, as its generated app-server JSON schema defines ReasoningEffort as a nonempty string; support varies by model. atcd passes `-c model_reasoning_effort="<value>"` (a TOML string). An unsupported Claude value is `400 invalid`, naming its accepted values. `model_reasoning_effort` is refused in `codex_config`: use `effort` instead.
 
 Every launch entry point accepts effort, including `POST /v1/sessions/{lane_id}/resume-here`: the owner route, coordinator start, role start, schedule launch, `atc_launch`, and `atc launch --effort`. The launch item and stored launch spec carry it; launch events record it. Relaunch and coordinator restart keep the last generation's model and effort unless explicitly replaced, including an empty value to restore the CLI's default. A nonempty effort requires the machine's `launch_effort` manifest feature; otherwise the console refuses `409 launch_effort_unsupported`, naming the machine. Empty effort remains compatible with older daemons.
@@ -465,7 +464,7 @@ Stopping ends the provider process. What else it removes depends on whether the 
 Managed session, `mode: "graceful"`:
 
 1. Read the pane. If it is already dead, skip to step 4.
-2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or descend through proven wrappers with different executables from the native owner. A same-executable native parent is a worker, even when a tool shell execs away and leaves a direct child. Unknown executable identity refuses a descendant stop; a proven forking launch wrapper can retain the root PID after a handoff. An unrelated process is never signaled.
+2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or descend through proven wrappers. Resolve every process on that path through `Source.Exe` (lsof/readlink), cached by PID and start time, before applying discovery's wrapper rule. Comm `node`/`nodejs` proves a wrapper; otherwise require a known executable different from the native owner. A native parent named `codex` remains a worker across versioned paths, even when a tool shell execs away and leaves a direct child. A non-exec’d shell between the root launcher and owner refuses the stop. Unknown executable identity otherwise refuses a descendant stop; a proven forking launch wrapper can retain the root PID after a handoff. An unrelated process is never signaled.
 3. Wait 10 seconds; if it is still alive, send `SIGKILL` and wait 2 more seconds.
 4. Report `session.stopped` with `mode`, `end_reason` (`exited` if it was already dead, `stopped` after `SIGTERM`, `killed` after `SIGKILL`), the exit code and the signal. The console ends the lane on this event.
 5. Run `kill-session` on the session whose `@lab_lane` is the lane, addressed by the tmux session ID found when the stop began, so a rename during the stop changes nothing; a missing session is not an error.
@@ -579,8 +578,6 @@ These points need a decision or a spike result before implementation.
 
 - Spike S2 must confirm on the pinned CLI versions: `claude auth status`, `codex login status`, that the Codex permission flags and `codex --no-daemon resume` start a thread, and when Codex takes its writer lock and creates its rollout file. Read from `--help` on macOS (Claude Code 2.1.332, Codex 0.177.3): `--session-id`, `--name`, `--permission-mode`, `--resume` and `--fork-session` exist for Claude; `--no-daemon`, `-m`, `--sandbox`, `--ask-for-approval`, `--dangerously-bypass-approvals-and-sandbox` and `resume` exist for Codex, and `--full-auto` does not.
 - Interactive attach to an observed session shares your own tmux client's view of that session. Is a read-only default with a confirm step enough, or do you want interactive attach to observed sessions off entirely?
-
-Launch option path refusals and project scope checks precede effort and options feature gates, so an old daemon cannot hide a forbidden path behind an unsupported-feature response.
 
 ### Slash command input
 

@@ -72,6 +72,7 @@ The error codes and what `atcd` does with each:
 | 429 | `limit_reached` | A guard refused a send: tell the sender, with the time to wait |
 | 409 | `undeliverable` | The recipient of a send cannot receive messages: tell the sender |
 | 409 | `paused` | A kill switch refused a coordinator's launch: tell the caller ([coordinators.md](./coordinators.md#kill-switches)) |
+| 403 | `approval_required` | A supervised launch needs owner approval; tell the caller and do not hold other approved queued launches |
 | 409 | `approval_closed` | The owner decided an approval that is no longer pending (console route only) |
 | 503 | `unavailable` | The database is unreachable; wait `Retry-After` (5 seconds) |
 | 500 | `internal` | The console failed in a way it will not describe; back off and retry as for any failed call |

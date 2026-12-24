@@ -3,6 +3,7 @@ package terminal_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -278,7 +279,23 @@ func indexOf(list []string, want string) int {
 }
 
 func TestManagedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T) {
-	r := newRig(t)
+	for _, macOS := range []bool{false, true} {
+		name := "native"
+		if macOS {
+			name = "macos-shaped"
+		}
+		t.Run(name, func(t *testing.T) {
+			managedStopTargetsTheOwnerBelowAForkingWrapper(t, macOS)
+		})
+	}
+}
+
+func managedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T, macOS bool) {
+	source := proc.System()
+	if macOS {
+		source = macOSProcessSource{Source: source}
+	}
+	r := newRig(t, func(o *rigOptions) { o.procs = source })
 	path := filepath.Join(r.bin, "claude")
 	raw, err := os.ReadFile(path)
 	if err != nil {
@@ -297,7 +314,7 @@ func TestManagedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T) {
 	if owner.PID == started.PID {
 		t.Fatal("test launcher did not fork")
 	}
-	table, err := proc.System().Table(t.Context())
+	table, err := source.Table(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,7 +336,23 @@ func TestManagedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T) {
 }
 
 func TestManagedStopRefusesSameExecutableNestedCodex(t *testing.T) {
-	r := newRig(t)
+	for _, macOS := range []bool{false, true} {
+		name := "native"
+		if macOS {
+			name = "macos-shaped"
+		}
+		t.Run(name, func(t *testing.T) {
+			managedStopRefusesSameExecutableNestedCodex(t, macOS)
+		})
+	}
+}
+
+func managedStopRefusesSameExecutableNestedCodex(t *testing.T, macOS bool) {
+	source := proc.System()
+	if macOS {
+		source = macOSProcessSource{Source: source}
+	}
+	r := newRig(t, func(o *rigOptions) { o.procs = source })
 	r.writeEnv(map[string]string{fakeModeEnv: "nested-codex"})
 	item := r.launchItem(r.newRepo("example"), func(item *protocol.LaunchItem) { item.Provider = protocol.ProviderCodex })
 	started := r.launched(item)
@@ -328,12 +361,20 @@ func TestManagedStopRefusesSameExecutableNestedCodex(t *testing.T) {
 		raw, err := os.ReadFile(filepath.Join(r.state, "fake-record.json.child"))
 		return err == nil && json.Unmarshal(raw, &child) == nil && child.PID > 0
 	})
-	table, err := proc.System().Table(t.Context())
+	table, err := source.Table(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	parent, _ := table.Get(started.PID)
 	nested, _ := table.Get(child.PID)
+	parent.Exe, err = source.Exe(t.Context(), parent.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested.Exe, err = source.Exe(t.Context(), nested.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if nested.PPID != parent.PID || nested.Exe == "" || nested.Exe != parent.Exe {
 		t.Fatalf("not a direct same-executable tool child: parent=%+v child=%+v", parent, nested)
 	}
@@ -354,4 +395,21 @@ func TestManagedStopRefusesSameExecutableNestedCodex(t *testing.T) {
 	if err != nil || len(sessions) != 1 {
 		t.Fatalf("pane was closed: %+v %v", sessions, err)
 	}
+}
+
+// macOSProcessSource reproduces ps comm= with relative argv[0] on Linux too.
+// The inherited Exe method reads the real executable through the OS source.
+type macOSProcessSource struct{ proc.Source }
+
+func (s macOSProcessSource) Table(ctx context.Context) (*proc.Table, error) {
+	table, err := s.Source.Table(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ps strings.Builder
+	for _, p := range table.All() {
+		fmt.Fprintf(&ps, "%d %d %s ?? %s\n", p.PID, p.PPID, proc.FormatLstart(p.Start), p.Comm)
+	}
+	rows, _ := proc.ParsePS(ps.String())
+	return proc.NewTable(rows), nil
 }

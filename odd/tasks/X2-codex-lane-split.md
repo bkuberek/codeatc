@@ -1,6 +1,6 @@
 # X2 Codex managed lane discovery
 
-Branch `fix/codex-lane-split`. Specs: session-discovery.md ("Merge algorithm"), terminal.md ("Capture the provider session ID"), worker-protocol.md ("Heartbeat").
+Branches `fix/codex-lane-split` and `release/v0.12.0`. Specs: session-discovery.md ("Merge algorithm"), terminal.md ("Capture the provider session ID"), worker-protocol.md ("Heartbeat", error codes), roles.md ("The supervisor").
 
 ## Scope
 
@@ -22,7 +22,27 @@ Relaunch and resume, including coordinator and standing-role restarts through th
 
 Upgrade both the daemon and console. A worker still on its managed lane recovers from `starting` on its next report. An already ended lane stays ended; its observed replacement is not merged back and does not regain worker authority automatically. No migration or changes to running sessions are required to apply the fix.
 
+## Round-three executable resolution
+
+The process table on macOS can contain only a relative argv[0], leaving `Exe` empty. Discovery's previous fallback filled private Codex metadata, while wrapper checks read the unchanged table. A valid forking launcher therefore failed handoff and managed stop.
+
+Discovery and managed stop now use one executable-path cache to resolve every executable on the candidate's ancestor path through the OS source (lsof/readlink). Successful lookups and definitive `ErrGone` results are cached by PID and process start time; reused PIDs cannot inherit them, dead keys are discarded, and transient failures may be retried. The OS lookup takes precedence over an absolute argv[0], and changed command identity invalidates its cached result. Discovery's Codex metadata reads that resolved table too. Explicit Node/nodejs Comm is accepted as wrapper proof when the path is unavailable. An executable named `codex` cannot wrap another Codex, including different versioned installs. Intervening processes are restricted to provider or Node wrappers, so a shell that has not exec'd away refuses the path.
+
+Both managed-stop regressions run against real tmux with the native source and with a macOS-shaped source that parses relative argv[0] and empty executable paths, resolving the executable through the underlying OS source. The nested-Codex test's precondition now reads executable identities through that source as well. Discovery regressions exercise fallback lookup for bound and unbound native children, and versioned Codex parents retain their own lanes. Cache tests cover all processes on the path, successful reuse, transient retries, and PID reuse. The new wrapper and macOS-shaped stop tests reproduce failures against the restored pre-fix code. Native macOS execution remains for a macOS runner; these regressions were executed on Linux.
+
+The standing-role relaunch sentence now follows its supervisor list, and the worker-protocol error table documents `403 approval_required`.
+
 ## Tests
+
+Round-three validation on the release branch:
+
+- Race-enabled discovery and terminal suites passed, including both native and macOS-shaped stop cases, versioned Codex lane ownership, OS lookup precedence over argv[0], and the resource-limit regression.
+- Full race-enabled SQLite suite passed except the known local `TestInstallScriptShellcheck` failure from the unavailable shellcheck shim.
+- Full race-enabled Postgres suite ran against a disposable tmpfs-backed container, including migrations through 0029. A telemetry integration test intermittently observed output before input rollups; its existing wait checks only that both sessions have some rollups. The isolated test passed three consecutive retries. The shellcheck failure also remains.
+- Full browser suite passed. The integration task retained desk and phone screenshots of Settings General, Coordinator, and brief preview.
+- Node UI tests: all 269 passed. Lint: zero issues. Hygiene is checked after this commit.
+
+Earlier implementation validation:
 
 Two synthetic fixtures derived from the existing redacted Codex 0.172.0 capture reproduce nested process ownership and the launch/discovery timestamp race. Fixture redaction checks cover both. Regression tests fail against the original code and pass with the changes, covering child exit, reused PIDs, updates, ends, snapshots, provider binding, and generation preservation. Additional review regressions cover explicit handoffs for both providers, evidence mismatches, new launch generations, conversation changes, `/clear`, exec, and restarts before and after a handoff. Real tmux tests cover a persistent forking wrapper and stopping its native owner. The handoff regressions fail against the initial implementation.
 

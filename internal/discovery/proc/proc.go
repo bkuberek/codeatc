@@ -6,7 +6,9 @@ package proc
 import (
 	"context"
 	"errors"
+	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
@@ -120,8 +122,8 @@ type Source interface {
 	Flags(ctx context.Context, pid int) ([]string, error)
 	// Cwd returns the working directory of a process.
 	Cwd(ctx context.Context, pid int) (string, error)
-	// Exe returns the path of a process's executable, for a process whose table row names none: on macOS,
-	// ps prints the name a Codex TUI was started with, not its path.
+	// Exe returns the OS path of a process's executable. On macOS the table
+	// may contain only argv[0], even when that name is absolute.
 	Exe(ctx context.Context, pid int) (string, error)
 	// OpenFiles returns, for each open file under a directory held by one of the given processes, the PIDs
 	// that hold it. On macOS it is one lsof call; on Linux it reads /proc/<pid>/fd of the given processes.
@@ -162,20 +164,33 @@ func isDigits(s string) bool {
 	return true
 }
 
-// LauncherPath proves that every ancestor up to root is an executable wrapper
-// rather than another instance of the native provider. Tool shells may exec away,
-// so a direct child alone is not evidence. Missing executable identity refuses it.
+// LauncherPath proves that the root is a launcher for child. Native Codex
+// executables cannot wrap another Codex, even across versioned installations.
+// Only provider or Node wrappers may intervene; a shell must exec away first.
 func (t *Table) LauncherPath(root, child int) bool {
 	native, ok := t.Get(child)
-	if !ok || native.Exe == "" {
+	if !ok || !filepath.IsAbs(native.Exe) {
 		return false
 	}
+	nativeExe := strings.TrimSuffix(native.Exe, " (deleted)")
 	for _, parent := range t.Ancestors(child, t.Len()) {
-		if parent.Exe == "" || parent.Exe == native.Exe {
+		exe := strings.TrimSuffix(parent.Exe, " (deleted)")
+		if exe == nativeExe || filepath.Base(exe) == "codex" {
+			return false
+		}
+		node := parent.Comm == "node" || parent.Comm == "nodejs"
+		if !node && !filepath.IsAbs(exe) {
 			return false
 		}
 		if parent.PID == root {
 			return true
+		}
+		switch filepath.Base(exe) {
+		case "sh", "bash", "dash", "zsh", "fish", "ksh", "csh", "tcsh":
+			return false
+		}
+		if !node && parent.Comm != "codex" {
+			return false
 		}
 	}
 	return false

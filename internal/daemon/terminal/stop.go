@@ -93,6 +93,9 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 	if err != nil {
 		return stopResult{}, err
 	}
+	if pane.PID != item.PID {
+		h.executables.ResolveAncestors(ctx, h.cfg.Procs, table, item.PID)
+	}
 	owner, alive := table.Get(item.PID)
 	if !alive || !sameStart(owner.StartedAt(), item.ProcessStartedAt) ||
 		pane.PID != item.PID && !table.LauncherPath(pane.PID, item.PID) {

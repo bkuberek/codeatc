@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
@@ -30,7 +31,8 @@ func removalKey(w protocol.WorktreeRemoval) string {
 // Handler applies the terminal items of desired state: launches, stops, relays, worktree removals and tmux renames.
 // It is a daemon.DesiredHandler and a daemon.Binder, and is safe for concurrent use.
 type Handler struct {
-	shells shellLedger
+	executables proc.ExeCache
+	shells      shellLedger
 
 	cfg Config
 

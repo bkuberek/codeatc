@@ -140,15 +140,30 @@ func TestManagedOwnerKeepsProcessKeyAcrossExecAndRediscovery(t *testing.T) {
 }
 
 func TestManagedCodexForkingWrapperIsNotAnotherSession(t *testing.T) {
+	for _, macOS := range []bool{false, true} {
+		name := "native"
+		if macOS {
+			name = "macos-shaped"
+		}
+		t.Run(name, func(t *testing.T) { managedCodexForkingWrapper(t, macOS) })
+	}
+}
+
+func managedCodexForkingWrapper(t *testing.T, macOS bool) {
 	r := newRig(t, caseNamed(t, "codex/0.172.0/linux/managed-starting-race"))
 	wrapper, _ := r.procs.Procs.Get(100)
-	wrapper.Exe = "/opt/launcher/codex"
+	wrapper.Exe = "/opt/launcher/node"
 	child := wrapper
 	child.Exe = "/opt/native/codex"
 	child.PID = 200
 	child.PPID = wrapper.PID
 	child.Start = wrapper.Start.Add(time.Second)
 	child.StartKey = proc.FormatLstart(child.Start)
+	if macOS {
+		// ps comm= is a relative argv[0], while lsof supplies both executable paths.
+		r.procs.ExeOf = map[int]string{wrapper.PID: wrapper.Exe, child.PID: child.Exe}
+		wrapper.Exe, child.Exe = "", ""
+	}
 	r.procs.Procs = proc.NewTable([]proc.Proc{wrapper, child})
 	r.procs.FlagsOf[200] = []string{"--no-daemon"}
 	r.procs.Held[200] = r.procs.Held[100]
@@ -295,6 +310,12 @@ func TestCodexLaneSplitProbeUnboundWorkerWithNestedBoundChild(t *testing.T) {
 
 // A tool shell can exec away and leave this exact direct-child topology.
 func TestCodexLaneSplitProbeDirectChildWithSameExecutable(t *testing.T) {
+	for _, mode := range []string{"same-executable", "versioned", "macos-versioned"} {
+		t.Run(mode, func(t *testing.T) { codexDirectChildKeepsItsOwnLane(t, mode) })
+	}
+}
+
+func codexDirectChildKeepsItsOwnLane(t *testing.T, mode string) {
 	r := newRig(t, caseNamed(t, "codex/0.172.0/linux/managed-starting-race"))
 	parent, _ := r.procs.Procs.Get(100)
 	parent.Exe = "/opt/codex/bin/codex"
@@ -302,6 +323,13 @@ func TestCodexLaneSplitProbeDirectChildWithSameExecutable(t *testing.T) {
 	child.PID, child.PPID = 200, 100
 	child.Start = parent.Start.Add(time.Second)
 	child.StartKey = proc.FormatLstart(child.Start)
+	if mode != "same-executable" {
+		parent.Exe, child.Exe = "/opt/codex/0.179/bin/codex", "/opt/codex/0.180/bin/codex"
+	}
+	if mode == "macos-versioned" {
+		r.procs.ExeOf = map[int]string{parent.PID: parent.Exe, child.PID: child.Exe}
+		parent.Exe, child.Exe = "", ""
+	}
 	r.procs.Procs = proc.NewTable([]proc.Proc{parent, child})
 	r.procs.FlagsOf[200] = []string{"--no-daemon"}
 	r.procs.Held[200] = r.procs.Held[100]
@@ -340,7 +368,9 @@ func TestNonCodexLauncherHandsOffBeforeChildBinds(t *testing.T) {
 	child.PID, child.PPID = 200, 100
 	child.Start = wrapper.Start.Add(time.Second)
 	child.StartKey = proc.FormatLstart(child.Start)
-	wrapper.Comm, wrapper.Exe = "node", "/usr/bin/node"
+	wrapper.Comm, wrapper.Exe = "node", ""
+	r.procs.ExeOf = map[int]string{wrapper.PID: "/usr/bin/node", child.PID: child.Exe}
+	child.Exe = ""
 	r.procs.Procs = proc.NewTable([]proc.Proc{wrapper, child})
 	delete(r.procs.Held, 100)
 	r.procs.FlagsOf[200] = []string{"--no-daemon"}

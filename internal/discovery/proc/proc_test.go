@@ -321,6 +321,8 @@ func TestLauncherPathRequiresExecutableEvidence(t *testing.T) {
 		want                      bool
 	}{
 		{"same native direct child", "/opt/codex", "", "/opt/codex", false},
+		{"versioned native", "/opt/codex/0.179/bin/codex", "", "/opt/codex/0.180/bin/codex", false},
+		{"non-exec shell", "/opt/launcher", "/bin/bash", "/opt/codex", false},
 		{"node wrapper", "/usr/bin/node", "", "/opt/codex", true},
 		{"different launcher", "/opt/launcher", "", "/opt/codex", true},
 		{"native through tool shell", "/opt/codex", "/bin/bash", "/opt/codex", false},
@@ -338,5 +340,28 @@ func TestLauncherPathRequiresExecutableEvidence(t *testing.T) {
 				t.Fatalf("wrapper evidence=%v want %v", got, tc.want)
 			}
 		})
+	}
+}
+
+func TestLauncherPathAcceptsNodeCommEvidence(t *testing.T) {
+	for _, comm := range []string{"node", "nodejs"} {
+		table := proc.NewTable([]proc.Proc{{PID: 10, PPID: 1, Comm: comm}, {PID: 20, PPID: 10, Comm: "codex", Exe: "/opt/codex"}})
+		if !table.LauncherPath(10, 20) {
+			t.Fatalf("%s Comm was not accepted", comm)
+		}
+	}
+}
+
+func TestNodeCommCannotDisguiseANativeCodex(t *testing.T) {
+	table := proc.NewTable([]proc.Proc{{PID: 10, PPID: 1, Comm: "node", Exe: "/opt/codex/0.179/bin/codex"}, {PID: 20, PPID: 10, Comm: "codex", Exe: "/opt/codex/0.180/bin/codex"}})
+	if table.LauncherPath(10, 20) {
+		t.Fatal("Node Comm hid a native Codex executable")
+	}
+}
+
+func TestLauncherPathRejectsAShellWithProviderArgvZero(t *testing.T) {
+	table := proc.NewTable([]proc.Proc{{PID: 10, PPID: 1, Comm: "node", Exe: "/usr/bin/node"}, {PID: 15, PPID: 10, Comm: "codex", Exe: "/bin/bash"}, {PID: 20, PPID: 15, Comm: "codex", Exe: "/opt/codex"}})
+	if table.LauncherPath(10, 20) {
+		t.Fatal("provider argv[0] hid an intervening shell")
 	}
 }

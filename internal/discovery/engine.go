@@ -99,8 +99,9 @@ type Engine struct {
 	forcePanes   bool
 	forceHolders bool
 
-	table    *proc.Table
-	tableErr error
+	executables proc.ExeCache
+	table       *proc.Table
+	tableErr    error
 	// tableBackoff is the wait after the last failed read of the process table, and tableRetry the time before
 	// which no read is tried.
 	tableBackoff time.Duration
@@ -591,8 +592,6 @@ type procInfo struct {
 	flags    []string
 	daemon   bool
 	exe      string
-	exeGone  bool
-	exeTried time.Time
 	cwd      string
 	cwdTried time.Time
 	version  string
