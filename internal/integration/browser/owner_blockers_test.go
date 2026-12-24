@@ -297,6 +297,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 			// On the radar the owner items are squares, and the legend says so.
 			eval(`document.querySelector('.work-head [data-mode="radar"]').click()`)
+			eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-reading').open = true`)
 			wait(".radar-legend .rl-square")
 			shot("radar", true)
 			eval(`document.querySelector('.work-head [data-mode="board"]').click()`)

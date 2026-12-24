@@ -229,7 +229,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 		name          string
 		width, height int64
 		mobile        bool
-	}{{"desk", 1440, 1000, false}, {"phone", 390, 844, true}} {
+	}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
 		t.Run(size.name, func(t *testing.T) {
 			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 				chromedp.WindowSize(int(size.width), int(size.height)))
@@ -289,6 +289,23 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					}
 					mu.Lock()
 					t.Fatalf("waiting for %s: %v\npage: %s\nwork requests: %q\nerrors: %q", sel, err, text, paths, errs)
+				}
+			}
+			waitFor := func(js string) {
+				t.Helper()
+				deadline := time.Now().Add(20 * time.Second)
+				for {
+					ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool]("Boolean("+js+")"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ok {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("waiting for %s", js)
+					}
+					time.Sleep(50 * time.Millisecond)
 				}
 			}
 			// settle waits until no animation runs, so a shot never catches a dialog mid-transition.
@@ -462,8 +479,69 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if err != nil || rl.Options != len(taskFiles) || !strings.HasPrefix(rl.Caption, fmt.Sprintf("%d items in ", len(taskFiles))) || !rl.Pressed {
 				t.Errorf("the radar = %+v, %v", rl, err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+			waitFor(`document.querySelector('.radar-toolbar .work-filters') && document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
+			if size.width >= 1100 {
+				waitFor(`(() => { var f = document.querySelector('.radar-frame').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return Math.abs(s.left-f.left) < 2 && p.width >= 350 && p.right <= f.right + 1 && s.bottom <= innerHeight - 20; })()`)
+			}
+			waitFor(`document.querySelectorAll('.radar-item').length === ` + fmt.Sprint(len(taskFiles)))
+			if size.mobile {
+				waitFor(`document.querySelector('.work-head').getBoundingClientRect().height < 180`)
+			}
+
+			if groups, err := chromedp.Run(ctx, chromedp.Evaluate[string](`Array.from(document.querySelectorAll('.radar-item-group')).map(g => g.dataset.state).join(',')`)); err != nil || groups != "in_review,in_progress,blocked,todo,backlog,done,unknown" {
+				t.Errorf("Items state order = %q, %v", groups, err)
+			}
+			waitFor(`document.querySelector('.radar-item [role=progressbar]') && document.querySelector('.radar-item-session')`)
+			waitFor(`document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
+			if size.name == "wide" {
+				waitFor(`document.querySelector('.radar-panel-wide .radar-items[open]') && getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2`)
+			} else {
+				waitFor(`!document.querySelector('.radar-panel-wide') && !document.querySelector('.radar-items').open`)
+			}
+			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
+			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`)
+			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
+			eval(`document.querySelector('.radar-scope').focus()`)
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
 				t.Fatal(err)
+			}
+			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-scope [aria-selected=true]').textContent.split(',')[0]`)
+			shot("radar-collapsed")
+			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
+			wait(".radar-toolbar-controls .work-filters")
+			shot("radar-open")
+			if size.name != "wide" {
+				eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-items').open = true`)
+				waitFor(`JSON.parse(localStorage.getItem('lab-ui-project-work-radar')).items === true`)
+				eval(`(() => { var p = document.querySelector('.radar-panel'), i = document.querySelector('.radar-items'); p.scrollTop += i.getBoundingClientRect().top - p.getBoundingClientRect().top - 12; })()`)
+				shot("radar-items")
+				eval(`document.querySelector('.radar-panel').scrollTop = 0`)
+			}
+
+			// A shared state filter narrows the radar and changes the active-filter badge.
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'blocked'; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').textContent.includes('· 1')`)
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
+			eval(`document.querySelector('.radar-full').click()`)
+			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
+			shot("radar-full-collapsed")
+			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
+			wait(".radar-max .work-filters")
+			shot("radar-full-open")
+			// Rebuilding page content replaces the filter nodes while the lifted frame stays connected.
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.focus(); s.value = 'in_review'; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelector('.radar-max .work-filters') && document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=true]') && document.activeElement.getAttribute('data-focus-key') === 'work-state' && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
+			eval(`document.querySelector('.radar-full').click()`)
+			waitFor(`!document.querySelector('.radar-max') && document.querySelector('.work .radar-frame')`)
+			eval(`document.querySelector('.radar-panel').open = true`)
+			if size.mobile {
+				wait(".radar-panel-body")
+			}
+			if got, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => { var b = document.querySelector('.radar-attention-item'); if (!b) return false; b.click(); return document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !document.querySelector('.radar-card').classList.contains('hidden'); })()`)); err != nil || !got {
+				t.Errorf("attention selection = %v, %v", got, err)
 			}
 			if shots != "" {
 				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
