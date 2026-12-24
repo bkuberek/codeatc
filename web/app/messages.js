@@ -311,9 +311,14 @@
     var loaded = [], next = '';
     var fresh = {}; // what was unread when this view first showed it
     var selected = {}; // the IDs of the selected messages
+    // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
+    // did not change: a dismiss replaces one card, and the rest of the page stays where it is.
+    var cards = {};
     var selection = {
       has: function (id) { return !!selected[id]; },
-      set: function (id, on) { if (on) selected[id] = true; else delete selected[id]; drawBar(); },
+      // A box changes its card in place, so the card drawn before no longer matches what it was drawn from: forget it,
+      // and the next redraw (Clear, a refresh) draws it again from the selection.
+      set: function (id, on) { if (on) selected[id] = true; else delete selected[id]; if (cards[id]) cards[id].sig = ''; drawBar(); },
     };
     host.appendChild(h('div', { class: 'page-head' }, title,
       h('div', { class: 'btn-row wrap' },
@@ -341,9 +346,6 @@
 
     function shown() { return loaded.filter(function (m) { return !waiting || m.needs_answer; }); }
 
-    // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
-    // did not change: a dismiss replaces one card, and the rest of the page stays where it is.
-    var cards = {};
     function cardFor(m) {
       var sig = JSON.stringify(m) + '|' + !!fresh[m.id] + '|' + !!selected[m.id] + '|' + U.ago(m.created_at);
       var had = cards[m.id];
