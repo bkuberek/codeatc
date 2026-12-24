@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -126,6 +127,15 @@ func (w *world) seedRadar() int {
 // screen readers, the card of the selected session, Enter opening it, and a still frame under reduced motion. With
 // ATC_BROWSER_SHOTS set it keeps a screenshot of each size and scheme, with and without the card.
 func TestTheSessionsRadarInABrowser(t *testing.T) {
+	cpuRate := 1
+	if raw := os.Getenv("ATC_BROWSER_CPU_THROTTLE"); raw != "" {
+		rate, err := strconv.Atoi(raw)
+		if err != nil || rate < 1 {
+			t.Fatal("ATC_BROWSER_CPU_THROTTLE must be a positive integer")
+		}
+		cpuRate = rate
+	}
+	t.Logf("browser CPU slowdown: %dx", cpuRate)
 	path := chromium(t)
 	w := newWorld(t)
 	live := w.seedRadar()
@@ -172,7 +182,10 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					viewport = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(2))
 				}
 				httpOnly := true
-				if err := chromedp.Do(ctx, viewport, media("no-preference"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+					_, err := cdp.Call(ctx, tg, emulation.SetCPUThrottlingRate, emulation.SetCPUThrottlingRateParams{Rate: float64(cpuRate)})
+					return err
+				}), viewport, media("no-preference"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
 					_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
 						Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 					return err
@@ -258,25 +271,46 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					t.Errorf("display groups = %s", got)
 				}
 				waitFor(`[...document.querySelectorAll('.radar-display-controls button')].every(b => b.getBoundingClientRect().height >= 38)`)
-				// Observe the actual canvas draw calls, rather than just the toggle's appearance.
-				if got := read(`(() => {
+				// Observe four consecutive rendered frames for each state. The click's immediate draw is not
+				// sufficient evidence, and frames without canvas draws must not make an off assertion pass.
+				read(`(() => {
 				  var ctx = document.querySelector('.radar-scope canvas').getContext('2d');
-				  var fill = ctx.fillText, conic = ctx.createConicGradient, words = [], sweeps = 0;
-				  ctx.fillText = function(text, ...args) { words.push(text); return fill.call(this, text, ...args); };
-				  ctx.createConicGradient = function(...args) { sweeps++; return conic.apply(this, args); };
-				  document.querySelector('[data-display=titles]').click();
-				  var hidden = words.length === 0;
-				  document.querySelector('[data-display=titles]').click();
-				  var visible = words.length > 0;
-				  sweeps = 0; document.querySelector('[data-display=sweep]').click();
-				  var off = sweeps === 0;
-				  document.querySelector('[data-display=sweep]').click();
-				  var on = sweeps > 0;
-				  ctx.fillText = fill; ctx.createConicGradient = conic;
-				  return String(hidden && visible && off && on);
-				})()`); got != "true" {
-					t.Errorf("display toggles did not change the drawing: %s", got)
+				  var fill = ctx.fillText, conic = ctx.createConicGradient, clear = ctx.clearRect;
+				  var p = window.__radarDrawing = { titles: 0, sweep: 0, draws: 0, stable: 0, samples: 0, counter: '', enabled: false, raf: 0 };
+				  ctx.fillText = function(...args) { p.titles++; return fill.apply(this, args); };
+				  ctx.createConicGradient = function(...args) { p.sweep++; return conic.apply(this, args); };
+				  ctx.clearRect = function(...args) { p.draws++; return clear.apply(this, args); };
+				  function sample() {
+				    if (p.counter) {
+				      var matches = p.draws > 0 && (p.enabled ? p[p.counter] > 0 : p[p.counter] === 0);
+				      p.stable = matches ? p.stable + 1 : 0;
+				      p.samples++;
+				      p.titles = p.sweep = p.draws = 0;
+				    }
+				    p.raf = requestAnimationFrame(sample);
+				  }
+				  p.raf = requestAnimationFrame(sample);
+				  p.stop = function() {
+				    cancelAnimationFrame(p.raf);
+				    ctx.fillText = fill; ctx.createConicGradient = conic; ctx.clearRect = clear;
+				    delete window.__radarDrawing;
+				  };
+				  return '';
+				})()`)
+				for _, step := range []struct {
+					name string
+					on   bool
+				}{{"titles", false}, {"titles", true}, {"sweep", false}, {"sweep", true}} {
+					read(fmt.Sprintf(`(() => {
+					  var p = window.__radarDrawing;
+					  p.counter = %q; p.enabled = %t;
+					  p.titles = p.sweep = p.draws = p.stable = p.samples = 0;
+					  document.querySelector('[data-display=%s]').click();
+					  return '';
+					})()`, step.name, step.on, step.name))
+					waitFor(`window.__radarDrawing.samples >= 4 && window.__radarDrawing.stable >= 4`)
 				}
+				read(`window.__radarDrawing.stop(), ''`)
 				waitFor(`(() => { var r = document.querySelector('.radar-toolbar-controls').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`)
 				shoot("")
 				read(`document.querySelector('[data-display=sweep]').click(), document.querySelector('[data-display=titles]').click(), ''`)
