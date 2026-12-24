@@ -449,3 +449,60 @@ func (s scopedProcs) Table(ctx context.Context) (*proc.Table, error) {
 	}
 	return proc.NewTable(procs), nil
 }
+
+// A real shell keeps the pane PID while it waits for a forked provider. The launch records that
+// shell, and discovery must attest the native owner's handoff rather than ending or duplicating the lane.
+func TestRealTmuxForkingWrapperHandsOffManagedOwner(t *testing.T) {
+	env := newTmuxEnv(t)
+	home := t.TempDir()
+	agent := filepath.Join(env.base, "bin", "claude")
+	copyExecutable(t, agent)
+	wrapper := filepath.Join(env.base, "launcher.sh")
+	mustWrite(t, wrapper, "#!/bin/sh\nenv "+fakeAgentEnv+"=1 "+agent+" &\nwait\n")
+	env.tmux("codeatc", "new-session", "-d", "-s", "example-worker", "/bin/sh", wrapper)
+	lane, launch := protocol.NewULID(), protocol.NewULID()
+	env.tmux("codeatc", "set-option", "-t", "example-worker", "@lab_lane", lane)
+	env.tmux("codeatc", "set-option", "-t", "example-worker", "@lab_launch", launch)
+	env.tmux("codeatc", "set-option", "-t", "example-worker", "@lab_generation", "1")
+	panePID, err := strconv.Atoi(env.output("codeatc", "list-panes", "-F", "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := waitForClaude(t, panePID)
+	if owner.PID == panePID {
+		t.Fatal("test did not fork a provider")
+	}
+	target := env.output("codeatc", "list-panes", "-F", "#{session_name}:#{window_id}.#{pane_id}")
+	registryFor(t, home, owner, "11111111-2222-4333-8444-555555555553", "/home/user/repo", "busy", target)
+	source := scoped(panePID)
+	table, err := source.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher, ok := table.Get(panePID)
+	if !ok {
+		t.Fatal("launcher missing")
+	}
+	cfg := discovery.Config{Home: home, StateDir: filepath.Join(home, "state"), TmuxTmpDir: env.base, UID: env.uid, Procs: source}
+	engine, err := discovery.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.NoteLaunch(discovery.Launch{LaunchID: launch, LaneID: lane, Generation: 1, Provider: protocol.ProviderClaude, PID: launcher.PID, ProcessStartedAt: launcher.StartedAt(), ProviderSessionID: "11111111-2222-4333-8444-555555555553"})
+	events := engine.Step(t.Context())
+	rows := rowsOf(t, events)
+	if len(rows) != 1 || rows[0].PID != owner.PID || string(rows[0].LaneID) != lane || rows[0].ReplacesProcess == nil || rows[0].ReplacesProcess.PID != launcher.PID {
+		t.Fatalf("forking launch lost its lane: %+v", rows)
+	}
+	everyEventIsUploadable(t, events)
+	engine.Flush()
+	again, err := discovery.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.NoteLaunch(discovery.Launch{LaunchID: launch, LaneID: lane, Generation: 1, Provider: protocol.ProviderClaude, PID: launcher.PID, ProcessStartedAt: launcher.StartedAt()})
+	after := rowsOf(t, again.Step(t.Context()))
+	if len(after) != 1 || after[0].ProcessKey() != rows[0].ProcessKey() || after[0].ReplacesProcess == nil || *after[0].ReplacesProcess != *rows[0].ReplacesProcess {
+		t.Fatalf("daemon restart lost wrapper handoff: %+v", after)
+	}
+}

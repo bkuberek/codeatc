@@ -78,6 +78,8 @@ type Input struct {
 	// Live holds the keys of sessions already known, so a daemon thread that stopped working stays a session
 	// until it is dormant.
 	Live map[string]bool
+	// BoundOwners keeps a previously proved Codex owner from becoming a wrapper during a transient lock loss.
+	BoundOwners map[protocol.ProcessKey]bool
 }
 
 // Unbound says a Codex TUI could not be bound to a thread.
@@ -139,9 +141,26 @@ func Join(in Input) []Session {
 		out = append(out, joinClaude(in, c))
 	}
 	out = append(out, joinCodex(in)...)
+	out = omitCodexWrappers(in, out)
 	unnest(in, out)
 	slices.SortFunc(out, func(a, b Session) int { return strings.Compare(a.Key, b.Key) })
 	return out
+}
+
+// omitCodexWrappers keeps the bound native descendant rather than an unbound Codex launcher.
+func omitCodexWrappers(in Input, sessions []Session) []Session {
+	return slices.DeleteFunc(slices.Clone(sessions), func(wrapper Session) bool {
+		if wrapper.Provider != protocol.ProviderCodex || wrapper.ProviderSessionID != "" || wrapper.Headless || in.BoundOwners[protocol.ProcessKey{PID: wrapper.Proc.PID, ProcessStartedAt: wrapper.Proc.StartedAt()}] {
+			return false
+		}
+		descendants := in.Table.Descendants(wrapper.Proc.PID)
+		for _, child := range sessions {
+			if child.Provider == protocol.ProviderCodex && !child.Headless && child.ProviderSessionID != "" && slices.Contains(descendants, child.Proc.PID) {
+				return true
+			}
+		}
+		return false
+	})
 }
 
 // unnest takes the pane away from an agent CLI that another session's process started (Claude Code's Bash tool
@@ -151,13 +170,15 @@ func Join(in Input) []Session {
 // TTY and the terminal kind unknown: every keyboard route (a message typed into the pane, a command, an answer, the
 // screen, an attach) finds no pane, and a message takes a route that does not touch the pane or is refused.
 // Another session's process is one of this cycle's sessions, or any Claude Code process (one without a registry
-// file is a session too, so a parent whose registry is unreadable for a moment still counts). A Codex process above
-// a Codex session is its wrapper, never its parent, so a Codex launch's native child stays the pane's session.
+// file is a session too, so a parent whose registry is unreadable for a moment still counts). A Codex ancestor
+// with a bound thread is a session too; an unbound Codex wrapper still lets its native child keep the pane.
 func unnest(in Input, sessions []Session) {
 	agents := make(map[int]string, len(sessions)+len(in.Claude))
+	boundCodex := make(map[int]bool)
 	for _, s := range sessions {
 		if !s.Headless {
 			agents[s.Proc.PID] = s.Provider
+			boundCodex[s.Proc.PID] = s.Provider == protocol.ProviderCodex && (s.ThreadID != "" || in.BoundOwners[protocol.ProcessKey{PID: s.Proc.PID, ProcessStartedAt: s.Proc.StartedAt()}])
 		}
 	}
 	for _, c := range in.Claude {
@@ -169,7 +190,7 @@ func unnest(in Input, sessions []Session) {
 			continue
 		}
 		for _, a := range in.Table.Ancestors(s.Proc.PID, MaxAncestors) {
-			if provider, ok := agents[a.PID]; ok && (provider != protocol.ProviderCodex || s.Provider != protocol.ProviderCodex) {
+			if provider, ok := agents[a.PID]; ok && (provider != protocol.ProviderCodex || s.Provider != protocol.ProviderCodex || boundCodex[a.PID]) {
 				s.Pane, s.TTY, s.TerminalKind = nil, "", protocol.TerminalUnknown
 				break
 			}

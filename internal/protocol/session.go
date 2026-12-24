@@ -33,6 +33,8 @@ type SessionRow struct {
 	ProcessStartedAt  int64      `json:"process_started_at"`
 	ClientPID         int        `json:"client_pid,omitempty"`
 	ProviderSessionID string     `json:"provider_session_id,omitempty"`
+	// ReplacesProcess attests a verified managed owner handoff, never a nested session.
+	ReplacesProcess *ProcessKey `json:"replaces_process,omitempty"`
 	// ProjectID is the project registry ID that the working directory resolves to, when it does.
 	ProjectID string `json:"project_id,omitempty"`
 
@@ -100,6 +102,12 @@ func (r SessionRow) Validate() error {
 	case r.ProjectID != "" && !ValidULID(r.ProjectID):
 		return errors.New("project_id is a ULID")
 	}
+	if previous := r.ReplacesProcess; previous != nil {
+		if previous.PID < 1 || previous.ProcessStartedAt < 1 || *previous == r.ProcessKey() ||
+			r.Kind != KindManaged || !ValidULID(r.LaunchID) || !r.TmuxConsole || r.State == StateEnded {
+			return errors.New("replaces_process needs a distinct valid process key and a live managed console launch")
+		}
+	}
 	for _, w := range r.Warnings {
 		if !ValidWarning(w) {
 			return errors.New("warnings holds a malformed code")
@@ -111,8 +119,8 @@ func (r SessionRow) Validate() error {
 // ProcessKey is the identity of an observed session: (pid, process start time). The machine is the
 // caller's. The start time guards against PID reuse.
 type ProcessKey struct {
-	PID              int
-	ProcessStartedAt int64
+	PID              int   `json:"pid"`
+	ProcessStartedAt int64 `json:"process_started_at"`
 }
 
 // ProcessKey returns the row's process key.

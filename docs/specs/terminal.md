@@ -375,6 +375,10 @@ Serializing Codex launches per working directory makes step 2 unambiguous for ma
 
 `atcd` polls every second for up to 120 seconds, and a hit in step 2 checks the writer lock once more before it binds, because Codex takes the lock as it writes the rollout. The writer lock is looked for under its real path (`lsof` and `/proc` name files by real path). A rollout counts for this launch when its `session_meta` carries the launch's working directory (compared by real path) and a timestamp from 2 seconds before the launch on. The lane of a launch that ends while `atcd` still looks stops the polling.
 
+The initial pane PID can be a launcher or wrapper. Exec preserves that PID and its start time. A forking wrapper, or a provider that forks a replacement while keeping the managed pane, uses the verified process handoff in [session-discovery.md](./session-discovery.md#merge-algorithm); discovery must not end the lane for the replaced process. On daemon startup, the terminal handler replays the live launch ledger into `NoteLaunch`, including launch ID and original pane process key, so discovery can prove an existing wrapper handoff even when its older lane cache lacks pane metadata. An already persisted handoff wins over this original launch note. Relaunch, resume, and standing-session restarts go through `RelaunchSession`, which clears the previous PID and process start time before the new launch reports.
+
+Discovery can observe the provider working before `session.launch_started` is journaled. The console accepts the provider-derived state after the launch fact even when its task timestamp is older than that fact, as [worker-protocol.md](./worker-protocol.md) specifies.
+
 Process start times, which guard every PID, come from the process table that session discovery reads: `ps` on macOS and `/proc/<pid>/stat` (field 22, plus boot time) on Linux, through `internal/discovery/proc`. A launch and the row discovery reports for the same process then agree on its key (`pid`, `process_started_at`), which the console's unique process index and `NoteLaunch` depend on; a start time from another source, such as `kern.proc.pid`, differs by the second that `ps` rounds to. After a launch, `atcd` calls `Engine.NoteLaunch` through the small `terminal.Discovery` interface (`atcd run` builds the discovery source first and gives the handler an adapter over `discover.Source.NoteLaunch`; a daemon given another source, as tests do, has a handler with no `Discovery`), so a managed Claude session binds with method `flag` before its registry file appears. A launch that `atcd` finds in tmux after a crash (step 2) is reported again with its process, and its provider session ID is left to discovery, because the UUID was only in `atcd`'s memory.
 
 ## Attach relay
@@ -458,7 +462,7 @@ Stopping ends the provider process. What else it removes depends on whether the 
 Managed session, `mode: "graceful"`:
 
 1. Read the pane. If it is already dead, skip to step 4.
-2. Send `SIGTERM` to the pane's current process, only after checking that its PID and start time still match, as RopeShift's `Signal` checks the live PID.
+2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or a descendant of that root on the managed lane; a forking launch wrapper can retain the root PID after an owner handoff. An unrelated process is never signaled.
 3. Wait 10 seconds; if it is still alive, send `SIGKILL` and wait 2 more seconds.
 4. Report `session.stopped` with `mode`, `end_reason` (`exited` if it was already dead, `stopped` after `SIGTERM`, `killed` after `SIGKILL`), the exit code and the signal. The console ends the lane on this event.
 5. Run `kill-session` on the session whose `@lab_lane` is the lane, addressed by the tmux session ID found when the stop began, so a rename during the stop changes nothing; a missing session is not an error.

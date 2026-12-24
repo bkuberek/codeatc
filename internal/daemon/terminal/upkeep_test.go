@@ -141,6 +141,10 @@ func TestARestartOfLabdLeavesTheSessionsRunningAndReportsNothingGone(t *testing.
 	started := r.launched(item)
 
 	again := newRigOn(t, r)
+	notes := again.discovery.noted()
+	if len(notes) != 1 || notes[0].LaunchID != item.LaunchID || notes[0].PID != started.PID || notes[0].ProcessStartedAt != started.ProcessStartedAt {
+		t.Fatalf("restart did not restore launch identity: %+v", notes)
+	}
 	time.Sleep(500 * time.Millisecond)
 	if got := again.events.all(); len(got) != 0 {
 		t.Errorf("a restart reported %+v", got)

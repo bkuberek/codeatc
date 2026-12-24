@@ -82,6 +82,13 @@ func (h *Handler) Bind(ctx context.Context, host daemon.HandlerHost) error {
 		h.cfg.Logger.Warn("launches.json", "error", err)
 	}
 	h.ledger = led
+	if h.cfg.Discovery != nil {
+		for _, entry := range led.all() {
+			if entry.State == stateLive {
+				h.cfg.Discovery.NoteLaunch(Launch{LaunchID: entry.LaunchID, LaneID: entry.LaneID, Generation: entry.Generation, Provider: entry.Provider, PID: entry.PID, ProcessStartedAt: entry.ProcessStartedAt})
+			}
+		}
+	}
 	if err := h.loadShells(); err != nil {
 		return err
 	}
