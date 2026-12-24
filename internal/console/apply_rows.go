@@ -190,6 +190,9 @@ func (a *applier) resolve(ctx context.Context, tx *store.Tx, row protocol.Sessio
 		case err == nil && s.Live() && row.Provider != "" && row.Provider != s.Provider:
 			return store.Session{}, false, false, nil, refuse("the row is of a %s process, and the lane runs %s", row.Provider, s.Provider)
 		case err == nil && s.Live():
+			if s.PID != nil && s.ProcessStartedAt != nil && (*s.PID != row.PID || *s.ProcessStartedAt != row.ProcessStartedAt) {
+				return store.Session{}, false, false, nil, refuse("the row is of another process than the lane")
+			}
 			return s, true, true, nil, nil
 		case err == nil && s.Kind == store.KindManaged && outlived(s, row):
 			orphan = &s
@@ -299,6 +302,13 @@ func (a *applier) advance(ctx context.Context, tx *store.Tx, s store.Session, ro
 				return s, err
 			}
 		}
+	}
+	// The launch fact can arrive after discovery already observed this provider state. Its timestamp
+	// describes reporting, not a newer provider transition, so it cannot pin the lane at starting.
+	if s.State == store.StateStarting && deref(s.StateSource) == store.StateSourceProcess &&
+		(row.State == protocol.StateWorking || row.State == protocol.StateIdle || row.State == protocol.StateWaitingForInput) &&
+		(row.StateSource == protocol.SourceRegistry || row.StateSource == protocol.SourceTranscript || row.StateSource == protocol.SourceRollout) {
+		row.StateAt = max(row.StateAt, s.StateAt+1)
 	}
 	newer := row.StateAt > s.StateAt || (!a.snapshot && row.StateAt == s.StateAt)
 	if row.State != s.State && newer {

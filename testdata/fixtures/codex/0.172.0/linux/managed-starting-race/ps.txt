@@ -1,0 +1,1 @@
+100	1	Sat Nov  8 17:26:12 2025	pts/0	codex	--no-daemon

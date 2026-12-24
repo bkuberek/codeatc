@@ -151,13 +151,15 @@ func Join(in Input) []Session {
 // TTY and the terminal kind unknown: every keyboard route (a message typed into the pane, a command, an answer, the
 // screen, an attach) finds no pane, and a message takes a route that does not touch the pane or is refused.
 // Another session's process is one of this cycle's sessions, or any Claude Code process (one without a registry
-// file is a session too, so a parent whose registry is unreadable for a moment still counts). A Codex process above
-// a Codex session is its wrapper, never its parent, so a Codex launch's native child stays the pane's session.
+// file is a session too, so a parent whose registry is unreadable for a moment still counts). A Codex ancestor
+// with a bound thread is a session too; an unbound Codex wrapper still lets its native child keep the pane.
 func unnest(in Input, sessions []Session) {
 	agents := make(map[int]string, len(sessions)+len(in.Claude))
+	boundCodex := make(map[int]bool)
 	for _, s := range sessions {
 		if !s.Headless {
 			agents[s.Proc.PID] = s.Provider
+			boundCodex[s.Proc.PID] = s.Provider == protocol.ProviderCodex && s.ThreadID != ""
 		}
 	}
 	for _, c := range in.Claude {
@@ -169,7 +171,7 @@ func unnest(in Input, sessions []Session) {
 			continue
 		}
 		for _, a := range in.Table.Ancestors(s.Proc.PID, MaxAncestors) {
-			if provider, ok := agents[a.PID]; ok && (provider != protocol.ProviderCodex || s.Provider != protocol.ProviderCodex) {
+			if provider, ok := agents[a.PID]; ok && (provider != protocol.ProviderCodex || s.Provider != protocol.ProviderCodex || boundCodex[a.PID]) {
 				s.Pane, s.TTY, s.TerminalKind = nil, "", protocol.TerminalUnknown
 				break
 			}
