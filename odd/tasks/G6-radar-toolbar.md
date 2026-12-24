@@ -20,6 +20,8 @@ Attention rows select their blips. Work cards reuse the existing request Answer 
 
 The follow-up radar and Work browser checks pass at 2560×1300, 1440×900, and 390×844, in normal and full-screen modes. Toggle text measures 9.66:1 off and 10.50:1 on in both themes, with borders at least 4.98:1 against the toolbar. The 1,000-blip/row update takes about 30 ms and retains 62 frames per second in the local check.
 
+The toggle drawing check samples canvas calls over four consecutive rendered animation frames after each change, resetting counters between Titles off/on and Sweep off/on. Frames without a canvas draw do not count as evidence that a toggle is off. The observer restores the canvas methods and cancels its animation-frame callback afterward. This replaces a synchronous click-and-read assertion that could run before the next redraw. `TestTheSessionsRadarInABrowser` passes with `-count=10` at the default CPU rate and again with `ATC_BROWSER_CPU_THROTTLE=4`, covering 60 viewport/theme cases in each mode. `ATC_BROWSER_CPU_THROTTLE` sets a positive integer CPU slowdown for repeated Sessions radar checks.
+
 Browser validation covers state-group order, all shown rows and their progress/session indicators, bidirectional row/blip selection, remembered Items expansion, two panel columns, bounded scrolling with 1,000 items, distinct toggle states, display preference defaults and restoration, actual canvas draw calls for Sweep and Titles, shared filters and counts, control placement and restoration, full-screen redraws and persistence, attention selection, responsive layout, and screenshots at wide desk, standard desk, and phone sizes.
 
 ## Not done
