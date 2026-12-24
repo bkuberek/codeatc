@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -296,8 +297,13 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// The cards that did not change are kept, not rebuilt: mark the first one and find it again after the redraw.
 	eval(`document.querySelector('article.message').dataset.kept = 'yes'; 'ok'`)
 	mark = w.rec.count()
-	eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return b.textContent==='Dismiss';});
-		var x=b[Math.floor(b.length/2)];var r=x.getBoundingClientRect();document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).click();return 'ok';})()`)
+	target := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return b.textContent==='Dismiss';});
+		var x=b[Math.floor(b.length/2)];var card=x.closest('article.message');var body=card.querySelector('.body').textContent;
+		if(!card.classList.contains('unread'))return 'not new: '+body;
+		var r=x.getBoundingClientRect();document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).click();return body;})()`)
+	if strings.HasPrefix(target, "not new: ") {
+		t.Fatalf("the card to dismiss is not drawn as new: %s", target)
+	}
 	reread := false
 	for range 60 {
 		for _, s := range w.rec.since(mark) {
@@ -314,6 +320,11 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	after := eval(`String(Math.round(window.scrollY))`)
 	if !reread || after == "0" || after != before {
 		t.Errorf("after Dismiss the page is at scrollY %s (reread %t), want %s", after, reread, before)
+	}
+	// The dismissed card loses its new ring and its needs-answer border at once, not after a reload.
+	if got := eval(`(function(){var c=[].filter.call(document.querySelectorAll('article.message'),function(a){return a.querySelector('.body').textContent===` + strconv.Quote(target) + `;})[0];
+		return c ? c.className : 'missing';})()`); got == "missing" || strings.Contains(got, "unread") || strings.Contains(got, "needs-answer") {
+		t.Errorf("the dismissed card's classes = %q, want neither unread nor needs-answer", got)
 	}
 	if got := eval(`String(!!document.querySelector('article.message[data-kept="yes"]'))`); got != "true" {
 		t.Errorf("after Dismiss the unchanged cards were rebuilt")

@@ -223,7 +223,10 @@
     var waits = Sel.awaiting(m);
     var sel = waits ? opts.selection : null;
     var picked = !!(sel && sel.has(m.id));
-    function closeAs(as) { return function () { mark([m.id], as).then(function (ok) { if (ok) onChange(); }); }; }
+    // settled drops a message the owner just answered or closed from the view's new ones, so its card loses the new
+    // ring at once instead of after a reload.
+    function settled() { if (opts.fresh) delete opts.fresh[m.id]; onChange(); }
+    function closeAs(as) { return function () { mark([m.id], as).then(function (ok) { if (ok) settled(); }); }; }
     var card = h('article', { class: 'message' + (m.needs_answer ? ' needs-answer' : '') + (mine ? ' mine' : '') + (fresh ? ' unread' : '') + (picked ? ' selected' : '') },
       h('header', null,
         sel ? h('input', { type: 'checkbox', class: 'pick', checked: picked, 'aria-label': 'Select this message from ' + party(m.from),
@@ -241,7 +244,7 @@
       m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
       h('footer', { class: 'btn-row wrap' },
-        Sel.canReply(m) && !opts.noReply ? h('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) onChange(); }); } }) : null,
+        Sel.canReply(m) && !opts.noReply ? h('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) settled(); }); } }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Mark answered', title: 'You answered it elsewhere, such as in the session\'s terminal', onclick: closeAs('answered') }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Dismiss', title: 'It needs no answer', onclick: closeAs('dismissed') }) : null,
         m.approval_pending ? UI.link('#/approvals', 'Decide in Approvals', 'btn small') : null,
@@ -380,14 +383,14 @@
       bar.appendChild(h('button', { class: 'btn small select-clear', type: 'button', text: 'Clear', onclick: function () { selected = {}; draw(); } }));
       bar.appendChild(h('div', { class: 'btn-row wrap' },
         h('button', { class: 'btn small primary', type: 'button', text: 'Answer together', disabled: !s.canAnswer, title: s.why || null,
-          onclick: function () { answerDialog(s.messages).then(function (res) { if (res) { selected = {}; load(); } }); } }),
+          onclick: function () { answerDialog(s.messages).then(function (res) { if (res) { s.ids.forEach(function (id) { delete fresh[id]; }); selected = {}; load(); } }); } }),
         h('button', { class: 'btn small', type: 'button', text: 'Mark answered', disabled: !s.canMark, onclick: function () { closeSelected(s.ids, 'answered'); } }),
         h('button', { class: 'btn small', type: 'button', text: 'Dismiss', disabled: !s.canMark, onclick: function () { closeSelected(s.ids, 'dismissed'); } })));
       if (s.why) bar.appendChild(h('p', { class: 'help', text: s.why }));
     }
 
     function closeSelected(ids, as) {
-      mark(ids, as).then(function (ok) { if (ok) { selected = {}; load(); } });
+      mark(ids, as).then(function (ok) { if (ok) { ids.forEach(function (id) { delete fresh[id]; }); selected = {}; load(); } });
     }
 
     // load reads the inbox again, as many messages as the view has loaded (the older pages too), so a live refresh
