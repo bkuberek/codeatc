@@ -183,7 +183,7 @@
           { name: 'save_settings', label: '', type: 'custom', node: h('div', { class: 'field check' }, saveSettings, h('label', { for: 'start-save-settings', text: 'Save as the project’s settings for a new coordinator' })), get: function () { return saveSettings.checked; }, mount: fixProvider },
           { name: 'name', label: 'Session name', placeholder: p.slug + '-coordinator',
             help: 'Claude Code shows it, and Remote Control uses it. Blank: ' + (restart ? 'the name it had.' : p.slug + '-coordinator-<lane>.') },
-          { name: 'directory', label: 'Working directory', value: LL.coordinatorDirectory(p, machines, both[2].settings, lane, function (repo, machine) { return defaultCheckoutPath(repo.repo_url, machineHome(machine)); }), placeholder: '/home/user/development/workspace',
+          { name: 'directory', label: 'Working directory', placeholder: LL.coordinatorDirectory(p, machines, both[2].settings, lane, function (repo, machine) { return defaultCheckoutPath(repo.repo_url, machineHome(machine)); }),
             help: restart ? 'An absolute path on the coordinator’s machine, used as it is. Blank: where it ran last.' : 'An absolute path on the coordinator’s machine, used as it is. Blank: the home repository’s checkout.' },
           resumeField ? { name: 'resume', label: '', type: 'custom', node: resumeField, get: function () { return resume.checked && !resume.disabled; } } : null,
           { name: 'prompt', label: '', type: 'custom', node: promptField, get: function () { return send.checked ? text.value.trim() : ''; } },

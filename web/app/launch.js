@@ -100,22 +100,26 @@
     return 'Relaunch ' + (req.handle || req.lane_id || 'the worker') + ' as generation ' + ((req.generation || 0) + 1);
   }
 
-  function effortValues(provider) {
+  function effortValues(provider, current) {
     var values = ['low', 'medium', 'high', 'xhigh', 'max'];
     if (provider === 'codex') values = values.concat(['ultra']);
+    if (provider === 'codex' && current && values.indexOf(current) < 0) values.push(current);
     return values;
   }
 
   function coordinatorDirectory(project, machines, settings, lane, defaultPath) {
-    if (lane && (lane.cwd || lane.launch_directory)) return lane.cwd || lane.launch_directory;
+    if (lane && (lane.launch_directory || lane.cwd)) return lane.launch_directory || lane.cwd;
+    machines = machines.filter(function (m) { return !m.revoked_at; }).slice().sort(function (a, b) { return a.id < b.id ? -1 : a.id > b.id ? 1 : 0; });
     var home = (project.repositories || []).filter(function (r) { return r.home || r.id === project.home_repository_id || r.slug === project.home_repository; })[0];
     if (!home) return '';
     var checkouts = home.checkouts || [];
-    var machine = project.coordinator_machine_id || (settings || {}).default_coordinator_machine;
+    var machine = [project.coordinator_machine_id, (settings || {}).default_coordinator_machine].filter(function (id) {
+      return id && machines.some(function (m) { return m.id === id || m.name === id; });
+    })[0];
     if (!machine && machines.length === 1) machine = machines[0].id;
-    var chosen = machine ? checkouts.filter(function (c) { return c.machine_id === machine || c.machine === machine; })[0] : checkouts[0];
+    var chosen = machine ? checkouts.filter(function (c) { return c.machine_id === machine || c.machine === machine; })[0] : machines.map(function (m) { return checkouts.filter(function (c) { return c.machine_id === m.id || c.machine && c.machine === m.name; })[0]; }).filter(Boolean)[0];
     if (chosen) return chosen.path;
-    var target = machines.filter(function (m) { return m.id === machine || m.name === machine; })[0];
+    var target = machine && machines.filter(function (m) { return m.id === machine || m.name === machine; })[0];
     return target && defaultPath ? defaultPath(home, target) : '';
   }
 
@@ -137,15 +141,15 @@
 
   function effortField(provider, value, name, providerName, label) {
     return { name: name || 'effort', label: label || 'Effort', type: 'select', value: value || '',
-      options: [['', 'the CLI’s default']].concat(effortValues(provider).map(function (v) { return [v, v]; })),
+      options: [['', 'the CLI’s default']].concat(effortValues(provider, value).map(function (v) { return [v, v]; })),
       mount: function (host, control) {
         followProvider(host, providerName, provider, function (p) {
           var selected = control.value;
           U.clear(control);
-          [['', 'the CLI’s default']].concat(effortValues(p).map(function (v) { return [v, v]; })).forEach(function (v) {
+          [['', 'the CLI’s default']].concat(effortValues(p, selected).map(function (v) { return [v, v]; })).forEach(function (v) {
             control.appendChild(h('option', { value: v[0], text: v[1], selected: selected === v[0] }));
           });
-          if (effortValues(p).indexOf(selected) < 0) control.value = '';
+          if (effortValues(p, selected).indexOf(selected) < 0) control.value = '';
         });
       },
     };
