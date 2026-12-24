@@ -809,6 +809,7 @@
           h('div', { class: 'settings-save-actions' }, error, count, discard, save));
         form.appendChild(saveBar);
         host.appendChild(h('div', { class: 'settings-layout' }, nav, form));
+        if (root.LabNotifications) root.LabNotifications.render(host, p.id);
         saveObserver = new root.ResizeObserver(function () {
           host.style.setProperty('--settings-save-height', saveBar.getBoundingClientRect().height + 'px');
         });
@@ -1006,6 +1007,7 @@
         var queued = root.LabLaunch.queuePanel(r[5].entries, load);
         if (queued) body.appendChild(queued);
         if (approvals.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
+        if (root.LabNotifications) root.LabNotifications.render(body, p.id);
         body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
         sessionsList.setContext(ctx);
         coordinatorLane = p.coordinator_lane_id || '';

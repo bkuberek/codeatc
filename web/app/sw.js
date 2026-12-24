@@ -100,3 +100,32 @@ self.addEventListener('fetch', function (event) {
   if (url.search || !STATIC.test(url.pathname)) return;
   event.respondWith(shell(request));
 });
+
+// Push payloads are self-contained; receiving an alert never calls the private API.
+self.addEventListener('push', function (event) {
+  var data;
+  try { data = event.data.json(); } catch (e) { return; }
+  if (!data || typeof data.body !== 'string' || typeof data.id !== 'string') return;
+  var route = safeNotificationURL(data.url);
+  event.waitUntil(self.registration.showNotification('CodeATC', {
+    body: Array.from(data.body).slice(0, 240).join(''), tag: data.id,
+    icon: '/ui/brand/icon-192.png', data: { url: route },
+  }));
+});
+function safeNotificationURL(raw) {
+  try {
+    var url = new URL(raw || '/', self.location.origin);
+    if (url.origin === self.location.origin && url.pathname === '/' && !url.search &&
+      (!url.hash || url.hash === '#/inbox' || url.hash === '#/approvals')) return url.href;
+  } catch (e) { /* Fall back to the console root. */ }
+  return self.location.origin + '/';
+}
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  var url = safeNotificationURL((event.notification.data || {}).url);
+  event.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(function (clients) {
+    var client = clients.find(function (c) { return new URL(c.url).origin === self.location.origin; });
+    if (client) return client.navigate(url).then(function (c) { return c ? c.focus() : self.clients.openWindow(url); }, function () { return self.clients.openWindow(url); });
+    return self.clients.openWindow(url);
+  }));
+});

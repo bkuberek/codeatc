@@ -340,7 +340,7 @@ func (m *Module) giveUp(ctx context.Context, spec standing, current store.Sessio
 	if failure != nil {
 		last += ", " + describeFailure(*failure)
 	}
-	m.notifyOwner(ctx, fmt.Sprintf("%s (lane:%s) ended again after %d restarts in the last hour (last end: %s), "+
+	m.notifyOwnerOperational(ctx, current, fmt.Sprintf("%s (lane:%s) ended again after %d restarts in the last hour (last end: %s), "+
 		"so the console stopped restarting it. Restart it from the project page once the cause is fixed.",
 		spec.title(), current.LaneID, restarts, last))
 }

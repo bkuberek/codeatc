@@ -24,7 +24,7 @@
     var editing = false;
 
     function load() {
-      if (editing) return Promise.resolve();
+      if (editing || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
       return Promise.all([API.settings(), API.machines()]).then(function (r) {
         var restore = UI.captureState(body);
         U.clear(body);
@@ -32,6 +32,7 @@
         body.appendChild(consolePanel(r[0], live));
         body.appendChild(machinesPanel(r[0], live));
         body.appendChild(thisConsolePanel(r[0]));
+        if (root.LabNotifications) root.LabNotifications.render(body);
         restore();
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }

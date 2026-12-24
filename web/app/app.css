@@ -1160,3 +1160,14 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 @media (max-width: 720px) {
   dialog.file-drawer { inset: auto 0 0; width: 100%; height: 88dvh; max-height: 88dvh; border-radius: 1rem 1rem 0 0; padding: 1rem; padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
 }
+
+/* Notification setup shares the Settings controls at phone widths. */
+.notifications { margin-block: 2rem; min-width: 0; }
+.notification-destination, .notification-device { border-bottom: 1px solid var(--border); padding-block: 1rem; overflow-wrap: anywhere; }
+.notification-editor { margin-block: 1rem; max-width: 44rem; }
+.notifications input, .notifications select { max-width: 100%; box-sizing: border-box; }
+.notifications .field { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .7rem; }
+.notifications .field.check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: .7rem; }
+.notifications .field.check input { width: 20px; height: 20px; min-height: 0; flex: none; padding: 0; }
+.notifications, .notification-devices { scroll-margin-top: 90px; }
+@media (max-width: 600px) { .notifications .btn-row { flex-wrap: wrap; } .notifications .settings-form { width: 100%; } }

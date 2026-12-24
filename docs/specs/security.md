@@ -84,9 +84,9 @@ Both trust one person, the owner, and the machines that person enrolls.
   - `atcd` takes a caller on its local socket with a controlling terminal and no session among its ancestors for the owner (`internal/daemon/localsock/procs.go`, [Local socket](#local-socket)), and an agent can fake that: it starts a process outside its own tree and gives it a terminal (a new tmux server, `script`, `setsid` with a pseudo-terminal). So an owner-only action that persists is not reachable through that path: none of phase A's settings (`PATCH /v1/settings`, a machine's worker cap, a project's tracker, memory and brief template) has an `atc` command or an MCP tool, and each needs the owner's session in the browser. The kill switches follow it too: through `atc` that caller may only stop things (pause a project, stop its workers, turn hands-off on), and resuming a project or turning hands-off off needs the browser ([coordinators.md](./coordinators.md#kill-switches)), because a kill switch an agent could undo protects nothing. Proposal 0002's schedules follow it, by the owner's decision: a schedule is created, edited, paused, resumed, run and deleted only through the owner's browser routes, and `atc schedule` and the MCP tools only read ([schedules.md](./schedules.md#why-browser-only)). A schedule's actions never lift a switch either: none resumes a project or turns hands-off off, and a switch that is on skips the run. Owner requests follow it too: the owner answers a request only on the browser's Approvals page, and every socket route of requests refuses the owner at a terminal, because an answer is the owner's decision, which an agent that passes for the owner would otherwise make for itself ([owner-requests.md](./owner-requests.md#checks)).
   - The sessions reach the console only as their machine, through `atcd`'s credential, with the same limits as in a fleet.
   - Other OS accounts on a shared machine reach loopback too, so `local` access is for a machine with one user, and the docs say so.
-  - The console's files (its data directory, and in phase B its SQLite database and backups) are mode 0600 in a 0700 directory. The agents run as the same user and could read them, so the database holds the token's digest only, never the token, and no other credential.
+  - The console's files (its data directory, and in phase B its SQLite database and backups) are mode 0600 in a 0700 directory. The agents run as the same user and could read them, so the database holds the token's digest only, never the token, and only authenticated-encrypted notification credentials under a separately protected master key.
 
-The console sends nothing to its authors in either mode. It connects only to its own database and, through `atcd`, to the collector an owner configures for telemetry.
+The console sends nothing to its authors in either mode. It connects to its database, owner-configured notification destinations, and, through `atcd`, the collector the owner configures for telemetry.
 
 ### Sign-in and sessions
 
@@ -213,6 +213,10 @@ These guardrails replace account isolation:
 ## Audit
 
 Every owner action, launch, stop, message, approval, limit refusal, and kill switch is an event in the append-only `events` table ([data model](./data-model.md)). Events keep their actor: the owner, a coordinator lane, a worker lane, or a daemon.
+
+## Notification credentials
+
+Recoverable notification secrets are the exception to digest-only authentication storage: AES-256-GCM ciphertext in the database, fresh nonces, and record/provider/key-version associated data. Versioned 32-byte keys live in `notification-keys.json` (0600) inside the 0700 console data directory, separately backed up. Never derive keys from owner credentials. Missing, corrupt, or insecure key files fail closed; never replace a lost key when encrypted records exist. Rotation and restoration follow [deployment.md](./deployment.md#notification-master-key). Same-OS-user access can read both key and database and remains outside this protection. Only owner browser routes manage destinations; no secret is revealed after saving. Outbound validation, explicit private-host permission, metadata refusal, and sanitized errors follow [notifications.md](./notifications.md#storage-and-outbound-security).
 
 ## Open questions
 

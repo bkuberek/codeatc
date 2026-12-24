@@ -214,6 +214,7 @@
       head, detail, root.LabFiles ? root.LabFiles.node(r.attachments, r.asker ? { lane: r.asker.lane_id } : null) : null, asker, esc ? h('p', { class: 'req-escalation' }, h('strong', { text: esc.title }), esc.text ? [' · ', linked(esc.text)] : null) : null,
       coordinator, times, foot);
     if (opts.expand) node.classList.add('focus');
+    if (root.LabNotifications && r.state === 'at_owner') root.LabNotifications.observeAttention(node, 'request', r.id);
 
     // linked shows text with its URLs as links that open in a new tab (markdown.js, linkText).
     function linked(t) { return root.LabMarkdown.linkFragment(t, null, null); }

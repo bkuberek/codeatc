@@ -1,0 +1,117 @@
+//go:build browser
+
+package browser
+
+import (
+	"context"
+	"crypto/ecdh"
+	"crypto/rand"
+	"encoding/base64"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/console/notifications"
+	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/network"
+	"github.com/chromedp/chromedp"
+)
+
+func TestNotificationsSettingsAndDevices(t *testing.T) {
+	path := chromium(t)
+	for _, size := range []struct {
+		name          string
+		width, height int64
+	}{{"desk", 1440, 1000}, {"phone", 390, 844}} {
+		t.Run(size.name, func(t *testing.T) {
+			w := newWorld(t, notifications.New())
+			cookie := w.signIn()
+			var deliveries atomic.Int32
+			fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) { deliveries.Add(1); writer.WriteHeader(204) }))
+			defer fake.Close()
+			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(int(size.width), int(size.height)))
+			alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
+			defer cancelAlloc()
+			browser, cancelBrowser := chromedp.NewContext(alloc)
+			defer cancelBrowser()
+			ctx, cancel := context.WithTimeout(browser, 60*time.Second)
+			defer cancel()
+			httpOnly := true
+			err := chromedp.Do(ctx, chromedp.EmulateViewport(size.width, size.height), chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+				_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
+				return err
+			}), chromedp.Navigate(w.base+"/#/settings"), chromedp.WaitVisible(chromedp.CSS(".notifications h2")))
+			if err != nil {
+				t.Fatal(err)
+			}
+			eval := func(js string) {
+				t.Helper()
+				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			wait := func(js string) {
+				t.Helper()
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
+					body, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body.innerText`))
+					t.Fatalf("%v\n%s", err, body)
+				}
+			}
+			// Fill the public typed form and send Test to the local fake destination only.
+			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Add destination').click()`)
+			wait(`!!document.querySelector('.notification-editor')`)
+			secret := make([]byte, 32)
+			if _, err := rand.Read(secret); err != nil {
+				t.Fatal(err)
+			}
+			eval(fmt.Sprintf(`(()=>{const f=document.querySelector('.notification-editor');f.querySelector('[aria-label="Destination label"]').value='Example bridge';const p=f.querySelector('select');p.value='webhook';p.dispatchEvent(new Event('change'));f.querySelector('[aria-label="Destination URL"]').value=%q;f.querySelector('[aria-label="Signing secret"]').value=%q;Array.from(f.querySelectorAll('label')).find(l=>l.textContent.includes('Allow this host')).querySelector('input').checked=true;f.requestSubmit()})()`, fake.URL, base64.RawURLEncoding.EncodeToString(secret)))
+			wait(`Array.from(document.querySelectorAll('.notification-destination h3')).some(e=>e.textContent==='Example bridge')`)
+			eval(`document.querySelector('.notification-destination').scrollIntoView({block:'center'});Array.from(document.querySelectorAll('.notification-destination button')).find(b=>b.textContent==='Test').click()`)
+			wait(`document.body.innerText.includes('Test accepted by provider')`)
+			if deliveries.Load() != 1 {
+				t.Fatalf("fake deliveries=%d", deliveries.Load())
+			}
+			// Register a generated fake browser subscription. No permission or real push service is used.
+			pushKey, err := ecdh.P256().GenerateKey(rand.Reader)
+			if err != nil {
+				t.Fatal(err)
+			}
+			auth := make([]byte, 16)
+			if _, err := rand.Read(auth); err != nil {
+				t.Fatal(err)
+			}
+			eval(fmt.Sprintf(`fetch('/v1/notifications/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({label:'Example phone',subscription:{endpoint:'https://fcm.googleapis.com/fcm/send/example-alpha',keys:{p256dh:%q,auth:%q}}})}).then(r=>{if(!r.ok)throw new Error('device registration failed');location.hash='#/settings';LabNotifications.render(document.querySelector('.notifications').parentElement);document.querySelector('.notifications').remove()})`, base64.RawURLEncoding.EncodeToString(pushKey.PublicKey().Bytes()), base64.RawURLEncoding.EncodeToString(auth)))
+			wait(`Array.from(document.querySelectorAll('.notification-device strong')).some(e=>e.textContent==='Example phone')`)
+			wait(`document.documentElement.scrollWidth<=innerWidth+1`)
+			shot := func(name, selector string) {
+				t.Helper()
+				dir := os.Getenv("ATC_N2_SHOTS")
+				if dir == "" {
+					return
+				}
+				if err := os.MkdirAll(dir, 0755); err != nil {
+					t.Fatal(err)
+				}
+				eval(`document.querySelector(` + fmt.Sprintf("%q", selector) + `).scrollIntoView({block:'start'})`)
+				wait(`document.getAnimations().every(a=>a.playState!=='running')`)
+				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err = os.WriteFile(filepath.Join(dir, "notifications-"+size.name+"-"+name+".png"), png, 0644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			shot("settings", ".notifications")
+			shot("devices", ".notification-devices")
+			eval(`Array.from(document.querySelectorAll('.notification-device button')).find(b=>b.textContent==='Revoke device').click()`)
+			wait(`document.body.innerText.includes('No devices registered.')`)
+		})
+	}
+}

@@ -181,6 +181,28 @@ RETURNING `+eventCols,
 	if len(evs) == 0 {
 		return Event{}, false, nil
 	}
+	if e.Type == "session.launch_failed" || e.Type == "launch.dequeued" {
+		project := ""
+		eligible := e.Type == "session.launch_failed"
+		if e.Type == "launch.dequeued" {
+			var d struct {
+				Reason string `json:"reason"`
+			}
+			_ = json.Unmarshal(data, &d)
+			eligible = d.Reason == "expired"
+			project = e.Subject.ID
+		} else {
+			var p *string
+			if err := q.db.QueryRow(ctx, `SELECT project_id FROM sessions WHERE lane_id=$1`, e.Subject.ID).Scan(&p); err == nil && p != nil {
+				project = *p
+			}
+		}
+		if eligible && project != "" {
+			if err := q.enqueueNotification(ctx, "notice", id, e.Type, project); err != nil {
+				return Event{}, false, err
+			}
+		}
+	}
 	return evs[0], true, nil
 }
 

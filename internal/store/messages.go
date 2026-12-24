@@ -258,6 +258,9 @@ WHERE id = (SELECT machine_id FROM sessions WHERE lane_id = $1)`, m.ToLaneID, no
 			}
 		}
 	}
+	if err := q.enqueueOwnerMessage(ctx, out); err != nil {
+		return Message{}, false, err
+	}
 	return out, true, nil
 }
 

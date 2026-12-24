@@ -38,7 +38,7 @@
     var machine = req.machine || (ctx.machines.filter(function (m) { return m.id === req.machine_id; })[0] || {}).name;
     var pending = a.state === 'pending';
     var now = Date.now();
-    return h('article', { class: 'message' + (pending ? ' needs-answer' : '') },
+    var card = h('article', { class: 'message' + (pending ? ' needs-answer' : '') },
       h('header', null,
         h('strong', null, project ? UI.link('#/projects/' + project.id, project.slug) : U.shortId(a.project_id)),
         h('span', { class: 'sub', text: ' · ' + U.ago(a.created_at, now) + ' ago' }),
@@ -58,6 +58,8 @@
       pending ? h('footer', { class: 'btn-row' },
         h('button', { class: 'btn primary', type: 'button', text: 'Approve', onclick: function () { UI.run(API.decideApproval(a.id, true, '')).then(function (r) { if (r) { UI.toast(r.queued ? 'Approved. The launch is queued for room.' : 'Approved. The launch is on its way.'); onChange(); } }); } }),
         h('button', { class: 'btn danger-text', type: 'button', text: 'Deny', onclick: function () { denyDialog(a).then(function (r) { if (r) { UI.toast('Denied.'); onChange(); } }); } })) : null);
+    if (root.LabNotifications && pending) root.LabNotifications.observeAttention(card, 'approval', a.id);
+    return card;
   }
 
   function approvalList(approvals, ctx, onChange) {
