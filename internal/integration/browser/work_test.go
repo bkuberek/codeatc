@@ -30,6 +30,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/console/notifications"
 	"github.com/bkuberek/codeatc/internal/console/requests"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/console/webui"
@@ -72,7 +73,7 @@ func newWorkWorld(t *testing.T) *workWorld {
 	term := terminal.New()
 	msgs := messaging.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), work.New(work.WithTiming(10*time.Second, 2*time.Second, time.Second)), webui.New()))
+		console.WithModules(metrics.New(), notifications.New(), term, msgs, coordinators.New(term), requests.New(msgs), work.New(work.WithTiming(10*time.Second, 2*time.Second, time.Second)), webui.New()))
 	if err != nil {
 		t.Fatal(err)
 	}

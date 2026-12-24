@@ -80,6 +80,10 @@ The inventory covers `web/app/`, including dynamically generated controls and bu
 
 Screenshots use `ATC_BROWSER_SHOTS` and cover desktop and phone layouts of Sessions, a session, the project overview, Repositories, Folders, Work, a machine, Inbox, runtime Settings, notification destinations, Files, roles, and terminal actions. The post-commit hygiene check is required before pushing.
 
+## Project screenshot follow-up
+
+The initial project screenshot fixture registered no notification module, so `GET /v1/notifications` returned 404 and its notification section displayed "no such route". Register the real notification module in the fixture. The icon browser test now rejects project errors and requires both read-only resource summaries before capture. Project screenshots capture the full page so the summaries below the session and activity panels are visible. A regression run first reproduced the missing notification route on both sizes; the corrected fixture and screenshots are verified on both sizes.
+
 ## Not done
 
 No migrations or API changes are needed. Actions whose meaning depends on their text remain readable as listed above.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -70,7 +71,11 @@ func TestConsoleIconActions(t *testing.T) {
 						t.Fatal(err)
 					}
 					wait(`document.fonts.status === 'loaded' && !document.getAnimations().some(a=>a.playState==='running' && a.effect?.getComputedTiming().iterations !== Infinity)`)
-					png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+					capture := chromedp.CaptureScreenshot()
+					if name == "project" {
+						capture = chromedp.FullScreenshot(90)
+					}
+					png, err := chromedp.Run(ctx, capture)
 					if err != nil {
 						t.Fatal(err)
 					}
@@ -101,6 +106,17 @@ func TestConsoleIconActions(t *testing.T) {
 					t.Fatalf("%s: icon names, drawings, target sizes, or overflow: %v, %v", page.name, ok, err)
 				}
 				if page.name == "project" {
+					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && !!document.querySelector('.notifications')?.firstElementChild`)
+					clean, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('main .error')`))
+					if err != nil || !clean {
+						var missing []string
+						for _, request := range w.rec.since(0) {
+							if request.Status == 404 {
+								missing = append(missing, request.Method+" "+request.Path)
+							}
+						}
+						t.Fatalf("project has an error: %v; missing routes: %s", err, strings.Join(missing, ", "))
+					}
 					if err := chromedp.Do(ctx, chromedp.Focus(`.icon-btn[aria-label="Settings"]`), chromedp.KeyEvent(kb.Enter)); err != nil {
 						t.Fatal(err)
 					}
@@ -109,7 +125,9 @@ func TestConsoleIconActions(t *testing.T) {
 					wait(`!!document.querySelector('.icon-btn[aria-label="Stop workers"]')`)
 					eval(`document.querySelector('.icon-btn[aria-label="Stop workers"]').click()`)
 					wait(`!!document.querySelector('dialog.modal[open] button[type="submit"].danger')`)
-					eval(`document.querySelector('dialog.modal').close()`)
+					eval(`document.querySelector('dialog.modal').close(); document.querySelector('.stats-panel').scrollIntoView({block:'start'})`)
+					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && !!document.querySelector('.notifications h2') && !document.querySelector('main .error') && !document.querySelector('.stats-loading')`)
+					eval(`window.scrollTo(0,0)`)
 				}
 				if page.name == "repositories" {
 					eval(`document.querySelector('#settings-repositories .icon-btn[aria-label="Edit"]').click()`)
