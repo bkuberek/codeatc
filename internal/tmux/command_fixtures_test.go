@@ -19,7 +19,7 @@ func commandPromptFixture(t *testing.T, name string) string {
 }
 
 func TestCapturedCommandPromptLayouts(t *testing.T) {
-	for _, name := range []string{"claude-2.1.353-empty.ansi", "codex-0.172.0-empty.ansi"} {
+	for _, name := range []string{"claude-2.1.353-empty.ansi", "claude-2.1.353-hint.ansi", "codex-0.172.0-empty.ansi"} {
 		t.Run(name, func(t *testing.T) {
 			screen := commandPromptFixture(t, name)
 			if !tmux.EmptyCommandPrompt(screen) {

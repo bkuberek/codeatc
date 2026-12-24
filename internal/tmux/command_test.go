@@ -33,6 +33,11 @@ func TestCommandCLIHelper(_ *testing.T) {
 		if _, err := os.Stdin.Read(one); err != nil {
 			os.Exit(3)
 		}
+		if one[0] == 21 {
+			line = nil
+			fmt.Print("\r\x1b[2K❯ ")
+			continue
+		}
 		if one[0] == '\r' {
 			data, _ := json.Marshal(string(line))
 			if os.WriteFile(os.Getenv("ATC_COMMAND_OUTPUT"), data, 0600) != nil {
@@ -68,7 +73,7 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 				}
 				return string(out)
 			}
-			run("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "120", "-y", "24", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_OUTPUT="+output, binary, "-test.run=^TestCommandCLIHelper$")
+			run("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "120", "-y", "200", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_OUTPUT="+output, binary, "-test.run=^TestCommandCLIHelper$")
 			t.Cleanup(func() { _ = exec.Command("tmux", "-L", socketName, "kill-server").Run() })
 			console, err := tmux.NewConsole(tmux.Options{SocketName: socketName})
 			if err != nil {
@@ -114,9 +119,29 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 			}
 			wait(func() bool { data, _ := os.ReadFile(output); return string(data) == `"unsent draft"` })
 			wait(func() bool { s, _ := screen(ctx); return tmux.EmptyCommandPrompt(s) })
+			// The owner types between the first capture and the final verification.
+			captures := 0
+			racedScreen := func(ctx context.Context) (string, error) {
+				captures++
+				if captures == 2 {
+					if err := typing(ctx, "owner"); err != nil {
+						return "", err
+					}
+					wait(func() bool { s, _ := screen(ctx); return strings.Contains(s, "owner") })
+				}
+				return screen(ctx)
+			}
+			if err := tmux.SendCommand(ctx, racedScreen, typing, keys, "/compact", 50*time.Millisecond); !errors.Is(err, tmux.ErrCommandInput) {
+				t.Fatalf("changed input: %v", err)
+			}
+			wait(func() bool { s, _ := screen(ctx); return tmux.EmptyCommandPrompt(s) })
+			data, _ := os.ReadFile(output)
+			if string(data) != `"unsent draft"` {
+				t.Fatal("verification failure sent Enter")
+			}
 			// Exceeds both the console paste threshold and the observer single-call limit,
 			// and places multibyte runes at chunk boundaries.
-			text := "/compact " + strings.Repeat("keep 界; ", 2000)
+			text := "/compact " + strings.Repeat("keep 界; ", 2000) + "done"
 			if err := tmux.SendCommand(ctx, screen, typing, keys, text, 50*time.Millisecond); err != nil {
 				t.Fatal(err)
 			}

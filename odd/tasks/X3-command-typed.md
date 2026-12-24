@@ -31,3 +31,9 @@ The generic pane sender could send text as one burst and the console adapter cou
 ## Not done
 
 No store or migration changes. No real provider sessions were controlled; the regression uses isolated tmux servers and a fake CLI. Unknown prompt layouts are refused rather than guessed. No browser UI change or screenshots.
+
+## Review fixes
+
+V12b separates command-input refusals (`command_input`, HTTP 409) from a full pane queue (`busy`, HTTP 503 with Retry-After). The sender refuses vim NORMAL mode, recognizes the inverse-cursor first cell of dim hints, checks the complete typed draft again before Enter, and clears a mismatched attempt with Escape and Ctrl-U. Initial drafts remain untouched; concurrent owner input during typing can be cleared. Unverifiable or truncated input fails closed. Command events remain downstream of successful Enter.
+
+Regression coverage includes capture-derived hint text, space-only drafts, status lines starting with the prompt marker, real tmux concurrent-input cleanup, command frame codes, and queue backpressure.

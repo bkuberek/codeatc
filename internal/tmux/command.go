@@ -18,31 +18,67 @@ var commandANSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 // EmptyCommandPrompt recognizes the providers' input markers, searching from the bottom so a
 // previous prompt in the conversation cannot hide the current input. Unknown layouts fail closed.
 func EmptyCommandPrompt(screen string) bool {
+	input, ok := commandInput(screen)
+	return ok && input == ""
+}
+
+var commandNormalMode = regexp.MustCompile(`(?m)(?:^|[[:space:]])(?:-- NORMAL --|\[NORMAL\]|NORMAL)(?:$|[[:space:]])`)
+
+func commandRule(line string) bool {
+	line = strings.TrimSpace(commandANSI.ReplaceAllString(line, ""))
+	return strings.HasPrefix(line, "─") || strings.HasPrefix(line, "━") || strings.HasPrefix(line, "╰") || strings.HasPrefix(line, "└")
+}
+
+// commandInput retains spaces in drafts, but removes the one separator after the
+// prompt and terminal padding. Wrapped rows are joined; truncated input fails closed.
+func commandInput(screen string) (string, bool) {
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(commandANSI.ReplaceAllString(lines[i], ""))
 		for _, marker := range []string{"❯", "›"} {
-			if strings.HasPrefix(line, marker) {
-				_, input, _ := strings.Cut(lines[i], marker)
-				if strings.TrimSpace(commandPromptText(input)) != "" {
-					return false
+			if !strings.HasPrefix(line, marker) {
+				continue
+			}
+			end := commandInputEnd(lines, i, marker)
+			if marker == "❯" {
+				if commandNormalMode.MatchString(commandANSI.ReplaceAllString(strings.Join(lines[i:], "\n"), "")) {
+					return "", false
 				}
-				// A multiline draft can start with an empty first line. Check the
-				// remaining input region up to its border; dim footer text is harmless.
-				for _, following := range lines[i+1 : commandInputEnd(lines, i, marker)] {
-					plain := strings.TrimSpace(commandANSI.ReplaceAllString(following, ""))
-					if strings.HasPrefix(plain, "─") || strings.HasPrefix(plain, "━") || strings.HasPrefix(plain, "╰") || strings.HasPrefix(plain, "└") {
+				for j := i + 1; j < len(lines); j++ {
+					if commandRule(lines[j]) {
+						end = j
 						break
 					}
-					if strings.TrimSpace(commandPromptText(following)) != "" {
-						return false
+				}
+				// A status line beginning with ❯ below a boxed prompt is not input.
+				if end == len(lines) {
+					border := false
+					for _, previous := range lines[:i] {
+						border = border || commandRule(previous)
+					}
+					if border {
+						continue
 					}
 				}
-				return true
 			}
+			_, first, _ := strings.Cut(lines[i], marker)
+			first = commandPromptText(first)
+			if strings.HasPrefix(first, " ") || strings.HasPrefix(first, "\u00a0") {
+				_, n := utf8.DecodeRuneInString(first)
+				first = first[n:]
+			}
+			var input strings.Builder
+			input.WriteString(first)
+			for _, following := range lines[i+1 : end] {
+				if commandRule(following) {
+					break
+				}
+				input.WriteString(commandPromptText(following))
+			}
+			return input.String(), true
 		}
 	}
-	return false
+	return "", false
 }
 
 // commandInputEnd recognizes the unboxed footer in the captured Codex composer.
@@ -75,6 +111,7 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 	if !utf8.ValidString(text) || !strings.HasPrefix(text, "/") || strings.ContainsFunc(text, unicode.IsControl) {
 		return errors.New("a command must be one slash-command line")
 	}
+	expected := text
 	view, err := screen(ctx)
 	if err != nil {
 		return err
@@ -110,6 +147,13 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 	if err := commandPause(ctx, delay); err != nil {
 		return err
 	}
+	view, err = screen(ctx)
+	if err != nil {
+		return errors.Join(ErrCommandInput, err, keys(ctx, "Escape", "C-u"))
+	}
+	if input, ok := commandInput(view); !ok || input != expected {
+		return errors.Join(ErrCommandInput, keys(ctx, "Escape", "C-u"))
+	}
 	return keys(ctx, "Enter")
 }
 
@@ -127,7 +171,9 @@ func commandPause(ctx context.Context, delay time.Duration) error {
 // commandPromptText ignores dim ghost text used for provider input placeholders.
 func commandPromptText(input string) string {
 	var out strings.Builder
-	dim := false
+	dim, inverse := false, false
+	cursorOnly := false
+	hintAfterCursor := false
 	for len(input) > 0 {
 		if loc := commandANSI.FindStringIndex(input); loc != nil && loc[0] == 0 {
 			sequence := input[:loc[1]]
@@ -148,6 +194,13 @@ func commandPromptText(input string) string {
 						}
 					case "", "0", "22":
 						dim = false
+						if codes[i] != "22" {
+							inverse = false
+						}
+					case "7":
+						inverse = true
+					case "27":
+						inverse = false
 					case "2":
 						dim = true
 					}
@@ -158,9 +211,20 @@ func commandPromptText(input string) string {
 		}
 		r, n := utf8.DecodeRuneInString(input)
 		if !dim {
+			if !unicode.IsSpace(r) {
+				cursorOnly = inverse && strings.TrimSpace(out.String()) == ""
+			}
 			out.WriteRune(r)
+		} else if cursorOnly && !unicode.IsSpace(r) {
+			hintAfterCursor = true
 		}
 		input = input[n:]
+	}
+	if cursorOnly && hintAfterCursor {
+		// Keep whitespace before the hint: it can include a space-only draft.
+		visible := out.String()
+		_, n := utf8.DecodeLastRuneInString(visible)
+		return visible[:len(visible)-n]
 	}
 	return out.String()
 }

@@ -2,10 +2,15 @@ package terminal
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
@@ -17,7 +22,12 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 			var chunks []string
 			var keys []string
 			term := paneTerm{
-				screen: func(context.Context) (string, error) { return prompt, nil },
+				screen: func(context.Context) (string, error) {
+					if len(chunks) > 0 {
+						return prompt + " " + strings.Join(chunks, ""), nil
+					}
+					return prompt, nil
+				},
 				typing: func(_ context.Context, text string) error { chunks = append(chunks, text); return nil },
 				keys:   func(_ context.Context, sent ...string) error { keys = append(keys, sent...); return nil },
 			}
@@ -33,5 +43,37 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 				t.Fatalf("dirty input: typing=%v keys=%v err=%v", chunks, keys, err)
 			}
 		})
+	}
+}
+
+func TestCommandInputRefusalUsesItsOwnFrameCode(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		h := new(Handler)
+		h.answer(r.Context(), conn, "command", tmux.ErrCommandInput)
+	}))
+	defer server.Close()
+	conn, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	_, raw, err := conn.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame protocol.ErrorFrame
+	if err := json.Unmarshal(raw, &frame); err != nil {
+		t.Fatal(err)
+	}
+	if frame.Code != "command_input" || frame.ReqID != "command" {
+		t.Fatalf("frame=%+v", frame)
 	}
 }
