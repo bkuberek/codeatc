@@ -259,14 +259,23 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			// Provider choice is editable on a phone as well as a desk, and only on-demand roles show delegation.
 			click(`.role-card[data-role="`+slug+`"]`, "Edit")
 			wait(`dialog.modal [name="provider"]`)
-			hidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('dialog.modal [name="coordinator_chooses"]').getClientRects().length === 0`))
+			hidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('dialog.modal [name="provider"] option[value="coordinator"]')`))
 			if err != nil || !hidden {
-				t.Fatalf("standing choice is visible: %v %v", hidden, err)
+				t.Fatalf("a standing role offers Coordinator chooses: %v %v", hidden, err)
 			}
-			eval(`(function(){ var d = document.querySelector('dialog.modal'); var lifecycle = d.querySelector('[name="lifecycle"]'); lifecycle.value = 'on_demand'; lifecycle.dispatchEvent(new Event('change')); d.querySelector('[name="provider"]').value = 'random'; })()`)
-			wait(`dialog.modal [name="coordinator_chooses"]`)
-			eval(`document.querySelector('dialog.modal [name="coordinator_chooses"]').checked = true`)
-			eval(`document.querySelector('dialog.modal [name="coordinator_chooses"]').scrollIntoView({block: 'center'})`)
+			eval(`(function(){ var d = document.querySelector('dialog.modal'); var lifecycle = d.querySelector('[name="lifecycle"]'); lifecycle.value = 'on_demand'; lifecycle.dispatchEvent(new Event('change')); var p = d.querySelector('[name="provider"]'); p.value = 'coordinator'; p.dispatchEvent(new Event('change')); })()`)
+			func() {
+				pctx, cancelPoll := context.WithTimeout(ctx, 10*time.Second)
+				defer cancelPoll()
+				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](`!!document.querySelector('dialog.modal [name="provider"] option[value="coordinator"]')`)); err != nil {
+					t.Fatalf("waiting for !!document.querySelector('dialog.modal [name=\"provider\"] option[value=\"coordinator\"]'): %v", err)
+				}
+			}()
+			modelHidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('dialog.modal [name="model"]').getClientRects().length === 0`))
+			if err != nil || !modelHidden {
+				t.Fatalf("the model field shows under Coordinator chooses: %v %v", modelHidden, err)
+			}
+			eval(`document.querySelector('dialog.modal [name="provider"]').scrollIntoView({block: 'center'})`)
 			narrowChoice, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var d = document.querySelector('dialog.modal'); return d.scrollWidth <= d.clientWidth + 1; })()`))
 			if err != nil || !narrowChoice {
 				t.Fatalf("role dialog overflows: %v %v", narrowChoice, err)
@@ -275,21 +284,27 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
 			gone("dialog.modal")
 			choiceCtx, cancelChoice := context.WithTimeout(ctx, 10*time.Second)
-			if err := chromedp.Do(choiceCtx, chromedp.Poll[chromedp.Void](`document.querySelector('.role-card[data-role="`+slug+`"]').textContent.includes('coordinator chooses')`)); err != nil {
+			if err := chromedp.Do(choiceCtx, chromedp.Poll[chromedp.Void](`document.querySelector('.role-card[data-role="`+slug+`"]').textContent.includes('The coordinator chooses the provider and model')`)); err != nil {
 				cancelChoice()
 				t.Fatal(err)
 			}
 			cancelChoice()
 			role, err = w.st.FindRole(t.Context(), w.project.ID, slug)
-			if err != nil || !role.CoordinatorChooses || role.Provider != "random" {
+			if err != nil || !role.CoordinatorChooses || role.Provider != "other" || role.Model != "" {
 				t.Fatalf("provider choice = %+v %v", role, err)
 			}
 			click(`.role-card[data-role="`+slug+`"]`, "Edit")
-			wait(`dialog.modal [name="coordinator_chooses"]`)
+			func() {
+				pctx, cancelPoll := context.WithTimeout(ctx, 10*time.Second)
+				defer cancelPoll()
+				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](`document.querySelector('dialog.modal [name="provider"]') && document.querySelector('dialog.modal [name="provider"]').value === 'coordinator'`)); err != nil {
+					t.Fatalf("waiting for document.querySelector('dialog.modal [name=\"provider\"]') && document.querySelector('dialog.modal [name=\"provider\"]').value === 'coordinator': %v", err)
+				}
+			}()
 			eval(`(function(){ var s = document.querySelector('dialog.modal [name="lifecycle"]'); s.value = 'standing'; s.dispatchEvent(new Event('change')); })()`)
-			hidden, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var c = document.querySelector('dialog.modal [name="coordinator_chooses"]'); return !c.checked && c.getClientRects().length === 0; })()`))
+			hidden, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var p = document.querySelector('dialog.modal [name="provider"]'); return !p.querySelector('option[value="coordinator"]') && p.value === 'claude' && document.querySelector('dialog.modal [name="model"]').getClientRects().length > 0; })()`))
 			if err != nil || !hidden {
-				t.Fatalf("standing did not clear choice: %v %v", hidden, err)
+				t.Fatalf("standing did not clear Coordinator chooses: %v %v", hidden, err)
 			}
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
 			gone("dialog.modal")

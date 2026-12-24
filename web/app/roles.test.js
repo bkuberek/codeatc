@@ -74,12 +74,20 @@ test('the summary names the provider, the machine and the home', () => {
     'Claude Code (opus) · on alpha · in the folder notes');
 });
 
-test('random role provider and coordinator choice round trip', function () {
+test('random is a provider, and Coordinator chooses is a choice of the provider list for on-demand roles', function () {
   const project = { repositories: [{ slug: 'example' }] };
-  const values = { slug: 'reviewer', name: 'Reviewer', lifecycle: 'on_demand', home: 'example', provider: 'random', coordinator_chooses: true };
-  const body = R.roleBody(values, null, project);
-  assert.equal(body.provider, 'random');
-  assert.equal(body.coordinator_chooses, true);
-  assert.match(R.summary({ ...body, home_kind: 'repository' }), /Random.*coordinator chooses/);
-  assert.equal(R.roleBody({ ...values, lifecycle: 'standing' }, body, project).coordinator_chooses, false);
+  const values = { slug: 'reviewer', name: 'Reviewer', lifecycle: 'on_demand', home: 'example', provider: 'random' };
+  const random = R.roleBody(values, null, project);
+  assert.equal(random.provider, 'random');
+  assert.equal(random.coordinator_chooses, false);
+  const chooses = R.roleBody({ ...values, provider: R.CHOOSES, model: 'some-model' }, null, project);
+  assert.equal(chooses.provider, 'other');
+  assert.equal(chooses.model, '');
+  assert.equal(chooses.coordinator_chooses, true);
+  assert.equal(R.providerChoice({ ...chooses }), R.CHOOSES);
+  assert.equal(R.providerChoice({ provider: 'codex' }), 'codex');
+  assert.match(R.summary({ ...chooses, home_kind: 'repository' }), /^The coordinator chooses the provider and model/);
+  assert.throws(() => R.roleBody({ ...values, provider: R.CHOOSES, lifecycle: 'standing' }, null, project), /on-demand/);
+  // Leaving Coordinator chooses for a provider of its own turns the choice off.
+  assert.equal(R.roleBody({ ...values, provider: 'codex' }, { ...chooses, machine_id: '' }, project).coordinator_chooses, false);
 });
