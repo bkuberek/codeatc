@@ -197,7 +197,11 @@ func providerRequest(ctx context.Context, provider, endpoint string, c credentia
 	case "slack":
 		data = map[string]any{"text": text, "mrkdwn": false, "parse": "none", "unfurl_links": false, "unfurl_media": false, "blocks": []any{map[string]any{"type": "section", "text": map[string]any{"type": "plain_text", "text": text, "emoji": false}}}}
 	case "google_chat":
-		data = map[string]string{"text": escapeGoogleChat(text)}
+		text = escapeGoogleChat(p.Body)
+		if p.URL != "" {
+			text += "\n" + p.URL
+		}
+		data = map[string]string{"text": text}
 	case "telegram":
 		data = map[string]any{"chat_id": c.ChatID, "text": text, "link_preview_options": map[string]bool{"is_disabled": true}}
 	case "webhook":

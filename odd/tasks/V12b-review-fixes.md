@@ -1,10 +1,10 @@
 # V12b Terminal, coordinator brief, and discovery review fixes
 
-Branch `fix/v012-terminal`. Specs: terminal.md, coordinators.md, worker-protocol.md, roles.md, and session-discovery.md.
+Branch `fix/v012-terminal`. Specs: terminal.md, coordinators.md, worker-protocol.md, roles.md, session-discovery.md, and notifications.md.
 
 ## Scope
 
-Resolve the command-input safety and queue-backpressure findings, cover production review-policy briefs with golden files, and bound retries of failed executable lookups. Each area has its own commit and updates its original task record.
+Resolve the command-input safety and queue-backpressure findings, cover production review-policy briefs with golden files, bound retries of failed executable lookups, and preserve opted-in Google Chat console links. Each area has its own commit and updates its original task record.
 
 ## Decisions
 
@@ -34,3 +34,7 @@ Real Claude Code captures exposed inverse-space cursor cells that were mistaken 
 All eight supplied capture cases are fixtures. The two blank cursor files were derived by replacing only the prompt line in corresponding real captures with the reviewer's quoted bytes; the fixture README records that provenance. A real vim NORMAL capture has no indicator, so the spec no longer claims pre-typing mode detection. Its history-search result fails verification and is dismissed without Enter.
 
 Round-two focused race-enabled tmux, delivery, daemon terminal, console terminal, and coordinator suites validate cursor parsing, history-search refusal, separate cleanup keys, re-capture ordering, running-turn safety, and cleanup failure reporting. Real tmux helpers verify plain-draft clearing and overlay dismissal without Enter.
+
+Google Chat now escapes only the notification body and appends the explicitly opted-in console URL unchanged. Regression tests cover link enabled and disabled, body link neutralization, and byte-for-byte preservation of the console URL; the focused notifications suite passes with the race detector. The notifications spec states the same contract.
+
+Round-two final validation: `go test -race ./...` on SQLite and Postgres 16 (disposable tmpfs container) passed every package except the known local `TestInstallScriptShellcheck` shim failure. The final tmux regressions passed with the race detector. The browser suite passed, all 270 Node tests passed, and lint reported zero issues. The database container was stopped. Hygiene is checked after the commits before pushing; no screenshots were retained because there are no browser UI changes.

@@ -331,3 +331,34 @@ func TestDispatchSendDoesNotHoldModuleMutex(t *testing.T) {
 		t.Fatal("dispatch did not finish")
 	}
 }
+
+func TestGoogleChatEscapesBodyAndPreservesOptedInConsoleURL(t *testing.T) {
+	const body = "*review* <https://example.com/hidden> @alpha"
+	const consoleURL = "https://console.example.ts.net/#/inbox?thread=example"
+	for _, link := range []string{"", consoleURL} {
+		t.Run(map[bool]string{false: "no link", true: "opted in link"}[link != ""], func(t *testing.T) {
+			req, result := providerRequest(t.Context(), "google_chat", "https://chat.googleapis.com/v1/spaces/example/messages", credentials{}, envelope{Body: body, URL: link}, time.Now())
+			if result.Code != "" {
+				t.Fatal(result.Code)
+			}
+			defer func() { _ = req.Body.Close() }()
+			var payload struct {
+				Text string `json:"text"`
+			}
+			must(t, json.NewDecoder(req.Body).Decode(&payload))
+			want := escapeGoogleChat(body)
+			if link != "" {
+				want += "\n" + consoleURL
+			}
+			if payload.Text != want {
+				t.Fatalf("Google Chat text=%q want=%q", payload.Text, want)
+			}
+			if strings.Contains(payload.Text, "https://example.com/hidden") {
+				t.Fatal("body URL was not neutralized")
+			}
+			if link != "" && !strings.HasSuffix(payload.Text, "\n"+consoleURL) {
+				t.Fatal("opted-in console URL changed")
+			}
+		})
+	}
+}
