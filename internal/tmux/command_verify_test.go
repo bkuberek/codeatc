@@ -4,47 +4,95 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
 func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
+	fixture := func(name string) string { return commandPromptFixture(t, "claude-2.1.353-"+name+".ansi") }
+	idle, typed := fixture("default-idle-empty"), fixture("default-typed-command")
+	normal, overlay, busy := fixture("vim-normal-empty"), fixture("vim-normal-history-search"), fixture("default-busy-empty")
 	for _, tc := range []struct {
-		name, before, after string
-		wantKeys            []string
-		busy                bool
+		name      string
+		views     []string
+		wantKeys  []string
+		refused   bool
+		wantError string
 	}{
-		{"exact", "❯ ", "❯ /compact", []string{"Enter"}, false},
-		{"concurrent input", "❯ ", "❯ /compact owner", []string{"Escape", "C-u"}, true},
-		{"history search", "❯ ", "history search: compact", []string{"Escape", "C-u"}, true},
-		{"space draft", "❯   ", "", nil, true},
-		{"normal mode", "❯ \n────\n-- NORMAL --", "", nil, true},
-		{"bracket normal mode", "❯ \n────\n[NORMAL]", "", nil, true},
+		{"captured default", []string{idle, typed}, []string{"Enter"}, false, ""},
+		{"captured cursor", []string{fixture("default-idle-cursor"), fixture("default-typed-cursor")}, []string{"Enter"}, false, ""},
+		{"captured insert", []string{fixture("vim-insert-empty"), typed}, []string{"Enter"}, false, ""},
+		{"cursor inside input", []string{idle, "❯ /com\x1b[7m \x1b[0mpact test"}, []string{"Enter"}, false, ""},
+		{"concurrent input", []string{idle, "❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
+		{"captured normal search", []string{normal, overlay, normal}, []string{"Escape"}, true, ""},
+		{"overlay then draft", []string{normal, overlay, typed, idle}, []string{"Escape", "C-u"}, true, ""},
+		{"quoted overlay above prompt", []string{idle, "Search prompts\n⌕ old\nesc to cancel\n❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
+		{"overlay stays open", []string{normal, overlay, overlay}, []string{"Escape"}, true, "clear it manually"},
+		{"cleanup ignored", []string{idle, "❯ unexpected", "❯ unexpected"}, []string{"C-u"}, true, "remains nonempty"},
+		{"working before typing", []string{busy}, nil, true, ""},
+		{"working after typing", []string{idle, busy}, nil, true, "started working"},
+		{"working after escape", []string{normal, overlay, busy}, []string{"Escape"}, true, "clear it manually"},
+		{"unknown after typing", []string{idle, "unrecognized dialog"}, nil, true, "clear it manually"},
+		{"space draft", []string{"❯   "}, nil, true, ""},
+		{"synthetic normal indicator", []string{"❯ \n────\n-- NORMAL --"}, nil, true, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			captures := 0
-			var typed string
-			var keys []string
+			var sent []string
+			var written string
+			captureSinceKey := true
 			err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
-				captures++
-				if captures == 1 {
-					return tc.before, nil
+				if captures >= len(tc.views) {
+					t.Fatal("unexpected capture")
 				}
-				return tc.after, nil
-			},
-				func(_ context.Context, text string) error { typed += text; return nil },
-				func(_ context.Context, got ...string) error { keys = append(keys, got...); return nil }, "/compact", 0)
-			if errors.Is(err, tmux.ErrCommandInput) != tc.busy || !reflect.DeepEqual(keys, tc.wantKeys) {
-				t.Fatalf("err=%v keys=%v", err, keys)
+				view := tc.views[captures]
+				captures++
+				captureSinceKey = true
+				return view, nil
+			}, func(_ context.Context, text string) error { written += text; return nil }, func(_ context.Context, keys ...string) error {
+				if len(keys) != 1 {
+					t.Fatalf("bundled keys: %v", keys)
+				}
+				if !captureSinceKey {
+					t.Fatal("no capture between keys")
+				}
+				captureSinceKey = false
+				sent = append(sent, keys...)
+				return nil
+			}, "/compact test", 0)
+			if errors.Is(err, tmux.ErrCommandInput) != tc.refused || !reflect.DeepEqual(sent, tc.wantKeys) {
+				t.Fatalf("err=%v keys=%v", err, sent)
 			}
-			if tc.wantKeys == nil && typed != "" {
-				t.Fatalf("typed into refused prompt: %q", typed)
+			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
+				t.Fatalf("missing failure detail: %v", err)
 			}
-			if !tc.busy && (captures != 2 || typed != "/compact") {
-				t.Fatalf("captures=%d typed=%q", captures, typed)
+			if captures != len(tc.views) {
+				t.Fatalf("captures=%d want=%d", captures, len(tc.views))
+			}
+			if captures == 1 && written != "" {
+				t.Fatal("typed into refused prompt")
+			}
+			if !tc.refused && written != "/compact test" {
+				t.Fatalf("typed %q", written)
 			}
 		})
+	}
+}
+
+func TestCommandCaptureFailureSendsNoCleanupKeys(t *testing.T) {
+	captures := 0
+	failure := errors.New("capture failed")
+	err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
+		captures++
+		if captures == 1 {
+			return "❯ ", nil
+		}
+		return "", failure
+	}, func(context.Context, string) error { return nil }, func(context.Context, ...string) error { t.Fatal("keys after unreadable screen"); return nil }, "/compact", 0)
+	if !errors.Is(err, failure) || !errors.Is(err, tmux.ErrCommandInput) {
+		t.Fatalf("err=%v", err)
 	}
 }
 

@@ -32,6 +32,9 @@ func commandRule(line string) bool {
 // commandInput retains spaces in drafts, but removes the one separator after the
 // prompt and terminal padding. Wrapped rows are joined; truncated input fails closed.
 func commandInput(screen string) (string, bool) {
+	if commandRunning(screen) || commandHistorySearch(screen) {
+		return "", false
+	}
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(commandANSI.ReplaceAllString(lines[i], ""))
@@ -149,12 +152,69 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 	}
 	view, err = screen(ctx)
 	if err != nil {
-		return errors.Join(ErrCommandInput, err, keys(ctx, "Escape", "C-u"))
+		return errors.Join(ErrCommandInput, err)
 	}
 	if input, ok := commandInput(view); !ok || input != expected {
-		return errors.Join(ErrCommandInput, keys(ctx, "Escape", "C-u"))
+		return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view))
 	}
 	return keys(ctx, "Enter")
+}
+
+// A working turn must never receive Escape: it would cancel the agent's work.
+func commandRunning(screen string) bool {
+	return strings.Contains(strings.ToLower(commandANSI.ReplaceAllString(screen, "")), "esc to interrupt")
+}
+
+func commandHistorySearch(screen string) bool {
+	plain := commandANSI.ReplaceAllString(screen, "")
+	lines := strings.Split(strings.TrimSpace(plain), "\n")
+	if len(lines) == 0 || !strings.Contains(lines[len(lines)-1], "esc to cancel") {
+		return false
+	}
+	heading, search := false, false
+	for _, line := range lines {
+		line = strings.TrimSpace(line)
+		heading = heading || strings.HasPrefix(line, "Search prompts")
+		search = search || strings.HasPrefix(line, "⌕ ")
+	}
+	return heading && search
+}
+
+func clearCommandInput(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, view string) error {
+	captureAfterKey := func(key string) error {
+		if err := keys(ctx, key); err != nil {
+			return err
+		}
+		// Separate terminal reads avoid Claude treating ESC + Ctrl-U as Meta-Ctrl-U.
+		if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+			return err
+		}
+		var err error
+		view, err = screen(ctx)
+		return err
+	}
+	if commandRunning(view) {
+		return errors.New("the agent started working; input was not cleared")
+	}
+	if commandHistorySearch(view) {
+		if err := captureAfterKey("Escape"); err != nil {
+			return err
+		}
+	}
+	input, ok := commandInput(view)
+	if !ok {
+		return errors.New("the input cannot safely be cleared; clear it manually")
+	}
+	if input == "" {
+		return nil
+	}
+	if err := captureAfterKey("C-u"); err != nil {
+		return err
+	}
+	if !EmptyCommandPrompt(view) {
+		return errors.New("the command input remains nonempty or unrecognized; clear it manually")
+	}
+	return nil
 }
 
 func commandPause(ctx context.Context, delay time.Duration) error {
@@ -174,6 +234,7 @@ func commandPromptText(input string) string {
 	dim, inverse := false, false
 	cursorOnly := false
 	hintAfterCursor := false
+	cursorSpaceIgnored := false
 	for len(input) > 0 {
 		if loc := commandANSI.FindStringIndex(input); loc != nil && loc[0] == 0 {
 			sequence := input[:loc[1]]
@@ -210,6 +271,11 @@ func commandPromptText(input string) string {
 			continue
 		}
 		r, n := utf8.DecodeRuneInString(input)
+		if inverse && r == ' ' && !cursorSpaceIgnored {
+			cursorSpaceIgnored = true
+			input = input[n:]
+			continue
+		}
 		if !dim {
 			if !unicode.IsSpace(r) {
 				cursorOnly = inverse && strings.TrimSpace(out.String()) == ""

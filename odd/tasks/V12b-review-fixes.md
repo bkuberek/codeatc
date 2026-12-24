@@ -8,7 +8,7 @@ Resolve the command-input safety and queue-backpressure findings, cover producti
 
 ## Decisions
 
-Refuse vim NORMAL mode without changing it. Re-capture the typed command before Enter and fail closed if the captured input does not match. Distinguish command refusals from a full pane queue.
+Refuse unverifiable command input before Enter; a mode-less vim NORMAL prompt is detected through its post-typing history-search overlay. Re-capture the typed command before Enter and fail closed if the captured input does not match. Distinguish command refusals from a full pane queue.
 
 ## Tests
 
@@ -26,3 +26,11 @@ The coordinator brief now has twelve production-policy golden combinations and r
 ## Not done
 
 No migrations or browser UI changes; no screenshots retained. No live provider sessions were controlled. Native macOS execution and an additional process-start check around lsof remain outside this fix; process identity caching continues to use the process snapshot's PID and start time. The disposable database container was stopped after validation.
+
+## Round-two review fixes
+
+Real Claude Code captures exposed inverse-space cursor cells that were mistaken for input, and cleanup keys sent together that Claude interpreted as Meta-Ctrl-U. Input parsing now removes one inverse-space cursor cell, including after typed text. Cleanup uses separate single-key calls, pauses, and re-captures after each: Escape only dismisses a recognized history-search overlay, and Ctrl-U only clears a recognizable nonempty prompt. Running turns, unreadable captures, and unknown layouts receive no cleanup keys. Unverified cleanup returns a manual-clearing error; Enter and command events remain withheld.
+
+All eight supplied capture cases are fixtures. The two blank cursor files were derived by replacing only the prompt line in corresponding real captures with the reviewer's quoted bytes; the fixture README records that provenance. A real vim NORMAL capture has no indicator, so the spec no longer claims pre-typing mode detection. Its history-search result fails verification and is dismissed without Enter.
+
+Round-two focused race-enabled tmux, delivery, daemon terminal, console terminal, and coordinator suites validate cursor parsing, history-search refusal, separate cleanup keys, re-capture ordering, running-turn safety, and cleanup failure reporting. Real tmux helpers verify plain-draft clearing and overlay dismissal without Enter.

@@ -28,10 +28,38 @@ func TestCommandCLIHelper(_ *testing.T) {
 	}
 	fmt.Print("\x1b[?2004h❯ ")
 	var line []byte
+	overlayMode := os.Getenv("ATC_COMMAND_OVERLAY") == "1"
+	overlay := false
+	redraw := func() {
+		fmt.Print("\x1b[2J\x1b[H")
+		if overlay {
+			fmt.Printf("Search prompts\n⌕ %s\nesc to cancel\n", line)
+		} else {
+			fmt.Printf("❯ %s", line)
+		}
+	}
 	one := make([]byte, 1)
 	for {
 		if _, err := os.Stdin.Read(one); err != nil {
 			os.Exit(3)
+		}
+		if overlayMode {
+			switch {
+			case one[0] == 27 && overlay:
+				overlay = false
+				line = nil
+				redraw()
+				continue
+			case one[0] == '/' && !overlay:
+				overlay = true
+				line = nil
+				redraw()
+				continue
+			case overlay:
+				line = append(line, one[0])
+				redraw()
+				continue
+			}
 		}
 		if one[0] == 21 {
 			line = nil
@@ -165,6 +193,33 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 					return json.Unmarshal(data, &got) == nil && strings.Contains(got, "\x1b[200~") && strings.Contains(got, "\x1b[201~")
 				})
 			}
+			// A normal-mode fake CLI puts slash text in history search. Cleanup
+			// dismisses that overlay through real tmux without submitting it.
+			overlayOutput := filepath.Join(dir, "overlay.json")
+			run("new-session", "-d", "-s", "beta", "-x", "120", "-y", "24", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_OVERLAY=1", "ATC_COMMAND_OUTPUT="+overlayOutput, binary, "-test.run=^TestCommandCLIHelper$")
+			overlayScreen := func(ctx context.Context) (string, error) { return observer.Screen(ctx, "beta:0.0") }
+			wait(func() bool { view, _ := overlayScreen(ctx); return tmux.EmptyCommandPrompt(view) })
+			overlayTyping := func(ctx context.Context, text string) error { return observer.Type(ctx, "beta:0.0", text) }
+			if adapter == "console" {
+				overlayTyping = func(ctx context.Context, text string) error { return console.Type(ctx, "beta", text) }
+			}
+			var cleanupCalls []string
+			overlayKeys := func(ctx context.Context, keys ...string) error {
+				if len(keys) != 1 {
+					t.Fatalf("bundled cleanup keys: %v", keys)
+				}
+				cleanupCalls = append(cleanupCalls, keys...)
+				return observer.Keys(ctx, "beta:0.0", keys...)
+			}
+			err = tmux.SendCommand(ctx, overlayScreen, overlayTyping, overlayKeys, "/compact test", 50*time.Millisecond)
+			if !errors.Is(err, tmux.ErrCommandInput) || strings.Join(cleanupCalls, ",") != "Escape" {
+				t.Fatalf("overlay cleanup: err=%v keys=%v", err, cleanupCalls)
+			}
+			wait(func() bool { view, _ := overlayScreen(ctx); return tmux.EmptyCommandPrompt(view) })
+			if _, err := os.Stat(overlayOutput); !os.IsNotExist(err) {
+				t.Fatal("history search was submitted")
+			}
+
 		})
 	}
 }
