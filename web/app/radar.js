@@ -159,26 +159,140 @@
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip)}. Its
   // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, shape ('circle', 'diamond' or 'square', a Work page's owner item), ring (a colour or ''), marks (colours), size, label, sub, text (what
-  // a screen reader hears), card() (the node the card shows), href}. It answers {node, update, stop}.
+  // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), href}.
+  // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) portals the page's controls into the overlay.
+  // hideControls() restores them when switching views; stop() removes listeners and restores controls.
+  function displayPrefs(saved, reduced) {
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false };
+    Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
+    return defaults;
+  }
+
+  function groupBlips(blips, states) {
+    var groups = [], byState = Object.create(null);
+    (states || []).forEach(function (state) {
+      var group = { key: state[0], name: state[1], blips: [] };
+      groups.push(group); byState[group.key] = group;
+    });
+    blips.forEach(function (blip) {
+      var key = blip.state || 'unknown';
+      if (!byState[key]) {
+        byState[key] = { key: key, name: key === 'unknown' ? 'Unknown' : key.replace(/_/g, ' '), blips: [] };
+        groups.push(byState[key]);
+      }
+      byState[key].blips.push(blip);
+    });
+    return groups.filter(function (group) { return group.blips.length; });
+  }
+
   function scope(opts) {
     var U = root.LabUtil;
     var h = U.h;
     opts = opts || {};
     var reduce = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : { matches: true, addEventListener: function () {} };
     var canvas = h('canvas', { 'aria-hidden': 'true' });
-    var card = h('div', { class: 'radar-card hidden', 'aria-hidden': 'true' });
+    var card = h('div', { class: 'radar-card hidden' });
     var options = h('div', { class: 'radar-options' });
     var box = h('div', {
       class: 'radar-scope', tabindex: '0', role: 'listbox', 'aria-label': opts.label || 'Radar',
       'aria-roledescription': 'radar', 'aria-describedby': null,
-    }, canvas, options, card);
+    }, canvas, options);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
     var caption = h('figcaption', { class: 'radar-caption' });
     // Full screen: the frame takes the whole screen through the Fullscreen API, or, where a browser offers it only to
     // video (iOS Safari), covers the window. The button, F on the scope, and Escape (or the browser's own exit) leave it.
     var fullButton = h('button', { class: 'radar-full', type: 'button' });
-    var frameEl = h('div', { class: 'radar-frame' }, box, empty, fullButton);
-    var node = h('figure', { class: 'radar' }, frameEl, caption);
+    box.appendChild(empty);
+    var frameEl = h('div', { class: 'radar-frame' }, box, fullButton);
+    var toolbarConfig = opts.toolbar || {};
+    var savedDisplay;
+    try { savedDisplay = JSON.parse(root.localStorage.getItem(toolbarConfig.storageKey) || '{}'); } catch (e) { /* defaults */ }
+    var display = displayPrefs(savedDisplay, reduce.matches);
+    var controlsId = 'radar-controls-' + hash32(toolbarConfig.storageKey || opts.label || 'radar').toString(36);
+    var toolbarControls = h('div', { id: controlsId, class: 'radar-toolbar-controls' });
+    var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'aria-controls': controlsId, onclick: toggleToolbar });
+    var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, optionsButton, toolbarControls);
+    var node = h('figure', { class: 'radar' }, frameEl);
+    frameEl.appendChild(toolbar);
+    var pageControls = [], controlPlaces = [];
+    var displayControls = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Radar display' });
+    var legend = toolbarConfig.legend;
+    var filterCount = 0;
+    var legendDisclosure = h('details', { class: 'radar-reading' }, h('summary', { text: 'Reading the radar' }), legend);
+    legendDisclosure.open = display.legend;
+    legendDisclosure.addEventListener('toggle', function () { display.legend = legendDisclosure.open; persistDisplay(); });
+    var prompt = h('p', { class: 'radar-prompt', text: 'Pick a blip or an attention item to see its details.' });
+    var attention = h('div', { class: 'radar-attention' });
+    var itemsList = h('div', { class: 'radar-items-list' });
+    var itemsDisclosure = h('details', { class: 'radar-items' }, h('summary', { text: 'Items' }), itemsList);
+    itemsDisclosure.open = display.items;
+    itemsDisclosure.addEventListener('toggle', function () {
+      if (panel.classList.contains('radar-panel-wide')) { if (!itemsDisclosure.open) itemsDisclosure.open = true; return; }
+      display.items = itemsDisclosure.open; persistDisplay();
+    });
+    var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card,
+      h('section', { 'aria-label': 'Needs attention' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
+    var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure);
+    var panel = h('details', { class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
+    panel.open = root.innerWidth > 720 || display.panel;
+    panel.addEventListener('toggle', function () { if (root.innerWidth <= 720 && !isFull()) { display.panel = panel.open; persistDisplay(); } });
+    var drawerButton = h('button', { type: 'button', class: 'btn radar-panel-toggle', text: 'Details', 'aria-expanded': 'false', onclick: function () {
+      var open = frameEl.classList.toggle('radar-drawer-open'); panel.open = true; drawerButton.setAttribute('aria-expanded', String(open));
+    } });
+    frameEl.appendChild(panel); frameEl.appendChild(drawerButton);
+    function persistDisplay() {
+      try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
+    }
+    function syncToolbar() {
+      var expanded = display[isFull() ? 'full' : 'normal'];
+      optionsButton.textContent = (expanded ? '▾' : '▸') + ' Filters' + (filterCount ? ' · ' + filterCount : '');
+      optionsButton.setAttribute('aria-expanded', String(expanded));
+      toolbarControls.hidden = !expanded;
+    }
+    function toggleToolbar() {
+      var mode = isFull() ? 'full' : 'normal';
+      display[mode] = !display[mode]; persistDisplay(); syncToolbar();
+    }
+    [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']].forEach(function (entry) {
+      var key = entry[0];
+      var button = h('button', { type: 'button', class: 'chip', text: entry[1], 'data-display': key, 'aria-pressed': String(display[key]), onclick: function () {
+        display[key] = !display[key]; button.setAttribute('aria-pressed', String(display[key]));
+        persistDisplay(); syncToolbar(); drawStatic(); draw(Date.now(), sweepAt(Date.now()));
+      } });
+      displayControls.appendChild(button);
+    });
+    function placeControls() {
+      pageControls.forEach(function (control) { if (control.parentNode !== toolbarControls) toolbarControls.appendChild(control); });
+      if (displayControls.parentNode !== toolbarControls) toolbarControls.appendChild(displayControls);
+    }
+    function restoreControls() {
+      pageControls.forEach(function (control, i) {
+        var place = controlPlaces[i];
+        if (place.parentNode) place.parentNode.replaceChild(control, place);
+      });
+      pageControls = []; controlPlaces = [];
+    }
+    function setControls(controls, count) {
+      var restore = root.LabUI && root.LabUI.captureState ? root.LabUI.captureState(toolbarControls) : function () {};
+      if (count !== undefined) filterCount = count;
+      syncToolbar();
+      if (controls.length !== pageControls.length || controls.some(function (control, i) { return control !== pageControls[i]; })) {
+        pageControls.forEach(function (control, i) {
+          var place = controlPlaces[i];
+          if (place.parentNode) place.parentNode.replaceChild(control, place);
+          else control.remove();
+        });
+        pageControls = controls;
+        controlPlaces = controls.map(function (control) {
+          var place = root.document.createComment('radar controls');
+          if (control.parentNode) control.parentNode.insertBefore(place, control);
+          return place;
+        });
+      }
+      placeControls();
+      restore();
+    }
+    syncToolbar();
     function isFull() { return frameEl.classList.contains('radar-max'); }
     function labelFull() {
       var full = isFull();
@@ -199,12 +313,17 @@
     function lower() {
       if (frameEl.parentNode !== root.document.body) return;
       if (placeholder.parentNode) placeholder.parentNode.replaceChild(frameEl, placeholder);
-      else node.insertBefore(frameEl, caption);
+      else node.appendChild(frameEl);
     }
     function setFull(on) {
       if (on) lift();
       frameEl.classList.toggle('radar-max', on);
       if (!on) lower();
+      panel.open = on || root.innerWidth > 720 || display.panel;
+      frameEl.classList.remove('radar-drawer-open');
+      drawerButton.setAttribute('aria-expanded', 'false');
+      placeControls();
+      syncToolbar();
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
       labelFull();
       W = 0; resize(); redraw();
@@ -234,6 +353,7 @@
     var secs = [], secByKey = {};
     var blips = [], byId = {}, order = [];
     var state = {};
+    var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
     var col = {};
@@ -247,7 +367,25 @@
     // --- geometry ---
 
     function px(r) { return T + r * (R - T); }
+    function fitLayout() {
+      if (!frameEl.isConnected) return;
+      var rect = frameEl.getBoundingClientRect();
+      var wide = root.innerWidth >= 1100;
+      var availableHeight = Math.max(240, root.innerHeight - (isFull() ? 0 : Math.max(0, rect.top)) - 24);
+      var availableWidth = rect.width - (isFull() ? 24 : 0) - (wide ? 368 : 0);
+      frameEl.style.setProperty('--radar-size', Math.floor(Math.min(availableHeight, Math.max(180, availableWidth))) + 'px');
+      frameEl.style.setProperty('--radar-height', availableHeight + 'px');
+    }
+    function syncPanelLayout() {
+      var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
+      var wide = panel.getBoundingClientRect().width >= 48 * rem;
+      if (panel.classList.contains('radar-panel-wide') === wide) return;
+      panel.classList.toggle('radar-panel-wide', wide);
+      itemsDisclosure.open = wide || display.items;
+    }
     function resize() {
+      fitLayout();
+      syncPanelLayout();
       var rect = box.getBoundingClientRect();
       var w = Math.round(rect.width);
       if (!w || (w === W && dpr === Math.min(2, root.devicePixelRatio || 1))) return false;
@@ -290,7 +428,7 @@
       // takes no more room at the sides than at the top; names in the lower half turn to read left to right.
       g.font = '500 ' + (W < 420 ? 9.5 : 11) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
-      secs.forEach(function (s) {
+      (display.sectors ? secs : []).forEach(function (s) {
         var at = R + (W < 420 ? 10 : 13);
         var name = s.name || String(s.key);
         var room = Math.min(s.width * at - 16, W * 0.6);
@@ -354,7 +492,8 @@
       ctx.drawImage(bg, 0, 0);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       var moving = !reduce.matches;
-      if (moving && ctx.createConicGradient) {
+      var sweeping = moving && display.sweep;
+      if (sweeping && ctx.createConicGradient) {
         var trail = 1.1;
         var g = ctx.createConicGradient(sweep - trail, C, C);
         g.addColorStop(0, 'rgba(77,227,193,0)');
@@ -378,7 +517,7 @@
         if (!st) return;
         var a = Math.atan2(st.y - C, st.x - C);
         var behind = ((sweep - a) % TAU + TAU) % TAU;
-        var glow = moving ? 0.72 + 0.28 * Math.max(0, 1 - behind / 2.4) : 1;
+        var glow = sweeping ? 0.72 + 0.28 * Math.max(0, 1 - behind / 2.4) : 1;
         var size = b.size || (many ? 3 : 4.5);
         var c = col[b.tone] || col.idle;
         ctx.globalAlpha = st.al * glow;
@@ -403,7 +542,7 @@
         }
       });
       ctx.globalAlpha = 1;
-      drawLabels(lit);
+      if (display.titles) drawLabels(lit);
     }
 
     // drawLabels writes the label and sub-line of as many blips as there is room for, the selected one first, then
@@ -420,12 +559,13 @@
       ctx.textBaseline = 'middle';
       for (var i = 0; i < ranked.length && boxes.length < max; i++) {
         var b = ranked[i], st = state[b.id];
+        var sub = display.details && b.sub;
         if (st.al < 0.3 && b.id !== lit) continue;
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
         var tw = ctx.measureText(b.label).width;
         ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        var sw = b.sub ? ctx.measureText(b.sub).width : 0;
-        var w = Math.max(tw, sw), hgt = b.sub ? 26 : 14;
+        var sw = sub ? ctx.measureText(sub).width : 0;
+        var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
         var left = st.x + 12 + w > W - 4;
         var bx = { x: left ? st.x - 12 - w : st.x + 12, y: st.y - hgt / 2, w: w, h: hgt };
         var hits = boxes.some(function (o) { return bx.x < o.x + o.w + 6 && o.x < bx.x + bx.w + 6 && bx.y < o.y + o.h + 2 && o.y < bx.y + bx.h + 2; });
@@ -434,10 +574,10 @@
         ctx.globalAlpha = Math.max(0.75, st.al);
         ctx.textAlign = 'left';
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        ctx.fillStyle = col.text; ctx.fillText(b.label, bx.x, b.sub ? st.y - 6 : st.y);
-        if (b.sub) {
+        ctx.fillStyle = col.text; ctx.fillText(b.label, bx.x, sub ? st.y - 6 : st.y);
+        if (sub) {
           ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-          ctx.fillStyle = col.label; ctx.fillText(b.sub, bx.x, st.y + 7);
+          ctx.fillStyle = col.label; ctx.fillText(sub, bx.x, st.y + 7);
         }
       }
       ctx.globalAlpha = 1;
@@ -453,7 +593,6 @@
       var now = Date.now();
       step(dt, now);
       draw(now, sweepAt(now));
-      placeCard();
       raf = root.requestAnimationFrame(frame);
     }
     function sweepAt(now) { return ((now / 5500) * TAU - Math.PI / 2) % TAU; }
@@ -475,7 +614,6 @@
         step(1, Date.now());
         reduce = keep;
         draw(Date.now(), -Math.PI / 2);
-        placeCard();
       }
     }
     function redraw() { if (running) return; still(); }
@@ -503,31 +641,79 @@
 
     function showCard() {
       var b = byId[activeId()];
+      syncItemSelection();
       U.clear(card);
+      prompt.hidden = !!b;
       if (!b || !b.card) { card.classList.add('hidden'); return; }
       card.appendChild(b.card());
-      if (b.href) card.appendChild(h('a', { class: 'btn small radar-open', href: b.href, tabindex: '-1', text: 'Open' }));
+      card.appendChild(h('button', { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } }));
       card.classList.remove('hidden');
-      placeCard();
     }
 
-    // placeCard keeps the card beside its blip and inside the scope; on a narrow scope it sits along the bottom.
-    function placeCard() {
-      if (card.classList.contains('hidden')) return;
-      var b = byId[activeId()], st = b && state[b.id];
-      if (!st) return;
-      // A narrow scope docks the card along its top or its bottom, whichever is away from the blip.
-      var docked = W < 520;
-      card.classList.toggle('docked', docked);
-      card.classList.toggle('dock-top', docked && st.y > C);
-      if (docked) { card.style.left = ''; card.style.top = ''; return; }
-      var cw = card.offsetWidth, ch = card.offsetHeight;
-      var x = st.x + 16, y = st.y - ch / 2;
-      if (x + cw > W - 8) x = st.x - 16 - cw;
-      y = Math.max(8, Math.min(W - ch - 8, y));
-      x = Math.max(8, x);
-      card.style.left = Math.round(x) + 'px'; card.style.top = Math.round(y) + 'px';
+    function drawAttention() {
+      U.clear(attention);
+      var needs = blips.filter(function (b) { return b.attention; });
+      if (!needs.length) { attention.appendChild(h('p', { class: 'note', text: 'Nothing needs attention.' })); return; }
+      needs.forEach(function (b) {
+        attention.appendChild(h('button', { type: 'button', class: 'radar-attention-item', 'data-blip': b.id,
+          onclick: function () { select(b.id, true); panel.open = true; } },
+          h('span', { class: 'badge', text: b.attention }), h('span', { text: b.label }), h('span', { class: 'sub', text: b.sub || '' })));
+      });
     }
+
+    function syncItemSelection() {
+      var row = itemRows[activeId()] || null;
+      if (row === selectedRow) return;
+      if (selectedRow) selectedRow.setAttribute('aria-pressed', 'false');
+      if (row) row.setAttribute('aria-pressed', 'true');
+      selectedRow = row;
+    }
+
+    function itemRow(b) {
+      var progress = b.progress;
+      var bar = null;
+      if (progress && progress.total > 0) {
+        var done = Math.max(0, Math.min(progress.total, progress.done));
+        bar = h('span', { class: 'radar-item-progress', role: 'progressbar', 'aria-label': b.label + ' progress',
+          'aria-valuemin': '0', 'aria-valuemax': String(progress.total), 'aria-valuenow': String(done) },
+          h('span', { class: 'radar-item-progress-fill' }));
+        bar.firstChild.style.width = Math.round(100 * done / progress.total) + '%';
+      }
+      var row = h('button', { type: 'button', class: 'radar-item', 'data-blip': b.id, 'aria-pressed': 'false' },
+        h('span', { class: 'radar-item-id', text: b.label }),
+        h('span', { class: 'radar-item-title', text: b.title || b.sub || '' }), bar,
+        h('span', { class: 'radar-item-sessions' }, (b.marks || []).map(function (color, i) {
+          var label = (b.markLabels || [])[i] || 'Session';
+          var dot = h('span', { class: 'radar-item-session', role: 'img', 'aria-label': label, title: label });
+          dot.style.backgroundColor = color; return dot;
+        })));
+      itemRows[b.id] = row;
+      return row;
+    }
+
+    function drawItems() {
+      var scroll = itemsList.scrollTop;
+      var focused = root.document.activeElement;
+      var focusedId = focused && itemsList.contains(focused) ? focused.getAttribute('data-blip') : '';
+      U.clear(itemsList); itemRows = Object.create(null); selectedRow = null;
+      var groups = groupBlips(order, opts.itemGroups);
+      groups.forEach(function (group) {
+        itemsList.appendChild(h('section', { class: 'radar-item-group', 'data-state': group.key },
+          h('h3', { text: group.name + ' · ' + group.blips.length }), group.blips.map(itemRow)));
+      });
+      if (!groups.length) itemsList.appendChild(h('p', { class: 'note', text: 'No items shown.' }));
+      itemsList.scrollTop = scroll;
+      if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
+      syncItemSelection();
+    }
+    function selectItem(e) {
+      var row = e.target.closest('.radar-item');
+      if (!row || !itemsList.contains(row) || (e.type === 'pointerover' && row.contains(e.relatedTarget))) return;
+      select(row.getAttribute('data-blip'), true);
+    }
+    itemsList.addEventListener('pointerover', selectItem);
+    itemsList.addEventListener('focusin', selectItem);
+    itemsList.addEventListener('click', selectItem);
 
     function nearest(x, y, reach) {
       var best = null, bestD = reach * reach;
@@ -552,7 +738,7 @@
       var p = local(e), b = nearest(p.x, p.y, 14);
       var id = b ? b.id : '';
       canvas.style.cursor = b ? 'pointer' : '';
-      if (id !== hover) { hover = id; showCard(); redraw(); }
+      if (id !== hover) { hover = id; if (id) select(id, false); else { showCard(); redraw(); } }
     });
     canvas.addEventListener('pointerleave', function (e) {
       if (e.pointerType !== 'mouse' || !hover) return;
@@ -570,6 +756,10 @@
     canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; });
 
     box.addEventListener('keydown', function (e) {
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (e.key.toLowerCase() === 't') { e.preventDefault(); toggleToolbar(); return; }
+        if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFull(); return; }
+      }
       if (!order.length) return;
       var i = order.indexOf(byId[active]);
       var next = null;
@@ -594,7 +784,7 @@
       else pressed = '';
     });
     box.addEventListener('focus', function () { if (!active && order.length && !touchMode) select(order[0].id, true); });
-    box.addEventListener('blur', function () { if (!hover && active && !touchMode) { active = ''; box.removeAttribute('aria-activedescendant'); showCard(); redraw(); } });
+    box.addEventListener('blur', function () { hover = ''; });
 
     // --- updates ---
 
@@ -627,12 +817,14 @@
       readColours();
       if (changedSecs || !W) { W = 0; }
       if (box.isConnected) { resize(); if (changedSecs) drawStatic(); }
-      if (activeId()) showCard();
+      drawItems(); showCard(); drawAttention();
       if (!running) resume();
     }
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
-    if (ro) ro.observe(box);
+    if (ro) { ro.observe(frameEl); ro.observe(node); }
+    function onResize() { if (root.innerWidth > 720 || isFull()) panel.open = true; else panel.open = display.panel; if (resize()) redraw(); }
+    root.addEventListener('resize', onResize);
     var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) resume(); else pause(); }) : null;
     if (io) io.observe(box);
     function onVisibility() { if (root.document.hidden) pause(); else resume(); }
@@ -647,11 +839,16 @@
     return {
       node: node,
       update: update,
+      setControls: setControls,
+      setFilterCount: function (count) { filterCount = count; syncToolbar(); },
+      hideControls: restoreControls,
       // attached tells the radar that its node is in the page again, after a view put it back.
       attached: function () { W = 0; resize(); resume(); },
       stop: function () {
         stopped = true; pause();
         if (isFull()) { if (root.document.fullscreenElement === frameEl && root.document.exitFullscreen) root.document.exitFullscreen().catch(function () {}); setFull(false); }
+        restoreControls();
+        root.removeEventListener('resize', onResize);
         root.document.removeEventListener('fullscreenchange', onFullscreenChange);
         root.document.removeEventListener('keydown', onDocKey);
         if (ro) ro.disconnect();
@@ -666,7 +863,7 @@
   var Radar = {
     RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, scope: scope,
+    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

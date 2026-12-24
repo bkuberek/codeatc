@@ -118,3 +118,39 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
   assert.strictEqual(R.itemTone({ state: 'blocked' }), 'warn');
   assert.strictEqual(R.itemTone({ state: 'done' }), 'done');
 });
+
+
+test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
+  assert.deepStrictEqual(R.displayPrefs(null, false), {
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false,
+  });
+  assert.strictEqual(R.displayPrefs(null, true).sweep, false);
+  assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
+});
+
+test('display preferences restore only booleans without changing other page preferences', () => {
+  const saved = { full: true, titles: false, details: 'false', sweep: 0, owner: 'closed' };
+  const prefs = R.displayPrefs(saved, false);
+  assert.strictEqual(prefs.full, true);
+  assert.strictEqual(prefs.titles, false);
+  assert.strictEqual(prefs.details, true);
+  assert.strictEqual(prefs.sweep, true);
+  assert.strictEqual(saved.owner, 'closed');
+  assert.strictEqual(prefs.owner, undefined);
+});
+
+
+test('panel groups follow the requested state order while preserving radar order within each state', () => {
+  const blips = [{ id: 'b1', state: 'blocked' }, { id: 'r1', state: 'in_review' }, { id: 'b2', state: 'blocked' }];
+  const groups = R.groupBlips(blips, [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked']]);
+  assert.deepStrictEqual(groups.map(g => [g.name, g.blips.map(b => b.id)]), [['In review', ['r1']], ['Blocked', ['b1', 'b2']]]);
+  assert.deepStrictEqual(blips.map(b => b.id), ['b1', 'r1', 'b2']);
+});
+
+test('panel grouping retains unknown states, handles an empty radar, and restores disclosure memory', () => {
+  assert.deepStrictEqual(R.groupBlips([], []), []);
+  const groups = R.groupBlips([{ id: 'a' }, { id: 'b', state: 'custom_state' }], [['working', 'Working']]);
+  assert.deepStrictEqual(groups.map(g => g.name), ['Unknown', 'custom state']);
+  assert.strictEqual(R.displayPrefs({ items: true }, false).items, true);
+  assert.strictEqual(R.displayPrefs({ items: 'true' }, false).items, false);
+});

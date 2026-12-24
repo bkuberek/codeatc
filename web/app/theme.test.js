@@ -210,3 +210,24 @@ test.after(() => {
   }
   for (const key of Object.keys(worst).sort()) console.log(key.padEnd(60) + ' ' + worst[key].ratio.toFixed(2) + ':1 (min ' + worst[key].min + ')');
 });
+
+
+test('radar display toggles distinguish on and off with readable text and borders in both themes', () => {
+  const css = sheets[1];
+  const overlay = css.match(/\.radar-toolbar-controls \{[^}]*background: rgba\(([^)]+)\)/)[1].split(',').map(Number);
+  const night = mix(rgbToHex(overlay.slice(0, 3)), overlay[3], '#0d1a2b');
+  const states = {};
+  for (const state of ['true', 'false']) {
+    const rule = css.match(new RegExp('\\.radar-display-controls \\.chip\\[aria-pressed="' + state + '"\\] \\{([^}]+)\\}'))[1];
+    const fg = rule.match(/(?:^|;)\s*color: (#[0-9a-f]{6})/)[1];
+    const border = rule.match(/border-color: (#[0-9a-f]{6})/)[1];
+    const bg = rule.match(/background: ([^;]+);/)[1];
+    states[state] = { fg, border, bg };
+    for (const theme of THEMES) {
+      check(theme, 'radar toggle ' + state + ' text', fg, bg === 'transparent' ? night : bg, 4.5);
+      check(theme, 'radar toggle ' + state + ' border', border, night, 3);
+    }
+  }
+  assert.notStrictEqual(states.true.bg, states.false.bg);
+  assert.notStrictEqual(states.true.fg, states.false.fg);
+});
