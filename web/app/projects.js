@@ -670,6 +670,7 @@
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
+    var positioning = true, positionFrame = null;
     function patch() {
       var values = {};
       groups.forEach(function (g) { Object.assign(values, g.values()); });
@@ -684,6 +685,7 @@
       discard.disabled = saving || !dirty;
     }
     function selectSection(id, scroll) {
+      if (scroll) { positionSection(id); return; }
       var panel = panels && panels[id];
       if (!panel) return;
       links.forEach(function (link) {
@@ -691,9 +693,44 @@
         else link.removeAttribute('aria-current');
       });
       activeSection = id;
-      if (scroll) { sectionScrollVersion += 1; panel.scrollIntoView({ block: 'start' }); }
       currentHash = base + '?section=' + id;
       root.history.replaceState(root.history.state, '', currentHash);
+    }
+    // Keep navigation intent separate from scroll-spy updates until fonts and layout are ready.
+    function positionSection(id) {
+      if (!sections.some(function (section) { return section[0] === id; })) id = 'general';
+      positioning = true;
+      var version = ++sectionScrollVersion;
+      root.cancelAnimationFrame(positionFrame);
+      currentHash = base + '?section=' + id;
+      root.history.replaceState(root.history.state, '', currentHash);
+      var panel = panels && panels[id];
+      if (!panel) return;
+      function current() { return !gone && version === sectionScrollVersion && panel.isConnected && root.location.hash === currentHash; }
+      Promise.resolve(document.fonts ? document.fonts.ready : null).then(function () {
+        var previous = '', stable = 0;
+        function settle() {
+          if (!current()) return;
+          var rect = panel.getBoundingClientRect();
+          var layout = [rect.top + root.scrollY, rect.height, document.documentElement.scrollHeight, root.innerWidth, root.innerHeight].join(',');
+          stable = layout === previous ? stable + 1 : 0;
+          previous = layout;
+          if (stable < 2) { positionFrame = root.requestAnimationFrame(settle); return; }
+          panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+          positionFrame = root.requestAnimationFrame(function () {
+            if (!current()) return;
+            var margin = parseFloat(root.getComputedStyle(panel).scrollMarginTop) || 0;
+            var target = panel.getBoundingClientRect().top + root.scrollY - margin;
+            var maximum = Math.max(0, document.documentElement.scrollHeight - root.innerHeight);
+            if (Math.abs(root.scrollY - Math.max(0, Math.min(target, maximum))) > 1) {
+              stable = 0; previous = ''; positionFrame = root.requestAnimationFrame(settle); return;
+            }
+            selectSection(id, false);
+            positioning = false;
+          });
+        }
+        if (current()) positionFrame = root.requestAnimationFrame(settle);
+      });
     }
     function showError(e) {
       if (gone) return;
@@ -716,6 +753,9 @@
       return Promise.all([API.project(params.id), S.context()]).then(function (r) {
         if (gone || dirty && !force) return;
         var p = r[0].project || r[0];
+        positioning = true;
+        sectionScrollVersion += 1;
+        root.cancelAnimationFrame(positionFrame);
         if (observer) observer.disconnect();
         if (saveObserver) saveObserver.disconnect();
         fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }));
@@ -775,14 +815,10 @@
           API.updateProject(p.id, changes).then(function () { return load(true); }).catch(showError).finally(function () { saving = false; if (!gone) changed(); });
         });
         dirty = false; changed();
-        var section = new URLSearchParams(root.location.hash.split('?')[1] || '').get('section');
-        var scrollVersion = ++sectionScrollVersion, positioning = true;
-        root.requestAnimationFrame(function () {
-          if (!gone && section && scrollVersion === sectionScrollVersion) selectSection(section, true);
-          positioning = false;
-        });
+        var renderedForm = form;
+        positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
         observer = new root.IntersectionObserver(function () {
-          if (positioning) return;
+          if (gone || form !== renderedForm || positioning || root.location.hash !== currentHash) return;
           var line = root.innerHeight * 0.15;
           var current = panels[activeSection] && panels[activeSection].getBoundingClientRect();
           if (current && current.top >= line && current.bottom <= root.innerHeight) return;
@@ -804,7 +840,7 @@
     root.addEventListener('beforeunload', beforeUnload);
     load().catch(function (e) { if (!gone) host.appendChild(UI.errorBox(e)); });
     var stop = Live.watch({ types: ['project.'], every: 30000 }, function () { load().catch(function () {}); });
-    return function () { gone = true; stop(); if (observer) observer.disconnect(); if (saveObserver) saveObserver.disconnect(); host.style.removeProperty('--settings-save-height'); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; delete host.atcSettingsSection; };
+    return function () { gone = true; sectionScrollVersion += 1; root.cancelAnimationFrame(positionFrame); stop(); if (observer) observer.disconnect(); if (saveObserver) saveObserver.disconnect(); host.style.removeProperty('--settings-save-height'); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; delete host.atcSettingsSection; };
   }
 
   function projectsView(host) {
