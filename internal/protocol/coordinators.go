@@ -650,6 +650,8 @@ type ProjectRole struct {
 	Provider            string               `json:"provider"`
 	MaxSessions         int                  `json:"max_sessions"`
 	CoordinatorMayStart bool                 `json:"coordinator_may_start"`
+	CoordinatorChooses  bool                 `json:"coordinator_chooses"`
+	Model               string               `json:"model"`
 	Reviews             bool                 `json:"reviews,omitempty"`
 	Sessions            []ProjectRoleSession `json:"sessions"`
 }

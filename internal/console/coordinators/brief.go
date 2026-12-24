@@ -72,8 +72,8 @@ type briefData struct {
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
 type briefRoleEntry struct {
-	Slug, Name, Description, Address, Lifecycle string
-	CoordinatorMayStart, Reviews                bool
+	Slug, Name, Description, Address, Lifecycle, Provider, Model string
+	CoordinatorMayStart, CoordinatorChooses, Reviews             bool
 }
 
 // briefRole is the role a role brief is for: who it is, where it runs, and to whom it answers.
@@ -328,7 +328,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	for _, r := range roles {
 		entry := briefRoleEntry{
 			Slug: r.Slug, Name: r.Name, Description: r.Description, Address: protocol.RoleAddress(r.Slug, p.Slug),
-			Lifecycle: r.Lifecycle, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			Lifecycle: r.Lifecycle, Provider: r.Provider, Model: r.Model, CoordinatorChooses: r.CoordinatorChooses, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
 		}
 		d.Roles = append(d.Roles, entry)
 		if r.Reviews {

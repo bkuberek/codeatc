@@ -10,8 +10,8 @@
   var RESERVED = ['coordinator', 'worker', 'driven', 'owner', 'lane', 'name', 'handle', 'project', 'role'];
   var MAX_DESCRIPTION = 500;
   var MAX_INSTRUCTIONS = 64 * 1024;
-  var PROVIDERS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'The other provider: the one that did not write the work it serves']];
-  var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', other: 'the other provider' };
+  var PROVIDERS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'The other provider: the one that did not write the work it serves'], ['random', 'Random']];
+  var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', other: 'the other provider', random: 'random' };
 
   // templates fill the role dialog (roles.md, "UI"); the owner edits any field.
   function templates(project) {
@@ -74,11 +74,13 @@
     var next = {
       name: name, description: description, instructions: instructions, lifecycle: v.lifecycle === 'on_demand' ? 'on_demand' : 'standing',
       home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), machine: String(v.machine || ''),
+      coordinator_chooses: v.lifecycle === 'on_demand' && !!v.coordinator_chooses,
       max_sessions: max, coordinator_may_start: !!v.coordinator_may_start, reviews: !!v.reviews,
       folders: (v.folders || []).filter(function (s) { return s && s !== home; }),
     };
     Object.keys(next).forEach(function (k) {
       var current = r ? (k === 'machine' ? (r.machine_id || '') : r[k]) : undefined;
+      if (r && k === 'coordinator_chooses') current = !!current;
       if (!r || JSON.stringify(current) !== JSON.stringify(next[k])) body[k] = next[k];
     });
     return body;
@@ -112,6 +114,7 @@
     parts.push('on ' + (r.machine || 'the coordinator’s machine'));
     var home = r.home_kind === 'folder' ? 'the folder ' + r.home : (r.mode === 'worktree' ? 'a worktree of ' : 'the checkout of ') + r.home;
     parts.push('in ' + home);
+    if (r.coordinator_chooses) parts.push('coordinator chooses');
     if (r.lifecycle === 'on_demand') parts.push('up to ' + r.max_sessions + ' at once');
     var line = parts.join(' · ');
     return line.charAt(0).toUpperCase() + line.slice(1);
@@ -134,11 +137,23 @@
       var box = h('input', { type: 'checkbox', value: f.slug, checked: (v.folders || []).indexOf(f.slug) >= 0 });
       return { slug: f.slug, node: h('label', { class: 'folder-option' }, box, ' ', f.name + ' (' + f.slug + ')'), box: box };
     });
+    var choosesBox = h('input', { type: 'checkbox', id: 'role-coordinator-chooses', name: 'coordinator_chooses', checked: !!v.coordinator_chooses });
+    var choosesField = h('div', { hidden: (v.lifecycle || 'standing') !== 'on_demand' },
+      h('div', { class: 'field check' }, choosesBox, h('label', { for: 'role-coordinator-chooses', text: 'Coordinator chooses provider and model' })));
+    var lifecycle = h('select', { name: 'lifecycle', 'aria-label': 'Lifecycle' },
+      h('option', { value: 'standing', text: 'Standing: one session, kept running and restarted' }),
+      h('option', { value: 'on_demand', text: 'On demand: launched for a task, then stopped' }));
+    lifecycle.value = v.lifecycle || 'standing';
+    lifecycle.addEventListener('change', function () {
+      var box = choosesField.querySelector('input');
+      choosesField.hidden = lifecycle.value !== 'on_demand';
+      if (choosesField.hidden && box) box.checked = false;
+    });
     var fields = (r ? [] : [{ name: 'slug', label: 'Slug', required: true, value: v.slug || '', placeholder: 'planner', help: 'Its address is <slug>:' + p.slug + '. Lowercase, it never changes.' }]).concat([
       { name: 'name', label: 'Name', required: true, value: v.name || '' },
       { name: 'description', label: 'Description', value: v.description || '', help: 'One line: what it is for. The coordinator’s brief and the directory show it.' },
       { name: 'instructions', label: 'Instructions', type: 'textarea', rows: 6, value: v.instructions || '', help: 'Its part of its brief, as markdown.' },
-      { name: 'lifecycle', label: 'Lifecycle', type: 'select', value: v.lifecycle || 'standing', options: [['standing', 'Standing: one session, kept running and restarted'], ['on_demand', 'On demand: launched for a task, then stopped']] },
+      { name: 'lifecycle', label: 'Lifecycle', type: 'custom', node: lifecycle, get: function () { return lifecycle.value; } },
       { name: 'home', label: 'Home', type: 'select', value: v.home || '', options: [['', 'Choose…']].concat(homeOptions(p)), help: 'Where it runs. A folder’s manager has the folder as its home.' },
       { name: 'mode', label: 'In a repository', type: 'select', value: v.mode === 'worktree' ? 'worktree' : 'checkout', options: [['checkout', 'Its checkout'], ['worktree', 'A worktree of its own']] },
       { name: 'provider', label: 'Provider', type: 'select', value: v.provider || 'claude', options: PROVIDERS },
@@ -146,6 +161,7 @@
       { name: 'machine', label: 'Machine', type: 'select', value: v.machine_id || '', options: [['', 'The coordinator’s machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },
+      { name: 'coordinator_chooses', type: 'custom', node: choosesField, get: function () { return choosesBox.checked; } },
       { name: 'reviews', label: 'It is the project’s reviewer: its approving review lets the coordinator merge', type: 'checkbox', value: !!v.reviews },
     ]);
     if (folders.length) {
