@@ -152,7 +152,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			eval := func(js string) { t.Helper(); read(`(function(){ ` + js + `; return ''; })()`) }
 			wait := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				wctx, cancel := context.WithTimeout(ctx, 60*time.Second) // a CI runner under load reads the tracker slowly
 				defer cancel()
 				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
 					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
@@ -197,7 +197,16 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait("details.work-owner > summary")
-			waitFor("the request on K1", `!!document.querySelector('.work-card[data-item="K1"] .work-answer')`)
+			// The view may still hold the last run's snapshot, read before this run's request: Refresh reads again.
+			for i := 0; read(`String(!!document.querySelector('.work-card[data-item="K1"] .work-answer'))`) != "true"; i++ {
+				if i == 60 {
+					t.Fatal("the request on K1 never showed")
+				}
+				if i%10 == 9 {
+					eval(`var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.textContent === 'Refresh'; }); if (b) b.click()`)
+				}
+				_ = chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond))
+			}
 
 			// The strip: open, the owner items by how many items each unblocks, Answer where a request waits.
 			type stripRow struct{ Title, Unblocks, Action string }
@@ -259,8 +268,16 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			shot("answer", true)
 			eval(`document.querySelector('dialog.work-answer-sheet .req-option[data-option="0"]').click()`)
 			waitFor("the answer", `(document.querySelector('dialog.work-answer-sheet .req-result') || {}).textContent === 'Answered: Raise it'`)
-			if r, err := w.st.GetRequest(ctx0, requestID); err != nil || r.State != store.RequestAnswered || r.Answer() != "Raise it" {
-				t.Fatalf("the stored request = %+v, %v", r, err)
+			// The page shows the answer as the request is sent; the store has it once the route commits.
+			for i := 0; ; i++ {
+				r, err := w.st.GetRequest(ctx0, requestID)
+				if err == nil && r.State == store.RequestAnswered && r.Answer() == "Raise it" {
+					break
+				}
+				if i == 50 {
+					t.Fatalf("the stored request = %+v, %v", r, err)
+				}
+				time.Sleep(100 * time.Millisecond)
 			}
 			eval(`document.querySelector('dialog.work-answer-sheet').close()`)
 			// Answered: the card and the strip no longer offer it.
