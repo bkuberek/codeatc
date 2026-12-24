@@ -1,7 +1,3 @@
----
-status: landed
-labels: [work-board]
----
 # G1 Owner blockers on the Work page
 
 Branch `feat/owner-blockers`. Specs: work.md ("The work item", "Owner items", "Owner requests on an item", "The Work page", "Brief fragments", "Database cost"), owner-requests.md ("A request", "Tools and commands", "The Approvals page", "Data", "Events"), console-api.md ("Work", "Owner requests"), data-model.md ("Owner requests", "Migrations"), coordinators.md ("The brief"), worker-protocol.md ("Owner requests").

@@ -1,6 +1,3 @@
----
-status: landed
----
 # D4 Brand UI
 
 Branch `feat/brand-ui`. Specs: console-api.md ("Web UI": the installed app, "Themes and the brand", providers),

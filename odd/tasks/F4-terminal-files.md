@@ -1,6 +1,3 @@
----
-status: landed
----
 # F4 Files from the terminal page
 
 Branch `feat/terminal-upload`. Specs: terminal.md ("Files from the browser", "Attach relay"), console-api.md ("Terminals", "Web UI"), worker-protocol.md ("Open a session and negotiate", "Desired state", "Event upload", "Attachments"), data-model.md ("Attachments", "File deliveries", "Retention", "Migrations", "Event catalog"), messaging.md ("Attachments"), security.md ("Attachments"), deployment.md ("atcd", "Teardown").

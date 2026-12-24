@@ -1,6 +1,3 @@
----
-status: landed
----
 # D6 Startup defaults
 
 Branch `fix/startup-defaults`. Specs: deployment.md ("atc-tower serve", "The time zone", "The address of each request", "Old directories", "Exit statuses of setup and teardown", "Upgrading an existing install to phase A"), security.md, console-api.md ("Settings"), architecture.md ("Configuration").

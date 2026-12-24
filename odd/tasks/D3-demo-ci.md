@@ -1,6 +1,3 @@
----
-status: landed
----
 # D3 Demo CI fixes
 
 Branch `feat/demo`. Specs: demo.md ("History", "Tests").

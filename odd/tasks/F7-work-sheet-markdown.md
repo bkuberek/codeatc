@@ -1,6 +1,3 @@
----
-status: landed
----
 # F7 The work item sheet renders markdown
 
 Branch `feat/radar-view`. Specs: work.md ("The Work page", "One file per item", "One table"), owner-requests.md ("Rendering the detail").

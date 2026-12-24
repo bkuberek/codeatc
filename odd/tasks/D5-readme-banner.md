@@ -1,6 +1,3 @@
----
-status: landed
----
 # D5 README banner and social preview
 
 Branch `docs/readme-banner`. Specs: architecture.md (the scripts), demo.md ("Recording", where the media live).

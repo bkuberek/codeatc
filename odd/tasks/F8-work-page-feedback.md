@@ -1,6 +1,3 @@
----
-status: landed
----
 # F8 The Work page after the owner's first look
 
 Branch `feat/radar-view`. Specs: work.md ("The Work page", "One table").

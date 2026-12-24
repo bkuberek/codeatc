@@ -14,7 +14,7 @@ The capabilities the phases start from (discovery, launching and attaching, mess
 | **D. Publish** | Done | D1: the rename to CodeATC with its compatibility layer. D2: everything else the public repository needs (below) | The checklist in D2 is complete, the hygiene check passes over the whole tree with the private denylist, and v0.3.0 is released from the public repository |
 | **E. More trackers** | Future | `github`, `linear`, `youtrack` and `jira` brief fragments, readers and issue patterns ([proposal 0003](./proposals/0003-trackers-and-work.md)) | A GitHub, a Linear, a YouTrack and a Jira project each run a supervised coordinator cycle |
 | **F. More access** | Future | The `proxy-header` access provider and a fleet example behind an authenticating reverse proxy | A fleet without Tailscale passes the fleet release checks below |
-| **G. Work board** | In progress | Owner blockers with answers on the board, swimlanes by lane, landed items hidden past 7 days, the head commit with a stale badge ([odd/tasks](../odd/tasks/), G1 to G4) | A ledger project and a task-files project run a week from the board alone |
+| **G. Work board** | In progress | Owner blockers with answers on the board, swimlanes by lane, landed items hidden past 7 days, the head commit with a stale badge, clickable terminal links | A ledger project and a task-files project run a week from the board alone |
 
 ### D1: rename (done)
 
