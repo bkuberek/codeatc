@@ -677,6 +677,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatalf("condition %s: %v; settings: %s", js, err, state)
 				}
 			}
+			poll(`document.querySelector('#settings-repositories') && document.querySelector('#settings-folders') && [...document.querySelectorAll('.project-settings-form > .panel')].slice(0,3).map(p=>p.id).join(',') === 'settings-general,settings-repositories,settings-folders'`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden') && getComputedStyle(document.querySelector('.settings-save')).display === 'none'`)
 			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
 			poll(`document.querySelector('.settings-nav a[data-section="tracker"][aria-current]') !== null`)
@@ -708,7 +709,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			wait(".color-field + .field-error")
 			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 7 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
+			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 9 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
 			if err != nil || !layoutOK {
 				t.Errorf("settings layout = %v, %v", layoutOK, err)
 			}

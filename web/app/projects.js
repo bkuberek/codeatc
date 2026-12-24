@@ -309,7 +309,7 @@
       fields: [
         { name: 'slug', label: 'Slug', required: true, placeholder: 'ropeshift', help: 'Lowercase letters, digits and hyphens. Addresses use it: coordinator:<slug>.' },
         { name: 'name', label: 'Name', required: true },
-        { name: 'repo_url', label: 'First repository URL', placeholder: 'git@github.com:owner/repo.git', help: 'Optional. It becomes the home repository, where the coordinator runs; add more on the project’s page.' },
+        { name: 'repo_url', label: 'First repository URL', placeholder: 'git@github.com:owner/repo.git', help: 'Optional. It becomes the home repository, where the coordinator runs; add more in project Settings.' },
         { name: 'default_branch', label: 'Its default branch', value: 'main' },
       ],
       onSubmit: function (v) {
@@ -409,6 +409,22 @@
           h('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemoveRepository(p, r).then(function (res) { if (res) reload(); }); } }));
       } },
     ], p.repositories || [], { empty: 'No repository yet. Add one to launch work into the project.' }), add);
+  }
+
+  // Read-only roots on the project page; all changes belong to Settings.
+  function resourceSummary(p, kind, resources, openFiles) {
+    return UI.panel(kind === 'repositories' ? 'Repositories' : 'Folders',
+      resources.length ? h('ul', { class: 'resource-summary' }, resources.map(function (resource) {
+        var paths = resource.checkouts || resource.paths || [];
+        return h('li', null, h('strong', { text: resource.name || resource.slug }),
+          resource.home ? UI.badge('home', 'accent') : null,
+          paths.map(function (path) {
+            return h('div', { class: 'sub' }, (path.machine || U.shortId(path.machine_id)) + ': ',
+              h('span', { class: 'mono', text: path.path }), ' ',
+              h('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: path.machine_id, root: resource.slug, path: '' }); } }));
+          }));
+      })) : h('p', { class: 'note', text: 'No ' + kind + ' yet.' }),
+      UI.link('#/projects/' + encodeURIComponent(p.id) + '/settings?section=' + kind, 'Edit ' + kind));
   }
 
   // coordinatorPromptField is the project's coordinator prompt in Settings: the opening prompt a new coordinator gets.
@@ -682,6 +698,8 @@
     var base = '#/projects/' + encodeURIComponent(params.id) + '/settings';
     var sections = [
       ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color']],
+      ['repositories', 'Repositories', 'Manage repositories, checkout paths, and the home for new work.', []],
+      ['folders', 'Folders', 'Manage the directories and access rules shared with project sessions.', []],
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
@@ -768,6 +786,30 @@
         target.wrap.scrollIntoView({ block: 'center' });
       } else error.textContent = message;
     }
+    function resourcePanel(section, project, machines) {
+      function browse(place) { root.location.hash = root.LabBrowse.href(project.id, place); }
+      var node = section[0] === 'repositories'
+        ? repositoriesPanel(project, machines, refreshResources, browse)
+        : root.LabFolders.panel(project, machines, refreshResources, browse);
+      node.insertBefore(h('p', { class: 'help', text: section[2] }), node.children[1]);
+      return node;
+    }
+    function refreshResources() {
+      if (!dirty) return load();
+      return API.project(params.id).then(function (result) {
+        if (gone) return;
+        var project = result.project || result;
+        return S.context().then(function (ctx) {
+          if (gone) return;
+          sections.slice(1, 3).forEach(function (section) {
+            var next = resourcePanel(section, project, ctx.machines.filter(function (m) { return m.status !== 'revoked'; }));
+            var panel = panels[section[0]];
+            U.clear(panel);
+            while (next.firstChild) panel.appendChild(next.firstChild);
+          });
+        });
+      }).catch(showError);
+    }
     function load(force) {
       if (dirty && !force || saving && !force) return Promise.resolve();
       return Promise.all([API.project(params.id), S.context()]).then(function (r) {
@@ -794,7 +836,9 @@
           specs.forEach(function (f) {
             if (f.type === 'custom' || f.type === 'textarea') group.find(f.name).wrap.classList.add('settings-full');
           });
-          var panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
+          var panel = section[0] === 'repositories' || section[0] === 'folders'
+            ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
+            : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
           panel.id = 'settings-' + section[0];
           panels[section[0]] = panel;
           form.appendChild(panel);
@@ -1022,8 +1066,8 @@
         stats.update({ project: p, sessions: sessions, approvals: approvals, ctx: ctx });
         body.appendChild(stats.node);
         body.appendChild(messages.node);
-        body.appendChild(repositoriesPanel(p, ctx.machines.filter(function (m) { return m.status !== 'revoked'; }), load, openFiles));
-        body.appendChild(root.LabFolders.panel(p, ctx.machines, load, openFiles));
+        body.appendChild(resourceSummary(p, 'repositories', p.repositories || [], openFiles));
+        body.appendChild(resourceSummary(p, 'folders', p.folders || [], openFiles));
         body.appendChild(UI.panel('Settings', UI.facts([
           ['Colour', UI.projectColor(p) ? h('span', { class: 'color-fact' }, UI.projectDot(p), UI.projectColor(p)) : ''],
           ['Home repository', p.home_repository],

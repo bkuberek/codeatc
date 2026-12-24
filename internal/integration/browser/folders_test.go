@@ -258,7 +258,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 				_ = chromedp.Do(ctx, chromedp.Sleep(200*time.Millisecond))
 			}
 
-			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/settings?section=folders")); err != nil {
 				t.Fatal(err)
 			}
 			wait(`.folder-card[data-folder="notes"]`)
@@ -311,6 +311,8 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			scrollTo(`.folder-card[data-folder="notes"]`)
 			shot("check", false)
 
+			// Resource dialogs preserve an unsaved General field.
+			eval(`var draft = document.querySelector('.project-settings-form [name="name"]'); window.originalProjectName = draft.value; draft.value = 'Example draft'; draft.dispatchEvent(new Event('input', {bubbles:true}));`)
 			// Add a folder through the dialog.
 			slug := "kb-" + size.name
 			kb := filepath.Join(w.home, slug)
@@ -353,6 +355,21 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
 			gone(`.folder-card[data-folder="` + slug + `"]`)
 
+			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('.project-settings-form [name="name"]').value === 'Example draft' && !document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
+				t.Fatal(err)
+			}
+			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
+				t.Fatal(err)
+			}
+			// The project overview keeps read-only summaries and Settings deep links.
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
+				t.Fatal(err)
+			}
+			wait(`.resource-summary`)
+			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!document.querySelector('.folder-card') && !!document.querySelector('a[href$="settings?section=folders"]') && !!document.querySelector('a[href$="settings?section=repositories"]')`)); err != nil {
+				t.Fatal(err)
+			}
 			// The launch form offers the folders, with the attached one checked and fixed.
 			eval(`[].filter.call(document.querySelectorAll('button'), function (b) { return b.textContent === 'Launch a worker'; })[0].click()`)
 			wait("dialog.modal .folder-options")

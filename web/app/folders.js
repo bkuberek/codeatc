@@ -1,4 +1,4 @@
-// A project's folders (folders.md, "UI"): the Folders panel of the project page, under Repositories, with a card per
+// A project's folders (folders.md, "UI"): the Folders panel of the project Settings page, under Repositories, with a card per
 // folder (its purpose, access, attach, manager, description and its paths per machine with each machine's state),
 // Add, Edit, Check and Remove; and the Folder and Folders fields of the launch form. The first half is the logic that
 // node tests; the second draws the panel. A folder's text goes into the page as text, never as markup.
@@ -228,7 +228,7 @@
         h('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemove(p, f).then(function (res) { if (res) reload(); }); } })));
   }
 
-  // panel is the Folders panel of a project's page.
+  // panel is the Folders panel of a project's Settings page.
   function panel(p, machines, reload, openFiles) {
     var live = machines.filter(function (m) { return m.status !== 'revoked'; });
     var add = h('button', { class: 'btn small', type: 'button', text: 'Add folder', onclick: function () { folderDialog(p, null, live).then(function (res) { if (res) reload(); }); } });

@@ -1171,3 +1171,8 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .notifications .field.check input { width: 20px; height: 20px; min-height: 0; flex: none; padding: 0; }
 .notifications, .notification-devices { scroll-margin-top: 90px; }
 @media (max-width: 600px) { .notifications .btn-row { flex-wrap: wrap; } .notifications .settings-form { width: 100%; } }
+
+.resource-summary { list-style: none; padding: 0; margin: 0; }
+.resource-summary > li + li { margin-top: 12px; }
+.resource-summary .mono { overflow-wrap: anywhere; }
+.resource-summary .badge { margin-left: 8px; }
