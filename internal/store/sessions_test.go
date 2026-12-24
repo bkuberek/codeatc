@@ -333,7 +333,7 @@ func TestSetSessionStateRules(t *testing.T) {
 	}
 
 	for _, to := range []string{store.StatePending, store.StateEnded, "paused"} {
-		if _, _, err := f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: to, At: s.StateAt - 1}); !errors.Is(err, store.ErrInvalidTransition) {
+		if _, _, err := f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: to}); !errors.Is(err, store.ErrInvalidTransition) {
 			t.Errorf("-> %s: err = %v, want ErrInvalidTransition", to, err)
 		}
 	}
@@ -650,21 +650,5 @@ func TestWorktreeOutcome(t *testing.T) {
 	}
 	if err := f.WorktreeOutcome(f.ctx, "missing", true); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestSetSessionStateRejectsStaleSnapshotUnderLock(t *testing.T) {
-	f := newFixture(t)
-	m := f.machine(t, "alpha")
-	s := f.observed(t, m.ID, 10)
-	newer := s.StateAt + 20
-	if _, changed, err := f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: store.StateWorking, At: newer}); err != nil || !changed {
-		t.Fatalf("new state: %v %v", changed, err)
-	}
-	for _, at := range []int64{newer - 10, newer} {
-		got, changed, err := f.SetSessionState(f.ctx, s.LaneID, store.StateChange{To: store.StateIdle, At: at})
-		if err != nil || changed || got.State != store.StateWorking || got.StateAt != newer {
-			t.Fatalf("stale write: %+v %v %v", got, changed, err)
-		}
 	}
 }

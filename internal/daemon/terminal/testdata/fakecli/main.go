@@ -77,19 +77,6 @@ func fakeCLI(name string, args []string) int {
 	}
 
 	mode := os.Getenv(fakeModeEnv)
-	if mode == "nested-codex" && name == "codex" {
-		exe, err := os.Executable()
-		if err != nil {
-			return 1
-		}
-		cmd := exec.Command("bash", "-lc", "exec -a codex '"+strings.ReplaceAll(exe, "'", `'\''`)+"' --no-daemon")
-		cmd.Env = append(os.Environ(), fakeModeEnv+"=idle", fakeRecordEnv+"="+os.Getenv(fakeRecordEnv)+".child", fakeCodexEnv+"=lock")
-		cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-		if err := cmd.Run(); err != nil {
-			return 1
-		}
-		return 0
-	}
 	if mode == "exit" {
 		fmt.Println("boom: the fake CLI cannot start")
 		fmt.Println("second line of the failure")

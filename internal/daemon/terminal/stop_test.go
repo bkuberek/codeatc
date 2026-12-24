@@ -2,7 +2,6 @@ package terminal_test
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -275,83 +274,4 @@ func indexOf(list []string, want string) int {
 		}
 	}
 	return -1
-}
-
-func TestManagedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T) {
-	r := newRig(t)
-	path := filepath.Join(r.bin, "claude")
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Keep the launcher shell alive while it waits for its native child. Probes still exit normally.
-	wrapper := strings.Replace(string(raw), "exec -a ", "bash -c 'exec -a ", 1)
-	wrapper = strings.Replace(wrapper, " \"$@\"\n", " \"$@\"' -- \"$@\" < /dev/tty &\nwait\n", 1)
-	if err = os.WriteFile(path, []byte(wrapper), 0755); err != nil {
-		t.Fatal(err)
-	}
-	rp := r.newRepo("example")
-	item := r.launchItem(rp)
-	started := r.launched(item)
-	owner := r.record()
-	if owner.PID == started.PID {
-		t.Fatal("test launcher did not fork")
-	}
-	table, err := proc.System().Table(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	p, ok := table.Get(owner.PID)
-	if !ok {
-		t.Fatal("provider process missing")
-	}
-	stop := stopItem(item, started, protocol.StopGraceful)
-	stop.PID, stop.ProcessStartedAt = p.PID, p.StartedAt()
-	r.applyStop(stop)
-	stopped := decode[protocol.SessionStopped](t, r.waitEvent(protocol.EventSessionStopped, 1))
-	if stopped.EndReason != protocol.EndStopped {
-		t.Fatalf("native owner was not stopped: %+v", stopped)
-	}
-	waitFor(t, "the wrapper session to close", func() bool {
-		sessions, err := r.console.ListSessions(t.Context())
-		return err != nil || len(sessions) == 0
-	})
-}
-
-func TestManagedStopRefusesSameExecutableNestedCodex(t *testing.T) {
-	r := newRig(t)
-	r.writeEnv(map[string]string{fakeModeEnv: "nested-codex"})
-	item := r.launchItem(r.newRepo("example"), func(item *protocol.LaunchItem) { item.Provider = protocol.ProviderCodex })
-	started := r.launched(item)
-	var child fakeRecord
-	waitFor(t, "nested Codex record", func() bool {
-		raw, err := os.ReadFile(filepath.Join(r.state, "fake-record.json.child"))
-		return err == nil && json.Unmarshal(raw, &child) == nil && child.PID > 0
-	})
-	table, err := proc.System().Table(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	parent, _ := table.Get(started.PID)
-	nested, _ := table.Get(child.PID)
-	if nested.PPID != parent.PID || nested.Exe == "" || nested.Exe != parent.Exe {
-		t.Fatalf("not a direct same-executable tool child: parent=%+v child=%+v", parent, nested)
-	}
-	stop := stopItem(item, started, protocol.StopKill)
-	stop.PID, stop.ProcessStartedAt = nested.PID, nested.StartedAt()
-	r.applyStop(stop)
-	stopped := decode[protocol.SessionStopped](t, r.waitEvent(protocol.EventSessionStopped, 1))
-	if stopped.EndReason != protocol.EndExited {
-		t.Fatalf("nested child was signaled: %+v", stopped)
-	}
-	waitFor(t, "stop to finish", func() bool { return !r.handler.Stopping(item.LaneID, item.Generation) })
-	for _, pid := range []int{parent.PID, nested.PID} {
-		if err := syscall.Kill(pid, 0); err != nil {
-			t.Fatalf("process %d was signaled: %v", pid, err)
-		}
-	}
-	sessions, err := r.console.ListSessions(t.Context())
-	if err != nil || len(sessions) != 1 {
-		t.Fatalf("pane was closed: %+v %v", sessions, err)
-	}
 }

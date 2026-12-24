@@ -161,22 +161,3 @@ func isDigits(s string) bool {
 	}
 	return true
 }
-
-// LauncherPath proves that every ancestor up to root is an executable wrapper
-// rather than another instance of the native provider. Tool shells may exec away,
-// so a direct child alone is not evidence. Missing executable identity refuses it.
-func (t *Table) LauncherPath(root, child int) bool {
-	native, ok := t.Get(child)
-	if !ok || native.Exe == "" {
-		return false
-	}
-	for _, parent := range t.Ancestors(child, t.Len()) {
-		if parent.Exe == "" || parent.Exe == native.Exe {
-			return false
-		}
-		if parent.PID == root {
-			return true
-		}
-	}
-	return false
-}

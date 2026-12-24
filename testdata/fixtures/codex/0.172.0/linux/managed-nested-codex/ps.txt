@@ -1,3 +1,0 @@
-100	1	Sat Nov  8 17:26:12 2025	pts/0	codex	--no-daemon
-110	100	Sat Nov  8 17:26:36 2025	pts/0	bash
-120	110	Sat Nov  8 17:26:36 2025	pts/0	codex	--version
