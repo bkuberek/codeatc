@@ -314,3 +314,29 @@ func TestStaticSourceCountsCalls(t *testing.T) {
 		t.Errorf("children = %d (%s), want 3", src.Children(), src)
 	}
 }
+
+func TestLauncherPathRequiresExecutableEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, root, middle, child string
+		want                      bool
+	}{
+		{"same native direct child", "/opt/codex", "", "/opt/codex", false},
+		{"node wrapper", "/usr/bin/node", "", "/opt/codex", true},
+		{"different launcher", "/opt/launcher", "", "/opt/codex", true},
+		{"native through tool shell", "/opt/codex", "/bin/bash", "/opt/codex", false},
+		{"native between wrappers", "/usr/bin/node", "/opt/codex", "/opt/codex", false},
+		{"unknown root", "", "", "/opt/codex", false},
+		{"unknown child", "/usr/bin/node", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			procs := []proc.Proc{{PID: 10, PPID: 1, Exe: tc.root}, {PID: 20, PPID: 10, Exe: tc.child}}
+			if tc.middle != "" {
+				procs[1].PPID = 15
+				procs = append(procs, proc.Proc{PID: 15, PPID: 10, Exe: tc.middle})
+			}
+			if got := proc.NewTable(procs).LauncherPath(10, 20); got != tc.want {
+				t.Fatalf("wrapper evidence=%v want %v", got, tc.want)
+			}
+		})
+	}
+}

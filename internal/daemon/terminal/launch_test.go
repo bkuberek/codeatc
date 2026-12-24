@@ -92,7 +92,8 @@ func TestLaunchInTheCheckoutOnTheManagedSocket(t *testing.T) {
 	// Discovery is told of the process before the provider writes anything.
 	noted := r.discovery.noted()
 	if len(noted) != 1 || noted[0] != (terminal.Launch{
-		LaneID: item.LaneID, Generation: 1, Provider: "claude", ProviderSessionID: bound.ProviderSessionID,
+		LaunchID: item.LaunchID,
+		LaneID:   item.LaneID, Generation: 1, Provider: "claude", ProviderSessionID: bound.ProviderSessionID,
 		PID: started.PID, ProcessStartedAt: started.ProcessStartedAt,
 	}) {
 		t.Errorf("NoteLaunch got %+v", noted)

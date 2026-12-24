@@ -6,6 +6,7 @@ The code is in three places. `internal/daemon/terminal` is `atcd`'s side: a `dae
 
 ## Launch effort
 
+
 `effort` is an optional launch setting beside `model`. Empty selects the CLI's default. Claude Code takes `low`, `medium`, `high`, `xhigh`, `max` (`claude --help`); atcd passes `--effort <value>`. The Codex UI offers `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, a snapshot of the values advertised in the installed CLI's model cache (`supported_reasoning_levels`, Codex 0.172.0). The console accepts Codex effort matching `^[a-z][a-z0-9_-]{0,31}$`, as its generated app-server JSON schema defines ReasoningEffort as a nonempty string; support varies by model. atcd passes `-c model_reasoning_effort="<value>"` (a TOML string). An unsupported Claude value is `400 invalid`, naming its accepted values. `model_reasoning_effort` is refused in `codex_config`: use `effort` instead.
 
 Every launch entry point accepts effort, including `POST /v1/sessions/{lane_id}/resume-here`: the owner route, coordinator start, role start, schedule launch, `atc_launch`, and `atc launch --effort`. The launch item and stored launch spec carry it; launch events record it. Relaunch and coordinator restart keep the last generation's model and effort unless explicitly replaced, including an empty value to restore the CLI's default. A nonempty effort requires the machine's `launch_effort` manifest feature; otherwise the console refuses `409 launch_effort_unsupported`, naming the machine. Empty effort remains compatible with older daemons.
@@ -210,6 +211,8 @@ Any other value fails the launch with `spawn_failed`. A Codex launch in a folder
 
 ### Launch options
 
+Launch option path refusals and project scope checks precede effort and options feature gates, so an old daemon cannot hide a forbidden path behind an unsupported-feature response.
+
 A launch may carry two typed options, and nothing else reaches the CLI's command line ([proposal 0002](../proposals/0002-schedules-handles-terminals.md#typed-launch-options)). There are no free-form arguments, at any entry point: one would let a coordinator pass `--dangerously-skip-permissions`, `--dangerously-bypass-approvals-and-sandbox` or a sandbox override and get around the project's permission mode, which the launch item sets and nothing else may change.
 
 | Option | Shape | Providers | Command line |
@@ -375,6 +378,10 @@ Serializing Codex launches per working directory makes step 2 unambiguous for ma
 
 `atcd` polls every second for up to 120 seconds, and a hit in step 2 checks the writer lock once more before it binds, because Codex takes the lock as it writes the rollout. The writer lock is looked for under its real path (`lsof` and `/proc` name files by real path). A rollout counts for this launch when its `session_meta` carries the launch's working directory (compared by real path) and a timestamp from 2 seconds before the launch on. The lane of a launch that ends while `atcd` still looks stops the polling.
 
+The initial pane PID can be a launcher or wrapper. Exec preserves that PID and its start time. A forking wrapper, or a provider that forks a replacement while keeping the managed pane, uses the verified process handoff in [session-discovery.md](./session-discovery.md#merge-algorithm); discovery must not end the lane for the replaced process. On daemon startup, the terminal handler replays the live launch ledger into `NoteLaunch`, including launch ID and original pane process key, so discovery can prove an existing wrapper handoff even when its older lane cache lacks pane metadata. A forking launcher with a direct native child can attest a handoff before the child binds a provider session. During rolling upgrades, a daemon predating handoff attestations cannot move ownership from a non-Codex launcher to its native child; upgrade atcd with the console for these launches. An already persisted handoff wins over this original launch note. Relaunch, resume, and standing-session restarts go through `RelaunchSession`, which clears the previous PID and process start time before the new launch reports.
+
+Discovery can observe the provider working before `session.launch_started` is journaled. The console accepts the provider-derived state after the launch fact even when its task timestamp is older than that fact, as [worker-protocol.md](./worker-protocol.md) specifies.
+
 Process start times, which guard every PID, come from the process table that session discovery reads: `ps` on macOS and `/proc/<pid>/stat` (field 22, plus boot time) on Linux, through `internal/discovery/proc`. A launch and the row discovery reports for the same process then agree on its key (`pid`, `process_started_at`), which the console's unique process index and `NoteLaunch` depend on; a start time from another source, such as `kern.proc.pid`, differs by the second that `ps` rounds to. After a launch, `atcd` calls `Engine.NoteLaunch` through the small `terminal.Discovery` interface (`atcd run` builds the discovery source first and gives the handler an adapter over `discover.Source.NoteLaunch`; a daemon given another source, as tests do, has a handler with no `Discovery`), so a managed Claude session binds with method `flag` before its registry file appears. A launch that `atcd` finds in tmux after a crash (step 2) is reported again with its process, and its provider session ID is left to discovery, because the UUID was only in `atcd`'s memory.
 
 ## Attach relay
@@ -458,7 +465,7 @@ Stopping ends the provider process. What else it removes depends on whether the 
 Managed session, `mode: "graceful"`:
 
 1. Read the pane. If it is already dead, skip to step 4.
-2. Send `SIGTERM` to the pane's current process, only after checking that its PID and start time still match, as RopeShift's `Signal` checks the live PID.
+2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or descend through proven wrappers with different executables from the native owner. A same-executable native parent is a worker, even when a tool shell execs away and leaves a direct child. Unknown executable identity refuses a descendant stop; a proven forking launch wrapper can retain the root PID after a handoff. An unrelated process is never signaled.
 3. Wait 10 seconds; if it is still alive, send `SIGKILL` and wait 2 more seconds.
 4. Report `session.stopped` with `mode`, `end_reason` (`exited` if it was already dead, `stopped` after `SIGTERM`, `killed` after `SIGKILL`), the exit code and the signal. The console ends the lane on this event.
 5. Run `kill-session` on the session whose `@lab_lane` is the lane, addressed by the tmux session ID found when the stop began, so a rename during the stop changes nothing; a missing session is not an error.
