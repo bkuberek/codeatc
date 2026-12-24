@@ -13,6 +13,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/delivery"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
 // command makes the desired-state item of a coordinator's pending command for a lane.
@@ -80,7 +81,7 @@ func TestACommandIsTypedAtThePromptBeforeTheMessagesOfItsLane(t *testing.T) {
 
 	e.source.change(s.lane, func(r *protocol.SessionRow) { r.State, r.StateReason = protocol.StateIdle, "" })
 	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
-	if got, want := e.panes.all(), []string{"type work:@1.%1 /compact keep the plan", "keys work:@1.%1 Enter"}; !slices.Equal(got, want) {
+	if got, want := joinedCommandCalls(e.panes.all()), []string{"type work:@1.%1 /compact keep the plan", "keys work:@1.%1 Enter"}; !slices.Equal(got, want) {
 		t.Fatalf("typed %v, want %v", got, want)
 	}
 	if got := e.typedReports()[0]; got.CommandID != cmd.ID || got.Command != protocol.CommandCompact || got.Generation != 1 {
@@ -94,7 +95,7 @@ func TestACommandIsTypedAtThePromptBeforeTheMessagesOfItsLane(t *testing.T) {
 	e.restart()
 	e.applyAll(nil, cmd)
 	time.Sleep(50 * time.Millisecond)
-	if got := e.panes.all(); len(got) != 2 || len(e.typedReports()) != 1 {
+	if got := joinedCommandCalls(e.panes.all()); len(got) != 2 || len(e.typedReports()) != 1 {
 		t.Fatalf("typed again: %v, reports %d", got, len(e.typedReports()))
 	}
 }
@@ -127,29 +128,95 @@ func TestACommandThatCannotBeTypedLetsTheMessagesGo(t *testing.T) {
 
 // The command reaches a real tmux pane as typed text and Enter.
 func TestACommandIsTypedIntoARealTmuxPane(t *testing.T) {
-	tmux, err := exec.LookPath("tmux")
+	tmuxBinary, err := exec.LookPath("tmux")
 	if err != nil {
 		t.Skip("tmux is not installed")
 	}
 	e := newEnv(t)
 	socket := filepath.Join(e.dir, "tmux.sock")
-	if out, err := exec.Command(tmux, "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "120", "-y", "20", "cat").CombinedOutput(); err != nil {
+	if out, err := exec.Command(tmuxBinary, "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "120", "-y", "20", "sh", "-c", "stty echoke -echoctl; printf '❯ '; exec cat").CombinedOutput(); err != nil {
 		t.Fatalf("start tmux: %v %s", err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command(tmux, "-S", socket, "kill-server").Run() })
+	t.Cleanup(func() { _ = exec.Command(tmuxBinary, "-S", socket, "kill-server").Run() })
+	probe := newCommandProbe(t, socket)
 	e.d = delivery.New(delivery.Config{
 		Home: e.home, Logger: e.host.log, Timing: daemon.Timing{Scale: scale}, Queue: e.queue.run,
-		Lookup: func(name string) (string, bool) { return tmux, name == "tmux" },
+		Lookup: func(name string) (string, bool) { return tmuxBinary, name == "tmux" },
+		Tmux:   func(string) (delivery.Typer, error) { return probe, nil },
 	})
 	s := e.claude("worker", func(r *protocol.SessionRow) {
 		r.TmuxSocket, r.TmuxTarget, r.State = socket, "work:0.0", protocol.StateIdle
 	})
 	e.start()
+	// A when-idle command must wait for both the idle state and an empty input.
+	eventually(t, "the empty prompt", func() bool {
+		view, err := probe.Observer.Screen(context.Background(), "work:0.0")
+		return err == nil && tmux.EmptyCommandPrompt(view)
+	})
+	if out, err := exec.Command(tmuxBinary, "-S", socket, "send-keys", "-t", "work:0.0", "-l", "draft").CombinedOutput(); err != nil {
+		t.Fatalf("draft: %v %s", err, out)
+	}
+	eventually(t, "the draft in the pane", func() bool {
+		out, _ := exec.Command(tmuxBinary, "-S", socket, "capture-pane", "-p", "-t", "work:0.0").Output()
+		return strings.Contains(string(out), "draft")
+	})
 	e.applyAll(nil, command(s.lane, "/compact keep the plan", time.Now().Add(time.Hour)))
+	// Let discovery move from a working turn to idle while the draft remains.
+	e.source.change(s.lane, func(r *protocol.SessionRow) { r.State = protocol.StateWorking })
+	e.source.change(s.lane, func(r *protocol.SessionRow) { r.State = protocol.StateIdle })
+	select {
+	case <-probe.dirty:
+	case <-time.After(5 * time.Second):
+		t.Fatal("delivery did not check the dirty input")
+	}
+	if len(e.typedReports()) != 0 {
+		t.Fatal("typed into a draft")
+	}
+	if out, err := exec.Command(tmuxBinary, "-S", socket, "send-keys", "-t", "work:0.0", "C-u").CombinedOutput(); err != nil {
+		t.Fatalf("clear draft: %v %s", err, out)
+	}
 	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
 	eventually(t, "the command and its echo in the pane", func() bool {
-		out, err := exec.Command(tmux, "-S", socket, "capture-pane", "-p", "-t", "work:0.0").Output()
+		out, err := exec.Command(tmuxBinary, "-S", socket, "capture-pane", "-p", "-t", "work:0.0").Output()
 		// cat echoes the line once Enter submits it, so the text shows twice.
 		return err == nil && strings.Count(string(out), "/compact keep the plan") == 2
 	})
+}
+
+func joinedCommandCalls(calls []string) []string {
+	var joined []string
+	for _, call := range calls {
+		if strings.HasPrefix(call, "type ") && len(joined) > 0 && strings.HasPrefix(joined[len(joined)-1], "type ") {
+			_, text, _ := strings.Cut(strings.TrimPrefix(call, "type "), " ")
+			joined[len(joined)-1] += text
+		} else {
+			joined = append(joined, call)
+		}
+	}
+	return joined
+}
+
+type commandProbe struct {
+	*tmux.Observer
+	dirty chan struct{}
+}
+
+func newCommandProbe(t *testing.T, socket string) *commandProbe {
+	t.Helper()
+	observer, err := tmux.NewObserver(socket, tmux.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &commandProbe{Observer: observer, dirty: make(chan struct{}, 1)}
+}
+
+func (p *commandProbe) Screen(ctx context.Context, target string) (string, error) {
+	screen, err := p.Observer.Screen(ctx, target)
+	if strings.Contains(screen, "draft") {
+		select {
+		case p.dirty <- struct{}{}:
+		default:
+		}
+	}
+	return screen, err
 }

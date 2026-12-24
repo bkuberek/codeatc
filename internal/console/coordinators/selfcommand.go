@@ -90,7 +90,7 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 			}
 			continue
 		}
-		if err := m.term.Type(ctx, lane, protocol.PaneInput{Text: sc.text, Enter: true}, false); err != nil {
+		if err := m.term.Type(ctx, lane, protocol.PaneInput{Command: true, Text: sc.text, Enter: true}, false); err != nil {
 			m.log.Warn("a coordinator's command for itself could not be typed yet", "lane", lane, "command", sc.command, "error", err)
 			continue
 		}

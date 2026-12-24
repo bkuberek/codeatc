@@ -155,10 +155,11 @@ func (l Lane) Validate() error {
 // 700 milliseconds so the CLI reads it as typing and not a paste, and then sends the keys; this is
 // how the pane API's `enter: true` reaches the machine, as Keys ["Enter"].
 type Input struct {
-	Type  string   `json:"type"`
-	ReqID string   `json:"req_id"`
-	Text  string   `json:"text,omitempty"`
-	Keys  []string `json:"keys,omitempty"`
+	Command bool     `json:"command,omitempty"`
+	Type    string   `json:"type"`
+	ReqID   string   `json:"req_id"`
+	Text    string   `json:"text,omitempty"`
+	Keys    []string `json:"keys,omitempty"`
 }
 
 // NewInput returns an input frame.
@@ -173,6 +174,8 @@ func (Input) FrameType() string { return FrameInput }
 // because it is typed literally and a control character would act as a key.
 func (i Input) Validate() error {
 	switch {
+	case i.Command && (!strings.HasPrefix(i.Text, "/") || len(i.Keys) != 1 || i.Keys[0] != "Enter"):
+		return errors.New("a command frame types a slash command followed by Enter")
 	case i.ReqID == "":
 		return errors.New("an input names its req_id")
 	case i.Text == "" && len(i.Keys) == 0:

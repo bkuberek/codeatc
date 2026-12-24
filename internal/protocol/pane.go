@@ -60,9 +60,11 @@ type PaneLane struct {
 // Shift: send A, not Shift-a. A sequence is one to MaxPaneChords chords, each separated from the next by
 // one space: Ctrl-X Ctrl-S.
 type PaneInput struct {
-	Text  string `json:"text,omitempty"`
-	Enter bool   `json:"enter,omitempty"`
-	Key   string `json:"key,omitempty"`
+	// Command is set only by the coordinator command path, never by browser JSON.
+	Command bool   `json:"-"`
+	Text    string `json:"text,omitempty"`
+	Enter   bool   `json:"enter,omitempty"`
+	Key     string `json:"key,omitempty"`
 }
 
 // PaneKeyNames are the named keys a chord may end with. They are tmux's names for them
@@ -129,8 +131,9 @@ func ScrollbackLines(values []string) (int, error) {
 
 // PaneAction is what reaches a pane: literal text, then keys by tmux's names for them. Either one may be empty.
 type PaneAction struct {
-	Text string
-	Keys []string
+	Command bool
+	Text    string
+	Keys    []string
 }
 
 // Action checks what the owner typed and names its keys as tmux does. Text is typed literally, so a
@@ -152,7 +155,7 @@ func (in PaneInput) Action() (PaneAction, error) {
 	case strings.ContainsFunc(in.Text, unicode.IsControl):
 		return PaneAction{}, errors.New("the text holds a control character, which would act as a key: press the key instead")
 	}
-	action := PaneAction{Text: in.Text}
+	action := PaneAction{Text: in.Text, Command: in.Command}
 	if in.Enter {
 		action.Keys = []string{"Enter"}
 	}
@@ -160,4 +163,8 @@ func (in PaneInput) Action() (PaneAction, error) {
 }
 
 // Frame returns the relay input frame that carries the action.
-func (a PaneAction) Frame(reqID string) Input { return NewInput(reqID, a.Text, a.Keys...) }
+func (a PaneAction) Frame(reqID string) Input {
+	in := NewInput(reqID, a.Text, a.Keys...)
+	in.Command = a.Command
+	return in
+}

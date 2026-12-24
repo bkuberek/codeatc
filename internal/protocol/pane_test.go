@@ -163,3 +163,20 @@ func TestSummaryWritesAnEmptyList(t *testing.T) {
 		t.Errorf("summary decodes to %v, %v", back, err)
 	}
 }
+
+func TestCommandPaneInputRequiresASeparateEnter(t *testing.T) {
+	action, err := (protocol.PaneInput{Command: true, Text: "/compact keep the plan", Enter: true}).Action()
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame := action.Frame("command")
+	if !frame.Command || frame.Validate() != nil {
+		t.Fatalf("command frame: %+v", frame)
+	}
+	for _, keys := range [][]string{nil, {"C-m"}, {"Enter", "Enter"}} {
+		frame.Keys = keys
+		if frame.Validate() == nil {
+			t.Errorf("accepted command keys %v", keys)
+		}
+	}
+}

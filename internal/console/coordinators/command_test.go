@@ -172,7 +172,7 @@ func TestCoordinatorCommandsItsWorkers(t *testing.T) {
 		t.Fatalf("/clear to Codex = %+v, %v, want /new", reply, err)
 	}
 	typed := pane.typed()
-	if len(typed) != 2 || typed[0].Text != "/compact keep the test plan" || strings.Join(typed[0].Keys, ",") != "Enter" ||
+	if len(typed) != 2 || !typed[0].Command || !typed[1].Command || typed[0].Text != "/compact keep the test plan" || strings.Join(typed[0].Keys, ",") != "Enter" ||
 		typed[1].Text != "/new" || strings.Join(typed[1].Keys, ",") != "Enter" {
 		t.Fatalf("atcd was asked to type %+v", typed)
 	}
@@ -304,7 +304,7 @@ func TestCoordinatorCommandsItsWorkers(t *testing.T) {
 	r.state(coord.LaneID, store.StateIdle, "")
 	eventually(t, "the coordinator's /compact to be typed once it is idle", func() bool {
 		typed := pane.typed()
-		return len(typed) == 4 && typed[3].Text == "/compact keep the plan"
+		return len(typed) == 4 && typed[3].Command && strings.Join(typed[3].Keys, ",") == "Enter" && typed[3].Text == "/compact keep the plan"
 	})
 }
 

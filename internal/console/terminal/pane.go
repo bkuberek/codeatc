@@ -538,6 +538,8 @@ func bottomLines(screen string, lines int) string {
 // paneError maps an error frame of atcd to the answer of the owner's request.
 func paneError(f protocol.ErrorFrame) error {
 	switch f.Code {
+	case "busy":
+		return protocol.NewError(protocol.CodeBusy, "%s", f.Message)
 	case "not_found":
 		return protocol.NewError(protocol.CodeNoPane, "the pane is gone")
 	case "invalid":

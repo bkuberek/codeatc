@@ -137,6 +137,8 @@ type panes struct {
 	lists   int
 }
 
+func (p *panes) Screen(context.Context, string) (string, error) { return "❯ ", nil }
+
 func (p *panes) ListPanes(context.Context) ([]tmux.PaneInfo, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

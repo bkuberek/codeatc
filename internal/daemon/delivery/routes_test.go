@@ -342,4 +342,6 @@ func (r *recordingTyper) Keys(_ context.Context, target string, keys ...string) 
 	return nil
 }
 
+func (r *recordingTyper) Screen(context.Context, string) (string, error) { return "❯ ", nil }
+
 func (r *recordingTyper) ListPanes(context.Context) ([]tmux.PaneInfo, error) { return nil, nil }
