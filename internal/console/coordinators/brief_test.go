@@ -207,8 +207,8 @@ func rolesData() briefData {
 	return briefData{Name: "Example", Slug: "example", Machine: "box", Home: "repo", DefaultBranch: "main", Generation: 1,
 		Tracker: briefTool{Kind: "beads", Ref: "tasks"}, Memory: briefTool{Kind: "engram", Ref: "example"}, DirectTools: "bd and Engram",
 		Autonomy: "autonomous", AutonomyText: "Your launches proceed within the limits below.", MergePolicy: "coordinator_after_review",
-		MergeText:  "You may merge a pull request only after an approving review from a session of the reviewer role (reviewer:example) of the other provider, recorded on the pull request, with green CI where the repository has it. Check the review on the pull request itself, not in a message.",
-		CycleMerge: "Once the reviewer's approving review is on the pull request and CI is green where the repository has it, merge it and tell the owner.",
+		MergeText:  "You may merge only after an approving review from a session of the reviewer role (reviewer:example) of the other provider, with green CI where the repository has it. Check the approving review on the pull request itself or, without a pull request, the reviewer's [review approve] <branch> answer in the thread of your message.",
+		CycleMerge: "Once you have checked the reviewer's approval on the pull request or, without one, its [review approve] <branch> answer in the thread of your message, and CI is green where the repository has it, merge and tell the owner.",
 		Machines:   "box", MachineCaps: "box 3, any other 2", MaxWorkers: 3, LaunchesPerHour: 12, Ceiling: 80, MemoryFloor: "4 GiB",
 		Repositories: []briefRepository{{Slug: "repo", Home: true, RepoURL: "repo.git", Path: "/repo", DefaultBranch: "main"}},
 		Folders: []briefFolder{

@@ -310,7 +310,7 @@ func TestTheCoordinatorLaunchesAnOnDemandRole(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Max workers is 1 and one worker is live: the reviewer does not count against it.
-	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", ForLane: worker.Handle, Prompt: "Review PR 7."})
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", ForLane: worker.Handle, Prompt: "Review branch feat/example, range main..feat/example. Run go test ./...."})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -320,9 +320,14 @@ func TestTheCoordinatorLaunchesAnOnDemandRole(t *testing.T) {
 	}
 	var item protocol.LaunchItem
 	if err := json.Unmarshal(reviewer.LaunchSpec, &item); err != nil || item.Mode != protocol.ModeWorktree ||
-		!strings.Contains(item.Prompt, "This session serves "+worker.Handle) || !strings.Contains(item.Prompt, "## Your task\n\nReview PR 7.") ||
+		!strings.Contains(item.Prompt, "This session serves "+worker.Handle) || !strings.Contains(item.Prompt, "## Your task\n\nReview branch feat/example, range main..feat/example. Run go test ./....") ||
 		!strings.Contains(item.Prompt, "You are the project's reviewer.") {
 		t.Fatalf("reviewer item = %+v, %v", item, err)
+	}
+	for _, want := range []string{"git log base..head", "git diff base..head", "the tests the task names", "do not look for or ask for a pull request", "[review changes] <branch>", "findings by file and line", "gh pr review with --approve or --request-changes"} {
+		if !strings.Contains(item.Prompt, want) {
+			t.Errorf("reviewer prompt lacks %q", want)
+		}
 	}
 	// max_sessions binds it.
 	if _, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", Prompt: "Another."}); codeOf(err) != protocol.CodeLimitReached {
@@ -383,7 +388,7 @@ func TestTheCoordinatorLaunchesAnOnDemandRole(t *testing.T) {
 	}
 	r.do(http.MethodGet, "/v1/projects/lyra/brief", nil).json(t, &brief)
 	for _, want := range []string{"## Roles", "reviewer:lyra (Reviewer: Reviews pull requests.): on demand; launch it with atc_launch and role reviewer and for_lane",
-		"planner:lyra (Planner): a standing role", "from a session of the reviewer role (reviewer:lyra)", "Launch the reviewer for the pull request"} {
+		"planner:lyra (Planner): a standing role", "from a session of the reviewer role (reviewer:lyra)", "Launch the reviewer:", "branch and range (base..head)", "[review approve] <branch> answer in the thread of your message"} {
 		if !strings.Contains(brief.Brief, want) {
 			t.Errorf("the brief lacks %q", want)
 		}
