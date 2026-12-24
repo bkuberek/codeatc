@@ -393,6 +393,7 @@
       var rect = frameEl.getBoundingClientRect();
       var padding = isFull() ? 24 : 0;
       var width = Math.max(0, rect.width - padding);
+      if (width <= 0) return;
       var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
       var row = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
       var portrait = height - row - 16 - 160 >= width;
@@ -409,7 +410,7 @@
       var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
       var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height - row, width - (beside && panelVisible ? panelWidth : 0))));
       frameEl.style.setProperty('--radar-size', side + 'px');
-      frameEl.style.setProperty('--radar-height', height + 'px');
+      frameEl.style.setProperty('--radar-height', Math.max(height, row + side) + 'px');
       frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - row - side - 16) + 'px');
     }
     function syncPanelLayout() {

@@ -259,7 +259,26 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if read(`String(document.querySelector('.radar-scope').getBoundingClientRect().width <= window.innerWidth)`) != "true" {
 					t.Error("the radar is wider than the page")
 				}
+				if size.name == "medium-drawer" {
+					if got := read(`(() => {
+                      var host = document.createElement('div'); host.style.cssText='position:absolute;top:0;width:0px';
+                      var probe = LabRadar.scope({label:'Zero width regression'}); host.appendChild(probe.node); document.body.appendChild(host);
+                      probe.attached();
+                      var before = probe.node.querySelector('.radar-panel-toggle').getAttribute('aria-expanded');
+                      host.style.width='756px'; probe.attached();
+                      var after = probe.node.querySelector('.radar-panel-toggle').getAttribute('aria-expanded');
+                      probe.stop(); host.remove(); return before+' '+after;
+                    })()`); got != "false false" {
+						t.Fatalf("zero-width fit settled panel default: %s", got)
+					}
+				}
 				if size.name == "short-landscape" {
+					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
+					waitFor(`!document.querySelector('.radar-max') && document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().height >= 160`)
+					waitFor(`(() => { var f=document.querySelector('.radar-frame').getBoundingClientRect(), s=document.querySelector('.radar-scope').getBoundingClientRect(); return f.height >= 52+s.height; })()`)
+					read(`document.querySelector('.radar-panel').scrollIntoView({block:'center'}), ''`)
+					shoot("-normal-short-details")
+					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
 					shoot("-minimum-scope")
 					read(`document.querySelector('.radar-full').click(), ''`)
 					waitFor(`document.querySelector('.radar-max') && document.querySelector('.radar-scope').getBoundingClientRect().width >= 240`)
