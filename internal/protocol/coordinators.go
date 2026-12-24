@@ -67,6 +67,7 @@ type LabLaunch struct {
 	// Prompt is the opening prompt: the task, the acceptance checks and how to report.
 	Prompt string `json:"prompt,omitempty"`
 	Model  string `json:"model,omitempty"`
+	Effort string `json:"effort,omitempty"`
 	// Name is the session's name: Claude Code shows it and Remote Control uses it. Default
 	// <project>-worker-<issue or lane>.
 	Name string `json:"name,omitempty"`
@@ -98,7 +99,7 @@ type LabLaunch struct {
 
 // Options are the launch options the request names.
 func (l LabLaunch) Options() LaunchOptions {
-	return LaunchOptions{AddDirs: l.AddDirs, CodexConfig: l.CodexConfig}
+	return LaunchOptions{AddDirs: l.AddDirs, CodexConfig: l.CodexConfig, Effort: l.Effort}
 }
 
 // Validate checks what no console state is needed for.
@@ -668,6 +669,7 @@ type ProjectRole struct {
 	CoordinatorMayStart bool                 `json:"coordinator_may_start"`
 	CoordinatorChooses  bool                 `json:"coordinator_chooses"`
 	Model               string               `json:"model"`
+	Effort              string               `json:"effort,omitempty"`
 	Reviews             bool                 `json:"reviews,omitempty"`
 	Sessions            []ProjectRoleSession `json:"sessions"`
 }
@@ -702,6 +704,7 @@ type ProjectCheckout struct {
 type ProjectCoordinator struct {
 	Provider string `json:"provider,omitempty"`
 	Model    string `json:"model,omitempty"`
+	Effort   string `json:"effort,omitempty"`
 	Machine  string `json:"machine,omitempty"`
 	LaneID   string `json:"lane_id,omitempty"`
 	Address  string `json:"address"`

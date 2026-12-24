@@ -73,7 +73,7 @@
     }
     var next = {
       name: name, description: description, instructions: instructions, lifecycle: v.lifecycle === 'on_demand' ? 'on_demand' : 'standing',
-      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), machine: String(v.machine || ''),
+      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), machine: String(v.machine || ''),
       coordinator_chooses: v.lifecycle === 'on_demand' && !!v.coordinator_chooses,
       max_sessions: max, coordinator_may_start: !!v.coordinator_may_start, reviews: !!v.reviews,
       folders: (v.folders || []).filter(function (s) { return s && s !== home; }),
@@ -81,6 +81,7 @@
     Object.keys(next).forEach(function (k) {
       var current = r ? (k === 'machine' ? (r.machine_id || '') : r[k]) : undefined;
       if (r && k === 'coordinator_chooses') current = !!current;
+      if (r && k === 'effort') current = current || '';
       if (!r || JSON.stringify(current) !== JSON.stringify(next[k])) body[k] = next[k];
     });
     return body;
@@ -157,7 +158,8 @@
       { name: 'home', label: 'Home', type: 'select', value: v.home || '', options: [['', 'Choose…']].concat(homeOptions(p)), help: 'Where it runs. A folder’s manager has the folder as its home.' },
       { name: 'mode', label: 'In a repository', type: 'select', value: v.mode === 'worktree' ? 'worktree' : 'checkout', options: [['checkout', 'Its checkout'], ['worktree', 'A worktree of its own']] },
       { name: 'provider', label: 'Provider', type: 'select', value: v.provider || 'claude', options: PROVIDERS },
-      { name: 'model', label: 'Model', value: v.model || '', placeholder: 'the CLI’s default' },
+      root.LabLaunch.modelField(v.provider || 'claude', v.model),
+      root.LabLaunch.effortField(v.provider || 'claude', v.effort),
       { name: 'machine', label: 'Machine', type: 'select', value: v.machine_id || '', options: [['', 'The coordinator’s machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },

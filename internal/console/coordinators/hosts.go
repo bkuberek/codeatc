@@ -151,7 +151,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		TrackerKind: p.TrackerKind, TrackerRef: deref(p.TrackerRef), MemoryKind: p.MemoryKind, MemoryRef: deref(p.MemoryRef), Autonomy: p.Autonomy,
 		Paused: p.Paused, MergePolicy: p.MergePolicy,
 		Coordinator: protocol.ProjectCoordinator{
-			Provider: deref(p.CoordinatorProvider), Model: deref(p.CoordinatorModel), LaneID: deref(p.CoordinatorLaneID),
+			Provider: deref(p.CoordinatorProvider), Model: deref(p.CoordinatorModel), Effort: deref(p.CoordinatorEffort), LaneID: deref(p.CoordinatorLaneID),
 			Machine: defaultMachine, Address: protocol.AddressCoordinator + p.Slug,
 		},
 		Limits: protocol.ProjectLimits{
@@ -169,6 +169,10 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	}
 	if current != nil {
 		out.Coordinator.Provider, out.Coordinator.Machine = current.Provider, names[current.MachineID]
+		out.Coordinator.Effort = lastOptionsItem(*current).Effort
+		if effort := deref(current.Effort); effort != "" {
+			out.Coordinator.Effort = effort
+		}
 		if model := deref(current.Model); model != "" {
 			out.Coordinator.Model = model
 		}
@@ -223,7 +227,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	for _, r := range roles[p.ID] {
 		pr := protocol.ProjectRole{
 			Slug: r.Slug, Name: r.Name, Description: r.Description, Address: r.Address, Lifecycle: r.Lifecycle, Home: r.Home,
-			Provider: r.Provider, Model: r.Model, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			Provider: r.Provider, Model: r.Model, Effort: r.Effort, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
 			Sessions: []protocol.ProjectRoleSession{},
 		}
 		for _, s := range r.Sessions {

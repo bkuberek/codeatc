@@ -27,6 +27,7 @@ const (
 "name":{"type":"string","description":"The session's name: Claude Code shows it and Remote Control uses it. Default <project>-worker-<issue or lane>."},
 "prompt":{"type":"string","description":"The opening prompt: the task, the acceptance checks, and how to report (send answer to coordinator:<project>)."},
 "model":{"type":"string","description":"The model, when not the CLI's default."},
+"effort":{"type":"string","description":"Provider reasoning effort; empty uses the CLI default."},
 "mode":{"type":"string","enum":["worktree","checkout","directory"],"description":"worktree (the default) gives the worker a new worktree of its own; checkout runs it in the repository's checkout; directory runs it in the directory you name, as it is."},
 "directory":{"type":"string","description":"The worker's working directory on the machine: an absolute path to an existing directory, such as a worktree that is already set up. Naming it implies mode directory; the worker runs on that directory's own branch, so name no branch."},
 "add_dirs":{"type":"array","maxItems":8,"items":{"type":"string"},"description":"Extra directories the worker's CLI may use: absolute paths of your project's checkouts or worktrees on that machine (a sibling repository, say). Codex may write in them."},

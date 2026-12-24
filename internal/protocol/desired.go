@@ -120,6 +120,7 @@ type LaunchItem struct {
 	BeadsIssue              string `json:"beads_issue"`
 	Prompt                  string `json:"prompt"`
 	Model                   string `json:"model"`
+	Effort                  string `json:"effort,omitempty"`
 	PermissionMode          string `json:"permission_mode"`
 	ResumeProviderSessionID string `json:"resume_provider_session_id"`
 	CoordinatorLaneID       string `json:"coordinator_lane_id"`
@@ -201,7 +202,7 @@ func (l LaunchItem) Validate() error {
 
 // Options are the item's launch options.
 func (l LaunchItem) Options() LaunchOptions {
-	return LaunchOptions{AddDirs: l.AddDirs, CodexConfig: l.CodexConfig}
+	return LaunchOptions{AddDirs: l.AddDirs, CodexConfig: l.CodexConfig, Effort: l.Effort}
 }
 
 // TmuxSessionOf is the tmux session atcd names a launch's session: the item's tmux_session, else atc-<lane_id in

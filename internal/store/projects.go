@@ -51,6 +51,7 @@ type Project struct {
 	MergePolicy            string          `db:"merge_policy"`
 	CoordinatorProvider    *string         `db:"coordinator_provider"`
 	CoordinatorModel       *string         `db:"coordinator_model"`
+	CoordinatorEffort      *string         `db:"coordinator_effort"`
 	CoordinatorMachineID   *string         `db:"coordinator_machine_id"`
 	CoordinatorBrief       string          `db:"coordinator_brief"`
 	CoordinatorPrompt      string          `db:"coordinator_prompt"`
@@ -74,7 +75,7 @@ type Project struct {
 
 const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_ref, memory_kind, memory_ref,
   brief_template, autonomy, paused,
-  merge_policy, coordinator_provider, coordinator_model, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
+  merge_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
   updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id`
 
@@ -113,6 +114,7 @@ type NewProject struct {
 	MergePolicy            string
 	CoordinatorProvider    string
 	CoordinatorModel       string
+	CoordinatorEffort      string
 	CoordinatorMachineID   string
 	CoordinatorBrief       string
 	MaxWorkers             *int
@@ -164,10 +166,10 @@ INSERT INTO projects (id, slug, name, tracker_kind, tracker_ref, autonomy,
   merge_policy, coordinator_provider, coordinator_machine_id, coordinator_brief, max_workers, allowed_machine_ids,
   subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, created_at, updated_at, coordinator_model,
   memory_kind, memory_ref, brief_template, coordinator_prompt, worker_prompt, color, launches_per_hour,
-  tracker_config, tracker_machine_id)
+  tracker_config, tracker_machine_id, coordinator_effort)
 VALUES ($1, $2, $3, coalesce($4, 'none'), $5, coalesce($6, 'manual'), coalesce($7, 'owner'), $8, $9,
   $10, $11, $12, $13, coalesce($14, 'default'), coalesce($15, 'default'), $16, $16, $17,
-  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26)
+  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27)
 RETURNING `+projectCols,
 			id, p.Slug, p.Name, nullString(p.TrackerKind),
 			nullString(p.TrackerRef), nullString(p.Autonomy), nullString(p.MergePolicy),
@@ -175,7 +177,7 @@ RETURNING `+projectCols,
 			allowed, ceilingOrDefault(p.SubscriptionCeilingPct), nullString(p.ClaudePermissionMode),
 			nullString(p.CodexPermissionMode), now, nullString(p.CoordinatorModel),
 			nullString(p.MemoryKind), nullString(p.MemoryRef), p.BriefTemplate, p.CoordinatorPrompt, p.WorkerPrompt,
-			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID))
+			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort))
 		if err != nil {
 			return fmt.Errorf("store: create project: %w", err)
 		}
@@ -200,10 +202,11 @@ RETURNING `+projectCols,
 		data := map[string]any{
 			"slug": out.Slug, "name": out.Name, "repositories": repositories, "home_repository_id": out.HomeRepositoryID,
 			"tracker_kind": out.TrackerKind, "tracker_ref": out.TrackerRef, "tracker_config": out.TrackerConfig, "tracker_machine_id": out.TrackerMachineID, "memory_kind": out.MemoryKind, "memory_ref": out.MemoryRef,
-			"brief_template":     map[string]int{"bytes": len(out.BriefTemplate)},
-			"coordinator_prompt": map[string]int{"bytes": len(out.CoordinatorPrompt)},
-			"worker_prompt":      map[string]int{"bytes": len(out.WorkerPrompt)},
-			"autonomy":           out.Autonomy, "merge_policy": out.MergePolicy, "max_workers": out.MaxWorkers,
+			"brief_template":       map[string]int{"bytes": len(out.BriefTemplate)},
+			"coordinator_prompt":   map[string]int{"bytes": len(out.CoordinatorPrompt)},
+			"worker_prompt":        map[string]int{"bytes": len(out.WorkerPrompt)},
+			"coordinator_provider": out.CoordinatorProvider, "coordinator_model": out.CoordinatorModel, "coordinator_effort": out.CoordinatorEffort,
+			"autonomy": out.Autonomy, "merge_policy": out.MergePolicy, "max_workers": out.MaxWorkers,
 			"launches_per_hour": out.LaunchesPerHour, "allowed_machine_ids": out.AllowedMachineIDs, "subscription_ceiling_pct": out.SubscriptionCeilingPct,
 		}
 		if out.Color != nil {
@@ -268,6 +271,7 @@ type ProjectUpdate struct {
 	MergePolicy            *string
 	CoordinatorProvider    *string // a new coordinator's provider; "" clears it, so the console starts none
 	CoordinatorModel       *string // a new coordinator's model; "" clears it
+	CoordinatorEffort      *string // a new coordinator's effort; "" clears it
 	CoordinatorMachineID   *string // a new coordinator's machine; "" clears it: the default coordinator machine
 	CoordinatorBrief       *string
 	CoordinatorPrompt      *string // the coordinator's opening prompt; "" is the coordinator brief
@@ -344,6 +348,7 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 	str("merge_policy", u.MergePolicy, cur.MergePolicy)
 	null("coordinator_provider", u.CoordinatorProvider, cur.CoordinatorProvider)
 	null("coordinator_model", u.CoordinatorModel, cur.CoordinatorModel)
+	null("coordinator_effort", u.CoordinatorEffort, cur.CoordinatorEffort)
 	null("coordinator_machine_id", u.CoordinatorMachineID, cur.CoordinatorMachineID)
 	null("color", u.Color, cur.Color)
 	str("coordinator_brief", u.CoordinatorBrief, cur.CoordinatorBrief)

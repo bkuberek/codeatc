@@ -72,3 +72,24 @@ test('Resume here shows on an ended observed session with a provider session and
 test('an approval of a relaunch reads Relaunch <handle> as generation <n + 1>', () => {
   assert.strictEqual(L.relaunchApprovalTitle({ handle: 'codeatc-worker-3', generation: 2 }), 'Relaunch codeatc-worker-3 as generation 3');
 });
+
+test('effort values follow provider, including its CLI default', function () {
+  assert.deepEqual(L.effortValues('claude'), ['low', 'medium', 'high', 'xhigh', 'max']);
+  assert.deepEqual(L.effortValues('codex'), ['low', 'medium', 'high', 'xhigh', 'max', 'ultra']);
+});
+
+test('coordinator directory follows project machine, console default, checkout fallback and last generation', function () {
+  var p = { home_repository_id: 'repo', repositories: [{ id: 'repo', checkouts: [{ machine_id: 'alpha', path: '/srv/example' }, { machine_id: 'beta', path: '/srv/other' }] }] };
+  var machines = [{ id: 'alpha' }, { id: 'beta' }];
+  assert.equal(L.coordinatorDirectory(p, machines, {}), '/srv/example');
+  assert.equal(L.coordinatorDirectory(p, machines, { default_coordinator_machine: 'beta' }), '/srv/other');
+  p.coordinator_machine_id = 'alpha';
+  assert.equal(L.coordinatorDirectory(p, machines, { default_coordinator_machine: 'beta' }), '/srv/example');
+  assert.equal(L.coordinatorDirectory(p, machines, {}, { cwd: '/srv/worktree' }), '/srv/worktree');
+});
+
+test('coordinator directory uses computed checkout defaults and a failed launch directory', function () {
+  var p = { coordinator_machine_id: 'alpha', repositories: [{ home: true, repo_url: 'https://github.com/example/repo' }] };
+  assert.equal(L.coordinatorDirectory(p, [{ id: 'alpha' }], {}, null, function () { return '/home/user/development/example/repo'; }), '/home/user/development/example/repo');
+  assert.equal(L.coordinatorDirectory(p, [], {}, { launch_directory: '/srv/last-generation' }), '/srv/last-generation');
+});

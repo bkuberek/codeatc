@@ -155,7 +155,10 @@ type SessionView struct {
 
 	// LaunchOptions are the add_dirs and codex_config of a managed session's launch, each left out when empty, and
 	// the whole absent when it had none or the session is observed (terminal.md, "Launch options").
-	LaunchOptions *protocol.LaunchOptions `json:"launch_options,omitempty"`
+	LaunchDirectory string                  `json:"launch_directory"`
+	LaunchModel     string                  `json:"launch_model"`
+	LaunchEffort    string                  `json:"launch_effort"`
+	LaunchOptions   *protocol.LaunchOptions `json:"launch_options,omitempty"`
 	// ResumedFromLaneID is the observed lane a Resume here lane continues (terminal.md, "Resume here").
 	ResumedFromLaneID *string `json:"resumed_from_lane_id"`
 	// WorkState, WorkNote, WorkAt, WorkDone and WorkTotal are what the session last said with atc_progress (work.md,
@@ -200,9 +203,18 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 	v.WorkState, v.WorkNote, v.WorkAt, v.WorkDone, v.WorkTotal = s.WorkState, s.WorkNote, s.WorkAt, s.WorkDone, s.WorkTotal
 	if s.Kind == store.KindManaged && len(s.LaunchSpec) > 0 {
 		var item protocol.LaunchItem
-		if json.Unmarshal(s.LaunchSpec, &item) == nil && !item.Options().Empty() {
-			opts := item.Options()
-			v.LaunchOptions = &opts
+		if json.Unmarshal(s.LaunchSpec, &item) == nil {
+			v.LaunchModel, v.LaunchEffort = item.Model, item.Effort
+			v.LaunchDirectory = item.Project.CheckoutPath
+			if item.Directory != "" {
+				v.LaunchDirectory = item.Directory
+			} else if item.Worktree != nil {
+				v.LaunchDirectory = item.Worktree.Path
+			}
+			if !item.Options().Empty() {
+				opts := item.Options()
+				v.LaunchOptions = &opts
+			}
 		}
 	}
 	if len(s.LaunchSpec) > 0 {

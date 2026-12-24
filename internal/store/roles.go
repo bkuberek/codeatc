@@ -27,6 +27,7 @@ type Role struct {
 	MachineID           *string  `db:"machine_id"`
 	Provider            string   `db:"provider"`
 	Model               string   `db:"model"`
+	Effort              string   `db:"effort"`
 	MaxSessions         int      `db:"max_sessions"`
 	CoordinatorMayStart bool     `db:"coordinator_may_start"`
 	CoordinatorChooses  bool     `db:"coordinator_chooses"`
@@ -40,7 +41,7 @@ type Role struct {
 }
 
 const roleCols = `id, project_id, slug, name, description, instructions, lifecycle, home_kind, home_id, mode, machine_id,
-  provider, model, max_sessions, coordinator_may_start, coordinator_chooses, reviews, folder_ids, lane_id, adopted, created_at, updated_at`
+  provider, model, effort, max_sessions, coordinator_may_start, coordinator_chooses, reviews, folder_ids, lane_id, adopted, created_at, updated_at`
 
 // Standing says whether the role keeps one session running, restarted as the coordinator is.
 func (r Role) Standing() bool { return r.Lifecycle == protocol.LifecycleStanding }
@@ -60,6 +61,7 @@ type NewRole struct {
 	MachineID           string
 	Provider            string
 	Model               string
+	Effort              string
 	MaxSessions         int
 	CoordinatorChooses  bool
 	CoordinatorMayStart *bool
@@ -80,6 +82,7 @@ type RoleUpdate struct {
 	MachineID           *string
 	Provider            *string
 	Model               *string
+	Effort              *string
 	MaxSessions         *int
 	CoordinatorChooses  *bool
 	CoordinatorMayStart *bool
@@ -108,6 +111,9 @@ func CheckRoleFields(name, description, instructions, model *string) error {
 
 // checkRoleShape refuses a role whose lifecycle, home, mode, provider or limit roles.md, "Data" does not take.
 func checkRoleShape(r Role) error {
+	if err := protocol.ValidateEffort(r.Provider, r.Effort); err != nil {
+		return protocol.Invalid("%s", err)
+	}
 	switch {
 	case !protocol.ValidLifecycle(r.Lifecycle):
 		return protocol.Invalid("a role's lifecycle is standing or on_demand")
@@ -186,7 +192,7 @@ func (q *Queries) CreateRole(ctx context.Context, projectID string, n NewRole, b
 	r := Role{
 		ID: n.ID, ProjectID: projectID, Slug: n.Slug, Name: strings.TrimSpace(n.Name), Description: strings.TrimSpace(n.Description),
 		Instructions: strings.TrimSpace(n.Instructions), Lifecycle: n.Lifecycle, HomeKind: n.HomeKind, HomeID: n.HomeID, Mode: n.Mode,
-		MachineID: nullString(n.MachineID), Provider: n.Provider, Model: strings.TrimSpace(n.Model), MaxSessions: n.MaxSessions,
+		MachineID: nullString(n.MachineID), Provider: n.Provider, Model: strings.TrimSpace(n.Model), Effort: n.Effort, MaxSessions: n.MaxSessions,
 		CoordinatorMayStart: n.CoordinatorMayStart == nil || *n.CoordinatorMayStart, CoordinatorChooses: n.CoordinatorChooses, Reviews: n.Reviews, FolderIDs: nonNil(n.FolderIDs),
 	}
 	if r.Mode == "" {
@@ -238,16 +244,16 @@ func (q *Queries) CreateRole(ctx context.Context, projectID string, n NewRole, b
 		now := q.nowMs()
 		out, err = queryOne[Role](ctx, q.db, `
 INSERT INTO project_roles (id, project_id, slug, name, description, instructions, lifecycle, home_kind, home_id, mode,
-  machine_id, provider, model, max_sessions, coordinator_may_start, coordinator_chooses, reviews, folder_ids, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19)
+  machine_id, provider, model, max_sessions, coordinator_may_start, coordinator_chooses, reviews, folder_ids, created_at, updated_at, effort)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19, $20)
 RETURNING `+roleCols, r.ID, projectID, r.Slug, r.Name, r.Description, r.Instructions, r.Lifecycle, r.HomeKind, r.HomeID, r.Mode,
-			r.MachineID, r.Provider, r.Model, r.MaxSessions, r.CoordinatorMayStart, r.CoordinatorChooses, r.Reviews, r.FolderIDs, now)
+			r.MachineID, r.Provider, r.Model, r.MaxSessions, r.CoordinatorMayStart, r.CoordinatorChooses, r.Reviews, r.FolderIDs, now, r.Effort)
 		if err != nil {
 			return fmt.Errorf("store: create role: %w", mapErr(err))
 		}
 		data := map[string]any{
 			"role_id": out.ID, "slug": out.Slug, "name": out.Name, "lifecycle": out.Lifecycle, "home_kind": out.HomeKind,
-			"home_id": out.HomeID, "mode": out.Mode, "provider": out.Provider, "machine_id": out.MachineID, "model": out.Model,
+			"home_id": out.HomeID, "mode": out.Mode, "provider": out.Provider, "machine_id": out.MachineID, "model": out.Model, "effort": out.Effort,
 			"max_sessions": out.MaxSessions, "coordinator_may_start": out.CoordinatorMayStart, "coordinator_chooses": out.CoordinatorChooses, "reviews": out.Reviews,
 			"folder_ids": out.FolderIDs, "description_bytes": len(out.Description), "instructions_bytes": len(out.Instructions),
 		}
@@ -336,6 +342,7 @@ func (q *Queries) UpdateRole(ctx context.Context, id string, u RoleUpdate, by st
 		str("mode", &next.Mode, u.Mode, false)
 		str("provider", &next.Provider, u.Provider, false)
 		str("model", &next.Model, u.Model, false)
+		str("effort", &next.Effort, u.Effort, false)
 		if u.MachineID != nil && deref(cur.MachineID) != *u.MachineID {
 			next.MachineID = nullString(*u.MachineID)
 			set("machine_id", true, next.MachineID, next.MachineID)

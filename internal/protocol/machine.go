@@ -149,6 +149,7 @@ const (
 	FeatureHandles = "handles"
 	// FeatureLaunchOptions: the launch item's add_dirs and codex_config.
 	FeatureLaunchOptions = "launch_options"
+	FeatureLaunchEffort  = "launch_effort"
 	// FeatureTerminals: the terminals and terminal_closes items and terminal relays.
 	FeatureTerminals = "terminals"
 	// FeatureTmuxRename: the tmux_renames item.
@@ -168,7 +169,7 @@ const (
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles}
+var KnownFeatures = []string{FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32

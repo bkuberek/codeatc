@@ -26,7 +26,7 @@
   var OUTCOME_KIND = { done: 'ok', skipped: 'warn', failed: 'bad' };
   // Keys of a launch that the form edits, in the request's own names; a stored action's other keys (the IDs' names,
   // expires_in_ms, the role) are not the form's.
-  var LAUNCH_KEYS = ['machine', 'project', 'repository', 'provider', 'name', 'mode', 'directory', 'branch', 'issue_ref', 'model', 'permission_mode', 'prompt'];
+  var LAUNCH_KEYS = ['machine', 'project', 'repository', 'provider', 'name', 'mode', 'directory', 'branch', 'issue_ref', 'model', 'effort', 'permission_mode', 'prompt'];
   // What an edit sends for an option the form emptied: lists and settings clear to empty, anything else to null.
   var CLEARED = { add_dirs: [], codex_config: {} };
 
@@ -158,6 +158,7 @@
       add('Branch', a.branch, { mono: true });
       add('Issue', a.issue_ref);
       add('Model', a.model);
+      add('Effort', a.effort);
       add('Permission mode', a.permission_mode);
       add('Opening prompt', a.prompt, { block: true });
       options();

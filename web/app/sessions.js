@@ -86,7 +86,8 @@
         help: 'An absolute path on the machine, used as it is: no clone and no new worktree, and the session runs on that directory’s own branch. Filling it in picks “A directory I name”.' },
       { name: 'branch', label: 'Branch', value: prefill.branch || '', help: 'Blank: lab/<issue>, else lab/<lane>.' },
       { name: 'issue_ref', label: 'Issue', value: prefill.issue_ref || '' },
-      { name: 'model', label: 'Model', value: prefill.model || '' },
+      LL.modelField(prefill.provider || 'claude', prefill.model),
+      LL.effortField(prefill.provider || 'claude', prefill.effort),
       { name: 'permission_mode', label: 'Permission mode', type: 'select', value: prefill.permission_mode || '', options: withOption(PERMISSION_MODES, prefill.permission_mode, prefill.permission_mode), help: 'Claude and Codex take different modes; a wrong one fails the launch.' },
       { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: prefill.prompt || '' },
       LL.optionsSection(prefill.provider, prefill),
@@ -103,7 +104,7 @@
       LL.optionsBody(v.options.dirs, v.options.markers, v.provider, false));
     if (v.role) req.role = v.role;
     if (v.launch_queue && v.launch_queue.queue) { req.queue = true; req.ttl = v.launch_queue.ttl; }
-    ['repository', 'name', 'branch', 'issue_ref', 'model', 'permission_mode', 'prompt'].forEach(function (k) { if (v[k].trim() !== '') req[k] = v[k]; });
+    ['repository', 'name', 'branch', 'issue_ref', 'model', 'effort', 'permission_mode', 'prompt'].forEach(function (k) { if (v[k].trim() !== '') req[k] = v[k]; });
     if (req.mode === 'directory') { req.directory = directory; delete req.branch; }
     if (v.folder || (v.folders && v.folders.length)) root.LabFolders.folderLaunch(req, v.folder, v.folders);
     return req;

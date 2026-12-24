@@ -271,6 +271,9 @@ func codexTrust(dir string) []string {
 // addDirs are the launch's extra directories as the preflight resolved them (their real paths), notice is the -c
 // argument of Codex's message notice hook (codexNotice), and prompt is the last argument.
 func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, addDirs, notice []string) ([]string, error) {
+	if err := protocol.ValidateEffort(item.Provider, item.Effort); err != nil {
+		return nil, err
+	}
 	flags, ok := permissionFlags[item.Provider][item.PermissionMode]
 	if !ok {
 		return nil, fmt.Errorf("permission mode %q is not allowed for %s", item.PermissionMode, item.Provider)
@@ -301,6 +304,9 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 		if item.Model != "" {
 			args = append(args, "--model", item.Model)
 		}
+		if item.Effort != "" {
+			args = append(args, "--effort", item.Effort)
+		}
 		args = append(args, flags...)
 	case protocol.ProviderCodex:
 		args = append(args, "--no-daemon")
@@ -310,6 +316,9 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 		args = append(args, protocol.CodexConfigArguments(item.CodexConfig)...)
 		if item.Model != "" {
 			args = append(args, "-m", item.Model)
+		}
+		if item.Effort != "" {
+			args = append(args, "-c", "model_reasoning_effort="+item.Effort)
 		}
 		args = append(args, flags...)
 		args = append(args, codexTrust(dir)...)

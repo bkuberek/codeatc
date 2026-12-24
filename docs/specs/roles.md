@@ -16,6 +16,11 @@ A project's **roles** are named kinds of session with a job beyond coordinator a
 | [`atc_launch {role}`](#atc_launch-role) | The coordinator's launch of an on-demand role |
 | [Routes](#routes), [UI](#ui), [Events](#events), [Database cost](#database-cost) | The owner's side |
 
+## Launch effort
+
+Roles store `effort` beside `model` (empty means the CLI's default); create, update and start expose it. Effort follows the chosen provider's values in terminal.md. A role with `other` or `random` stores only values accepted by both providers; a provider selected at launch validates again. Like model, coordinator effort overrides require `coordinator_chooses`; absent overrides use the role's effort. The role dialog places effort beside model and hides both when the coordinator chooses.
+
+
 ## Data
 
 ```sql
@@ -32,6 +37,7 @@ CREATE TABLE project_roles (
   mode                  TEXT    NOT NULL DEFAULT 'checkout' CHECK (mode IN ('checkout', 'worktree', 'directory')),
   machine_id            TEXT    REFERENCES machines (id) ON DELETE SET NULL, -- NULL: the coordinator's machine
   provider              TEXT    NOT NULL DEFAULT 'claude' CHECK (provider IN ('claude', 'codex', 'other', 'random')),
+  effort                TEXT    NOT NULL DEFAULT '', -- migration 0026; the launch effort
   model                 TEXT    NOT NULL DEFAULT '', -- empty: the CLI's default
   max_sessions          INT     NOT NULL DEFAULT 1 CHECK (max_sessions BETWEEN 1 AND 5),
   coordinator_may_start BOOLEAN NOT NULL DEFAULT true,
@@ -106,6 +112,7 @@ A role session is a managed launch through the terminal module, with:
 | `role` | The role's slug |
 | `machine` | The launch's, else the role's `machine_id`, else the coordinator's machine |
 | `provider` | The launch's, else the role's (`other` and `random` resolved as above), subject to `coordinator_chooses` for coordinator launches |
+| `effort` | The launch's, else the role's, else the CLI's default; provider values from terminal.md |
 | `model` | The launch's, else the role's, else the CLI's default, subject to `coordinator_chooses` for coordinator launches |
 | `repository`, `mode` | The role's home: its repository with its mode, or `folder` (its folder, a directory launch) |
 | `folders` | The role's `folder_ids` by slug, with the project's `attach: always` folders |
