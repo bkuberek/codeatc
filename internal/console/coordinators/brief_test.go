@@ -338,3 +338,47 @@ func TestReviewChoiceRespectsReviewerLifecycle(t *testing.T) {
 		})
 	}
 }
+
+// Exercise the same policy initialization and complete template as production.
+func TestBriefReviewPolicyGoldens(t *testing.T) {
+	for _, policy := range []string{store.ReviewReviewerRole, store.ReviewCoordinatorChooses, store.ReviewOtherProvider} {
+		for _, reviewer := range []bool{false, true} {
+			for _, merge := range []string{store.MergeOwner, store.MergeCoordinatorAfterReview} {
+				name := fmt.Sprintf("review_%s_reviewer_%t_%s", policy, reviewer, merge)
+				t.Run(name, func(t *testing.T) {
+					d := rolesData()
+					d.ReviewPolicy, d.MergePolicy = policy, merge
+					if !reviewer {
+						d.Reviewer = ""
+						d.Roles = nil
+					}
+					setReviewPolicy(&d)
+					got, err := executeBrief("", d)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if d.CycleReview == "" || !strings.Contains(got, "6. "+d.CycleReview) {
+						t.Fatal("production review step missing")
+					}
+					golden(t, name, got)
+				})
+			}
+		}
+	}
+}
+
+func TestReviewRoleStepRespectsProviderChoice(t *testing.T) {
+	for _, chooses := range []bool{false, true} {
+		d := rolesData()
+		d.ReviewPolicy = store.ReviewReviewerRole
+		for i := range d.Roles {
+			if d.Roles[i].Reviews {
+				d.Roles[i].CoordinatorChooses = chooses
+			}
+		}
+		setReviewPolicy(&d)
+		if strings.Contains(d.CycleReview, "Choose provider and model for this launch") != chooses || strings.Contains(d.CycleReview, "Use the role's configured provider and model") == chooses {
+			t.Fatalf("chooses=%v: %s", chooses, d.CycleReview)
+		}
+	}
+}

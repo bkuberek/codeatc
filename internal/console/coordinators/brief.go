@@ -357,10 +357,12 @@ func setReviewPolicy(d *briefData) {
 	requirement := "a worker of the other provider"
 	d.CycleReview = "Ask a worker of the other provider to review: Claude implements and Codex reviews, or the reverse."
 	reviewerStep := ""
+	reviewerChooses := false
 	for _, role := range d.Roles {
 		if !role.Reviews {
 			continue
 		}
+		reviewerChooses = role.CoordinatorChooses
 		switch {
 		case role.Lifecycle == "standing":
 			reviewerStep = "Ask the standing reviewer role (" + d.Reviewer + ") by message for this review."
@@ -375,6 +377,10 @@ func setReviewPolicy(d *briefData) {
 	case policy == store.ReviewReviewerRole && d.Reviewer != "":
 		requirement = "a session of the reviewer role (" + d.Reviewer + "), using the role's configured provider and model"
 		d.CycleReview = reviewerStep + " Use the role's configured provider and model, following its existing launch rules. A different provider is not required."
+		if reviewerChooses {
+			requirement = "a session of the reviewer role (" + d.Reviewer + "), with provider and model you choose for this launch"
+			d.CycleReview = reviewerStep + " Choose provider and model for this launch, following the role's existing launch rules. A different provider is not required."
+		}
 	case policy == store.ReviewCoordinatorChooses || policy == store.ReviewReviewerRole:
 		requirement = "a separate reviewer whose provider and model you choose for each review"
 		d.CycleReview = "Choose the reviewer's provider and model for this review, and launch a separate reviewing worker with those choices. The same provider as the author is allowed."

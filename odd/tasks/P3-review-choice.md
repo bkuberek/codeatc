@@ -25,3 +25,7 @@ Settings shows Review before merging directly under Merging only when the coordi
 ## Not done
 
 No repository merge automation or new provider access is introduced. The existing owner-merge behavior remains in place.
+
+## Review fixes
+
+V12b adds twelve complete golden briefs initialized with production's `setReviewPolicy`: each review policy, reviewer-role presence, and merge policy. Step 6 now respects a reviewer role's `coordinator_chooses` setting rather than always requiring its defaults. Spec wording distinguishes merge policy from reviewer selection and requires identity and selected-policy verification. Focused coordinator tests pass on SQLite; final validation is recorded in V12b.
