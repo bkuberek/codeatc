@@ -19,8 +19,10 @@ type record struct {
 	// explicit says the item declares its own state (front matter, a status line, a State cell), which readiness
 	// honours (work.md, "Ready").
 	explicit bool
-	// unresolved are what the item waits on that names no item: a person, or a unit the reader cannot find.
+	// unresolved are what the item waits on that the reader cannot place: a unit it cannot find.
 	unresolved []string
+	// outside are what the item waits on outside the tracker: "the <who>: <what>" naming no owner item.
+	outside []protocol.WorkOutside
 	// undeclared marks a ledger row whose State cell is empty: ready once nothing it waits on is open.
 	undeclared bool
 }

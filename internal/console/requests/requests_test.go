@@ -492,3 +492,39 @@ func TestAReplyToAnOpenRequestsMessageLeavesItToTheRequest(t *testing.T) {
 		t.Errorf("after the answer the message is %s with reply %v (%v)", msg.State, msg.Reply, err)
 	}
 }
+
+// An ask may name the tracker item it is about: stored as asked, shown in the owner's view, and refused past 200
+// bytes or on two lines before anything is stored.
+func TestAnAskNamesItsItem(t *testing.T) {
+	r := newRig(t)
+	tm := newTeam(r)
+	a := ask("Raise the print budget?")
+	a.Item = "Print budget"
+	got, err := tm.m.ask(tm.m.from(tm.coordinator), a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored := r.request(got.RequestID); stored.Item == nil || *stored.Item != "Print budget" {
+		t.Fatalf("stored item = %v", stored.Item)
+	}
+	var view struct {
+		Request struct {
+			Item string `json:"item"`
+		} `json:"request"`
+	}
+	r.owner.get(protocol.PathRequests+"/"+got.RequestID).json(t, &view)
+	if view.Request.Item != "Print budget" {
+		t.Fatalf("view = %+v", view.Request)
+	}
+	long := ask("Too long?")
+	long.Item = strings.Repeat("x", protocol.MaxRequestItem+1)
+	refusedWith(t, func() error { _, err := tm.m.ask(tm.m.from(tm.coordinator), long); return err }(), protocol.CodeTooLarge)
+	lines := ask("Two lines?")
+	lines.Item = "K1\nK2"
+	refusedWith(t, func() error { _, err := tm.m.ask(tm.m.from(tm.coordinator), lines); return err }(), protocol.CodeInvalid)
+	atLimit := ask("At the limit?")
+	atLimit.Item = strings.Repeat("x", protocol.MaxRequestItem)
+	if _, err := tm.m.ask(tm.m.from(tm.coordinator), atLimit); err != nil {
+		t.Fatalf("an item of 200 bytes: %v", err)
+	}
+}

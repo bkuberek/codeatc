@@ -15,6 +15,7 @@ The code is a console module, `internal/console/requests` (a `console.Module`): 
 | `kind` | `decision`, `approval` or `check`. It sets the card's label and the Approvals page's filter, and nothing else: every kind is answered, routed and limited the same way |
 | `files` | Optional; at most 5 paths on the asker's machine, snapshotted by `atcd` when it asks and stored as attachments ([Files](#files)) |
 | `expires_in` | A duration from 1 minute to 7 days (`168h`); 24 hours by default. The request's `expires_at` is fixed when it is made; an escalation does not move it |
+| `item` | Optional; the tracker item the request is about, as the tracker names it (a unit's ID, or an [owner item](./work.md#owner-items) such as `Paid runs cap`): 1 to 200 bytes of UTF-8, one line, no control character. The console does not check it against the tracker; the Work page attaches the open request to the item it names ([work.md](./work.md#owner-requests-on-an-item)) |
 
 The console takes credentials out of the question, the options, the detail, a comment and a note before it stores them, as it does for a message's body ([messaging.md](./messaging.md#guards)), and checks the sizes again on what it stores (`413 too_large`). The limits keep the message that carries a request under the 8 KiB of a message body: 500 + 6 × 64 + 6,000 bytes, an escalation note of at most 800, and at most 400 bytes of the console's own lines.
 
@@ -100,7 +101,7 @@ The second line is `Answered by the owner.` or `Answered by coordinator:<slug>.`
 
 | Tool | `atc` | Who | Does |
 |---|---|---|---|
-| `atc_ask {question, options, detail?, kind, expires_in?, files?}` | `atc ask [--json] --kind <kind> --option <label> --option <label> [...] [--detail <text> \| --detail-file <file>] [--file <path>]... [--expires-in <duration>] <question>...` | Any session with a lane | Asks; answers at once with the request's ID and where it went. The answer arrives later as a message |
+| `atc_ask {question, options, detail?, kind, expires_in?, files?, item?}` | `atc ask [--json] --kind <kind> --option <label> --option <label> [...] [--detail <text> \| --detail-file <file>] [--file <path>]... [--expires-in <duration>] [--item <id>] <question>...` | Any session with a lane | Asks; answers at once with the request's ID and where it went. The answer arrives later as a message |
 | `atc_answer_request {request_id, option, comment?}` | `atc request answer [--json] [--comment <text>] <request-id> <option>...` | The request's coordinator | Answers a request that waits on it |
 | `atc_escalate {request_id, note?}` | `atc request escalate [--json] [--note <text>] <request-id>` | The request's coordinator | Passes a request that waits on it to the owner |
 | `atc_cancel_request {request_id}` | `atc request cancel [--json] <request-id>` | The asker | Cancels its own open request |
@@ -208,7 +209,7 @@ The owner's routes (`internal/console/requests`, [console-api.md](./console-api.
 | `GET /v1/requests/{id}` | `{"request": ...}` |
 | `POST /v1/requests/{id}/answer` | `{"option", "comment"}`: `200 {"request"}`. `400 invalid`, `404 not_found`, `409 request_closed` |
 
-A request in JSON is its row with `asker` and `coordinator` as parties (a session's handle, best address, provider, machine and `ended` when not live, as a message's parties are, [console-api.md](./console-api.md#messages)), `project` (the slug, or absent), `options` (the labels), `answer` (`{"option", "index", "comment", "by": "owner"|<party>, "at"}`, when answered), `escalation` (`{"by": "system"|<party>, "reason", "reason_text", "note", "at"}`, when escalated; `reason_text` is the console's sentence for its own escalations), `cancel_reason`, and `attachments`, the request's own files, each with `url` and, for HTML, `artifact_url`.
+A request in JSON is its row, with `item` when it names one, and with `asker` and `coordinator` as parties (a session's handle, best address, provider, machine and `ended` when not live, as a message's parties are, [console-api.md](./console-api.md#messages)), `project` (the slug, or absent), `options` (the labels), `answer` (`{"option", "index", "comment", "by": "owner"|<party>, "at"}`, when answered), `escalation` (`{"by": "system"|<party>, "reason", "reason_text", "note", "at"}`, when escalated; `reason_text` is the console's sentence for its own escalations), `cancel_reason`, and `attachments`, the request's own files, each with `url` and, for HTML, `artifact_url`.
 
 The machine routes `atcd` forwards the tools to are in [worker-protocol.md](./worker-protocol.md#owner-requests): `POST /v1/machines/{id}/requests`, and `POST /v1/machines/{id}/requests/{request_id}/answer`, `/escalate` and `/cancel`, each with `epoch` and `from`.
 
@@ -225,6 +226,8 @@ The Approvals page (`#/approvals`) shows the requests that wait on the owner abo
 - one button per option, in the asker's order, all of the same weight, so no option looks like the default; and a comment box (optional, at most 2,000 bytes).
 
 Pressing an option answers at once, with the comment when one is written: one click, no confirmation, because each option is the asker's own and the answer is a message, not an action of the console. The card then says "Answered: `<option>`" until the next refresh, and a refusal (`409 request_closed`: someone answered first, or it expired) is shown on the card with the request's outcome. A card under "Waiting on coordinators" has the same buttons, under the line "Answer in the coordinator's place".
+
+**On the Work page.** A request that names an item also shows on the project's Work page, on that item's card and sheet and in the Waiting on you strip, with **Answer**, which draws this same card inline ([work.md](./work.md#the-work-page)). The answer is the same route, so the Approvals page and the Work page never disagree.
 
 **Filters.** All, Decisions, Approvals (both the launch approvals and the requests of kind `approval`), Checks; and the existing "Show decided" switch, which adds the requests answered, expired or canceled in the last 7 days.
 
@@ -264,6 +267,7 @@ CREATE TABLE owner_requests (
   cancel_reason       TEXT   CHECK (cancel_reason IN ('asker', 'asker_ended')),
   owner_message_id    TEXT,                              -- the inbox message, once the request reached the owner
   attachment_count    INT    NOT NULL DEFAULT 0,
+  item                TEXT,                              -- migration 0023; the tracker item it is about, at most 200 bytes; NULL for none
   created_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, closed_at BIGINT, updated_at BIGINT NOT NULL
 );
 CREATE INDEX owner_requests_open        ON owner_requests (expires_at) WHERE state IN ('at_coordinator', 'at_owner');
@@ -276,7 +280,7 @@ ALTER TABLE attachments ADD COLUMN request_id TEXT REFERENCES owner_requests (id
 -- and attachments.media_type gains 'text/markdown' and 'text/html'
 ```
 
-The table, the two columns and the wider media types come with migration `0015_owner_requests.sql`, and the subject kind `request` of `events` with `0013_terminals.sql`, which widens the subject kinds once for proposal 0002 ([data-model.md](./data-model.md#migrations)). Retention deletes a closed request 180 days after `closed_at`, as an approval; its messages follow message retention.
+`item` comes with migration `0023_request_item.sql`, in both dialects: a nullable column with no default, so no row is rewritten, and no index: the Work view reads a project's open requests on `owner_requests_open`, which retention and the open limit keep small. The table, the two columns and the wider media types come with migration `0015_owner_requests.sql`, and the subject kind `request` of `events` with `0013_terminals.sql`, which widens the subject kinds once for proposal 0002 ([data-model.md](./data-model.md#migrations)). Retention deletes a closed request 180 days after `closed_at`, as an approval; its messages follow message retention.
 
 **Why a table of its own, not `approvals` with a kind.** An approval is a launch waiting to happen: `launch_id` is `NOT NULL UNIQUE`, approving creates a session, and pausing a project, `manual` and hands-off cancel it, because the launch would break the switch. A request makes no launch, routes to a coordinator first, has a free answer among its own options, and must outlive every switch: a worker of a paused project may still need a decision to stop cleanly. Putting it in `approvals` would make `launch_id` nullable and add a state, an answer and an escalation every approval path would have to skip, and every cancellation by a switch would need a kind filter. The new table is one migration of new columns, read by one module; `approvals` and its code do not change.
 
@@ -286,7 +290,7 @@ The subject kind is `request`, and the subject ID the request's. Events record s
 
 | Type | Actor | `data` |
 |---|---|---|
-| `request.created` | session (the asker) | `kind`, `asker_lane_id`, `project_id`, `to` (`coordinator` or `owner`), `coordinator_lane_id`, `option_count`, `question_bytes`, `detail_bytes`, `attachments` (each `id`, `media_type`, `size_bytes`; never a file name or a path), `expires_at`, `redacted` |
+| `request.created` | session (the asker) | `kind`, `asker_lane_id`, `project_id`, `to` (`coordinator` or `owner`), `coordinator_lane_id`, `option_count`, `question_bytes`, `detail_bytes`, `item_bytes` (when it names an item; never the item), `attachments` (each `id`, `media_type`, `size_bytes`; never a file name or a path), `expires_at`, `redacted` |
 | `request.escalated` | session (the coordinator), or system | `reason` (`coordinator`, `coordinator_ended`, `coordinator_changed`, `undelivered`), `note_bytes` |
 | `request.answered` | owner, or session (the coordinator) | `option_index`, `comment_bytes`, `from_state` (`at_coordinator` or `at_owner`) |
 | `request.expired` | system | `from_state` |
@@ -311,7 +315,7 @@ The subject kind is `request`, and the subject ID the request's. Events record s
 - Console: the files claimed and copied to the request's messages, with the expiry of 7 days after the request's; an upload of another sender, or one already claimed, refused; 25 MiB in total. Every check of the ask, answer, escalate and cancel, in its order and with its code; routing to the coordinator and to the owner for each kind of asker (a coordinator's worker, the owner's worker, a schedule's worker, a coordinator, a `driven` session, an observed session with and without a project, a worker whose coordinator cannot receive); the owner at a shell refused on all four; a coordinator refused for another coordinator's request and for an escalated one; the owner's answer `at_owner` and `at_coordinator` and the coordinator's copy; a late coordinator answer gets `request_closed`; each message's first line exactly (`[answer <id>] <option>` with the option as the asker wrote it, after a case-insensitive match); the messages settled to `replied`; redaction and the size check after it; the limits and their owner notice once an hour; a refused message escalates (`undelivered`); a paused project holds the messages and cancels nothing; the inbox's mark skips and its answer together refuses an open request's message, and a mark after the answer finds it `unchanged`; idempotency on the ID.
 - Expiry, with a fake clock and a counting store: no query while waiting; the heap loaded from one read at start; a request expires once, with its notices; an answer just before the expiry wins; the 60-second cap.
 - `atcd`: the socket's four routes forward with `from`; shapes are refused before forwarding; the owner at a shell reaches the console and gets its `403`. Files, in a disposable directory: a relative path read against the session's `cwd`, not `atc`'s; each refused name (`.env`, `.env.local`, `x.key`, `cert.pem`, `auth.json`, `id_ed25519`, `id_rsa.pub`) and a file under each refused directory, and the same through a symbolic link and through a symbolic link to a directory; a directory, a FIFO; a sixth file, an 11 MiB file and 26 MiB in total; a file swapped for another between the check and the open (the inode check); a file changed after the ask (the owner's copy keeps the snapshot); nothing uploaded when one file is refused.
-- `atc` and `atc mcp`: each command and tool, `--detail-file -`, and the IDs they make.
+- `atc` and `atc mcp`: each command and tool, `--detail-file -`, `--item` and `item` (at 200 bytes and past it), and the IDs they make.
 - UI: `node --test web/app` covers the cards, one click per option, the comment, the refusal shown on the card, the "Waiting on coordinators" section, the filters, the badge's sum, the inbox's link, and `markdown.js` with hostile input (`<script>`, `<img onerror>`, `javascript:`, `data:` and relative links, a URL with credentials, raw HTML) rendering as text, and a link's shown host.
 - Browser, with headless Chromium: an HTML artifact of a request, in its card's frame and in a tab of its own, cannot read the cookie or storage, call the API or move the page ([console-api.md](./console-api.md#tests-of-the-ui)).
 - Integration (`internal/integration`), with real tmux and a disposable directory: a worker asks, its coordinator escalates, the owner answers in the browser route, and the worker's pane receives `[answer <id>] <option>` in the request's thread while the coordinator receives the copy.

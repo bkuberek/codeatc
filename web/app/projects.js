@@ -470,7 +470,7 @@
     var ref = h('input', { 'aria-label': 'Task files', class: 'mono', placeholder: 'odd/tasks/*.md' });
     ref.value = p.tracker_kind === 'files' ? (p.tracker_ref || '') : '';
     var columns = {};
-    var colRow = h('div', { class: 'tracker-columns' }, [['id', 'ID column'], ['state', 'State column'], ['depends_on', 'Depends-on column'], ['owner', 'Owner column']].map(function (c) {
+    var colRow = h('div', { class: 'tracker-columns' }, [['id', 'ID column'], ['state', 'State column'], ['depends_on', 'Depends-on column'], ['owner', 'Owner column'], ['owner_heading', 'Owner items heading']].map(function (c) {
       var input = h('input', { 'aria-label': c[1], placeholder: c[1] + ' (default)' });
       input.value = (config.columns || {})[c[0]] || '';
       columns[c[0]] = input;
@@ -503,7 +503,8 @@
     var result = h('div', { class: 'tracker-test', 'aria-live': 'polite' });
     function form() {
       return { kind: kind.value, ref: kind.value === 'beads' ? beadsName.value : ref.value, beadsOwn: beadsOwn.checked, layout: layout.value,
-        columns: { id: columns.id.value.trim(), state: columns.state.value.trim(), depends_on: columns.depends_on.value.trim(), owner: columns.owner.value.trim() },
+        columns: { id: columns.id.value.trim(), state: columns.state.value.trim(), depends_on: columns.depends_on.value.trim(), owner: columns.owner.value.trim(),
+          owner_heading: columns.owner_heading.value.trim() },
         stateMap: stateMap(), machine: machine.value };
     }
     function test() {

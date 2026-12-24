@@ -58,13 +58,15 @@ type FileView struct {
 
 // View is a request as the owner's browser reads it (owner-requests.md, "Routes"). Times are epoch milliseconds.
 type View struct {
-	ID           string          `json:"id"`
-	ThreadID     string          `json:"thread_id"`
-	Kind         string          `json:"kind"`
-	State        string          `json:"state"`
-	Question     string          `json:"question"`
-	Options      []string        `json:"options"`
-	Detail       string          `json:"detail,omitempty"`
+	ID       string   `json:"id"`
+	ThreadID string   `json:"thread_id"`
+	Kind     string   `json:"kind"`
+	State    string   `json:"state"`
+	Question string   `json:"question"`
+	Options  []string `json:"options"`
+	Detail   string   `json:"detail,omitempty"`
+	// Item is the tracker item the request is about (work.md, "Owner requests on an item").
+	Item         string          `json:"item,omitempty"`
 	Asker        Party           `json:"asker"`
 	Coordinator  *Party          `json:"coordinator,omitempty"`
 	Project      string          `json:"project,omitempty"`
@@ -220,6 +222,9 @@ func (m *Module) views(ctx context.Context, rows []store.Request) ([]View, error
 		}
 		if r.Detail != nil {
 			v.Detail = *r.Detail
+		}
+		if r.Item != nil {
+			v.Item = *r.Item
 		}
 		if v.Asker, err = p.party(r.AskerLaneID); err != nil {
 			return nil, err

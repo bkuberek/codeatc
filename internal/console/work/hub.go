@@ -64,6 +64,7 @@ type hub struct {
 	lastErr   *ViewError
 	reading   bool
 	sessions  []store.Session
+	requests  []store.Request
 	readAt    time.Time
 	names     map[string]string
 	pending   map[string]chan protocol.Frame
@@ -338,6 +339,10 @@ func (h *hub) loadSessions(ctx context.Context, force bool) error {
 	if err != nil {
 		return err
 	}
+	requests, err := h.m.st.ListItemRequests(ctx, h.projectID)
+	if err != nil {
+		return err
+	}
 	machines, err := h.m.st.ListMachines(ctx, true)
 	if err != nil {
 		return err
@@ -351,7 +356,7 @@ func (h *hub) loadSessions(ctx context.Context, force bool) error {
 			status = machineStatus(machine)
 		}
 	}
-	h.sessions, h.names, h.statusNow = sessions, names, status
+	h.sessions, h.requests, h.names, h.statusNow = sessions, requests, names, status
 	h.mu.Unlock()
 	return nil
 }
@@ -380,6 +385,7 @@ func (h *hub) view() View {
 		items = reportedItems(h.sessions)
 	}
 	v.Items, v.SessionsFree = join(items, h.sessions, h.names)
+	attachRequests(v.Items, h.requests)
 	return v
 }
 

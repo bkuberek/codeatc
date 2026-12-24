@@ -145,8 +145,10 @@ func TestTheWorkSheetRendersMarkdown(t *testing.T) {
 					}
 					waitFor(`document.querySelector('.work-head [data-mode="list"]')`)
 					read(`document.querySelector('.work-head [data-mode="list"]').click(), ''`)
-					waitFor(`[...document.querySelectorAll('.work-list tbody tr')].some((r) => r.textContent.indexOf('` + item + `') >= 0)`)
-					read(`[...document.querySelectorAll('.work-list tbody tr')].filter((r) => r.textContent.indexOf('` + item + `') >= 0)[0].querySelector('td.main').click(), ''`)
+					// The row whose ID is the item: another row may name it, as a blocker it waits on.
+					row := `[...document.querySelectorAll('.work-list tbody tr')].filter((r) => (r.querySelector('.work-id') || {}).textContent === '` + item + `')`
+					waitFor(row + `.length > 0`)
+					read(row + `[0].querySelector('td.main').click(), ''`)
 					waitFor(`document.querySelector('dialog.work-sheet[open] .work-detail-body')`)
 				}
 

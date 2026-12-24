@@ -158,7 +158,7 @@
 
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip)}. Its
   // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
-  // drift, tone, shape ('circle' or 'diamond'), ring (a colour or ''), marks (colours), size, label, sub, text (what
+  // drift, tone, shape ('circle', 'diamond' or 'square', a Work page's owner item), ring (a colour or ''), marks (colours), size, label, sub, text (what
   // a screen reader hears), card() (the node the card shows), href}. It answers {node, update, stop}.
   function scope(opts) {
     var U = root.LabUtil;
@@ -340,6 +340,9 @@
       if (b.shape === 'diamond') {
         var d = size * 1.2;
         ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
+      } else if (b.shape === 'square') {
+        var q = size * 0.95;
+        ctx.rect(x - q, y - q, 2 * q, 2 * q);
       } else {
         ctx.arc(x, y, size, 0, TAU);
       }

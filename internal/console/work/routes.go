@@ -125,9 +125,10 @@ func (m *Module) item(w http.ResponseWriter, r *http.Request, _ console.Owner) e
 		return protocol.NewError(protocol.CodeInvalid, "%s", err)
 	}
 	h.mu.Lock()
-	sessions, names := h.sessions, h.names
+	sessions, names, requests := h.sessions, h.names, h.requests
 	h.mu.Unlock()
 	views, _ := join([]protocol.WorkItem{item}, sessions, names)
+	attachRequests(views, requests)
 	protocol.WriteJSON(w, http.StatusOK, map[string]any{"item": views[0]})
 	return nil
 }

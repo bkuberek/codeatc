@@ -176,3 +176,15 @@ func TestProgressBodies(t *testing.T) {
 		}
 	}
 }
+
+// ItemKey matches an owner request's item against an item's ID ignoring case and spacing.
+func TestItemKeyIgnoresCaseAndSpacing(t *testing.T) {
+	for _, pair := range [][2]string{{"Paid runs cap", "Paid-runs-cap"}, {"paid RUNS cap", "Paid-runs-cap"}, {"K1", "k1"}, {"Spot check, 12 labels", "Spot-check-12-labels"}} {
+		if protocol.ItemKey(pair[0]) != protocol.ItemKey(pair[1]) {
+			t.Errorf("%q and %q do not meet: %q, %q", pair[0], pair[1], protocol.ItemKey(pair[0]), protocol.ItemKey(pair[1]))
+		}
+	}
+	if protocol.ItemKey("K1") == protocol.ItemKey("K10") || protocol.ItemIDOf("!!!") != "" {
+		t.Error("distinct items met, or punctuation made an ID")
+	}
+}

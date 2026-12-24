@@ -9,3 +9,5 @@
 {{define "tracker.report"}}the worker calls atc_progress with the task ID, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count{{end}}
 {{define "tracker.close"}} Then set the record's status to done with the merge commit, on the default branch.{{end}}
 {{define "tracker.rule"}} and its task files{{end}}
+{{define "tracker.owner"}}{{if eq .Tracker.Layout "table"}}- When a unit waits on the owner, record it in the tracker's "Waiting on the owner" table and raise one atc ask --item <owner item id> per owner item; the answer arrives as a message; then update the table and every row it unblocks.
+{{end}}{{end}}

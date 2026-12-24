@@ -458,3 +458,53 @@ func TestAnOlderLabdIsAskedForNothing(t *testing.T) {
 		t.Fatalf("an older atcd was asked for a relay: %+v", relays)
 	}
 }
+
+// A ledger's owner items reach the view with the open requests about them: the request names the owner item, so it
+// shows on the owner item and on the unit that waits on it, read with the sessions and not per item.
+func TestTheWorkViewAttachesRequestsToOwnerItems(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n"+
+		"| **K1** Print it | the owner: Print budget | blocked |\n| **K2** Mail it | the courier: pickup | blocked |\n\n"+
+		"## Waiting on the owner\n\n| Owner item | Decides or does | What waits on it |\n|---|---|---|\n| **Print budget** | Raise the budget | K1 |\n")
+	p := r.project(m, checkout)
+	if status, body := r.do(http.MethodPatch, "/v1/projects/demo", map[string]any{"tracker_ref": "docs/ledger.md", "tracker_config": map[string]any{"layout": "table"}}); status != http.StatusOK {
+		t.Fatalf("patch = %d %s", status, body)
+	}
+	asker, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleCoordinator,
+		Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	req, err := r.st.CreateRequest(t.Context(), store.NewRequest{ID: r.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
+		ProjectID: p.ID, Item: "print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget?", Options: []string{"Yes", "No"},
+		ExpiresAt: r.st.Now().Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	m.serve(t.Context())
+	v := until(t, views, "the ledger's items", func(v work.View) bool { return len(v.Items) == 3 })
+	byID := map[string]work.ItemView{}
+	for _, it := range v.Items {
+		byID[it.ID] = it
+	}
+	owner, k1, k2 := byID["Print-budget"], byID["K1"], byID["K2"]
+	if owner.Kind != protocol.WorkKindOwner || owner.State != protocol.WorkBlocked || owner.Title != "Raise the budget" {
+		t.Fatalf("owner item = %+v", owner)
+	}
+	if len(owner.Requests) != 1 || owner.Requests[0].ID != req.Request.ID || owner.Requests[0].Question != "Raise the print budget?" {
+		t.Fatalf("requests on the owner item = %+v", owner.Requests)
+	}
+	if len(k1.WaitsOnOwner) != 1 || len(k1.Requests) != 1 || k1.Requests[0].ID != req.Request.ID {
+		t.Fatalf("K1 = %+v", k1)
+	}
+	if len(k2.Requests) != 0 || len(k2.Outside) != 1 || k2.Outside[0].Who != "courier" {
+		t.Fatalf("K2 = %+v", k2)
+	}
+}

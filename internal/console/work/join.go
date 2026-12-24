@@ -36,10 +36,53 @@ type SessionOnItem struct {
 	EndedAt     int64  `json:"ended_at,omitempty"`
 }
 
-// ItemView is an item with the sessions on it.
+// ItemView is an item with the sessions on it and the open owner requests about it.
 type ItemView struct {
 	protocol.WorkItem
 	Sessions []SessionOnItem `json:"sessions"`
+	Requests []RequestOnItem `json:"requests,omitempty"`
+}
+
+// RequestOnItem is an open owner request attached to an item (work.md, "Owner requests on an item"): what the card
+// shows before the owner opens it.
+type RequestOnItem struct {
+	ID        string   `json:"id"`
+	Kind      string   `json:"kind"`
+	Question  string   `json:"question"`
+	Options   []string `json:"options"`
+	ExpiresAt int64    `json:"expires_at"`
+	State     string   `json:"state"`
+}
+
+// attachRequests gives each item the open requests whose item names it, or names one of the owner items it waits
+// on, oldest first. A request's item names an item when their keys meet: equal ignoring case and spacing.
+func attachRequests(views []ItemView, requests []store.Request) {
+	if len(requests) == 0 {
+		return
+	}
+	byKey := map[string][]RequestOnItem{}
+	for _, r := range requests {
+		if r.Item == nil || !r.Open() {
+			continue
+		}
+		key := protocol.ItemKey(*r.Item)
+		byKey[key] = append(byKey[key], RequestOnItem{ID: r.ID, Kind: r.Kind, Question: r.Question, Options: r.Options, ExpiresAt: r.ExpiresAt, State: r.State})
+	}
+	for i := range views {
+		seen := map[string]bool{}
+		add := func(id string) {
+			for _, r := range byKey[protocol.ItemKey(id)] {
+				if !seen[r.ID] {
+					seen[r.ID] = true
+					views[i].Requests = append(views[i].Requests, r)
+				}
+			}
+		}
+		add(views[i].ID)
+		for _, owner := range views[i].WaitsOnOwner {
+			add(owner)
+		}
+	}
 }
 
 func sessionView(s store.Session, names map[string]string) SessionOnItem {

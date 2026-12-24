@@ -44,6 +44,11 @@ func TestCheckRequest(t *testing.T) {
 		{"expiry below 1 minute", func(a *RequestAsk) { a.ExpiresInMs = time.Minute.Milliseconds() - 1 }, CodeInvalid},
 		{"expiry at 7 days", func(a *RequestAsk) { a.ExpiresInMs = (168 * time.Hour).Milliseconds() }, ""},
 		{"expiry past 7 days", func(a *RequestAsk) { a.ExpiresInMs = (168 * time.Hour).Milliseconds() + 1 }, CodeInvalid},
+		{"an item", func(a *RequestAsk) { a.Item = "Print budget" }, ""},
+		{"an item of 200 bytes", func(a *RequestAsk) { a.Item = strings.Repeat("x", MaxRequestItem) }, ""},
+		{"an item past 200 bytes", func(a *RequestAsk) { a.Item = strings.Repeat("x", MaxRequestItem+1) }, CodeTooLarge},
+		{"a blank item", func(a *RequestAsk) { a.Item = "  " }, CodeInvalid},
+		{"an item on two lines", func(a *RequestAsk) { a.Item = "K1\nK2" }, CodeInvalid},
 		{"six files", func(a *RequestAsk) {
 			a.Attachments = []string{"01JH2ZZZZZZZZZZZZZZZZZZZZ1", "01JH2ZZZZZZZZZZZZZZZZZZZZ2", "01JH2ZZZZZZZZZZZZZZZZZZZZ3",
 				"01JH2ZZZZZZZZZZZZZZZZZZZZ4", "01JH2ZZZZZZZZZZZZZZZZZZZZ5", "01JH2ZZZZZZZZZZZZZZZZZZZZ6"}

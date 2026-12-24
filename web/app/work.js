@@ -267,7 +267,7 @@
       if (kind === 'files' && form.layout === 'table') {
         config.layout = 'table';
         var cols = {};
-        ['id', 'state', 'depends_on', 'owner'].forEach(function (k) { if (form.columns && form.columns[k]) cols[k] = form.columns[k]; });
+        ['id', 'state', 'depends_on', 'owner', 'owner_heading'].forEach(function (k) { if (form.columns && form.columns[k]) cols[k] = form.columns[k]; });
         if (Object.keys(cols).length) config.columns = cols;
       }
     }
@@ -299,7 +299,75 @@
     return best ? { done: Math.min(best.work_done, best.work_total), total: best.work_total, from: best.handle } : null;
   }
 
+  // isOwnerItem says whether an item is an owner item: a decision or a task only the owner can settle (work.md, "Owner
+  // items").
+  function isOwnerItem(it) { return !!it && it.kind === 'owner'; }
+
+  function isClosed(state) { return state === 'done' || state === 'canceled'; }
+
+  // unblockCounts counts, by owner item, the items that wait on it (their waits_on_owner names it).
+  function unblockCounts(items) {
+    var n = {};
+    (items || []).forEach(function (it) { (it.waits_on_owner || []).forEach(function (id) { n[id] = (n[id] || 0) + 1; }); });
+    return n;
+  }
+
+  // openRequests are an item's attached requests that the page has not answered yet (answered holds the IDs it did).
+  function openRequests(it, answered) {
+    return (it.requests || []).filter(function (r) { return !(answered && answered[r.id]); });
+  }
+
+  // ownerQueue is the Waiting on you strip: the open owner items, the most rows unblocked first, then by ID, each
+  // {item, unblocks, request} with its first open request, or null when it was not asked yet. total counts every owner
+  // item, open or not, so the strip shows (collapsed) for a tracker whose owner items are all settled.
+  function ownerQueue(items, answered) {
+    var counts = unblockCounts(items), total = 0;
+    var open = (items || []).filter(function (it) {
+      if (!isOwnerItem(it)) return false;
+      total++;
+      return !isClosed(it.state);
+    }).map(function (it) {
+      return { item: it, unblocks: counts[it.id] || 0, request: openRequests(it, answered)[0] || null };
+    }).sort(function (a, b) { return b.unblocks - a.unblocks || a.item.id.localeCompare(b.item.id, undefined, { numeric: true }); });
+    return { open: open, total: total };
+  }
+
+  // blockReason says why an item is blocked, for its card and its sheet (work.md, "The Work page"): {kind, text,
+  // owners, blockers, more}. kind is owner (it waits on owner items: owners are [{id, title}]), blockers (open blockers,
+  // as IDs), outside (a reason outside the tracker), unresolved, note (a blocked item's latest atc_progress note) or ''
+  // when nothing blocks it. An owner item has none: it is the reason. byId finds an item by ID.
+  function blockReason(it, byId) {
+    var none = { kind: '', text: '', owners: [], blockers: [], more: 0 };
+    if (!it || isOwnerItem(it) || isClosed(it.state)) return none;
+    var owners = (it.waits_on_owner || []).map(function (id) {
+      var o = byId && byId[id];
+      return { id: id, title: (o && o.title) || id };
+    });
+    if (owners.length) {
+      return { kind: 'owner', text: owners[0].title, owners: owners, blockers: [], more: owners.length - 1 };
+    }
+    var blockers = (it.blocked_by || []).slice();
+    if (blockers.length) {
+      return { kind: 'blockers', text: 'Waits on ' + blockers.slice(0, 3).join(', '), owners: [], blockers: blockers.slice(0, 3), more: Math.max(0, blockers.length - 3) };
+    }
+    var out = it.outside || [];
+    if (out.length) {
+      return { kind: 'outside', text: 'Waits on the ' + out[0].who + ': ' + out[0].what, owners: [], blockers: [], more: out.length - 1 };
+    }
+    if (it.state !== 'blocked') return none;
+    var u = it.unresolved || [];
+    if (u.length) return { kind: 'unresolved', text: u[0], owners: [], blockers: [], more: u.length - 1 };
+    var note = latestNote(it);
+    if (note) return { kind: 'note', text: note, owners: [], blockers: [], more: 0 };
+    return none;
+  }
+
+  // unblocksText is an owner item's count of the items waiting on it.
+  function unblocksText(n) { return n === 1 ? 'unblocks 1 item' : 'unblocks ' + n + ' items'; }
+
   var X = {
+    isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, blockReason: blockReason,
+    unblocksText: unblocksText,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
@@ -417,21 +485,127 @@
         h('label', { class: 'work-check', for: 'work-ready-only' }, ready, 'Ready only'));
     }
 
+    // byId finds an item of the view by ID; counts are the owner items' unblock counts. Both are made once per draw.
+    var byId = {}, counts = {};
+    function index() {
+      byId = {};
+      (view.items || []).forEach(function (it) { if (!byId[it.id]) byId[it.id] = it; });
+      counts = unblockCounts(view.items);
+    }
+
+    // inert says whether a click landed on a control inside a card (a link to a blocker, Answer), which acts on its own.
+    function inert(e) { return !!e.target.closest('a, button, select, input, textarea'); }
+
+    // ownerMark is an owner item's badge and how many items wait on it.
+    function ownerMark(item) {
+      return h('span', { class: 'work-owner-mark' }, UI.badge('Owner', 'warn'), h('span', { class: 'sub', text: unblocksText(counts[item.id] || 0) }));
+    }
+
+    // reasonNode says why an item is blocked: "Waiting on you" and the owner item's title, its blockers as links, an
+    // outside reason, the unresolved text or the latest note. links makes the blockers buttons that open their sheets.
+    function reasonNode(item, links) {
+      var why = blockReason(item, byId);
+      if (!why.kind) return null;
+      var more = why.more ? h('span', { class: 'sub', text: ' +' + why.more }) : null;
+      if (why.kind === 'owner') {
+        return h('span', { class: 'work-reason work-reason-owner' }, UI.badge('Waiting on you', 'bad'), ' ',
+          links ? itemLink(why.owners[0].id, why.owners[0].title) : h('span', { text: why.text }), more);
+      }
+      if (why.kind === 'blockers') {
+        var parts = ['Waits on '];
+        why.blockers.forEach(function (id, i) { if (i) parts.push(', '); parts.push(links ? itemLink(id) : h('code', { text: id })); });
+        return h('span', { class: 'work-reason' }, parts, more);
+      }
+      return h('span', { class: 'work-reason' + (why.kind === 'note' ? ' work-note' : ''), text: why.text }, more);
+    }
+
+    // answerButton opens an item's first open request inline; none when it has none.
+    function answerButton(item, inSheet) {
+      var r = openRequests(item, reqState.answered)[0];
+      if (!r) return null;
+      return h('button', { class: 'btn small work-answer', type: 'button', text: 'Answer', 'data-request': r.id, title: r.question,
+        onclick: function (e) { e.stopPropagation(); answer(r, inSheet ? e.target : null); } });
+    }
+
     function card(item) {
       var note = latestNote(item);
-      var waits = (item.blocked_by || []).length;
-      return h('button', { type: 'button', class: 'work-card', 'data-focus-key': 'card-' + item.id, onclick: function () { detail(item); } },
+      var owner = isOwnerItem(item);
+      var why = blockReason(item, byId).kind;
+      var reason = reasonNode(item, true);
+      var node = h('div', { class: 'work-card' + (owner ? ' work-card-owner' : '') + (reason ? ' work-card-blocked' : ''), role: 'button', tabindex: '0',
+        'data-focus-key': 'card-' + item.id, 'data-item': item.id },
         h('span', { class: 'work-card-top' }, h('code', { class: 'work-id', text: item.id }),
           item.priority !== undefined && item.priority !== null ? UI.badge('P' + item.priority, item.priority <= 1 ? 'warn' : 'muted') : null,
           item.ready ? UI.badge('ready', 'ok') : null),
+        owner ? ownerMark(item) : null,
+        reason,
         h('span', { class: 'work-title', text: item.title || item.id }),
         (item.labels || []).length ? h('span', { class: 'work-labels' }, item.labels.map(function (l) { return UI.badge(l, 'dim'); })) : null,
         item.assignee ? h('span', { class: 'sub', text: item.assignee }) : null,
         (item.sessions || []).length ? h('span', { class: 'work-chips' }, item.sessions.map(sessionChip)) : null,
-        note ? h('span', { class: 'work-note', text: note }) : null,
+        note && why !== 'note' ? h('span', { class: 'work-note', text: note }) : null,
         progressBar(itemProgress(item)),
-        waits ? h('span', { class: 'sub work-waits', text: 'waits on ' + waits }) : null,
-        unresolvedNote(item) ? h('span', { class: 'work-note work-unresolved', title: (item.unresolved || []).join('\n'), text: unresolvedNote(item) }) : null);
+        unresolvedNote(item) && why !== 'unresolved' ? h('span', { class: 'work-note work-unresolved', title: (item.unresolved || []).join('\n'), text: unresolvedNote(item) }) : null,
+        answerButton(item, false));
+      node.addEventListener('click', function (e) { if (!inert(e)) detail(item); });
+      node.addEventListener('keydown', function (e) {
+        if (e.target === node && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); detail(item); }
+      });
+      return node;
+    }
+
+    // ownerStrip is the Waiting on you strip: the open owner items, the most rows unblocked first, each with Answer when
+    // a request waits, else "Not asked yet". It is open while any waits, unless the owner closed it, and closed and
+    // empty when every owner item is settled; a tracker with no owner item has none.
+    function ownerStrip(items) {
+      var q = ownerQueue(items, reqState.answered);
+      if (!q.total) return null;
+      var open = stripOpen === null ? q.open.length > 0 : stripOpen && q.open.length > 0;
+      var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
+        h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
+        q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
+          return h('li', { 'data-item': o.item.id },
+            h('button', { type: 'button', class: 'work-ready-item', onclick: function () { detail(o.item); } },
+              h('span', { class: 'work-title', text: o.item.title || o.item.id }),
+              h('span', { class: 'sub work-unblocks', text: unblocksText(o.unblocks) })),
+            o.request ? h('button', { class: 'btn small work-answer', type: 'button', text: 'Answer', 'data-request': o.request.id, title: o.request.question,
+              onclick: function () { answer(o.request, null); } })
+              : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
+        })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
+      d.open = open;
+      d.addEventListener('toggle', function () { stripOpen = d.open; });
+      return d;
+    }
+
+    // answer opens a request inline: the Approvals page's card (requests.js), with its options, detail and files, in a
+    // dialog of its own, or below the Answer button when in is that button inside the item's sheet. Answering uses the
+    // answer route; the card then says "Answered", and the page stops attaching the request at once.
+    function answer(r, inside) {
+      var host = h('div', { class: 'work-request' }, UI.loading());
+      var dlg = null;
+      if (inside) {
+        var old = inside.parentNode.querySelector('.work-request');
+        if (old) old.remove();
+        inside.insertAdjacentElement('afterend', host);
+      } else {
+        var closeBtn = h('button', { class: 'btn small', type: 'button', text: 'Close', 'aria-label': 'Close the request' });
+        dlg = h('dialog', { class: 'modal work-answer-sheet', 'aria-label': 'Answer: ' + r.question },
+          h('div', { class: 'form' }, h('div', { class: 'work-sheet-head' }, h('h2', { text: 'Answer' }), closeBtn), host));
+        closeBtn.addEventListener('click', function () { dlg.close(); });
+        dlg.addEventListener('click', function (e) { if (e.target === dlg) dlg.close(); });
+        dlg.addEventListener('close', function () { dlg.remove(); if (view) draw(); });
+        document.body.appendChild(dlg);
+        dlg.showModal();
+      }
+      var withCtx = ctx ? Promise.resolve(ctx) : root.LabSessions.context();
+      Promise.all([API.request(r.id), withCtx]).then(function (got) {
+        ctx = ctx || got[1];
+        U.clear(host);
+        host.appendChild(root.LabRequests.card(got[0].request, ctx, reqState, { expand: true, onAnswered: function () { if (!dlg) draw(); } }));
+      }, function (err) {
+        U.clear(host);
+        host.appendChild(UI.errorBox(err));
+      });
     }
 
     // board is the columns in a frame that scrolls sideways when they do not fit: a thin scrollbar stays visible, and
@@ -467,7 +641,9 @@
         { label: 'Title', cls: 'main', cell: function (it) {
           var note = latestNote(it);
           var waits = unresolvedNote(it);
-          return h('div', null, h('span', { text: it.title || it.id }), note ? h('div', { class: 'work-note', text: note }) : null,
+          var reason = reasonNode(it, false);
+          return h('div', null, isOwnerItem(it) ? ownerMark(it) : null, reason ? h('div', null, reason) : null, h('span', { text: it.title || it.id }),
+            answerButton(it, false), note ? h('div', { class: 'work-note', text: note }) : null,
             waits ? h('div', { class: 'work-note work-unresolved', title: it.unresolved.join('\n'), text: waits }) : null, progressBar(itemProgress(it)));
         } },
         { label: 'Priority', sort: 'priority', cell: function (it) { return it.priority === undefined || it.priority === null ? '' : 'P' + it.priority; } },
@@ -509,6 +685,11 @@
     // --- the radar ---
 
     var radar = null, radarBox = null;
+    // reqState is what the request cards keep between draws (requests.js): drafts, opened details and the requests
+    // answered here, which the page stops attaching at once. stripOpen is the strip's open or closed, once the owner
+    // chose; null until then.
+    var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {} };
+    var stripOpen = null;
     // colLimit is how many cards each board column draws, by state, after its "Show more".
     var colLimit = {};
 
@@ -518,6 +699,8 @@
         h('div', { class: 'rc-head' }, stateBadge(it), it.priority !== undefined && it.priority !== null ? UI.badge('P' + it.priority, it.priority <= 1 ? 'warn' : 'muted') : null,
           it.ready ? UI.badge('ready', 'ok') : null),
         h('div', { class: 'rc-name', text: it.id }),
+        isOwnerItem(it) ? h('div', { class: 'rc-meta' }, ownerMark(it)) : null,
+        reasonNode(it, false) ? h('div', { class: 'rc-meta' }, reasonNode(it, false)) : null,
         h('div', { class: 'rc-title', text: it.title || '' }),
         itemProgress(it) ? h('div', { class: 'rc-work' }, progressBar(itemProgress(it))) : null,
         note ? h('div', { class: 'rc-note', text: note }) : null,
@@ -548,7 +731,7 @@
         tones[it.state] = (tones[it.state] || 0) + 1;
         var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
         return {
-          id: it.id, item: it, sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: 'circle', size: shown.length > 300 ? 2.6 : 3.6,
+          id: it.id, item: it, sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
           ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
           label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
           text: itemText(it), card: function () { return itemCard(it); },
@@ -571,12 +754,14 @@
           swatch('rl-warn', 'Blocked, held mid-way'), swatch('rl-info', 'In review, near the centre'), swatch('rl-done', 'Done, at the centre')),
         h('ul', { class: 'rl-list' },
           h('li', null, h('span', { class: 'rl-shape rl-ring rl-white', 'aria-hidden': 'true' }), 'A session works on it'),
+          h('li', null, h('span', { class: 'rl-shape rl-square', 'aria-hidden': 'true' }), 'An owner item: a decision only you can make'),
           h('li', null, h('span', { class: 'rl-mark rl-claude', 'aria-hidden': 'true' }), h('span', { class: 'rl-mark rl-codex', 'aria-hidden': 'true' }), 'Its sessions: Claude Code, Codex')),
         h('p', { class: 'note', text: 'Hover or select an item for its card; click or press Enter for its sheet. Arrow keys move between items.' }));
     }
 
     var itemsHost = h('div');
     function drawItems() {
+      index();
       var items = filterItems(view.items, prefs);
       if (mode() === 'radar') {
         if (!radarBox || radarBox.parentNode !== itemsHost) U.clear(itemsHost);
@@ -601,8 +786,11 @@
         body.appendChild(h('p', { class: 'note', text: 'Reading the tracker…' }));
       }
       if (view.dropped) body.appendChild(h('p', { class: 'note', text: view.dropped + ' closed items are not shown: the tracker holds more than 2,000.' }));
+      index();
       var ready = readyPanel(view.items);
       if (ready) body.appendChild(ready);
+      var strip = ownerStrip(view.items);
+      if (strip) body.appendChild(strip);
       if (view.items.length) {
         body.appendChild(filters(view.items));
         body.appendChild(itemsHost);
@@ -643,16 +831,34 @@
       return h('a', { class: 'mono', href: root.LabBrowse.href(p.slug, at), text: item.path, onclick: function (e) { var d = e.target.closest('dialog'); if (d) d.close(); } });
     }
 
-    function itemLink(id) {
-      var target = (view.items || []).filter(function (x) { return x.id === id; })[0];
-      if (!target) return h('code', { text: id });
-      return h('button', { type: 'button', class: 'link-btn', text: id, onclick: function (e) { e.target.closest('dialog').close(); detail(target); } });
+    // itemLink opens an item's sheet, from a card or from another sheet; text is the link's text, the ID by default.
+    function itemLink(id, text) {
+      var target = byId[id] || (view.items || []).filter(function (x) { return x.id === id; })[0];
+      if (!target) return h('code', { text: text || id });
+      return h('button', { type: 'button', class: 'link-btn' + (text && text !== id ? ' link-title' : ''), text: text || id, 'data-item-link': id, onclick: function (e) {
+        e.stopPropagation();
+        var d = e.target.closest('dialog');
+        if (d) d.close();
+        detail(target);
+      } });
     }
 
     function fill(content, item, err) {
       U.clear(content);
       var children = (view.items || []).filter(function (x) { return x.parent === item.id; });
       var waitedBy = (view.items || []).filter(function (x) { return (x.blocked_by || []).indexOf(item.id) >= 0; });
+      var reason = reasonNode(item, true);
+      if (isOwnerItem(item)) content.appendChild(h('p', { class: 'work-sheet-reason' }, ownerMark(item)));
+      if (reason) content.appendChild(h('p', { class: 'work-sheet-reason' }, reason));
+      var requests = openRequests(item, reqState.answered);
+      if (requests.length) {
+        content.appendChild(h('div', { class: 'work-sheet-requests' }, requests.map(function (r) {
+          return h('div', { class: 'work-sheet-request' }, h('span', { class: 'sub', text: 'Asked: ' }), h('span', { text: r.question }), ' ',
+            h('button', { class: 'btn small work-answer', type: 'button', text: 'Answer', 'data-request': r.id, onclick: function (e) { answer(r, e.target); } }));
+        })));
+      } else if (isOwnerItem(item) && !isClosed(item.state)) {
+        content.appendChild(h('p', { class: 'note work-not-asked', text: 'Not asked yet: no open request names this owner item.' }));
+      }
       content.appendChild(UI.facts([
         ['State', h('span', null, stateBadge(item), item.state_label && item.state !== 'unknown' ? h('span', { class: 'sub', text: ' ' + item.state_label }) : null, item.ready ? UI.badge('ready', 'ok') : null)],
         ['Priority', item.priority === undefined || item.priority === null ? '' : 'P' + item.priority],
@@ -662,9 +868,12 @@
         ['File', fileLink(item)],
         ['Parent', item.parent ? itemLink(item.parent) : ''],
         ['Children', children.length ? h('span', { class: 'work-links' }, children.map(function (c) { return itemLink(c.id); })) : ''],
-        ['Waits on', (item.blocked_by || []).length ? h('span', { class: 'work-links' }, item.blocked_by.map(itemLink)) : ''],
+        ['Waiting on you', (item.waits_on_owner || []).length ? h('span', { class: 'work-links' }, item.waits_on_owner.map(function (id) { return itemLink(id, (byId[id] && byId[id].title) || id); })) : ''],
+        ['Waits on', (item.blocked_by || []).filter(function (id) { return (item.waits_on_owner || []).indexOf(id) < 0; }).length
+          ? h('span', { class: 'work-links' }, item.blocked_by.filter(function (id) { return (item.waits_on_owner || []).indexOf(id) < 0; }).map(function (id) { return itemLink(id); })) : ''],
+        ['Outside', (item.outside || []).length ? h('ul', { class: 'work-unresolved-list' }, item.outside.map(function (o) { return h('li', { text: 'the ' + o.who + ': ' + o.what }); })) : ''],
         ['Also waits on', (item.unresolved || []).length ? h('ul', { class: 'work-unresolved-list' }, item.unresolved.map(function (u) { return h('li', { text: u }); })) : ''],
-        ['Waited on by', waitedBy.length ? h('span', { class: 'work-links' }, waitedBy.map(function (w) { return itemLink(w.id); })) : ''],
+        [isOwnerItem(item) ? 'Unblocks' : 'Waited on by', waitedBy.length ? h('span', { class: 'work-links' }, waitedBy.map(function (w) { return itemLink(w.id); })) : ''],
         ['Updated', item.updated_at ? U.clock(item.updated_at) : ''],
       ]));
       if ((item.sessions || []).length) {

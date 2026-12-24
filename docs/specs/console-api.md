@@ -351,7 +351,7 @@ The coordinators module (`internal/console/coordinators`) adds the owner's route
 
 ## Work
 
-The work module (`internal/console/work`) adds the routes of [work.md](./work.md#owner-routes): `GET /v1/projects/{project}/work/stream` (server-sent events), `POST /v1/projects/{project}/work/refresh`, `GET /v1/projects/{project}/work/items/{item}`, `POST /v1/projects/{project}/work/test`, `GET /v1/work/summaries` and `POST /v1/work/summaries/refresh`. They follow the rules above, and add the codes `not_open` (409) and `no_tracker_machine`. None changes a tracker.
+The work module (`internal/console/work`) adds the routes of [work.md](./work.md#owner-routes): `GET /v1/projects/{project}/work/stream` (server-sent events), `POST /v1/projects/{project}/work/refresh`, `GET /v1/projects/{project}/work/items/{item}`, `POST /v1/projects/{project}/work/test`, `GET /v1/work/summaries` and `POST /v1/work/summaries/refresh`. They follow the rules above, and add the codes `not_open` (409) and `no_tracker_machine`. Each item of the stream carries its `requests`, the open owner requests that name it or one of its owner items ([work.md](./work.md#owner-requests-on-an-item)), which the Work page answers through `POST /v1/requests/{id}/answer`. None changes a tracker.
 
 ## Files
 
@@ -359,7 +359,7 @@ The files module (`internal/console/files`) adds the routes of [files.md](./file
 
 ## Owner requests
 
-The requests module (`internal/console/requests`) adds the routes of [owner-requests.md](./owner-requests.md#routes): `GET /v1/requests` (`{"requests", "at_owner", "at_coordinator", "next"}`, open ones by default), `GET /v1/requests/{id}`, and `POST /v1/requests/{id}/answer` (`{"option", "comment"}`, the browser only). They follow the rules above. No other owner route changes a request, and none asks one: the owner answers.
+The requests module (`internal/console/requests`) adds the routes of [owner-requests.md](./owner-requests.md#routes): `GET /v1/requests` (`{"requests", "at_owner", "at_coordinator", "next"}`, open ones by default), `GET /v1/requests/{id}`, and `POST /v1/requests/{id}/answer` (`{"option", "comment"}`, the browser only). A request carries `item` when it names a tracker item. They follow the rules above. No other owner route changes a request, and none asks one: the owner answers.
 
 ## Schedules
 
