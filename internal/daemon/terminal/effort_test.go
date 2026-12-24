@@ -9,7 +9,11 @@ import (
 
 func TestLaunchArgumentsEffort(t *testing.T) {
 	for _, provider := range []string{"claude", "codex"} {
-		for _, effort := range append([]string{""}, protocol.EffortValues(provider)...) {
+		efforts := append([]string{""}, protocol.EffortValues(provider)...)
+		if provider == protocol.ProviderCodex {
+			efforts = append(efforts, "future-effort")
+		}
+		for _, effort := range efforts {
 			item := protocol.LaunchItem{Provider: provider, PermissionMode: "default", Effort: effort}
 			args, err := launchArguments(item, "UUID", "task", "/srv/example", nil, nil)
 			if err != nil {
@@ -27,8 +31,8 @@ func TestLaunchArgumentsEffort(t *testing.T) {
 				t.Errorf("default adds effort flag: %q", args)
 			}
 		}
-		if _, err := launchArguments(protocol.LaunchItem{Provider: provider, PermissionMode: "default", Effort: "invalid"}, "UUID", "task", "/srv/example", nil, nil); err == nil {
-			t.Fatal("invalid effort accepted")
+		if _, err := launchArguments(protocol.LaunchItem{Provider: provider, PermissionMode: "default", Effort: "invalid"}, "UUID", "task", "/srv/example", nil, nil); err == nil && provider == protocol.ProviderClaude {
+			t.Fatal("invalid Claude effort accepted")
 		}
 	}
 }

@@ -74,7 +74,7 @@ func TestLaunchEffortRoutesAndCoordinatorSettings(t *testing.T) {
 		t.Fatalf("resume changed provider: %d %s", bad.status, bad.body)
 	}
 	// Defaults remain provider-validated after a provider-only patch.
-	if got := r.do(http.MethodPatch, "/v1/projects/example", map[string]any{"coordinator_provider": "codex", "coordinator_effort": "ultra"}); got.status != 200 {
+	if got := r.do(http.MethodPatch, "/v1/projects/example", map[string]any{"coordinator_provider": "codex", "coordinator_effort": "future-effort"}); got.status != 200 {
 		t.Fatalf("codex setting: %d %s", got.status, got.body)
 	}
 	if got := r.do(http.MethodPatch, "/v1/projects/example", map[string]any{"coordinator_provider": "claude"}); got.status != 400 {

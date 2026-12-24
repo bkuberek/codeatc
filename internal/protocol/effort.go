@@ -16,9 +16,10 @@ func EffortValues(provider string) []string {
 	return values
 }
 
-// ValidateEffort refuses effort the provider does not accept, naming the supported values.
+// ValidateEffort checks Claude's closed set; Codex accepts a nonempty string.
+// An unresolved provider is checked again after launch resolves it.
 func ValidateEffort(provider, effort string) error {
-	if effort == "" {
+	if effort == "" || provider == ProviderCodex || provider == "" {
 		return nil
 	}
 	values := EffortValues(provider)

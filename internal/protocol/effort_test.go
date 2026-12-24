@@ -14,6 +14,14 @@ func TestLaunchEffortValidation(t *testing.T) {
 				t.Errorf("%s/%s: %v", provider, effort, err)
 			}
 		}
+		if provider == protocol.ProviderCodex {
+			for _, effort := range []string{"future-effort", "HIGH", "high --help", " high"} {
+				if err := protocol.ValidateEffort(provider, effort); err != nil {
+					t.Errorf("Codex schema string %q: %v", effort, err)
+				}
+			}
+			continue
+		}
 		for _, effort := range []string{"invalid", "HIGH", "high --help", " high"} {
 			err := protocol.ValidateEffort(provider, effort)
 			if err == nil || !strings.Contains(err.Error(), "low, medium, high, xhigh, max") {
