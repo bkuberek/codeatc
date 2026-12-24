@@ -161,7 +161,13 @@
       provider.value = options.some(function (o) { return o[0] === was; }) ? was : 'claude';
       syncModel();
     }
-    function syncModel() { modelField.hidden = provider.value === CHOOSES; }
+    // syncModel hides the whole Model field, its label too, once the form has put it in its wrapper.
+    function syncModel() {
+      var off = provider.value === CHOOSES;
+      modelField.hidden = off;
+      var wrap = modelField.closest && modelField.closest('.field');
+      if (wrap) wrap.style.display = off ? 'none' : '';
+    }
     var lifecycle = h('select', { name: 'lifecycle', 'aria-label': 'Lifecycle' },
       h('option', { value: 'standing', text: 'Standing: one session, kept running and restarted' }),
       h('option', { value: 'on_demand', text: 'On demand: launched for a task, then stopped' }));
@@ -169,6 +175,7 @@
     lifecycle.addEventListener('change', fillProviders);
     provider.addEventListener('change', syncModel);
     fillProviders();
+    root.setTimeout(syncModel, 0);
     var fields = (r ? [] : [{ name: 'slug', label: 'Slug', required: true, value: v.slug || '', placeholder: 'planner', help: 'Its address is <slug>:' + p.slug + '. Lowercase, it never changes.' }]).concat([
       { name: 'name', label: 'Name', required: true, value: v.name || '' },
       { name: 'description', label: 'Description', value: v.description || '', help: 'One line: what it is for. The coordinator’s brief and the directory show it.' },

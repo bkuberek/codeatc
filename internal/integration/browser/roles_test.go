@@ -271,7 +271,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 					t.Fatalf("waiting for !!document.querySelector('dialog.modal [name=\"provider\"] option[value=\"coordinator\"]'): %v", err)
 				}
 			}()
-			modelHidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('dialog.modal [name="model"]').getClientRects().length === 0`))
+			modelHidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var m = document.querySelector('dialog.modal [name="model"]'); var f = m.closest('.field'); return m.getClientRects().length === 0 && (!f || f.getClientRects().length === 0); })()`))
 			if err != nil || !modelHidden {
 				t.Fatalf("the model field shows under Coordinator chooses: %v %v", modelHidden, err)
 			}
