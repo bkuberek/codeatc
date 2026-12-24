@@ -161,3 +161,19 @@ func isDigits(s string) bool {
 	}
 	return true
 }
+
+// LauncherPath proves that child descends from root without an intervening
+// tool shell. A direct child qualifies; longer paths contain only launchers.
+func (t *Table) LauncherPath(root, child int) bool {
+	for _, parent := range t.Ancestors(child, t.Len()) {
+		if parent.PID == root {
+			return true
+		}
+		switch parent.Comm {
+		case "codex", "node", "nodejs":
+		default:
+			return false
+		}
+	}
+	return false
+}

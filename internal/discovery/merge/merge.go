@@ -153,9 +153,8 @@ func omitCodexWrappers(in Input, sessions []Session) []Session {
 		if wrapper.Provider != protocol.ProviderCodex || wrapper.ProviderSessionID != "" || wrapper.Headless || in.BoundOwners[protocol.ProcessKey{PID: wrapper.Proc.PID, ProcessStartedAt: wrapper.Proc.StartedAt()}] {
 			return false
 		}
-		descendants := in.Table.Descendants(wrapper.Proc.PID)
 		for _, child := range sessions {
-			if child.Provider == protocol.ProviderCodex && !child.Headless && child.ProviderSessionID != "" && slices.Contains(descendants, child.Proc.PID) {
+			if child.Provider == protocol.ProviderCodex && !child.Headless && child.ProviderSessionID != "" && in.Table.LauncherPath(wrapper.Proc.PID, child.Proc.PID) {
 				return true
 			}
 		}
@@ -190,7 +189,7 @@ func unnest(in Input, sessions []Session) {
 			continue
 		}
 		for _, a := range in.Table.Ancestors(s.Proc.PID, MaxAncestors) {
-			if provider, ok := agents[a.PID]; ok && (provider != protocol.ProviderCodex || s.Provider != protocol.ProviderCodex || boundCodex[a.PID]) {
+			if provider, ok := agents[a.PID]; ok && (provider != protocol.ProviderCodex || s.Provider != protocol.ProviderCodex || boundCodex[a.PID] || !in.Table.LauncherPath(a.PID, s.Proc.PID)) {
 				s.Pane, s.TTY, s.TerminalKind = nil, "", protocol.TerminalUnknown
 				break
 			}

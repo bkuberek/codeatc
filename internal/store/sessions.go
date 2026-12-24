@@ -855,6 +855,9 @@ func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateCha
 		if !validStateMove(s.State, c.To) {
 			return fmt.Errorf("store: session %s %s -> %s: %w", laneID, s.State, c.To, ErrInvalidTransition)
 		}
+		if c.At != 0 && c.At <= s.StateAt && s.State != StatePending {
+			return nil
+		}
 		now := q.nowMs()
 		at := c.At
 		if at == 0 {

@@ -1,7 +1,6 @@
 package discovery
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 
@@ -63,7 +62,7 @@ func (e *Engine) prepareHandoffs(sessions []merge.Session) {
 		if p, alive := e.table.Get(key.PID); alive && p.StartedAt() == key.ProcessStartedAt {
 			// Only the actual launch wrapper may live on. A previously bound owner is ineligible,
 			// even when a source read failed to identify it during this cycle.
-			if previous.BoundOwner || pane.PID != key.PID || s.ProviderSessionID == "" || !slices.Contains(e.table.Descendants(key.PID), s.Proc.PID) {
+			if previous.BoundOwner || pane.PID != key.PID || (s.ProviderSessionID == "" && s.Proc.PPID != key.PID) || !e.table.LauncherPath(key.PID, s.Proc.PID) {
 				continue
 			}
 		}

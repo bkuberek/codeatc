@@ -247,3 +247,66 @@ func TestStartupLaunchNoteRepairsAnOlderWrapperCache(t *testing.T) {
 		t.Fatalf("old cache repair lost native identity: %+v", rows)
 	}
 }
+
+// Regression probe: a tool shell separates an unbound worker from its nested
+// Codex. A child lock must never turn the managed worker into a launch wrapper.
+func TestCodexLaneSplitProbeUnboundWorkerWithNestedBoundChild(t *testing.T) {
+	r := newRig(t, caseNamed(t, "codex/0.172.0/linux/managed-starting-race"))
+	parent, _ := r.procs.Procs.Get(100)
+	shell := parent
+	shell.PID, shell.PPID, shell.Comm, shell.Exe = 150, 100, "bash", "/bin/bash"
+	child := parent
+	child.PID, child.PPID = 200, 150
+	child.Start = parent.Start.Add(time.Second)
+	child.StartKey = proc.FormatLstart(child.Start)
+	r.procs.Procs = proc.NewTable([]proc.Proc{parent, shell, child})
+	r.procs.FlagsOf[200] = []string{"--no-daemon"}
+	r.procs.Held[200] = r.procs.Held[100]
+	delete(r.procs.Held, 100)
+	for socket, panes := range r.tmux {
+		panes[0].Launch, panes[0].Generation = managedLaunch, "1"
+		r.tmux[socket] = panes
+	}
+	r.engine.NoteLaunch(discovery.Launch{LaunchID: managedLaunch, LaneID: managedLane, Generation: 1, Provider: protocol.ProviderCodex, PID: 100, ProcessStartedAt: parent.StartedAt()})
+	rows := rowsOf(t, r.engine.Step(t.Context()))
+	var sawParent, sawChild bool
+	for _, row := range rows {
+		if row.PID == 100 {
+			sawParent = true
+			if row.LaneID != managedLane || row.ReplacesProcess != nil {
+				t.Fatalf("parent lost lane: %+v", row)
+			}
+		}
+		if row.PID == 200 {
+			sawChild = true
+			if row.Kind != protocol.KindObserved || row.LaneID == managedLane || row.ReplacesProcess != nil || row.TmuxTarget != "" {
+				t.Fatalf("nested child stole lane: %+v", row)
+			}
+		}
+	}
+	if !sawParent || !sawChild {
+		t.Fatalf("missing worker or child: %+v", rows)
+	}
+}
+
+func TestNonCodexLauncherHandsOffBeforeChildBinds(t *testing.T) {
+	r := newRig(t, caseNamed(t, "codex/0.172.0/linux/managed-starting-race"))
+	wrapper, _ := r.procs.Procs.Get(100)
+	child := wrapper
+	child.PID, child.PPID = 200, 100
+	child.Start = wrapper.Start.Add(time.Second)
+	child.StartKey = proc.FormatLstart(child.Start)
+	wrapper.Comm, wrapper.Exe = "node", "/usr/bin/node"
+	r.procs.Procs = proc.NewTable([]proc.Proc{wrapper, child})
+	delete(r.procs.Held, 100)
+	r.procs.FlagsOf[200] = []string{"--no-daemon"}
+	for socket, panes := range r.tmux {
+		panes[0].Launch, panes[0].Generation = managedLaunch, "1"
+		r.tmux[socket] = panes
+	}
+	r.engine.NoteLaunch(discovery.Launch{LaunchID: managedLaunch, LaneID: managedLane, Generation: 1, Provider: protocol.ProviderCodex, PID: 100, ProcessStartedAt: wrapper.StartedAt()})
+	rows := rowsOf(t, r.engine.Step(t.Context()))
+	if len(rows) != 1 || rows[0].PID != 200 || rows[0].ProviderSessionID != "" || rows[0].ReplacesProcess == nil || rows[0].ReplacesProcess.PID != 100 {
+		t.Fatalf("unbound direct child: %+v", rows)
+	}
+}
