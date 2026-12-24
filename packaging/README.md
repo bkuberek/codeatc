@@ -9,7 +9,7 @@ brew trust bkuberek/tap
 brew install bkuberek/tap/codeatc
 ```
 
-`https://codeatc.com/install.sh` is not served yet, and the owner publishes it.
+The website serves the install script at `https://codeatc.com/install.sh`.
 
 | File | What it is |
 |---|---|
@@ -67,7 +67,7 @@ What it does, in this order, and stops at the first failure with a message on st
 
 Running it again installs the same or another version over the first. It does not touch services, the data directory or the configuration: `atc-tower setup local` does that, and after an upgrade the services are restarted as [docs/deployments/local.md](../docs/deployments/local.md) says.
 
-To serve it, publish `scripts/install.sh` unchanged at `https://codeatc.com/install.sh` with `Content-Type: text/plain`. Its whole body is one `main "$@"` call at the end, so a download cut short runs nothing.
+The website serves `scripts/install.sh` unchanged at `https://codeatc.com/install.sh`, as `text/x-shellscript`: each build copies it from the repository at the latest release's tag, and each release rebuilds the site. Its whole body is one `main "$@"` call at the end, so a download cut short runs nothing.
 
 ## Tests
 

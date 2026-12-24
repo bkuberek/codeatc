@@ -47,7 +47,7 @@
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
-  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, sort: 'priority', dir: 'asc' }; }
+  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, sort: 'priority', dir: 'asc', owner: '' }; }
 
   // loadPrefs reads the filters and the mode from localStorage; anything unreadable is the default.
   function loadPrefs(storage) {
@@ -555,12 +555,13 @@
     }
 
     // ownerStrip is the Waiting on you strip: the open owner items, the most rows unblocked first, each with Answer when
-    // a request waits, else "Not asked yet". It is open while any waits, unless the owner closed it, and closed and
-    // empty when every owner item is settled; a tracker with no owner item has none.
+    // a request waits, else "Not asked yet". It is open while any waits, unless the owner closed it (prefs.owner, kept in
+    // localStorage, so it stays closed after a reload), and closed and empty when every owner item is settled; a tracker
+    // with no owner item has none.
     function ownerStrip(items) {
       var q = ownerQueue(items, reqState.answered);
       if (!q.total) return null;
-      var open = stripOpen === null ? q.open.length > 0 : stripOpen && q.open.length > 0;
+      var open = prefs.owner !== 'closed' && q.open.length > 0;
       var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
         h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
         q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
@@ -573,7 +574,11 @@
               : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
         })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
       d.open = open;
-      d.addEventListener('toggle', function () { stripOpen = d.open; });
+      d.addEventListener('toggle', function () {
+        if (!q.open.length) return;
+        var now = d.open ? 'open' : 'closed';
+        if (prefs.owner !== now) { prefs.owner = now; save(); }
+      });
       return d;
     }
 
@@ -686,10 +691,8 @@
 
     var radar = null, radarBox = null;
     // reqState is what the request cards keep between draws (requests.js): drafts, opened details and the requests
-    // answered here, which the page stops attaching at once. stripOpen is the strip's open or closed, once the owner
-    // chose; null until then.
+    // answered here, which the page stops attaching at once.
     var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {} };
-    var stripOpen = null;
     // colLimit is how many cards each board column draws, by state, after its "Show more".
     var colLimit = {};
 
