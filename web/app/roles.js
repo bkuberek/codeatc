@@ -30,8 +30,8 @@
       },
       reviewer: {
         slug: 'reviewer', name: 'Reviewer', lifecycle: 'on_demand', home: home, mode: 'worktree', provider: 'other', reviews: true,
-        description: 'Reviews a worker’s pull request as the provider that did not write it.',
-        instructions: 'Review the pull request named in your opening prompt. Check out its branch in your worktree, run its tests, and record your review on the pull request with gh pr review. Then answer the coordinator in its thread.',
+        description: 'Reviews a worker’s review target as the provider that did not write it.',
+        instructions: 'Review the pull request or branch and exact commit named in your opening prompt. Check out that commit in your worktree and run its tests. With a pull request, record your review with gh pr review; without one, answer the coordinator in its thread with [review approve] <branch>@<sha> or [review changes] <branch>@<sha> and your findings.',
       },
       manager: {
         slug: folder ? folder + '-manager' : 'folder-manager', name: 'Folder manager', lifecycle: 'standing', home: folder, mode: 'directory',
@@ -252,7 +252,7 @@
       fields.push(root.LabLaunch.queueSection());
       var others = (sessions || []).filter(function (s) { return s.state !== 'ended' && s.role !== r.slug; });
       fields.push({ name: 'for_lane', label: 'For the session', type: 'select', value: '', options: [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })),
-        help: 'The session whose work it serves, such as the worker whose pull request it reviews. The provider other is the one that session is not.' });
+        help: 'The session whose work it serves, such as the worker whose review target it reviews. The provider other is the one that session is not.' });
     }
     var verb = r.lifecycle === 'standing' ? (restart ? 'Restart' : 'Start') : 'Launch';
     return UI.form({

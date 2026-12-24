@@ -91,3 +91,9 @@ test('random is a provider, and Coordinator chooses is a choice of the provider 
   // Leaving Coordinator chooses for a provider of its own turns the choice off.
   assert.equal(R.roleBody({ ...values, provider: 'codex' }, { ...chooses, machine_id: '' }, project).coordinator_chooses, false);
 });
+
+test('reviewer template supports branch review with commit-pinned approval', () => {
+ const reviewer = R.templates({}).reviewer;
+ assert.ok(reviewer.instructions.includes('pull request or branch and exact commit'));
+ assert.ok(reviewer.instructions.includes('[review approve] <branch>@<sha>'));
+});
