@@ -1148,3 +1148,14 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
   .radar-toolbar-controls { top: 58px; }
   .radar-max .radar-toolbar-controls { top: 70px; }
 }
+
+/* Notification setup shares the Settings controls at phone widths. */
+.notifications { margin-block: 2rem; min-width: 0; }
+.notification-destination, .notification-device { border-bottom: 1px solid var(--border); padding-block: 1rem; overflow-wrap: anywhere; }
+.notification-editor { margin-block: 1rem; max-width: 44rem; }
+.notifications input, .notifications select { max-width: 100%; box-sizing: border-box; }
+.notifications .field { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .7rem; }
+.notifications .field.check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: .7rem; }
+.notifications .field.check input { width: 20px; height: 20px; min-height: 0; flex: none; padding: 0; }
+.notifications, .notification-devices { scroll-margin-top: 90px; }
+@media (max-width: 600px) { .notifications .btn-row { flex-wrap: wrap; } .notifications .settings-form { width: 100%; } }

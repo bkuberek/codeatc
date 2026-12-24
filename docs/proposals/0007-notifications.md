@@ -1,6 +1,6 @@
 # Proposal 0007: owner notifications
 
-- **Status:** proposed; owner decisions N1 to N9 below
+- **Status:** accepted on 2026-12-24; all recommendations N1 to N9 accepted
 - **Date:** 2026-12-24
 - **Builds on:** the owner inbox, owner requests, launch approvals, and the installed web app
 - **Affects:** [messaging.md](../specs/messaging.md), [owner-requests.md](../specs/owner-requests.md), [console-api.md](../specs/console-api.md), [security.md](../specs/security.md), [deployment.md](../specs/deployment.md), and a future notifications spec
@@ -9,7 +9,7 @@
 
 The owner needs to hear that a message or decision is waiting even when the phone is off the tailnet or signed out of CodeATC. Receiving an alert must not require either. Opening its console link still requires network access and sign-in. No notification grants access, answers a request, or approves a launch.
 
-This is research and a proposal, not an implemented contract. Vendor facts below come from the linked primary documentation, **read December 24, 2026**; that read date applies to every external link. Recommendations and proposed limits are CodeATC design choices. No service account, subscription, webhook, or real delivery was created to verify them. Device behavior and account eligibility need the acceptance checks below before shipping.
+This accepted proposal is implemented by the normative [notifications spec](../specs/notifications.md). Vendor facts below come from the linked primary documentation, **read December 24, 2026**; that read date applies to every external link. Recommendations and proposed limits are CodeATC design choices. No service account, subscription, webhook, or real delivery was created to verify them. Device behavior and account eligibility need the acceptance checks below before shipping.
 
 ## Current behavior and boundaries
 
@@ -234,14 +234,14 @@ Acceptance must cover these independent guarantees:
 
 ## Owner decisions
 
-Each decision is proposed, not accepted by this task.
+The owner accepted all nine recommendations as written on 2026-12-24. Each recommendation below is the accepted decision.
 
-1. **N1 — Which channels ship first?** Recommend the seven MVP channel types above, counting Web Push and generic webhook; one primary destination with explicit optional fan-out. Do not require configuring any chat service.
-2. **N2 — What alerts initially?** Recommend inbox messages, requests entering `at_owner`, and pending launch approvals. Operational notices are opt-in per project; no coordinator-only requests or recurring reminders.
-3. **N3 — How much text leaves the console?** Recommend the 240-character short preview plus link, with an explicit preview during setup and Private alert offered alongside it. No attachments or actionable approval buttons.
-4. **N4 — How much interruption?** Recommend a 15-second collection window, at most one batch/minute/destination, optional immediate decisions, and quiet hours off until configured. Unseen-only digests follow quiet hours.
-5. **N5 — Where do recoverable secrets live?** Recommend authenticated encryption in the database, a separately protected versioned local master key, separate key backup, and no reveal after saving. Accept that same-OS-user access remains outside this protection.
-6. **N6 — What happens at sign-out?** Recommend retaining device subscriptions so alerts work signed out, with an explicit stop-on-this-device choice and a device revocation list.
-7. **N7 — Which integration implementation?** Recommend small typed HTTP senders and a maintained Web Push package, with Apprise through an optional external adapter. Do not adopt a universal URL parser in the MVP.
-8. **N8 — Signal and WhatsApp?** Recommend documentation for owner-operated bridges later. No built-in CallMeBot or other hosted personal relay; official WhatsApp is disproportionate for personal inbox alerts.
-9. **N9 — Delivery and privacy retention?** Recommend an eight-attempt/24-hour retry window, seven-day maximum quiet-held jobs, a 30-day metadata-only log, and explicit owner host permission for private bridges. Keep the console private and require a canonical URL for notification links.
+1. **N1 — Which channels ship first?** Accepted: the seven MVP channel types above, counting Web Push and generic webhook; one primary destination with explicit optional fan-out. Do not require configuring any chat service.
+2. **N2 — What alerts initially?** Accepted: inbox messages, requests entering `at_owner`, and pending launch approvals. Operational notices are opt-in per project; no coordinator-only requests or recurring reminders.
+3. **N3 — How much text leaves the console?** Accepted: the 240-character short preview plus link, with an explicit preview during setup and Private alert offered alongside it. No attachments or actionable approval buttons.
+4. **N4 — How much interruption?** Accepted: a 15-second collection window, at most one batch/minute/destination, optional immediate decisions, and quiet hours off until configured. Unseen-only digests follow quiet hours.
+5. **N5 — Where do recoverable secrets live?** Accepted: authenticated encryption in the database, a separately protected versioned local master key, separate key backup, and no reveal after saving. Accept that same-OS-user access remains outside this protection.
+6. **N6 — What happens at sign-out?** Accepted: retaining device subscriptions so alerts work signed out, with an explicit stop-on-this-device choice and a device revocation list.
+7. **N7 — Which integration implementation?** Accepted: small typed HTTP senders and a maintained Web Push package, with Apprise through an optional external adapter. Do not adopt a universal URL parser in the MVP.
+8. **N8 — Signal and WhatsApp?** Accepted: documentation for owner-operated bridges later. No built-in CallMeBot or other hosted personal relay; official WhatsApp is disproportionate for personal inbox alerts.
+9. **N9 — Delivery and privacy retention?** Accepted: an eight-attempt/24-hour retry window, seven-day maximum quiet-held jobs, a 30-day metadata-only log, and explicit owner host permission for private bridges. Keep the console private and require a canonical URL for notification links.

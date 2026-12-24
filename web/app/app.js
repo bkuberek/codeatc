@@ -98,7 +98,8 @@
       TABS.map(function (t) { return tab(h('a', { class: 'tab-item', href: t[0] }), t[2], t[1], t[2]); }), moreButton));
 
     function signOut() {
-      API.signOut().then(function () { root.location.assign('/sign-in'); }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
+      var stop = root.LabNotifications && root.localStorage.getItem('codeatc-notification-device') && root.confirm('Also stop notifications on this device? Cancel keeps notifications enabled.');
+      (stop ? root.LabNotifications.stopDevice() : Promise.resolve()).then(function () { return API.signOut(); }).then(function () { root.location.assign('/sign-in'); }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
     }
 
     // openMore shows the sections the tab bar has no room for, who is signed in, and signing out.

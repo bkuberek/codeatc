@@ -284,9 +284,12 @@ The owner decided on December 13, 2026 (decision D3) to keep MCP Agent Mail out 
 - **What it offers that the console lacks.** Advisory file leases and Git-archived threads.
 - **When to revisit.** If workers collide in shared checkouts. Because the console has one message store, Agent Mail can be added later as another transport.
 
+## Outbound owner alerts
+
+New owner messages create notification outbox references in their source transaction under [notifications.md](./notifications.md). Request and approval copies are excluded. Read or closed inbox items are suppressed before each delivery attempt. Admission alone is never attention.
+
 ## Open questions
 
-- Phone notifications for the owner inbox: a web push from the console, or a notifier the owner runs. None exists today; when one is built, an owner request reaching the owner ([owner-requests.md](./owner-requests.md#the-approvals-page)) is one of its triggers.
 - The `asyncRewake` hook route (above): its `atcd` side is built if the socket route proves unreliable on the real machines.
 - Where Claude Code keeps `crossSessionInbound`, and what a session that holds or refuses does with the line.
 - Whether a Claude Code session that has been handed a message by its socket and does not admit it within a few seconds should get the message again through its pane. The delivery does not do this, because a message that was only slow would arrive twice.

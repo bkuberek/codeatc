@@ -247,8 +247,9 @@ func runAndStop(t *testing.T, dbURL string) {
 	ctx, cancel := context.WithCancel(t.Context())
 	var stderr bytes.Buffer
 	done := make(chan int, 1)
+	dataDir := t.TempDir()
 	go func() {
-		done <- run(ctx, []string{"serve"}, environ(map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr}), &bytes.Buffer{}, &stderr)
+		done <- run(ctx, []string{"serve"}, environ(map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr, console.EnvDataDir: dataDir}), &bytes.Buffer{}, &stderr)
 	}()
 	deadline := time.Now().Add(10 * time.Second)
 	for {

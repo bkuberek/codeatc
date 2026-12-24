@@ -61,6 +61,7 @@
 
   var API = {
     ApiError: ApiError,
+    notificationRequest: function (method, suffix, body) { return request(method, "/v1/notifications" + suffix, body); },
 
     // --- the owner's session ---
     session: function () { return get('/v1/session'); },

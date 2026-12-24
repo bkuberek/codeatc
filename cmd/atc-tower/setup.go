@@ -814,6 +814,7 @@ func purgeData(host *setup.Host, values map[string]string, report *setup.Report)
 		report.Did("kept the Postgres database: teardown never drops one")
 	}
 	report.RemoveTree(filepath.Join(dataDir, "attachments"), 1)
+	report.Remove(filepath.Join(dataDir, "notification-keys.json"))
 	report.RemoveDir(dataDir)
 	for _, d := range []compat.Dir{compat.ConsoleDataDir(host.Home), compat.ConsoleConfigDir(host.Home)} {
 		report.Check(d.RemoveLink())

@@ -513,6 +513,10 @@ The Work page's browser test (`TestTheWorkViewInABrowser`) opens it from the pro
 
 The theme's browser test (`TestTheThemeFollowsTheSystemScheme`) emulates `prefers-color-scheme` light and dark in turn and checks the sign-in page's and the UI page's background (Paper, Night), the text's colour, `color-scheme`, the top bar's wordmark for the scheme, that Inter has loaded, and that the terminal page's screen is Night in both schemes while its bar follows the scheme; with `ATC_BROWSER_SHOTS` set it keeps a screenshot of each page in each scheme.
 
+## Notifications
+
+[notifications.md](./notifications.md#owner-api) defines the owner-only notification API. Settings includes destination management, synthetic Test, content preview, rules, quiet hours, device revocation, and a filtered delivery log. Project pages offer inherited notification rules and explicit overrides. Foreground request/approval detail acknowledges attention without deciding. The root service worker adds self-contained push display and same-origin notification navigation, preserves subscriptions on update and sign-out, and never caches private responses. Sign-out offers Stop on this device.
+
 ## Open questions
 
 - None for the routes: messages, projects, approvals, switches and the relaunch of an ended lane are each specified above with their feature.

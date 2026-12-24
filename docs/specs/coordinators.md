@@ -262,6 +262,10 @@ The owner can see the brief a coordinator started now would get, and the prompt 
 
 Each switch writes its event with the owner as actor (`project.paused`, `project.resumed`, `project.workers_stopped`, `console.hands_off_changed`), whether flipped in the console or through `atc`. `project.resumed` and `console.hands_off_changed` with `on` false come only from the console's owner routes.
 
+## Approval notification attention
+
+A newly pending approval creates notification jobs in its transaction. The foreground approval detail acknowledges attention independently of approve/deny state. The associated inbox message is excluded from ordinary message alerts. Seen or finalized approvals never send on a subsequent dispatch or retry; [notifications.md](./notifications.md) defines delivery.
+
 ## Open questions
 
 - The exact Beads claim command in the installed version.

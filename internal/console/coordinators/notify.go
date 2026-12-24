@@ -99,3 +99,25 @@ func (m *Module) notice(ctx context.Context, msg store.NewMessage, text string) 
 		m.log.Warn("a notice of the console could not be written", "address", msg.Address, "error", err)
 	}
 }
+
+// notifyOwnerOperational keeps the restart notice and its optional alert in one transaction.
+func (m *Module) notifyOwnerOperational(ctx context.Context, s store.Session, text string) {
+	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
+		if err != nil {
+			return err
+		}
+		msg, _, err := tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq, Kind: store.MsgNotice, Body: text})
+		if err != nil {
+			return err
+		}
+		if s.ProjectID == nil {
+			return nil
+		}
+		return tx.OperationalNotification(ctx, *s.ProjectID, msg.ID, "restart_exhausted")
+	})
+	if err != nil {
+		m.log.Warn("operational notice could not be stored")
+	}
+	m.hub.Poke()
+}
