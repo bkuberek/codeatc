@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const window = {
   LabUtil: { h: (tag, props, ...children) => ({ tag, ...props, children }), clock: String },
   LabUI: {
+    action: (tag, props) => ({ tag, ...props }),
     panel: (title, body, button) => ({ title, body, button }),
     table: (cols, rows) => rows.map(row => cols.map(col => col.cell(row))),
     link: (href, text) => ({ href, text }),

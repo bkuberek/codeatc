@@ -1176,3 +1176,10 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .resource-summary > li + li { margin-top: 12px; }
 .resource-summary .mono { overflow-wrap: anywhere; }
 .resource-summary .badge { margin-left: 8px; }
+
+.btn.icon-btn, .link-btn.icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 38px; min-height: 38px; padding: 8px; vertical-align: middle; }
+.icon-btn .icon { width: 20px; height: 20px; pointer-events: none; }
+.icon-btn:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
+@media (pointer: coarse) {
+  .btn.icon-btn, .link-btn.icon-btn { min-width: 44px; min-height: 44px; }
+}

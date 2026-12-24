@@ -176,7 +176,7 @@
     return new Promise(function (resolve) {
       var dlg = h('dialog', { class: 'modal', 'aria-label': title });
       dlg.appendChild(h('div', { class: 'form' }, h('h2', { text: title }), content,
-        h('div', { class: 'actions' }, h('button', { type: 'button', class: 'btn primary', text: 'Close', onclick: function () { dlg.close(); } }))));
+        h('div', { class: 'actions' }, action('button', { type: 'button', class: 'btn primary', text: 'Close', onclick: function () { dlg.close(); } }))));
       dlg.addEventListener('close', function () { dlg.remove(); resolve(); });
       document.body.appendChild(dlg);
       dlg.showModal();
@@ -287,7 +287,23 @@
     launch: 'pM3.5 20.5h17|pM6.5 16.5 17 6|pM10 6h7v7',
     copy: 'r8.5 8.5 12 12 2.2|pM15.5 8.5v-3a2 2 0 0 0-2-2h-8a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h3',
     threads: 'pM4.5 5h15A1.5 1.5 0 0 1 21 6.5v9a1.5 1.5 0 0 1-1.5 1.5H10l-4.5 3.5V17h-1A1.5 1.5 0 0 1 3 15.5v-9A1.5 1.5 0 0 1 4.5 5z',
-    settings: 'pM4 7h9M17 7h3M4 17h3M11 17h9M15 4.5v5M9 14.5v5',
+    settings: 'pM10 3h4l.6 2.2 2 1.2 2.2-.6 2 3.4-1.6 1.6v2.4l1.6 1.6-2 3.4-2.2-.6-2 1.2L14 21h-4l-.6-2.2-2-1.2-2.2.6-2-3.4 1.6-1.6v-2.4L3.2 9.2l2-3.4 2.2.6 2-1.2z|c12 12 3',
+    edit: 'pM4 16.5 16.5 4a2.1 2.1 0 0 1 3 3L7 19.5l-4 1zM14.5 6l3 3',
+    trash: 'pM3.5 6.5h17M9 6.5V3.5h6v3M5.5 6.5l1 14h11l1-14M10 10v7M14 10v7',
+    stop: 'r5 5 14 14 2',
+    refresh: 'pM20 10a8 8 0 0 0-13.7-4L3.5 9M3.5 4v5h5M4 14a8 8 0 0 0 13.7 4l2.8-3M20.5 20v-5h-5',
+    close: 'pM6 6l12 12M18 6 6 18',
+    add: 'pM12 4v16M4 12h16',
+    branch: 'c6.5 5 2|c6.5 19 2|c17.5 7 2|pM6.5 7v10M17.5 9c0 4.5-5 4-10 8.5',
+    lock: 'r4.5 10.5 15 10 2.2|pM8 10.5v-3a4 4 0 0 1 8 0v3M12 14.5v2',
+    unlock: 'r4.5 10.5 15 10 2.2|pM8 10.5v-3a4 4 0 0 1 7.5-2M12 14.5v2',
+    holding: 'r3 7.5 18 9 4.5|pm13.5 5.5 2 2-2 2',
+    play: 'c12 12 9|pm10 8.5 5.5 3.5-5.5 3.5z',
+    download: 'pM12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
+    reply: 'pM10 5 3 12l7 7M3 12h10a7 7 0 0 1 7 7',
+    paste: 'r5 5 14 16 2|r9 3 6 4 1.5|pM9 12h6M9 16h6',
+    photo: 'r3 6 18 14 2|pM8 6l1.5-3h5L16 6|c12 13 3.5',
+    attach: 'pM8 12.5 14.5 6a3.2 3.2 0 0 1 4.5 4.5l-9 9A5 5 0 0 1 3 12.4l9-9M6.5 14l8-8',
     more: 'pM5 12h.01M12 12h.01M19 12h.01',
     back: 'pM15 5l-7 7 7 7',
     filter: 'pM3 4h18l-7 8v7l-4 2V12Z',
@@ -325,6 +341,36 @@
       svg.appendChild(el);
     });
     return svg;
+  }
+
+  var ACTION_ICONS = {
+    Settings: 'settings', Edit: 'edit', Rename: 'edit', 'Rename handle': 'edit', Delete: 'trash', Remove: 'trash',
+    'Remove worktree': 'trash', Stop: 'stop', 'Stop workers': 'stop', Refresh: 'refresh', 'Refresh work': 'refresh',
+    Message: 'inbox', 'Message this session': 'inbox', Terminal: 'terminal', Pane: 'panel', 'Pane view': 'panel',
+    Files: 'files', Browse: 'files', 'Open in Files': 'files', '← Files': 'back', Close: 'close', Back: 'back',
+    'Add repository': 'add', 'Add folder': 'add', 'Add role': 'add', 'Add a state': 'add', 'Add a directory': 'add',
+    'Add destination': 'add', 'Add photo': 'photo', 'Add file': 'attach', '×': 'close',
+    Pause: 'holding', Resume: 'play', 'Run now': 'play', Copy: 'copy', 'Copy all': 'copy', Paste: 'paste',
+    Reply: 'reply', Download: 'download', Reconnect: 'refresh', 'Read-only': 'lock', 'Take control': 'unlock',
+  };
+
+  // action is explicit at each call site; arbitrary labels and primary submissions remain readable text.
+  function action(tag, props) {
+    var name = ACTION_ICONS[props.text];
+    if (!name) return h(tag, props);
+    var attrs = Object.assign({}, props);
+    delete attrs.text;
+    attrs.class = (attrs.class || 'btn') + ' icon-btn';
+    attrs['aria-label'] = props['aria-label'] || props.text;
+    attrs.title = props.title ? (props.title.indexOf(props.text) >= 0 ? props.title : props.text + ': ' + props.title) : attrs['aria-label'];
+    return h(tag, attrs, icon(name));
+  }
+
+  function setAction(node, label) {
+    U.clear(node);
+    node.appendChild(icon(ACTION_ICONS[label]));
+    node.setAttribute('aria-label', label);
+    node.setAttribute('title', label);
   }
 
   // sheet opens a menu that rises from the bottom on a phone (a dialog elsewhere), and closes on a tap outside it, on
@@ -417,12 +463,12 @@
   function copyButton(getText, label) {
     var idle = label || 'Copy';
     var timer = null;
-    var button = h('button', { class: 'btn small', type: 'button', text: idle, onclick: function () {
+    var button = action('button', { class: 'btn small', type: 'button', text: 'Copy', 'aria-label': idle, onclick: function () {
       U.copyTo(root.navigator && root.navigator.clipboard, getText()).then(function (ok) {
         if (!ok) { toast('Select the text and copy it by hand.', 'error'); return; }
-        button.textContent = 'Copied';
+        button.setAttribute('aria-label', 'Copied'); button.setAttribute('title', 'Copied'); toast('Copied.');
         root.clearTimeout(timer);
-        timer = root.setTimeout(function () { button.textContent = idle; }, 1500);
+        timer = root.setTimeout(function () { button.setAttribute('aria-label', idle); button.setAttribute('title', idle); }, 1500);
       });
     } });
     return button;
@@ -470,6 +516,7 @@
   }
 
   root.LabUI = {
+    action: action, setAction: setAction,
     toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,

@@ -457,7 +457,7 @@
       }));
       head.appendChild(h('div', { class: 'work-tracker' }, parts));
       head.appendChild(h('div', { class: 'btn-row' }, modes,
-        t.kind !== 'none' ? h('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh }) : null));
+        t.kind !== 'none' ? UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh }) : null));
       if (view && view.error) {
         var help = errorHelp(view.error.code, m && m.name);
         head.appendChild(h('p', { class: 'error work-error', role: 'alert' }, view.error.message, help ? h('span', { class: 'sub', text: ' ' + help }) : null));
@@ -594,7 +594,7 @@
         if (old) old.remove();
         inside.insertAdjacentElement('afterend', host);
       } else {
-        var closeBtn = h('button', { class: 'btn small', type: 'button', text: 'Close', 'aria-label': 'Close the request' });
+        var closeBtn = UI.action('button', { class: 'btn small', type: 'button', text: 'Close', 'aria-label': 'Close the request' });
         dlg = h('dialog', { class: 'modal work-answer-sheet', 'aria-label': 'Answer: ' + r.question },
           h('div', { class: 'form' }, h('div', { class: 'work-sheet-head' }, h('h2', { text: 'Answer' }), closeBtn), host));
         closeBtn.addEventListener('click', function () { dlg.close(); });
@@ -822,7 +822,7 @@
     // detail opens an item's sheet: what the snapshot has at once, then its body read through the relay.
     function detail(item) {
       var content = h('div', { class: 'work-detail-body' }, UI.loading());
-      var closeBtn = h('button', { class: 'btn small', type: 'button', text: 'Close', 'aria-label': 'Close the item' });
+      var closeBtn = UI.action('button', { class: 'btn small', type: 'button', text: 'Close', 'aria-label': 'Close the item' });
       var dlg = h('dialog', { class: 'modal work-sheet', 'aria-label': item.id + ' ' + (item.title || '') },
         h('div', { class: 'form' }, h('div', { class: 'work-sheet-head' }, h('h2', null, h('code', { class: 'work-id', text: item.id }), ' ', item.title || ''), closeBtn), content));
       closeBtn.addEventListener('click', function () { dlg.close(); });

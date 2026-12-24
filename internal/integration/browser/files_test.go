@@ -398,17 +398,15 @@ func TestTheFilesTabInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// click clicks the first element of a selector whose text is name.
+			// click waits for and activates the first element whose accessible name starts with name.
 			click := func(sel, name string) {
 				t.Helper()
-				js := fmt.Sprintf(`(function () { var el = Array.prototype.filter.call(document.querySelectorAll(%q), function (e) { return e.textContent.trim().indexOf(%q) === 0; })[0]; if (!el) return 'missing'; el.scrollIntoView({block: 'center'}); el.click(); return 'ok'; })()`, sel, name)
-				for range 100 {
-					if text(js) == "ok" {
-						return
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
+				js := fmt.Sprintf(`(function () { var el = Array.prototype.filter.call(document.querySelectorAll(%q), function (e) { return (e.getAttribute('aria-label') || e.textContent).trim().indexOf(%q) === 0; })[0]; if (!el) return 'missing'; el.scrollIntoView({block: 'center'}); el.click(); return 'ok'; })()`, sel, name)
+				waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				if err := chromedp.Do(waitCtx, chromedp.Poll[chromedp.Void](`(`+js+`) === 'ok'`)); err != nil {
+					t.Fatalf("no %s named %q: %v", sel, name, err)
 				}
-				t.Fatalf("no %s named %q", sel, name)
 			}
 
 			// The project's page, on its Files tab: the checkout's root listing.

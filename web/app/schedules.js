@@ -779,17 +779,17 @@
     function actions(s) {
       var state = scheduleState(s);
       return h('div', { class: 'btn-row wrap' },
-        h('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () {
+        UI.action('button', { class: 'btn', type: 'button', text: 'Edit', onclick: function () {
           openForm(s, s.time_zone).then(function (saved) {
             if (!saved) return;
             if (saved.name !== name) root.location.hash = pageHref(saved.name); else load();
           });
         } }),
-        state === 'finished' ? null : h('button', { class: 'btn', type: 'button', text: s.paused ? 'Resume' : 'Pause', onclick: function () {
+        state === 'finished' ? null : UI.action('button', { class: 'btn', type: 'button', text: s.paused ? 'Resume' : 'Pause', onclick: function () {
           UI.run(s.paused ? API.resumeSchedule(s.id) : API.pauseSchedule(s.id), s.paused ? 'Resumed.' : 'Paused.').then(function () { load(); });
         } }),
-        h('button', { class: 'btn', type: 'button', text: 'Run now', onclick: function () { runNow(s); } }),
-        h('button', { class: 'btn danger-text', type: 'button', text: 'Delete', onclick: function () { remove(s); } }));
+        UI.action('button', { class: 'btn', type: 'button', text: 'Run now', onclick: function () { runNow(s); } }),
+        UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Delete', onclick: function () { remove(s); } }));
     }
 
     // runNow asks, runs the schedule once outside its timing, and shows the run it made.

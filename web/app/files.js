@@ -71,7 +71,7 @@
   // --- DOM ---
 
   function link(h, href, label, extra) {
-    return h('a', Object.assign({ class: 'btn small', href: href, text: label }, extra || {}));
+    return root.LabUI.action('a', Object.assign({ class: 'btn small', href: href, text: label }, extra || {}));
   }
 
   // fileNode draws one file: its name, size and links, and under them what the file's type shows.

@@ -468,6 +468,12 @@ Attachments in the UI (release A2). The message views (the inbox, a thread, a se
 
 Approvals in the UI (release A2). The Approvals page lists the owner requests that wait on the owner above the launch approvals, with "Waiting on coordinators" below them, the filters All, Decisions, Approvals and Checks, and one button per option on each card, as [owner-requests.md](./owner-requests.md#the-approvals-page) says. The badge of Approvals and of the More tab is the pending approvals plus `at_owner` of `GET /v1/requests`, read again on each `approval.` and `request.` event of the live feed. `#/approvals?request=<id>` scrolls to a request's card and opens it, which is where an inbox message of a request links.
 
+### Action buttons
+
+Common actions use icon-only buttons or links with an accessible `aria-label` and a matching descriptive `title`: Settings (cog), Edit and Rename (pencil), Delete and Remove (trash), Stop (square), Refresh (circular arrow), Message (brand radio), Terminal, Pane view (panel), Files and Browse (brand folder), Close (cross), and Add (plus). Copy, Paste, Reply, Download, and Back use their familiar symbols. Pause uses the brand holding icon; Resume and Run now use brand play. Read-only uses brand lock; taking control uses an unlocked padlock. Navigation retains its readable labels; the brand radar, tower, fleet, branch, radio, and lock remain available for their corresponding concepts.
+
+Primary form actions and page creation or launch actions retain text (Save, Launch, Approve, Send, New project, New schedule, Add a machine). Context-specific decisions, filters, tabs, keyboard keys, pagination, role adoption or release, checkout paths, and safety switches such as Hands off retain text because their precise meaning matters. Attachment actions distinguish a photo from a file. Icons share the brand's 24-unit grid, 1.75-unit stroke, and round caps and joins. Icon targets are at least 38 pixels, increasing to 44 pixels for coarse pointers, with visible keyboard focus. Dynamic actions update their icon, accessible name, and title together; disabled actions retain their reason. Existing destructive-action confirmations remain in place.
+
 ### Project settings page
 
 `#/projects/{id}/settings` replaces the settings dialog. The project heading's Settings link and its Settings facts panel's Edit link open it, with crumbs Projects / the project slug / Settings. The General panel includes the editable project name.

@@ -122,7 +122,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			click("Save")
 			wait(`document.querySelector('.settings-save')?.classList.contains('hidden')`)
 			eval(`location.hash='#/projects/` + w.project.ID + `?tab=roles'`)
-			wait(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Start a new coordinator')`)
+			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Start a new coordinator')`)
 			click("Start a new coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.value==='/srv/example'`)
 			wait(`document.querySelector('dialog [name="effort"]')?.value==='ultra'`)
@@ -161,7 +161,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
 				t.Fatal(err)
 			}
-			wait(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Restart the coordinator')`)
+			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Restart the coordinator')`)
 			click("Restart the coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.value==='/srv/example'`)
 			eval(`(()=>{var n=document.querySelector('#start-resume');n.checked=true;n.dispatchEvent(new Event('change'));})()`)
@@ -194,7 +194,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
 				t.Fatal(err)
 			}
-			wait(`Array.from(document.querySelectorAll('button')).some(b=>b.textContent==='Start a new coordinator')`)
+			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Start a new coordinator')`)
 			click("Start a new coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.value==='/srv/example'`)
 			change("directory", "")
@@ -224,7 +224,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			click("Cancel")
 			wait(`!document.querySelector('dialog')`)
 			// Existing role edit uses the same controls.
-			eval(`Array.from(document.querySelectorAll('.role-card button')).find(b=>b.textContent==='Edit')?.click()`)
+			eval(`Array.from(document.querySelectorAll('.role-card button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Edit')?.click()`)
 			wait(`document.querySelector('dialog [name="effort"]')`)
 			change("provider", "codex")
 			wait(`Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='ultra') && !Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='persistent')`)

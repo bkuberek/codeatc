@@ -263,9 +263,9 @@
           ? 'You made this session the coordinator. The console does not restart it if it ends.'
           : 'The console launched it, and restarts it if it ends, up to 3 times an hour.' }),
         h('div', { class: 'btn-row wrap' },
-          h('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { S.messageDialog('coordinator:' + p.slug, 'the coordinator of ' + p.slug); } }),
+          UI.action('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { S.messageDialog('coordinator:' + p.slug, 'the coordinator of ' + p.slug); } }),
           h('button', { class: 'btn', type: 'button', text: 'Release', onclick: function () { after(confirmRelease(p, current)); } }),
-          p.coordinator_adopted ? null : h('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { after(S.stopDialog(current)); } })));
+          p.coordinator_adopted ? null : UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { after(S.stopDialog(current)); } })));
     }
     var content = h('div');
     var ended = p.coordinator_lane_id && !p.coordinator_adopted && p.coordinator_state === 'ended';
@@ -388,7 +388,7 @@
   }
 
   function repositoriesPanel(p, machines, reload, openFiles) {
-    var add = h('button', { class: 'btn small', type: 'button', text: 'Add repository', onclick: function () { repositoryDialog(p).then(function (res) { if (res) reload(); }); } });
+    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add repository', onclick: function () { repositoryDialog(p).then(function (res) { if (res) reload(); }); } });
     return UI.panel('Repositories', UI.table([
       { label: 'Repository', cls: 'main', cell: function (r) {
         return h('div', null, h('span', { text: r.name + ' ' }), r.home ? UI.badge('home', 'accent') : null, h('div', { class: 'sub', text: r.slug + ' · ' + r.repo_url }));
@@ -396,17 +396,17 @@
       { label: 'Default branch', cell: function (r) { return r.default_branch; } },
       { label: 'Checkouts', cell: function (r) {
         var browse = function (machine) {
-          return openFiles ? h('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: machine, root: r.slug, path: '' }); } }) : null;
+          return openFiles ? UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: machine, root: r.slug, path: '' }); } }) : null;
         };
         if (!r.checkouts.length) return h('div', null, h('span', { text: 'the default ' }), browse(''));
         return h('div', null, r.checkouts.map(function (c) { return h('div', { class: 'sub' }, h('span', { text: (c.machine || U.shortId(c.machine_id)) + ': ' + c.path + ' ' }), browse(c.machine_id)); }));
       } },
       { label: '', cell: function (r) {
         return h('div', { class: 'btn-row wrap' },
-          h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { repositoryDialog(p, r).then(function (res) { if (res) reload(); }); } }),
+          UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { repositoryDialog(p, r).then(function (res) { if (res) reload(); }); } }),
           h('button', { class: 'btn small', type: 'button', text: 'Checkout path', onclick: function () { checkoutDialog(p, r, machines).then(function (res) { if (res) reload(); }); } }),
           r.home ? null : h('button', { class: 'btn small', type: 'button', text: 'Make home', onclick: function () { UI.run(API.updateRepository(p.id, r.id, { home: true }), r.slug + ' is the home repository.').then(reload); } }),
-          h('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemoveRepository(p, r).then(function (res) { if (res) reload(); }); } }));
+          UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemoveRepository(p, r).then(function (res) { if (res) reload(); }); } }));
       } },
     ], p.repositories || [], { empty: 'No repository yet. Add one to launch work into the project.' }), add);
   }
@@ -421,10 +421,10 @@
           paths.map(function (path) {
             return h('div', { class: 'sub' }, (path.machine || U.shortId(path.machine_id)) + ': ',
               h('span', { class: 'mono', text: path.path }), ' ',
-              h('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: path.machine_id, root: resource.slug, path: '' }); } }));
+              UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: path.machine_id, root: resource.slug, path: '' }); } }));
           }));
       })) : h('p', { class: 'note', text: 'No ' + kind + ' yet.' }),
-      UI.link('#/projects/' + encodeURIComponent(p.id) + '/settings?section=' + kind, 'Edit ' + kind));
+      UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings?section=' + kind, text: 'Edit', 'aria-label': 'Edit ' + kind }));
   }
 
   // coordinatorPromptField is the project's coordinator prompt in Settings: the opening prompt a new coordinator gets.
@@ -521,7 +521,7 @@
       var w = h('input', { 'aria-label': 'Tracker state', placeholder: 'fix round', value: word || '' });
       var c = h('select', { 'aria-label': 'Category' }, W.STATES.filter(function (x) { return x[0] !== 'unknown'; }).map(function (x) { return h('option', { value: x[0], text: x[1] }); }));
       c.value = state || 'todo';
-      var row = h('div', { class: 'tracker-map-row' }, w, c, h('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: function () { row.remove(); } }));
+      var row = h('div', { class: 'tracker-map-row' }, w, c, UI.action('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: function () { row.remove(); } }));
       mapRows.appendChild(row);
     }
     Object.keys(config.state_map || {}).forEach(function (k) { addMapping(k, config.state_map[k]); });
@@ -534,7 +534,7 @@
       return out;
     }
     var states = h('div', { class: 'tracker-states' }, h('span', { class: 'help', text: 'States: how a word your tracker uses maps to a column. Only your additions are kept.' }), mapRows,
-      h('button', { class: 'btn small', type: 'button', text: 'Add a state', onclick: function () { addMapping('', 'todo'); } }));
+      UI.action('button', { class: 'btn small', type: 'button', text: 'Add a state', onclick: function () { addMapping('', 'todo'); } }));
     var result = h('div', { class: 'tracker-test', 'aria-live': 'polite' });
     function form() {
       return { kind: kind.value, ref: kind.value === 'beads' ? beadsName.value : ref.value, beadsOwn: beadsOwn.checked, layout: layout.value,
@@ -912,7 +912,7 @@
     var body = h('div', null, UI.loading());
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Projects' }),
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn', type: 'button', text: 'Refresh work', title: 'Read every project’s tracker once', onclick: function () {
+        UI.action('button', { class: 'btn', type: 'button', text: 'Refresh work', title: 'Read every project’s tracker once', onclick: function () {
           UI.run(API.refreshWorkSummaries()).then(function (res) {
             if (!res) return;
             UI.toast(res.projects ? 'Reading ' + res.projects + ' trackers…' : 'No project has a tracker to read.');
@@ -1041,10 +1041,10 @@
         var actions = h('div', { class: 'btn-row wrap' },
           h('button', { class: 'btn primary', type: 'button', text: 'Launch a worker', onclick: function () { S.launchDialog(ctx, { project: p.slug }); } }),
           p.paused
-            ? h('button', { class: 'btn', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); } })
-            : h('button', { class: 'btn', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); } }),
-          h('button', { class: 'btn danger-text', type: 'button', text: 'Stop workers', onclick: function () { confirmStop(p).then(load); } }),
-          h('a', { class: 'btn', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Settings' }));
+            ? UI.action('button', { class: 'btn', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); } })
+            : UI.action('button', { class: 'btn', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); } }),
+          UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Stop workers', onclick: function () { confirmStop(p).then(load); } }),
+          UI.action('a', { class: 'btn', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Settings' }));
         head.appendChild(actions);
 
         U.clear(body);
@@ -1078,7 +1078,7 @@
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
           ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
-        ]), UI.link('#/projects/' + encodeURIComponent(p.id) + '/settings', 'Edit')));
+        ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([
           { label: 'When', cell: function (e) { return U.clock(e.occurred_at || e.recorded_at); } },
           { label: 'Event', cell: function (e) { return e.type; } },

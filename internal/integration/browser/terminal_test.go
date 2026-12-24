@@ -191,7 +191,7 @@ const fitted = `(() => { const box = document.querySelector('.term-screen'), row
   return rows.getBoundingClientRect().bottom <= box.getBoundingClientRect().bottom - parseFloat(getComputedStyle(box).paddingBottom) + 0.5; })()`
 
 // keyBar lists the visible buttons of the key bar, in order.
-const keyBar = `[...document.querySelectorAll('.term-keys > button')].filter((b) => !b.classList.contains('hidden') && b.offsetParent !== null).map((b) => b.textContent).join(',')`
+const keyBar = `[...document.querySelectorAll('.term-keys > button')].filter((b) => !b.classList.contains('hidden') && b.offsetParent !== null).map((b) => b.getAttribute('aria-label') || b.textContent).join(',')`
 
 // The terminal page at a desk's and a phone's size, light and dark: Copy is in the key bar at the foot of the page,
 // after Enter and before Paste, and not in the top bar; read-only, the key bar keeps Copy alone.
@@ -210,7 +210,7 @@ func TestTheTerminalPageInABrowser(t *testing.T) {
 				if !strings.Contains(keys, "Enter,Copy,Paste") {
 					t.Errorf("the key bar = %s, want Copy then Paste after Enter", keys)
 				}
-				if got := p.read(`[...document.querySelectorAll('.term-bar button')].map((b) => b.textContent).join(',')`); strings.Contains(got, "Copy") {
+				if got := p.read(`[...document.querySelectorAll('.term-bar button')].map((b) => b.getAttribute('aria-label') || b.textContent).join(',')`); strings.Contains(got, "Copy") {
 					t.Errorf("the top bar still has Copy: %s", got)
 				}
 				// The key bar is at the foot of the page, below the screen.
@@ -226,6 +226,7 @@ func TestTheTerminalPageInABrowser(t *testing.T) {
 				if got := p.read(keyBar); got != "Copy" {
 					t.Errorf("read-only, the key bar = %q, want Copy alone", got)
 				}
+				p.waitFor(`document.querySelector('.term-bar [aria-label="Take control"] .icon-unlock') !== null && document.querySelector('.term-bar [aria-label="Take control"]').title === 'Take control'`)
 				p.shoot("read-only")
 				if errs := p.errs(); len(errs) > 0 {
 					t.Errorf("page errors: %v", errs)
@@ -332,7 +333,7 @@ func TestTheTerminalPagesFilesInABrowser(t *testing.T) {
 				p.prefix = "terminal-files-" + size + "-" + scheme
 				p.navigate(page)
 				p.waitFor(`document.querySelector('.term-title').textContent.includes('beta')`)
-				p.waitFor(`[...document.querySelectorAll('.term-keys button')].some((b) => b.textContent === 'Add photo' && !b.disabled)`)
+				p.waitFor(`[...document.querySelectorAll('.term-keys button')].some((b) => (b.getAttribute('aria-label') || b.textContent) === 'Add photo' && !b.disabled)`)
 				if keys := p.read(keyBar); !strings.HasPrefix(keys, "Esc,") || !strings.HasSuffix(keys, "Enter,Copy,Paste,Add photo,Add file") {
 					t.Errorf("the key bar = %s", keys)
 				}
@@ -408,8 +409,8 @@ func TestTheTerminalPagesFilesInABrowser(t *testing.T) {
 	p := w.openTerminalPage(t, path, "desk", "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
 	p.prefix = "terminal-files-desk-light"
 	p.navigate(page)
-	p.waitFor(`[...document.querySelectorAll('.term-keys button')].some((b) => b.textContent === 'Add file' && b.title.includes('upgrade'))`)
-	if got := p.read(`String([...document.querySelectorAll('.term-keys button')].filter((b) => b.textContent.startsWith('Add ')).every((b) => b.disabled))`); got != "true" {
+	p.waitFor(`[...document.querySelectorAll('.term-keys button')].some((b) => (b.getAttribute('aria-label') || b.textContent) === 'Add file' && b.title.includes('upgrade'))`)
+	if got := p.read(`String([...document.querySelectorAll('.term-keys button')].filter((b) => (b.getAttribute('aria-label') || b.textContent).startsWith('Add ')).every((b) => b.disabled))`); got != "true" {
 		t.Error("the buttons are on for an atcd without terminal_files")
 	}
 	p.shoot("unsupported")

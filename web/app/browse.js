@@ -194,11 +194,11 @@
       var body = h('div', { class: 'file-drawer-body' });
       var url = API.fileURL(at.project, at);
       var actions = h('div', { class: 'btn-row wrap' },
-        stack.length ? h('button', { class: 'btn small drawer-back', text: 'Back', onclick: function () {
+        stack.length ? UI.action('button', { class: 'btn small drawer-back', text: 'Back', onclick: function () {
           navigation++; var prev = stack.pop(); show(prev.loc, prev.preview, '', true); box.querySelector('.file-drawer-body').scrollTop = prev.scroll;
         } }) : null,
-        h('a', { class: 'btn small', href: href(at.project, at), text: 'Open in Files' }),
-        h('button', { class: 'btn small drawer-close', text: 'Close', onclick: function () { dlg.close(); } }));
+        UI.action('a', { class: 'btn small', href: href(at.project, at), text: 'Open in Files' }),
+        UI.action('button', { class: 'btn small drawer-close', text: 'Close', onclick: function () { dlg.close(); } }));
       box.appendChild(h('header', null, h('h2', { text: baseOf(at.path) }), h('p', { class: 'mono sub', text: at.project + '/' + at.path }), actions));
       box.appendChild(body);
       var directory = parentOf(at.path);
@@ -229,7 +229,7 @@
       else if (data.kind === 'text' || data.kind === 'markdown') body.appendChild(h('pre', { class: 'file-text', text: data.text }));
       else if (data.kind === 'image') body.appendChild(h('img', { class: 'browse-image', src: url, alt: baseOf(at.path) }));
       else if (data.kind === 'html') body.appendChild(h('iframe', { class: 'artifact-frame', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', src: API.fileURL(at.project, at, 'artifact'), title: baseOf(at.path) }));
-      else body.appendChild(h('a', { class: 'btn', href: url, download: baseOf(at.path), text: 'Download' }));
+      else body.appendChild(UI.action('a', { class: 'btn', href: url, download: baseOf(at.path), text: 'Download' }));
       if (data.partial) body.appendChild(h('a', { href: url, text: 'Download the complete file' }));
       if (fragment) root.requestAnimationFrame(function () {
         var id; try { id = decodeURIComponent(fragment); } catch (_) { return; }
@@ -273,7 +273,7 @@
       var v = rootSel.value.split('\u0000');
       go({ machine: loc.machine, root: v[0], worktree: v[1] || '', path: '' });
     } });
-    var refresh = h('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: function () { reload(); } });
+    var refresh = UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: function () { reload(); } });
     var copy = UI.copyButton(function () { return absolute(file || loc.path); }, 'Copy path');
     var crumbs = h('nav', { class: 'browse-crumbs', 'aria-label': 'Path' });
     var filterBox = h('input', { type: 'search', class: 'browse-filter', placeholder: 'Filter by name', 'aria-label': 'Filter by name', oninput: function () {
@@ -501,7 +501,7 @@
       var at = { machine: loc.machine, root: loc.root, worktree: loc.worktree, path: path };
       var rawURL = API.fileURL(p.id, at, 'raw'), downloadURL = API.fileURL(p.id, at, 'raw', true);
       var name = baseOf(path);
-      var back = h('button', { class: 'btn small browse-back', type: 'button', text: '← Files', onclick: function () { file = ''; keep(); drawCrumbs(); showDirectory(); } });
+      var back = UI.action('button', { class: 'btn small browse-back', type: 'button', text: '← Files', onclick: function () { file = ''; keep(); drawCrumbs(); showDirectory(); } });
       var actions = h('span', { class: 'btn-row wrap file-actions' });
       var head = h('div', { class: 'file-head' }, back, h('span', { class: 'file-name', text: name }),
         h('span', { class: 'sub', text: [typeof entry.size === 'number' ? U.bytes(entry.size) : '', entry.mtime_ms ? 'changed ' + U.ago(entry.mtime_ms) : ''].filter(Boolean).join(' · ') }), actions);
@@ -509,7 +509,7 @@
       U.clear(fileBox);
       fileBox.appendChild(head);
       fileBox.appendChild(body);
-      function download() { actions.appendChild(h('a', { class: 'btn small', href: downloadURL, download: name, text: 'Download' })); }
+      function download() { actions.appendChild(UI.action('a', { class: 'btn small', href: downloadURL, download: name, text: 'Download' })); }
       var view = viewOf(name, entry.size);
       if (view === 'large') { body.appendChild(h('p', { class: 'note', text: 'This file is larger than 10 MiB, which the view does not read.' })); return; }
       if (view === 'image') {

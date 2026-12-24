@@ -323,7 +323,7 @@
       var row = full[s.lane_id] || { lane_id: s.lane_id, handle: s.handle, machine_name: s.machine, kind: 'managed' };
       return h('li', null, UI.link(U.sessionHref(row), s.handle || U.shortId(s.lane_id)), ' ', UI.stateBadge(s.state), ' ',
         h('span', { class: 'sub', text: s.machine + ' · ' + s.provider + ' · by ' + s.launched_by }),
-        h('button', { class: 'link-btn danger-text', type: 'button', text: 'Stop', onclick: function () { S.stopDialog(row).then(function (res) { if (res) reload(); }); } }));
+        UI.action('button', { class: 'link-btn danger-text', type: 'button', text: 'Stop', onclick: function () { S.stopDialog(row).then(function (res) { if (res) reload(); }); } }));
     }));
   }
 
@@ -338,9 +338,9 @@
         case 'launch': return h('button', { class: 'btn small primary', type: 'button', text: 'Launch', onclick: function () { after(startDialog(p, r, sessions)); } });
         case 'adopt': return h('button', { class: 'btn small', type: 'button', text: 'Adopt', onclick: function () { after(adoptDialog(p, r, sessions)); } });
         case 'release': return h('button', { class: 'btn small', type: 'button', text: 'Release', onclick: function () { after(confirmRelease(p, r)); } });
-        case 'message': return h('button', { class: 'btn small', type: 'button', text: 'Message', onclick: function () { S.messageDialog(r.address, r.address); } });
-        case 'edit': return h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { after(roleDialog(p, r, null, machines)); } });
-        default: return h('button', { class: 'btn small danger-text', type: 'button', text: 'Delete', onclick: function () { after(confirmDelete(p, r)); } });
+        case 'message': return UI.action('button', { class: 'btn small', type: 'button', text: 'Message', onclick: function () { S.messageDialog(r.address, r.address); } });
+        case 'edit': return UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { after(roleDialog(p, r, null, machines)); } });
+        default: return UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Delete', onclick: function () { after(confirmDelete(p, r)); } });
       }
     });
     var failure = r.launch_failure && !live.length
@@ -365,7 +365,7 @@
   // role, and Add role.
   function panel(p, coordinator, sessions, machines, reload) {
     var live = machines.filter(function (m) { return m.status !== 'revoked'; });
-    var add = h('button', { class: 'btn small', type: 'button', text: 'Add role', onclick: function () { addRole(p, live).then(function (res) { if (res) reload(); }); } });
+    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add role', onclick: function () { addRole(p, live).then(function (res) { if (res) reload(); }); } });
     var roles = p.roles || [];
     var coordinatorCard = h('article', { class: 'role-card coordinator-card', 'data-role': 'coordinator' },
       h('header', { class: 'folder-head' },

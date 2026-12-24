@@ -58,7 +58,7 @@
 
     // --- the top bar ---
     var up = null;
-    var back = h('button', { class: 'bar-back', type: 'button', 'aria-label': 'Back', onclick: goBack }, UI.icon('back'));
+    var back = h('button', { class: 'bar-back', type: 'button', 'aria-label': 'Back', title: 'Back', onclick: goBack }, UI.icon('back'));
     var title = h('div', { class: 'bar-title' });
     // --- the navigation of a desk: on the row of the top bar, after the brand ---
     var nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, NAV.map(function (n) {

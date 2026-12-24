@@ -203,7 +203,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 					t.Fatal("the request on K1 never showed")
 				}
 				if i%10 == 9 {
-					eval(`var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.textContent === 'Refresh'; }); if (b) b.click()`)
+					eval(`var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.getAttribute('aria-label') === 'Refresh'; }); if (b) b.click()`)
 				}
 				_ = chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond))
 			}

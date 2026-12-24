@@ -647,9 +647,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			return window.originalWatch(opts, fn); };
 			window.originalFetch = fetch; window.settingsPatches = [];
 			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); return window.originalFetch(url, options); };`)
-			eval(`[].filter.call(document.querySelectorAll('.page-head a'), function (b) { return b.textContent === 'Settings'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0].click()`)
 			wait(".tracker-field")
-			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return b.textContent === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
+			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
 			wait(".tracker-seen")
 			result, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.tracker-test').textContent`))
 			if err != nil || !strings.Contains(result, "9 items on alpha") {

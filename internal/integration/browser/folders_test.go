@@ -289,7 +289,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 				t.Fatalf("panel = %+v", got)
 			}
 			// Each path ends in Browse, which opens it in the Files tab (files.md, "Links").
-			if !slices.Contains(got.Paths, "gamma offline/srv/dataBrowse") || !slices.Contains(got.Paths, "alpha online"+filepath.Join(w.home, "notes")+"Browse") {
+			if !slices.Contains(got.Paths, "gamma offline/srv/data") || !slices.Contains(got.Paths, "alpha online"+filepath.Join(w.home, "notes")) {
 				t.Errorf("paths = %q", got.Paths)
 			}
 			if !slices.Contains(got.Badges, "attached to every launch") || !slices.Contains(got.Badges, "write") {
@@ -299,7 +299,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			shot("panel", false)
 
 			// Check: the notes folder is a Git checkout on main, and its remote's token stays on the machine.
-			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="notes"] button'), function (b) { return b.textContent === 'Check'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="notes"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Check'; })[0].click()`)
 			wait(`.folder-card[data-folder="notes"] .folder-check`)
 			check, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.folder-card[data-folder="notes"] .folder-checks').textContent`))
 			if err != nil {
@@ -319,7 +319,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			if err := os.MkdirAll(kb, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			eval(`[].filter.call(document.querySelectorAll('.panel-head button'), function (b) { return b.textContent === 'Add folder'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('.panel-head button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Add folder'; })[0].click()`)
 			wait("dialog.modal form")
 			eval(`(function(){
 				var d = document.querySelector('dialog.modal');
@@ -333,7 +333,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			wait(`.folder-card[data-folder="` + slug + `"]`)
 
 			// Edit it: write access.
-			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return b.textContent === 'Edit'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Edit'; })[0].click()`)
 			wait("dialog.modal form")
 			eval(`(function(){ var s = document.querySelector('dialog.modal [name="access"]'); s.value = 'write'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`)
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
@@ -350,7 +350,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			}
 
 			// Remove it.
-			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return b.textContent === 'Remove'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Remove'; })[0].click()`)
 			wait("dialog.modal form")
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
 			gone(`.folder-card[data-folder="` + slug + `"]`)
@@ -371,7 +371,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			// The launch form offers the folders, with the attached one checked and fixed.
-			eval(`[].filter.call(document.querySelectorAll('button'), function (b) { return b.textContent === 'Launch a worker'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Launch a worker'; })[0].click()`)
 			wait("dialog.modal .folder-options")
 			type launch struct {
 				Folders []string `json:"folders"`

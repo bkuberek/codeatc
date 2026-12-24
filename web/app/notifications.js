@@ -5,7 +5,7 @@
   var path = '/v1/notifications', deviceKey = 'codeatc-notification-device';
   var kinds = [['message', 'Inbox messages'], ['request', 'Owner requests'], ['approval', 'Launch approvals'], ['notice', 'Operational notices (project opt-in)']];
   function call(method, suffix, body) { return API.notificationRequest(method, suffix, body); }
-  function button(text, fn) { return h('button', { type: 'button', class: 'btn small', text: text, onclick: fn }); }
+  function button(text, fn) { return UI.action('button', { type: 'button', class: 'btn small', text: text, onclick: fn }); }
   function field(label, input) { return h('label', { class: 'field' }, h('span', { text: label }), input); }
   function check(label, value) { var input = h('input', { type: 'checkbox', checked: !!value }); var node = field(label, input); node.classList.add('check'); return { input: input, node: node }; }
   function select(values, value) { return h('select', null, values.map(function (v) { return h('option', { value: v[0], text: v[1], selected: value === v[0] }); })); }

@@ -213,9 +213,9 @@
           { label: '', cls: 'row-actions', cell: function (p) {
             return h('span', { class: 'btn-row' },
               p.paused
-                ? h('button', { class: 'btn small', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), p.slug + ' resumed.').then(load); } })
-                : h('button', { class: 'btn small', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), p.slug + ' paused.').then(load); } }),
-              h('button', { class: 'btn small danger-text', type: 'button', text: 'Stop workers', onclick: function () {
+                ? UI.action('button', { class: 'btn small', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), p.slug + ' resumed.').then(load); } })
+                : UI.action('button', { class: 'btn small', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), p.slug + ' paused.').then(load); } }),
+              UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Stop workers', onclick: function () {
                 confirm('Stop the workers of ' + p.slug, 'Every worker of the project stops now. Worktrees stay for inspection.', 'Stop workers', function () { return API.stopProjectWorkers(p.id); }, 'Workers are being stopped.');
               } }));
           } },

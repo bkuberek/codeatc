@@ -64,7 +64,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 				}
 			}
 			// Fill the public typed form and send Test to the local fake destination only.
-			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Add destination').click()`)
+			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Add destination').click()`)
 			wait(`!!document.querySelector('.notification-editor')`)
 			secret := make([]byte, 32)
 			if _, err := rand.Read(secret); err != nil {
@@ -72,7 +72,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			}
 			eval(fmt.Sprintf(`(()=>{const f=document.querySelector('.notification-editor');f.querySelector('[aria-label="Destination label"]').value='Example bridge';const p=f.querySelector('select');p.value='webhook';p.dispatchEvent(new Event('change'));f.querySelector('[aria-label="Destination URL"]').value=%q;f.querySelector('[aria-label="Signing secret"]').value=%q;Array.from(f.querySelectorAll('label')).find(l=>l.textContent.includes('Allow this host')).querySelector('input').checked=true;f.requestSubmit()})()`, fake.URL, base64.RawURLEncoding.EncodeToString(secret)))
 			wait(`Array.from(document.querySelectorAll('.notification-destination h3')).some(e=>e.textContent==='Example bridge')`)
-			eval(`document.querySelector('.notification-destination').scrollIntoView({block:'center'});Array.from(document.querySelectorAll('.notification-destination button')).find(b=>b.textContent==='Test').click()`)
+			eval(`document.querySelector('.notification-destination').scrollIntoView({block:'center'});Array.from(document.querySelectorAll('.notification-destination button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Test').click()`)
 			wait(`document.body.innerText.includes('Test accepted by provider')`)
 			if deliveries.Load() != 1 {
 				t.Fatalf("fake deliveries=%d", deliveries.Load())
@@ -110,7 +110,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			}
 			shot("settings", ".notifications")
 			shot("devices", ".notification-devices")
-			eval(`Array.from(document.querySelectorAll('.notification-device button')).find(b=>b.textContent==='Revoke device').click()`)
+			eval(`Array.from(document.querySelectorAll('.notification-device button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Revoke device').click()`)
 			wait(`document.body.innerText.includes('No devices registered.')`)
 		})
 	}
