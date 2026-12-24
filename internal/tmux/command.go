@@ -162,10 +162,27 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 
 // A working turn must never receive Escape: it would cancel the agent's work.
 func commandRunning(screen string) bool {
-	return strings.Contains(strings.ToLower(commandANSI.ReplaceAllString(screen, "")), "esc to interrupt")
+	return strings.Contains(strings.ToLower(commandFooter(screen)), "esc to interrupt")
+}
+
+// commandFooter excludes conversation and input text above the lower rule.
+func commandFooter(screen string) string {
+	lines := strings.Split(commandANSI.ReplaceAllString(screen, ""), "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if commandRule(lines[i]) {
+			return strings.Join(lines[i+1:], "\n")
+		}
+	}
+	return ""
 }
 
 func commandHistorySearch(screen string) bool {
+	for _, line := range strings.Split(commandFooter(screen), "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "search prompts:") || strings.HasPrefix(line, "no matching prompt:") {
+			return true
+		}
+	}
 	plain := commandANSI.ReplaceAllString(screen, "")
 	lines := strings.Split(strings.TrimSpace(plain), "\n")
 	if len(lines) == 0 || !strings.Contains(lines[len(lines)-1], "esc to cancel") {
@@ -197,9 +214,7 @@ func clearCommandInput(ctx context.Context, screen func(context.Context) (string
 		return errors.New("the agent started working; input was not cleared")
 	}
 	if commandHistorySearch(view) {
-		if err := captureAfterKey("Escape"); err != nil {
-			return err
-		}
+		return dismissCommandSearch(ctx, screen, keys)
 	}
 	input, ok := commandInput(view)
 	if !ok {
@@ -215,6 +230,36 @@ func clearCommandInput(ctx context.Context, screen func(context.Context) (string
 		return errors.New("the command input remains nonempty or unrecognized; clear it manually")
 	}
 	return nil
+}
+
+// Search cancellation may redraw asynchronously. Never clear a search query with
+// Ctrl-U: it can leave search active with an apparently empty prompt.
+func dismissCommandSearch(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error) error {
+	if err := keys(ctx, "Escape"); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for {
+		if err := commandPause(ctx, min(50*time.Millisecond, time.Until(deadline))); err != nil {
+			return err
+		}
+		view, err := screen(ctx)
+		if err != nil {
+			return err
+		}
+		if commandRunning(view) {
+			return errors.New("the agent started working; input was not cleared")
+		}
+		if input, ok := commandInput(view); ok {
+			if input != "" {
+				return errors.New("the command input remains nonempty after search; clear it manually")
+			}
+			return nil
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("the input cannot safely be cleared; clear it manually")
+		}
+	}
 }
 
 func commandPause(ctx context.Context, delay time.Duration) error {

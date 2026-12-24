@@ -24,3 +24,14 @@ The two cursor fixtures are **derived from real captures, cursor bytes as quoted
 - `claude-2.1.353-default-typed-cursor.ansi`: `❯` plus a nonbreaking-space separator, `/compact test`, SGR 7, one space, and SGR 0.
 
 Additional mutations in tests are synthetic, including a cursor in the middle of input, overlay cleanup retaining a draft, and a running turn racing the post-typing check. The tests do not infer vim NORMAL from the absence of an INSERT indicator: they reject the resulting history-search layout before Enter.
+
+## Round-three live captures
+
+The four `claude-2.1.353-real-*.txt` fixtures are byte-for-byte styled captures supplied by a reviewer driving the production sender through a tmux observer against Claude Code 2.1.353 on macOS, in disposable sessions with invented names:
+
+- `real-b-dialog.before`: idle input after an in-session dialog, including the inverse-space cursor.
+- `real-k-draft.before`: an unsent draft with that cursor.
+- `real-d-normal-dialog.after`: vim NORMAL inline search with a `no matching prompt:` footer below the prompt's lower rule.
+- `real-g-nd-hist.after`: inline search still active with a `search prompts:` footer after Ctrl-U cleared the query.
+
+Tests also mutate these captures to put an exact matching command or a stale history entry in the input while search remains active. Those mutations and the delayed redraw sequences are synthetic. They verify that input equality never overrides search state, that Escape alone leaves search, and that conversation text mentioning the interrupt hint is not treated as a running-turn footer.

@@ -27,13 +27,14 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 		{"cursor inside input", []string{idle, "❯ /com\x1b[7m \x1b[0mpact test"}, []string{"Enter"}, false, ""},
 		{"concurrent input", []string{idle, "❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
 		{"captured normal search", []string{normal, overlay, normal}, []string{"Escape"}, true, ""},
-		{"overlay then draft", []string{normal, overlay, typed, idle}, []string{"Escape", "C-u"}, true, ""},
+		{"overlay then draft", []string{normal, overlay, typed}, []string{"Escape"}, true, "remains nonempty"},
 		{"quoted overlay above prompt", []string{idle, "Search prompts\n⌕ old\nesc to cancel\n❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
+		{"delayed overlay redraw", []string{normal, overlay, "redrawing", overlay, normal}, []string{"Escape"}, true, ""},
 		{"overlay stays open", []string{normal, overlay, overlay}, []string{"Escape"}, true, "clear it manually"},
 		{"cleanup ignored", []string{idle, "❯ unexpected", "❯ unexpected"}, []string{"C-u"}, true, "remains nonempty"},
 		{"working before typing", []string{busy}, nil, true, ""},
 		{"working after typing", []string{idle, busy}, nil, true, "started working"},
-		{"working after escape", []string{normal, overlay, busy}, []string{"Escape"}, true, "clear it manually"},
+		{"working after escape", []string{normal, overlay, busy}, []string{"Escape"}, true, "started working"},
 		{"unknown after typing", []string{idle, "unrecognized dialog"}, nil, true, "clear it manually"},
 		{"space draft", []string{"❯   "}, nil, true, ""},
 		{"synthetic normal indicator", []string{"❯ \n────\n-- NORMAL --"}, nil, true, ""},
@@ -45,6 +46,11 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 			captureSinceKey := true
 			err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
 				if captures >= len(tc.views) {
+					if tc.name == "overlay stays open" {
+						captures++
+						captureSinceKey = true
+						return tc.views[len(tc.views)-1], nil
+					}
 					t.Fatal("unexpected capture")
 				}
 				view := tc.views[captures]
@@ -68,7 +74,7 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("missing failure detail: %v", err)
 			}
-			if captures != len(tc.views) {
+			if captures != len(tc.views) && tc.name != "overlay stays open" {
 				t.Fatalf("captures=%d want=%d", captures, len(tc.views))
 			}
 			if captures == 1 && written != "" {
@@ -113,5 +119,61 @@ func TestClaudeCursorHintAndStatusPrompt(t *testing.T) {
 	}
 	if tmux.EmptyCommandPrompt("❯ \x1b[7mP\x1b[0m") {
 		t.Fatal("inverse draft counted as hint")
+	}
+}
+
+func TestCapturedInlineHistorySearchIsNeverCommandInput(t *testing.T) {
+	idle := commandPromptFixture(t, "claude-2.1.353-real-b-dialog.before.txt")
+	draft := commandPromptFixture(t, "claude-2.1.353-real-k-draft.before.txt")
+	if !tmux.EmptyCommandPrompt(idle) || tmux.EmptyCommandPrompt(draft) {
+		t.Fatal("real post-dialog prompt recognition failed")
+	}
+	for _, name := range []string{"claude-2.1.353-real-d-normal-dialog.after.txt", "claude-2.1.353-real-g-nd-hist.after.txt"} {
+		search := commandPromptFixture(t, name)
+		for _, match := range []string{"", "/compact test", "/clear"} {
+			t.Run(name+"/"+match, func(t *testing.T) {
+				// Real footer, synthetic loaded-history contents (including exact equality).
+				loaded := strings.Replace(search, "❯\u00a0", "❯\u00a0"+match, 1)
+				if tmux.EmptyCommandPrompt(loaded) {
+					t.Fatal("active search accepted as an empty prompt")
+				}
+				captures := 0
+				var sent []string
+				err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
+					captures++
+					switch captures {
+					case 1:
+						return idle, nil
+					case 2:
+						return loaded, nil
+					default:
+						return idle, nil
+					}
+				}, func(context.Context, string) error { return nil }, func(_ context.Context, keys ...string) error {
+					if len(keys) != 1 {
+						t.Fatalf("bundled keys: %v", keys)
+					}
+					sent = append(sent, keys...)
+					return nil
+				}, "/compact test", 0)
+				if !errors.Is(err, tmux.ErrCommandInput) || !reflect.DeepEqual(sent, []string{"Escape"}) || captures != 3 {
+					t.Fatalf("err=%v keys=%v captures=%d", err, sent, captures)
+				}
+			})
+		}
+	}
+}
+
+func TestInterruptAndInlineSearchHintsAreReadOnlyBelowTheLowerRule(t *testing.T) {
+	idle := commandPromptFixture(t, "claude-2.1.353-real-b-dialog.before.txt")
+	for _, quote := range []string{"esc to interrupt", "search prompts: /compact", "no matching prompt: /compact"} {
+		if !tmux.EmptyCommandPrompt(quote + "\n" + idle) {
+			t.Fatalf("conversation hint treated as footer: %q", quote)
+		}
+	}
+	for _, footer := range []string{"esc to interrupt", "search prompts:", "no matching prompt:"} {
+		if tmux.EmptyCommandPrompt(idle + footer + "\n") {
+			t.Fatalf("footer hint ignored: %q", footer)
+		}
 	}
 }
