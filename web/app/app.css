@@ -1004,3 +1004,28 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 .rl-claude { background: var(--claude); } .rl-codex { background: var(--codex); }
 .radar-card .rc-meta.rc-always { display: block; }
 .radar-card .rc-chips { margin-top: 6px; }
+
+/* Project settings keeps related controls together and actions within reach. */
+.settings-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; align-items: start; }
+.settings-nav { position: sticky; top: calc(var(--topbar-h) + 20px); display: flex; flex-direction: column; gap: 6px; }
+.settings-nav a { padding: 10px 14px; border-radius: var(--radius); color: var(--muted); text-decoration: none; }
+.settings-nav a[aria-current] { color: var(--ink); background: var(--panel); box-shadow: inset 3px 0 var(--accent); }
+.project-settings-form { min-width: 0; }
+.project-settings-form .panel { scroll-margin-top: calc(var(--topbar-h) + 24px); margin-bottom: 24px; }
+.project-settings-form .field-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 24px; margin-top: 20px; }
+.project-settings-form .field { min-width: 0; margin: 0; }
+.project-settings-form .settings-full { grid-column: 1 / -1; }
+.project-settings-form textarea { width: 100%; min-height: 10rem; font-family: var(--font-mono); resize: vertical; }
+.settings-save { position: sticky; bottom: 12px; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 14px 18px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); box-shadow: var(--card-shadow); }
+.settings-save .form-error:empty { display: none; }
+.settings-save .form-error { flex-basis: 100%; }
+@media (max-width: 720px) {
+  .settings-layout { display: block; }
+  .settings-nav { top: calc(var(--topbar-h) + var(--safe-top)); flex-direction: row; overflow-x: auto; padding: 8px 0; margin-bottom: 16px; background: var(--bg); z-index: 6; }
+  .settings-nav a { white-space: nowrap; padding: 8px 12px; border: 1px solid var(--line); border-radius: 999px; }
+  .project-settings-form .field-group { grid-template-columns: minmax(0, 1fr); }
+  .project-settings-form .panel { scroll-margin-top: calc(var(--topbar-h) + var(--safe-top) + 80px); }
+  .settings-save { bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 8px); gap: 8px; padding: 12px; }
+}
+
+.project-settings-form .field.check .help { grid-column: 2 / -1; }

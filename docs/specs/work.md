@@ -267,7 +267,7 @@ The work module (`internal/console/work`) adds these owner routes. `{project}` i
 | `GET /v1/projects/{project}/work/stream` | A server-sent event stream: `snapshot` events (`{"at_ms", "items", "dropped", "states", "sessions_free", "error", "machine": {"id", "name", "status"}, "tracker": {"kind", "ref", "machine_default"}}`), each item with its `sessions` and its `requests` ([Owner requests on an item](#owner-requests-on-an-item)). It opens or joins the project's `work` relay; `error` is `{"code", "message", "at_ms"}` of the last failed read, else null. A project whose tracker is `none` gets one snapshot with no items and the sessions only, and holds no relay. With no tracker machine, or one whose `atcd` lacks `work`, the stream sends one snapshot with the error `no_tracker_machine` or `labd_too_old` and the sessions. A `: keepalive` every 15 seconds |
 | `POST /v1/projects/{project}/work/refresh` | Sends `refresh` to the project's open relay: `200 {"refreshed": true}`, or `false` when none is open |
 | `GET /v1/projects/{project}/work/items/{item}` | One item with `body`, `checklist`, `sessions` and `requests`, read through the open relay (`409 not_open` when none is), within 10 seconds (`409 machine_unreachable` otherwise) |
-| `POST /v1/projects/{project}/work/test` | Test connection: `{"tracker_kind", "tracker_ref", "tracker_config", "tracker_machine_id"}`, the settings as the dialog has them, unsaved, validated as a change; one `once` read on that machine: `200 {"ok": true, "counts": {"<state>": n}, "total", "dropped", "samples": [3 items], "states"}` or `200 {"ok": false, "error": {"code", "message"}}` |
+| `POST /v1/projects/{project}/work/test` | Test connection: `{"tracker_kind", "tracker_ref", "tracker_config", "tracker_machine_id"}`, the settings as the page has them, unsaved, validated as a change; one `once` read on that machine: `200 {"ok": true, "counts": {"<state>": n}, "total", "dropped", "samples": [3 items], "states"}` or `200 {"ok": false, "error": {"code", "message"}}` |
 | `GET /v1/work/summaries` | `{"summaries": [{"project_id", "summary", "error_code", "machine_id", "changed_at"}]}`: the stored `project_work` rows |
 | `POST /v1/work/summaries/refresh` | One `once` read per project with a tracker other than `none` whose tracker machine can read, at most 4 at a time; `202 {"projects": n}`. The summaries change as the reads land |
 
@@ -302,7 +302,7 @@ Each project gains a Work column, a link to its Work page: for a project with a 
 
 ## Settings
 
-The project's Settings dialog, in the browser only ([security.md](./security.md): no `atc` command or MCP tool changes a tracker), has a **Tracker** section:
+The project's [Settings page](./console-api.md#project-settings-page), `#/projects/{id}/settings?section=tracker`, in the browser only ([security.md](./security.md): no `atc` command or MCP tool changes a tracker), has a **Tracker** section:
 
 | Kind | Fields |
 |---|---|
@@ -312,7 +312,7 @@ The project's Settings dialog, in the browser only ([security.md](./security.md)
 
 - **The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.
 - **States** (Beads and task files): the owner's `state_map`, as rows of a state and a category, with Add and Remove.
-- **Test connection** posts the dialog's values to `POST /v1/projects/{project}/work/test` and shows what `atcd` found: the count by category, three sample items, and every state it saw with its category, each with "Map" (adds a row to States); or the error and what to do about it ("No file matches `odd/tasks/*.md` in the checkout on alpha", "`bd` is not installed on alpha"). Saving does not need a passing test.
+- **Test connection** posts the page's values to `POST /v1/projects/{project}/work/test` and shows what `atcd` found: the count by category, three sample items, and every state it saw with its category, each with "Map" (adds a row to States); or the error and what to do about it ("No file matches `odd/tasks/*.md` in the checkout on alpha", "`bd` is not installed on alpha"). Saving does not need a passing test.
 
 ## Brief fragments
 
