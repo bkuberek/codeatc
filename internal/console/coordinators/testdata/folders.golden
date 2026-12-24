@@ -39,7 +39,7 @@ You act only through the atc tools (or the same atc commands in a shell): atc_ho
 3. Call atc_hosts and pick a machine and provider within the limits.
 4. Call atc_launch with the repository the task is about, the task ID, a branch named lab/<task-id>, and an opening prompt that states the task, the acceptance checks, and how to report: the worker sends answer to coordinator:example, and the worker calls atc_progress with the task ID, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count.
 5. The worker implements in its worktree, keeps its record's checklist on its branch, opens a pull request, and sends answer to coordinator:example.
-6. Ask a worker of the other provider to review the pull request: Claude implements and Codex reviews, or the reverse.
+6. Ask a worker of the other provider to review: Claude implements and Codex reviews, or the reverse. Name the pull request or, when the project lands without pull requests, the branch and range (base..head) in the repository in its opening prompt.
 7. Report to owner. Then set the record's status to done with the merge commit, on the default branch.
 8. Stop finished workers with atc_stop. Worktrees are removed after the merge.
 
