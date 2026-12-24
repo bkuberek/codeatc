@@ -235,13 +235,17 @@
       h('section', { 'aria-label': 'Needs attention' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
     var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure);
     var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
-    var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : root.innerWidth > 720;
+    var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
+    var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
     var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
       panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
       syncPanel(); resize(); redraw();
-    } }, root.LabUI.icon('panel'));
+    } }, controlIcon('panel'));
+    function controlIcon(name) {
+      return root.LabUI && root.LabUI.icon ? root.LabUI.icon(name) : h('span', { 'aria-hidden': 'true', text: name === 'panel' ? '☰' : '▽' });
+    }
     function syncPanel() {
       panel.open = panelVisible;
       panel.hidden = !panelVisible;
@@ -261,9 +265,9 @@
     }
     function syncToolbar() {
       var expanded = display[isFull() ? 'full' : 'normal'];
-      U.clear(optionsButton); optionsButton.appendChild(root.LabUI.icon('filter'));
+      U.clear(optionsButton); optionsButton.appendChild(controlIcon('filter'));
       if (filterCount) optionsButton.appendChild(h('span', { class: 'radar-filter-count', text: String(filterCount), 'aria-hidden': 'true' }));
-      optionsButton.setAttribute('aria-label', 'Filters' + (filterCount ? ' · ' + filterCount : ''));
+      optionsButton.setAttribute('aria-label', 'Filters' + (filterCount ? ', ' + filterCount + ' active' : ''));
       optionsButton.title = 'Filters (T)' + (filterCount ? ' · ' + filterCount : '');
       optionsButton.setAttribute('aria-expanded', String(expanded));
       toolbarControls.hidden = !expanded;
@@ -390,15 +394,21 @@
       var padding = isFull() ? 24 : 0;
       var width = Math.max(0, rect.width - padding);
       var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
-      var row = root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
-      var portrait = height > width;
+      var row = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
+      var portrait = height - row - 16 - 160 >= width;
       var beside = !portrait && width >= 1100;
       frameEl.classList.toggle('radar-below', portrait);
       frameEl.classList.toggle('radar-beside', beside);
       frameEl.classList.toggle('radar-drawer', !portrait && !beside);
+      if (!panelInitialized) {
+        panelInitialized = true;
+        panelVisible = portrait || beside;
+        display.panel = panelVisible;
+        syncPanel();
+      }
       var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
-      var side = Math.floor(portrait ? width : Math.min(height - row, width - (beside && panelVisible ? panelWidth : 0)));
-      frameEl.style.setProperty('--radar-size', Math.max(1, side) + 'px');
+      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height - row, width - (beside && panelVisible ? panelWidth : 0))));
+      frameEl.style.setProperty('--radar-size', side + 'px');
       frameEl.style.setProperty('--radar-height', height + 'px');
       frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - row - side - 16) + 'px');
     }

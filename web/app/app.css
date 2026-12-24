@@ -1123,7 +1123,7 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 
 /* Frame geometry is measured, including when the frame is lifted into full screen. */
 .radar-frame, .radar-frame.radar-max { box-sizing: border-box; height: var(--radar-height); padding-top: 52px; grid-template-columns: var(--radar-size) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-content: start; }
-.radar-frame.radar-max { height: auto; padding-top: 64px; }
+.radar-frame.radar-max { height: auto; padding-top: 64px; overflow: auto; }
 .radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--radar-size) minmax(0, 1fr); }
 .radar-frame.radar-drawer { grid-template-columns: var(--radar-size); }
 .radar-frame .radar-panel { min-height: 0; height: var(--radar-size); max-height: var(--radar-size); }

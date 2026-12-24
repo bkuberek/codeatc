@@ -151,7 +151,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 			name          string
 			width, height int64
 			mobile        bool
-		}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}, {"portrait-large", 480, 1040, true}} {
+		}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}, {"portrait-large", 480, 1040, true}, {"portrait-square", 900, 920, false}, {"short-landscape", 756, 210, false}, {"medium-drawer", 900, 600, false}} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
 				opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 					chromedp.WindowSize(int(size.width), int(size.height)))
@@ -235,6 +235,11 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.view-toggle [data-view=list][aria-pressed=true]') && document.querySelector('.session-rows')`)
 				read(`document.querySelector('.view-toggle [data-view=radar]').click(), ''`)
 				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live))
+				// Layout regressions: drawer defaults follow measured layout, and
+				// short windows retain a drawable scope instead of collapsing it.
+				waitFor(`document.querySelector('.radar-scope').getBoundingClientRect().width >= Math.min(240, document.querySelector('.radar-frame').getBoundingClientRect().width)`)
+				waitFor(`!document.querySelector('.radar-drawer') || document.querySelector('.radar-panel-toggle[aria-expanded=false]')`)
+				waitFor(`!document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height >= 160`)
 				if got := read(`localStorage.getItem('lab-ui-sessions-view')`); !strings.Contains(got, "radar") {
 					t.Errorf("the stored view = %s", got)
 				}
@@ -245,7 +250,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					!strings.Contains(got, "waiting for input") || !strings.Contains(got, "on beta") {
 					t.Errorf("the options = %s", got)
 				}
-				if got := read(`String(document.querySelector('.radar-scope canvas').width > 300)`); got != "true" {
+				if got := read(`String(document.querySelector('.radar-scope canvas').width >= 240)`); got != "true" {
 					t.Errorf("the canvas is %s px wide", read(`String(document.querySelector('.radar-scope canvas').width)`))
 				}
 				if got := read(`document.querySelector('.radar-scope').getAttribute('role') + ' ' + document.querySelector('.radar-scope canvas').getAttribute('aria-hidden')`); got != "listbox true" {
@@ -253,6 +258,14 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				}
 				if read(`String(document.querySelector('.radar-scope').getBoundingClientRect().width <= window.innerWidth)`) != "true" {
 					t.Error("the radar is wider than the page")
+				}
+				if size.name == "short-landscape" {
+					shoot("-minimum-scope")
+					read(`document.querySelector('.radar-full').click(), ''`)
+					waitFor(`document.querySelector('.radar-max') && document.querySelector('.radar-scope').getBoundingClientRect().width >= 240`)
+					waitFor(`(() => { var f = document.querySelector('.radar-max'); return f.scrollHeight > f.clientHeight && getComputedStyle(f).overflowY === 'auto'; })()`)
+					shoot("-full-scroll")
+					return
 				}
 				// Existing filters and one display group live in the overlay, with no page-flow filter bar.
 				waitFor(`document.querySelector('.radar-toolbar .radar-display-controls')`)
@@ -337,6 +350,8 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'false'`)
 				waitFor(`(() => { var a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(); return a.bottom <= s.top; })()`)
 				waitFor(`Array.from(document.querySelectorAll('.radar-actions button')).every(b => { var r = b.getBoundingClientRect(); return b.getAttribute('aria-label') && b.title && r.width >= (matchMedia('(pointer: coarse)').matches ? 44 : 38) && r.height >= (matchMedia('(pointer: coarse)').matches ? 44 : 38); })`)
+				waitFor(`!document.querySelector('.radar-below') || (() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel'); return s.bottom <= innerHeight && (p.hidden || p.getBoundingClientRect().height >= 160); })()`)
+				waitFor(`document.querySelector('.radar-scope').getBoundingClientRect().width >= 240`)
 				shoot("-full-collapsed")
 				read(`document.querySelector('.radar-toolbar-toggle').click(), ''`)
 				waitFor(`document.querySelector('.radar-max .radar-display-controls') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'true'`)
