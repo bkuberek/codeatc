@@ -63,6 +63,7 @@ const (
 	CodeHandleTaken = "handle_taken"
 	// Launch options and resuming (terminal.md, "Launch options" and "Resuming a conversation").
 	CodeLaunchOptionsUnsupported = "launch_options_unsupported"
+	CodeLaunchEffortUnsupported  = "launch_effort_unsupported"
 	CodeConversationInUse        = "conversation_in_use"
 	CodeSessionAlive             = "session_alive"
 	// Machine terminals (terminal.md, "Machine terminals").
@@ -116,6 +117,7 @@ var statuses = map[string]int{
 
 	CodeHandleTaken:              http.StatusConflict,
 	CodeLaunchOptionsUnsupported: http.StatusConflict,
+	CodeLaunchEffortUnsupported:  http.StatusConflict,
 	CodeConversationInUse:        http.StatusConflict,
 	CodeSessionAlive:             http.StatusConflict,
 	CodeTerminalsUnsupported:     http.StatusConflict,

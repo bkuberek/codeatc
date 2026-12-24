@@ -110,18 +110,24 @@ func tomlStrings(v any) string {
 
 // LaunchOptions are a launch's typed options, as every entry point that launches takes them.
 type LaunchOptions struct {
+	Effort      string      `json:"effort,omitempty"`
 	AddDirs     []string    `json:"add_dirs,omitempty"`
 	CodexConfig CodexConfig `json:"codex_config,omitempty"`
 }
 
 // Empty says the launch names no option.
-func (o LaunchOptions) Empty() bool { return len(o.AddDirs) == 0 && len(o.CodexConfig) == 0 }
+func (o LaunchOptions) Empty() bool {
+	return o.Effort == "" && len(o.AddDirs) == 0 && len(o.CodexConfig) == 0
+}
 
 // ValidateLaunchOptions checks what needs no machine: each extra directory's shape, at most MaxAddDirs of them and
 // no two alike, and that codex_config names only allowlisted keys with values of their type. A provider that is
 // not empty is checked too: codex_config is Codex's only. atc, atcd's socket, atcd's desired state and the console
 // all run it; the console adds the places no path may name and a coordinator's scope.
 func ValidateLaunchOptions(o LaunchOptions, provider string) error {
+	if err := ValidateEffort(provider, o.Effort); err != nil {
+		return err
+	}
 	if len(o.AddDirs) > MaxAddDirs {
 		return fmt.Errorf("add_dirs names at most %d directories", MaxAddDirs)
 	}

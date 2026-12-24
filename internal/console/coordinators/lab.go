@@ -142,7 +142,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	}
 	launched, err := m.term.Launch(ctx, terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
-		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model,
+		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders,
 	}, store.OwnerActor(m.owner))
 	if err != nil {
@@ -200,7 +200,7 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 func workerRequest(p store.Project, target store.Machine, coordinatorLane string, in protocol.LabLaunch) terminal.LaunchRequest {
 	return terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: target.ID, Project: p.ID, Repository: in.Repository, Provider: in.Provider,
-		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model,
+		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort,
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
 		Folder: in.Folder, Folders: in.Folders,
 	}

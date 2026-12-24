@@ -34,7 +34,7 @@ const (
 // project of a send, lane_id and handle of a resume) and stores machines and projects by ID.
 var actionFields = map[string][]string{
 	protocol.ScheduleSend:        {"kind", "to", "body", "message_kind", "expires_in_ms"},
-	protocol.ScheduleLaunch:      {"kind", "machine", "project", "provider", "repository", "name", "mode", "directory", "branch", "issue_ref", "prompt", "model", "permission_mode", "add_dirs", "codex_config", "folder", "folders", "expires_in_ms"},
+	protocol.ScheduleLaunch:      {"kind", "machine", "project", "provider", "repository", "name", "mode", "directory", "branch", "issue_ref", "prompt", "model", "effort", "permission_mode", "add_dirs", "codex_config", "folder", "folders", "expires_in_ms"},
 	protocol.ScheduleCoordinator: {"kind", "project", "prompt", "if_running", "add_dirs", "codex_config"},
 	protocol.ScheduleResume:      {"kind", "lane", "prompt", "if_running"},
 }

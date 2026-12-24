@@ -79,6 +79,7 @@ type LaunchRequest struct {
 	BeadsIssue              string `json:"beads_issue,omitempty"`
 	Prompt                  string `json:"prompt,omitempty"`
 	Model                   string `json:"model,omitempty"`
+	Effort                  string `json:"effort,omitempty"`
 	PermissionMode          string `json:"permission_mode,omitempty"`
 	ResumeProviderSessionID string `json:"resume_provider_session_id,omitempty"`
 	CoordinatorLaneID       string `json:"coordinator_lane_id,omitempty"`
@@ -127,7 +128,7 @@ type storedSpec struct {
 
 // Options are the launch options the request names.
 func (r LaunchRequest) Options() protocol.LaunchOptions {
-	return protocol.LaunchOptions{AddDirs: r.AddDirs, CodexConfig: r.CodexConfig}
+	return protocol.LaunchOptions{AddDirs: r.AddDirs, CodexConfig: r.CodexConfig, Effort: r.Effort}
 }
 
 // Launched is the answer to a launch request.
@@ -242,7 +243,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 		StartReason: startReason, ResumedFromLaneID: req.resumedFrom, AddDirs: addDirs, CodexConfig: codexConfig, Folder: folder, Folders: folders,
 		LaneID: item.LaneID, LaunchID: req.LaunchID, MachineID: machine.ID, ProjectID: project.ID, Provider: req.Provider,
 		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID,
-		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Title: item.Name, RequestedBy: by,
+		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, Title: item.Name, RequestedBy: by,
 		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: item.Role},
 		Override: item.OwnerOverride, Overridden: overridden,
 	}, nil
@@ -363,7 +364,7 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	}
 	if err := m.CheckOptions(ctx, req.Options(), req.Provider, machine, project, req.CoordinatorScope); err != nil {
 		var refused *protocol.Error
-		if !req.storeOnly || !errors.As(err, &refused) || refused.Code() != protocol.CodeLaunchOptionsUnsupported {
+		if !req.storeOnly || !errors.As(err, &refused) || (refused.Code() != protocol.CodeLaunchOptionsUnsupported && refused.Code() != protocol.CodeLaunchEffortUnsupported) {
 			return protocol.LaunchItem{}, err
 		}
 	}
@@ -392,7 +393,7 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 			ID: project.ID, Slug: project.Slug, RepoURL: repo.RepoURL, CheckoutPath: checkout, DefaultBranch: repo.DefaultBranch,
 			Repository: repo.Slug,
 		},
-		Name: strings.TrimSpace(req.Name), Mode: mode, Directory: req.Directory, IssueRef: req.IssueRef, BeadsIssue: req.IssueRef, Prompt: req.Prompt, Model: req.Model, PermissionMode: permission,
+		Name: strings.TrimSpace(req.Name), Mode: mode, Directory: req.Directory, IssueRef: req.IssueRef, BeadsIssue: req.IssueRef, Prompt: req.Prompt, Model: req.Model, Effort: req.Effort, PermissionMode: permission,
 		ResumeProviderSessionID: req.ResumeProviderSessionID, CoordinatorLaneID: req.CoordinatorLaneID,
 		RequestedAt: m.routes.Store().Now().UnixMilli(), AddDirs: req.AddDirs, CodexConfig: req.CodexConfig,
 		Folder: folders.folder, Folders: folders.folders,

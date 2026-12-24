@@ -438,6 +438,8 @@ type LaunchRequest struct {
 	Branch            string
 	Mode              string // checkout or worktree, for the event
 	PromptBytes       int
+	Model             string
+	Effort            string
 	// Title is the session's name until discovery reports the one the CLI shows: the launch's name, or its handle
 	// when the launch gave none.
 	Title       string
@@ -558,7 +560,7 @@ func launchRequestedData(r LaunchRequest, handle string) map[string]any {
 	data := map[string]any{
 		"launch_id": r.LaunchID, "handle": handle, "provider": r.Provider, "project_id": nullString(r.ProjectID),
 		"machine_id": r.MachineID, "role": r.Role, "mode": nullString(r.Mode), "branch": nullString(r.Branch),
-		"issue_ref": nullString(r.IssueRef), "prompt_bytes": r.PromptBytes, "approval_id": nullString(r.ApprovalID),
+		"issue_ref": nullString(r.IssueRef), "model": r.Model, "effort": r.Effort, "prompt_bytes": r.PromptBytes, "approval_id": nullString(r.ApprovalID),
 	}
 	addLaunchOptions(data, r.AddDirs, r.CodexConfig)
 	if r.Folder != "" {
@@ -601,6 +603,8 @@ type Relaunch struct {
 	// the approval a supervised coordinator's relaunch was approved under (also stored as the session's approval_id),
 	// and why a coordinator restart that meant to resume started fresh, with the context use that decided it.
 	PromptBytes   int
+	Model         string
+	Effort        string
 	AddDirs       []string
 	CodexConfig   map[string]any
 	ApprovalID    string

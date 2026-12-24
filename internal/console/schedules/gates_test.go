@@ -323,3 +323,33 @@ func TestASchedulesLaunchNeverGoesOverTheMachinesSafeties(t *testing.T) {
 		t.Errorf("the schedule's launch_requested = %v", data)
 	}
 }
+
+func TestScheduledLaunchEffort(t *testing.T) {
+	r := newRig(t)
+	r.machine("alpha", protocol.FeatureLaunchEffort)
+	r.project("example", nil)
+	s := r.create(map[string]any{"name": "review", "cron": "0 2 * * *", "action": launchAction("alpha", "example", map[string]any{"provider": "codex", "effort": "ultra"})})
+	if s.Action["effort"] != "ultra" {
+		t.Fatalf("stored effort: %+v", s.Action)
+	}
+	run := r.fireNext(s.ID)
+	if run.Outcome != "done" || run.LaneID == nil {
+		t.Fatalf("fire: %+v", run)
+	}
+	lane := r.session(*run.LaneID)
+	var item protocol.LaunchItem
+	if err := json.Unmarshal(lane.LaunchSpec, &item); err != nil {
+		t.Fatal(err)
+	}
+	if item.Effort != "ultra" {
+		t.Fatalf("scheduled effort: %+v", item)
+	}
+	events := r.events(store.SubjectSession, lane.LaneID, "session.launch_requested")
+	var data map[string]any
+	if err := json.Unmarshal(events[0].Data, &data); err != nil {
+		t.Fatal(err)
+	}
+	if data["effort"] != "ultra" {
+		t.Fatalf("launch event effort: %+v", data)
+	}
+}

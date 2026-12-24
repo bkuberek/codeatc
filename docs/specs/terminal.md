@@ -4,6 +4,13 @@ This spec defines how `atcd` launches, attaches to and stops Claude Code and Cod
 
 The code is in three places. `internal/daemon/terminal` is `atcd`'s side: a `daemon.DesiredHandler` (and `daemon.Binder`, which hands it the daemon's journal, event queue and relay dialer before the link opens) that launches, stops, renames, relays, cleans worktrees, and opens and closes machine terminals. `internal/console/terminal` is the console's side: a `console.Module` with the attach and pane routes, the relay registry, the owner's launch, stop, rename and worktree routes, and the machine terminals' routes. `internal/tmux` is the adapter. The managed socket's name is a setting of the handler (`terminal.Config.SocketName`, `atc-tower` by default), so tests run on a disposable server and never touch the real one.
 
+## Launch effort
+
+`effort` is an optional launch setting beside `model`. Empty selects the CLI's default. Claude Code takes `low`, `medium`, `high`, `xhigh`, `max` (`claude --help`); atcd passes `--effort <value>`. Codex takes `low`, `medium`, `high`, `xhigh`, `max`, `ultra`, `persistent`, the values advertised in the installed CLI's model cache (`supported_reasoning_levels`, Codex 0.172.0). Its generated app-server JSON schema defines ReasoningEffort as a nonempty string; support varies by model. atcd passes `-c model_reasoning_effort=<value>`. An unsupported provider value is `400 invalid`, naming its accepted values. `model_reasoning_effort` is refused in `codex_config`: use `effort` instead.
+
+Every launch entry point accepts effort: the owner route, coordinator start, role start, schedule launch, `atc_launch`, and `atc launch --effort`. The launch item and stored launch spec carry it; launch events record it. Relaunch and coordinator restart keep the last generation's model and effort unless explicitly replaced, including an empty value to restore the CLI's default. A nonempty effort requires the machine's `launch_effort` manifest feature; otherwise the console refuses `409 launch_effort_unsupported`, naming the machine. Empty effort remains compatible with older daemons.
+
+
 ## Sources and deliberate differences
 
 Code copied from these RopeShift files keeps a header comment `Copied from RopeShift <path> at a830cb4.` The adapter is `internal/tmux`: the `Console`, which has full control of `tmux -L codeatc`, and the `Observer`, which refuses every command outside the table below with `ErrForbidden`. The pane API shapes and the key grammar are in `internal/protocol` (`pane.go`, `panekeys.go`).
@@ -229,7 +236,7 @@ Every other key is refused, and these groups will not be added, whatever a later
 | Instructions | `instructions`, `developer_instructions`, `model_instructions_file`, `compact_prompt`, `experimental_compact_prompt_file` | They replace the guidance the brief and `AGENTS.md` give, and a file path reads any file |
 | Profiles and storage | `profile`, `profiles`, `log_dir`, `sqlite_home`, `history`, `otel` | A profile bundles any of the above; the rest move files or telemetry where the console does not look |
 
-A dotted key (`a.b`) is refused unless the allowlist names it whole. The model stays the launch's `model` field, and the reasoning effort Codex's own setting.
+A dotted key (`a.b`) is refused unless the allowlist names it whole. The model stays the launch's `model` field, and reasoning effort the launch's `effort` field.
 
 **Folders** (release A6) are not launch options: a launch names a project's folders by slug (`folder`, `folders`), and the console puts their paths in the item ([folders.md](./folders.md#launches)). `atcd` adds them to the command line after `add_dirs`: every one for Claude Code, and for Codex only those the session may write.
 

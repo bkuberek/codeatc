@@ -100,8 +100,27 @@
     return 'Relaunch ' + (req.handle || req.lane_id || 'the worker') + ' as generation ' + ((req.generation || 0) + 1);
   }
 
+  function effortValues(provider) {
+    var values = ['low', 'medium', 'high', 'xhigh', 'max'];
+    if (provider === 'codex') values = values.concat(['ultra', 'persistent']);
+    return values;
+  }
+
+  function coordinatorDirectory(project, machines, settings, lane, defaultPath) {
+    if (lane && (lane.cwd || lane.launch_directory)) return lane.cwd || lane.launch_directory;
+    var home = (project.repositories || []).filter(function (r) { return r.home || r.id === project.home_repository_id || r.slug === project.home_repository; })[0];
+    if (!home) return '';
+    var checkouts = home.checkouts || [];
+    var machine = project.coordinator_machine_id || (settings || {}).default_coordinator_machine;
+    if (!machine && machines.length === 1) machine = machines[0].id;
+    var chosen = machine ? checkouts.filter(function (c) { return c.machine_id === machine || c.machine === machine; })[0] : checkouts[0];
+    if (chosen) return chosen.path;
+    var target = machines.filter(function (m) { return m.id === machine || m.name === machine; })[0];
+    return target && defaultPath ? defaultPath(home, target) : '';
+  }
+
   var L = {
-    MAX_ADD_DIRS: MAX_ADD_DIRS, dirProblem: dirProblem, markersOf: markersOf, optionsBody: optionsBody, optionsFacts: optionsFacts,
+    effortValues: effortValues, coordinatorDirectory: coordinatorDirectory, MAX_ADD_DIRS: MAX_ADD_DIRS, dirProblem: dirProblem, markersOf: markersOf, optionsBody: optionsBody, optionsFacts: optionsFacts,
     resumeNotice: resumeNotice, coordinatorResume: coordinatorResume, resumeHereState: resumeHereState, relaunchApprovalTitle: relaunchApprovalTitle,
   };
 
@@ -109,6 +128,46 @@
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
   var h = U.h;
+
+  function followProvider(host, name, initial, update) {
+    var menu = host.querySelector('select[name="' + (name || 'provider') + '"]');
+    update(menu ? menu.value : initial);
+    if (menu) menu.addEventListener('change', function () { update(menu.value); });
+  }
+
+  function effortField(provider, value, name, providerName, label) {
+    return { name: name || 'effort', label: label || 'Effort', type: 'select', value: value || '',
+      options: [['', 'the CLI’s default']].concat(effortValues(provider).map(function (v) { return [v, v]; })),
+      mount: function (host, control) {
+        followProvider(host, providerName, provider, function (p) {
+          var selected = control.value;
+          U.clear(control);
+          [['', 'the CLI’s default']].concat(effortValues(p).map(function (v) { return [v, v]; })).forEach(function (v) {
+            control.appendChild(h('option', { value: v[0], text: v[1], selected: selected === v[0] }));
+          });
+          if (effortValues(p).indexOf(selected) < 0) control.value = '';
+        });
+      },
+    };
+  }
+
+  var MODEL_SUGGESTIONS = {
+    claude: ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
+    codex: ['gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-astra', 'gpt-6-sol', 'gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+  };
+  function modelField(provider, value, name, providerName, label) {
+    return { name: name || 'model', label: label || 'Model', value: value || '', placeholder: 'the CLI’s default',
+      mount: function (host, control) {
+        var list = h('datalist', { id: control.id + '-suggestions' });
+        control.setAttribute('list', list.id);
+        host.appendChild(list);
+        followProvider(host, providerName, provider, function (p) {
+          U.clear(list);
+          (MODEL_SUGGESTIONS[p] || []).forEach(function (v) { list.appendChild(h('option', { value: v })); });
+        });
+      },
+    };
+  }
 
   // optionsSection is the closed "Options" section of a launch dialog, as a custom field of LabUI.form: Extra
   // directories, a list with Add and Remove (at most 8), and Project root markers while the provider is Codex. provider
@@ -214,6 +273,8 @@
     return out;
   }
 
+  L.effortField = effortField;
+  L.modelField = modelField;
   L.optionsSection = optionsSection;
   L.resumeHereDialog = resumeHereDialog;
   L.resumeLinks = resumeLinks;

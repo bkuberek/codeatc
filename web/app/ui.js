@@ -48,7 +48,7 @@
       control.value = f.value === undefined || f.value === null ? '' : f.value;
     }
     if (f.required) control.required = true;
-    if (f.type === 'custom' && f.mount) f.mount(host);
+    if (f.mount) f.mount(host, control);
     var label = h('label', { for: id, text: f.label });
     var wrap = h('div', { class: f.type === 'checkbox' ? 'field check' : 'field' },
       f.type === 'checkbox' ? [control, label] : [label, control],

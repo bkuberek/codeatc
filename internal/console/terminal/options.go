@@ -17,7 +17,10 @@ func (m *Module) CheckOptions(ctx context.Context, opts protocol.LaunchOptions, 
 	if err := protocol.ValidateLaunchOptions(opts, provider); err != nil {
 		return protocol.Invalid("%s", err)
 	}
-	if opts.Empty() {
+	if opts.Effort != "" && !protocol.HasFeature(protocol.ManifestFeatures(machine.Manifest), protocol.FeatureLaunchEffort) {
+		return protocol.NewError(protocol.CodeLaunchEffortUnsupported, "machine %s does not support launch effort: upgrade atcd", machine.Name)
+	}
+	if len(opts.AddDirs) == 0 && len(opts.CodexConfig) == 0 {
 		return nil
 	}
 	home, fold := machine.Home(), protocol.FoldsCase(deref(machine.OS))

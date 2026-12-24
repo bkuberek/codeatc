@@ -129,9 +129,21 @@
     var last = restart && p.coordinator_lane_id
       ? API.sessionDetail(p.coordinator_lane_id).then(function (d) { return d; }, function () { return null; })
       : Promise.resolve(null);
-    return Promise.all([brief, last]).then(function (both) {
+    return Promise.all([brief, last, API.settings()]).then(function (both) {
       var r = both[0], detail = both[1];
       var lane = detail ? detail.session : null;
+      var provider = lane ? lane.provider : (p.coordinator_provider || 'claude');
+      var model = lane ? (typeof lane.launch_model === 'string' ? lane.launch_model : (lane.model || '')) : p.coordinator_model;
+      var effort = lane ? (lane.launch_effort || '') : p.coordinator_effort;
+      var saveSettings = h('input', { type: 'checkbox', id: 'start-save-settings' });
+      var providerControl;
+      var providerField = { name: 'provider', label: 'Provider', type: 'select', value: provider, options: [['claude', 'Claude Code'], ['codex', 'Codex']],
+        mount: function (form, control) { providerControl = control; } };
+      function fixProvider() {
+        if (!providerControl) return;
+        providerControl.disabled = !!(resume && resume.checked);
+        if (providerControl.disabled && lane) { providerControl.value = lane.provider; providerControl.dispatchEvent(new Event('change', { bubbles: true })); }
+      }
       var send = h('input', { type: 'checkbox', id: 'start-send-prompt', checked: true });
       var text = h('textarea', { rows: 14, spellcheck: 'false', class: 'brief-text', 'aria-label': 'Opening prompt' });
       text.value = r.prompt || '';
@@ -148,6 +160,7 @@
           text.classList.remove('hidden');
         };
         resume.addEventListener('change', useResume);
+        resume.addEventListener('change', fixProvider);
         if (choice.checked) useResume();
         resumeField = h('div', { class: 'field check' }, resume, h('label', { for: 'start-resume', text: 'Resume the last conversation' }),
           h('span', { class: 'help', text: choice.possible
@@ -163,24 +176,30 @@
         title: (restart ? 'Restart the coordinator of ' : 'Start a new coordinator for ') + p.name,
         submit: restart ? 'Restart' : 'Start',
         intro: restart
-          ? 'Starts the next generation of the coordinator the console launched; a new ' + newCoordinatorText(p, machines) + ' session if the settings for a new coordinator changed since.'
-          : 'Starts a new ' + newCoordinatorText(p, machines) + ' session in the home repository. The console restarts it if it ends, up to 3 times an hour.',
+          ? 'Starts the next generation with the launch settings below, or a new session when the provider or machine changes.'
+          : 'Starts a coordinator with the launch settings below in the home repository. The console restarts it if it ends, up to 3 times an hour.',
         fields: [
+          providerField, LL.modelField(provider, model), LL.effortField(provider, effort),
+          { name: 'save_settings', label: '', type: 'custom', node: h('div', { class: 'field check' }, saveSettings, h('label', { for: 'start-save-settings', text: 'Save as the project’s settings for a new coordinator' })), get: function () { return saveSettings.checked; }, mount: fixProvider },
           { name: 'name', label: 'Session name', placeholder: p.slug + '-coordinator',
             help: 'Claude Code shows it, and Remote Control uses it. Blank: ' + (restart ? 'the name it had.' : p.slug + '-coordinator-<lane>.') },
-          { name: 'directory', label: 'Working directory', placeholder: '/home/user/development/workspace',
+          { name: 'directory', label: 'Working directory', value: LL.coordinatorDirectory(p, machines, both[2].settings, lane, function (repo, machine) { return defaultCheckoutPath(repo.repo_url, machineHome(machine)); }), placeholder: '/home/user/development/workspace',
             help: restart ? 'An absolute path on the coordinator’s machine, used as it is. Blank: where it ran last.' : 'An absolute path on the coordinator’s machine, used as it is. Blank: the home repository’s checkout.' },
           resumeField ? { name: 'resume', label: '', type: 'custom', node: resumeField, get: function () { return resume.checked && !resume.disabled; } } : null,
           { name: 'prompt', label: '', type: 'custom', node: promptField, get: function () { return send.checked ? text.value.trim() : ''; } },
-          LL.optionsSection(lane ? lane.provider : p.coordinator_provider, lane ? lane.launch_options : null),
+          LL.optionsSection(provider, lane ? lane.launch_options : null),
         ].filter(Boolean),
         onSubmit: function (v) {
-          var provider = v.resume && lane ? lane.provider : p.coordinator_provider;
+          var provider = v.resume && lane ? lane.provider : v.provider;
           var extra = LL.optionsBody(v.options.dirs, v.options.markers, provider, !!restart);
           if (v.resume) extra.resume = true;
+          extra.provider = provider; extra.model = v.model.trim(); extra.effort = v.effort;
           // A machine safety that blocks it is named in a dialog, with "Start anyway" (terminal.md, "Owner override").
           return root.LabOverride.attempt(function (override) {
-            return API.restartCoordinator(p.id, v.prompt, v.directory.trim(), v.name.trim(), extra, override);
+            return API.restartCoordinator(p.id, v.prompt, v.directory.trim(), v.name.trim(), extra, override).then(function (result) {
+              if (!v.save_settings) return result;
+              return API.updateProject(p.id, { coordinator_provider: provider, coordinator_model: extra.model, coordinator_effort: extra.effort }).then(function () { return result; });
+            });
           }, function (desc) { return root.LabOverride.ask(desc, restart ? 'Restart anyway' : 'Start anyway'); }, restart ? 'restart it' : 'start it');
         },
       }).then(function (res) { if (res) UI.toast('Coordinator requested.'); return res; });
@@ -274,7 +293,7 @@
     content.appendChild(h('div', { class: 'btn-row wrap' },
       h('button', {
         class: candidates.length ? 'btn' : 'btn primary', type: 'button', text: ended ? 'Restart the coordinator' : 'Start a new coordinator',
-        disabled: !p.coordinator_provider, onclick: function () { after(confirmStart(p, machines, ended)); },
+        onclick: function () { after(confirmStart(p, machines, ended)); },
       }),
       failure && PERMANENT_LAUNCH_FAILURE[failure.code] === true ? h('span', { class: 'note', text: 'The console will not retry it. Fix the cause, then restart it.' }) : null));
     content.appendChild(h('p', { class: 'note', text: p.coordinator_provider
@@ -625,7 +644,8 @@
       { name: 'subscription_ceiling_pct', label: 'Subscription ceiling (%)', type: 'number', min: 1, max: 100, value: p.subscription_ceiling_pct, help: 'No new launches when a provider’s window is above this.' },
       { name: 'coordinator_provider', label: 'New coordinator: provider', type: 'select', value: p.coordinator_provider || '', options: [['', 'Not set'], ['claude', 'Claude Code'], ['codex', 'Codex']],
         help: 'What “Start a new coordinator” on the project’s page starts. Saving these settings starts and stops nothing.' },
-      { name: 'coordinator_model', label: 'New coordinator: model', value: p.coordinator_model || '', placeholder: 'the CLI’s default' },
+      LL.modelField(p.coordinator_provider, p.coordinator_model, 'coordinator_model', 'coordinator_provider', 'New coordinator: model'),
+      LL.effortField(p.coordinator_provider, p.coordinator_effort, 'coordinator_effort', 'coordinator_provider', 'New coordinator: effort'),
       { name: 'coordinator_machine_id', label: 'New coordinator: machine', type: 'select', value: p.coordinator_machine_id || '', options: [['', 'The default machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'claude_permission_mode', label: 'Claude permission mode', type: 'select', value: p.claude_permission_mode, options: [['default', 'default'], ['acceptEdits', 'acceptEdits'], ['plan', 'plan'], ['bypassPermissions', 'bypassPermissions']] },
       { name: 'codex_permission_mode', label: 'Codex permission mode', type: 'select', value: p.codex_permission_mode, options: [['default', 'default'], ['full_auto', 'full_auto'], ['bypass', 'bypass']] },
@@ -664,7 +684,7 @@
       ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color']],
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
-      ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
+      ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
