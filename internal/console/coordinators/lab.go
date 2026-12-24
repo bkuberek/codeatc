@@ -112,7 +112,9 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 	}
 	req.LabLaunch = req.WithIssueAliases()
 	var reply protocol.LabLaunchReply
-	if c.owner {
+	if req.Queue {
+		reply, err = m.labQueueLaunch(ctx, c, req.LabLaunch)
+	} else if c.owner {
 		reply, err = m.ownerLaunch(ctx, req.LabLaunch)
 	} else {
 		reply, err = m.coordinatorLaunch(ctx, c, req.LabLaunch)
@@ -122,7 +124,7 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 	}
 	status := http.StatusOK
 	switch {
-	case reply.Status == protocol.LabAwaitingApproval:
+	case reply.Queued || reply.Status == protocol.LabAwaitingApproval:
 		status = http.StatusAccepted
 	case reply.Created:
 		status = http.StatusCreated
@@ -237,7 +239,7 @@ func (m *Module) repeatedLaunch(ctx context.Context, c caller, launchID string) 
 // launchedReply is the answer for a session a launch made.
 func (m *Module) launchedReply(ctx context.Context, s store.Session, created bool) (protocol.LabLaunchReply, error) {
 	reply := protocol.LabLaunchReply{
-		Status: protocol.LabLaunched, LaunchID: deref(s.LaunchID), LaneID: s.LaneID, Handle: s.Handle, ApprovalID: deref(s.ApprovalID),
+		Status: protocol.LabLaunched, MachineID: s.MachineID, LaunchID: deref(s.LaunchID), LaneID: s.LaneID, Handle: s.Handle, ApprovalID: deref(s.ApprovalID),
 		State: s.State, Generation: s.Generation, ExpiresAt: deref(s.LaunchExpiresAt), Created: created,
 	}
 	names, err := m.machineNames(ctx)

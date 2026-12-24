@@ -52,6 +52,9 @@ const (
 	EventProjectResumed         = "project.resumed"
 	EventProjectWorkersStopped  = "project.workers_stopped"
 
+	EventLaunchQueued   = "launch.queued"
+	EventLaunchDequeued = "launch.dequeued"
+
 	EventApprovalRequested = "approval.requested"
 	EventApprovalDecided   = "approval.decided"
 	EventApprovalExpired   = "approval.expired"
@@ -154,6 +157,9 @@ var catalog = []EventInfo{
 	entry[NoData](EventProjectPaused, WriterConsole, SubjectProject, ActorOwner),
 	entry[NoData](EventProjectResumed, WriterConsole, SubjectProject, ActorOwner),
 	entry[ProjectWorkersStopped](EventProjectWorkersStopped, WriterConsole, SubjectProject, ActorOwner),
+
+	entry[LaunchQueueEvent](EventLaunchQueued, WriterConsole, SubjectProject, ActorOwner, ActorSession),
+	entry[LaunchQueueEvent](EventLaunchDequeued, WriterConsole, SubjectProject, ActorOwner, ActorSession, ActorSystem),
 
 	entry[ApprovalRequested](EventApprovalRequested, WriterConsole, SubjectApproval, ActorSession),
 	entry[ApprovalDecided](EventApprovalDecided, WriterConsole, SubjectApproval, ActorOwner),

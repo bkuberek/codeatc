@@ -31,7 +31,8 @@ const coordinateUsage = `usage:
                                                               an allowlisted Codex setting (project_root_markers=.git,go.mod);
                                                               --role starts a session of an on-demand role instead, in
                                                               the role's home, on its machine and provider unless named,
-                                                              --for-lane naming the session whose work it serves
+                                                              --for-lane naming the session whose work it serves;
+                                                              --queue waits for room, --ttl 30m bounds the wait
   atc relaunch [--json] [--resume] [--launch-id <id>] <session> [<prompt>...]
                                                               relaunch an ended worker you launched (atc relaunch -h)
   atc stop [--kill] [--confirm-observed] [--json] <session>   stop a session
@@ -171,6 +172,8 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atc launch", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	var req protocol.LabLaunch
+	flags.BoolVar(&req.Queue, "queue", false, "queue if temporarily blocked")
+	flags.StringVar(&req.TTL, "ttl", "", "with --queue: 1m to 24h, default 30m")
 	flags.StringVar(&req.Machine, "machine", "", "the machine")
 	flags.StringVar(&req.Provider, "provider", "", "claude or codex")
 	flags.StringVar(&req.Project, "project", "", "the project's slug")

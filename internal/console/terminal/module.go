@@ -20,7 +20,8 @@ import (
 
 // Module is the terminal feature. Build one with New and list it among the console's modules.
 type Module struct {
-	expiries chan store.Terminal
+	queueLaunch func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)
+	expiries    chan store.Terminal
 
 	opts options
 
@@ -163,4 +164,9 @@ func clearDeadlines(w http.ResponseWriter) {
 	rc := http.NewResponseController(w)
 	_ = rc.SetReadDeadline(time.Time{})
 	_ = rc.SetWriteDeadline(time.Time{})
+}
+
+// SetQueueLaunch connects the coordinators queue to the browser launch route during registration.
+func (m *Module) SetQueueLaunch(fn func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)) {
+	m.queueLaunch = fn
 }

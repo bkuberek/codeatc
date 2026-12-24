@@ -1,5 +1,7 @@
 package coordinators
 
+import "context"
+
 // LaunchFailureReads is how many times the module read a coordinator's launch failure from the store.
 func LaunchFailureReads(m *Module) int64 { return m.failureReads.Load() }
 
@@ -16,3 +18,9 @@ func CommandsHeld(m *Module) int {
 	defer m.mu.Unlock()
 	return len(m.commandDue)
 }
+
+// RunLaunchQueue runs the queue with the store's injected clock.
+func RunLaunchQueue(ctx context.Context, m *Module) { m.runLaunchQueue(ctx) }
+
+// QueueableBlock exposes the allowlist for classification tests.
+func QueueableBlock(code string) bool { return queueableBlock(code) }

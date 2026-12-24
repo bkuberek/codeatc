@@ -898,7 +898,7 @@
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
     load();
-    return Live.watch({ types: ['project.', 'approval.', 'session.'], every: 30000 }, load);
+    return Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
   }
 
   function projectView(host, params) {
@@ -964,6 +964,7 @@
         API.sessions({ project: id, live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
         API.eventsFor('project', id).catch(function () { return []; }),
+        API.launchQueue({ project: id }),
       ]).then(function (r) {
         var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
         // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.
@@ -982,6 +983,8 @@
         head.appendChild(actions);
 
         U.clear(body);
+        var queued = root.LabLaunch.queuePanel(r[5].entries, load);
+        if (queued) body.appendChild(queued);
         if (approvals.length) body.appendChild(UI.panel('Waiting for your approval', root.LabControl.approvalList(approvals, ctx, load)));
         body.appendChild(root.LabRoles.panel(p, coordinatorPanel(p, sessions, machines, load), sessions, ctx.machines, load));
         sessionsList.setContext(ctx);
@@ -1024,7 +1027,7 @@
       });
     }
     load();
-    var stop = Live.watch({ types: ['project.', 'approval.', 'session.'], every: 30000 }, load);
+    var stop = Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
     return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
   }
 

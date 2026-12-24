@@ -204,6 +204,8 @@ Its data is the coordinator brief's (`.Name`, `.Slug`, `.Goal`, `.Repositories`,
 
 With `role`, the home, mode, provider, model and machine come from the role unless the call names them, subject to `coordinator_chooses` above for coordinator provider and model overrides; `repository`, `directory`, `branch` and `issue_ref` are `400 invalid` beside it, and `folder` and `folders` add to the role's. A launch without `role` launches a worker, as before. The coordinator's checks run in this order: it is a live coordinator (`403 forbidden`), the project is not at `manual` (`403 forbidden`), paused or under hands-off (`409 paused`), the role (above), the machine and its `atcd` (`409 roles_unsupported`), the options, the [limits](#limits), then the autonomy level. A supervised approval stores the role and `for_lane` in its request, and approving launches the role session; the inbox message says "a <provider> <role> session" for the role.
 
+On-demand launches also accept `queue` and `ttl` ([launch queue](./coordinators.md#launch-queue)). The role's machine and provider are resolved once before approval or queueing, including a random provider. A queued role session counts against neither `max_sessions` nor worker capacity until started. Retries recheck that the role remains on-demand and coordinator-startable, and recheck its current `max_sessions` and machine safeties.
+
 ## Routes
 
 The owner's, in the browser, as folders' are. `{role}` is a role's ID or slug within the project.

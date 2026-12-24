@@ -218,6 +218,7 @@
       { name: 'name', label: 'Session name', value: '', placeholder: p.slug + '-' + r.slug, help: 'Blank: its handle.' },
     ];
     if (r.lifecycle === 'on_demand') {
+      fields.push(root.LabLaunch.queueSection());
       var others = (sessions || []).filter(function (s) { return s.state !== 'ended' && s.role !== r.slug; });
       fields.push({ name: 'for_lane', label: 'For the session', type: 'select', value: '', options: [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })),
         help: 'The session whose work it serves, such as the worker whose pull request it reviews. The provider other is the one that session is not.' });
@@ -233,11 +234,13 @@
         if (v.prompt.trim()) body.prompt = v.prompt;
         if (v.name.trim()) body.name = v.name.trim();
         if (v.for_lane) body.for_lane = v.for_lane;
+        if (v.launch_queue && v.launch_queue.queue) { body.queue = true; body.ttl = v.launch_queue.ttl; }
         return root.LabOverride.attempt(function (override) {
           var req = Object.assign({}, body);
-          if (override) req.override = true;
+          if (override === 'queue') { req.queue = true; req.ttl = '30m'; }
+          else if (override) { req.override = true; delete req.queue; delete req.ttl; }
           return API.startRole(p.id, r.id, req);
-        }, function (desc) { return root.LabOverride.ask(desc, verb + ' anyway'); }, verb.toLowerCase() + ' it');
+        }, function (desc) { return root.LabOverride.ask(desc, verb + ' anyway', r.lifecycle === 'on_demand' && !body.queue); }, verb.toLowerCase() + ' it');
       },
     }).then(function (res) { if (res) UI.toast(r.name + ' requested.'); return res; });
   }

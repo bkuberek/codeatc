@@ -184,6 +184,7 @@ func (q *Queries) ListApprovals(ctx context.Context, f ApprovalFilter) ([]Approv
 
 // Decision is the owner's answer to an approval.
 type Decision struct {
+	Queue   *QueuedLaunch
 	Approve bool
 	By      string // owner login
 	Note    string
@@ -255,6 +256,19 @@ func (q *Queries) DecideApproval(ctx context.Context, id string, d Decision) (Ap
 			launched = &relaunched
 			return q.emit(ctx, OwnerActor(d.By), "approval.decided", Subject{SubjectApproval, id},
 				map[string]any{"state": ApprovalApproved, "note": nullString(d.Note), "resulting_lane_id": relaunched.LaneID})
+		}
+		if d.Approve && d.Queue != nil {
+			queued := *d.Queue
+			queued.LaunchID, queued.ProjectID, queued.ApprovalID = a.LaunchID, a.ProjectID, &a.ID
+			if _, err := q.QueueLaunch(ctx, queued); err != nil {
+				return err
+			}
+			out, err = q.settleApproval(ctx, a, ApprovalApproved, d.By, d.Note, "")
+			if err != nil {
+				return err
+			}
+			return q.emit(ctx, OwnerActor(d.By), "approval.decided", Subject{SubjectApproval, id},
+				map[string]any{"state": ApprovalApproved, "note": nullString(d.Note), "queue_id": queued.ID})
 		}
 		if d.Approve {
 			state = ApprovalApproved

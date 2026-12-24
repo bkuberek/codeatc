@@ -88,3 +88,13 @@ func (c *Client) LabSwitch(ctx context.Context, req protocol.LabSwitchRequest) (
 	err := c.do(ctx, call{method: http.MethodPost, path: c.machinePath("switches"), in: req, out: &out})
 	return out, err
 }
+
+// LabQueue forwards the authenticated launch queue list or cancellation.
+func (c *Client) LabQueue(ctx context.Context, req protocol.LabQueueRequest) (protocol.QueueReply, error) {
+	if err := req.Validate(); err != nil {
+		return protocol.QueueReply{}, protocol.Invalid("%s", err)
+	}
+	var out protocol.QueueReply
+	err := c.do(ctx, call{method: http.MethodPost, path: c.machinePath("launch-queue"), in: req, out: &out})
+	return out, err
+}

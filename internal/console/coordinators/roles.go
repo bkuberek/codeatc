@@ -431,7 +431,9 @@ func (m *Module) removeRole(w http.ResponseWriter, r *http.Request, owner consol
 // roleStart is what a launch of a role session names beyond the role: the owner's start, a coordinator's atc_launch
 // {role}, or the console's own restart (all empty).
 type roleStart struct {
-	resolvedProvider bool // approved provider was resolved before the approval was requested
+	Queue            bool   `json:"queue,omitempty"`
+	TTL              string `json:"ttl,omitempty"`
+	resolvedProvider bool   // approved provider was resolved before the approval was requested
 	// Prompt is the opening prompt: nil is the role brief (a restart repeats its last one), empty sends nothing.
 	Prompt *string `json:"prompt"`
 	// Task is a coordinator's prompt: it follows the role brief as the session's task.
@@ -729,6 +731,34 @@ func (m *Module) startRole(w http.ResponseWriter, r *http.Request, owner console
 	p, role, err := m.roleOf(r)
 	if err != nil {
 		return err
+	}
+	if _, err := protocol.QueueTTL(in.Queue, in.TTL); err != nil {
+		return protocol.Invalid("%s", err)
+	}
+	if in.Queue {
+		if role.Standing() || in.Override {
+			return protocol.Invalid("queue requires an on-demand role and no override")
+		}
+		m.queueMu.Lock()
+		defer m.queueMu.Unlock()
+		req, _, err := m.roleRequest(r.Context(), p, role, in)
+		if err != nil {
+			return err
+		}
+		raw, err := json.Marshal(in)
+		if err != nil {
+			return err
+		}
+		reply, err := m.submitQueue(r.Context(), queueRequest{Launch: req, Input: raw, TTL: in.TTL}, store.OwnerActor(owner.Login), nil, "", "")
+		if err != nil {
+			return err
+		}
+		status := http.StatusCreated
+		if reply.Queued {
+			status = http.StatusAccepted
+		}
+		protocol.WriteJSON(w, status, reply)
+		return nil
 	}
 	in.safety = terminal.OwnerSafety(in.Override)
 	s, err := m.StartRole(r.Context(), p, role, in, store.OwnerActor(owner.Login))

@@ -67,6 +67,7 @@ type Link interface {
 	// kill switches (coordinators.md, "Tools"; worker-protocol.md, "Coordination"). The POSTs carry the epoch in their
 	// body.
 	Hosts(ctx context.Context, epoch int64) (protocol.Hosts, error)
+	LabQueue(ctx context.Context, req protocol.LabQueueRequest) (protocol.QueueReply, error)
 	LabLaunch(ctx context.Context, req protocol.LabLaunchRequest) (protocol.LabLaunchReply, error)
 	LabStop(ctx context.Context, req protocol.LabStopRequest) (protocol.LabStopReply, error)
 	LabCommand(ctx context.Context, req protocol.LabCommandRequest) (protocol.LabCommandReply, error)

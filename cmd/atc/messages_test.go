@@ -348,7 +348,7 @@ func TestMCPServesTheTwoTools(t *testing.T) {
 	for _, tool := range answers[1]["result"].(map[string]any)["tools"].([]any) {
 		names = append(names, tool.(map[string]any)["name"].(string))
 	}
-	if strings.Join(names, ",") != "atc_send,atc_sessions,atc_hosts,atc_launch,atc_stop,atc_command,atc_screen,atc_answer,atc_project,atc_relaunch,atc_ask,atc_answer_request,atc_escalate,atc_cancel_request,atc_schedules,atc_progress" {
+	if strings.Join(names, ",") != "atc_send,atc_sessions,atc_queue,atc_unqueue,atc_hosts,atc_launch,atc_stop,atc_command,atc_screen,atc_answer,atc_project,atc_relaunch,atc_ask,atc_answer_request,atc_escalate,atc_cancel_request,atc_schedules,atc_progress" {
 		t.Errorf("tools = %v", names)
 	}
 
@@ -394,7 +394,7 @@ func TestMCPStartedAsLabListsTheOldNames(t *testing.T) {
 			t.Errorf("%s has no alias", name)
 		}
 	}
-	if len(names) != 32 {
+	if len(names) != 36 {
 		t.Errorf("%d tools: %v", len(names), names)
 	}
 	if text, isError := toolText(t, answers[2]); isError || !strings.Contains(text, "ropeshift-coordinator-1") {

@@ -41,6 +41,7 @@
     return {
       title: unreachable ? 'The machine is unreachable' : 'A machine safety blocks this',
       items: blocks.map(function (b) { return { code: b.code, label: label(b.code), message: b.message || label(b.code) }; }),
+      canQueue: blocks.length > 0 && blocks.every(function (b) { return ['memory_low', 'memory_pressure', 'disk_low', 'worker_cap', 'unreachable', 'no_capacity', 'no_report', 'labd_outdated'].indexOf(b.code) >= 0; }),
       canOverride: !!d.overridable && !unreachable && !outdated,
       note: note,
     };
@@ -54,6 +55,7 @@
       if (!blocked(err)) throw err;
       var desc = describe(err, what);
       return Promise.resolve(ask(desc)).then(function (anyway) {
+        if (anyway === 'queue' && desc.canQueue) return call('queue');
         if (anyway && desc.canOverride) return call(true);
         throw err;
       });
@@ -78,13 +80,16 @@
 
   // ask opens the dialog that names each block, with "Launch anyway" when the owner may, and answers whether they
   // chose it.
-  function ask(desc, submit) {
+  function ask(desc, submit, allowQueue) {
     var UI = root.LabUI, h = root.LabUtil.h;
     var intro = h('div', null,
       h('ul', { class: 'override-blocks' }, desc.items.map(function (b) { return h('li', null, h('strong', { text: b.label + ': ' }), b.message); })),
       desc.note ? h('p', { class: 'note', text: desc.note }) : null);
-    if (!desc.canOverride) return UI.notice(desc.title, intro).then(function () { return false; });
-    return UI.form({ title: desc.title, intro: intro, submit: submit || 'Launch anyway', danger: true, fields: [] }).then(function (res) { return !!res; });
+    if (!desc.canOverride && !(allowQueue && desc.canQueue)) return UI.notice(desc.title, intro).then(function () { return false; });
+    return UI.form({ title: desc.title, intro: intro, submit: desc.canOverride ? (submit || 'Launch anyway') : 'Queue it', danger: desc.canOverride, fields: [],
+      extraActions: desc.canOverride && allowQueue && desc.canQueue ? [{ label: 'Queue it', value: 'queue' }] : [],
+      onSubmit: function (v) { return v.action === 'queue' || !desc.canOverride ? 'queue' : true; },
+    }).then(function (res) { return res || false; });
   }
 
   var O = { LABELS: LABELS, label: label, blocked: blocked, describe: describe, attempt: attempt, launchedOver: launchedOver, summary: summary, ask: ask };

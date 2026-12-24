@@ -15,6 +15,7 @@ import (
 func (d *daemon) registerCoordinatorRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET "+localapi.PathHosts, d.localHosts)
 	mux.HandleFunc("POST "+localapi.PathLaunch, d.localLaunch)
+	mux.HandleFunc("POST "+localapi.PathQueue, d.localQueue)
 	mux.HandleFunc("POST "+localapi.PathRelaunch, d.localRelaunch)
 	mux.HandleFunc("POST "+localapi.PathStop, d.localStop)
 	mux.HandleFunc("POST "+localapi.PathCommand, d.localCommand)
@@ -139,7 +140,7 @@ func (d *daemon) localLaunch(w http.ResponseWriter, r *http.Request) {
 		return d.loop.link.LabLaunch(ctx, protocol.LabLaunchRequest{Epoch: epoch, From: from, LabLaunch: in})
 	}, func(reply protocol.LabLaunchReply) int {
 		switch {
-		case reply.Status == protocol.LabAwaitingApproval:
+		case reply.Queued || reply.Status == protocol.LabAwaitingApproval:
 			return http.StatusAccepted
 		case reply.Created:
 			return http.StatusCreated
@@ -225,4 +226,11 @@ func (d *daemon) localSwitch(w http.ResponseWriter, r *http.Request) {
 		}
 		return d.loop.link.LabSwitch(ctx, protocol.LabSwitchRequest{Epoch: epoch, From: from, LabSwitch: in})
 	}, ok)
+}
+
+func (d *daemon) localQueue(w http.ResponseWriter, r *http.Request) {
+	var in protocol.LabQueue
+	forward(d, w, r, &in, func(ctx context.Context, from protocol.SendFrom, epoch int64) (protocol.QueueReply, error) {
+		return d.loop.link.LabQueue(ctx, protocol.LabQueueRequest{Epoch: epoch, From: from, LabQueue: in})
+	}, func(protocol.QueueReply) int { return http.StatusOK })
 }

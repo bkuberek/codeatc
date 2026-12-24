@@ -129,6 +129,8 @@
     eventStreamURL: '/v1/events/stream',
 
     // --- terminal (terminal.md) ---
+    launchQueue: function (filters) { return get('/v1/launch-queue', filters); },
+    unqueue: function (id) { return request('DELETE', '/v1/launch-queue/' + enc(id)); },
     launch: function (req) { return post('/v1/launches', req); },
     stop: function (lane, req) { return post('/v1/sessions/' + enc(lane) + '/stop', req); },
     removeWorktree: function (lane, force) { return post('/v1/sessions/' + enc(lane) + '/worktree/remove', { force: !!force }); },

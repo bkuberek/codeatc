@@ -92,3 +92,13 @@ func (c *Client) Switch(ctx context.Context, in protocol.LabSwitch) (protocol.Sw
 	err := c.Call(ctx, http.MethodPost, PathSwitch, in, &out)
 	return out, err
 }
+
+// PathQueue lists or cancels launches through the authenticated local daemon.
+const PathQueue = "/launch-queue"
+
+// Queue lists launches; ID selects cancellation instead.
+func (c *Client) Queue(ctx context.Context, in protocol.LabQueue) (protocol.QueueReply, error) {
+	var out protocol.QueueReply
+	err := c.Call(ctx, http.MethodPost, PathQueue, in, &out)
+	return out, err
+}

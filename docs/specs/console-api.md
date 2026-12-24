@@ -287,6 +287,10 @@ The owner's routes that start a process (`POST /v1/launches`, `POST /v1/sessions
 
 The console computes what a launch needs. The repository's checkout path on the machine is the stored one or the default below the home volume of the machine's last report. A worktree is `<home>/development/.worktrees/<project slug>/<repository slug>/<lane id>`, so the worktrees of two repositories of a project never meet, on the branch of the request, else the tracker's branch for the issue (`lab/<issue_ref>` for `none` and `beads`), else `lab/<lane id in lowercase>`, from `origin/<the repository's default branch>`. A project with no repository takes no launch (`400 invalid`). A worktree launch on a machine that has not reported its home is refused with `400 invalid`. The launch is stored with its pending session, and appears in the machine's desired state until `atcd` reports `session.launch_started` or `session.launch_failed`. The limits and autonomy checks of coordinators ([coordinators.md](./coordinators.md#limits)) are the coordinators feature's, applied before it calls the launch.
 
+The [launch queue](./coordinators.md#launch-queue) adds optional `queue` and `ttl` to `POST /v1/launches`. Queued launches answer `202` with `queued`, `queue_id`, one-based machine `position`, `expires_at` (epoch milliseconds), and `reasons` (code/message objects). `GET /v1/launch-queue?project=&machine=` lists queued entries; `DELETE /v1/launch-queue/{id}` cancels one. Filters accept project ID or slug and machine ID or name. The owner may cancel any entry.
+
+The launch form offers **Queue it if it cannot start now** and TTL choices 15m, 30m (default), 1h, 4h, and 24h. A `launch_blocked` dialog offers **Queue it** beside **Launch anyway** when its reasons are queueable. Project and machine pages show **Queued launches** only when nonempty: label (name or prompt first line), machine, launcher, waiting since, expiry, last reasons, and Cancel. Phone cards stack the fields. Queue events refresh these panels.
+
 ## Terminals
 
 | Route | Does |

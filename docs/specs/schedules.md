@@ -60,6 +60,8 @@ Each kind takes only its own fields (another is `400 invalid`), and the owner ne
 
 `POST /v1/launches`, `POST /v1/messages`, `POST /v1/projects/{project}/coordinator` and `POST /v1/sessions/{lane_id}/relaunch` call the same functions. The reads that guard an invariant run on the firing's transaction: hands-off, the paused project, the project limits, the running coordinator or lane, and the claim. The A2 forms the actions reuse read the rows they only resolve (the machine, the project, the repository, the conversation's holder) through the pool, and write on the transaction. That is safe because every write transaction takes the events lock first ([data-model.md](./data-model.md#event-ordering)): while a firing holds it, no other write commits, so a pool read sees the state the firing's transaction sees, but for the firing's own writes, which those reads do not depend on. A resume that races the owner's relaunch of the same lane therefore runs after it or before it, never beside it: the second finds the lane live and is refused or skipped, and `atcd`'s `conversation_in_use` check stays behind it.
 
+The opt-in [launch queue](./coordinators.md#launch-queue) is for direct owner and coordinator launches. Schedule actions do not accept `queue` or `ttl` in this release. Their `limit_reached` skips and pending desired-state launches retain the behavior below; a schedule never silently enqueues a skipped launch.
+
 ## Gates
 
 Before it performs an action, a run checks, in this order, and records the first that blocks as a skip:

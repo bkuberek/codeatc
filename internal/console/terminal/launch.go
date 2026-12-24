@@ -52,6 +52,8 @@ func ValidateIssue(kind, issue string) error {
 // LaunchRequest is what the owner, or a coordinator on the owner's behalf, asks for to start a managed session
 // (requirement R5). Only Machine, Project and Provider are required.
 type LaunchRequest struct {
+	Queue bool   `json:"queue,omitempty"`
+	TTL   string `json:"ttl,omitempty"`
 	// LaunchID makes the request idempotent: a retry with the same ID and the same request answers with the
 	// session it made, and with another request it is refused (terminal.md, "Failure cases"). It is generated when absent.
 	LaunchID string `json:"launch_id,omitempty"`
@@ -516,6 +518,29 @@ func (m *Module) postLaunch(w http.ResponseWriter, r *http.Request, owner consol
 	}
 	req := body.LaunchRequest
 	req.Safety = OwnerSafety(body.Override)
+	if _, err := protocol.QueueTTL(req.Queue, req.TTL); err != nil {
+		return protocol.Invalid("%s", err)
+	}
+	if req.Queue {
+		if body.Override {
+			return protocol.Invalid("queue and override cannot be combined")
+		}
+		if m.queueLaunch == nil {
+			return protocol.Invalid("launch queue is unavailable")
+		}
+		reply, err := m.queueLaunch(r.Context(), req, store.OwnerActor(owner.Login))
+		if err != nil {
+			return err
+		}
+		status := http.StatusCreated
+		if reply.Queued {
+			status = http.StatusAccepted
+		} else if !reply.Created {
+			status = http.StatusOK
+		}
+		protocol.WriteJSON(w, status, reply)
+		return nil
+	}
 	launched, err := m.Launch(r.Context(), req, store.OwnerActor(owner.Login))
 	if err != nil {
 		return err

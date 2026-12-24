@@ -283,6 +283,8 @@ The checks, in this order: the owner's session and the Origin; the body (`400 in
 
 The link shows both ways: the new lane's page says "Resumed from `<handle>`" with a link, and the observed lane's page says "Resumed here as `<handle>`" for each lane resumed from it ([console-api.md](./console-api.md#web-ui)). A lane resumed from an observed session that the owner adopts as a coordinator and releases goes back to `driven` ([coordinators.md](./coordinators.md#how-the-console-applies-this)).
 
+Queue-enabled launches use the [launch queue](./coordinators.md#launch-queue) before creating a pending session. `queue` is a boolean, and `ttl` a duration. A queued response is `202` with its queue ID, position, expiry, and blocking reasons. TTL bounds waiting for room; the existing pending-launch expiry starts only when dequeued. Queue requests validate paths and options before checking capacity and never carry an owner override. CLI launches with `--queue` check safeties even though legacy CLI launches without it remain pending as before.
+
 ## Owner override
 
 A machine's safeties keep launches off a machine that cannot carry them: `atcd` reports no capacity (below its 4 GiB memory floor, memory pressure, a full disk, no tmux) and takes no launch while it does, and the console counts each machine's workers against its cap. The owner could start the CLI from a shell anyway, so the console lets the owner launch over them from the browser, after saying which ones block.

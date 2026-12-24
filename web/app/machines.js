@@ -169,7 +169,7 @@
 
     function load() {
       if (editing) return Promise.resolve();
-      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; })]).then(function (r) {
+      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id })]).then(function (r) {
         var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
         var now = Date.now();
         U.clear(head);
@@ -199,6 +199,8 @@
           ['Joined', U.clock(m.created_at)],
           ['Revoked', m.revoked_at ? U.clock(m.revoked_at) : ''],
         ])));
+        var queued = root.LabLaunch.queuePanel(r[5].entries, load);
+        if (queued) rows.appendChild(queued);
         rows.appendChild(terminalPanel(m, r[3].terminals, load));
         rows.appendChild(UI.panel('Live sessions', UI.table([
           { label: 'State', cell: function (s) { return UI.stateBadge(s.state); } },
@@ -220,7 +222,7 @@
       });
     }
     load();
-    var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.'], every: 30000 }, load);
+    var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.', 'launch.'], every: 30000 }, load);
     return function () { stop(); if (stats) stats.stop(); };
   }
 

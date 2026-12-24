@@ -49,6 +49,7 @@ const usage = `usage:
   atc request answer | escalate | cancel          answer, pass on or cancel an owner request (atc request --help)
   atc progress [--item <id>] [--state <s>] <note> say which item you work on, for the Work view (atc progress --help)
   atc hosts | launch | stop | command | screen | answer | project   the coordinator tools (atc hosts --help lists them)
+  atc queue [--project p] | unqueue <id>           list or cancel queued launches
   atc schedule list | show                        read the owner's schedules (atc schedule --help)
   atc pause | resume | stop-workers | hands-off   the owner's kill switches
   atc mcp                                         serve the MCP tools on standard input and output
@@ -84,6 +85,8 @@ func run(args []string, in io.Reader, stdout, stderr io.Writer, now func() time.
 		return request(args[1:], stdout, stderr)
 	case "progress":
 		return progress(args[1:], stdout, stderr)
+	case "queue", "unqueue":
+		return queueCommand(args, stdout, stderr)
 	case "schedule":
 		return scheduleCommand(args[1:], stdout, stderr, now())
 	case "mcp":

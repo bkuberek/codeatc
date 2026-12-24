@@ -214,6 +214,33 @@
     return out;
   }
 
+  function queueSection() {
+    var checkbox = h('input', { type: 'checkbox', 'aria-label': 'Queue it if it cannot start now' });
+    var ttl = h('select', { 'aria-label': 'Queue TTL' }, ['15m', '30m', '1h', '4h', '24h'].map(function (value) { return h('option', { value: value, text: value }); }));
+    ttl.value = '30m'; ttl.disabled = true;
+    checkbox.addEventListener('change', function () { ttl.disabled = !checkbox.checked; });
+    return { name: 'launch_queue', type: 'custom', label: '',
+      node: h('div', { class: 'field launch-queue-option' }, h('label', { class: 'checkbox-label' }, checkbox, ' Queue it if it cannot start now'),
+        h('label', null, 'Maximum wait ', ttl)),
+      get: function () { return { queue: checkbox.checked, ttl: ttl.value }; } };
+  }
+
+  function queuePanel(entries, reload) {
+    if (!entries || !entries.length) return null;
+    return UI.panel('Queued launches', UI.table([
+      { label: 'Launch', cls: 'main', cell: function (e) { return e.label; } },
+      { label: 'Machine', cell: function (e) { return e.machine; } },
+      { label: 'Requested by', cell: function (e) { return e.requested_by; } },
+      { label: 'Waiting since', cell: function (e) { return U.clock(e.created_at); } },
+      { label: 'Expires in', cell: function (e) { return Math.max(0, Math.ceil((e.expires_at - Date.now()) / 60000)) + 'm (' + U.clock(e.expires_at) + ')'; } },
+      { label: 'Last reasons', cell: function (e) { return (e.last_reasons || []).map(function (r) { return r.message; }).join('; '); } },
+      { label: '', cell: function (e) { return h('button', { class: 'btn small danger-text', text: 'Cancel', type: 'button', 'aria-label': 'Cancel queued ' + e.label,
+        onclick: function () { UI.run(API.unqueue(e.id), 'Queued launch canceled.').then(reload); } }); } },
+    ], entries));
+  }
+
+  L.queueSection = queueSection;
+  L.queuePanel = queuePanel;
   L.optionsSection = optionsSection;
   L.resumeHereDialog = resumeHereDialog;
   L.resumeLinks = resumeLinks;

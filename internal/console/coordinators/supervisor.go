@@ -23,8 +23,10 @@ func (m *Module) loop(ctx context.Context) {
 	ticker := time.NewTicker(m.tick)
 	defer ticker.Stop()
 	for {
+		wake := m.hub.Wait()
 		m.superviseAll(ctx)
 		select {
+		case <-wake:
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
@@ -39,6 +41,7 @@ func (m *Module) loop(ctx context.Context) {
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
+	m.runLaunchQueue(ctx)
 	m.typeSelfCommands(ctx)
 	m.loadCommands(ctx)
 	if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {

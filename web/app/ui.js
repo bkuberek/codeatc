@@ -133,11 +133,15 @@
         confirmInput.addEventListener('input', function () { submit.disabled = confirmInput.value.trim() !== spec.confirmText.expect; });
       }
       body.appendChild(error);
-      body.appendChild(h('div', { class: 'actions' }, cancel, submit));
+      var actions = h('div', { class: 'actions' }, cancel);
+      (spec.extraActions || []).forEach(function (action) { actions.appendChild(h('button', { type: 'submit', class: 'btn', text: action.label, value: action.value })); });
+      actions.appendChild(submit);
+      body.appendChild(actions);
 
       body.addEventListener('submit', function (e) {
         e.preventDefault();
         var values = readValues(inputs);
+        if (spec.extraActions && e.submitter) values.action = e.submitter.value || 'submit';
         error.textContent = '';
         body.querySelectorAll('.field-error').forEach(function (shown) { shown.remove(); });
         body.querySelectorAll('[aria-invalid]').forEach(function (n) { n.removeAttribute('aria-invalid'); });
