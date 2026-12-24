@@ -6,11 +6,13 @@ import (
 	"database/sql"
 	"embed"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io/fs"
 	"regexp"
 	"slices"
 	"strconv"
+	"strings"
 )
 
 //go:embed migrations/postgres/*.sql migrations/sqlite/*.sql
@@ -191,7 +193,20 @@ func appliedMigrations(ctx context.Context, db dbtx) (map[int]appliedMigration, 
 // applyMigration runs one file and records it in a single transaction. Exec
 // without arguments uses the simple protocol, so a file may hold many
 // statements, including function bodies.
-func (s *Store) applyMigration(ctx context.Context, raw *sql.Conn, m migration) error {
+func (s *Store) applyMigration(ctx context.Context, raw *sql.Conn, m migration) (result error) {
+	// SQLite cannot change a CHECK in place. Rebuild migrations disable foreign keys outside
+	// their transaction so dropping the parent cannot clear incoming references.
+	rebuild := s.dialect.name == "sqlite" && strings.HasPrefix(m.sql, "-- sqlite-rebuild:")
+	if rebuild {
+		if _, err := raw.ExecContext(ctx, "PRAGMA foreign_keys = OFF"); err != nil {
+			return err
+		}
+		defer func() {
+			if _, err := raw.ExecContext(context.WithoutCancel(ctx), "PRAGMA foreign_keys = ON"); err != nil {
+				result = errors.Join(result, fmt.Errorf("store: restore SQLite foreign keys: %w", err))
+			}
+		}()
+	}
 	err := func() error {
 		tx, err := raw.BeginTx(ctx, nil)
 		if err != nil {
@@ -207,6 +222,23 @@ func (s *Store) applyMigration(ctx context.Context, raw *sql.Conn, m migration) 
 			"INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES ($1, $2, $3, $4)",
 			m.version, m.name, m.checksum, s.nowMs()); err != nil {
 			return err
+		}
+		if rebuild {
+			rows, err := tx.QueryContext(ctx, "PRAGMA foreign_key_check")
+			if err != nil {
+				return err
+			}
+			invalid := rows.Next()
+			checkErr := rows.Err()
+			if err := rows.Close(); err != nil {
+				return err
+			}
+			if checkErr != nil {
+				return checkErr
+			}
+			if invalid {
+				return fmt.Errorf("foreign key violation after SQLite table rebuild")
+			}
 		}
 		return tx.Commit()
 	}()

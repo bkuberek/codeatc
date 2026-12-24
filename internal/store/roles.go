@@ -29,6 +29,7 @@ type Role struct {
 	Model               string   `db:"model"`
 	MaxSessions         int      `db:"max_sessions"`
 	CoordinatorMayStart bool     `db:"coordinator_may_start"`
+	CoordinatorChooses  bool     `db:"coordinator_chooses"`
 	Reviews             bool     `db:"reviews"`
 	FolderIDs           []string `db:"folder_ids"`
 	// LaneID is a standing role's current session, and Adopted says the owner adopted it: the console writes them.
@@ -39,7 +40,7 @@ type Role struct {
 }
 
 const roleCols = `id, project_id, slug, name, description, instructions, lifecycle, home_kind, home_id, mode, machine_id,
-  provider, model, max_sessions, coordinator_may_start, reviews, folder_ids, lane_id, adopted, created_at, updated_at`
+  provider, model, max_sessions, coordinator_may_start, coordinator_chooses, reviews, folder_ids, lane_id, adopted, created_at, updated_at`
 
 // Standing says whether the role keeps one session running, restarted as the coordinator is.
 func (r Role) Standing() bool { return r.Lifecycle == protocol.LifecycleStanding }
@@ -60,6 +61,7 @@ type NewRole struct {
 	Provider            string
 	Model               string
 	MaxSessions         int
+	CoordinatorChooses  bool
 	CoordinatorMayStart *bool
 	Reviews             bool
 	FolderIDs           []string
@@ -79,6 +81,7 @@ type RoleUpdate struct {
 	Provider            *string
 	Model               *string
 	MaxSessions         *int
+	CoordinatorChooses  *bool
 	CoordinatorMayStart *bool
 	Reviews             *bool
 	FolderIDs           *[]string
@@ -115,7 +118,9 @@ func checkRoleShape(r Role) error {
 	case r.HomeKind == protocol.HomeFolder && r.Mode != protocol.ModeDirectory:
 		return protocol.Invalid("a role whose home is a folder runs in the folder (mode directory)")
 	case !protocol.ValidRoleProvider(r.Provider):
-		return protocol.Invalid("a role's provider is claude, codex or other")
+		return protocol.Invalid("a role's provider is claude, codex, other or random")
+	case r.Standing() && r.CoordinatorChooses:
+		return protocol.Invalid("coordinator_chooses is only valid for on-demand roles; clear it before changing to standing")
 	case r.MaxSessions < 1 || r.MaxSessions > protocol.MaxRoleSessions:
 		return protocol.Invalid("a role's max_sessions is from 1 to %d", protocol.MaxRoleSessions)
 	case len(r.FolderIDs) > protocol.MaxLaunchFolders:
@@ -182,7 +187,7 @@ func (q *Queries) CreateRole(ctx context.Context, projectID string, n NewRole, b
 		ID: n.ID, ProjectID: projectID, Slug: n.Slug, Name: strings.TrimSpace(n.Name), Description: strings.TrimSpace(n.Description),
 		Instructions: strings.TrimSpace(n.Instructions), Lifecycle: n.Lifecycle, HomeKind: n.HomeKind, HomeID: n.HomeID, Mode: n.Mode,
 		MachineID: nullString(n.MachineID), Provider: n.Provider, Model: strings.TrimSpace(n.Model), MaxSessions: n.MaxSessions,
-		CoordinatorMayStart: n.CoordinatorMayStart == nil || *n.CoordinatorMayStart, Reviews: n.Reviews, FolderIDs: nonNil(n.FolderIDs),
+		CoordinatorMayStart: n.CoordinatorMayStart == nil || *n.CoordinatorMayStart, CoordinatorChooses: n.CoordinatorChooses, Reviews: n.Reviews, FolderIDs: nonNil(n.FolderIDs),
 	}
 	if r.Mode == "" {
 		r.Mode = protocol.ModeCheckout
@@ -233,17 +238,17 @@ func (q *Queries) CreateRole(ctx context.Context, projectID string, n NewRole, b
 		now := q.nowMs()
 		out, err = queryOne[Role](ctx, q.db, `
 INSERT INTO project_roles (id, project_id, slug, name, description, instructions, lifecycle, home_kind, home_id, mode,
-  machine_id, provider, model, max_sessions, coordinator_may_start, reviews, folder_ids, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $18)
+  machine_id, provider, model, max_sessions, coordinator_may_start, coordinator_chooses, reviews, folder_ids, created_at, updated_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $19)
 RETURNING `+roleCols, r.ID, projectID, r.Slug, r.Name, r.Description, r.Instructions, r.Lifecycle, r.HomeKind, r.HomeID, r.Mode,
-			r.MachineID, r.Provider, r.Model, r.MaxSessions, r.CoordinatorMayStart, r.Reviews, r.FolderIDs, now)
+			r.MachineID, r.Provider, r.Model, r.MaxSessions, r.CoordinatorMayStart, r.CoordinatorChooses, r.Reviews, r.FolderIDs, now)
 		if err != nil {
 			return fmt.Errorf("store: create role: %w", mapErr(err))
 		}
 		data := map[string]any{
 			"role_id": out.ID, "slug": out.Slug, "name": out.Name, "lifecycle": out.Lifecycle, "home_kind": out.HomeKind,
 			"home_id": out.HomeID, "mode": out.Mode, "provider": out.Provider, "machine_id": out.MachineID, "model": out.Model,
-			"max_sessions": out.MaxSessions, "coordinator_may_start": out.CoordinatorMayStart, "reviews": out.Reviews,
+			"max_sessions": out.MaxSessions, "coordinator_may_start": out.CoordinatorMayStart, "coordinator_chooses": out.CoordinatorChooses, "reviews": out.Reviews,
 			"folder_ids": out.FolderIDs, "description_bytes": len(out.Description), "instructions_bytes": len(out.Instructions),
 		}
 		return q.emit(ctx, OwnerActor(by), protocol.EventRoleCreated, Subject{SubjectProject, projectID}, data)
@@ -342,6 +347,10 @@ func (q *Queries) UpdateRole(ctx context.Context, id string, u RoleUpdate, by st
 		if u.CoordinatorMayStart != nil && *u.CoordinatorMayStart != cur.CoordinatorMayStart {
 			next.CoordinatorMayStart = *u.CoordinatorMayStart
 			set("coordinator_may_start", true, next.CoordinatorMayStart, next.CoordinatorMayStart)
+		}
+		if u.CoordinatorChooses != nil && *u.CoordinatorChooses != cur.CoordinatorChooses {
+			next.CoordinatorChooses = *u.CoordinatorChooses
+			set("coordinator_chooses", true, next.CoordinatorChooses, next.CoordinatorChooses)
 		}
 		if u.Reviews != nil && *u.Reviews != cur.Reviews {
 			next.Reviews = *u.Reviews

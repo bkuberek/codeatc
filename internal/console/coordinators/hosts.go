@@ -223,7 +223,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	for _, r := range roles[p.ID] {
 		pr := protocol.ProjectRole{
 			Slug: r.Slug, Name: r.Name, Description: r.Description, Address: r.Address, Lifecycle: r.Lifecycle, Home: r.Home,
-			Provider: r.Provider, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
+			Provider: r.Provider, Model: r.Model, CoordinatorChooses: r.CoordinatorChooses, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, Reviews: r.Reviews,
 			Sessions: []protocol.ProjectRoleSession{},
 		}
 		for _, s := range r.Sessions {

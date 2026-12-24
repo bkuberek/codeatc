@@ -297,9 +297,32 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 			// On the radar the owner items are squares, and the legend says so.
 			eval(`document.querySelector('.work-head [data-mode="radar"]').click()`)
+			eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-reading').open = true`)
 			wait(".radar-legend .rl-square")
 			shot("radar", true)
 			eval(`document.querySelector('.work-head [data-mode="board"]').click()`)
+			// Closed by the owner, the strip stays closed after a reload; opened again, it stays open.
+			until := func(cond string) {
+				t.Helper()
+				for i := 0; read(`String(!!(`+cond+`))`) != "true"; i++ {
+					if i == 100 {
+						t.Fatalf("never true: %s", cond)
+					}
+					_ = chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
+				}
+			}
+			wait("details.work-owner > summary")
+			eval(`document.querySelector('details.work-owner > summary').click()`)
+			until(`!document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'closed'`)
+			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
+				t.Fatal(err)
+			}
+			wait("details.work-owner > summary")
+			if got := read(`String(document.querySelector('details.work-owner').open)`); got != "false" {
+				t.Errorf("the strip after a reload: open = %s, want closed", got)
+			}
+			eval(`document.querySelector('details.work-owner > summary').click()`)
+			until(`document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'open'`)
 			mu.Lock()
 			defer mu.Unlock()
 			if len(errs) > 0 {

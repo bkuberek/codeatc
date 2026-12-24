@@ -67,9 +67,10 @@ type Item struct {
 type Role struct {
 	Slug, Name, Description string
 	Lifecycle               string // standing or on_demand
-	Provider                string // claude, codex or other
+	Provider                string // claude, codex, other or random
 	Machine                 string
 	Reviews                 bool
+	CoordinatorChooses      bool
 }
 
 // Project is one invented project.
@@ -98,7 +99,7 @@ var Projects = []Project{
 		},
 		Folders: []Folder{{Slug: "notes", Name: "Harbor notes", Purpose: "notes", Description: "Design notes and the release log, shared by every session of the project.", Access: "write", Machines: []string{"orion", "vega", "atlas"}, Files: harborNotes}},
 		Roles: []Role{
-			{Slug: "reviewer", Name: "Reviewer", Description: "Reviews every pull request with the provider that did not write it.", Lifecycle: "on_demand", Provider: "other", Reviews: true},
+			{Slug: "reviewer", Name: "Reviewer", Description: "Reviews every pull request with the provider that did not write it.", Lifecycle: "on_demand", Provider: "other", CoordinatorChooses: true, Reviews: true},
 			{Slug: "planner", Name: "Planner", Description: "Keeps the backlog groomed and splits epics into issues.", Lifecycle: "standing", Provider: "claude", Machine: "lyra"},
 		},
 		Items: []Item{
@@ -150,7 +151,7 @@ var Projects = []Project{
 		Description: "A static site generator for documentation, written in Rust.",
 		Autonomy:    "supervised", CoordinatorMachine: "vega", CoordinatorProvider: "codex",
 		Repos: []Repo{{Slug: "quill", Name: "quill", URL: "git@github.com:example/quill.git", Machines: []string{"vega", "kepler", "orion"}, Files: quillFiles}},
-		Roles: []Role{{Slug: "planner", Name: "Planner", Description: "Writes the release plan and keeps the task files current.", Lifecycle: "on_demand", Provider: "claude", Machine: "orion"}},
+		Roles: []Role{{Slug: "planner", Name: "Planner", Description: "Writes the release plan and keeps the task files current.", Lifecycle: "on_demand", Provider: "random", CoordinatorChooses: true, Machine: "orion"}},
 		Items: []Item{
 			{ID: "Q-5", Title: "Incremental rebuilds", State: "done", Age: 9, Closed: 3},
 			{ID: "Q-7", Title: "Search index in WebAssembly", State: "in_progress", Age: 4, Assignee: "quill-worker-1"},

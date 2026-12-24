@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/chromedp/cdproto/cdp"
+	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	cdpruntime "github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
@@ -229,7 +230,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 		name          string
 		width, height int64
 		mobile        bool
-	}{{"desk", 1440, 1000, false}, {"phone", 390, 844, true}} {
+	}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
 		t.Run(size.name, func(t *testing.T) {
 			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 				chromedp.WindowSize(int(size.width), int(size.height)))
@@ -259,6 +260,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				emulate = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateScale(2))
 			}
 			if err := chromedp.Do(ctx, emulate, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
+				if _, err := cdp.Call(ctx, t, emulation.SetCPUThrottlingRate, emulation.SetCPUThrottlingRateParams{Rate: 4}); err != nil {
+					return err
+				}
 				_, err := cdp.Call(ctx, t, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
 					Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 				return err
@@ -289,6 +293,23 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					}
 					mu.Lock()
 					t.Fatalf("waiting for %s: %v\npage: %s\nwork requests: %q\nerrors: %q", sel, err, text, paths, errs)
+				}
+			}
+			waitFor := func(js string) {
+				t.Helper()
+				deadline := time.Now().Add(20 * time.Second)
+				for {
+					ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool]("Boolean("+js+")"))
+					if err != nil {
+						t.Fatal(err)
+					}
+					if ok {
+						return
+					}
+					if time.Now().After(deadline) {
+						t.Fatalf("waiting for %s", js)
+					}
+					time.Sleep(50 * time.Millisecond)
 				}
 			}
 			// settle waits until no animation runs, so a shot never catches a dialog mid-transition.
@@ -462,8 +483,69 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if err != nil || rl.Options != len(taskFiles) || !strings.HasPrefix(rl.Caption, fmt.Sprintf("%d items in ", len(taskFiles))) || !rl.Pressed {
 				t.Errorf("the radar = %+v, %v", rl, err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
+			waitFor(`document.querySelector('.radar-toolbar .work-filters') && document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
+			if size.width >= 1100 {
+				waitFor(`(() => { var f = document.querySelector('.radar-frame').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return Math.abs(s.left-f.left) < 2 && p.width >= 350 && p.right <= f.right + 1 && s.bottom <= innerHeight - 20; })()`)
+			}
+			waitFor(`document.querySelectorAll('.radar-item').length === ` + fmt.Sprint(len(taskFiles)))
+			if size.mobile {
+				waitFor(`document.querySelector('.work-head').getBoundingClientRect().height < 180`)
+			}
+
+			if groups, err := chromedp.Run(ctx, chromedp.Evaluate[string](`Array.from(document.querySelectorAll('.radar-item-group')).map(g => g.dataset.state).join(',')`)); err != nil || groups != "in_review,in_progress,blocked,todo,backlog,done,unknown" {
+				t.Errorf("Items state order = %q, %v", groups, err)
+			}
+			waitFor(`document.querySelector('.radar-item [role=progressbar]') && document.querySelector('.radar-item-session')`)
+			waitFor(`document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
+			if size.name == "wide" {
+				waitFor(`document.querySelector('.radar-panel-wide .radar-items[open]') && getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2`)
+			} else {
+				waitFor(`!document.querySelector('.radar-panel-wide') && !document.querySelector('.radar-items').open`)
+			}
+			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
+			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`)
+			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
+			eval(`document.querySelector('.radar-scope').focus()`)
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
 				t.Fatal(err)
+			}
+			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-scope [aria-selected=true]').textContent.split(',')[0]`)
+			shot("radar-collapsed")
+			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
+			wait(".radar-toolbar-controls .work-filters")
+			shot("radar-open")
+			if size.name != "wide" {
+				eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-items').open = true`)
+				waitFor(`JSON.parse(localStorage.getItem('lab-ui-project-work-radar')).items === true`)
+				eval(`(() => { var p = document.querySelector('.radar-panel'), i = document.querySelector('.radar-items'); p.scrollTop += i.getBoundingClientRect().top - p.getBoundingClientRect().top - 12; })()`)
+				shot("radar-items")
+				eval(`document.querySelector('.radar-panel').scrollTop = 0`)
+			}
+
+			// A shared state filter narrows the radar and changes the active-filter badge.
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'blocked'; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').textContent.includes('· 1')`)
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
+			eval(`document.querySelector('.radar-full').click()`)
+			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
+			shot("radar-full-collapsed")
+			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
+			wait(".radar-max .work-filters")
+			shot("radar-full-open")
+			// Rebuilding page content replaces the filter nodes while the lifted frame stays connected.
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.focus(); s.value = 'in_review'; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelector('.radar-max .work-filters') && document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=true]') && document.activeElement.getAttribute('data-focus-key') === 'work-state' && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
+			eval(`document.querySelector('.radar-full').click()`)
+			waitFor(`!document.querySelector('.radar-max') && document.querySelector('.work .radar-frame')`)
+			eval(`document.querySelector('.radar-panel').open = true`)
+			if size.mobile {
+				wait(".radar-panel-body")
+			}
+			if got, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => { var b = document.querySelector('.radar-attention-item'); if (!b) return false; b.click(); return document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !document.querySelector('.radar-card').classList.contains('hidden'); })()`)); err != nil || !got {
+				t.Errorf("attention selection = %v, %v", got, err)
 			}
 			if shots != "" {
 				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
@@ -556,24 +638,15 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(".ptabs")
-			eval(`[].filter.call(document.querySelectorAll('.page-head button'), function (b) { return b.textContent === 'Settings'; })[0].click()`)
+			eval(`window.originalWatch = LabLive.watch; LabLive.watch = function(opts, fn){
+			if (opts.types.length === 1 && opts.types[0] === 'project.') window.settingsRefresh = fn;
+			return window.originalWatch(opts, fn); };
+			window.originalFetch = fetch; window.settingsPatches = [];
+			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); return window.originalFetch(url, options); };`)
+			eval(`[].filter.call(document.querySelectorAll('.page-head a'), function (b) { return b.textContent === 'Settings'; })[0].click()`)
 			wait(".tracker-field")
 			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return b.textContent === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
 			wait(".tracker-seen")
-			// The dialog is opaque over its backdrop once its opening transition ends: a shot waits for that.
-			settle()
-			type look struct {
-				Opacity, Backdrop, Background string
-				Modal                         bool
-			}
-			l, err := chromedp.Run(ctx, chromedp.Evaluate[look](`(function(){
-				var d = document.querySelector('dialog.modal');
-				return { Opacity: getComputedStyle(d).opacity, Backdrop: getComputedStyle(d, '::backdrop').backgroundColor,
-					Background: getComputedStyle(d).backgroundColor, Modal: d.matches(':modal') };
-			})()`))
-			if err != nil || l.Opacity != "1" || !l.Modal || !strings.HasSuffix(l.Backdrop, ", 0.5)") || strings.Contains(l.Background, "rgba") {
-				t.Errorf("the settings dialog = %+v, %v", l, err)
-			}
 			result, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.tracker-test').textContent`))
 			if err != nil || !strings.Contains(result, "9 items on alpha") {
 				t.Errorf("Test connection = %q, %v", result, err)
@@ -589,6 +662,101 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+
+			// Settings page saves only changed keys, discards edits, and guards navigation on both sizes.
+			poll := func(js string) {
+				t.Helper()
+				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+				defer cancel()
+				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](js)); err != nil {
+					state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({hash:location.hash, panels:[...document.querySelectorAll('.project-settings-form .panel')].map(p=>({id:p.id,top:p.getBoundingClientRect().top})), current:document.querySelector('.settings-nav [aria-current]')?.textContent})`))
+					t.Fatalf("condition %s: %v; settings: %s", js, err, state)
+				}
+			}
+			poll(`document.querySelector('.settings-save').classList.contains('hidden') && getComputedStyle(document.querySelector('.settings-save')).display === 'none'`)
+			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
+			poll(`document.querySelector('.settings-nav a[data-section="tracker"][aria-current]') !== null`)
+			eval(`window.settingsOriginal = document.querySelector('[name="max_workers"]').value;
+			var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
+			input.dispatchEvent(new Event('input', {bubbles:true}));`)
+			poll(`document.querySelector('.settings-save [role="status"]').textContent === '1 unsaved change'`)
+			eval(`window.draftInput = document.querySelector('[name="max_workers"]'); window.settingsRefresh();
+			var event = new Event('beforeunload', {cancelable:true}); window.dispatchEvent(event); window.unloadGuarded = event.defaultPrevented;`)
+			poll(`window.unloadGuarded && document.querySelector('[name="max_workers"]') === window.draftInput`)
+
+			eval(`window.confirm = function(){ window.guardAsked = true; return false; }; location.hash = '#/projects'`)
+			poll(`window.guardAsked && location.hash.includes('/settings')`)
+			// A section link retains the draft.
+			eval(`document.querySelector('.settings-nav a[data-section="limits"]').click()`)
+			poll(`document.querySelector('[name="max_workers"]').value === String(Number(window.settingsOriginal) + 1)`)
+			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			poll(`document.querySelector('[name="max_workers"]').value === window.settingsOriginal && document.querySelector('.settings-save button[type="submit"]').disabled`)
+			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
+			input.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('.settings-save button[type="submit"]').click()`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			poll(`window.settingsPatches.length === 1 && Object.keys(window.settingsPatches[0]).join(',') === 'max_workers'`)
+			// UTF-8 byte counts and field errors stay with the prompt editor.
+			eval(`var text = document.querySelector('[name="worker_prompt"]'); text.value = 'é'.repeat(32769); text.dispatchEvent(new Event('input', {bubbles:true}));`)
+			poll(`!document.querySelector('[name="worker_prompt"]').checkValidity() && document.querySelector('[name="worker_prompt"]').nextElementSibling.textContent.includes('65,538')`)
+			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			eval(`var input = document.querySelector('[aria-label="Colour as #rrggbb"]'); input.value = 'invalid'; input.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('.settings-save button[type="submit"]').click()`)
+			wait(".color-field + .field-error")
+			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 7 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
+			if err != nil || !layoutOK {
+				t.Errorf("settings layout = %v, %v", layoutOK, err)
+			}
+			settingsShot := func(suffix string) {
+				t.Helper()
+				if shots == "" {
+					return
+				}
+				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(shots, "p1-"+size.name+"-settings-page"+suffix+".png"), png, 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			eval(`window.scrollTo(0, 0)`)
+			poll(`scrollY === 0`)
+			settingsShot("")
+			eval(`var input = document.querySelector('[name="name"]'); input.value += ' edited'; input.dispatchEvent(new Event('input', {bubbles:true}));`)
+			poll(`(function(){var bar=document.querySelector('.settings-save'), rect=bar.getBoundingClientRect();return !bar.classList.contains('hidden') && getComputedStyle(bar).transform === 'none' && rect.left === 0 && rect.right === innerWidth && getComputedStyle(bar).backgroundColor === getComputedStyle(document.querySelector('#settings-general')).backgroundColor && parseFloat(document.querySelector('main').style.getPropertyValue('--settings-save-height')) === rect.height;})()`)
+			eval(`document.querySelector('.settings-save button[type="submit"]').focus({preventScroll:true})`)
+			poll(`document.activeElement === document.querySelector('.settings-save button[type="submit"]')`)
+			settingsShot("-dirty")
+			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value)+1; input.dispatchEvent(new Event('input',{bubbles:true})); window.scrollTo(0,document.documentElement.scrollHeight)`)
+			poll(`document.querySelector('.settings-save [role="status"]').textContent === '2 unsaved changes' && document.querySelector('#settings-memory select').getBoundingClientRect().bottom <= document.querySelector('.settings-save').getBoundingClientRect().top`)
+			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/settings?section=tracker")); err != nil {
+				t.Fatal(err)
+			}
+			poll(`document.querySelector('.settings-nav a[data-section="tracker"][aria-current]') !== null && document.querySelector('#settings-tracker').getBoundingClientRect().top < innerHeight`)
+			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
+			input.dispatchEvent(new Event('input', {bubbles:true})); window.confirm = function(){ return true; }; location.hash = '#/projects'`)
+			poll(`!document.querySelector('.project-settings-form') && location.hash === '#/projects'`)
+
+			// Hold font readiness while observers run, then change layout before allowing positioning.
+			eval(`window.settingsFonts = new Promise(function(resolve){window.releaseSettingsFonts=resolve;});
+			Object.defineProperty(document.fonts,'ready',{configurable:true,get:function(){return window.settingsFonts;}});
+			location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
+			wait("#settings-tracker")
+			eval(`window.fontWaitFrames=0; requestAnimationFrame(function frame(){window.fontWaitFrames++;if(window.fontWaitFrames<4)requestAnimationFrame(frame);});`)
+			poll(`window.fontWaitFrames === 4`)
+			poll(`location.hash.endsWith('section=tracker') && document.querySelector('#settings-tracker').getBoundingClientRect().top > innerHeight`)
+			// The latest request wins even when fonts and the form are not ready for scrolling yet.
+			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=workers'`)
+			poll(`location.hash.endsWith('section=workers')`)
+			eval(`document.querySelector('#settings-coordinator').style.paddingBottom='400px'; window.releaseSettingsFonts();`)
+			poll(`location.hash.endsWith('section=workers') && document.querySelector('.settings-nav a[data-section="workers"][aria-current]') !== null && document.querySelector('#settings-workers').getBoundingClientRect().top < innerHeight`)
+			eval(`delete document.fonts.ready; location.hash='#/projects'`)
+			poll(`!document.querySelector('.project-settings-form')`)
+
 			mu.Lock()
 			if len(errs) > 0 {
 				t.Errorf("errors in the page: %q", errs)

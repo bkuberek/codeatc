@@ -47,7 +47,7 @@
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
-  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, sort: 'priority', dir: 'asc' }; }
+  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, sort: 'priority', dir: 'asc', owner: '' }; }
 
   // loadPrefs reads the filters and the mode from localStorage; anything unreadable is the default.
   function loadPrefs(storage) {
@@ -445,6 +445,7 @@
     }
 
     function header() {
+      node.classList.toggle('work-as-radar', mode() === 'radar');
       U.clear(head);
       var t = (view && view.tracker) || { kind: p.tracker_kind, ref: p.tracker_ref };
       var m = view && view.machine;
@@ -555,12 +556,13 @@
     }
 
     // ownerStrip is the Waiting on you strip: the open owner items, the most rows unblocked first, each with Answer when
-    // a request waits, else "Not asked yet". It is open while any waits, unless the owner closed it, and closed and
-    // empty when every owner item is settled; a tracker with no owner item has none.
+    // a request waits, else "Not asked yet". It is open while any waits, unless the owner closed it (prefs.owner, kept in
+    // localStorage, so it stays closed after a reload), and closed and empty when every owner item is settled; a tracker
+    // with no owner item has none.
     function ownerStrip(items) {
       var q = ownerQueue(items, reqState.answered);
       if (!q.total) return null;
-      var open = stripOpen === null ? q.open.length > 0 : stripOpen && q.open.length > 0;
+      var open = prefs.owner !== 'closed' && q.open.length > 0;
       var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
         h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
         q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
@@ -573,7 +575,11 @@
               : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
         })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
       d.open = open;
-      d.addEventListener('toggle', function () { stripOpen = d.open; });
+      d.addEventListener('toggle', function () {
+        if (!q.open.length) return;
+        var now = d.open ? 'open' : 'closed';
+        if (prefs.owner !== now) { prefs.owner = now; save(); }
+      });
       return d;
     }
 
@@ -686,10 +692,8 @@
 
     var radar = null, radarBox = null;
     // reqState is what the request cards keep between draws (requests.js): drafts, opened details and the requests
-    // answered here, which the page stops attaching at once. stripOpen is the strip's open or closed, once the owner
-    // chose; null until then.
+    // answered here, which the page stops attaching at once.
     var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {} };
-    var stripOpen = null;
     // colLimit is how many cards each board column draws, by state, after its "Show more".
     var colLimit = {};
 
@@ -705,6 +709,7 @@
         itemProgress(it) ? h('div', { class: 'rc-work' }, progressBar(itemProgress(it))) : null,
         note ? h('div', { class: 'rc-note', text: note }) : null,
         (it.sessions || []).length ? h('div', { class: 'work-chips rc-chips' }, it.sessions.map(sessionChip)) : null,
+        answerButton(it, false),
         h('div', { class: 'rc-meta rc-always', text: [(it.labels || []).join(', '), it.assignee].filter(Boolean).join(' · ') }));
     }
 
@@ -720,9 +725,11 @@
     function radarView(items) {
       var R = root.LabRadar;
       if (!radar) {
-        radar = R.scope({ label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
-        radarBox = h('div', { class: 'radar-layout' }, radar.node, workLegend());
+        var legend = workLegend();
+        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
+        radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
+      radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.session, prefs.ready].filter(Boolean).length);
       var shown = radarShown(items, prefs, Date.now());
       var groups = radarGroups(shown);
       var tones = {};
@@ -731,7 +738,7 @@
         tones[it.state] = (tones[it.state] || 0) + 1;
         var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
         return {
-          id: it.id, item: it, sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
+          id: it.id, item: it, state: it.state, title: it.title || '', progress: itemProgress(it), markLabels: live.map(function (x) { return (x.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + x.handle + ' · ' + x.state; }), attention: (isOwnerItem(it) || (it.waits_on_owner || []).length) && it.state !== 'done' && it.state !== 'canceled' ? 'Waiting on you' : it.state === 'blocked' ? 'Blocked' : it.state === 'in_review' ? 'In review' : '', sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
           ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
           label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
           text: itemText(it), card: function () { return itemCard(it); },
@@ -740,6 +747,7 @@
       var words = STATES.filter(function (st) { return tones[st[0]]; }).map(function (st) { return tones[st[0]] + ' ' + st[1].toLowerCase(); });
       var caption = shown.length ? shown.length + (shown.length === 1 ? ' item' : ' items') + ' in ' + groups.sectors.length +
         (groups.sectors.length === 1 ? ' group' : ' groups') + ': ' + words.join(', ') + '. The closer to the centre, the nearer done.' : '';
+      caption += ' ' + shown.length + ' of ' + view.items.length + ' shown.';
       if (radarBox.parentNode !== itemsHost) { itemsHost.appendChild(radarBox); radar.attached(); }
       radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption);
     }
@@ -777,6 +785,7 @@
     function draw() {
       if (!shown) return;
       header();
+      if (radar && mode() !== 'radar') radar.hideControls();
       var restore = UI.captureState(body);
       U.clear(body);
       if (!view) { body.appendChild(UI.loading()); return; }
@@ -788,13 +797,16 @@
       if (view.dropped) body.appendChild(h('p', { class: 'note', text: view.dropped + ' closed items are not shown: the tracker holds more than 2,000.' }));
       index();
       var ready = readyPanel(view.items);
-      if (ready) body.appendChild(ready);
+      if (ready && mode() !== 'radar') body.appendChild(ready);
       var strip = ownerStrip(view.items);
-      if (strip) body.appendChild(strip);
+      if (strip && mode() !== 'radar') body.appendChild(strip);
       if (view.items.length) {
-        body.appendChild(filters(view.items));
+        var controls = filters(view.items);
+        body.appendChild(controls);
         body.appendChild(itemsHost);
         drawItems();
+        if (radar && mode() === 'radar') radar.setControls([controls]);
+        else if (radar) radar.hideControls();
       } else if (!view.reading && view.tracker && view.tracker.kind !== 'none' && !view.error) {
         body.appendChild(h('p', { class: 'note empty', text: 'The tracker holds no item.' }));
       }

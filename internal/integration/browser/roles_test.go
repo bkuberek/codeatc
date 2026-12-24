@@ -159,17 +159,11 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			}
 			settle := func() {
 				t.Helper()
-				for range 60 {
-					n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.getAnimations().filter(function (a) { return a.playState === 'running'; }).length`))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if n == 0 {
-						return
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
+				wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+				defer cancel()
+				if err := chromedp.Do(wctx, chromedp.Poll[chromedp.Void](`document.getAnimations().every(function (a) { return a.playState !== 'running'; })`)); err != nil {
+					t.Fatal(err)
 				}
-				t.Fatal("animations kept running")
 			}
 			shot := func(name string) {
 				t.Helper()
@@ -191,7 +185,6 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 				eval(`(function(){ var n = document.querySelector(` + jsString(sel) + `); var bottom = 0;
 					document.querySelectorAll('.topbar, .nav').forEach(function (b) { var r = b.getBoundingClientRect(); if (r.height && r.top < 120) bottom = Math.max(bottom, r.bottom); });
 					n.style.scrollMarginTop = (bottom + 12) + 'px'; n.scrollIntoView({block: 'start'}); })()`)
-				_ = chromedp.Do(ctx, chromedp.Sleep(200*time.Millisecond))
 			}
 			click := func(scope, text string) {
 				t.Helper()
@@ -262,6 +255,48 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 				t.Fatalf("the edit did not show: %v", err)
 			}
 			cancelWait()
+
+			// Provider choice is editable on a phone as well as a desk, and only on-demand roles show delegation.
+			click(`.role-card[data-role="`+slug+`"]`, "Edit")
+			wait(`dialog.modal [name="provider"]`)
+			hidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('dialog.modal [name="coordinator_chooses"]').getClientRects().length === 0`))
+			if err != nil || !hidden {
+				t.Fatalf("standing choice is visible: %v %v", hidden, err)
+			}
+			eval(`(function(){ var d = document.querySelector('dialog.modal'); var lifecycle = d.querySelector('[name="lifecycle"]'); lifecycle.value = 'on_demand'; lifecycle.dispatchEvent(new Event('change')); d.querySelector('[name="provider"]').value = 'random'; })()`)
+			wait(`dialog.modal [name="coordinator_chooses"]`)
+			eval(`document.querySelector('dialog.modal [name="coordinator_chooses"]').checked = true`)
+			eval(`document.querySelector('dialog.modal [name="coordinator_chooses"]').scrollIntoView({block: 'center'})`)
+			narrowChoice, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var d = document.querySelector('dialog.modal'); return d.scrollWidth <= d.clientWidth + 1; })()`))
+			if err != nil || !narrowChoice {
+				t.Fatalf("role dialog overflows: %v %v", narrowChoice, err)
+			}
+			shot("provider-choice")
+			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			gone("dialog.modal")
+			choiceCtx, cancelChoice := context.WithTimeout(ctx, 10*time.Second)
+			if err := chromedp.Do(choiceCtx, chromedp.Poll[chromedp.Void](`document.querySelector('.role-card[data-role="`+slug+`"]').textContent.includes('coordinator chooses')`)); err != nil {
+				cancelChoice()
+				t.Fatal(err)
+			}
+			cancelChoice()
+			role, err = w.st.FindRole(t.Context(), w.project.ID, slug)
+			if err != nil || !role.CoordinatorChooses || role.Provider != "random" {
+				t.Fatalf("provider choice = %+v %v", role, err)
+			}
+			click(`.role-card[data-role="`+slug+`"]`, "Edit")
+			wait(`dialog.modal [name="coordinator_chooses"]`)
+			eval(`(function(){ var s = document.querySelector('dialog.modal [name="lifecycle"]'); s.value = 'standing'; s.dispatchEvent(new Event('change')); })()`)
+			hidden, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var c = document.querySelector('dialog.modal [name="coordinator_chooses"]'); return !c.checked && c.getClientRects().length === 0; })()`))
+			if err != nil || !hidden {
+				t.Fatalf("standing did not clear choice: %v %v", hidden, err)
+			}
+			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			gone("dialog.modal")
+			role, err = w.st.FindRole(t.Context(), w.project.ID, slug)
+			if err != nil || role.CoordinatorChooses || !role.Standing() {
+				t.Fatalf("standing choice = %+v %v", role, err)
+			}
 
 			// The launch dialog of the reviewer offers the sessions it may serve.
 			click(`.role-card[data-role="reviewer"]`, "Launch")

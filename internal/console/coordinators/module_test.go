@@ -44,7 +44,7 @@ type rig struct {
 	coord *coordinators.Module
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T, opts ...coordinators.Option) *rig {
 	t.Helper()
 	clock := storetest.NewClock(time.Date(2026, time.December, 13, 15, 0, 0, 0, time.UTC))
 	st := storetest.New(t, store.WithClock(clock.Now))
@@ -57,7 +57,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	term := terminal.New()
-	coord := coordinators.New(term, coordinators.WithTick(50*time.Millisecond))
+	coord := coordinators.New(term, append([]coordinators.Option{coordinators.WithTick(50 * time.Millisecond)}, opts...)...)
 	logs := &bytes.Buffer{}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))),
 		console.WithModules(term, messaging.New(messaging.WithAttachmentSweepEvery(0)), coord))

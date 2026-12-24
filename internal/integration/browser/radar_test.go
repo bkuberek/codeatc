@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -126,6 +127,15 @@ func (w *world) seedRadar() int {
 // screen readers, the card of the selected session, Enter opening it, and a still frame under reduced motion. With
 // ATC_BROWSER_SHOTS set it keeps a screenshot of each size and scheme, with and without the card.
 func TestTheSessionsRadarInABrowser(t *testing.T) {
+	cpuRate := 1
+	if raw := os.Getenv("ATC_BROWSER_CPU_THROTTLE"); raw != "" {
+		rate, err := strconv.Atoi(raw)
+		if err != nil || rate < 1 {
+			t.Fatal("ATC_BROWSER_CPU_THROTTLE must be a positive integer")
+		}
+		cpuRate = rate
+	}
+	t.Logf("browser CPU slowdown: %dx", cpuRate)
 	path := chromium(t)
 	w := newWorld(t)
 	live := w.seedRadar()
@@ -141,7 +151,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 			name          string
 			width, height int64
 			mobile        bool
-		}{{"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
+		}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
 				opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 					chromedp.WindowSize(int(size.width), int(size.height)))
@@ -172,7 +182,10 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					viewport = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(2))
 				}
 				httpOnly := true
-				if err := chromedp.Do(ctx, viewport, media("no-preference"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+					_, err := cdp.Call(ctx, tg, emulation.SetCPUThrottlingRate, emulation.SetCPUThrottlingRateParams{Rate: float64(cpuRate)})
+					return err
+				}), viewport, media("no-preference"), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
 					_, err := cdp.Call(ctx, tg, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base,
 						Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 					return err
@@ -241,37 +254,136 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if read(`String(document.querySelector('.radar-scope').getBoundingClientRect().width <= window.innerWidth)`) != "true" {
 					t.Error("the radar is wider than the page")
 				}
-				time.Sleep(600 * time.Millisecond)
+				// Existing filters and one display group live in the overlay, with no page-flow filter bar.
+				waitFor(`document.querySelector('.radar-toolbar .radar-display-controls')`)
+				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
+				waitFor(`document.querySelectorAll('.radar-item').length === ` + fmt.Sprint(live))
+				waitFor(`document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
+				if size.name == "wide" {
+					waitFor(`document.querySelector('.radar-panel-wide .radar-items[open]')`)
+				} else {
+					waitFor(`!document.querySelector('.radar-items').open`)
+				}
+				shoot("-collapsed")
+				read(`document.querySelector('.radar-toolbar-toggle').click(), ''`)
+				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=true]')`)
+				if got := read(`String(document.querySelectorAll('.radar-display-controls').length)`); got != "1" {
+					t.Errorf("display groups = %s", got)
+				}
+				waitFor(`[...document.querySelectorAll('.radar-display-controls button')].every(b => b.getBoundingClientRect().height >= 38)`)
+				// Observe four consecutive rendered frames for each state. The click's immediate draw is not
+				// sufficient evidence, and frames without canvas draws must not make an off assertion pass.
+				read(`(() => {
+				  var ctx = document.querySelector('.radar-scope canvas').getContext('2d');
+				  var fill = ctx.fillText, conic = ctx.createConicGradient, clear = ctx.clearRect;
+				  var p = window.__radarDrawing = { titles: 0, sweep: 0, draws: 0, stable: 0, samples: 0, counter: '', enabled: false, raf: 0 };
+				  ctx.fillText = function(...args) { p.titles++; return fill.apply(this, args); };
+				  ctx.createConicGradient = function(...args) { p.sweep++; return conic.apply(this, args); };
+				  ctx.clearRect = function(...args) { p.draws++; return clear.apply(this, args); };
+				  function sample() {
+				    if (p.counter) {
+				      var matches = p.draws > 0 && (p.enabled ? p[p.counter] > 0 : p[p.counter] === 0);
+				      p.stable = matches ? p.stable + 1 : 0;
+				      p.samples++;
+				      p.titles = p.sweep = p.draws = 0;
+				    }
+				    p.raf = requestAnimationFrame(sample);
+				  }
+				  p.raf = requestAnimationFrame(sample);
+				  p.stop = function() {
+				    cancelAnimationFrame(p.raf);
+				    ctx.fillText = fill; ctx.createConicGradient = conic; ctx.clearRect = clear;
+				    delete window.__radarDrawing;
+				  };
+				  return '';
+				})()`)
+				for _, step := range []struct {
+					name string
+					on   bool
+				}{{"titles", false}, {"titles", true}, {"sweep", false}, {"sweep", true}} {
+					read(fmt.Sprintf(`(() => {
+					  var p = window.__radarDrawing;
+					  p.counter = %q; p.enabled = %t;
+					  p.titles = p.sweep = p.draws = p.stable = p.samples = 0;
+					  document.querySelector('[data-display=%s]').click();
+					  return '';
+					})()`, step.name, step.on, step.name))
+					waitFor(`window.__radarDrawing.samples >= 4 && window.__radarDrawing.stable >= 4`)
+				}
+				read(`window.__radarDrawing.stop(), ''`)
+				waitFor(`(() => { var r = document.querySelector('.radar-toolbar-controls').getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; })()`)
 				shoot("")
+				read(`document.querySelector('[data-display=sweep]').click(), document.querySelector('[data-display=titles]').click(), ''`)
+				waitFor(`(() => { var on = getComputedStyle(document.querySelector('[data-display=details]')), off = getComputedStyle(document.querySelector('[data-display=titles]')); return on.color !== off.color && off.backgroundColor === 'rgba(0, 0, 0, 0)' && getComputedStyle(document.querySelector('[data-display=titles]'), '::before').content !== getComputedStyle(document.querySelector('[data-display=details]'), '::before').content; })()`)
+				shoot("-display-off")
+				read(`document.querySelector('[data-display=sweep]').click(), document.querySelector('[data-display=titles]').click(), ''`)
 
 				// Full screen: the button fills the screen with the scope (the Fullscreen API, or the window where the
 				// browser refuses it), the largest square that fits; the button again leaves it.
 				read(`document.querySelector('.radar-full').click(), ''`)
 				waitFor(`document.querySelector('.radar-frame').classList.contains('radar-max')`)
-				waitFor(`Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width - (Math.min(window.innerWidth, window.innerHeight) - 24)) < 2`)
+				waitFor(`Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width - Math.min(window.innerHeight - 24, window.innerWidth - (window.innerWidth >= 1100 ? 392 : 24))) < 3`)
 				if got := read(`document.querySelector('.radar-full').getAttribute('aria-label')`); got != "Exit full screen" {
 					t.Errorf("the full-screen button says %q", got)
 				}
-				time.Sleep(400 * time.Millisecond)
-				shoot("-full")
+				waitFor(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'false'`)
+				shoot("-full-collapsed")
+				read(`document.querySelector('.radar-toolbar-toggle').click(), ''`)
+				waitFor(`document.querySelector('.radar-max .radar-display-controls') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'true'`)
+				shoot("-full-open")
+				if size.mobile {
+					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
+					waitFor(`document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().width > 200`)
+					shoot("-full-panel")
+					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
+				}
+
+				// The same provider select filters both views and updates the caption.
+				read(`(() => { var s = document.querySelector('.radar-toolbar [aria-label="All providers"]'); s.value = 'codex'; s.dispatchEvent(new Event('change')); return ''; })()`)
+				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length > 0 && document.querySelectorAll('.radar-scope [role=option]').length < ` + fmt.Sprint(live))
+				waitFor(`document.querySelector('.radar-caption').textContent.includes(' of ` + fmt.Sprint(live) + ` shown')`)
+				read(`(() => { var s = document.querySelector('.radar-toolbar [aria-label="All providers"]'); s.value = ''; s.dispatchEvent(new Event('change')); return ''; })()`)
+				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live))
 				// A redraw of the page (here a state chip, as a refresh does) keeps the radar full screen.
-				read(`document.querySelector('.chip').click(), document.querySelector('.chip').click(), ''`)
-				time.Sleep(300 * time.Millisecond)
+				read(`document.querySelector('.chips .chip').click(), document.querySelector('.chips .chip.active').click(), ''`)
+				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live))
 				if got := read(`String(document.querySelector('.radar-frame').classList.contains('radar-max') && document.querySelector('.radar-frame').isConnected && (document.fullscreenElement === null || document.fullscreenElement === document.querySelector('.radar-frame')))`); got != "true" {
 					t.Error("a redraw of the page took the radar out of full screen")
 				}
 				read(`document.querySelector('.radar-full').click(), ''`)
 				waitFor(`!document.querySelector('.radar-frame').classList.contains('radar-max') && document.querySelector('.radar-full').getAttribute('aria-label') === 'Full screen'`)
 
-				// The keyboard moves between the blips and shows each one's card; Enter opens the session.
+				waitFor(`document.querySelector('.radar-toolbar .radar-display-controls') && document.querySelector('.radar-toolbar .chips')`)
+				// Fullscreen expansion is remembered on exit/re-entry and across a document reload.
+				read(`document.querySelector('.radar-full').click(), ''`)
+				waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=true]')`)
 				read(`document.querySelector('.radar-scope').focus(), ''`)
+				press("t")
+				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
+				read(`document.querySelector('.radar-full').click(), ''`)
+				waitFor(`!document.querySelector('.radar-max')`)
+				read(`document.querySelector('[data-display=details]').click(), document.querySelector('.radar-reading').open = true, document.querySelector('.radar-items').open = true, ''`)
+				waitFor(`JSON.parse(localStorage.getItem('lab-ui-sessions-radar')).legend === true && (innerWidth >= 2400 || JSON.parse(localStorage.getItem('lab-ui-sessions-radar')).items === true)`)
+				if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/")); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`document.querySelector('.radar-scope [role=option]')`)
+				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=true]') && document.querySelector('[data-display=details][aria-pressed=false]') && document.querySelector('.radar-reading').open && document.querySelector('.radar-items').open`)
+				read(`document.querySelector('[data-display=details]').click(), ''`)
+
+				read(`document.querySelector('.radar-full').click(), ''`)
+				waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
+				read(`document.querySelector('.radar-full').click(), ''`)
+				waitFor(`!document.querySelector('.radar-max')`)
+
+				// The keyboard moves between the blips and shows each one's card; Enter opens the session.
+				read(`document.querySelector('.radar-panel').open = true, document.querySelector('.radar-scope').focus(), ''`)
 				press(kb.ArrowRight)
 				waitFor(`document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !document.querySelector('.radar-card').classList.contains('hidden')`)
 				active := read(`document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant')).textContent`)
 				if got := read(`document.querySelector('.radar-card .rc-name').textContent`); !strings.HasPrefix(active, got) {
 					t.Errorf("the card names %q, the option is %q", got, active)
 				}
-				time.Sleep(300 * time.Millisecond)
 				shoot("-card")
 				press(kb.Enter)
 				waitFor(`location.hash.indexOf('#/sessions/') === 0`)
@@ -285,18 +397,16 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				// The sweep moves the picture; with reduced motion it is one still frame.
 				frame := `document.querySelector('.radar-scope canvas').toDataURL()`
 				a := read(frame)
-				time.Sleep(400 * time.Millisecond)
-				if read(frame) == a {
-					t.Error("the radar did not move")
-				}
+				waitFor(frame + " !== " + fmt.Sprintf("%q", a))
 				if err := chromedp.Do(ctx, media("reduce")); err != nil {
 					t.Fatal(err)
 				}
-				time.Sleep(300 * time.Millisecond)
-				a = read(frame)
-				time.Sleep(500 * time.Millisecond)
-				if read(frame) != a {
-					t.Error("the radar moved under reduced motion")
+				stable, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`new Promise(resolve => requestAnimationFrame(() => {
+				  var a = document.querySelector('.radar-scope canvas').toDataURL();
+				  requestAnimationFrame(() => requestAnimationFrame(() => resolve(document.querySelector('.radar-scope canvas').toDataURL() === a)));
+				}))`, chromedp.EvalAwaitPromise))
+				if err != nil || !stable {
+					t.Errorf("reduced motion stability = %v, %v", stable, err)
 				}
 				mu.Lock()
 				defer mu.Unlock()
@@ -364,6 +474,15 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		time.Sleep(200 * time.Millisecond)
 	}
 	t.Logf("a full update of 1,000 blips: %.1f milliseconds", got.Update)
+	bounded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
+	  var panel = document.querySelector('.radar-panel');
+	  panel.open = true; document.querySelector('.radar-items').open = true;
+	  return panel.getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1 && panel.scrollHeight > panel.clientHeight;
+	})()`))
+	if err != nil || !bounded {
+		t.Errorf("a thousand Items stay inside the scrolling panel: %v, %v", bounded, err)
+	}
+
 	if got.Options != 1000 || got.Update < 0 || got.Update > 100 {
 		t.Errorf("1,000 blips: %+v", got)
 	}

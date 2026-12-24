@@ -31,6 +31,8 @@
     { re: /^projects$/, nav: 'projects', view: function (el) { return root.LabProjects.projectsView(el); } },
     { re: /^projects\/([^/]+)\/work$/, nav: 'projects', title: 'Work', wide: true, up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
       view: function (el, m) { return root.LabProjects.workView(el, { id: m[1] }); } },
+    { re: /^projects\/([^/]+)\/settings$/, nav: 'projects', title: 'Settings', up: function (m) { return '#/projects/' + encodeURIComponent(m[1]); },
+      view: function (el, m, q) { return root.LabProjects.settingsView(el, { id: m[1], query: q }); } },
     { re: /^projects\/([^/]+)$/, nav: 'projects', title: 'Project', up: '#/projects', view: function (el, m, q) { return root.LabProjects.projectView(el, { id: m[1], query: q }); } },
     { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
     { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
@@ -182,8 +184,17 @@
       }
     }
 
-    var cleanup = null;
+    var cleanup = null, renderedHash = root.location.hash;
     function render() {
+      if (main.atcSettingsSection && root.location.hash.split('?')[0] === renderedHash.split('?')[0]) {
+        main.atcSettingsSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+        renderedHash = root.location.hash;
+        return;
+      }
+      if (main.atcBeforeLeave && !main.atcBeforeLeave()) {
+        return;
+      }
+      renderedHash = root.location.hash;
       if (cleanup) { try { cleanup(); } catch (e) { /* a view that cannot stop is gone anyway */ } cleanup = null; }
       U.clear(main);
       stampEntry();

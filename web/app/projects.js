@@ -399,7 +399,7 @@
     text.value = p.coordinator_prompt || '';
     var load = h('button', { class: 'btn small', type: 'button', text: 'Start from the console’s brief', onclick: function () {
       if (text.value.trim() && !root.confirm('Replace the text with the console’s brief?')) return;
-      API.projectBrief(p.id).then(function (r) { text.value = r.brief || ''; text.focus(); }, function () { UI.toast('The brief could not be loaded.'); });
+      API.projectBrief(p.id).then(function (r) { text.value = r.brief || ''; text.dispatchEvent(new Event('input', { bubbles: true })); text.focus(); }, function () { UI.toast('The brief could not be loaded.'); });
     } });
     return {
       name: 'coordinator_prompt', label: 'Coordinator prompt', type: 'custom', value: p.coordinator_prompt || '',
@@ -554,7 +554,7 @@
     text.value = p.brief_template || '';
     var load = h('button', { class: 'btn small', type: 'button', text: "Load the console's template", onclick: function () {
       if (text.value.trim() && !root.confirm("Replace this template with the console's template?")) return;
-      API.briefTemplate(p.id).then(function (r) { text.value = r.template; text.focus(); }, function () { UI.toast('The template could not be loaded.'); });
+      API.briefTemplate(p.id).then(function (r) { text.value = r.template; text.dispatchEvent(new Event('input', { bubbles: true })); text.focus(); }, function () { UI.toast('The template could not be loaded.'); });
     } });
     return {
       name: 'brief_template', label: 'Brief template', type: 'custom', value: text.value,
@@ -612,9 +612,9 @@
     };
   }
 
-  function settingsDialog(p, machines) {
+  function settingsFields(p, machines) {
     var repos = p.repositories || [];
-    var fields = (repos.length ? [
+    var fields = [{ name: 'name', label: 'Name', value: p.name, required: true }].concat(repos.length ? [
       { name: 'home_repository', label: 'Home repository', type: 'select', value: p.home_repository || '', options: repos.map(function (r) { return [r.slug, r.name + ' (' + r.slug + ')']; }), help: 'The coordinator runs in it, and launches that name no repository use it.' },
     ] : []).concat([
       { name: 'autonomy', label: 'Autonomy', type: 'select', value: p.autonomy, options: AUTONOMY, help: 'Manual has no coordinator: it cancels the pending approvals, stops a coordinator the console launched and releases one you chose.' },
@@ -638,28 +638,209 @@
       restartResumeField(p),
       colorField(p),
     ]);
-    return UI.form({
-      title: 'Settings of ' + p.name,
-      submit: 'Save',
-      fields: fields,
-      onSubmit: function (v) {
-        var patch = {};
-        fields.forEach(function (f) {
-          if (f.update) { f.update(patch); return; }
-          if (f.list) {
-            var picked = v[f.name].slice().sort();
-            if (picked.join(',') !== f.value.slice().sort().join(',')) patch[f.name] = picked;
-            return;
-          }
-          var now = f.type === 'number' ? Number(v[f.name]) : v[f.name].trim();
-          var was = f.type === 'number' ? Number(f.value) : String(f.value === null || f.value === undefined ? '' : f.value);
-          if (now !== was) patch[f.name] = f.type !== 'number' && now === '' && /^coordinator_/.test(f.name) ? null : now;
-        });
-        if (!Object.keys(patch).length) return true;
-        if (patch.color !== undefined && U.normalizeColor(patch.color) === null) throw new Error('A colour is # and six hex digits, such as #2563eb.');
-        return API.updateProject(p.id, patch);
-      },
+    return fields;
+  }
+
+  function settingsPatch(fields, v) {
+    var patch = {};
+    fields.forEach(function (f) {
+      if (f.update) { f.update(patch); return; }
+      if (f.list) {
+        var picked = v[f.name].slice().sort();
+        if (picked.join(',') !== f.value.slice().sort().join(',')) patch[f.name] = picked;
+        return;
+      }
+      var now = f.type === 'number' ? Number(v[f.name]) : v[f.name].trim();
+      var was = f.type === 'number' ? Number(f.value) : String(f.value === null || f.value === undefined ? '' : f.value);
+      if (now !== was) patch[f.name] = f.type !== 'number' && now === '' && /^coordinator_/.test(f.name) ? null : now;
     });
+    return patch;
+  }
+
+  function settingsView(host, params) {
+    var gone = false, dirty = false, saving = false, groups = [], observer, saveObserver, currentHash = root.location.hash;
+    var base = '#/projects/' + encodeURIComponent(params.id) + '/settings';
+    var sections = [
+      ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color']],
+      ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
+      ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
+      ['coordinator', 'Coordinator', 'Configure new coordinators and the instructions they receive.', ['coordinator_provider', 'coordinator_model', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
+      ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
+      ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
+      ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
+    ];
+    var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
+    var positioning = true, positionFrame = null;
+    function patch() {
+      var values = {};
+      groups.forEach(function (g) { Object.assign(values, g.values()); });
+      return settingsPatch(fields, values);
+    }
+    function changed() {
+      var n = Object.keys(patch()).length;
+      dirty = n > 0;
+      saveBar.classList.toggle('hidden', !dirty);
+      count.textContent = n + ' unsaved change' + (n === 1 ? '' : 's');
+      save.disabled = saving || !dirty;
+      discard.disabled = saving || !dirty;
+    }
+    function selectSection(id, scroll) {
+      if (scroll) { positionSection(id); return; }
+      var panel = panels && panels[id];
+      if (!panel) return;
+      links.forEach(function (link) {
+        if (link.dataset.section === id) link.setAttribute('aria-current', 'location');
+        else link.removeAttribute('aria-current');
+      });
+      activeSection = id;
+      currentHash = base + '?section=' + id;
+      root.history.replaceState(root.history.state, '', currentHash);
+    }
+    // Keep navigation intent separate from scroll-spy updates until fonts and layout are ready.
+    function positionSection(id) {
+      if (!sections.some(function (section) { return section[0] === id; })) id = 'general';
+      positioning = true;
+      var version = ++sectionScrollVersion;
+      root.cancelAnimationFrame(positionFrame);
+      currentHash = base + '?section=' + id;
+      root.history.replaceState(root.history.state, '', currentHash);
+      var panel = panels && panels[id];
+      if (!panel) return;
+      function current() { return !gone && version === sectionScrollVersion && panel.isConnected && root.location.hash === currentHash; }
+      Promise.resolve(document.fonts ? document.fonts.ready : null).then(function () {
+        var previous = '', stable = 0;
+        function settle() {
+          if (!current()) return;
+          var rect = panel.getBoundingClientRect();
+          var layout = [rect.top + root.scrollY, rect.height, document.documentElement.scrollHeight, root.innerWidth, root.innerHeight].join(',');
+          stable = layout === previous ? stable + 1 : 0;
+          previous = layout;
+          if (stable < 2) { positionFrame = root.requestAnimationFrame(settle); return; }
+          panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+          positionFrame = root.requestAnimationFrame(function () {
+            if (!current()) return;
+            var margin = parseFloat(root.getComputedStyle(panel).scrollMarginTop) || 0;
+            var target = panel.getBoundingClientRect().top + root.scrollY - margin;
+            var maximum = Math.max(0, document.documentElement.scrollHeight - root.innerHeight);
+            if (Math.abs(root.scrollY - Math.max(0, Math.min(target, maximum))) > 1) {
+              stable = 0; previous = ''; positionFrame = root.requestAnimationFrame(settle); return;
+            }
+            selectSection(id, false);
+            positioning = false;
+          });
+        }
+        if (current()) positionFrame = root.requestAnimationFrame(settle);
+      });
+    }
+    function showError(e) {
+      if (gone) return;
+      error.textContent = '';
+      form.querySelectorAll('.field-error').forEach(function (n) { n.remove(); });
+      var message = UI.messageOf(e), named = e.detail && e.detail.field;
+      if (!named) named = Object.keys(patch()).find(function (key) { return message.indexOf(key) >= 0; });
+      var target;
+      groups.some(function (g) {
+        target = g.find(named) || g.find(named && named.indexOf('tracker_') === 0 ? 'tracker_kind' : named && named.indexOf('memory_') === 0 ? 'memory_kind' : named);
+        return !!target;
+      });
+      if (target) {
+        target.wrap.appendChild(h('span', { class: 'form-error field-error', role: 'alert', text: message }));
+        target.wrap.scrollIntoView({ block: 'center' });
+      } else error.textContent = message;
+    }
+    function load(force) {
+      if (dirty && !force || saving && !force) return Promise.resolve();
+      return Promise.all([API.project(params.id), S.context()]).then(function (r) {
+        if (gone || dirty && !force) return;
+        var p = r[0].project || r[0];
+        positioning = true;
+        sectionScrollVersion += 1;
+        root.cancelAnimationFrame(positionFrame);
+        if (observer) observer.disconnect();
+        if (saveObserver) saveObserver.disconnect();
+        fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }));
+        groups = []; panels = {}; links = [];
+        U.clear(host);
+        host.appendChild(h('div', { class: 'page-head' }, h('div', null,
+          h('p', { class: 'crumbs' }, UI.link('#/projects', 'Projects'), ' / ', UI.link('#/projects/' + encodeURIComponent(p.id), p.slug), ' / Settings'),
+          h('p', { class: 'settings-phone-crumb help', text: 'Settings' }),
+          h('h1', null, h('span', { class: 'settings-title-prefix', text: 'Settings · ' }), p.name || p.slug))));
+        var nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
+        form = h('form', { class: 'project-settings-form' });
+        sections.forEach(function (section) {
+          var specs = section[3].map(function (name) { return fields.find(function (f) { return f.name === name; }); }).filter(Boolean);
+          var group = UI.fieldGroup(specs);
+          groups.push(group);
+          specs.forEach(function (f) {
+            if (f.type === 'custom' || f.type === 'textarea') group.find(f.name).wrap.classList.add('settings-full');
+          });
+          var panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
+          panel.id = 'settings-' + section[0];
+          panels[section[0]] = panel;
+          form.appendChild(panel);
+          var link = h('a', { href: base + '?section=' + section[0], 'data-section': section[0], text: section[1], onclick: function (e) { e.preventDefault(); selectSection(section[0], true); } });
+          links.push(link); nav.appendChild(link);
+        });
+        count = h('span', { class: 'grow', role: 'status' });
+        error = h('span', { class: 'form-error', role: 'alert' });
+        discard = h('button', { class: 'btn', type: 'button', text: 'Discard', onclick: function () { load(true).catch(showError); } });
+        save = h('button', { class: 'btn primary', type: 'submit', text: 'Save' });
+        saveBar = h('div', { class: 'settings-save hidden', role: 'region', 'aria-label': 'Unsaved project settings' },
+          h('div', { class: 'settings-save-actions' }, error, count, discard, save));
+        form.appendChild(saveBar);
+        host.appendChild(h('div', { class: 'settings-layout' }, nav, form));
+        saveObserver = new root.ResizeObserver(function () {
+          host.style.setProperty('--settings-save-height', saveBar.getBoundingClientRect().height + 'px');
+        });
+        saveObserver.observe(saveBar);
+        function grow(text) {
+          var bytes = new TextEncoder().encode(text.value).length;
+          text.nextElementSibling.textContent = bytes.toLocaleString() + ' / 65,536 bytes';
+          text.setCustomValidity(bytes > 65536 ? 'Use at most 65,536 bytes.' : '');
+          text.style.height = 'auto'; text.style.height = text.scrollHeight + 'px';
+        }
+        form.querySelectorAll('textarea').forEach(function (text) {
+          text.after(h('span', { class: 'help prompt-count', 'aria-live': 'polite' }));
+          text.addEventListener('input', function () { grow(text); }); grow(text);
+        });
+        form.addEventListener('input', changed);
+        form.addEventListener('change', changed);
+        form.addEventListener('click', function () { root.queueMicrotask(changed); });
+        form.addEventListener('submit', function (e) {
+          e.preventDefault();
+          if (saving || !dirty) return;
+          var changes = patch();
+          if (changes.color !== undefined && U.normalizeColor(changes.color) === null) { showError(new Error('color: A colour is # and six hex digits, such as #2563eb.')); return; }
+          saving = true; changed(); error.textContent = '';
+          API.updateProject(p.id, changes).then(function () { return load(true); }).catch(showError).finally(function () { saving = false; if (!gone) changed(); });
+        });
+        dirty = false; changed();
+        var renderedForm = form;
+        positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+        observer = new root.IntersectionObserver(function () {
+          if (gone || form !== renderedForm || positioning || root.location.hash !== currentHash) return;
+          var line = root.innerHeight * 0.15;
+          var current = panels[activeSection] && panels[activeSection].getBoundingClientRect();
+          if (current && current.top >= line && current.bottom <= root.innerHeight) return;
+          var visible = sections.find(function (section) {
+            var rect = panels[section[0]].getBoundingClientRect();
+            return rect.bottom > line && rect.top < root.innerHeight;
+          });
+          if (visible) selectSection(visible[0], false);
+        }, { rootMargin: '-15% 0px -65% 0px' });
+        Object.keys(panels).forEach(function (key) { observer.observe(panels[key]); });
+      });
+    }
+    function beforeUnload(e) { if (dirty) { e.preventDefault(); e.returnValue = ''; } }
+    host.atcSettingsSection = function (section) { selectSection(section, true); };
+    host.atcBeforeLeave = function () {
+      if (!dirty || root.confirm('Discard unsaved project settings?')) return true;
+      root.history.replaceState(root.history.state, '', currentHash);
+      return false; };
+    root.addEventListener('beforeunload', beforeUnload);
+    load().catch(function (e) { if (!gone) host.appendChild(UI.errorBox(e)); });
+    var stop = Live.watch({ types: ['project.'], every: 30000 }, function () { load().catch(function () {}); });
+    return function () { gone = true; sectionScrollVersion += 1; root.cancelAnimationFrame(positionFrame); stop(); if (observer) observer.disconnect(); if (saveObserver) saveObserver.disconnect(); host.style.removeProperty('--settings-save-height'); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; delete host.atcSettingsSection; };
   }
 
   function projectsView(host) {
@@ -797,7 +978,7 @@
             ? h('button', { class: 'btn', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); } })
             : h('button', { class: 'btn', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); } }),
           h('button', { class: 'btn danger-text', type: 'button', text: 'Stop workers', onclick: function () { confirmStop(p).then(load); } }),
-          h('button', { class: 'btn', type: 'button', text: 'Settings', onclick: function () { settingsDialog(p, machines).then(function (res) { if (res) load(); }); } }));
+          h('a', { class: 'btn', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Settings' }));
         head.appendChild(actions);
 
         U.clear(body);
@@ -828,7 +1009,7 @@
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
           ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
-        ])));
+        ]), UI.link('#/projects/' + encodeURIComponent(p.id) + '/settings', 'Edit')));
         body.appendChild(UI.panel('History', UI.table([
           { label: 'When', cell: function (e) { return U.clock(e.occurred_at || e.recorded_at); } },
           { label: 'Event', cell: function (e) { return e.type; } },
@@ -875,5 +1056,5 @@
     return function () { gone = true; if (work) work.stop(); };
   }
 
-  root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView };
+  root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView, settingsView: settingsView };
 })(typeof window !== 'undefined' ? window : globalThis);

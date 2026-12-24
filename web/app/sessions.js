@@ -319,7 +319,7 @@
       tones[tone] = (tones[tone] || 0) + 1;
       var st = R.steps(s);
       return {
-        id: s.lane_id, sector: s.machine_id, tone: tone, drift: R.sessionDrifts(s),
+        id: s.lane_id, state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: s.machine_id, tone: tone, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         shape: s.provider === 'codex' ? 'diamond' : 'circle',
         ring: radarRing(ctx, s.project_id), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
@@ -377,7 +377,8 @@
     var controls = h('div', { class: 'toolbar' });
     var summary = h('div', { class: 'chips' });
     var list = h('div');
-    var node = h('div', { class: 'session-list' }, controls, summary, list);
+    var modeControls = h('div', { class: 'session-view-controls' });
+    var node = h('div', { class: 'session-list' }, modeControls, controls, summary, list);
 
     function persist() { store(key, opts); }
 
@@ -414,12 +415,13 @@
 
     function buildControls() {
       U.clear(controls);
+      U.clear(modeControls);
       if (cfg.views) {
         viewButtons = {
           list: h('button', { type: 'button', class: 'seg-btn', 'data-view': 'list', text: 'List', onclick: function () { setView('list'); } }),
           radar: h('button', { type: 'button', class: 'seg-btn', 'data-view': 'radar', text: 'Radar', onclick: function () { setView('radar'); } }),
         };
-        controls.appendChild(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Show the sessions as' }, viewButtons.list, viewButtons.radar));
+        modeControls.appendChild(h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Show the sessions as' }, viewButtons.list, viewButtons.radar));
         syncView();
       }
       function select(name, label, options) {
@@ -466,6 +468,7 @@
         }, UI.stateBadge(st), ' ' + counts[st]));
       });
       if (view === 'radar' && loaded && !failure) { drawRadar(); restore(); return; }
+      if (radar) radar.hideControls();
       U.clear(list);
       if (failure) { list.appendChild(UI.errorBox(failure)); restore(); return; }
       if (!loaded) { list.appendChild(UI.loading()); restore(); return; }
@@ -504,10 +507,13 @@
     // drawRadar shows the sessions the list would show on the radar, which keeps its canvas between draws.
     function drawRadar() {
       if (!radar) {
-        radar = root.LabRadar.scope({ label: 'Sessions on the radar', empty: 'No session matches.' });
-        radarBox = h('div', { class: 'radar-layout' }, radar.node, radarLegend());
+        var legend = radarLegend();
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend } });
+        radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
+      radar.setControls([controls, summary], [opts.q.trim(), opts.machine, opts.provider, opts.state, opts.ended].filter(Boolean).length);
       var data = radarBlips(visible(), ctx);
+      data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
       if (radarBox.parentNode !== list) {
         U.clear(list);
         list.appendChild(radarBox);

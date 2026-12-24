@@ -21,7 +21,7 @@ Delegate to the project's roles what their descriptions say they do, such as pla
 
 - notes-manager:example (Notes manager: Keeps the notes folder committed.): a standing role; send it an instruction, and it answers in the thread.
 - planner:example (Planner: Plans tasks larger than one worker's.): a standing role; send it an instruction, and it answers in the thread.
-- reviewer:example (Reviewer: Reviews pull requests.): on demand; launch it with atc_launch and role reviewer and for_lane set to the worker whose pull request it reviews and an opening prompt that states its task, then stop it with atc_stop when its job is done. It is the project's reviewer.
+- reviewer:example (Reviewer: Reviews pull requests.): on demand; launch it with atc_launch and role reviewer and for_lane set to the worker whose pull request it reviews and an opening prompt that states its task, then stop it with atc_stop when its job is done. It is the project's reviewer. Choose the provider (claude or codex) and model for each launch: for example, the other provider than the work's author for review, or a cheaper model for a small task. Fallback: provider other, model review-model.
 
 ## Limits
 

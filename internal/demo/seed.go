@@ -262,7 +262,7 @@ func seedConfig(ctx context.Context, st *store.Store, f *fleet, d *director, zon
 			nr := store.NewRole{
 				Slug: role.Slug, Name: role.Name, Description: role.Description, Lifecycle: role.Lifecycle,
 				HomeKind: protocol.HomeRepository, HomeID: home, Mode: protocol.ModeWorktree, Provider: role.Provider,
-				MaxSessions: 2, Reviews: role.Reviews,
+				MaxSessions: 2, Reviews: role.Reviews, CoordinatorChooses: role.CoordinatorChooses,
 				Instructions: "Follow the project's brief. Report what you find with atc_progress and message the coordinator when done.",
 			}
 			if role.Machine != "" {
