@@ -401,7 +401,7 @@
   function sessionList(cfg) {
     cfg = cfg || {};
     var key = cfg.key || 'lab-ui-sessions';
-    var opts = stored(key, { machine: '', provider: '', state: '', q: '', ended: false, nested: false });
+    var opts = stored(key, { machine: '', project: '', provider: '', state: '', q: '', ended: false, nested: false });
     // The Sessions page shows its sessions as a list or on the radar, the browser's last choice.
     var view = cfg.views && stored(key + '-view', { view: 'list' }).view === 'radar' ? 'radar' : 'list';
     var radar = null, radarBox = null, viewButtons = {};
@@ -475,6 +475,7 @@
       sortDirection = h('button', { class: 'btn sort-control', type: 'button', 'data-focus-key': key + '-sort-direction', onclick: flipDirection });
       controls.appendChild(h('div', { class: 'filter-row' },
         select('machine', 'All machines', ctx.machines.filter(function (m) { return m.status !== 'revoked'; }).map(function (m) { return [m.id, m.name]; })),
+        cfg.project ? null : select('project', 'All projects', [['no-project', 'No project']].concat(ctx.projects.map(function (p) { return [p.id, p.slug]; }).sort(function (a, b) { return a[1].localeCompare(b[1]); }))),
         select('provider', 'All providers', [['claude', 'Claude Code'], ['codex', 'Codex']]),
         sortSelect, sortDirection,
         h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: opts.ended, onchange: function (e) { opts.ended = e.target.checked; persist(); load(); } }), ' Show ended'),
@@ -486,6 +487,7 @@
       var q = opts.q.trim().toLowerCase();
       return U.nestSessions(U.orderSessions(sessions.filter(function (s) {
         if (!opts.nested && s.parent_lane_id) return false;
+        if (!cfg.project && opts.project && (s.project_id || 'no-project') !== opts.project) return false;
         if (opts.provider && s.provider !== opts.provider) return false;
         if (opts.state && s.state !== opts.state) return false;
         if (!q) return true;
@@ -550,7 +552,7 @@
         radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
-      radar.setControls([controls, summary], [opts.q.trim(), opts.machine, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
+      radar.setControls([controls, summary], [opts.q.trim(), opts.machine, !cfg.project && opts.project, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
       var data = radarBlips(visible(), ctx);
       data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
       if (radarBox.parentNode !== list) {
