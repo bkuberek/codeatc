@@ -300,7 +300,7 @@ func TestProjectScanBudgetAndTruncatedBlockers(t *testing.T) {
 	if err != nil || calls != 5 || len(snap.Items) != 0 || snap.Dropped != 50 {
 		t.Fatalf("project cap: %d %d %d %v", calls, len(snap.Items), snap.Dropped, err)
 	}
-	r = reader(t, "example/repo", protocol.TrackerConfig{}, func(_ context.Context, q string, v map[string]any, out any) error {
+	r = reader(t, "example/repo", protocol.TrackerConfig{}, func(_ context.Context, _ string, v map[string]any, out any) error {
 		if strings.Contains(v["filter"].(string), "is:closed") {
 			return json.Unmarshal([]byte(`{"search":{"nodes":[],"issueCount":0}}`), out)
 		}

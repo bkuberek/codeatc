@@ -151,7 +151,7 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 		return
 	}
 	build := func() (Reader, error) {
-		if !(protocol.APITracker(item.Work.Kind) && item.Work.CheckoutPath == "") && !h.knownCheckout(item.ProjectID, item.Work.CheckoutPath) {
+		if (!protocol.APITracker(item.Work.Kind) || item.Work.CheckoutPath != "") && !h.knownCheckout(item.ProjectID, item.Work.CheckoutPath) {
 			return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+item.Work.CheckoutPath+" is not one of the project's repositories or folders on this machine")
 		}
 		for _, repo := range item.Work.Repositories {

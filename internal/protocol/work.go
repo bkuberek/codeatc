@@ -580,7 +580,7 @@ func (w WorkRead) Validate() error {
 	if _, err := ValidateTracker(w.Kind, w.Ref, w.Config); err != nil {
 		return err
 	}
-	if !(APITracker(w.Kind) && w.CheckoutPath == "") && (!path.IsAbs(w.CheckoutPath) || path.Clean(w.CheckoutPath) != w.CheckoutPath) {
+	if (!APITracker(w.Kind) || w.CheckoutPath != "") && (!path.IsAbs(w.CheckoutPath) || path.Clean(w.CheckoutPath) != w.CheckoutPath) {
 		return errors.New("a work read names the checkout's absolute path")
 	}
 	return nil

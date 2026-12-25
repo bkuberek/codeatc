@@ -88,7 +88,7 @@ func NewReader(read protocol.WorkRead, env Env) (Reader, error) {
 	if err != nil {
 		return nil, readErr(protocol.CodeInvalid, err.Error())
 	}
-	if info, err := os.Stat(read.CheckoutPath); !(protocol.APITracker(read.Kind) && read.CheckoutPath == "") && (err != nil || !info.IsDir()) {
+	if info, err := os.Stat(read.CheckoutPath); (!protocol.APITracker(read.Kind) || read.CheckoutPath != "") && (err != nil || !info.IsDir()) {
 		return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+read.CheckoutPath+" is not on this machine")
 	}
 	switch read.Kind {
