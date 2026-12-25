@@ -50,11 +50,16 @@ type page struct {
 
 // List reads a bounded project search, with sequential cursor paging on Cloud.
 func (r *Reader) List(ctx context.Context) ([]protocol.WorkItem, error) {
+	items, _, _, err := r.list(ctx)
+	return items, err
+}
+
+func (r *Reader) list(ctx context.Context) ([]protocol.WorkItem, int, bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	auth, err := r.remoteClient()
 	if err != nil {
-		return nil, err
+		return nil, 0, false, err
 	}
 	endpoint := "/rest/api/3/search/jql"
 	if r.config.Deployment == "data_center" {
@@ -64,6 +69,7 @@ func (r *Reader) List(ctx context.Context) ([]protocol.WorkItem, error) {
 	var items []protocol.WorkItem
 	seenIDs, seenTokens := map[string]bool{}, map[string]bool{}
 	start := 0
+	dropped, lowerBound := 0, false
 	for len(items) < maxItems {
 		query.Set("maxResults", strconv.Itoa(min(100, maxItems-len(items))))
 		if r.config.Deployment == "data_center" {
@@ -71,15 +77,15 @@ func (r *Reader) List(ctx context.Context) ([]protocol.WorkItem, error) {
 		}
 		var p page
 		if err := r.get(ctx, auth, endpoint, query, &p); err != nil {
-			return nil, err
+			return nil, 0, false, err
 		}
 		if p.Issues == nil || len(p.Issues) > 100 {
-			return nil, failure("parse_failed")
+			return nil, 0, false, failure("parse_failed")
 		}
 		added := 0
 		for _, issue := range p.Issues {
 			if !r.validIssue(issue.Key) {
-				return nil, failure("parse_failed")
+				return nil, 0, false, failure("parse_failed")
 			}
 			if seenIDs[issue.Key] {
 				continue
@@ -92,31 +98,34 @@ func (r *Reader) List(ctx context.Context) ([]protocol.WorkItem, error) {
 			}
 		}
 		if len(p.Issues) > 0 && added == 0 {
-			return nil, failure("parse_failed")
+			return nil, 0, false, failure("parse_failed")
 		}
 		if r.config.Deployment == "data_center" {
 			if p.StartAt != start || p.Total < 0 {
-				return nil, failure("parse_failed")
+				return nil, 0, false, failure("parse_failed")
 			}
 			start += len(p.Issues)
+			dropped = max(0, p.Total-start)
 			if len(p.Issues) == 0 || start >= p.Total {
 				break
 			}
 		} else {
 			if p.IsLast || p.NextPageToken == "" {
+				dropped, lowerBound = 0, false
 				break
 			}
 			if seenTokens[p.NextPageToken] || len(p.NextPageToken) > 8192 {
-				return nil, failure("parse_failed")
+				return nil, 0, false, failure("parse_failed")
 			}
 			seenTokens[p.NextPageToken] = true
 			query.Set("nextPageToken", p.NextPageToken)
+			dropped, lowerBound = 1, true
 		}
 		if added == 0 {
-			return nil, failure("parse_failed")
+			return nil, 0, false, failure("parse_failed")
 		}
 	}
-	return items, nil
+	return items, dropped, lowerBound, nil
 }
 
 // Item reads one issue in this project, including its description.
@@ -214,7 +223,7 @@ func safeRemoteError(err error) error {
 
 // Snapshot returns the shared wire model for the relay's API reader adapter.
 func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
-	items, err := r.List(ctx)
+	items, dropped, lowerBound, err := r.list(ctx)
 	if err != nil {
 		return protocol.WorkSnapshot{}, err
 	}
@@ -232,5 +241,7 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 		positions[key] = len(states)
 		states = append(states, protocol.WorkStateSeen{Label: item.StateLabel, State: item.State, Count: 1})
 	}
-	return protocol.NewWorkSnapshot(time.Now().UnixMilli(), items, 0, states), nil
+	frame := protocol.NewWorkSnapshot(time.Now().UnixMilli(), items, dropped, states)
+	frame.DroppedLowerBound = lowerBound
+	return frame, nil
 }

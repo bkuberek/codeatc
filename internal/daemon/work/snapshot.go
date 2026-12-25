@@ -15,10 +15,11 @@ const maxSnapshotBytes = protocol.MaxRelayMessageBytes - 64<<10
 // snapshot is one read in progress: the items in the tracker's order and, by ID, what each depends on, whether it
 // declares its own state, and what it waits on that names no item.
 type snapshot struct {
-	items   []protocol.WorkItem
-	dropped int
-	states  []protocol.WorkStateSeen
-	meta    map[string]itemMeta
+	items             []protocol.WorkItem
+	dropped           int
+	droppedLowerBound bool
+	states            []protocol.WorkStateSeen
+	meta              map[string]itemMeta
 }
 
 type itemMeta struct {
@@ -159,7 +160,9 @@ func (s *snapshot) frame(atMs int64) protocol.WorkSnapshot {
 			states = append(states, extra)
 		}
 	}
-	return protocol.NewWorkSnapshot(atMs, items, dropped, states)
+	frame := protocol.NewWorkSnapshot(atMs, items, dropped, states)
+	frame.DroppedLowerBound = s.droppedLowerBound
+	return frame
 }
 
 func encodedSize(items []protocol.WorkItem) int {

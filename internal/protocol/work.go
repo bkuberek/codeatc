@@ -492,11 +492,12 @@ func (r ItemRequest) Validate() error {
 
 // WorkSnapshot is one read of a tracker, without bodies.
 type WorkSnapshot struct {
-	Type    string          `json:"type"`
-	AtMs    int64           `json:"at_ms"`
-	Items   []WorkItem      `json:"items"`
-	Dropped int             `json:"dropped"`
-	States  []WorkStateSeen `json:"states"`
+	Type              string          `json:"type"`
+	AtMs              int64           `json:"at_ms"`
+	Items             []WorkItem      `json:"items"`
+	Dropped           int             `json:"dropped"`
+	DroppedLowerBound bool            `json:"dropped_lower_bound,omitempty"`
+	States            []WorkStateSeen `json:"states"`
 }
 
 // NewWorkSnapshot returns a work_snapshot frame.

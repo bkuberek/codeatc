@@ -20,7 +20,7 @@ func (r apiReader) Snapshot(ctx context.Context) (snapshot, error) {
 	if err != nil {
 		return snapshot{}, err
 	}
-	return snapshot{items: frame.Items, dropped: frame.Dropped, states: frame.States}, nil
+	return snapshot{items: frame.Items, dropped: frame.Dropped, droppedLowerBound: frame.DroppedLowerBound, states: frame.States}, nil
 }
 
 // AdaptAPIReader preserves API state options and truncation counts while applying

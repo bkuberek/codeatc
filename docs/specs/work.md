@@ -130,7 +130,7 @@ Every reader returns the same shape. The console never stores it: it lives in `a
 | `body` | Markdown, at most 64 KiB, only in one item's detail, never in a snapshot |
 | `checklist` | `[{"text", "done"}]`, at most 200, only in one item's detail |
 
-A snapshot holds at most 2,000 items, and its frame fits one relay message (1 MiB). A tracker with more keeps every item that is not `done` or `canceled` first, then the most recently closed, and says how many it dropped (`dropped`); the view says so. Beads issues closed more than 14 days ago are not read at all. Task files carry no close time: a done record stays in the snapshot, and the board shows the most recent ones ([The Work view](#the-work-view)).
+A snapshot holds at most 2,000 items, and its frame fits one relay message (1 MiB). A tracker with more keeps every item that is not `done` or `canceled` first, then the most recently closed, and says how many it dropped (`dropped`); `dropped_lower_bound` is true when only a minimum count is known (absent means false). API readers can have a smaller 500-item budget. The view says so. Beads issues closed more than 14 days ago are not read at all. Task files carry no close time: a done record stays in the snapshot, and the board shows the most recent ones ([The Work view](#the-work-view)).
 
 GitHub branches `lab/issue-<number>` (optionally followed by a slug) associate only when that number names exactly one item in the snapshot. A project with the same issue number in multiple repositories needs an explicit `issue_ref` or progress report; the console does not guess.
 
@@ -172,7 +172,7 @@ Frames, besides the relay's common `ack`, `error` and `exit`:
 |---|---|---|
 | Console to `atcd` | `refresh` | optional `branches`: item ID, branch, and repository slug hints |
 | Console to `atcd` | `item` | `req_id`, `id` |
-| `atcd` to console | `work_snapshot` | `at_ms`, `items` (without `body` and `checklist`), `dropped`, `states` (`[{"label", "state", "count"}]`, every state label the read saw with its category, for Settings) |
+| `atcd` to console | `work_snapshot` | `at_ms`, `items` (without `body` and `checklist`), `dropped`, optional `dropped_lower_bound`, `states` (`[{"label", "state", "count"}]`, every state label the read saw with its category, for Settings) |
 | `atcd` to console | `item_result` | `req_id`, `item` (with `body` and `checklist`) |
 | `atcd` to console | `error` | `req_id` (for an `item`), `code`, `message` |
 
@@ -560,7 +560,7 @@ or duplicate-only page fails rather than presenting a partial ready queue.
 Data Center uses GET `/rest/api/2/search`, advancing `startAt` by the number
 returned, ending at `total` or an empty page. Both request open issues and issues
 resolved in the last 14 days with a bounded project JQL, and poll every 60 seconds.
-A short Cloud page is not the end when it carries a new cursor.
+A short Cloud page is not the end when it carries a new cursor. Both deployments retain at most 500 unique items. At that cap, Cloud reports `dropped = 1` with `dropped_lower_bound = true` when its final page has a next cursor and is not last; an explicitly final page reports zero, including exactly 500 issues. Data Center reports the remaining `total - startAt - returned` count. Snapshot, API adaptation, and relay framing preserve the count and lower-bound flag without shared mutable pagination state.
 
 Mapping uses `status.statusCategory.key`: `new` maps to `todo` (`Backlog` by
 name maps to `backlog`), `indeterminate` to `in_progress` (`review` in the name
