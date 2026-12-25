@@ -166,6 +166,9 @@ func workerBusy(p *play) {
 			return
 		}
 		done = min(total-1, done+1)
+		if s.Key == "harbor-112" {
+			p.send("planner:harbor", "hb-112: payment idempotency tests pass; checking retries next.", "notice")
+		}
 		switch round % 3 {
 		case 0:
 			p.say("The change holds for the happy path. Next: the error cases and a test for each.")

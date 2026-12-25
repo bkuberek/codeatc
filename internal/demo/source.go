@@ -36,12 +36,13 @@ type source struct {
 
 // liveRow is one session the source reports.
 type liveRow struct {
-	row     protocol.SessionRow
-	sent    protocol.SessionRow // the row as last emitted
-	ended   bool
-	usage   usageCounters
-	minute  usageCounters // the counters at the start of the open minute
-	minuteT int64
+	row         protocol.SessionRow
+	sent        protocol.SessionRow // the row as last emitted
+	ended       bool
+	usage       usageCounters
+	contextBase int64
+	minute      usageCounters // the counters at the start of the open minute
+	minuteT     int64
 	// sessionAt is when usage.session was last emitted, and sessionSent the counters it carried.
 	sessionAt   time.Time
 	sessionSent usageCounters
@@ -117,7 +118,7 @@ func (s *source) cycle(ctx context.Context, host daemon.Host) {
 	now := s.now()
 	var emit []daemon.EventSpec
 	s.mu.Lock()
-	for lane, r := range s.rows {
+	for _, r := range s.rows {
 		if r.ended {
 			continue
 		}
@@ -128,11 +129,15 @@ func (s *source) cycle(ctx context.Context, host daemon.Host) {
 			// A row with tmux_console needs its target, which the pane listing has not given yet.
 			continue
 		}
+		lane, generation := string(r.row.LaneID), r.row.Generation
+		if lane == "" {
+			generation = 0
+		}
 		if !alive(r.row.PID) {
 			r.ended = true
 			r.row.State, r.row.StateAt = protocol.StateEnded, now.UnixMilli()
 			code := 0
-			emit = append(emit, daemon.EventSpec{Type: protocol.EventSessionEnded, At: now, LaneID: lane, Generation: r.row.Generation,
+			emit = append(emit, daemon.EventSpec{Type: protocol.EventSessionEnded, At: now, LaneID: lane, Generation: generation,
 				Data: protocol.SessionEnded{SessionRow: r.row, SessionEndInfo: protocol.SessionEndInfo{EndReason: protocol.EndExited, ExitCode: &code}}})
 			emit = append(emit, s.usageSession(r, now, true)...)
 			continue
@@ -142,7 +147,7 @@ func (s *source) cycle(ctx context.Context, host daemon.Host) {
 		}
 		if !reflect.DeepEqual(r.row, r.sent) {
 			r.sent = r.row
-			emit = append(emit, daemon.EventSpec{Type: protocol.EventSessionUpdated, At: now, LaneID: lane, Generation: r.row.Generation, Data: r.row})
+			emit = append(emit, daemon.EventSpec{Type: protocol.EventSessionUpdated, At: now, LaneID: lane, Generation: generation, Data: r.row})
 		}
 		emit = append(emit, s.usageMinute(r, now, false)...)
 		emit = append(emit, s.usageSession(r, now, false)...)
@@ -194,6 +199,9 @@ func (s *source) addUsage(r *liveRow, now time.Time) {
 // usageMinute closes the open minute of a row once it is over, as atcd's collector does 20 seconds after a minute
 // ends (metrics.md, "Rollups"), or at once when force is set.
 func (s *source) usageMinute(r *liveRow, now time.Time, force bool) []daemon.EventSpec {
+	if r.row.LaneID == "" {
+		return nil
+	}
 	if !force && now.UnixMilli() < r.minuteT+80_000 {
 		return nil
 	}
@@ -227,13 +235,16 @@ func (s *source) usageMinute(r *liveRow, now time.Time, force bool) []daemon.Eve
 
 // usageSession emits a generation's counters at most once a minute while they change, and when it ends.
 func (s *source) usageSession(r *liveRow, now time.Time, final bool) []daemon.EventSpec {
+	if r.row.LaneID == "" {
+		return nil
+	}
 	if r.usage == r.sessionSent || (!final && now.Sub(r.sessionAt) < 30*time.Second) {
 		return nil
 	}
 	r.sessionAt, r.sessionSent = now, r.usage
 	cost := r.usage.Cost
 	window := contextWindow(r.row.Provider)
-	used := min(window-1, 18_000+r.usage.CacheRead/40)
+	used := min(window-1, max(18_000, r.contextBase)+r.usage.CacheRead/40)
 	pct := float64(used) * 100 / float64(window)
 	return []daemon.EventSpec{{Type: protocol.EventUsageSession, At: now, LaneID: string(r.row.LaneID), Generation: r.row.Generation,
 		Data: protocol.UsageSession{
@@ -278,7 +289,7 @@ func (s *source) Summary() []protocol.SummarySession {
 	defer s.mu.Unlock()
 	out := make([]protocol.SummarySession, 0, len(s.rows))
 	for lane, r := range s.rows {
-		if r.ended {
+		if r.ended || r.row.LaneID == "" {
 			continue
 		}
 		cost := r.usage.Cost
@@ -291,8 +302,22 @@ func (s *source) Summary() []protocol.SummarySession {
 	return out
 }
 
-// AssignLanes takes nothing: every session of the demo is managed and has its lane from its launch.
-func (s *source) AssignLanes([]protocol.LaneAssignment) {}
+// AssignLanes gives observed helpers the identity assigned by the console.
+func (s *source) AssignLanes(assignments []protocol.LaneAssignment) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, a := range assignments {
+		for key, r := range s.rows {
+			if r.row.Kind != protocol.KindObserved || r.row.PID != a.PID || r.row.ProcessStartedAt != a.ProcessStartedAt {
+				continue
+			}
+			delete(s.rows, key)
+			r.row.LaneID, r.row.Generation = protocol.NullString(a.LaneID), a.Generation
+			s.rows[a.LaneID] = r
+			break
+		}
+	}
+}
 
 // paneTargets maps the PID of each pane of the machine's managed tmux server to its target.
 func (s *source) paneTargets(ctx context.Context) map[int]string {

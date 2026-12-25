@@ -160,7 +160,7 @@ func harborRun(p *play) {
 	if !p.work("Checking the fleet", 3*time.Second) {
 		return
 	}
-	p.tool("atc_hosts", "vega    claude ✓ codex ✓   2/3 workers   load 0.41\natlas   claude ✓ codex ✓   2/6 workers   load 0.33\nkepler  claude ✓ codex ✓   2/2 workers   full")
+	p.tool("atc_hosts", "vega    claude ✓ codex ✓   1/6 workers   load 0.41\natlas   claude ✓ codex ✓   2/8 workers   load 0.33\nkepler  claude ✓ codex ✓   2/2 workers   full")
 	p.say("Plan for this cycle:\n  • hb-118 (P1) → Claude Code on vega, in a worktree\n  • hb-119 (P2) → Codex on atlas, in a worktree\n  • hb-121 waits: P3, and kepler is full.")
 	lanes := map[string]string{}
 	for _, w := range StoryWorkers {

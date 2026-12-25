@@ -28,7 +28,7 @@ var Fleet = []Machine{
 	{Name: "lyra", OS: "darwin", OSVersion: "15.5", Arch: "arm64", Cores: 24, MemoryGiB: 128, DiskGiB: 3726, Load: 0.21, Memory: 0.38, Workers: true, Cap: 8, Created: 47},
 	{Name: "atlas", OS: "linux", OSVersion: "Fedora 43", Arch: "amd64", Cores: 32, MemoryGiB: 128, DiskGiB: 3726, Load: 0.38, Memory: 0.33, Workers: true, Cap: 8, Created: 40},
 	{Name: "nova", OS: "darwin", OSVersion: "15.4.1", Arch: "arm64", Cores: 12, MemoryGiB: 36, DiskGiB: 931, Load: 0.55, Memory: 0.78, Workers: true, Cap: 5, Created: 33},
-	{Name: "kepler", OS: "linux", OSVersion: "Ubuntu 22.04.5 LTS", Arch: "amd64", Cores: 8, MemoryGiB: 16, DiskGiB: 465, Load: 0.62, Memory: 0.64, Workers: true, Cap: 4, Created: 19},
+	{Name: "kepler", OS: "linux", OSVersion: "Ubuntu 22.04.5 LTS", Arch: "amd64", Cores: 8, MemoryGiB: 16, DiskGiB: 465, Load: 0.62, Memory: 0.64, Workers: true, Cap: 2, Created: 19},
 }
 
 // ConsoleMachine is the machine the console runs on, and the default coordinator machine.
@@ -147,16 +147,16 @@ var Projects = []Project{
 		},
 	},
 	{
-		Slug: "quill", Name: "Quill", Color: "#f59e0b", Tracker: "files", TrackerRef: "tasks/*.md",
+		Slug: "quill", Name: "Quill", Color: "#f59e0b", Tracker: "files", TrackerRef: "tasks/ledger.md",
 		Description: "A static site generator for documentation, written in Rust.",
-		Autonomy:    "supervised", CoordinatorMachine: "vega", CoordinatorProvider: "codex",
+		Autonomy:    "autonomous", CoordinatorMachine: "vega", CoordinatorProvider: "codex",
 		Repos: []Repo{{Slug: "quill", Name: "quill", URL: "git@github.com:example/quill.git", Machines: []string{"vega", "kepler", "orion"}, Files: quillFiles}},
 		Roles: []Role{{Slug: "planner", Name: "Planner", Description: "Writes the release plan and keeps the task files current.", Lifecycle: "on_demand", Provider: "random", CoordinatorChooses: true, Machine: "orion"}},
 		Items: []Item{
 			{ID: "Q-5", Title: "Incremental rebuilds", State: "done", Age: 9, Closed: 3},
 			{ID: "Q-7", Title: "Search index in WebAssembly", State: "in_progress", Age: 4, Assignee: "quill-worker-1"},
-			{ID: "Q-8", Title: "Admonition blocks", State: "todo", Age: 2},
-			{ID: "Q-9", Title: "Versioned docs switcher", State: "todo", Age: 2},
+			{ID: "Q-8", Title: "Admonition blocks", State: "approved", Age: 2},
+			{ID: "Q-9", Title: "Versioned docs switcher", State: "queued", Age: 2},
 		},
 	},
 	{
