@@ -410,3 +410,17 @@ func TestGitHubBriefGoldensAndFindOverride(t *testing.T) {
 		}
 	}
 }
+
+func TestBriefExplainsRoleMachineChoice(t *testing.T) {
+	d := rolesData()
+	d.Roles[0].MachineChooses = true
+	text, err := executeBrief("", d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Coordinator chooses the machine", "atc_hosts", "--machine beta", "free cap", "Standing restarts keep their last machine"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("brief lacks %q", want)
+		}
+	}
+}

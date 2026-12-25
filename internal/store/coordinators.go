@@ -153,3 +153,12 @@ func (q *Queries) LastLaunchFailure(ctx context.Context, laneID string) (f Launc
 	f, ok = all[laneID]
 	return f, ok, nil
 }
+
+// RoleRestartsSince counts restarts across every lane of a role, including machine failovers.
+func (q *Queries) RoleRestartsSince(ctx context.Context, projectID, role string, since int64) (int, error) {
+	var n int
+	err := q.db.QueryRow(ctx, `SELECT count(*) FROM session_generations g JOIN sessions s ON s.lane_id = g.lane_id
+ WHERE s.project_id = $1 AND s.role = $2 AND s.kind = 'managed'
+ AND g.start_reason IN ('relaunch', 'resume') AND g.started_at >= $3`, projectID, role, since).Scan(&n)
+	return n, mapErr(err)
+}

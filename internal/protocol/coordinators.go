@@ -672,6 +672,8 @@ type ProjectFolder struct {
 
 // ProjectRole is one role of a project as atc_project shows it.
 type ProjectRole struct {
+	MachineChoice       string               `json:"machine_choice"`
+	Machine             string               `json:"machine"`
 	Slug                string               `json:"slug"`
 	Name                string               `json:"name"`
 	Description         string               `json:"description,omitempty"`

@@ -231,11 +231,18 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
 			wait(`dialog.modal [name="manages"]`)
 			eval(`(function(){ var d = document.querySelector('dialog.modal'); var n = d.querySelector('[name="slug"]'); n.value = ` + jsString(slug) + `; })()`)
+			choice, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var s=document.querySelector('dialog.modal [name="machine"]'); return s.options[0].value === '' && s.options[1].value === 'choose' && s.options[1].textContent === 'Coordinator chooses'; })()`))
+			if err != nil || !choice {
+				t.Fatalf("machine choices = %v, %v", choice, err)
+			}
+			eval(`document.querySelector('dialog.modal [name="machine"]').value = 'choose'`)
 			shot("dialog")
+			eval(`document.querySelector('dialog.modal [name="machine"]').scrollIntoView({block:"center"})`)
+			shot("machine-choice")
 			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
 			wait(`.role-card[data-role="` + slug + `"]`)
 			role, err := w.st.FindRole(t.Context(), w.project.ID, slug)
-			if err != nil || role.HomeKind != protocol.HomeFolder || role.Mode != protocol.ModeDirectory || role.Lifecycle != protocol.LifecycleStanding {
+			if err != nil || role.HomeKind != protocol.HomeFolder || role.Mode != protocol.ModeDirectory || role.Lifecycle != protocol.LifecycleStanding || role.MachineChoice != "choose" || role.MachineID != nil {
 				t.Fatalf("stored role = %+v, %v", role, err)
 			}
 			folder, err := w.st.GetFolder(t.Context(), role.HomeID)

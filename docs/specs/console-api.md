@@ -339,6 +339,8 @@ Project JSON and `atc_project` include `review_policy`: `reviewer_role`, `coordi
 
 Role JSON includes `coordinator_chooses` (default false, on-demand only) and accepts provider `random`. Creating or patching a standing role with `coordinator_chooses: true` is `400 invalid`; a lifecycle change must clear it in the same patch. See [roles.md](./roles.md#routes).
 
+Role create, patch and views include `machine_choice`: `configured` (default, use `machine` or the coordinator’s machine) or `choose` (no fixed machine; `machine` must be empty). Role starts and `atc_launch` accept an explicit `machine`; omitted machines for `choose` roles follow [roles.md](roles.md#coordinator-chooses-the-machine).
+
 | Route | Does |
 |---|---|
 | `GET /v1/projects` | `{"projects": [...]}` by slug; `include_archived=1` lists the removed ones too |
