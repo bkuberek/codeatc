@@ -19,22 +19,23 @@ const (
 	TrackerBeads    = "beads"
 	TrackerFiles    = "files"
 	TrackerGitHub   = "github"
+	TrackerGitLab   = "gitlab"
 	TrackerLinear   = "linear"
 	TrackerYouTrack = "youtrack"
 	TrackerJira     = "jira"
 )
 
 // TrackerKinds are the kinds a project may name, in the order of the spec's table.
-var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles, TrackerGitHub, TrackerLinear, TrackerYouTrack, TrackerJira}
+var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles, TrackerGitHub, TrackerLinear, TrackerYouTrack, TrackerJira, TrackerGitLab}
 
 // ReadableTracker says whether atcd reads a tracker of the kind: every kind but none.
 func ReadableTracker(kind string) bool {
-	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira
+	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira || kind == TrackerGitLab
 }
 
 // APITracker says whether a kind reads an API without requiring a local checkout.
 func APITracker(kind string) bool {
-	return kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira
+	return kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira || kind == TrackerGitLab
 }
 
 // BeadsOwnDatabase is the tracker reference of a Beads project that reads its checkout's own .beads.
@@ -124,6 +125,9 @@ var GitHubIssuePattern = regexp.MustCompile(`^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]
 
 // ValidTrackerItem checks the item shape of the project's tracker.
 func ValidTrackerItem(kind, id string) bool {
+	if kind == TrackerGitLab {
+		return GitLabIssuePattern.MatchString(id)
+	}
 	if kind == TrackerYouTrack {
 		return YouTrackIssuePattern.MatchString(id)
 	}
@@ -587,7 +591,7 @@ func (w WorkRead) Validate() error {
 		return errors.New("invalid default work repository")
 	}
 	if !ReadableTracker(w.Kind) {
-		return errors.New("a work read names a tracker atcd reads: beads, files or github")
+		return errors.New("a work read names a tracker atcd reads: beads, files, github or gitlab")
 	}
 	if _, err := ValidateTracker(w.Kind, w.Ref, w.Config); err != nil {
 		return err

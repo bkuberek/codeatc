@@ -60,7 +60,7 @@ func ReadCredential(filename, host string, expectedKind ...string) (Credential, 
 		return Credential{}, refused
 	}
 	switch credential.Kind {
-	case "github", "linear", "youtrack", "jira":
+	case "github", "linear", "youtrack", "jira", "gitlab":
 	default:
 		return Credential{}, refused
 	}

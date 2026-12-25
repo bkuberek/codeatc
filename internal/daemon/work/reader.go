@@ -16,6 +16,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/daemon/work/files"
 	githubreader "github.com/bkuberek/codeatc/internal/daemon/work/github"
+	gitlabreader "github.com/bkuberek/codeatc/internal/daemon/work/gitlab"
 	"github.com/bkuberek/codeatc/internal/daemon/work/remote"
 	"github.com/bkuberek/codeatc/internal/daemon/work/youtrack"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -93,6 +94,12 @@ func NewReader(read protocol.WorkRead, env Env) (Reader, error) {
 		return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+read.CheckoutPath+" is not on this machine")
 	}
 	switch read.Kind {
+	case protocol.TrackerGitLab:
+		reader, err := gitlabreader.New(read.Ref, config, gitlabreader.Env{Home: env.Rules.Home, HTTP: env.HTTP, Now: env.Now})
+		if err != nil {
+			return nil, err
+		}
+		return withHeads(AdaptAPIReader(reader), read), nil
 	case protocol.TrackerLinear:
 		return newLinearReader(read, config, env)
 	case protocol.TrackerJira:

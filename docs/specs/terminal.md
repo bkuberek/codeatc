@@ -337,6 +337,7 @@ Workers default to a worktree of the launch's repository; you can launch in the 
   |---|---|---|
   | `none` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a label the owner or the coordinator chose | `lab/<issue_ref>` |
   | `beads` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a Beads issue ID (`bd-42`) | `lab/<issue_ref>` |
+  | `gitlab` | `#123` or `example/repo#123` (subgroup paths allowed), as [work.md](./work.md#trackers) validates | `lab/issue-123` |
   | `github` | `#123` or `owner/repo#123`, as [work.md](./work.md#trackers) validates | `lab/issue-123` |
   | `files` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`, a task record's ID (`T9-coordinators`, `B4`) | `lab/<issue_ref>` |
 
