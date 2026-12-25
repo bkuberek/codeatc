@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -53,18 +54,18 @@ SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expi
 	if now-s.LastSeenAt < OwnerSeenEvery.Milliseconds() {
 		return s, nil
 	}
-	err = q.atomic(ctx, func(q *Queries) error {
-		// Authentication is usually a read. When a stamp is due, join SQLite's
-		// writer queue instead of competing with successive daemon uploads.
+	err = q.serialized(ctx, func() error {
+		// SQLite queues behind daemon uploads. Postgres lets the guarded
+		// statement recheck its row after a concurrent writer commits.
 		now := q.nowMs()
 		s, err = queryOne[OwnerSession](ctx, q.db, `
-SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expires_at > $2 FOR UPDATE`, tokenDigest, now)
-		if err != nil || now-s.LastSeenAt < OwnerSeenEvery.Milliseconds() {
-			return err
+UPDATE owner_sessions SET last_seen_at = $2
+WHERE token_digest = $1 AND expires_at > $2 AND last_seen_at <= $3
+RETURNING `+ownerSessionCols, tokenDigest, now, now-OwnerSeenEvery.Milliseconds())
+		if errors.Is(err, ErrNotFound) {
+			s, err = queryOne[OwnerSession](ctx, q.db, `
+SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expires_at > $2`, tokenDigest, now)
 		}
-		s, err = queryOne[OwnerSession](ctx, q.db, `
-UPDATE owner_sessions SET last_seen_at = $2 WHERE token_digest = $1 AND expires_at > $2
-RETURNING `+ownerSessionCols, tokenDigest, now)
 		return err
 	})
 	if err != nil {

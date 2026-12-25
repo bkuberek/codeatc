@@ -1,6 +1,6 @@
 # X13 Demo pause under database load
 
-Branch `fix/demo-pause`. Specs: data-model.md (owner sessions and storage), security.md (sign-in), coordinators.md (kill switches), and demo.md (history and tests).
+Branches `fix/demo-pause` and `fix/owner-refresh`. Specs: data-model.md (owner sessions and storage), security.md (sign-in), coordinators.md (kill switches), and demo.md (history and tests).
 
 ## Scope
 
@@ -18,19 +18,31 @@ Both CI matrix jobs ran the demo on SQLite. The matrix's Postgres job sets `ATC_
 
 ## Decisions
 
-Use the existing atomic write mechanism for both mutations. Once a timestamp refresh acquires the writer, recheck session existence, expiry, and the current stamp to avoid accepting a session that expired or was deleted while waiting, or stamping again after a concurrent refresh. No migration is needed.
+Keep the desired-revision broadcast in the existing atomic write mechanism. A due owner-session refresh instead holds SQLite's writer slot outside a transaction and uses a guarded update followed by a live-session read when no row matches. Postgres runs these statements without opening a transaction or taking the events advisory lock; its READ COMMITTED row recheck handles concurrent refreshes. A transaction scope already owns the SQLite writer slot. No migration is needed.
 
 The contention regressions use a real SQLite file and two pooled connections: one holds a write transaction, and the other has no busy wait. Before the fix, both mutations return `SQLITE_BUSY`; after the fix, they wait until the transaction commits and succeed.
 
 ## Queued refresh regression coverage
 
-Add focused regressions for the owner-session rechecks introduced by this fix, on both SQLite and Postgres. An active write transaction remains open while the refresh completes its initial session read and reaches writer admission. Channels then order expiry at the lifetime boundary, deletion, a competing timestamp refresh, or cancellation before releasing that writer. A test-only observer gives the initial query its ordinary cancellation context and signals when the subsequent transaction checks cancellation, so admission cannot be signaled before the initial read completes. No sleeps synchronize these cases; timeouts only bound failures.
+The original atomic refresh introduced a deterministic failure in `TestTheResourcesRouteAnswersFromTheRing`: authentication added `begin`, the global events advisory lock, and `commit` to a route that otherwise answers from its resource ring. Every due refresh also serialized with unrelated Postgres event writes. The guarded statement removes that transaction and lock; the metrics regression stays unchanged.
 
-Expiry and deletion must return `ErrNotFound` without an update. The competing refresh advances the clock before and after its stamp; the waiter must return and retain that stamp, with exactly one update across both refreshes. Cancellation must return `context.Canceled` while the active writer is still held, issue no timestamp update, and leave the persisted stamp unchanged after a subsequent transaction. Query hooks count updates so an unnecessary duplicate update fails even if it stores the same value.
+Keep four channel-synchronized regressions on both SQLite and Postgres. An active transaction owns SQLite's writer slot and locks the session row on Postgres. A test-only observer signals admission after the initial session read, at SQLite's queue or Postgres's guarded update. Channels order expiry at the current-time boundary, deletion, a competing refresh, or cancellation before releasing the writer. The expiry case moves the stored expiry to the boundary while the writer is held, so Postgres must re-evaluate the guard even though the statement captured its clock before waiting. No sleeps synchronize these cases; timeouts only bound failures.
 
-The security spec now requires this backend coverage. No production code changed: the regressions exercise the existing implementation without exposing a production bug.
+Expiry and deletion must return `ErrNotFound` and leave no changed timestamp. A competing refresh must return and retain its newer stamp. Cancellation must return `context.Canceled` while the writer is held and leave persisted state unchanged after a subsequent transaction. Assertions inspect persisted state rather than counting attempted statements: a guarded update matching no row is correct.
+
+`BumpAllDesiredRevs` remains atomic as introduced in the original fix. It broadcasts desired revisions across machines and must still queue behind SQLite writers; this regression concerns the independent owner-session stamp.
 
 ## Tests
+
+Owner-refresh regression validation:
+
+- `go test -race ./internal/...` passes on SQLite and Postgres 16 in tmpfs, with temporary home directories and `ATC_TEST_REQUIRE_DATABASE=1` for Postgres. Both runs include the unchanged metrics regression and the four owner-refresh cases.
+- `go test -race ./internal/store ./internal/console/metrics` passes on SQLite under a temporary home directory. The resources-route regression is unchanged.
+- `node --test web/app/*.test.js` passes all 296 tests.
+- `mise x golangci-lint@2.15.0 -- make lint` passes with zero issues.
+- Pre-commit `make hygiene` passes.
+
+Earlier X13 validation:
 
 - The queued refresh follow-up passes `go test -count=3 -race ./internal/store` on SQLite and on disposable Postgres 16 in tmpfs, with Go running under a temporary home directory.
 - The follow-up passes `mise x golangci-lint@2.15.0 -- make lint` with zero issues and `node --test web/app/*.test.js` with 296 passing tests.

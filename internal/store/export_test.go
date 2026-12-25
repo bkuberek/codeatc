@@ -370,9 +370,9 @@ func tidy(lines []string) []string {
 // CopyOrder is the order db copy writes the tables in.
 var CopyOrder = copyOrder
 
-// OwnerRefreshAdmission observes transaction admission after the initial session
-// read. Only that read uses the underlying context, so database/sql's own Done
-// calls cannot signal admission early. Production query and queue code is unchanged.
+// OwnerRefreshAdmission observes SQLite writer admission or the Postgres guarded
+// update after the initial read. The initial read uses the underlying context so
+// database/sql cannot signal admission early.
 func (s *Store) OwnerRefreshAdmission(ctx context.Context) (context.Context, <-chan struct{}) {
 	c := &ownerAdmissionContext{Context: ctx, entered: make(chan struct{})}
 	s.db = ownerAdmissionDB{dbtx: s.db}
@@ -394,6 +394,9 @@ type ownerAdmissionDB struct{ dbtx }
 
 func (d ownerAdmissionDB) Query(ctx context.Context, query string, args ...any) (*rows, error) {
 	if c, ok := ctx.(*ownerAdmissionContext); ok {
+		if strings.Contains(query, "UPDATE owner_sessions SET last_seen_at") {
+			c.once.Do(func() { close(c.entered) })
+		}
 		ctx = c.Context
 	}
 	return d.dbtx.Query(ctx, query, args...)

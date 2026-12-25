@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -78,18 +76,12 @@ func TestPauseWritesWaitForSQLiteWriter(t *testing.T) {
 }
 
 // The admission context signals after the initial read, when the refresh reaches
-// the writer queue (SQLite) or begins its lock-taking transaction (Postgres).
+// the writer queue (SQLite) or issues its guarded update (Postgres).
 func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 	for _, name := range []string{"expiry", "deletion", "competing refresh", "cancellation"} {
 		t.Run(name, func(t *testing.T) {
 			clock := storetest.NewClock(t0)
-			var updates atomic.Int32
-			st := storetest.New(t, store.WithClock(clock.Now), store.WithMaxConns(3),
-				store.WithQueryHook(func(_ context.Context, query string, _ []any) {
-					if strings.Contains(query, "UPDATE owner_sessions SET last_seen_at") {
-						updates.Add(1)
-					}
-				}))
+			st := storetest.New(t, store.WithClock(clock.Now), store.WithMaxConns(3))
 			ctx := t.Context()
 			created, err := st.CreateOwnerSession(ctx, "digest", owner, time.Hour)
 			if err != nil {
@@ -108,6 +100,10 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 			releaseWriter := func() { once.Do(func() { close(release) }) }
 			go func() {
 				writer <- st.InTx(ctx, func(tx *store.Tx) error {
+					// Hold the session row on Postgres as well as SQLite's writer slot.
+					if err := tx.RawExec(ctx, "UPDATE owner_sessions SET last_seen_at = last_seen_at WHERE token_digest = $1", "digest"); err != nil {
+						return err
+					}
 					close(held)
 					select {
 					case <-mutate:
@@ -117,7 +113,7 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 					var err error
 					switch name {
 					case "expiry":
-						clock.Advance(time.Hour - store.OwnerSeenEvery)
+						err = tx.RawExec(ctx, "UPDATE owner_sessions SET expires_at = $2 WHERE token_digest = $1", "digest", clock.Now().UnixMilli())
 					case "deletion":
 						err = tx.DeleteOwnerSession(ctx, "digest")
 					case "competing refresh":
@@ -184,9 +180,6 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 				}); err != nil {
 					t.Fatal(err)
 				}
-				if got := updates.Load(); got != 0 {
-					t.Fatalf("canceled refresh issued %d updates", got)
-				}
 				return
 			}
 			releaseWriter()
@@ -201,9 +194,6 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 				if got.err != nil || got.session.LastSeenAt != want {
 					t.Fatalf("refresh = %+v, %v; want stamp %d", got.session, got.err, want)
 				}
-				if n := updates.Load(); n != 1 {
-					t.Fatalf("refreshes issued %d updates, want only the competing update", n)
-				}
 				if n, err := st.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at = %d", want)); err != nil || n != 1 {
 					t.Fatalf("persisted competing stamps = %d, %v; want 1", n, err)
 				}
@@ -211,8 +201,8 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 				if !errors.Is(got.err, store.ErrNotFound) {
 					t.Fatalf("refresh = %v, want ErrNotFound", got.err)
 				}
-				if n := updates.Load(); n != 0 {
-					t.Fatalf("invalid session issued %d updates", n)
+				if n, err := st.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at <> %d", created.LastSeenAt)); err != nil || n != 0 {
+					t.Fatalf("invalid session changed %d stamps, %v", n, err)
 				}
 			}
 		})
