@@ -22,6 +22,8 @@ YouTrack regressions reproduce missing truncation metadata before the fix and pa
 
 Linear regression cases reproduce unbounded one-second and one-day delays before the fix; the reader tests pass with the final delay bounded for Retry-After and millisecond reset headers.
 
+The pinned linter requires wrapped-safe credential error handling; GitHub credential fallback uses `errors.As`, and its race tests pass.
+
 The repository-state regression fails before the fix for backlog, blocked, and todo overrides. The GitHub reader tests pass after the fix. GitHub and shared transport tests with the race detector cover fixed credential lookup arguments, immediate output-overflow cancellation, redirect refusal, response cutoff, and request deadlines.
 
 ## Not done

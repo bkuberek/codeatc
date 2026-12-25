@@ -3,6 +3,7 @@ package github
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"os"
 	"os/exec"
@@ -25,7 +26,8 @@ func (r *Reader) authenticatedQuery(ctx context.Context, query string, vars map[
 	if ok {
 		token, err := r.ghToken(ctx, path)
 		if err != nil {
-			if failure, ok := err.(*remote.Error); !ok || failure.Code != "credential_missing" {
+			var failure *remote.Error
+			if !errors.As(err, &failure) || failure.Code != "credential_missing" {
 				return err
 			}
 		} else {
