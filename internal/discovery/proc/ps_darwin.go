@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // utc makes ps print lstart in UTC, which is how the registry writes procStart on macOS.
@@ -86,19 +88,14 @@ func exitedWithStatus(err error) bool {
 	return errors.As(err, &exit)
 }
 
-// TestProcess keeps ps environment output local and returns only the marker decision.
-func (s psSource) TestProcess(ctx context.Context, pid int) bool {
-	out, err := s.run(ctx, nil, "ps", "eww", "-o", "command=", "-p", strconv.Itoa(pid))
+// TestProcess reads exact argument/environment boundaries without a ps subprocess.
+func (s psSource) TestProcess(ctx context.Context, pid int) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	data, err := unix.SysctlRaw("kern.procargs2", pid)
 	if err != nil {
-		return false
+		return false, err
 	}
-	// ps prints command arguments before the environment. Only the environment
-	// suffix after its first assignment is inspected.
-	fields := strings.Fields(string(out))
-	for i, field := range fields {
-		if strings.HasPrefix(field, "PATH=") || strings.HasPrefix(field, "HOME=") || strings.HasPrefix(field, "ATC_FAKE_AGENT=") || strings.HasPrefix(field, "TMUX=") {
-			return TestEnvironment(strings.Join(fields[i:], " "))
-		}
-	}
-	return false
+	return testProcessArgs(data)
 }

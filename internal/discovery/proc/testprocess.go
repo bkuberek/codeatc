@@ -4,34 +4,63 @@ import (
 	"context"
 	"path/filepath"
 	"strings"
+	"sync"
+	"time"
 )
 
 // Production excludes test providers without changing the process source used by
 // launch management or explicitly supplied integration fixtures.
-func Production() Source { return testFiltered{Source: System()} }
+func Production() Source { return &testFiltered{Source: System()} }
 
-type testFiltered struct{ Source }
+type testProcessIdentity struct {
+	pid                 int
+	start               time.Time
+	startKey, exe, comm string
+}
 
-func (s testFiltered) Table(ctx context.Context) (*Table, error) {
+type testFiltered struct {
+	Source
+	mu        sync.Mutex
+	decisions map[testProcessIdentity]bool
+}
+
+func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 	table, err := s.Source.Table(ctx)
 	if err != nil {
 		return nil, err
 	}
 	reader, ok := s.Source.(interface {
-		TestProcess(context.Context, int) bool
+		TestProcess(context.Context, int) (bool, error)
 	})
 	if !ok {
 		return table, nil
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	next := map[testProcessIdentity]bool{}
 	excluded := map[int]bool{}
 	for _, p := range table.All() {
-		if (p.Comm == "claude" || p.Comm == "codex" || p.Comm == "node") && reader.TestProcess(ctx, p.PID) {
+		if p.Comm != "claude" && p.Comm != "codex" && p.Comm != "node" {
+			continue
+		}
+		key := testProcessIdentity{pid: p.PID, start: p.Start, startKey: p.StartKey, exe: p.Exe, comm: p.Comm}
+		test, known := s.decisions[key]
+		if !known {
+			var err error
+			test, err = reader.TestProcess(ctx, p.PID)
+			if err != nil {
+				continue
+			}
+		}
+		next[key] = test
+		if test {
 			excluded[p.PID] = true
 			for _, pid := range table.Descendants(p.PID) {
 				excluded[pid] = true
 			}
 		}
 	}
+	s.decisions = next
 	var kept []Proc
 	for _, p := range table.All() {
 		if !excluded[p.PID] {
@@ -42,9 +71,10 @@ func (s testFiltered) Table(ctx context.Context) (*Table, error) {
 }
 
 // TestEnvironment inspects only marker names and the socket field, never values
-// of other environment variables. Both NUL-delimited procfs and ps output work.
+// of other environment variables. Entries must be NUL-delimited, as procfs and
+// KERN_PROCARGS2 provide them; spaces and newlines belong to values.
 func TestEnvironment(environment string) bool {
-	for _, entry := range strings.FieldsFunc(environment, func(r rune) bool { return r == 0 || r == ' ' || r == '\n' }) {
+	for _, entry := range strings.Split(environment, "\x00") {
 		if strings.HasPrefix(entry, "ATC_FAKE_AGENT=") {
 			return true
 		}
