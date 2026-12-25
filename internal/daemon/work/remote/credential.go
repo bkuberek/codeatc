@@ -2,7 +2,6 @@
 package remote
 
 import (
-	"encoding/json"
 	"errors"
 	"net/url"
 	"os"
@@ -16,18 +15,19 @@ import (
 const MaxCredentialBytes = 16 << 10
 
 // Credential stays on the tracker machine. URL binds the token to a single HTTPS
-// host. Email is optional for APIs that use Basic authentication.
+// host. Username is optional for APIs that use Basic authentication.
 type Credential struct {
-	Kind  string `json:"kind"`
-	URL   string `json:"url"`
-	Token string `json:"token"`
-	Email string `json:"email,omitempty"`
+	Kind     string `json:"kind"`
+	URL      string `json:"url"`
+	Token    string `json:"token"`
+	Username string `json:"username,omitempty"`
 }
 
-// ReadCredential accepts JSON or a flat TOML file with quoted string values.
+// ReadCredential accepts a flat TOML file with quoted string values.
+// An optional expectedKind requires an exact kind match.
 // The file must be regular, mode 0600, in a non-symlink mode 0700 directory.
 // Neither errors nor formatting a Credential disclose its contents.
-func ReadCredential(filename, host string) (Credential, error) {
+func ReadCredential(filename, host string, expectedKind ...string) (Credential, error) {
 	refused := &Error{Code: "credential_refused"}
 	if !filepath.IsAbs(filename) || filepath.Clean(filename) != filename {
 		return Credential{}, refused
@@ -59,9 +59,17 @@ func ReadCredential(filename, host string) (Credential, error) {
 	if err != nil || credential.Token == "" || strings.ContainsAny(credential.Token, "\r\n") {
 		return Credential{}, refused
 	}
+	switch credential.Kind {
+	case "github", "linear", "youtrack", "jira":
+	default:
+		return Credential{}, refused
+	}
+	if len(expectedKind) > 1 || len(expectedKind) == 1 && credential.Kind != expectedKind[0] {
+		return Credential{}, refused
+	}
 	bound, err := httpsURL(credential.URL)
 	target, targetErr := httpsURL(host)
-	if err != nil || targetErr != nil || !strings.EqualFold(bound.Host, target.Host) {
+	if err != nil || targetErr != nil || (!strings.EqualFold(bound.Host, target.Host) || strings.TrimRight(bound.Path, "/") != strings.TrimRight(target.Path, "/")) {
 		return Credential{}, refused
 	}
 	return credential, nil
@@ -73,12 +81,6 @@ func (Credential) GoString() string { return "[tracker credential]" }
 
 func parseCredential(data []byte) (Credential, error) {
 	var c Credential
-	if strings.HasPrefix(strings.TrimSpace(string(data)), "{") {
-		decoder := json.NewDecoder(strings.NewReader(string(data)))
-		decoder.DisallowUnknownFields()
-		err := decoder.Decode(&c)
-		return c, err
-	}
 	values := map[string]string{}
 	for _, line := range strings.Split(string(data), "\n") {
 		line = strings.TrimSpace(line)
@@ -87,11 +89,11 @@ func parseCredential(data []byte) (Credential, error) {
 		}
 		key, value, ok := strings.Cut(line, "=")
 		key, value = strings.TrimSpace(key), strings.TrimSpace(value)
-		if !ok || values[key] != "" {
+		if !ok || hasKey(values, key) {
 			return c, errors.New("invalid credential")
 		}
 		switch key {
-		case "kind", "url", "token", "email":
+		case "kind", "url", "token", "username":
 		default:
 			return c, errors.New("invalid credential")
 		}
@@ -105,7 +107,7 @@ func parseCredential(data []byte) (Credential, error) {
 			values[key] = parsed
 		}
 	}
-	return Credential{Kind: values["kind"], URL: values["url"], Token: values["token"], Email: values["email"]}, nil
+	return Credential{Kind: values["kind"], URL: values["url"], Token: values["token"], Username: values["username"]}, nil
 }
 
 func httpsURL(raw string) (*url.URL, error) {
@@ -114,4 +116,16 @@ func httpsURL(raw string) (*url.URL, error) {
 		return nil, errors.New("invalid HTTPS endpoint")
 	}
 	return u, nil
+}
+
+func hasKey(values map[string]string, key string) bool { _, ok := values[key]; return ok }
+
+// CredentialClient loads and validates a credential before binding a new client to
+// the file's exact API URL. Call it for every read so credential rotation is seen.
+func CredentialClient(filename, host, kind string) (*Client, error) {
+	credential, err := ReadCredential(filename, host, kind)
+	if err != nil {
+		return nil, err
+	}
+	return &Client{BaseURL: credential.URL, Token: credential.Token, HTTP: NewHTTPClient()}, nil
 }

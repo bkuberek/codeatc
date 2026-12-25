@@ -8,7 +8,7 @@ Add read-only GitHub Issues and Projects v2 tracking on the tracker machine, tra
 
 ## Decisions
 
-Use the existing tracker configuration for the optional project, fixed API host, and local credential file path. Migration 0031 widens the tracker constraint in both database backends for GitHub, Linear, YouTrack, and Jira, shared by the four phase E tasks. Shared configuration fields and a Settings field-group seam let each task add its reader independently. A shared remote package reads private host-bound credential files and makes bounded HTTPS JSON/GraphQL requests; redirects are refused and errors expose only codes. Projects show issue-backed items only; scan at most 500 project items so older closed content cannot cause an unbounded read. Closed issue state wins over project Status overrides.
+Use the existing tracker configuration for the optional project, fixed API host, and local credential file path. Migration 0031 widens the tracker constraint in both database backends for GitHub, Linear, YouTrack, and Jira, shared by the four phase E tasks. Shared configuration fields and a Settings field-group seam let each task add its reader independently. A shared remote package reads private host-bound TOML credential files (`kind`, `url`, `token`, optional `username`) and makes bounded HTTPS JSON/GraphQL requests; redirects are refused and errors expose only codes. Projects show issue-backed items only; scan at most 500 project items so older closed content cannot cause an unbounded read. Closed issue state wins over project Status overrides.
 
 ## Tests
 

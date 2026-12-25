@@ -37,6 +37,7 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 
 | `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
 | `host` | API trackers | The API host or base URL, validated per kind; GitHub accepts only `https://api.github.com/graphql` |
+| `url`, `deployment` | API trackers | Kind-specific API base and deployment mode; Jira defines `cloud` and `data_center` |
 | `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
 
 **The tracker machine** (`tracker_machine_id`) is the machine whose `atcd` reads. NULL is the default, resolved whenever a read starts and never written: the project's `coordinator_machine_id`, else the `default_coordinator_machine` setting, else the first machine by name with a checkout path stored for the home repository (for a `files` tracker, the root's path), else the only live machine. A machine that is revoked counts as none. For `beads` and `files` it must hold the checkout; the owner picks another one in Settings.
@@ -145,7 +146,7 @@ At most one read runs per relay at a time; a read that takes longer than 30 seco
 
 ## API tracker credentials and transport
 
-The API readers share `internal/daemon/work/remote`. `tracker_config.token_file` is a clean absolute path on the tracker machine. The file is regular, not a symlink, at most 16 KiB, mode 0600, inside a non-symlink mode 0700 directory. It contains `kind`, `url`, and `token`, plus optional `email` for Basic authentication. JSON and flat TOML with quoted string values are supported. `url` binds the token to a single HTTPS host; each reader also validates its permitted API endpoint and kind. The file is reread for each request. No raw token, response error body, or credential formatting reaches a log, event, or error frame.
+The API readers share `internal/daemon/work/remote`. `tracker_config.token_file` is a clean absolute path on the tracker machine. The file is regular, not a symlink, at most 16 KiB, mode 0600, inside a non-symlink mode 0700 directory. It contains `kind`, `url`, and `token`, plus optional `username` for Basic authentication (the Jira Cloud account’s email). Flat TOML with quoted string values is supported. The shared package validates the kind, and readers require an exact match to their own kind. `url` binds the token to the exact HTTPS API base; each reader also validates its permitted API endpoint and kind. The file is reread for each request. No raw token, response error body, or credential formatting reaches a log, event, or error frame.
 
 The shared client allows only GET and POST read requests to that bound HTTPS host. Requests have a 20-second deadline inside the relay’s 30-second read deadline, responses are at most 8 MiB, and redirects are refused. It uses neither environment proxies nor cookies. The caller supplies compiled API paths or GraphQL queries and separate validated variables. Tests inject HTTP transports or local TLS servers, never real accounts. HTTP errors become stable codes; 429 and rate-limited 403 responses carry a retry time from Retry-After or the GitHub reset header, with a 60-second floor. Each reader enforces that backoff across reads and refreshes.
 
@@ -347,6 +348,7 @@ The project's [Settings page](./console-api.md#project-settings-page), `#/projec
 
 - | `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
 | `host` | API trackers | The API host or base URL, validated per kind; GitHub accepts only `https://api.github.com/graphql` |
+| `url`, `deployment` | API trackers | Kind-specific API base and deployment mode; Jira defines `cloud` and `data_center` |
 | `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
 
 **The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.

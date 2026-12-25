@@ -49,6 +49,9 @@ func TestCredentialIsPrivateHostBoundAndRedacted(t *testing.T) {
 	if strings.Contains(fmt.Sprintf("%v %+v %#v", credential, credential, credential), credential.Token) {
 		t.Fatal("credential formatting discloses token")
 	}
+	if _, err := remote.ReadCredential(filename, "https://api.github.com/other"); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
 	if _, err := remote.ReadCredential(filename, "https://other.example.com"); code(t, err) != "credential_refused" {
 		t.Fatal(err)
 	}
@@ -76,11 +79,21 @@ func TestCredentialIsPrivateHostBoundAndRedacted(t *testing.T) {
 	if _, err := remote.ReadCredential(filepath.Join(dir, "missing"), "https://api.github.com/graphql"); code(t, err) != "credential_missing" {
 		t.Fatal(err)
 	}
-	data = []byte(`{"kind":"linear","url":"https://api.linear.app/graphql","token":"test-placeholder"}`)
+	data = []byte("kind = 'jira'\nurl = 'https://api.atlassian.com/ex/jira/example'\ntoken = 'test-placeholder'\nusername = 'user@example.com'\n")
 	write(0600)
-	if _, err := remote.ReadCredential(filename, "https://api.linear.app/graphql"); err != nil {
+	jira, err := remote.ReadCredential(filename, "https://api.atlassian.com/ex/jira/example", "jira")
+	if err != nil || jira.Username != "user@example.com" {
+		t.Fatalf("username parse failed: %v", err)
+	}
+	if _, err := remote.ReadCredential(filename, "https://api.atlassian.com/ex/jira/example", "github"); code(t, err) != "credential_refused" {
 		t.Fatal(err)
 	}
+	data = []byte("kind = 'unknown'\nurl = 'https://api.github.com/graphql'\ntoken = 'test-placeholder'\n")
+	write(0600)
+	if _, err := remote.ReadCredential(filename, "https://api.github.com/graphql"); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+
 }
 
 func TestClientRefusesRedirectsAndUnsafeDestinations(t *testing.T) {

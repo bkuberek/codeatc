@@ -195,7 +195,9 @@ type TrackerConfig struct {
 	Root    string `json:"root,omitempty"`
 	Project string `json:"project,omitempty"`
 	// Host is the API host or base URL; each API tracker validates its own allowed shape.
-	Host string `json:"host,omitempty"`
+	Host       string `json:"host,omitempty"`
+	URL        string `json:"url,omitempty"`
+	Deployment string `json:"deployment,omitempty"`
 	// TokenFile names a local credential file on the tracker machine; it never contains a token.
 	TokenFile string `json:"token_file,omitempty"`
 	Team      string `json:"team,omitempty"`
