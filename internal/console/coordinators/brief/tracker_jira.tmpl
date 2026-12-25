@@ -1,0 +1,12 @@
+{{define "tracker.goal"}}Work through ready Jira issues in project {{.Tracker.Ref}}, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- Jira project: {{.Tracker.Ref}}{{end}}
+{{define "tracker.launch_arg"}}Jira issue key, {{end}}
+{{define "tracker.find"}}1. Use your Jira tools to find the project's to-do issues with no unresolved inward Blocks links. Read their details before choosing work; Jira search can lag behind recent changes.
+2. Claim one with your own Jira tools: assign it, transition it to the project's in-progress state, and comment with the worker's handle. You are the only writer of the issue; workers report with atc_progress. The Work reader has read-only credentials and cannot claim or close issues.
+{{end}}
+{{define "tracker.launch"}}the Jira issue key, a branch named lab/<issue-key-in-lowercase> (PRJ-123 becomes lab/prj-123){{end}}
+{{define "tracker.progress"}}records durable findings in its branch, {{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the Jira issue key, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count{{end}}
+{{define "tracker.close"}} Then use your Jira tools to transition the issue to its completed state with a link to the merge.{{end}}
+{{define "tracker.rule"}} and its Jira issues{{end}}
+{{define "tracker.owner"}}{{end}}

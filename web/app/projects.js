@@ -514,7 +514,7 @@
   }
 
   function apiTrackerFields(p) {
-    return { github: githubTrackerFields(p), linear: linearTrackerFields(p), youtrack: youtrackTrackerFields(p) };
+    return { github: githubTrackerFields(p), linear: linearTrackerFields(p), youtrack: youtrackTrackerFields(p), jira: jiraTrackerFields(p) };
   }
 
   function linearTrackerFields(p) {
@@ -547,6 +547,22 @@
     };
   }
 
+  function jiraTrackerFields(p) {
+    var config = p.tracker_kind === 'jira' ? (p.tracker_config || {}) : {};
+    var project = h('input', { 'aria-label': 'Jira project key', placeholder: 'PRJ', value: p.tracker_kind === 'jira' ? p.tracker_ref : '' });
+    var url = h('input', { 'aria-label': 'Jira API base URL', type: 'url', placeholder: 'https://api.atlassian.com/ex/jira/<cloud-id>', value: config.url || '' });
+    var tokenFile = h('input', { 'aria-label': 'Jira token file', placeholder: '/home/user/.config/atcd/trackers/jira.toml', value: config.token_file || '' });
+    var deployment = h('select', { 'aria-label': 'Jira deployment' }, h('option', { value: 'cloud', text: 'Jira Cloud' }), h('option', { value: 'data_center', text: 'Jira Data Center' }));
+    deployment.value = config.deployment || 'cloud';
+    return {
+      node: h('div', { class: 'tracker-jira' }, h('label', null, 'Project key', project), h('label', null, 'Deployment', deployment),
+        h('label', null, 'API base URL', url), h('label', null, 'Token file on the tracker machine', tokenFile),
+        h('p', { class: 'help', text: 'Jira connects out while you view Work. Create a private TOML file on the tracker machine with kind, url, token, and username (Cloud email). The token stays on that machine. Scoped Cloud tokens use the Atlassian API gateway; Data Center uses its instance URL and a personal access token for a read-only account.' })),
+      ref: function () { return project.value.trim(); },
+      config: function () { return { url: url.value.trim(), token_file: tokenFile.value.trim(), deployment: deployment.value }; }
+    };
+  }
+
   function trackerField(p, machines) {
     var W = root.LabWork.logic;
     var config = p.tracker_config || {};
@@ -555,7 +571,8 @@
       h('option', { value: 'none', text: 'None' }), h('option', { value: 'beads', text: 'Beads' }), h('option', { value: 'files', text: 'Task files' }),
       h('option', { value: 'github', text: 'GitHub' }),
       h('option', { value: 'linear', text: 'Linear' }),
-      h('option', { value: 'youtrack', text: 'YouTrack' }));
+      h('option', { value: 'youtrack', text: 'YouTrack' }),
+      h('option', { value: 'jira', text: 'Jira' }));
     kind.value = p.tracker_kind || 'none';
     var own = p.tracker_kind !== 'beads' || !p.tracker_ref || p.tracker_ref === '.beads';
     var beadsOwn = h('input', { type: 'radio', name: 'beads-db', id: 'beads-own', checked: own });
@@ -1188,7 +1205,7 @@
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
-          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + p.tracker_ref : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : 'None'],
+          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + p.tracker_ref : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : p.tracker_kind === 'jira' ? 'Jira · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
         ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([

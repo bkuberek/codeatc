@@ -1,0 +1,8 @@
+{
+  "issues": [
+    {"key":"PRJ-1","fields":{"summary":"Build example","status":{"name":"To Do","statusCategory":{"key":"new"}},"labels":["example"],"assignee":{"displayName":"Example reader"},"issuetype":{"name":"Task"},"parent":{"key":"PRJ-9"},"created":"2026-01-01T12:00:00.000+0000","updated":"2026-01-02T12:00:00.000+0000","issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EXT-2","fields":{"status":{"name":"Doing","statusCategory":{"key":"indeterminate"}}}}}]}},
+    {"key":"PRJ-2","fields":{"summary":"Review example","status":{"name":"In Review","statusCategory":{"key":"indeterminate"}}}},
+    {"key":"PRJ-3","fields":{"summary":"Wait for example","status":{"name":"Waiting","statusCategory":{"key":"indeterminate"}}}}
+  ],
+  "nextPageToken":"second-page"
+}
