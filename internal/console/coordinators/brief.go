@@ -25,7 +25,7 @@ var fragments embed.FS
 
 // briefTool is a tracker or a memory as the brief reads it; Layout is a files tracker's layout (files or table), and
 // Root the root its reference is relative to, as text ("the folder notes"), empty for the home repository.
-type briefTool struct{ Kind, Ref, Layout, Root string }
+type briefTool struct{ Kind, Ref, Layout, Root, Project, ProjectOwner, ProjectNumber string }
 
 func executeBrief(source string, d briefData) (string, error) {
 	if source == "" {
@@ -34,6 +34,9 @@ func executeBrief(source string, d briefData) (string, error) {
 	var tools []string
 	if d.Tracker.Kind == "beads" {
 		tools = append(tools, "bd")
+	}
+	if d.Tracker.Kind == protocol.TrackerGitHub {
+		tools = append(tools, "gh")
 	}
 	if d.Memory.Kind == "engram" {
 		tools = append(tools, "Engram")
@@ -474,6 +477,17 @@ func machineCapsText(machines []store.Machine, s store.Settings) string {
 // trackerOf is the project's tracker as the brief reads it.
 func trackerOf(p store.Project) briefTool {
 	t := briefTool{Kind: p.TrackerKind, Ref: deref(p.TrackerRef)}
+	if p.TrackerKind == protocol.TrackerGitHub {
+		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil {
+			t.Project = config.Project
+		}
+		if strings.Contains(t.Ref, "/projects/") {
+			t.Project = t.Ref
+		}
+		if parts := strings.Split(t.Project, "/"); len(parts) == 4 {
+			t.ProjectOwner, t.ProjectNumber = parts[1], parts[3]
+		}
+	}
 	if p.TrackerKind == protocol.TrackerFiles {
 		t.Layout = protocol.LayoutFiles
 		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil && config.TableLayout() {

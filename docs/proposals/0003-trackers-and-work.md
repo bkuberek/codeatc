@@ -1,6 +1,6 @@
 # Proposal 0003: trackers and the Work view
 
-- **Status:** accepted for A5 (W2 to W5, specified in [work.md](../specs/work.md)); W1 deferred to phase E
+- **Status:** accepted for A5 (W2 to W5, specified in [work.md](../specs/work.md)); W1 GitHub specified by E1 in [work.md](../specs/work.md#github); other API trackers deferred
 - **Date:** 2026-12-21
 - **Builds on:** [proposal 0001](./0001-portable-deployments.md) ([Trackers and memory](./0001-portable-deployments.md#trackers-and-memory), phase E), phase A1 (`projects.tracker_kind` and `tracker_ref`, `sessions.issue_ref`, `LAB_ISSUE`, the split brief), and proposal 0002 (branch `spec/0002-resume`: session handles, `markdown.js`, the shared path check of [owner requests](./0002-schedules-handles-terminals.md#files-and-artifacts), follow-up F2)
 - **Amends:** proposal 0001's non-goal "Calling tracker APIs from the console" ([Where the data comes from](#where-the-data-comes-from)), and its phase E

@@ -20,6 +20,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/metrics"
 	"github.com/bkuberek/codeatc/internal/console/requests"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
+	"github.com/bkuberek/codeatc/internal/console/work"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
@@ -128,7 +129,7 @@ func (c *consoleProc) serve(ln net.Listener) {
 	term := terminal.New()
 	con, err := console.New(cfg, c.st, console.WithLogger(infoLogger(c.logs)), console.WithWatchPoll(20*time.Millisecond),
 		console.WithSnapshotGrace(time.Second),
-		console.WithModules(metrics.New(), msgs, requests.New(msgs), term, coordinators.New(term)))
+		console.WithModules(metrics.New(), msgs, requests.New(msgs), term, coordinators.New(term), work.New()))
 	if err != nil {
 		c.t.Fatal(err)
 	}

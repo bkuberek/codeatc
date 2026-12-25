@@ -149,3 +149,17 @@ func TestRequestsAttachToTheirItemAndWhatWaitsOnIt(t *testing.T) {
 		t.Errorf("the attached request = %+v", r)
 	}
 }
+
+func TestGitHubBranchesJoinOnlyUnambiguousIssueNumbers(t *testing.T) {
+	items := []protocol.WorkItem{{ID: "#1", State: protocol.WorkTodo}, {ID: "example/other#2", State: protocol.WorkTodo}, {ID: "#3", State: protocol.WorkTodo}, {ID: "example/other#3", State: protocol.WorkTodo}}
+	sessions := []store.Session{
+		{LaneID: "local", Branch: ptr("lab/issue-1"), State: "working"},
+		{LaneID: "qualified", Branch: ptr("lab/issue-2-fix"), State: "working"},
+		{LaneID: "ambiguous", Branch: ptr("lab/issue-3"), State: "working"},
+		{LaneID: "explicit", IssueRef: ptr("example/other#3"), Branch: ptr("lab/issue-3"), State: "working"},
+	}
+	views, free := join(items, sessions, nil)
+	if len(views[0].Sessions) != 1 || len(views[1].Sessions) != 1 || len(views[2].Sessions) != 0 || len(views[3].Sessions) != 1 || len(free) != 1 || free[0].LaneID != "ambiguous" {
+		t.Fatalf("GitHub join: %+v free %+v", views, free)
+	}
+}

@@ -382,3 +382,31 @@ func TestReviewRoleStepRespectsProviderChoice(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubBriefGoldensAndFindOverride(t *testing.T) {
+	for _, project := range []bool{false, true} {
+		for _, adopted := range []bool{false, true} {
+			config := json.RawMessage(`{}`)
+			if project {
+				config = json.RawMessage(`{"project":"orgs/example/projects/1"}`)
+			}
+			ref := "example/repo"
+			tracker := trackerOf(store.Project{TrackerKind: protocol.TrackerGitHub, TrackerRef: &ref, TrackerConfig: config})
+			d := briefData{Name: "Example", Slug: "example", Machine: "alpha", Home: "repo", DefaultBranch: "main", Generation: 1, Adopted: adopted, CWD: "/work", Branch: "main",
+				Tracker: tracker, Memory: briefTool{Kind: "none"}, Autonomy: "supervised", AutonomyText: "The owner approves each launch.", MergePolicy: "owner", MergeText: "Owner merges.", CycleMerge: "Report to owner.", Machines: "alpha", MachineCaps: "alpha 2", MaxWorkers: 2, LaunchesPerHour: 12, Ceiling: 80, MemoryFloor: "4 GiB",
+				Repositories: []briefRepository{{Slug: "repo", Home: true, RepoURL: "https://github.com/example/repo", Path: "/work/repo", DefaultBranch: "main"}}}
+			got, err := executeBrief("", d)
+			if err != nil {
+				t.Fatal(err)
+			}
+			golden(t, fmt.Sprintf("github_project_%t_adopted_%t", project, adopted), got)
+			find, err := executeBrief(`{{template "tracker.find" .}}`, d)
+			if err != nil || !strings.Contains(find, "blockedBy") || !strings.Contains(find, "Taken by <handle>") {
+				t.Fatalf("GitHub find override: %s %v", find, err)
+			}
+			if project && !strings.Contains(find, "gh project item-list 1 --owner example") {
+				t.Fatal("project reader missing from brief")
+			}
+		}
+	}
+}

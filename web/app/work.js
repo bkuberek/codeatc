@@ -21,12 +21,20 @@
   var PREFS_KEY = 'lab-ui-project-work';
   var READY_SHOWN = 10;
   var DAY = 86400000;
-  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files' };
+  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub' };
   // The Work page's views: the mode stored in the preferences, and its name.
   var MODES = [['list', 'List'], ['board', 'Columns'], ['radar', 'Radar']];
 
   // What a read's error means to the owner, by code (work.md, "The work relay").
   var ERROR_HELP = {
+    credential_missing: 'Log gh in on {machine}, or set a read-only credential file there.',
+    credential_refused: 'Check the credential file’s kind, API URL, mode 0600 and its directory’s mode 0700 on {machine}.',
+    unauthorized: 'The tracker credential on {machine} was refused; renew it there.',
+    scope_missing: 'Check read permissions on {machine}; GitHub Projects needs read:project.',
+    rate_limited: 'The tracker rate limit was reached on {machine}; reads resume after its retry delay.',
+    unreachable: 'The tracker API could not be reached from {machine}.',
+    invalid_response: 'The tracker returned a response this daemon could not read on {machine}.',
+    response_too_large: 'The tracker response exceeded the read limit on {machine}.',
     bd_missing: 'Install bd on {machine}, or choose another tracker machine.',
     bd_failed: 'bd failed on {machine}.',
     database_not_found: 'No Beads database in the checkout on {machine}: run bd init there, or choose another machine.',
@@ -293,7 +301,7 @@
   function trackerPatch(p, form) {
     var patch = {};
     var kind = form.kind || 'none';
-    var config = {};
+    var config = Object.assign({}, form.apiConfig || {});
     if (kind !== 'none') {
       if (form.stateMap && Object.keys(form.stateMap).length) config.state_map = form.stateMap;
       if (kind === 'files' && form.layout === 'table') {
@@ -303,7 +311,7 @@
         if (Object.keys(cols).length) config.columns = cols;
       }
     }
-    var ref = kind === 'beads' ? (form.beadsOwn ? '.beads' : (form.ref || '').trim()) : kind === 'files' ? (form.ref || '').trim() : '';
+    var ref = kind === 'beads' ? (form.beadsOwn ? '.beads' : (form.ref || '').trim()) : kind !== 'none' ? (form.ref || '').trim() : '';
     if (kind !== (p.tracker_kind || 'none')) patch.tracker_kind = kind;
     if (kind !== 'none' && (patch.tracker_kind || ref !== (p.tracker_ref || ''))) patch.tracker_ref = ref;
     if (kind !== 'none' && (patch.tracker_kind || JSON.stringify(sortKeys(config)) !== JSON.stringify(sortKeys(p.tracker_config || {})))) patch.tracker_config = config;

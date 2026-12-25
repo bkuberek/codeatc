@@ -176,7 +176,11 @@ func (w *workWorld) seed(checkout string) {
 }
 
 // labd serves every work relay desired state names, with the real reader, until the test ends.
-func (w *workWorld) labd(ctx context.Context) {
+func (w *workWorld) labd(ctx context.Context, overrides ...labdwork.Env) {
+	env := labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}}
+	if len(overrides) > 0 {
+		env = overrides[0]
+	}
 	served := map[string]bool{}
 	finished := make(chan string, 64)
 	go func() {
@@ -213,7 +217,7 @@ func (w *workWorld) labd(ctx context.Context) {
 						}()
 						defer func() { _ = conn.CloseNow() }()
 						labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
-							return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})
+							return labdwork.NewReader(*item.Work, env)
 						}, labdwork.Timing{Every: time.Second})
 					}()
 				}

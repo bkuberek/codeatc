@@ -1,6 +1,6 @@
 # Coordinators and autonomy
 
-A coordinator is an ordinary Claude Code or Codex session that runs a project: it finds work in the project's tracker (Beads, for now), or from the project's goal and the owner's messages when the project has none, launches workers on machines with capacity, instructs them, reviews their results, and reports to the owner. The console gives coordinators tools, enforces each project's limits, and gives the owner kill switches. This spec covers requirements R13 to R19.
+A coordinator is an ordinary Claude Code or Codex session that runs a project: it finds work in the project's tracker (Beads, task files, or GitHub), or from the project's goal and the owner's messages when the project has none, launches workers on machines with capacity, instructs them, reviews their results, and reports to the owner. The console gives coordinators tools, enforces each project's limits, and gives the owner kill switches. This spec covers requirements R13 to R19.
 
 ## Launch settings in the owner dialog
 
@@ -160,7 +160,7 @@ The project goal is stored in `projects.coordinator_brief` (the API field remain
 
 The coordinator brief is a **core** and two **fragments**: one for the project's tracker and one for its memory ([data-model.md](./data-model.md#projects)). The core covers the roles, the limits, the repositories, the tools, the reporting, the worktree rules and the kill switches, and holds every sentence that does not depend on a tool. A fragment covers what one tool changes: how to find ready work, claim it, record progress and close it (tracker), and how to save decisions and findings (memory).
 
-**Files.** The templates are Go `text/template` files embedded in the console, in `internal/console/coordinators/brief/`: `core.tmpl`, `role_core.tmpl` (release A7, a role session's core, [roles.md](./roles.md#the-brief)), `tracker_none.tmpl`, `tracker_beads.tmpl`, `tracker_files.tmpl` (release A5), `memory_none.tmpl` and `memory_engram.tmpl`. The console parses the core with the tracker fragment and the memory fragment of the project's kinds into one template set. Every tracker fragment defines the same named templates, and so does every memory fragment, so the core calls them without knowing the kind:
+**Files.** The templates are Go `text/template` files embedded in the console, in `internal/console/coordinators/brief/`: `core.tmpl`, `role_core.tmpl` (release A7, a role session's core, [roles.md](./roles.md#the-brief)), `tracker_none.tmpl`, `tracker_beads.tmpl`, `tracker_files.tmpl` (release A5), `tracker_github.tmpl` (E1), `memory_none.tmpl` and `memory_engram.tmpl`. The console parses the core with the tracker fragment and the memory fragment of the project's kinds into one template set. Every tracker fragment defines the same named templates, and so does every memory fragment, so the core calls them without knowing the kind:
 
 | Named template | Where the core uses it | `beads` | `none` |
 |---|---|---|---|
@@ -290,3 +290,9 @@ A newly pending approval creates notification jobs in its transaction. The foreg
 ## Clearing a worker's input
 
 `atc command <worker> --clear` and `atc_command {lane_id, clear: true}` clear a worker's unsent input, independently of the `/clear` conversation command. They take no command, instructions, `when_idle`, or timeout. The same coordinator, project, worker, autonomy, pause, and hands-off checks as `atc_command` apply. Clearing the coordinator itself is refused. Only an idle worker qualifies. The guarded clear path and its truncated `cleared` reply are defined in [terminal.md](./terminal.md#clear-input); it never sends Enter or changes the generation.
+
+### GitHub brief fragment (E1)
+
+The GitHub fragment names the repository and optional project. `tracker.find` reads `gh issue list --repo <repository>` or the project’s Todo items with `gh project item-list`, checks open blockers, and claims through the agent’s own tools: assign the issue, set project Status to In Progress when configured, and comment “Taken by <handle>” with the claiming session’s own handle. A worker adds its own handle after its supervised launch is approved and creates that session. The worker launches with `#123` (qualified for another repository) and `lab/issue-123`, reports milestones through `atc_progress`, and puts `Fixes #123` in its pull request. Merge closes the issue; otherwise close it through `gh issue close` after the owner’s report. The console and its reader never perform these writes. Golden tests cover repository and project briefs, including the `tracker.find` template override.
+
+The GitHub supervised-cycle integration test uses a disposable local Git repository and origin, recorded GitHub responses, real tmux, and fake provider processes. The real `atc` CLI requests the issue’s worker from the coordinator’s pane, the owner approves it, the daemon starts it in `lab/issue-<number>`, and the coordinator reports milestones through the CLI. Cleanup owns the test’s daemon, sockets, provider processes, and checkout. No real GitHub account or network API is used.

@@ -1,0 +1,133 @@
+{
+  "data": {
+    "search": {
+      "issueCount": 4,
+      "nodes": [
+        {
+          "__typename": "Issue",
+          "number": 4,
+          "title": "Issue 4",
+          "state": "CLOSED",
+          "stateReason": "COMPLETED",
+          "repository": {
+            "nameWithOwner": "example/repo"
+          },
+          "createdAt": "2026-12-01T00:00:00Z",
+          "updatedAt": "2026-12-24T00:00:00Z",
+          "closedAt": "2026-12-24T00:00:00Z",
+          "assignees": {
+            "nodes": []
+          },
+          "labels": {
+            "nodes": [
+              {
+                "name": "tracker"
+              }
+            ]
+          },
+          "parent": null,
+          "blockedBy": {
+            "nodes": [],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          }
+        },
+        {
+          "__typename": "Issue",
+          "number": 5,
+          "title": "Issue 5",
+          "state": "CLOSED",
+          "stateReason": "NOT_PLANNED",
+          "repository": {
+            "nameWithOwner": "example/repo"
+          },
+          "createdAt": "2026-12-01T00:00:00Z",
+          "updatedAt": "2026-12-24T00:00:00Z",
+          "closedAt": "2026-12-24T00:00:00Z",
+          "assignees": {
+            "nodes": []
+          },
+          "labels": {
+            "nodes": [
+              {
+                "name": "tracker"
+              }
+            ]
+          },
+          "parent": null,
+          "blockedBy": {
+            "nodes": [],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          }
+        },
+        {
+          "__typename": "Issue",
+          "number": 6,
+          "title": "Issue 6",
+          "state": "CLOSED",
+          "stateReason": "DUPLICATE",
+          "repository": {
+            "nameWithOwner": "example/repo"
+          },
+          "createdAt": "2026-12-01T00:00:00Z",
+          "updatedAt": "2026-12-24T00:00:00Z",
+          "closedAt": "2026-12-24T00:00:00Z",
+          "assignees": {
+            "nodes": []
+          },
+          "labels": {
+            "nodes": [
+              {
+                "name": "tracker"
+              }
+            ]
+          },
+          "parent": null,
+          "blockedBy": {
+            "nodes": [],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          }
+        },
+        {
+          "__typename": "Issue",
+          "number": 7,
+          "title": "Issue 7",
+          "state": "CLOSED",
+          "stateReason": "COMPLETED",
+          "repository": {
+            "nameWithOwner": "example/repo"
+          },
+          "createdAt": "2026-12-01T00:00:00Z",
+          "updatedAt": "2026-12-24T00:00:00Z",
+          "closedAt": "2026-11-01T00:00:00Z",
+          "assignees": {
+            "nodes": []
+          },
+          "labels": {
+            "nodes": [
+              {
+                "name": "tracker"
+              }
+            ]
+          },
+          "parent": null,
+          "blockedBy": {
+            "nodes": [],
+            "pageInfo": {
+              "hasNextPage": false
+            }
+          }
+        }
+      ],
+      "pageInfo": {
+        "hasNextPage": false,
+        "endCursor": null
+      }
+    }
+  }
+}

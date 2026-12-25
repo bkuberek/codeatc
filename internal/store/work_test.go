@@ -42,9 +42,9 @@ func TestTheTrackerColumnsOfAProject(t *testing.T) {
 		t.Fatalf("updated project = %v %s %v", p.TrackerRef, p.TrackerConfig, p.TrackerMachineID)
 	}
 	// The kind's CHECK takes files and nothing unknown.
-	bad := "github"
+	bad := "unsupported"
 	if _, err := f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{TrackerKind: &bad}, owner); err == nil {
-		t.Fatal("tracker_kind github was stored")
+		t.Fatal("unsupported tracker_kind was stored")
 	}
 }
 

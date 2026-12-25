@@ -87,7 +87,7 @@ func TestMigrate0011MovesProjectsToTrackersAndMemories(t *testing.T) {
 	for _, sql := range []string{
 		`UPDATE projects SET tracker_kind = 'beads', tracker_ref = NULL WHERE slug = 'neither'`,
 		`UPDATE projects SET memory_kind = 'none' WHERE slug = 'neither'`,
-		`UPDATE projects SET tracker_kind = 'github', tracker_ref = 'x' WHERE slug = 'neither'`,
+		`UPDATE projects SET tracker_kind = 'unsupported', tracker_ref = 'x' WHERE slug = 'neither'`,
 		`UPDATE machines SET worker_cap = 101`,
 	} {
 		if _, err := c.Exec(ctx, sql); err == nil {

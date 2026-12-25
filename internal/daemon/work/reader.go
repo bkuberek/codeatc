@@ -1,11 +1,13 @@
 // Package work is the part of atcd that reads a project's tracker for the console's Work view (work.md): a
 // daemon.DesiredHandler that serves the work relays desired state asks for, with one Reader per tracker kind. A
-// reader never reads a credential, opens a network connection, or writes.
+// local reader never reads credentials or opens a network connection; API readers
+// use host-bound credentials. No reader changes tracker items.
 package work
 
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/daemon/work/files"
+	githubreader "github.com/bkuberek/codeatc/internal/daemon/work/github"
+	"github.com/bkuberek/codeatc/internal/daemon/work/remote"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -37,6 +41,10 @@ func codeOf(err error) (string, string) {
 	if errors.As(err, &re) {
 		return re.Code, re.Message
 	}
+	var apiError *remote.Error
+	if errors.As(err, &apiError) {
+		return apiError.Code, "tracker: " + strings.ReplaceAll(apiError.Code, "_", " ")
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
 		return protocol.WorkErrParseFailed, "the read took too long"
 	}
@@ -48,7 +56,10 @@ type Env struct {
 	// Rules are the attachment path check's, which the file reader applies too.
 	Rules attachpath.Rules
 	// BdPath finds bd; the default looks it up on the PATH of atcd.
-	BdPath func() (string, bool)
+	BdPath      func() (string, bool)
+	GhPath      func() (string, bool)
+	GitHubQuery githubreader.Query
+	HTTP        *http.Client
 	// Environ is the environment of a bd run before DO_NOT_TRACK and BD_NON_INTERACTIVE; the default is atcd's.
 	Environ []string
 	Now     func() time.Time
@@ -77,10 +88,16 @@ func NewReader(read protocol.WorkRead, env Env) (Reader, error) {
 	if err != nil {
 		return nil, readErr(protocol.CodeInvalid, err.Error())
 	}
-	if info, err := os.Stat(read.CheckoutPath); err != nil || !info.IsDir() {
+	if info, err := os.Stat(read.CheckoutPath); (!protocol.APITracker(read.Kind) || read.CheckoutPath != "") && (err != nil || !info.IsDir()) {
 		return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+read.CheckoutPath+" is not on this machine")
 	}
 	switch read.Kind {
+	case protocol.TrackerGitHub:
+		reader, err := githubreader.New(read.Ref, config, githubreader.Env{Home: env.Rules.Home, Checkout: read.CheckoutPath, Environ: env.Environ, GhPath: env.GhPath, Query: env.GitHubQuery, HTTP: env.HTTP, Now: env.Now})
+		if err != nil {
+			return nil, err
+		}
+		return withHeads(AdaptAPIReader(reader), read), nil
 	case protocol.TrackerBeads:
 		bin, ok := env.BdPath()
 		if !ok {

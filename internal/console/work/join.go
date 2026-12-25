@@ -115,7 +115,7 @@ func join(items []protocol.WorkItem, sessions []store.Session, names map[string]
 	// IDs by length, longest first, for the branch rule.
 	ids := make([]string, 0, len(byLower))
 	for id := range byLower {
-		if len(id) >= 3 {
+		if len(id) >= 3 || protocol.GitHubIssuePattern.MatchString(id) {
 			ids = append(ids, id)
 		}
 	}
@@ -151,6 +151,22 @@ func join(items []protocol.WorkItem, sessions []store.Session, names map[string]
 // branchItem finds the item a branch is for: lab/<id>, <id>, or <id>-<slug>, case ignored.
 func branchItem(branch string, ids []string, byLower map[string]int) (int, bool) {
 	b := strings.ToLower(strings.TrimPrefix(branch, "lab/"))
+	if strings.HasPrefix(b, "issue-") {
+		number, _, _ := strings.Cut(strings.TrimPrefix(b, "issue-"), "-")
+		candidate := -1
+		for id, index := range byLower {
+			if protocol.GitHubIssuePattern.MatchString(id) && strings.HasSuffix(id, "#"+number) {
+				if candidate >= 0 {
+					return 0, false
+				}
+				candidate = index
+			}
+		}
+		if candidate >= 0 {
+			return candidate, true
+		}
+	}
+
 	if b == "" {
 		return 0, false
 	}
