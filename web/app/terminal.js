@@ -82,7 +82,7 @@
       if (readOnly || !session) { say('Take control before clearing input.', 'bad'); return; }
       clearButton.disabled = true;
       API.clearInput(session.lane_id, session.kind === 'observed' && confirmed).then(function (r) {
-        say(r.cleared ? 'Cleared: ' + r.cleared : 'Input is empty.');
+        say(UI.clearInputMessage(r));
       }, function (e) { say(UI.messageOf(e), 'bad'); }).finally(function () { clearButton.disabled = false; });
     } });
     var selectButton = h('button', { class: 'btn small', type: 'button', text: 'History', title: "Scroll and select the session's history as text" });
