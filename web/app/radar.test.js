@@ -216,3 +216,20 @@ test('project sectors count filtered sessions in name order and include unassign
   assert.ok(sectors.every(s=>s.width===2*Math.PI/3));
   assert.strictEqual(R.angleIn(sectors[0],'lane'),R.angleIn(sectors[0],'lane'));
 });
+
+test('role markers distinguish coordinators, planners and reviewers without replacing provider shapes', () => {
+  assert.deepStrictEqual(R.roleInfo('coordinator'), {role:'coordinator',label:'Coordinator',coordinator:true,marker:'double-ring'});
+  assert.strictEqual(R.roleInfo('planner').marker,'P');
+  assert.strictEqual(R.roleInfo('reviewer').marker,'R');
+  assert.strictEqual(R.roleInfo('worker').marker,'');
+  assert.strictEqual(R.roleInfo(null).role,'worker');
+  assert.strictEqual(R.roleInfo('driven').role,'worker');
+  assert.strictEqual(R.roleInfo('folder-manager').label,'Folder manager');
+});
+
+test('team line colour follows the source project, destination project or neutral fallback', () => {
+  assert.strictEqual(R.teamColor({ring:'#2563eb'},{ring:'#a855f7'}),'#2563eb');
+  assert.strictEqual(R.teamColor({}, {ring:'#a855f7'}),'#a855f7');
+  assert.strictEqual(R.teamColor({},{}),'');
+  assert.strictEqual(R.teamColor(null,null),'');
+});

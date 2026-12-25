@@ -302,6 +302,7 @@
       s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
       h('div', { class: 'rc-meta', text: [s.machine_name, projectName(ctx, s.project_id), s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, c ? c.label : ''].filter(Boolean).join(' · ') }),
       h('dl', { class: 'rc-facts' },
+        h('dt', { text: 'Role' }), h('dd', { text: R.roleInfo(s.role).label }),
         h('dt', { text: 'Machine' }), h('dd', { text: s.machine_name }),
         h('dt', { text: 'Project' }), h('dd', null, s.project_id ? UI.projectChip(ctx.projectsById[s.project_id] || { id: s.project_id, slug: U.shortId(s.project_id) }) : 'None'),
         h('dt', { text: 'Provider' }), h('dd', null, UI.providerBadge(s.provider, s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider)),
@@ -325,7 +326,7 @@
   // radarText is what a screen reader hears of a session on the radar.
   function radarText(s, ctx) {
     var st = root.LabRadar.steps(s);
-    return [s.handle || U.sessionName(s), String(s.state).replace(/_/g, ' '),
+    return [s.handle || U.sessionName(s), root.LabRadar.roleInfo(s.role).label, String(s.state).replace(/_/g, ' '),
       ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? 'paused' : '',
       st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
       s.project_id ? 'project ' + projectName(ctx, s.project_id) : 'No project', 'on ' + s.machine_name,
@@ -342,7 +343,9 @@
       var tone = R.sessionTone(s);
       tones[tone] = (tones[tone] || 0) + 1;
       var st = R.steps(s);
+      var role = R.roleInfo(s.role);
       return {
+        roleInfo: role, size: role.coordinator ? 7 : undefined,
         id: s.lane_id, state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, tone: tone, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         shape: s.provider === 'codex' ? 'diamond' : 'circle',
@@ -390,6 +393,7 @@
         h('li', null, h('span', { class: 'rl-shape rl-circle', 'aria-hidden': 'true' }), 'Claude Code'),
         h('li', null, h('span', { class: 'rl-shape rl-diamond', 'aria-hidden': 'true' }), 'Codex'),
         h('li', null, h('span', { class: 'rl-shape rl-ring', 'aria-hidden': 'true' }), 'Ring: the project\u2019s colour')),
+      h('p', { text: 'Coordinator: larger blip with a double ring and an always visible label. Planner: P badge. Reviewer: R badge. Workers keep the plain provider shape. Team lines use the project’s colour.' }),
       h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions.' }));
   }
 

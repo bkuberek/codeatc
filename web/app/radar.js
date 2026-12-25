@@ -171,6 +171,14 @@
     return { message: live, terminal: pane, clear: !!clearCapability && pane && session.state === 'idle' && !session.unreachable };
   }
 
+  function roleInfo(role) {
+    role = !role || role === 'driven' ? 'worker' : role;
+    return { role: role, label: role.charAt(0).toUpperCase() + role.slice(1).replace(/-/g, ' '),
+      coordinator: role === 'coordinator', marker: role === 'coordinator' ? 'double-ring' : role === 'planner' ? 'P' : role === 'reviewer' ? 'R' : '' };
+  }
+
+  function teamColor(from, to) { return from && from.ring || to && to.ring || ''; }
+
   var RADIO_MS = 4000;
   function radioTransmission(event, now) {
     var data = event && event.data;
@@ -685,6 +693,16 @@
           }
         }
         ctx.fillStyle = c; shape(b, st.x, st.y, size); ctx.fill();
+        if (b.roleInfo && b.roleInfo.coordinator) {
+          ctx.strokeStyle = c; ctx.lineWidth = 1.5;
+          [size + 6, size + 10].forEach(function (radius) { ctx.beginPath(); ctx.arc(st.x, st.y, radius, 0, TAU); ctx.stroke(); });
+        } else if (b.roleInfo && b.roleInfo.marker) {
+          var badgeX = st.x - size - 7, badgeY = st.y - size - 7;
+          ctx.globalAlpha = 1; ctx.fillStyle = '#10192b'; ctx.beginPath(); ctx.arc(badgeX, badgeY, 7, 0, TAU); ctx.fill();
+          ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.stroke();
+          ctx.fillStyle = '#e8edf7'; ctx.font = '700 10px "JetBrains Mono Variable", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.roleInfo.marker, badgeX, badgeY);
+        }
         (b.marks || []).slice(0, 3).forEach(function (m, i) {
           ctx.fillStyle = m; ctx.globalAlpha = st.al;
           ctx.beginPath(); ctx.arc(st.x + size + 3 + i * 5, st.y - size - 2, 2.2, 0, TAU); ctx.fill();
@@ -700,21 +718,21 @@
         }
       });
       ctx.globalAlpha = 1;
-      if (display.titles) drawLabels(lit);
+      if (display.titles || blips.some(function (b) { return b.roleInfo && b.roleInfo.coordinator; })) drawLabels(lit);
     }
 
     function drawConnections(now, selected) {
       function position(id) { return id ? state[id] : { x: C, y: C }; }
-      function line(connection, alpha, dashed) {
+      function line(connection, alpha, dashed, color) {
         var from = position(connection.from), to = position(connection.to);
         if (!from || !to) return null;
-        ctx.globalAlpha = alpha; ctx.strokeStyle = col.info; ctx.lineWidth = dashed ? 1.5 : 1;
+        ctx.globalAlpha = alpha; ctx.strokeStyle = color || col.info; ctx.lineWidth = dashed ? 1.5 : 1;
         ctx.setLineDash(dashed ? [4, 5] : []);
         ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke(); ctx.setLineDash([]);
         return { from: from, to: to };
       }
       var teams = teamLinks(blips, selected, display.teams);
-      teams.forEach(function (connection) { line(connection, 0.22, false); });
+      teams.forEach(function (connection) { line(connection, 0.22, false, teamColor(byId[connection.from], byId[connection.to]) || col.idle); });
       box.dataset.teamLinks = String(teams.length);
       transmissions = transmissions.filter(function (message) { return now - message.at < RADIO_MS; });
       if (display.radio) transmissions.forEach(function (message) {
@@ -755,7 +773,9 @@
     // those that need a person, then the busiest; a label that would cover another is left out.
     function drawLabels(lit) {
       var max = W < 420 ? 5 : W < 720 ? 10 : blips.length > 300 ? 14 : 22;
-      var ranked = blips.filter(function (b) { return b.label && state[b.id]; }).sort(function (a, b) {
+      var ranked = blips.filter(function (b) { return b.label && state[b.id] && (display.titles || b.roleInfo && b.roleInfo.coordinator); }).sort(function (a, b) {
+        var ac = !!(a.roleInfo && a.roleInfo.coordinator), bc = !!(b.roleInfo && b.roleInfo.coordinator);
+        if (ac !== bc) return ac ? -1 : 1;
         if (a.id === lit) return -1;
         if (b.id === lit) return 1;
         return (LABEL_ORDER[a.tone] || 9) - (LABEL_ORDER[b.tone] || 9) || (a.rank || 0) - (b.rank || 0);
@@ -763,20 +783,32 @@
       var boxes = [];
       var big = W < 420 ? 10 : 11;
       ctx.textBaseline = 'middle';
-      for (var i = 0; i < ranked.length && boxes.length < max; i++) {
+      for (var i = 0; i < ranked.length; i++) {
         var b = ranked[i], st = state[b.id];
+        var mandatory = !!(b.roleInfo && b.roleInfo.coordinator);
+        if (boxes.length >= max && !mandatory) continue;
         var sub = display.details && b.sub;
-        if (st.al < 0.3 && b.id !== lit) continue;
+        if (st.al < 0.3 && b.id !== lit && !mandatory) continue;
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
         var tw = ctx.measureText(b.label).width;
         ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
         var sw = sub ? ctx.measureText(sub).width : 0;
         var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
-        var left = st.x + 12 + w > W - 4;
-        var bx = { x: left ? st.x - 12 - w : st.x + 12, y: st.y - hgt / 2, w: w, h: hgt };
+        var gap = mandatory ? 22 : 12;
+        var left = st.x + gap + w > W - 4;
+        var bx = { x: left ? st.x - gap - w : st.x + gap, y: st.y - hgt / 2, w: w, h: hgt };
         if (overlapsControls(bx)) bx.y = controlBounds.y + controlBounds.h + 4;
-        var hits = boxes.some(function (o) { return bx.x < o.x + o.w + 6 && o.x < bx.x + bx.w + 6 && bx.y < o.y + o.h + 2 && o.y < bx.y + bx.h + 2; });
-        if (hits && b.id !== lit) continue;
+        function occupied(rect) { return overlapsControls(rect) || boxes.some(function (o) { return rect.x < o.x + o.w + 6 && o.x < rect.x + rect.w + 6 && rect.y < o.y + o.h + 2 && o.y < rect.y + rect.h + 2; }); }
+        if (mandatory && occupied(bx)) {
+          var found = false;
+          for (var offset = 1; offset < W / (hgt + 4) && !found; offset++) {
+            for (var sign = -1; sign <= 1; sign += 2) {
+              var candidate = { x: Math.max(4, Math.min(W - w - 4, bx.x)), y: st.y - hgt / 2 + sign * offset * (hgt + 4), w: w, h: hgt };
+              if (candidate.y >= 4 && candidate.y + hgt <= W - 4 && !occupied(candidate)) { bx = candidate; found = true; break; }
+            }
+          }
+        }
+        if (occupied(bx) && !mandatory) continue;
         boxes.push(bx);
         ctx.globalAlpha = Math.max(0.75, st.al);
         ctx.textAlign = 'left';
@@ -1077,7 +1109,7 @@
   }
 
   var Radar = {
-    contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
   };

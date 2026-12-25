@@ -11,3 +11,5 @@ Open and Enter open the selected session or work item. Space no longer opens it.
 ## Tests
 
 `node --test web/app/*.test.js` passes all 290 tests. `TestRadarClickPinsSelection` and `TestSessionsProjectFilterAndSectors` pass together. The click regression checks Sessions and Work on desktop and phone, hover and pointer leave, pinning across hover, repeated clicks, another blip, empty scope, Escape, Space, Open, and Enter on the work sheet. Conditions determine readiness; the test uses reduced motion for stable canvas hit positions. Screenshots show pinned selections on each page and size.
+
+Final combined-branch validation passes: all 292 Node tests; `go test -race ./...` on SQLite; `go test ./...` on disposable Postgres 16 with tmpfs storage and a required database; the full browser suite with `ATC_BROWSER_TESTS=1`; and golangci-lint. The full Go checks use the installed ShellCheck binary ahead of the broken environment shim. Post-commit `make hygiene` passes with the private denylist.
