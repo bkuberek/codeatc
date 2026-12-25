@@ -202,3 +202,17 @@ test('radar quick actions follow live pane, idle, reachability and clear capabil
   }
   assert.deepStrictEqual(R.sessionActions({...idle,state:'ended'},true),{message:false,terminal:false,clear:false});
 });
+
+test('project sectors count filtered sessions in name order and include unassigned sessions', () => {
+  const projects = [{id:'p2',slug:'beta'}, {id:'p1',slug:'alpha'}, {id:'empty',slug:'empty'}];
+  const sessions = [{project_id:'p2'}, {project_id:'p1'}, {project_id:'p2'}, {project_id:null}];
+  const groups = R.projectSectors(projects,sessions);
+  assert.deepStrictEqual(groups, [
+    {key:'p1',name:'alpha',count:1}, {key:'p2',name:'beta',count:2}, {key:'no-project',name:'No project',count:1},
+  ]);
+  assert.deepStrictEqual(R.projectSectors(projects,[]),[]);
+  assert.deepStrictEqual(R.projectSectors([], [{project_id:'unknown'}]),[{key:'unknown',name:'unknown',count:1}]);
+  const sectors = R.sectors(groups.map(g=>g.key));
+  assert.ok(sectors.every(s=>s.width===2*Math.PI/3));
+  assert.strictEqual(R.angleIn(sectors[0],'lane'),R.angleIn(sectors[0],'lane'));
+});

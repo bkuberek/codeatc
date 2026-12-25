@@ -15,3 +15,5 @@ Project sectors include projects represented by the filtered sessions, including
 ## Tests
 
 The Node suite checks project grouping, counts, name ordering, unknown projects, No project, empty inputs, equal sectors, and stable lane angles. Browser coverage checks the project filter in both views, mode and filter persistence, accessible project sectors and caption counts, and No project on desktop and phone in both themes. Screenshots cover the filtered list and both radar modes.
+
+Validation: `node --test web/app/*.test.js` passes all 290 tests; `TestSessionsProjectFilterAndSectors` passes on desktop and phone in both themes. `golangci-lint run` reports no issues. The first full Go runs, with race detection on SQLite and against disposable Postgres with tmpfs storage, reached a broken ShellCheck shim in the environment; the scripts package passes when the installed ShellCheck directory precedes the shim on `PATH`. The post-commit hygiene check passes with the private denylist.

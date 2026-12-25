@@ -146,6 +146,18 @@
     });
   }
 
+  // Only projects represented by the filtered sessions need a sector.
+  function projectSectors(projects, sessions) {
+    var names = new Map((projects || []).map(function (p) { return [p.id, p.slug]; }));
+    var groups = new Map();
+    (sessions || []).forEach(function (session) {
+      var key = session.project_id || 'no-project';
+      if (!groups.has(key)) groups.set(key, { key: key, name: key === 'no-project' ? 'No project' : names.get(key) || key, count: 0 });
+      groups.get(key).count++;
+    });
+    return Array.from(groups.values()).sort(function (a, b) { return a.name.localeCompare(b.name) || a.key.localeCompare(b.key); });
+  }
+
   function contextFill(session) {
     var pct = session.context_pct;
     if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
@@ -548,7 +560,7 @@
       (display.sectors ? secs : []).forEach(function (s) {
         var at = R + (W < 420 ? 10 : 13);
         var name = s.name || String(s.key);
-        var room = Math.min(s.width * at - 16, W * 0.6);
+        var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
         while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '…';
         var angle = s.mid, turn, labelBox;
         var textWidth = g.measureText(name).width, textHeight = W < 420 ? 12 : 14;
@@ -565,6 +577,10 @@
         g.save();
         g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
         g.rotate(turn);
+        if (s.color) {
+          g.fillStyle = s.color; g.beginPath(); g.arc(-textWidth / 2 - 7, 0, 3, 0, TAU); g.fill();
+          g.fillStyle = col.label;
+        }
         g.fillText(name, 0, 0);
         g.restore();
       });
@@ -988,8 +1004,8 @@
       dataNow = Date.now();
       var keyed = {};
       var newSecs = sectors(sectorList.map(function (s) { return s.key; }));
-      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
-      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.runway]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.runway]; }));
+      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.color = sectorList[i].color; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
+      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.runway, s.color]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.runway, s.color]; }));
       secs = newSecs; secByKey = keyed;
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
@@ -1008,6 +1024,7 @@
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';
+      sectorText.setAttribute('aria-label', environment && environment.sectorLabel || 'Machine sectors');
       U.clear(sectorText);
       secs.forEach(function (sector) { if (sector.description) sectorText.appendChild(h('li', { text: sector.description })); });
       box.title = secs.map(function (sector) { return sector.description; }).filter(Boolean).join(' · ');
@@ -1063,7 +1080,7 @@
   var Radar = {
     contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
+    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);
