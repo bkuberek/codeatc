@@ -11,11 +11,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bkuberek/codeatc/internal/protocol"
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
@@ -76,7 +77,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 				t.Helper()
 				c, cancel := context.WithTimeout(ctx, 15*time.Second)
 				defer cancel()
-				if err := chromedp.Do(c, chromedp.Poll[chromedp.Void](js)); err != nil {
+				if err := waitPredicate(c, js, 15*time.Second); err != nil {
 					body, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body.innerText`))
 					t.Fatalf("wait %s: %v\n%s", js, err, body)
 				}
@@ -158,9 +159,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			if _, _, err := st.RequestStop(t.Context(), lane.LaneID, store.StopRequest{Mode: protocol.StopGraceful, By: store.OwnerActor("owner")}); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-				t.Fatal(err)
-			}
+			reloadPage(ctx, t)
 			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Restart the coordinator')`)
 			click("Restart the coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)
@@ -191,9 +190,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			if err := st.SetProjectCoordinator(t.Context(), w.project.ID, "", false, store.OwnerActor("owner")); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-				t.Fatal(err)
-			}
+			reloadPage(ctx, t)
 			wait(`Array.from(document.querySelectorAll('button')).some(b=>(b.getAttribute('aria-label') || b.textContent)==='Start a new coordinator')`)
 			click("Start a new coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)
