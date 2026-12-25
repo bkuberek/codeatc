@@ -78,7 +78,8 @@
     }
     var next = {
       name: name, description: description, instructions: instructions, lifecycle: v.lifecycle === 'on_demand' ? 'on_demand' : 'standing',
-      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), machine: String(v.machine || ''),
+      home: home, mode: mode, provider: v.provider || 'claude', model: String(v.model || '').trim(), effort: String(v.effort || ''), machine: v.machine === 'choose' ? '' : String(v.machine || ''),
+      machine_choice: v.machine === 'choose' ? 'choose' : 'configured',
       coordinator_chooses: false,
       max_sessions: max, coordinator_may_start: !!v.coordinator_may_start, reviews: !!v.reviews,
       folders: (v.folders || []).filter(function (s) { return s && s !== home; }),
@@ -95,6 +96,7 @@
     Object.keys(next).forEach(function (k) {
       var current = r ? (k === 'machine' ? (r.machine_id || '') : r[k]) : undefined;
       if (r && k === 'coordinator_chooses') current = !!current;
+      if (r && k === 'machine_choice') current = current || 'configured';
       if (r && k === 'effort') current = current || '';
       if (!r || JSON.stringify(current) !== JSON.stringify(next[k])) body[k] = next[k];
     });
@@ -126,7 +128,7 @@
   function summary(r) {
     var parts = [r.coordinator_chooses ? 'the coordinator chooses the provider and model' : PROVIDER_NAME[r.provider] || r.provider];
     if (r.model && !r.coordinator_chooses) parts[0] += ' (' + r.model + ')';
-    parts.push('on ' + (r.machine || 'the coordinator’s machine'));
+    parts.push(r.machine_choice === 'choose' ? 'the coordinator chooses the machine' : 'on ' + (r.machine || 'the coordinator’s machine'));
     var home = r.home_kind === 'folder' ? 'the folder ' + r.home : (r.mode === 'worktree' ? 'a worktree of ' : 'the checkout of ') + r.home;
     parts.push('in ' + home);
     if (r.lifecycle === 'on_demand') parts.push('up to ' + r.max_sessions + ' at once');
@@ -190,7 +192,7 @@
       { name: 'provider', label: 'Provider', type: 'custom', node: provider, get: function () { return provider.value; } },
       root.LabLaunch.modelField(providerChoice(v), v.model),
       root.LabLaunch.effortField(providerChoice(v), v.effort),
-      { name: 'machine', label: 'Machine', type: 'select', value: v.machine_id || '', options: [['', 'The coordinator’s machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
+      { name: 'machine', label: 'Machine', type: 'select', value: v.machine_choice === 'choose' ? 'choose' : (v.machine_id || ''), options: [['', 'The coordinator’s machine'], ['choose', 'Coordinator chooses']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },
       { name: 'reviews', label: 'It is the project’s reviewer: its approving review lets the coordinator merge', type: 'checkbox', value: !!v.reviews },

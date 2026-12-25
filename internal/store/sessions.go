@@ -455,7 +455,8 @@ type LaunchRequest struct {
 	// and the role (HandleSource.Role defaults to Role).
 	Handle HandleSource
 
-	// StartReason is the start reason of generation 1: initial, or resume for a Resume here lane, which also names
+	// StartReason is the start reason of generation 1: initial, relaunch for a role machine failover,
+	// or resume for a Resume here lane, which also names
 	// the observed lane it continues in ResumedFromLaneID (terminal.md, "Resume here").
 	StartReason       string
 	ResumedFromLaneID string
@@ -487,8 +488,8 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 	if r.StartReason == "" {
 		r.StartReason = StartInitial
 	}
-	if r.StartReason != StartInitial && r.StartReason != StartResume {
-		return Session{}, false, invalid("a new lane starts with the reason initial or resume, not %q", r.StartReason)
+	if r.StartReason != StartInitial && r.StartReason != StartResume && (r.StartReason != StartRelaunch || !protocol.ValidRoleSlug(r.Role)) {
+		return Session{}, false, invalid("a new lane starts with the reason initial or resume, or relaunch for a role failover, not %q", r.StartReason)
 	}
 	var out Session
 	var created bool

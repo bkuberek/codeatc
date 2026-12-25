@@ -31,6 +31,7 @@ const coordinateUsage = `usage:
                                                               an allowlisted Codex setting (project_root_markers=.git,go.mod);
                                                               --role starts a session of an on-demand role instead, in
                                                               the role's home, on its machine and provider unless named,
+                                                              Coordinator chooses roles select an eligible machine when omitted;
                                                               --for-lane naming the session whose work it serves;
                                                               --queue waits for room, --ttl 30m bounds the wait
   atc relaunch [--json] [--resume] [--launch-id <id>] <session> [<prompt>...]
@@ -174,7 +175,7 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	var req protocol.LabLaunch
 	flags.BoolVar(&req.Queue, "queue", false, "queue if temporarily blocked")
 	flags.StringVar(&req.TTL, "ttl", "", "with --queue: 1m to 24h, default 30m")
-	flags.StringVar(&req.Machine, "machine", "", "the machine")
+	flags.StringVar(&req.Machine, "machine", "", "the machine; omit for automatic selection when the role lets the coordinator choose (hosts shows capacity, sign-in and windows)")
 	flags.StringVar(&req.Provider, "provider", "", "claude or codex")
 	flags.StringVar(&req.Project, "project", "", "the project's slug")
 	flags.StringVar(&req.Repository, "repository", "", "the repository's slug; the project's home repository when absent")
@@ -431,7 +432,10 @@ func projectText(p protocol.ProjectSettings) string {
 		}
 		choice := ""
 		if r.CoordinatorChooses {
-			choice = ", coordinator chooses"
+			choice = ", coordinator chooses provider/model"
+		}
+		if r.MachineChoice == "choose" {
+			choice += ", coordinator chooses machine"
 		}
 		fmt.Fprintf(&b, "role         %s: %s, %s, %s%s, model %s, effort %s (%s)\n", r.Address, r.Name, strings.ReplaceAll(r.Lifecycle, "_", " "), r.Provider, choice, orDash(r.Model), orDash(r.Effort), sessions)
 	}

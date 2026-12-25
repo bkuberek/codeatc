@@ -40,6 +40,7 @@ type RoleView struct {
 	Home                string             `json:"home"`
 	Mode                string             `json:"mode"`
 	MachineID           *string            `json:"machine_id"`
+	MachineChoice       string             `json:"machine_choice"`
 	Machine             string             `json:"machine"`
 	Provider            string             `json:"provider"`
 	Model               string             `json:"model"`
@@ -127,7 +128,7 @@ func (m *Module) roleViews(ctx context.Context, projects []store.Project, names 
 	for _, r := range roles {
 		v := RoleView{
 			ID: r.ID, ProjectID: r.ProjectID, Slug: r.Slug, Name: r.Name, Description: r.Description, Instructions: r.Instructions,
-			Lifecycle: r.Lifecycle, HomeKind: r.HomeKind, HomeID: r.HomeID, Home: homes[r.HomeID], Mode: r.Mode, MachineID: r.MachineID,
+			Lifecycle: r.Lifecycle, HomeKind: r.HomeKind, HomeID: r.HomeID, Home: homes[r.HomeID], Mode: r.Mode, MachineID: r.MachineID, MachineChoice: r.MachineChoice,
 			Provider: r.Provider, Model: r.Model, Effort: r.Effort, MaxSessions: r.MaxSessions, CoordinatorMayStart: r.CoordinatorMayStart, CoordinatorChooses: r.CoordinatorChooses,
 			Reviews: r.Reviews, Folders: []string{}, LaneID: r.LaneID, Adopted: r.Adopted,
 			Address: protocol.RoleAddress(r.Slug, slugOf[r.ProjectID]), Sessions: []RoleSessionView{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
@@ -182,6 +183,7 @@ type roleInput struct {
 	Home                *string         `json:"home"`
 	Mode                *string         `json:"mode"`
 	Machine             json.RawMessage `json:"machine"`
+	MachineChoice       *string         `json:"machine_choice"`
 	Provider            *string         `json:"provider"`
 	Model               *string         `json:"model"`
 	Effort              *string         `json:"effort,omitempty"`
@@ -349,6 +351,7 @@ func (m *Module) createRole(w http.ResponseWriter, r *http.Request, owner consol
 		return err
 	}
 	n.MachineID = deref(machine)
+	n.MachineChoice = deref(in.MachineChoice)
 	if in.Folders != nil {
 		if n.FolderIDs, err = m.folderIDs(ctx, p, *in.Folders); err != nil {
 			return err
@@ -380,7 +383,8 @@ func (m *Module) updateRole(w http.ResponseWriter, r *http.Request, owner consol
 		return err
 	}
 	u := store.RoleUpdate{
-		Name: in.Name, Description: in.Description, Instructions: in.Instructions, Lifecycle: in.Lifecycle, Mode: in.Mode,
+		MachineChoice: in.MachineChoice,
+		Name:          in.Name, Description: in.Description, Instructions: in.Instructions, Lifecycle: in.Lifecycle, Mode: in.Mode,
 		Provider: in.Provider, Model: in.Model, Effort: in.Effort, MaxSessions: in.MaxSessions, CoordinatorMayStart: in.CoordinatorMayStart, CoordinatorChooses: in.CoordinatorChooses, Reviews: in.Reviews,
 	}
 	if in.Home != nil {
@@ -518,10 +522,7 @@ func (m *Module) roleMachine(ctx context.Context, p store.Project, r store.Role,
 // roleRequest is the terminal's launch of a new session of the role (roles.md, "Role launches"): its home and mode,
 // its folders, its provider and model, and its brief as the opening prompt unless the start names one.
 func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role, in roleStart) (terminal.LaunchRequest, store.Machine, error) {
-	machine, err := m.roleMachine(ctx, p, r, in.Machine)
-	if err != nil {
-		return terminal.LaunchRequest{}, machine, err
-	}
+	var machine store.Machine
 	served, err := m.forLane(ctx, p, in.ForLane)
 	if err != nil {
 		return terminal.LaunchRequest{}, machine, err
@@ -553,6 +554,15 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	}
 	if provider == "" {
 		provider = m.roleProvider(r, in.Provider, served)
+	}
+	if r.MachineChoice == "choose" && in.Machine == "" {
+		machine, err = m.chooseRoleMachine(ctx, p, r, in, provider, "")
+		in.safety = terminal.SafetyChecked
+	} else {
+		machine, err = m.roleMachine(ctx, p, r, in.Machine)
+	}
+	if err != nil {
+		return terminal.LaunchRequest{}, machine, err
 	}
 	req := terminal.LaunchRequest{
 		LaunchID: cmpOr(in.LaunchID, protocol.NewULID()), Machine: machine.ID, Project: p.ID, Provider: provider,
@@ -660,6 +670,9 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 		current = nil
 	}
 	var s store.Session
+	if current != nil && current.Kind == store.KindManaged && in.Machine == "" && r.MachineChoice == "choose" {
+		return m.restartChosenRole(ctx, p, r, *current, in, by)
+	}
 	if current != nil && current.Kind == store.KindManaged && in.Machine == "" {
 		machine, err := m.roleMachine(ctx, p, r, "")
 		if err != nil {

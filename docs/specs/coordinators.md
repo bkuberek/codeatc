@@ -152,6 +152,8 @@ Without pull requests, the project's AGENTS.md, goal, or owner must authorize th
 
 On-demand role launches bind provider and model to the role unless `coordinator_chooses` is true. The Roles brief names this choice and its fallbacks; `random` resolves uniformly at launch. See [roles.md](./roles.md#atc_launch-role).
 
+Roles may leave machine selection to the coordinator; see [roles.md](roles.md#coordinator-chooses-the-machine) for per-launch overrides, automatic headroom selection and standing-role failover.
+
 The production review step is covered by golden briefs for each `review_policy`, with and without a reviewer role, under both merge policies. A reviewer role that lets the coordinator choose provider and model says so in step 6, while a bound role names its configured provider and model.
 
 The review step names a pull request or, for a project that lands without pull requests, a branch and range (`base..head`) in the reviewer's opening prompt. No project setting selects the target. Under `coordinator_after_review`, check approval on the pull request itself or, without a pull request, check the reviewer's `[review approve] <branch>@<sha>` answer in the thread of the coordinator's message before merging; CI must be green where the repository has it.
