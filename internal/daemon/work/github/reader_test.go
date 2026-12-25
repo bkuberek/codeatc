@@ -280,17 +280,28 @@ func TestCredentialFallbackUsesSharedClientWithoutNetwork(t *testing.T) {
 }
 func TestLoggedInGhIsPreferredAndUsesFixedArguments(t *testing.T) {
 	dir := t.TempDir()
-	request := filepath.Join(dir, "request.json")
 	args := filepath.Join(dir, "args")
 	bin := filepath.Join(dir, "gh")
-	script := "#!/bin/sh\nif [ \"$1\" = auth ]; then exit 0; fi\nprintf '%s\\n' \"$@\" > '" + args + "'\ncat > '" + request + "'\ncat '" + filepath.Join(dir, "response.json") + "'\n"
+	script := "#!/bin/sh\nprintf '%s\\n' \"$@\" > '" + args + "'\nprintf 'test-placeholder\\n'\n"
 	if err := os.WriteFile(bin, []byte(script), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "response.json"), fixture(t, "detail"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	r, err := github.New("example/repo", protocol.TrackerConfig{TokenFile: filepath.Join(dir, "does-not-exist")}, github.Env{Home: dir, Checkout: dir, Environ: []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "GH_DEBUG=api"}, GhPath: func() (string, bool) { return bin, true }, Now: func() time.Time { return now }})
+	calls := 0
+	client := &http.Client{Transport: transport(func(req *http.Request) (*http.Response, error) {
+		calls++
+		if req.URL.String() != "https://api.github.com/graphql" || req.Header.Get("Authorization") != "Bearer test-placeholder" {
+			t.Fatal("incorrect host or authorization")
+		}
+		var payload struct{ Query string }
+		if err := json.NewDecoder(req.Body).Decode(&payload); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(payload.Query, "CodeATCIssue") {
+			t.Fatal("missing compiled query")
+		}
+		return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: io.NopCloser(strings.NewReader(string(fixture(t, "detail"))))}, nil
+	})}
+	r, err := github.New("example/repo", protocol.TrackerConfig{TokenFile: filepath.Join(dir, "does-not-exist")}, github.Env{Home: dir, Checkout: dir, HTTP: client, Environ: []string{"HOME=" + dir, "PATH=/usr/bin:/bin", "GH_DEBUG=api"}, GhPath: func() (string, bool) { return bin, true }, Now: func() time.Time { return now }})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,12 +309,11 @@ func TestLoggedInGhIsPreferredAndUsesFixedArguments(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := os.ReadFile(args)
-	if err != nil || string(got) != "api\ngraphql\n--hostname\ngithub.com\n--input\n-\n" {
-		t.Fatalf("unsafe arguments: %s %v", got, err)
+	if err != nil || string(got) != "auth\ntoken\n--hostname\ngithub.com\n" {
+		t.Fatal("credential lookup arguments differ from fixed command")
 	}
-	payload, err := os.ReadFile(request)
-	if err != nil || !strings.Contains(string(payload), "CodeATCIssue") {
-		t.Fatal("no compiled query on stdin")
+	if calls != 1 {
+		t.Fatalf("API calls=%d, want 1", calls)
 	}
 }
 

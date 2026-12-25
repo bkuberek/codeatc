@@ -10,9 +10,11 @@ Integrate the API tracker readers, trusted proxy access, and test isolation fixe
 
 Repository-mode GitHub state overrides apply to both assigned and unassigned open issues before readiness is calculated. Closed issues retain their final done or canceled category regardless of an override.
 
+GitHub uses `gh auth token` only for local credential retrieval. All API traffic uses the shared transport so redirects, environment proxies, request deadlines, and response limits are identical for both credential sources. Credential output uses a writer without promoted buffer interfaces and cancels on overflow.
+
 ## Tests
 
-The repository-state regression fails before the fix for backlog, blocked, and todo overrides. The GitHub reader tests pass after the fix.
+The repository-state regression fails before the fix for backlog, blocked, and todo overrides. The GitHub reader tests pass after the fix. GitHub and shared transport tests with the race detector cover fixed credential lookup arguments, immediate output-overflow cancellation, redirect refusal, response cutoff, and request deadlines.
 
 ## Not done
 
