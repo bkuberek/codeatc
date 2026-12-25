@@ -16,6 +16,8 @@ Linear combines its reset headers before applying the common 5-second minimum an
 
 YouTrack probes one extra issue at the 500-item cap and carries the truncation lower bound through its snapshot cache. Exactly 500 items remain distinguishable from a truncated result.
 
+The radar timing diagnostic spells out its time unit so the private hygiene check does not mistake the abbreviation for an installation-specific identifier.
+
 ## Tests
 
 YouTrack regressions reproduce missing truncation metadata before the fix and pass afterward for exactly 500 and 501 eligible issues, including cached rereads.

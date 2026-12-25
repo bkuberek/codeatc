@@ -588,7 +588,7 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	// Aggregate before division: a fast/noisy reference sample must not dominate the ratio.
 	budget := max(100.0, 2*median(got.Reference))
 	ratio := median(got.Samples) / budget
-	t.Logf("1,000-blip update: median %.1f ms, maximum %.1f ms, samples %v; reference %v; budget %.1f ms, ratio %.3f", median(got.Samples), slices.Max(got.Samples), got.Samples, got.Reference, budget, ratio)
+	t.Logf("1,000-blip update: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Samples), slices.Max(got.Samples), got.Samples, got.Reference, budget, ratio)
 	bounded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
 	  var panel = document.querySelector('.radar-panel');
 	  panel.open = true; document.querySelector('.radar-items').open = true;
