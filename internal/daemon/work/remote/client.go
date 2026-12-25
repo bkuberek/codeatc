@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"path"
 	"strconv"
 	"strings"
 	"time"
@@ -67,8 +68,16 @@ func (c *Client) JSON(ctx context.Context, method, target string, payload, resul
 	if err != nil {
 		return nil, &Error{Code: "invalid"}
 	}
+	basePath := strings.TrimRight(base.Path, "/")
+	if !endpoint.IsAbs() && basePath != "" {
+		endpoint.Path = basePath + "/" + strings.TrimLeft(endpoint.Path, "/")
+		endpoint.RawPath = ""
+	}
 	endpoint = base.ResolveReference(endpoint)
-	if endpoint.Scheme != "https" || !strings.EqualFold(endpoint.Host, base.Host) || endpoint.User != nil || endpoint.Fragment != "" {
+	if endpoint.Scheme != "https" || !strings.EqualFold(endpoint.Host, base.Host) || endpoint.User != nil || endpoint.Fragment != "" ||
+		basePath != "" && endpoint.Path != basePath && !strings.HasPrefix(endpoint.Path, basePath+"/") ||
+		path.Clean(endpoint.Path) != strings.TrimRight(endpoint.Path, "/") && endpoint.Path != "/" && endpoint.Path != "" {
+
 		return nil, &Error{Code: "credential_refused"}
 	}
 	if method != http.MethodGet && method != http.MethodPost {
@@ -120,10 +129,10 @@ func (c *Client) JSON(ctx context.Context, method, target string, payload, resul
 	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
 	if err != nil {
-		return nil, &Error{Code: "unreachable"}
+		return response.Header, &Error{Code: "unreachable"}
 	}
 	if len(data) > MaxResponseBytes {
-		return nil, &Error{Code: "response_too_large"}
+		return response.Header, &Error{Code: "response_too_large"}
 	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		failure := ResponseError(response.StatusCode, response.Header, now)
@@ -131,13 +140,13 @@ func (c *Client) JSON(ctx context.Context, method, target string, payload, resul
 		if json.Unmarshal(data, &envelope) == nil {
 			if structured := graphQLFailure(envelope, response.Header, now); structured != nil && structured.Code != "unreachable" {
 				structured.Status = response.StatusCode
-				return nil, structured
+				return response.Header, structured
 			}
 		}
-		return nil, failure
+		return response.Header, failure
 	}
 	if err := json.Unmarshal(data, result); err != nil {
-		return nil, &Error{Code: "invalid_response"}
+		return response.Header, &Error{Code: "invalid_response"}
 	}
 	return response.Header, nil
 }
@@ -257,20 +266,22 @@ func ResponseError(status int, header http.Header, now time.Time) *Error {
 	return e
 }
 
-// RetryAt honors Retry-After and GitHub's reset header with a 60-second floor.
+// RetryAt honors explicit Retry-After before a reset timestamp, with bounded
+// delays: five seconds minimum, one hour maximum, and a one-minute fallback.
 func RetryAt(header http.Header, now time.Time) time.Time {
 	retry := now.Add(time.Minute)
-	if seconds, err := strconv.ParseInt(header.Get("Retry-After"), 10, 32); err == nil && seconds > 0 {
-		if at := now.Add(time.Duration(seconds) * time.Second); at.After(retry) {
-			retry = at
-		}
-	} else if at, err := http.ParseTime(header.Get("Retry-After")); err == nil && at.After(retry) {
+	if seconds, err := strconv.ParseInt(header.Get("Retry-After"), 10, 32); err == nil {
+		retry = now.Add(time.Duration(seconds) * time.Second)
+	} else if at, err := http.ParseTime(header.Get("Retry-After")); err == nil {
 		retry = at
+	} else if seconds, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
+		retry = time.Unix(seconds, 0)
 	}
-	if seconds, err := strconv.ParseInt(header.Get("X-RateLimit-Reset"), 10, 64); err == nil {
-		if at := time.Unix(seconds, 0); at.After(retry) {
-			retry = at
-		}
+	if minimum := now.Add(5 * time.Second); retry.Before(minimum) {
+		return minimum
+	}
+	if maximum := now.Add(time.Hour); retry.After(maximum) {
+		return maximum
 	}
 	return retry
 }

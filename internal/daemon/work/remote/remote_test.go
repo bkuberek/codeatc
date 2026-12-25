@@ -152,7 +152,7 @@ func TestGraphQLAndBoundedErrors(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
-	client := remote.Client{BaseURL: server.URL + "/graphql", Token: "test-placeholder", HTTP: server.Client(), Now: func() time.Time { return now }}
+	client := remote.Client{BaseURL: server.URL, Token: "test-placeholder", HTTP: server.Client(), Now: func() time.Time { return now }}
 	var out map[string]any
 	if err := client.GraphQL(t.Context(), "query { viewer { login } }", map[string]any{"owner": "example"}, &out); err != nil || out["viewer"] == nil {
 		t.Fatal(err)
@@ -234,6 +234,54 @@ func TestNonSuccessGraphQLRateLimitIsTypedAndBounded(t *testing.T) {
 		}
 	}
 	if err := client.GetJSON(t.Context(), "/large", nil, &out); code(t, err) != "response_too_large" {
+		t.Fatal(err)
+	}
+}
+
+func TestBasePathHeadersAndRetryBounds(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ex/jira/example/rest/api/3/search/jql" {
+			t.Error("gateway base path lost:", r.URL.Path)
+		}
+		w.Header().Set("Retry-After", "10")
+		w.WriteHeader(429)
+	}))
+	t.Cleanup(server.Close)
+	client := &remote.Client{BaseURL: server.URL + "/ex/jira/example", Token: "test-placeholder", HTTP: server.Client()}
+	var out any
+	headers, err := client.JSON(t.Context(), "GET", "/rest/api/3/search/jql", nil, &out)
+	if code(t, err) != "rate_limited" || headers.Get("Retry-After") != "10" {
+		t.Fatal("error headers lost:", err)
+	}
+	if _, err := client.JSON(t.Context(), "GET", server.URL+"/rest/api/3/search/jql", nil, &out); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	for value, want := range map[string]time.Duration{"10": 10 * time.Second, "0": 5 * time.Second, "-10": 5 * time.Second, "999999": time.Hour} {
+		if at := remote.RetryAt(http.Header{"Retry-After": {value}}, now); !at.Equal(now.Add(want)) {
+			t.Errorf("retry %s: got %v, want %v", value, at, now.Add(want))
+		}
+	}
+}
+
+func TestCredentialEmailAlias(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(dir, "jira.toml")
+	data := "kind = 'jira'\nurl = 'https://api.atlassian.com/ex/jira/example'\ntoken = 'test-placeholder'\nemail = 'user@example.com'\n"
+	if err := os.WriteFile(filename, []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	credential, err := remote.ReadCredential(filename, "https://api.atlassian.com/ex/jira/example", "jira")
+	if err != nil || credential.Username != "user@example.com" {
+		t.Fatal("alias not mapped:", err)
+	}
+	if err := os.WriteFile(filename, []byte(data+"username = 'other@example.com'\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.ReadCredential(filename, "https://api.atlassian.com/ex/jira/example", "jira"); code(t, err) != "credential_refused" {
 		t.Fatal(err)
 	}
 }

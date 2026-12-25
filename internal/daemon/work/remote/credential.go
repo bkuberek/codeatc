@@ -93,7 +93,7 @@ func parseCredential(data []byte) (Credential, error) {
 			return c, errors.New("invalid credential")
 		}
 		switch key {
-		case "kind", "url", "token", "username":
+		case "kind", "url", "token", "username", "email":
 		default:
 			return c, errors.New("invalid credential")
 		}
@@ -106,6 +106,12 @@ func parseCredential(data []byte) (Credential, error) {
 			}
 			values[key] = parsed
 		}
+	}
+	if values["email"] != "" {
+		if values["username"] != "" && values["username"] != values["email"] {
+			return c, errors.New("invalid credential")
+		}
+		values["username"] = values["email"]
 	}
 	return Credential{Kind: values["kind"], URL: values["url"], Token: values["token"], Username: values["username"]}, nil
 }
