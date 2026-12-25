@@ -474,7 +474,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if got.Mode == "list" {
 				other = "board"
 			}
-			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
+			eval(`document.querySelector('.page-head [data-mode="` + other + `"]').click()`)
 			if other == "board" {
 				wait(".work-board")
 			} else {
@@ -508,7 +508,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			shot(other)
 
 			// The radar: an option per item the columns show, a caption, the keyboard's card, and Enter for the sheet.
-			eval(`document.querySelector('.work-head [data-mode="radar"]').click()`)
+			eval(`document.querySelector('.page-head [data-mode="radar"]').click()`)
 			wait(".work .radar-scope canvas")
 			type radarLook struct {
 				Options        int
@@ -518,7 +518,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			rl, err := chromedp.Run(ctx, chromedp.Evaluate[radarLook](`(function(){
 				var o = document.querySelectorAll('.work .radar-scope [role=option]');
 				return { Options: o.length, Caption: document.querySelector('.work figcaption').textContent, First: o.length ? o[0].textContent : '',
-					Pressed: document.querySelector('.work-head [data-mode="radar"]').getAttribute('aria-pressed') === 'true' };
+					Pressed: document.querySelector('.page-head [data-mode="radar"]').getAttribute('aria-pressed') === 'true' };
 			})()`))
 			if err != nil || rl.Options != len(taskFiles) || !strings.HasPrefix(rl.Caption, fmt.Sprintf("%d items in ", len(taskFiles))) || !rl.Pressed {
 				t.Errorf("the radar = %+v, %v", rl, err)
@@ -614,7 +614,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			wait("dialog.work-sheet")
 			eval(`document.querySelector('dialog.work-sheet').close()`)
-			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
+			eval(`document.querySelector('.page-head [data-mode="` + other + `"]').click()`)
 			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
 				t.Fatal(err)
 			}

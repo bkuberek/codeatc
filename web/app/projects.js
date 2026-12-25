@@ -1254,7 +1254,7 @@
   // page's full width. The panel reads the tracker while the page is open.
   function workView(host, params) {
     var id = params.id;
-    var head = h('div', { class: 'page-head' }, h('h1', { text: 'Work' }));
+    var head = h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Work' }));
     var body = h('div', null, UI.loading());
     host.appendChild(head);
     host.appendChild(body);
@@ -1268,6 +1268,7 @@
         h('h1', null, UI.projectDot(p), 'Work · ' + (p.name || p.slug))));
       U.clear(body);
       work = root.LabWork.panel(p);
+      head.appendChild(work.headerControls);
       work.setContext(r[1]);
       body.appendChild(h('section', { class: 'panel work-page' }, work.node));
       work.show();
