@@ -147,25 +147,20 @@ func TestAStopNeverSignalsAProcessThatIsNotTheOneTheConsoleTracks(t *testing.T) 
 
 // otherServer is a tmux server of the test's own, standing in for one the owner runs by hand.
 type otherServer struct {
-	t      *testing.T
-	socket string
-	path   string
+	t    *testing.T
+	path string
 }
 
 func newOtherServer(t *testing.T) *otherServer {
 	t.Helper()
 	requireTools(t)
-	s := &otherServer{t: t, socket: "lab-test-other-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano()%1e6, 10)}
-	s.path = filepath.Join("/tmp", "tmux-"+strconv.Itoa(os.Getuid()), s.socket)
-	t.Cleanup(func() {
-		tmuxtest.Stop(t, s.path)
-		_ = os.Remove(s.path)
-	})
+	s := &otherServer{t: t}
+	s.path = tmuxtest.NewSocket(t)
 	return s
 }
 
 func (s *otherServer) tmux(args ...string) *exec.Cmd {
-	cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-L", s.socket}, args...)...)
+	cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-S", s.path}, args...)...)
 	cmd.Env = append(os.Environ(), "TMUX=", "TMUX_PANE=", "TMUX_TMPDIR=")
 	return cmd
 }
