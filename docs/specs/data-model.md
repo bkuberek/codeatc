@@ -89,8 +89,8 @@ CREATE TABLE projects (
   slug                     TEXT    NOT NULL UNIQUE CHECK (slug ~ '^[a-z0-9][a-z0-9-]{0,62}$'),
   name                     TEXT    NOT NULL,
   home_repository_id       TEXT    REFERENCES repositories (id) ON DELETE SET NULL,
-  tracker_kind             TEXT    NOT NULL DEFAULT 'none' CHECK (tracker_kind IN ('none', 'beads', 'files')), -- migration 0011; files: 0018
-  tracker_ref              TEXT,                     -- beads: the database name or .beads; files: the glob or table file; NULL for none
+  tracker_kind             TEXT    NOT NULL DEFAULT 'none' CHECK (tracker_kind IN ('none', 'beads', 'files', 'github', 'linear', 'youtrack', 'jira')), -- shared API kinds: 0031
+  tracker_ref              TEXT,                     -- beads: the database name or .beads; files: the glob or table file; github: repository or Projects v2 reference; NULL for none
   tracker_config           JSONB   NOT NULL DEFAULT '{}', -- migration 0018; work.md, "Trackers"
   tracker_machine_id       TEXT    REFERENCES machines (id), -- migration 0018; the machine whose atcd reads; NULL: the default
   memory_kind              TEXT    NOT NULL DEFAULT 'none' CHECK (memory_kind IN ('none', 'engram')),
@@ -163,7 +163,7 @@ When the console creates a project with no `allowed_machine_ids`, it fills them 
 
 A project names its tools instead of assuming them ([proposal 0001](../proposals/0001-portable-deployments.md#trackers-and-memory)):
 
-- `tracker_kind` is where its work is tracked: `none`, `beads` with the Beads database in `tracker_ref` (`.beads` for the checkout's own), or, from release A5, `files` with the glob or table file of its task records; `tracker_config` holds the kind's settings and `tracker_machine_id` the machine that reads it ([work.md](./work.md#trackers)). `github`, `linear` and `youtrack` come in phase E, and widen the `CHECK` in a migration of their own. The tracker decides the shape of a session's `issue_ref` and the branch a launch takes for it ([terminal.md](./terminal.md#worktrees)), and the tracker part of the coordinator brief ([coordinators.md](./coordinators.md#the-brief)).
+- `tracker_kind` is where its work is tracked: `none`, `beads` with the Beads database in `tracker_ref` (`.beads` for the checkout's own), or, from release A5, `files` with the glob or table file of its task records; `tracker_config` holds the kind's settings and `tracker_machine_id` the machine that reads it ([work.md](./work.md#trackers)). Shared migration 0031 widens the constraint for `github`, `linear`, `youtrack`, and `jira`; each phase E reader enables and validates its own kind. E1 supplies GitHub Issues and Projects v2, with credentials kept on its tracker machine. The tracker decides the shape of a session's `issue_ref` and the branch a launch takes for it ([terminal.md](./terminal.md#worktrees)), and the tracker part of the coordinator brief ([coordinators.md](./coordinators.md#the-brief)).
 - `memory_kind` is where its agents keep what they learn: `none`, or `engram` with the Engram project in `memory_ref`. It decides the memory part of the brief.
 - A kind other than `none` needs its reference, and `none` has none (the two table constraints). The owner API trims a reference, takes `.beads` for an empty one for `beads`, refuses an empty one for `files`, and takes the project's slug for an empty one for `engram`. A new project is `none` and `none`.
 - `brief_template` is the owner's template of the coordinator brief, at most 64 KiB, `''` for the console's own ([coordinators.md](./coordinators.md#the-brief)).
@@ -1073,3 +1073,5 @@ These points need a decision or a check before the first migration is final.
 ## Nested session parent
 
 Migration 0030 adds nullable `sessions.parent_lane_id`, referencing `sessions.lane_id`, with an index for parent lookups. Deleting a retained parent clears the link (`ON DELETE SET NULL`); a lane cannot reference itself. It records an observed session started by another lane on the same machine. The parent supplies project attribution; the child remains observed and is excluded from worker caps.
+
+Migration `0031_api_trackers.sql` widens the tracker kind check for all four API tracker tasks. Postgres replaces that constraint in place. SQLite rebuilds `projects` with foreign keys disabled outside the migration transaction, copies every column, and verifies incoming references before reenabling foreign keys. It adds no credential or item storage.

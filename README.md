@@ -50,6 +50,8 @@ CodeATC has three binaries:
 
 Each `atcd` connects out to the console, so the console never needs SSH access to a machine. The console listens on loopback only.
 
+A project can show GitHub Issues or Projects v2 in its Work view. Its tracker machine reads GitHub once a minute while someone looks, using its logged-in `gh` or a private read-only credential file. The console stores no token and calls no GitHub API. See [GitHub tracking](docs/specs/work.md#github) for setup.
+
 ## Modes
 
 | Mode | What runs | How you reach the console | Guide |

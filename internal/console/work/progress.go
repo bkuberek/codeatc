@@ -55,8 +55,8 @@ func (m *Module) postProgress(w http.ResponseWriter, r *http.Request, machine st
 			kind = p.TrackerKind
 		}
 	}
-	if req.Item != "" && !protocol.ItemPattern.MatchString(req.Item) {
-		return protocol.Invalid("item is not an ID of the project's tracker (%s): letters, digits, ., _ and -, up to 64", kind)
+	if req.Item != "" && !protocol.ValidTrackerItem(kind, req.Item) {
+		return protocol.Invalid("item is not an ID of the project's tracker (%s)", kind)
 	}
 	note, _ := messaging.Redact(req.Note)
 	for len(note) > protocol.MaxProgressNote || !utf8.ValidString(note) {

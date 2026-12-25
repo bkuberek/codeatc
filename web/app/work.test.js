@@ -335,3 +335,13 @@ test('lane filter combines with other filters and retains empty or missing lanes
   W.savePrefs(storage,prefs);
   assert.equal(W.loadPrefs(storage).lane,prefs.lane);
 });
+
+
+test('GitHub Settings keeps API configuration and only writes changes', function () {
+  const project = { tracker_kind: 'github', tracker_ref: 'example/repo', tracker_config: { project: 'orgs/example/projects/1', token_file: '/home/user/.config/atcd/trackers/github.toml' } };
+  const form = { kind: 'github', ref: 'example/repo', apiConfig: project.tracker_config, stateMap: {}, machine: '' };
+  assert.deepEqual(W.trackerPatch(project, form), {});
+  assert.deepEqual(W.trackerPatch(project, Object.assign({}, form, { stateMap: { waiting: 'blocked' } })), { tracker_config: Object.assign({}, project.tracker_config, { state_map: { waiting: 'blocked' } }) });
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'github', tracker_ref: 'example/repo', tracker_config: project.tracker_config });
+  assert.match(W.errorHelp('scope_missing', 'alpha'), /read:project/);
+});

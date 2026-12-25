@@ -1,0 +1,12 @@
+{{define "tracker.goal"}}Work through the ready GitHub issues, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- GitHub tracker: {{.Tracker.Ref}}{{if .Tracker.Project}}; Projects v2: {{.Tracker.Project}}{{end}} (the console reads it only; agents use gh for changes){{end}}
+{{define "tracker.launch_arg"}}GitHub issue_ref (#123, or owner/repo#123 for another repository), {{end}}
+{{define "tracker.find"}}1. {{if .Tracker.Project}}Read the project's to-do items with gh project item-list {{.Tracker.ProjectNumber}} --owner {{.Tracker.ProjectOwner}} --format json --query "status:Todo"; use the project's mapped to-do Status options when they differ.{{else}}Read gh issue list --repo {{.Tracker.Ref}} --state open --json number,title,assignees; unassigned open issues are to do.{{end}} Read each candidate's blockedBy issues with gh api graphql and choose one with no open blocker.
+2. Claim the issue with your own gh tools: assign it to the current GitHub user{{if .Tracker.Project}}, set its project Status to In Progress{{end}}, and comment "Taken by <handle>" with the worker's session handle. Every session shares the GitHub account; the comment identifies who took it. The console and its reader never change an issue.
+{{end}}
+{{define "tracker.launch"}}the GitHub issue_ref, a branch named lab/issue-<number>{{end}}
+{{define "tracker.progress"}}records durable progress in GitHub with its own gh tools, {{end}}
+{{define "tracker.close"}} Put Fixes #123 in the pull request for a local issue (use the qualified repository reference for another repository). The merge closes the issue; otherwise use gh issue close after the owner's report.{{end}}
+{{define "tracker.rule"}} and GitHub tracker{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the GitHub issue_ref, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count{{end}}
+{{define "tracker.owner"}}{{end}}

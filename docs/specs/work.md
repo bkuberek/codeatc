@@ -79,6 +79,8 @@ Every reader returns the same shape. The console never stores it: it lives in `a
 
 A snapshot holds at most 2,000 items, and its frame fits one relay message (1 MiB). A tracker with more keeps every item that is not `done` or `canceled` first, then the most recently closed, and says how many it dropped (`dropped`); the view says so. Beads issues closed more than 14 days ago are not read at all. Task files carry no close time: a done record stays in the snapshot, and the board shows the most recent ones ([The Work view](#the-work-view)).
 
+GitHub branches `lab/issue-<number>` (optionally followed by a slug) associate only when that number names exactly one item in the snapshot. A project with the same issue number in multiple repositories needs an explicit `issue_ref` or progress report; the console does not guess.
+
 ## Head commit and stale review
 
 A card, list row, radar card, and item sheet show the head commit when known, shortened to 12 characters with the full value in its tooltip. A ledger's `Head` column wins: a hexadecimal commit ID of 7 to 64 characters, optionally `branch@commit`; separate `Branch` and `Base` columns name the branch (when Head does not name one) and base branch. Markdown code and emphasis around these values are ignored. A malformed Head is omitted. Without a recorded head, use the tip of the newest associated session's branch (latest work report, then creation time, then lane ID); the existing session-to-item join rules still decide association. With no associated session, a ledger Branch can supply its tip. An owner item has no head.

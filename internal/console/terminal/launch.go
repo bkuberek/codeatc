@@ -33,9 +33,15 @@ var trackers = map[string]struct {
 	pattern *regexp.Regexp
 	branch  func(string) string
 }{
-	protocol.TrackerNone:  {protocol.ItemPattern, labBranch},
-	protocol.TrackerBeads: {protocol.ItemPattern, labBranch},
-	protocol.TrackerFiles: {protocol.ItemPattern, labBranch},
+	protocol.TrackerNone:   {protocol.ItemPattern, labBranch},
+	protocol.TrackerBeads:  {protocol.ItemPattern, labBranch},
+	protocol.TrackerFiles:  {protocol.ItemPattern, labBranch},
+	protocol.TrackerGitHub: {protocol.GitHubIssuePattern, githubBranch},
+}
+
+func githubBranch(issue string) string {
+	_, number, _ := strings.Cut(issue, "#")
+	return "lab/issue-" + number
 }
 
 func labBranch(issue string) string { return "lab/" + issue }
@@ -407,7 +413,7 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 		Folder: folders.folder, Folders: folders.folders,
 	}
 	// A Beads project's launch gets BEADS_ACTOR (terminal.md, "Environment"); atcd reads the field from release A5.
-	if project.TrackerKind == protocol.TrackerBeads {
+	if project.TrackerKind == protocol.TrackerBeads || protocol.APITracker(project.TrackerKind) {
 		item.TrackerKind = project.TrackerKind
 	}
 	item.ExpiresAt = item.RequestedAt + store.DefaultLaunchTTL.Milliseconds()

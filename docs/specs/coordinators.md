@@ -1,6 +1,6 @@
 # Coordinators and autonomy
 
-A coordinator is an ordinary Claude Code or Codex session that runs a project: it finds work in the project's tracker (Beads, for now), or from the project's goal and the owner's messages when the project has none, launches workers on machines with capacity, instructs them, reviews their results, and reports to the owner. The console gives coordinators tools, enforces each project's limits, and gives the owner kill switches. This spec covers requirements R13 to R19.
+A coordinator is an ordinary Claude Code or Codex session that runs a project: it finds work in the project's tracker (Beads, task files, or GitHub), or from the project's goal and the owner's messages when the project has none, launches workers on machines with capacity, instructs them, reviews their results, and reports to the owner. The console gives coordinators tools, enforces each project's limits, and gives the owner kill switches. This spec covers requirements R13 to R19.
 
 ## Launch settings in the owner dialog
 

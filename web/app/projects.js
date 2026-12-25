@@ -492,8 +492,29 @@
   // tracker machine, the owner's state mappings, and Test connection, which reads the dialog's values once on that
   // machine without saving them.
   // Each API tracker supplies {node, ref(), config()} in its own field group.
+  function githubTrackerFields(p) {
+    var config = p.tracker_kind === 'github' ? (p.tracker_config || {}) : {};
+    var repository = h('input', { 'aria-label': 'GitHub repository or project', placeholder: 'example/repo', value: p.tracker_kind === 'github' ? (p.tracker_ref || '') : '' });
+    var project = h('input', { 'aria-label': 'GitHub project', placeholder: 'orgs/example/projects/1', value: config.project || '' });
+    var tokenFile = h('input', { 'aria-label': 'GitHub token file', placeholder: '/home/user/.config/atcd/trackers/github.toml', value: config.token_file || '' });
+    return {
+      node: h('div', { class: 'tracker-github' },
+        h('label', null, 'Repository or project', repository), h('label', null, 'Optional Projects v2 reference', project),
+        h('label', null, 'Credential file on the tracker machine', tokenFile),
+        h('p', { class: 'help', text: 'Reads GitHub from the tracker machine while you look, once a minute. Uses its logged-in gh first, otherwise a private read-only credential file. The console holds no token. API base: https://api.github.com.' })),
+      ref: function () { return repository.value.trim(); },
+      config: function () {
+        var out = {};
+        if (project.value.trim()) out.project = project.value.trim();
+        if (tokenFile.value.trim()) out.token_file = tokenFile.value.trim();
+        if (config.url) out.url = config.url;
+        return out;
+      },
+    };
+  }
+
   function apiTrackerFields(p) {
-    return {};
+    return { github: githubTrackerFields(p) };
   }
 
   function trackerField(p, machines) {
@@ -501,7 +522,8 @@
     var config = p.tracker_config || {};
     var apiGroups = apiTrackerFields(p);
     var kind = h('select', { 'aria-label': 'Tracker' },
-      h('option', { value: 'none', text: 'None' }), h('option', { value: 'beads', text: 'Beads' }), h('option', { value: 'files', text: 'Task files' }));
+      h('option', { value: 'none', text: 'None' }), h('option', { value: 'beads', text: 'Beads' }), h('option', { value: 'files', text: 'Task files' }),
+      h('option', { value: 'github', text: 'GitHub' }));
     kind.value = p.tracker_kind || 'none';
     var own = p.tracker_kind !== 'beads' || !p.tracker_ref || p.tracker_ref === '.beads';
     var beadsOwn = h('input', { type: 'radio', name: 'beads-db', id: 'beads-own', checked: own });
@@ -1134,7 +1156,7 @@
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
-          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : 'None'],
+          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
         ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([
