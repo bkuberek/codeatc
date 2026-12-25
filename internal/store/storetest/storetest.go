@@ -59,18 +59,22 @@ const (
 
 // server is a Postgres server that tests create databases on.
 type server struct {
-	adminURL string // a database to run CREATE DATABASE on
-	stop     func() // nil for an external server
+	adminURL     string // a database to run CREATE DATABASE on
+	stop         func() // nil for an external server
+	templateOnce sync.Once
+	templateName string
+	templateErr  error
 }
 
 var (
-	mu     sync.Mutex
-	shared *server // set while Run is active and a test has started it
-	active bool    // Run is on the stack
+	mu       sync.Mutex
+	shared   *server            // set while Run is active and a test has started it
+	active   bool               // Run is on the stack
+	external map[string]*server // external servers used while Run is active
 )
 
-// Run runs the tests of a package and then stops the shared cluster, if one
-// was started. Use it as os.Exit(storetest.Run(m)) in TestMain.
+// Run runs a package, removes its migrated templates, and stops any shared
+// cluster it started. Use it as os.Exit(storetest.Run(m)) in TestMain.
 func Run(m *testing.M) int {
 	mu.Lock()
 	active = true
@@ -78,10 +82,22 @@ func Run(m *testing.M) int {
 	code := m.Run()
 	mu.Lock()
 	defer mu.Unlock()
-	if shared != nil && shared.stop != nil {
-		shared.stop()
+	for _, srv := range external {
+		if err := srv.dropTemplate(); err != nil {
+			fmt.Fprintf(os.Stderr, "drop migrated test template: %v\n", err)
+			code = 1
+		}
 	}
-	shared, active = nil, false
+	if shared != nil {
+		if err := shared.dropTemplate(); err != nil {
+			fmt.Fprintf(os.Stderr, "drop migrated test template: %v\n", err)
+			code = 1
+		}
+		if shared.stop != nil {
+			shared.stop()
+		}
+	}
+	shared, active, external = nil, false, nil
 	return code
 }
 
@@ -90,26 +106,33 @@ func Run(m *testing.M) int {
 // apply to it. The pool is small, because every test holds one.
 func New(t testing.TB, opts ...store.Option) *store.Store {
 	t.Helper()
-	s := OpenUnmigrated(t, opts...)
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate: %v", err)
+	opts = append([]store.Option{store.WithMaxConns(testMaxConns)}, opts...)
+	if Backend() == "sqlite" {
+		return newSQLite(t, opts...)
 	}
-	return s
+	mu.Lock()
+	useTemplate := active
+	mu.Unlock()
+	if !useTemplate {
+		s := OpenUnmigrated(t, opts...)
+		if err := s.Migrate(context.Background()); err != nil {
+			t.Fatalf("migrate: %v", err)
+		}
+		return s
+	}
+	srv := acquire(t)
+	srv.templateOnce.Do(func() { srv.templateName, srv.templateErr = srv.buildTemplate() })
+	if srv.templateErr != nil {
+		t.Fatalf("prepare migrated test template: %v", srv.templateErr)
+	}
+	return openFixture(t, databaseURL(t, srv, srv.templateName), opts...)
 }
 
-// NewSQLite returns a Store on a fresh, migrated SQLite file, whatever the backend of the run, for tests that
-// compare the two backends.
+// NewSQLite returns an isolated copy of the migrated SQLite template, whatever
+// the backend of the run, for tests that compare the two backends.
 func NewSQLite(t testing.TB, opts ...store.Option) *store.Store {
 	t.Helper()
-	s, err := store.Open(context.Background(), store.SQLiteURL(filepath.Join(t.TempDir(), "atc-tower.db")), opts...)
-	if err != nil {
-		t.Fatalf("open SQLite: %v", err)
-	}
-	t.Cleanup(s.Close)
-	if err := s.Migrate(context.Background()); err != nil {
-		t.Fatalf("migrate SQLite: %v", err)
-	}
-	return s
+	return newSQLite(t, opts...)
 }
 
 // OpenUnmigrated returns a Store on a fresh, empty database.
@@ -183,7 +206,11 @@ func DatabaseURL(t testing.TB) string {
 	if Backend() == "sqlite" {
 		return store.SQLiteURL(filepath.Join(t.TempDir(), "atc-tower.db"))
 	}
-	srv := acquire(t)
+	return databaseURL(t, acquire(t), "")
+}
+
+func databaseURL(t testing.TB, srv *server, template string) string {
+	t.Helper()
 	name := "lab_test_" + randomHex(t, 8)
 	ctx := context.Background()
 	admin, err := pgx.Connect(ctx, srv.adminURL)
@@ -191,7 +218,11 @@ func DatabaseURL(t testing.TB) string {
 		t.Fatalf("connect to the test server: %v", err)
 	}
 	defer admin.Close(ctx)
-	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgx.Identifier{name}.Sanitize()); err != nil {
+	query := "CREATE DATABASE " + pgx.Identifier{name}.Sanitize()
+	if template != "" {
+		query += " TEMPLATE " + pgx.Identifier{template}.Sanitize()
+	}
+	if _, err := admin.Exec(ctx, query); err != nil {
 		t.Fatalf("create test database: %v", err)
 	}
 	t.Cleanup(func() {
@@ -217,7 +248,18 @@ func DatabaseURL(t testing.TB) string {
 func acquire(t testing.TB) *server {
 	t.Helper()
 	if raw := compat.Getenv(EnvDatabaseURL); raw != "" {
-		return &server{adminURL: raw}
+		mu.Lock()
+		defer mu.Unlock()
+		if !active {
+			return &server{adminURL: raw}
+		}
+		if external == nil {
+			external = make(map[string]*server)
+		}
+		if external[raw] == nil {
+			external[raw] = &server{adminURL: raw}
+		}
+		return external[raw]
 	}
 	mu.Lock()
 	defer mu.Unlock()
