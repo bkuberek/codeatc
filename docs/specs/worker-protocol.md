@@ -699,3 +699,7 @@ These decisions are outside this spec or need a test before they are final.
 ## Subscription detection secret
 
 Full desired state includes `subscription_hmac_secret`, a 32-byte secret encoded as 64 lowercase hexadecimal characters, for the daemon's local subscription reader only. It must never be logged or persisted by the daemon, or exposed through local sockets, agent tools, owner APIs, or telemetry. Older daemons ignore the field; older consoles leave attribution unavailable. `usage.subscription` and optional subscription digest fields of usage events follow [metrics.md](./metrics.md#subscription-detection-and-assignment).
+
+## Conditional idle stops
+
+A stop may carry `idle_state_at`, the exact idle transition authorizing an automatic idle-worker stop. It is absent for explicit stops. The daemon fails closed unless current complete discovery still reports that generation idle at exactly that timestamp, with no local work barrier at or after it, and checks again immediately before signalling. Local message and command activity persists an invalidation barrier in the journal before delivery, including delivery reports. The console invalidates pending automatic stops when work arrives. See [coordinators.md](./coordinators.md#new-work-race-protection).

@@ -142,9 +142,10 @@ func countingSink(log *slog.Logger) otel.Sink {
 
 // daemon is a running atcd.
 type daemon struct {
-	cfg       Config
-	log       *slog.Logger
-	startedAt time.Time
+	idleStopLocks sync.Map
+	cfg           Config
+	log           *slog.Logger
+	startedAt     time.Time
 
 	identity Identity
 	journal  *journal.Journal
@@ -468,6 +469,11 @@ type hostOf struct{ d *daemon }
 var _ Host = hostOf{}
 
 func (h hostOf) Emit(ctx context.Context, event EventSpec) (protocol.Event, error) {
+	if event.Type == "message.report" || event.Type == "session.command_typed" {
+		if err := h.InvalidateIdleStop(ctx, event.LaneID, event.Generation); err != nil {
+			return protocol.Event{}, err
+		}
+	}
 	if tagger, ok := h.d.cfg.Metrics.(interface{ TagUsage(EventSpec) EventSpec }); ok {
 		event = tagger.TagUsage(event)
 	}

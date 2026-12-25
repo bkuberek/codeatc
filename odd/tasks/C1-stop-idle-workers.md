@@ -28,3 +28,9 @@ Validation:
 ## Not done
 
 Provider turn-state detection is a separate change. Migrations 0032–0035 belong to other integration branches; local empty placeholders support isolated validation and are excluded from the commit.
+
+## Review: new work and conditional stops
+
+The review reproduced a new instruction being queued and admitted between supervisor checks while discovery still reported the preceding idle state. Work messages and commands now invalidate tracking transactionally, cancel only automatic stops, and require a later idle transition before rearming. Migration 0037 persists the invalidation and authorizing stop evidence. Automatic desired-state stops carry that evidence; the daemon checks current complete discovery and durable local work barriers immediately before signalling. Explicit owner stops keep their behavior.
+
+The supplied admitted-work regression fails before this fix and passes afterward. Additional cases cover commands, fresh idle evidence, cancellation of pending automatic requests, and daemon rejection of active or locally invalidated turns.

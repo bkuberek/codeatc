@@ -249,6 +249,7 @@ func ValidDirectory(dir string) error {
 
 // StopItem asks atcd to stop one session. Observed sessions are stopped only with ObservedConfirmed.
 type StopItem struct {
+	IdleStateAt       int64  `json:"idle_state_at,omitempty"`
 	LaneID            string `json:"lane_id"`
 	Generation        int    `json:"generation"`
 	Kind              string `json:"kind"`

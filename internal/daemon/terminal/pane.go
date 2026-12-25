@@ -16,10 +16,12 @@ import (
 // paneTerm is one pane as the pane view reads and types into it, whichever server it is on. The console's server
 // addresses a pane by its session's name and every other server by the tmux target of the row.
 type paneTerm struct {
-	screen  func(ctx context.Context) (string, error)
-	history func(ctx context.Context, lines int) (tmux.Scrollback, error)
-	typing  func(ctx context.Context, text string) error
-	keys    func(ctx context.Context, keys ...string) error
+	lane       string
+	generation int
+	screen     func(ctx context.Context) (string, error)
+	history    func(ctx context.Context, lines int) (tmux.Scrollback, error)
+	typing     func(ctx context.Context, text string) error
+	keys       func(ctx context.Context, keys ...string) error
 }
 
 // paneOf returns the terminal of a pane relay's item. On the console's server the session is the one whose @lab_lane is
@@ -81,6 +83,7 @@ func (h *Handler) servePane(ctx context.Context, item protocol.RelayItem, conn *
 	requests := make(chan protocol.Frame, inputQueue)
 	readErr := make(chan error, 1)
 	go func() { readErr <- h.readPaneFrames(ctx, conn, requests) }()
+	term.lane, term.generation = item.LaneID, item.Generation
 	go h.servePaneRequests(ctx, conn, term, requests)
 
 	ticker := time.NewTicker(h.cfg.Timing.PaneInterval)
@@ -169,6 +172,10 @@ func (h *Handler) servePaneRequests(ctx context.Context, conn *websocket.Conn, t
 		case frame := <-requests:
 			switch f := frame.(type) {
 			case protocol.Input:
+				if err := h.invalidateIdle(term.lane, term.generation); err != nil {
+					h.answer(ctx, conn, f.ReqID, err)
+					continue
+				}
 				if f.Clear {
 					cleared, err := tmux.ClearInput(ctx, term.screen, term.keys)
 					if err != nil {

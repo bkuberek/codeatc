@@ -127,10 +127,11 @@ func (l *eventLog) ofType(eventType string) []protocol.Event {
 // fakeHost is the daemon as the handler sees it: it validates each event as the console will, keeps the events
 // and the applied keys in memory, and dials relays at a test server standing in for the console.
 type fakeHost struct {
-	t      *testing.T
-	paths  daemon.Paths
-	events *eventLog
-	log    *slog.Logger
+	idleGuard func() bool
+	t         *testing.T
+	paths     daemon.Paths
+	events    *eventLog
+	log       *slog.Logger
 
 	mu      sync.Mutex
 	applied map[string]string

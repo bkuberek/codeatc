@@ -13,6 +13,8 @@ import (
 // stopPoll is how often a stop looks at the process it waits for.
 const stopPoll = 50 * time.Millisecond
 
+var errIdleStopChanged = errors.New("automatic idle stop evidence changed")
+
 // stopResult is how a stopped process ended.
 type stopResult struct {
 	endReason string
@@ -31,6 +33,9 @@ type stopResult struct {
 // session, a pane or the shell around an observed process, and never touches its working directory.
 func (h *Handler) stop(item protocol.StopItem) {
 	ctx := h.ctx
+	if !h.idleStopAllowed(item) {
+		return
+	}
 	var result stopResult
 	var err error
 	if item.Kind == protocol.KindManaged {
@@ -39,7 +44,7 @@ func (h *Handler) stop(item protocol.StopItem) {
 		result, err = h.stopObserved(ctx, item)
 	}
 	if err != nil {
-		if ctx.Err() == nil {
+		if ctx.Err() == nil && !errors.Is(err, errIdleStopChanged) {
 			h.cfg.Logger.Error("a stop could not be carried out; it is tried again with the next snapshot", "lane", item.LaneID, "error", err)
 		}
 		return
@@ -103,10 +108,34 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 		// stop, nor is the session around it. Upkeep closes the session once its pane dies.
 		return stopResult{endReason: protocol.EndExited, foreign: true}, nil
 	}
+	if !h.idleStopAllowed(item) {
+		return stopResult{}, errIdleStopChanged
+	}
+	initiated := false
+	send := func(signal syscall.Signal) error {
+		if initiated || item.IdleStateAt == 0 {
+			return signalProcess(item.PID, signal)
+		}
+		guard, ok := h.host.(interface {
+			WithIdleStop(context.Context, string, int, int64, func() error) (bool, error)
+		})
+		if !ok {
+			return errIdleStopChanged
+		}
+		allowed, err := guard.WithIdleStop(ctx, item.LaneID, item.Generation, item.IdleStateAt, func() error { return signalProcess(item.PID, signal) })
+		if err != nil {
+			return err
+		}
+		if !allowed {
+			return errIdleStopChanged
+		}
+		initiated = true
+		return nil
+	}
 	end, err := h.terminate(ctx, item.Mode, item.PID, func() bool {
 		p, err := h.console.Pane(ctx, info.ID)
 		return err != nil || p.Dead || !h.processExists(item.PID)
-	})
+	}, send)
 	if err != nil {
 		return stopResult{}, err
 	}
@@ -145,9 +174,13 @@ func (h *Handler) stopObserved(ctx context.Context, item protocol.StopItem) (sto
 
 // terminate sends SIGTERM (a graceful stop), waits StopGrace, sends SIGKILL, and waits KillWait; a "kill" stop
 // sends SIGKILL at once. It returns the end reason: stopped after SIGTERM, killed after SIGKILL.
-func (h *Handler) terminate(ctx context.Context, mode string, pid int, gone func() bool) (string, error) {
+func (h *Handler) terminate(ctx context.Context, mode string, pid int, gone func() bool, signals ...func(syscall.Signal) error) (string, error) {
+	send := func(signal syscall.Signal) error { return signalProcess(pid, signal) }
+	if len(signals) > 0 {
+		send = signals[0]
+	}
 	if mode != protocol.StopKill {
-		if err := signalProcess(pid, syscall.SIGTERM); err != nil {
+		if err := send(syscall.SIGTERM); err != nil {
 			return "", err
 		}
 		if h.waitFor(ctx, h.cfg.Timing.StopGrace, gone) {
@@ -157,7 +190,7 @@ func (h *Handler) terminate(ctx context.Context, mode string, pid int, gone func
 			return "", ctx.Err()
 		}
 	}
-	if err := signalProcess(pid, syscall.SIGKILL); err != nil {
+	if err := send(syscall.SIGKILL); err != nil {
 		return "", err
 	}
 	if !h.waitFor(ctx, h.cfg.Timing.KillWait, gone) && ctx.Err() != nil {

@@ -234,6 +234,9 @@ RETURNING `+messageCols,
 	}
 	out := inserted[0]
 	if m.ToLaneID != "" {
+		if err := q.InvalidateIdleWorker(ctx, m.ToLaneID); err != nil {
+			return Message{}, false, err
+		}
 		if _, err := q.db.Exec(ctx, `
 UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $2
 WHERE id = (SELECT machine_id FROM sessions WHERE lane_id = $1)`, m.ToLaneID, now); err != nil {
@@ -395,6 +398,11 @@ WHERE id = $1 RETURNING `+messageCols,
 		m.ID, to, nullString(t.Reason), nullString(t.Reply), nullString(t.DeliveredVia), q.nowMs())
 	if err != nil {
 		return m, false, fmt.Errorf("store: transition message: %w", err)
+	}
+	if m.ToLaneID != nil && (to == MsgAtWorker || to == MsgHandedOff || to == MsgAdmitted) {
+		if err := q.InvalidateIdleWorker(ctx, *m.ToLaneID); err != nil {
+			return m, false, err
+		}
 	}
 	actor := t.Actor
 	if actor.Kind == "" {

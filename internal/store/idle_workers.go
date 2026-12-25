@@ -45,6 +45,7 @@ func (q *Queries) SuperviseIdleWorkers(ctx context.Context) (bool, error) {
    AND s.lane_id <> c.lane_id AND s.coordinator_lane_id = c.lane_id
    AND c.state NOT IN ('pending', 'ended') AND c.stop_requested_at IS NULL
    AND s.state = 'idle' AND s.stop_requested_at IS NULL
+   AND (s.idle_stop_invalidated_at IS NULL OR s.state_at > s.idle_stop_invalidated_at)
    AND (s.role = 'worker' OR EXISTS (SELECT 1 FROM project_roles r
      WHERE r.project_id = p.id AND r.slug = s.role AND r.lifecycle = 'on_demand'))
    AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.to_lane_id = s.lane_id
@@ -147,7 +148,7 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 	if q.nowMs()-*w.GraceSince < IdleWorkerGrace.Milliseconds() {
 		return false, nil
 	}
-	_, changed, err := q.RequestStop(ctx, s.LaneID, StopRequest{Mode: StopGraceful, By: SystemActor})
+	_, changed, err := q.RequestStop(ctx, s.LaneID, StopRequest{Mode: StopGraceful, By: SystemActor, IdleStateAt: s.StateAt})
 	if err != nil {
 		return false, err
 	}
@@ -177,4 +178,45 @@ func (q *Queries) idleWorkerNotice(ctx context.Context, lane, body string, ackno
 		ToLaneID: lane, ToGeneration: &s.Generation, FromKind: FromSystem, FromID: SystemActor.ID,
 		SenderSeq: seq, Kind: MsgNotice, Body: body})
 	return msg, err
+}
+
+func nullableIdleState(at int64) *int64 {
+	if at == 0 {
+		return nil
+	}
+	return &at
+}
+
+// InvalidateIdleWorker cancels prior idle evidence before new work can race a stop.
+func (q *Queries) InvalidateIdleWorker(ctx context.Context, lane string) error {
+	return q.atomic(ctx, func(q *Queries) error {
+		if _, err := q.db.Exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id = $1", lane); err != nil {
+			return err
+		}
+		s, err := q.GetSession(ctx, lane)
+		if err != nil {
+			return err
+		}
+		_, err = q.db.Exec(ctx, `UPDATE sessions SET idle_stop_invalidated_at = $2,
+   stop_requested_at = CASE WHEN stop_idle_state_at IS NOT NULL THEN NULL ELSE stop_requested_at END,
+   stop_requested_by = CASE WHEN stop_idle_state_at IS NOT NULL THEN NULL ELSE stop_requested_by END,
+   stop_mode = CASE WHEN stop_idle_state_at IS NOT NULL THEN NULL ELSE stop_mode END,
+   stop_idle_state_at = NULL WHERE lane_id = $1`, lane, q.nowMs())
+		if err != nil {
+			return err
+		}
+		if s.StopIdleStateAt != nil {
+			_, err = q.bumpDesiredRev(ctx, s.MachineID)
+		}
+		return err
+	})
+}
+
+func (q *Queries) idleStopEligible(ctx context.Context, s Session, at int64) (bool, error) {
+	if s.State != StateIdle || s.StateAt != at || s.IdleStopInvalidatedAt != nil && at <= *s.IdleStopInvalidatedAt {
+		return false, nil
+	}
+	var pending bool
+	err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM messages WHERE to_lane_id=$1 AND state IN ('queued','at_worker','handed_off')) OR EXISTS (SELECT 1 FROM pending_commands WHERE lane_id=$1)`, s.LaneID).Scan(&pending)
+	return !pending, err
 }

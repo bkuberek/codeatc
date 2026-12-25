@@ -215,7 +215,7 @@ func (c *Console) desiredStops(ctx context.Context, m store.Machine) ([]protocol
 		item := protocol.StopItem{
 			LaneID: s.LaneID, Generation: s.Generation, Kind: s.Kind, TmuxTarget: deref(s.TmuxTarget),
 			PID: deref(s.PID), ProcessStartedAt: deref(s.ProcessStartedAt), Mode: deref(s.StopMode),
-			ObservedConfirmed: s.Kind == store.KindObserved, RequestedAt: deref(s.StopRequestedAt),
+			IdleStateAt: deref(s.StopIdleStateAt), ObservedConfirmed: s.Kind == store.KindObserved, RequestedAt: deref(s.StopRequestedAt),
 		}
 		if err := item.Validate(); err != nil {
 			c.log.Warn("stop item left out of desired state", "machine", m.Name, "lane", s.LaneID, "reason", err.Error())

@@ -1096,3 +1096,5 @@ Migration `0031_api_trackers.sql` widens the tracker kind check for all four API
 ## Idle-worker tracking
 
 Migration `0036_stop_idle_workers.sql` adds `projects.stop_idle_workers_after_minutes` (integer, default 30, range 0–10080) and `idle_worker_watches`. Each watch holds a lane ID (primary key, cascading session reference), worker and coordinator generations, state timestamp, activity timestamp, idle-since timestamp, nullable grace-start timestamp, and nullable notice ID (message reference). The coordinator supervisor updates these transactionally as [coordinators.md](./coordinators.md#idle-worker-safeguard) defines.
+
+Migration `0037_idle_stop_evidence.sql` adds nullable `sessions.idle_stop_invalidated_at` and `sessions.stop_idle_state_at`. The first requires a later idle transition after new work; the second distinguishes conditional automatic stops from explicit stops and carries their authorizing idle evidence. New work cancels only conditional stops, preserving explicit owner stop requests.
