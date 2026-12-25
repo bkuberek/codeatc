@@ -25,7 +25,8 @@ var fragments embed.FS
 
 // briefTool is a tracker or a memory as the brief reads it; Layout is a files tracker's layout (files or table), and
 // Root the root its reference is relative to, as text ("the folder notes"), empty for the home repository.
-type briefTool struct{ Kind, Ref, Layout, Root string }
+// Project is the optional project identifier of an API tracker.
+type briefTool struct{ Kind, Ref, Layout, Root, Project string }
 
 func executeBrief(source string, d briefData) (string, error) {
 	if source == "" {
@@ -474,6 +475,11 @@ func machineCapsText(machines []store.Machine, s store.Settings) string {
 // trackerOf is the project's tracker as the brief reads it.
 func trackerOf(p store.Project) briefTool {
 	t := briefTool{Kind: p.TrackerKind, Ref: deref(p.TrackerRef)}
+	if p.TrackerKind == protocol.TrackerLinear {
+		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil {
+			t.Project = config.Project
+		}
+	}
 	if p.TrackerKind == protocol.TrackerFiles {
 		t.Layout = protocol.LayoutFiles
 		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil && config.TableLayout() {

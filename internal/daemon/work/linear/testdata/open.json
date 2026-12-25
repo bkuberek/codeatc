@@ -1,0 +1,256 @@
+{
+  "issues": {
+    "nodes": [
+      {
+        "identifier": "ENG-1",
+        "title": "Example issue 1",
+        "state": {
+          "name": "Todo",
+          "type": "unstarted"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z"
+      },
+      {
+        "identifier": "ENG-2",
+        "title": "Example issue 2",
+        "state": {
+          "name": "In Review",
+          "type": "started"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 2,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z",
+        "assignee": {
+          "name": "worker-alpha"
+        },
+        "parent": {
+          "identifier": "ENG-10"
+        }
+      },
+      {
+        "identifier": "ENG-3",
+        "title": "Example issue 3",
+        "state": {
+          "name": "Todo",
+          "type": "unstarted"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [
+            {
+              "type": "blocks",
+              "issue": {
+                "identifier": "OPS-9",
+                "state": {
+                  "type": "started",
+                  "name": "In Progress"
+                }
+              }
+            },
+            {
+              "type": "blocks",
+              "issue": {
+                "identifier": "ENG-99",
+                "state": {
+                  "type": "completed",
+                  "name": "Done"
+                }
+              }
+            },
+            {
+              "type": "related",
+              "issue": {
+                "identifier": "ENG-5",
+                "state": {
+                  "type": "unstarted",
+                  "name": "Todo"
+                }
+              }
+            }
+          ],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z"
+      },
+      {
+        "identifier": "ENG-4",
+        "title": "Example issue 4",
+        "state": {
+          "name": "Triage",
+          "type": "triage"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z"
+      },
+      {
+        "identifier": "ENG-5",
+        "title": "Example issue 5",
+        "state": {
+          "name": "Later",
+          "type": "backlog"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z"
+      },
+      {
+        "identifier": "ENG-6",
+        "title": "Example issue 6",
+        "state": {
+          "name": "Building",
+          "type": "started"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z"
+      },
+      {
+        "identifier": "ENG-7",
+        "title": "Example issue 7",
+        "state": {
+          "name": "Custom",
+          "type": "custom"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z"
+      }
+    ],
+    "pageInfo": {
+      "hasNextPage": false
+    }
+  }
+}

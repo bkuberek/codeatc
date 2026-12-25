@@ -335,3 +335,12 @@ test('lane filter combines with other filters and retains empty or missing lanes
   W.savePrefs(storage,prefs);
   assert.equal(W.loadPrefs(storage).lane,prefs.lane);
 });
+
+test('Linear settings preserve the machine-local key path and optional project', () => {
+  const config = { token_file: '/srv/credentials/linear.toml', project: '00000000-0000-4000-8000-000000000001' };
+  const project = { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config };
+  const form = { kind: 'linear', ref: 'ENG', apiConfig: config };
+  assert.deepEqual(W.trackerPatch(project, form), {});
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config });
+  assert.deepEqual(W.trackerPatch(project, Object.assign({}, form, { apiConfig: { token_file: config.token_file } })), { tracker_config: { token_file: config.token_file } });
+});

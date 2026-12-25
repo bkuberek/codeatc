@@ -1,6 +1,6 @@
 # Work
 
-The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; E1 adds the GitHub API tracker; the other API trackers remain deferred.
+The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; E1 adds GitHub and E2 adds Linear; the other API trackers remain deferred.
 
 | Part | Section |
 |---|---|
@@ -21,16 +21,18 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 |---|---|---|---|---|
 | `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
 | `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
+| `linear` | Team key, such as `ENG` | `project`, `url`, `token_file`, `state_map` | `ENG-123` | `lab/eng-123` |
 | `github` | `owner/repo` | `project`, `url`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
+
 | `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
 
-`linear`, `youtrack` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
+`youtrack` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
 
 **`tracker_config`** is JSON, at most 16 KiB, validated in Go per kind (`protocol.ValidateTrackerConfig`), and holds only what the owner set:
 
 | Key | Kinds | Value |
 |---|---|---|
-| `state_map` | `beads`, `files`, `github` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
+| `state_map` | `beads`, `files`, `github`, `linear` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
@@ -96,7 +98,7 @@ The console sends item/branch/repository hints in the work relay's `refresh` fra
 The console asks for reads with a relay of kind `work` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), as the pane view does:
 
 1. A browser opens a project's Work view (`GET /v1/projects/{project}/work/stream`). The console adds a `work` relay for the project to the tracker machine's desired state, unless one is open, and counts the viewer on it.
-2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
+2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub and Linear. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
 3. The console keeps the latest snapshot in memory per project, joins sessions onto the items ([Sessions on an item](#sessions-on-an-item)) and sends it to the project's viewers as a server-sent event.
 4. **Refresh** in the view, and an `atc_progress` of a session of the project, send a `refresh` frame; `atcd` reads at once, at most once every 2 seconds per relay (a refresh inside the 2 seconds runs at its end).
 5. The console closes the relay 30 seconds after the last viewer leaves. Nobody looking means no read.
@@ -140,7 +142,8 @@ type Reader interface {
 
 API tracker subpackages return `protocol.WorkSnapshot` through `APIReader`; `AdaptAPIReader` preserves reported truncation and unused state options while enforcing the relay’s common size limits.
 
-A reader is built from the relay’s `work` part and the checkout. Local readers never read credentials or open network connections. The GitHub reader connects only to GitHub, as below. No reader changes tracker items.
+A reader is built from the relay’s `work` part and the checkout. Local readers never read credentials or open network connections. API readers connect only to their configured, credential-bound service, as below. No reader changes tracker items.
+
 
 ### Limits
 
@@ -161,6 +164,31 @@ Without a project, an open issue is `todo`, or `in_progress` with an assignee. W
 Authentication prefers a successful `gh auth status --hostname github.com`, then runs `gh api graphql --hostname github.com --input -` with a JSON request on standard input, no shell, and prompting disabled. No token reaches command arguments. Otherwise the daemon reads `tracker_config.token_file` (default `~/.config/atcd/trackers/github.toml`), a regular non-symlink file of at most 16 KiB, mode 0600 inside a non-symlink mode 0700 directory. Its fields are `kind = "github"`, `url = "https://api.github.com"`, and `token = "<read-only token>"`. The owner supplies a token limited to reading issues and projects. The daemon rereads the file for each API call; the console receives only its path. Requests go only to the compiled `/graphql` endpoint on that fixed HTTPS API base; redirects are refused. The daemon never returns raw process output, API error text, credentials, or response headers in an error.
 
 Failures use `credential_missing`, `credential_refused`, `unauthorized`, `scope_missing` (project read permission), `rate_limited`, `not_found`, or `unreachable`. Rate limits pause further calls until Retry-After or reset time (5-second minimum, 1-hour maximum, default 60 seconds). Refresh and detail obey the same backoff. The last good snapshot remains visible. The Settings help says that GitHub connects out from the tracker machine while viewed and that credentials stay there.
+
+## Linear
+
+The `linear` tracker reads `https://api.linear.app/graphql` on the tracker machine. `tracker_ref` is a team key matching `^[A-Z][A-Z0-9]{0,9}$`. Its config accepts `token_file`, an optional project UUID (`project`), `state_map`, and an optional `url` equal to the fixed endpoint. The key file follows the shared API-tracker credential rules: an owner-created TOML file on that machine with `kind = "linear"`, `url = "https://api.linear.app/graphql"`, and `token`, mode 0600 in a 0700 directory. Create the personal API key with only Read permission, limited to the team where possible. The key is the Authorization header itself, without a Bearer prefix; OAuth is outside this reader's scope. No key reaches Settings, the console, errors, or logs, and redirects are refused.
+
+The reader sends compiled GraphQL queries with variables, never mutations. It pages the team's issues, optionally filtered by project UUID, in pages of 25, keeping open issues and issues completed or canceled in the last 14 days, up to 500. Open issues are read first. When the cap omits items, `dropped` reports a lower bound of one, since Linear issue connections do not return a total. Repeated or missing pagination cursors fail the read rather than looping. List reads omit descriptions; a detail returns the description only after confirming the issue belongs to the configured team and optional project. Nested labels and incoming relations are explicitly bounded; a truncated relation page fails rather than advertising an uncertain ready item. Bodies and other fields obey the common work-item limits.
+
+| Linear value | Work value |
+|---|---|
+| State type `triage`, `backlog` | `backlog` |
+| State type `unstarted` | `todo` |
+| State type `started` | `in_progress`, or `in_review` when the state name contains `review`, case ignored |
+| State type `completed`, `canceled` | `done`, `canceled`, respectively |
+| Any other state type | `unknown` |
+| State name | `state_label`; a normalized-name `state_map` override takes precedence |
+| Priority 0 (none) | Absent; priorities 1 through 4 retain their values |
+| Parent | Parent's issue identifier |
+| Incoming relation of type `blocks` | The source issue is a blocker unless completed or canceled; outgoing blocks and related or duplicate links do not block this item |
+
+An issue is ready exactly when its mapped state is `todo` and no incoming blocker remains open. Relation state is included in the query, so a blocker outside the selected project or the 500-item cap still prevents readiness. Identifiers match `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,9}$`; the default branch is `lab/<identifier in lowercase>`, and the existing case-insensitive branch join associates it with the item.
+
+Reads run every 60 seconds while viewed, with the common refresh throttle. Linear documents a shared API-key quota of 2,500 requests and 3,000,000 complexity points per user per hour, and 10,000 complexity points per query ([rate limits](https://linear.app/developers/rate-limiting)). The reader treats both HTTP 429 and a GraphQL `RATELIMITED` error (including HTTP 400 or 200) as `rate_limited`; it honors Retry-After or the rate-limit reset headers, with a 60-second fallback, and makes no further request until that deadline. GraphQL errors with partial data fail the whole read. Authentication failures are `unauthorized`, missing items are `not_found`, and transport failures are `unreachable`; upstream messages are never exposed.
+
+The Linear brief names the team and, when configured, the project UUID, and tells the coordinator to find unstarted issues without open blockers, claim one through its own Linear tools by moving it to a started state and commenting with the worker handle, then request a supervised launch on `lab/<identifier in lowercase>`. Workers report milestones with `atc_progress`; the coordinator moves the issue to a completed state only after merge. The daemon's read-only key is never used for claims or completion. The supervised-cycle test uses a local fake team and the owner-approval boundary; no real Linear account is used.
+
 
 ## Beads
 
