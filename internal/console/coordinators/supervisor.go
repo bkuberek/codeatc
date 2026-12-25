@@ -42,11 +42,7 @@ func (m *Module) loop(ctx context.Context) {
 			}
 		case <-queueFire:
 			queueFire = nil
-			if changed, err := m.st.SuperviseIdleWorkers(ctx); err != nil {
-				m.log.Warn("idle workers could not be checked", "error", err)
-			} else if changed {
-				m.hub.Poke()
-			}
+			m.superviseIdleWorkers(ctx)
 			m.runLaunchQueue(ctx)
 		case <-ctx.Done():
 			return
@@ -64,6 +60,7 @@ func (m *Module) loop(ctx context.Context) {
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
+	m.superviseIdleWorkers(ctx)
 	m.runLaunchQueue(ctx)
 	m.typeSelfCommands(ctx)
 	m.loadCommands(ctx)
@@ -736,4 +733,15 @@ func cmpOr(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// superviseIdleWorkers is shared by startup, periodic ticks, and debounced changes.
+func (m *Module) superviseIdleWorkers(ctx context.Context) {
+	if changed, err := m.st.SuperviseIdleWorkers(ctx); err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("idle workers could not be checked", "error", err)
+		}
+	} else if changed {
+		m.hub.Poke()
+	}
 }

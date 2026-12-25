@@ -31,6 +31,8 @@ Provider turn-state detection is a separate change. Migrations 0032–0035 belon
 
 ## Review: new work and conditional stops
 
+Review branch `fix/c1-review`.
+
 The review reproduced a new instruction being queued and admitted between supervisor checks while discovery still reported the preceding idle state. Work messages and commands now invalidate tracking transactionally, cancel only automatic stops, and require a later idle transition before rearming. Migration 0037 persists the invalidation and authorizing stop evidence. Automatic desired-state stops carry that evidence; the daemon checks current complete discovery and durable local work barriers immediately before signalling. Explicit owner stops keep their behavior.
 
 The supplied admitted-work regression fails before this fix and passes afterward. Additional cases cover commands, fresh idle evidence, cancellation of pending automatic requests, and daemon rejection of active or locally invalidated turns.
@@ -38,3 +40,9 @@ The supplied admitted-work regression fails before this fix and passes afterward
 ## Review: retained worktrees
 
 The real-tmux regression confirmed that an ordinary graceful stop removed a clean, pushed worktree. Idle stops now explicitly persist and propagate `keep_worktree` (migration 0038). The daemon records retention before signalling and honours it during immediate cleanup, startup sweeps, and daily sweeps, reporting reason `retained`. Explicit owner removal still works. The regression now verifies retention after stop and daemon restart, then verifies explicit removal. A capability gate prevents older daemons from receiving automatic stops whose guard or retention options they would ignore.
+
+## Review: periodic supervision
+
+The supplied regression reproduced that an overdue idle worker was never warned without another hub notification. Startup and periodic supervision now invoke the same idle-worker scanner as the debounced hub path. The regression passes with injected clock advancement and no later daemon snapshot. The store's serialized transaction and the hub debounce remain in place.
+
+Review validation reproduced all three supplied regressions on the unchanged review base. They pass after the fixes on SQLite and Postgres. Full Go suites pass on both backends, using temporary home directories and a disposable tmpfs Postgres server. The full browser suite and all 296 JavaScript tests pass, and lint reports zero issues. Real-tmux tests cover final signal refusal, explicit owner stop, retained clean worktrees, restart sweeps, and explicit removal.
