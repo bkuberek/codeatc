@@ -174,10 +174,27 @@ type destinationInput struct {
 }
 
 func validateCredentials(provider string, c credentials, allowPrivate bool) error {
-	if strings.ContainsAny(c.Token+c.ChatID+c.SigningSecret, "\r\n\x00") || len(c.Token) > 4096 || len(c.ChatID) > 256 || len(c.SigningSecret) > 4096 || len(c.URL) > 8192 {
+	if strings.ContainsAny(c.Token+c.ChatID+c.SigningSecret+c.UserKey+c.RoomID+c.Username+c.Password+c.From+c.To, "\r\n\x00") || len(c.Token) > 4096 || len(c.ChatID) > 256 || len(c.SigningSecret) > 4096 || len(c.URL) > 8192 {
+		return invalid("Invalid notification credentials")
+	}
+	if len(c.UserKey)+len(c.RoomID)+len(c.Username)+len(c.Password)+len(c.From)+len(c.To) > 8192 {
 		return invalid("Invalid notification credentials")
 	}
 	switch provider {
+	case "email":
+		if c.Username == "" || c.Password == "" || !singleMailbox(c.From) || !singleMailbox(c.To) {
+			return invalid("Email requires username, app password, sender, and one recipient")
+		}
+	case "pushover":
+		if c.Token == "" || c.UserKey == "" || c.URL != "" || allowPrivate {
+			return invalid("Pushover requires application token and user key, without a custom URL")
+		}
+		return nil
+	case "gotify", "matrix":
+		u, err := url.Parse(c.URL)
+		if err != nil || u.RawQuery != "" || u.ForceQuery || c.Token == "" || provider == "matrix" && (!strings.HasPrefix(c.RoomID, "!") || !strings.Contains(c.RoomID, ":")) {
+			return invalid("Supply a base URL, access token, and Matrix room ID when required")
+		}
 	case "telegram":
 		if c.Token == "" || c.ChatID == "" || strings.ContainsAny(c.Token, "/?#% ") {
 			return invalid("Telegram requires a bot token and chat ID")
@@ -219,6 +236,24 @@ func mergeCredentials(old, replacement credentials) credentials {
 	}
 	if replacement.SigningSecret != "" {
 		old.SigningSecret = replacement.SigningSecret
+	}
+	if replacement.UserKey != "" {
+		old.UserKey = replacement.UserKey
+	}
+	if replacement.RoomID != "" {
+		old.RoomID = replacement.RoomID
+	}
+	if replacement.Username != "" {
+		old.Username = replacement.Username
+	}
+	if replacement.Password != "" {
+		old.Password = replacement.Password
+	}
+	if replacement.From != "" {
+		old.From = replacement.From
+	}
+	if replacement.To != "" {
+		old.To = replacement.To
 	}
 	return old
 }
@@ -465,6 +500,9 @@ func (m *Module) prepareDelivery(ctx context.Context, d store.NotificationDestin
 			return sendResult{Code: "key_unavailable"}
 		}
 		endpoint := c.URL
+		if d.Provider == "pushover" {
+			endpoint = "https://api.pushover.net/1/messages.json"
+		}
 		if d.Provider == "telegram" {
 			endpoint = "https://api.telegram.org"
 		}
@@ -474,6 +512,9 @@ func (m *Module) prepareDelivery(ctx context.Context, d store.NotificationDestin
 		u, err := validateURL(endpoint, d.Provider, d.AllowPrivate)
 		if err != nil {
 			return sendResult{Code: "invalid_destination"}
+		}
+		if d.Provider == "email" {
+			return sendEmail(ctx, c, p, u, d.AllowPrivate)
 		}
 		client := destinationClient(u, d.AllowPrivate)
 		defer client.CloseIdleConnections()
@@ -623,6 +664,9 @@ func destinationHost(raw string) string {
 		port = "443"
 		if u.Scheme == "http" {
 			port = "80"
+		}
+		if u.Scheme == "smtp" {
+			port = "587"
 		}
 	}
 	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)

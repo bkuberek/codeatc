@@ -132,4 +132,47 @@ func TestOwnerAPIKeepsSecretsWriteOnlyAndRotates(t *testing.T) {
 	if status, _ = request("DELETE", "/v1/notifications/destinations/"+saved.ID, nil, true, true); status != 204 {
 		t.Fatal("delete destination failed")
 	}
+	for provider, credential := range map[string]credentials{
+		"pushover": {Token: testSecret(t), UserKey: testSecret(t)},
+		"gotify":   {URL: "https://example.com/gotify", Token: testSecret(t)},
+		"matrix":   {URL: "https://example.com/matrix", Token: testSecret(t), RoomID: "!alpha:example.com"},
+		"email":    {URL: "smtp://smtp.example.com:587", Username: "example", Password: testSecret(t), From: "alerts@example.com", To: "owner@example.com"},
+	} {
+		in := destinationInput{Label: "Example " + provider, Provider: provider, Credentials: credential}
+		status, raw = request("POST", "/v1/notifications/destinations", in, true, true)
+		if status != 200 {
+			t.Fatalf("%s create status %d", provider, status)
+		}
+		must(t, json.Unmarshal(raw, &saved))
+		if strings.Contains(string(raw), "credentials") {
+			t.Fatal("returned credential fields")
+		}
+		d, err = st.NotificationDestination(t.Context(), saved.ID)
+		must(t, err)
+		got, err := module.decrypt(d)
+		must(t, err)
+		if got != credential {
+			t.Fatal("encrypted credential round trip changed")
+		}
+		encoded, err := json.Marshal(credential)
+		must(t, err)
+		if strings.Contains(d.Secret, string(encoded)) {
+			t.Fatal("plaintext credential record")
+		}
+		in.Credentials = credentials{}
+		if status, _ = request("PUT", "/v1/notifications/destinations/"+saved.ID, in, true, true); status != 200 {
+			t.Fatal("blank credential edit failed")
+		}
+		if status, _ = request("POST", "/v1/notifications/rotate-key", map[string]any{}, true, true); status != 200 {
+			t.Fatal("credential rotation failed")
+		}
+		d, err = st.NotificationDestination(t.Context(), saved.ID)
+		must(t, err)
+		got, err = module.decrypt(d)
+		must(t, err)
+		if got != credential {
+			t.Fatal("blank edit or rotation lost credentials")
+		}
+	}
+
 }

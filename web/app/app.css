@@ -1163,9 +1163,10 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .notification-editor { margin-block: 1rem; max-width: 44rem; }
 .notifications input, .notifications select { max-width: 100%; box-sizing: border-box; }
 .notifications .field { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .7rem; }
+.notifications .field[hidden] { display: none; }
 .notifications .field.check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: .7rem; }
 .notifications .field.check input { width: 20px; height: 20px; min-height: 0; flex: none; padding: 0; }
-.notifications, .notification-devices { scroll-margin-top: 90px; }
+.notifications, .notification-devices, .notification-editor { scroll-margin-top: 90px; }
 @media (max-width: 600px) { .notifications .btn-row { flex-wrap: wrap; } .notifications .settings-form { width: 100%; } }
 
 .resource-summary { list-style: none; padding: 0; margin: 0; }

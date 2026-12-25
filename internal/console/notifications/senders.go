@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"html"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,6 +20,12 @@ import (
 )
 
 type credentials struct {
+	UserKey       string                `json:"user_key,omitempty"`
+	RoomID        string                `json:"room_id,omitempty"`
+	Username      string                `json:"username,omitempty"`
+	Password      string                `json:"password,omitempty"`
+	From          string                `json:"from,omitempty"`
+	To            string                `json:"to,omitempty"`
 	URL           string                `json:"url,omitempty"`
 	Token         string                `json:"token,omitempty"`
 	ChatID        string                `json:"chat_id,omitempty"`
@@ -107,6 +114,15 @@ func send(ctx context.Context, provider string, c credentials, p envelope, keys 
 		response, err = webpush.SendNotificationWithContext(ctx, raw, c.Subscription, &webpush.Options{HTTPClient: client, Subscriber: "https://example.com", VAPIDPublicKey: keys.Public, VAPIDPrivateKey: keys.Private, TTL: 86400, Topic: p.ID})
 	} else {
 		endpoint := c.URL
+		if provider == "pushover" {
+			endpoint = "https://api.pushover.net/1/messages.json"
+		}
+		if provider == "gotify" {
+			endpoint = strings.TrimRight(endpoint, "/") + "/message"
+		}
+		if provider == "matrix" {
+			endpoint = strings.TrimRight(endpoint, "/") + "/_matrix/client/v3/rooms/" + url.PathEscape(c.RoomID) + "/send/m.room.message/" + url.PathEscape(p.ID)
+		}
 		if provider == "telegram" {
 			endpoint = "https://api.telegram.org/bot" + url.PathEscape(c.Token) + "/sendMessage"
 		}
@@ -129,13 +145,17 @@ func send(ctx context.Context, provider string, c credentials, p envelope, keys 
 		result.Code = "provider_retry"
 		result.Transient = true
 		var data struct {
-			RetryAfter float64 `json:"retry_after"`
-			Parameters struct {
+			RetryAfter   float64 `json:"retry_after"`
+			RetryAfterMS int64   `json:"retry_after_ms"`
+			Parameters   struct {
 				RetryAfter int `json:"retry_after"`
 			} `json:"parameters"`
 		}
 		if json.Unmarshal(body, &data) == nil {
 			delay := time.Duration(data.RetryAfter * float64(time.Second))
+			if provider == "matrix" && data.RetryAfterMS > 0 {
+				delay = time.Duration(min(data.RetryAfterMS, int64(86400001))) * time.Millisecond
+			}
 			if data.Parameters.RetryAfter > 0 {
 				delay = time.Duration(data.Parameters.RetryAfter) * time.Second
 			}
@@ -156,6 +176,22 @@ func send(ctx context.Context, provider string, c credentials, p envelope, keys 
 	if provider == "slack" && strings.TrimSpace(string(body)) != "ok" {
 		result.Code = "application_error"
 	}
+	if provider == "pushover" {
+		var data struct {
+			Status int `json:"status"`
+		}
+		if json.Unmarshal(body, &data) != nil || data.Status != 1 {
+			result.Code = "application_error"
+		}
+	}
+	if provider == "matrix" {
+		var data struct {
+			EventID string `json:"event_id"`
+		}
+		if json.Unmarshal(body, &data) != nil || data.EventID == "" {
+			result.Code = "application_error"
+		}
+	}
 	if provider == "telegram" {
 		var data struct {
 			OK bool `json:"ok"`
@@ -175,6 +211,17 @@ func providerRequest(ctx context.Context, provider, endpoint string, c credentia
 	}
 	var data any
 	switch provider {
+	case "pushover":
+		values := url.Values{"token": {c.Token}, "user": {c.UserKey}, "message": {p.Body}, "title": {"CodeATC"}, "priority": {"0"}}
+		if p.URL != "" {
+			values.Set("url", p.URL)
+		}
+		body = []byte(values.Encode())
+		contentType = "application/x-www-form-urlencoded"
+	case "gotify":
+		data = map[string]any{"title": "CodeATC", "message": text, "priority": 5}
+	case "matrix":
+		data = map[string]any{"msgtype": "m.text", "body": text, "format": "org.matrix.custom.html", "formatted_body": strings.ReplaceAll(html.EscapeString(text), "\n", "<br>"), "m.mentions": map[string]any{}}
 	case "ntfy":
 		body = []byte(p.Body)
 		contentType = "text/plain; charset=utf-8"
@@ -215,11 +262,21 @@ func providerRequest(ctx context.Context, provider, endpoint string, c credentia
 	if len(body) > 65536 {
 		return nil, sendResult{Code: "request_limit"}
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, bytes.NewReader(body))
+	method := http.MethodPost
+	if provider == "matrix" {
+		method = http.MethodPut
+	}
+	req, err := http.NewRequestWithContext(ctx, method, endpoint, bytes.NewReader(body))
 	if err != nil {
 		return nil, sendResult{Code: "invalid_destination"}
 	}
 	req.Header.Set("Content-Type", contentType)
+	if provider == "gotify" {
+		req.Header.Set("X-Gotify-Key", c.Token)
+	}
+	if provider == "matrix" {
+		req.Header.Set("Authorization", "Bearer "+c.Token)
+	}
 	if provider == "ntfy" {
 		req.Header.Set("Title", "CodeATC")
 		if p.URL != "" {
