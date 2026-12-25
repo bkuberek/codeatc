@@ -18,10 +18,21 @@ type testProcessIdentity struct {
 	startKey, exe, comm string
 }
 
+// environmentObservation contains no raw environment or command arguments.
+type environmentObservation struct {
+	test      bool
+	lane      LaneEnvironment
+	laneKnown bool
+}
+
+type environmentSource interface {
+	environment(context.Context, int) (environmentObservation, error)
+}
+
 type testFiltered struct {
 	Source
 	mu        sync.Mutex
-	decisions map[testProcessIdentity]bool
+	decisions map[testProcessIdentity]environmentObservation
 }
 
 func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
@@ -37,23 +48,27 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	next := map[testProcessIdentity]bool{}
+	next := map[testProcessIdentity]environmentObservation{}
 	excluded := map[int]bool{}
 	for _, p := range table.All() {
 		if p.Comm != "claude" && p.Comm != "codex" && p.Comm != "node" {
 			continue
 		}
 		key := testProcessIdentity{pid: p.PID, start: p.Start, startKey: p.StartKey, exe: p.Exe, comm: p.Comm}
-		test, known := s.decisions[key]
+		observation, known := s.decisions[key]
 		if !known {
 			var err error
-			test, err = reader.TestProcess(ctx, p.PID)
+			if combined, ok := s.Source.(environmentSource); ok {
+				observation, err = combined.environment(ctx, p.PID)
+			} else {
+				observation.test, err = reader.TestProcess(ctx, p.PID)
+			}
 			if err != nil {
 				continue
 			}
 		}
-		next[key] = test
-		if test {
+		next[key] = observation
+		if observation.test {
 			excluded[p.PID] = true
 			for _, pid := range table.Descendants(p.PID) {
 				excluded[pid] = true

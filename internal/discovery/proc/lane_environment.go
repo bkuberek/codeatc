@@ -17,7 +17,8 @@ type LaneEnvironmentSource interface {
 	LaneEnvironment(context.Context, int) (LaneEnvironment, error)
 }
 
-// ParseLaneEnvironment discards every entry except the three managed lane keys.
+// ParseLaneEnvironment copies only the three managed lane values, so retained
+// metadata cannot keep the complete input environment buffer alive.
 func ParseLaneEnvironment(data string) LaneEnvironment {
 	var out LaneEnvironment
 	for entry := range strings.SplitSeq(data, "\x00") {
@@ -27,29 +28,30 @@ func ParseLaneEnvironment(data string) LaneEnvironment {
 		}
 		switch key {
 		case "ATC_LANE_ID":
-			out.LaneID = value
+			out.LaneID = strings.Clone(value)
 		case "ATC_PROJECT":
-			out.Project = value
+			out.Project = strings.Clone(value)
 		case "ATC_ROLE":
-			out.Role = value
+			out.Role = strings.Clone(value)
 		}
 	}
 	return out
 }
 
-func (s testFiltered) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
+func (s *testFiltered) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
+	if err := ctx.Err(); err != nil {
+		return LaneEnvironment{}, err
+	}
+	s.mu.Lock()
+	for key, observation := range s.decisions {
+		if key.pid == pid && observation.laneKnown {
+			s.mu.Unlock()
+			return observation.lane, nil
+		}
+	}
+	s.mu.Unlock()
 	if reader, ok := s.Source.(LaneEnvironmentSource); ok {
 		return reader.LaneEnvironment(ctx, pid)
 	}
 	return LaneEnvironment{}, ErrGone
-}
-
-// ParsePSLaneEnvironment removes the argument prefix before inspecting ps assignments.
-// A changed command line or unavailable suffix yields no attribution.
-func ParsePSLaneEnvironment(command, args string) LaneEnvironment {
-	suffix, ok := strings.CutPrefix(strings.TrimSpace(command), strings.TrimSpace(args))
-	if !ok || suffix == "" || (suffix[0] != ' ' && suffix[0] != '\t') {
-		return LaneEnvironment{}
-	}
-	return ParseLaneEnvironment(strings.Join(strings.Fields(suffix), "\x00"))
 }

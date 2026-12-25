@@ -1,1 +1,0 @@
-/opt/bin/claude --print ATC_LANE_ID=argument HOME=/home/user IGNORED=placeholder ATC_ROLE=reviewer ATC_LANE_ID=01JF4000000000000000000001 ATC_PROJECT=example

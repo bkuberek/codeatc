@@ -3,6 +3,7 @@ package proc
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -13,7 +14,11 @@ func TestLaneEnvironmentFixtures(t *testing.T) {
 	want := LaneEnvironment{LaneID: "01JF4000000000000000000001", Project: "example", Role: "reviewer"}
 	for _, name := range []string{"linux", "darwin"} {
 		t.Run(name, func(t *testing.T) {
-			data, err := os.ReadFile(filepath.Join("testdata", "lane-"+name+".txt"))
+			extension := ".txt"
+			if name == "darwin" {
+				extension = ".json"
+			}
+			data, err := os.ReadFile(filepath.Join("testdata", "lane-"+name+extension))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -32,7 +37,18 @@ func TestLaneEnvironmentFixtures(t *testing.T) {
 					t.Fatal(err)
 				}
 			} else {
-				got = ParsePSLaneEnvironment(string(data), "/opt/bin/claude --print ATC_LANE_ID=argument")
+				var fixture struct {
+					Args        []string `json:"args"`
+					Environment []string `json:"environment"`
+				}
+				if err := json.Unmarshal(data, &fixture); err != nil {
+					t.Fatal(err)
+				}
+				environment, err := processArgsEnvironment(processArgsFixture(fixture.Args, fixture.Environment))
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = ParseLaneEnvironment(string(environment))
 			}
 			if got != want {
 				t.Fatalf("allowlisted environment differs")
@@ -42,14 +58,6 @@ func TestLaneEnvironmentFixtures(t *testing.T) {
 }
 
 func TestLaneEnvironmentDoesNotReadArgumentsOrSimilarNames(t *testing.T) {
-	for _, input := range []string{
-		"/opt/bin/claude ATC_LANE_ID=argument",
-		"/opt/bin/codex ATC_LANE_ID=argument HOME=/home/user",
-	} {
-		if got := ParsePSLaneEnvironment(input, "/opt/bin/claude ATC_LANE_ID=argument"); got != (LaneEnvironment{}) {
-			t.Fatal("arguments became environment")
-		}
-	}
 	if got := ParseLaneEnvironment("OTHER_ATC_LANE_ID=ignored\x00ATC_LANE_ID_SUFFIX=ignored\x00PROMPT=ATC_PROJECT=ignored\x00"); got != (LaneEnvironment{}) {
 		t.Fatal("a non-allowlisted entry was retained")
 	}
