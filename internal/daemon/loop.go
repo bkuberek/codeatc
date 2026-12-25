@@ -561,16 +561,16 @@ func (e *epochRun) uploads() {
 		case <-e.ctx.Done():
 			return
 		case <-e.queue.Wake():
-			timer := time.NewTimer(e.timing.settle())
+			settled, stop := e.timing.newSettleTimer()
 			select {
 			case <-e.ctx.Done():
-				timer.Stop()
+				stop()
 				return
 			case <-e.uploadNow:
 				immediate = true
-			case <-timer.C:
+			case <-settled:
 			}
-			timer.Stop()
+			stop()
 		case <-e.uploadNow:
 			immediate = true
 		}

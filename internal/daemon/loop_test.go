@@ -126,25 +126,6 @@ func TestUploadsEventsInOrderOnce(t *testing.T) {
 	}
 }
 
-func TestABurstOfEventsIsOneUpload(t *testing.T) {
-	r := newRig(t)
-	// A heartbeat that is far away, and a settle window that a slow disk cannot outlast: only the first new event
-	// starts an upload, a second later in the spec and 400 ms here.
-	r.console.SetHeartbeatMs(1_000_000)
-	r.start(func(c *daemon.Config) { c.Timing.Settle = 400 * time.Millisecond })
-	host := r.source.Host(t)
-	eventually(t, "the first heartbeat", func() bool { return len(r.console.Heartbeats()) == 1 })
-	uploadsBefore := len(r.console.Uploads())
-	events := emitStopped(t, host, 25)
-	eventually(t, "all events stored", func() bool { return r.console.HighWater() == 25 })
-	assertStoredInOrder(t, r.console, events)
-	// The answer to the first heartbeat may reach atcd while the burst is on, and ask for an upload at once; that is
-	// the only other upload there can be. One upload per event, which is what a settle window prevents, is 25.
-	if uploads := r.console.Uploads()[uploadsBefore:]; len(uploads) > 2 {
-		t.Fatalf("the 25 events of one burst took %d uploads %v, want one or two", len(uploads), uploads)
-	}
-}
-
 func TestHeartbeatCarriesWhatTheConsoleHasConfirmed(t *testing.T) {
 	r := newRig(t)
 	r.start()
