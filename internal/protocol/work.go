@@ -116,8 +116,6 @@ var ItemPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 // GitHubIssuePattern accepts local and repository-qualified issue IDs.
 var GitHubIssuePattern = regexp.MustCompile(`^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$`)
-var githubRepository = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
-var githubProject = regexp.MustCompile(`^(users|orgs)/[A-Za-z0-9-]{1,39}/projects/[1-9][0-9]{0,8}$`)
 
 // ValidTrackerItem checks the item shape of the project's tracker.
 func ValidTrackerItem(kind, id string) bool {
@@ -142,13 +140,15 @@ func ValidateTrackerRef(kind, ref string) error {
 			return nil
 		}
 		return errors.New("tracker_ref of beads is .beads (the checkout's own database) or a database name of letters, digits, _ and -")
-	case TrackerGitHub:
-		if githubRepository.MatchString(ref) {
-			return nil
-		}
-		return errors.New("tracker_ref of github is owner/repo")
+
 	case TrackerFiles:
 		return validateFilesRef(ref)
+	}
+	if validator := trackerValidator(kind); validator != nil {
+		if ref == "" {
+			return errors.New("tracker_ref is required for an API tracker")
+		}
+		return validator(kind, ref, nil)
 	}
 	return fmt.Errorf("tracker_kind is one of %s", strings.Join(TrackerKinds, ", "))
 }
@@ -194,8 +194,7 @@ type TrackerConfig struct {
 	// repository (folders.md, "The files tracker").
 	Root    string `json:"root,omitempty"`
 	Project string `json:"project,omitempty"`
-	// Host is the API host or base URL; each API tracker validates its own allowed shape.
-	Host       string `json:"host,omitempty"`
+	// URL is the exact HTTPS API base, validated by each kind.
 	URL        string `json:"url,omitempty"`
 	Deployment string `json:"deployment,omitempty"`
 	// TokenFile names a local credential file on the tracker machine; it never contains a token.
@@ -219,7 +218,13 @@ func ParseTrackerConfig(kind string, raw json.RawMessage) (TrackerConfig, error)
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("tracker_config: %s", strings.TrimPrefix(err.Error(), "json: "))
 	}
-	return c, c.Validate(kind)
+	if err := c.Validate(kind); err != nil {
+		return c, err
+	}
+	if validator := trackerValidator(kind); validator != nil {
+		return c, validator(kind, "", raw)
+	}
+	return c, nil
 }
 
 // Validate checks the config against its kind.
@@ -269,6 +274,11 @@ func (c TrackerConfig) TableLayout() bool { return c.Layout == LayoutTable }
 // ValidateTracker checks a kind, its reference and its config together, as a project change and a relay item must
 // hold them. The table layout names one file, never a glob.
 func ValidateTracker(kind, ref string, raw json.RawMessage) (TrackerConfig, error) {
+	if validator := trackerValidator(kind); validator != nil {
+		if err := validator(kind, ref, raw); err != nil {
+			return TrackerConfig{}, err
+		}
+	}
 	if err := ValidateTrackerRef(kind, ref); err != nil {
 		return TrackerConfig{}, err
 	}

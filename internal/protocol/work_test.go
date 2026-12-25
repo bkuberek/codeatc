@@ -32,6 +32,8 @@ func TestTrackerReferencesByKind(t *testing.T) {
 		{protocol.TrackerFiles, "odd/x\n.md", false},
 		{protocol.TrackerFiles, "", false},
 		{protocol.TrackerGitHub, "example/repo", true},
+		{protocol.TrackerGitHub, "orgs/example/projects/1", true},
+		{protocol.TrackerGitHub, "", false},
 		{protocol.TrackerGitHub, "https://github.com/example/repo", false},
 	}
 	for _, c := range cases {

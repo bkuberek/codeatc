@@ -136,7 +136,11 @@ func (c *Client) JSON(ctx context.Context, method, target string, payload, resul
 // GraphQL sends a compiled read query and variables; response error interpretation
 // stays with each API reader because GraphQL providers use different error codes.
 func (c *Client) GraphQL(ctx context.Context, query string, variables map[string]any, result any) (http.Header, error) {
-	return c.JSON(ctx, http.MethodPost, c.BaseURL, struct {
+	endpoint := c.BaseURL
+	if base, err := url.Parse(endpoint); err == nil && (base.Path == "" || base.Path == "/") {
+		endpoint = strings.TrimRight(endpoint, "/") + "/graphql"
+	}
+	return c.JSON(ctx, http.MethodPost, endpoint, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables"`
 	}{query, variables}, result)
