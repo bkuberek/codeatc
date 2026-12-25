@@ -1,6 +1,6 @@
 # Work
 
-The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; E1 adds GitHub and E2 adds Linear; the other API trackers remain deferred.
+The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; Phase E adds GitHub, Linear, YouTrack, Jira, and GitLab.
 
 | Part | Section |
 |---|---|
@@ -21,23 +21,25 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 |---|---|---|---|---|
 | `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
 | `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
+| `gitlab` | A project path such as `example/repo` or `example/group/repo` | `url`, `board`, `token_file`, `state_map` | `#123`, or `example/repo#123` | `lab/issue-123` |
 | `linear` | Team key, such as `ENG` | `project`, `url`, `token_file`, `state_map` | `ENG-123` | `lab/eng-123` |
 | `github` | `owner/repo`, or a Projects v2 reference as below | `project`, `url`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
 | `youtrack` | Project short name, such as `PRJ` | `url`, `token_file`, `state_map` | `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,9}$` | `lab/prj-12` (lowercase ID) |
 | `jira` | Project key `^[A-Z][A-Z0-9_]{1,31}$` | `url`, `token_file`, `deployment`, `state_map` | `^[A-Z][A-Z0-9_]+-[1-9][0-9]*$` | `lab/<key in lowercase>` |
 | `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
 
-Shared migration 0031 widens the `CHECK` for all four API kinds. Each kind has a reader in `atcd`, a registered protocol validator, and a coordinator brief fragment.
+Shared migration 0031 widens the `CHECK` for the first four API kinds; migration 0033 adds GitLab. Each kind has a reader in `atcd`, a registered protocol validator, and a coordinator brief fragment.
 
 **`tracker_config`** is JSON, at most 16 KiB, validated in Go per kind (`protocol.ValidateTrackerConfig`), and holds only what the owner set:
 
 | Key | Kinds | Value |
 |---|---|---|
-| `state_map` | `beads`, `files`, `github`, `linear`, `youtrack`, `jira` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
+| `state_map` | `beads`, `files`, `github`, `linear`, `youtrack`, `jira`, `gitlab` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
 | `project` | `github`, `linear` | GitHub: optional Projects v2 reference `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`; without it, read repository issues. Linear: optional project UUID; without it, read the whole team |
+| `board` | `gitlab` | Optional positive numeric project issue-board ID; label lists supply state names without filtering project membership |
 | `url` | API trackers | Exact HTTPS API base, validated per kind; GitHub defaults to `https://api.github.com`, Linear to `https://api.linear.app` |
 | `deployment` | `jira` | Deployment mode: `cloud` or `data_center` |
 | `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
@@ -46,6 +48,7 @@ Shared migration 0031 widens the `CHECK` for all four API kinds. Each kind has a
 
 Validation of a project change (the owner API, `400 invalid` naming the field):
 
+- `gitlab`: a slash-separated project path of 2 or more segments, at most 256 bytes, each starting with a letter, digit, or underscore and containing only letters, digits, underscores, dots, or hyphens; no `.` or `..` segments. IDs are `#<positive iid>` or a qualified project path and `#<iid>`, with at most 10 digits. A qualified detail must name the configured project. `url` defaults to `https://gitlab.com/api/v4`; self-managed URLs must be clean HTTPS API bases ending in `/api/v4`, with no user information, query, fragment, escaped path, or traversal.
 - `github`: a project reference as above, or a repository matching `^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`; issue IDs match `^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$`.
 - `beads`: a reference of `.beads` or `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`. An empty one is `.beads`.
 - `files`: a reference of 1 to 256 bytes that is relative, has no `..` element, no backslash and no control character, ends in `.md`, and, for the `table` layout, has no glob character (`*?[`).
@@ -132,7 +135,7 @@ Every reader returns the same shape. The console never stores it: it lives in `a
 
 A snapshot holds at most 2,000 items, and its frame fits one relay message (1 MiB). A tracker with more keeps every item that is not `done` or `canceled` first, then the most recently closed, and says how many it dropped (`dropped`); `dropped_lower_bound` is true when only a minimum count is known (absent means false). API readers can have a smaller 500-item budget. The view says so. Beads issues closed more than 14 days ago are not read at all. Task files carry no close time: a done record stays in the snapshot, and the board shows the most recent ones ([The Work view](#the-work-view)).
 
-GitHub branches `lab/issue-<number>` (optionally followed by a slug) associate only when that number names exactly one item in the snapshot. A project with the same issue number in multiple repositories needs an explicit `issue_ref` or progress report; the console does not guess.
+GitHub and GitLab branches `lab/issue-<number>` (optionally followed by a slug) associate only when that number names exactly one item in the snapshot. A project with the same issue number in multiple repositories needs an explicit `issue_ref` or progress report; the console does not guess.
 
 ## Head commit and stale review
 
@@ -241,6 +244,18 @@ Reads run every 60 seconds while viewed, with the common refresh throttle. Linea
 
 The Linear brief names the team and, when configured, the project UUID, and tells the coordinator to find unstarted issues without open blockers, claim one through its own Linear tools by moving it to a started state and commenting with the worker handle, then request a supervised launch on `lab/<identifier in lowercase>`. Workers report milestones with `atc_progress`; the coordinator moves the issue to a completed state only after merge. The daemon's read-only key is never used for claims or completion. The supervised-cycle test uses a local fake team and the owner-approval boundary; no real Linear account is used.
 
+
+## GitLab
+
+The daemon reads project issues with compiled REST GET requests under the exact API base, every 60 seconds while viewed. It needs no checkout. The default credential file is `~/.config/atcd/trackers/gitlab.toml`, using the shared file rules with `kind = "gitlab"`, the exact `url`, and a read-only `read_api` token. Bearer authentication supports personal, project, group, and OAuth access tokens. Credentials remain on the tracker machine; no login fallback or external service is used by tests.
+
+`GET /projects/<encoded project>/issues` pages at 100 issues, opened first, then closed issues updated in the last 14 days, sorted by newest update. Closed issues whose `closed_at` is older than 14 days are omitted. At most 500 issue records are scanned per snapshot; repeated IDs or inconsistent pagination fail safely. `dropped` uses a supplied total for unscanned records; without totals it reports a lower bound when another page exists. Bodies are omitted from snapshots and bounded to 64 KiB in detail (`GET /projects/<encoded project>/issues/<iid>`). A detail accepts only local IDs or the configured project qualifier. Titles, labels, assignees, and timestamps use the common wire limits. Parent and dependency links are not fetched; readiness means a mapped `todo` issue, without a claim about GitLab dependency links.
+
+Without a board, opened issues map to `todo`, or `in_progress` with an assignee; closed issues always map to `done`. `state_map` overrides open-state labels. With `board`, `GET /projects/<encoded project>/boards/<board>/lists` supplies up to 200 label lists, ordered by position then ID. The first list whose label the issue carries supplies its state label; unmatched issues keep their ordinary open state. Assignee and milestone lists are ignored. The board supplies state names only: board filters do not narrow project issues. Defaults are Backlog → `backlog`, Todo/Ready/Open → `todo`, In Progress/Doing → `in_progress`, In Review/Review → `in_review`, Blocked/Waiting → `blocked`, Done/Closed → `done`, Canceled/Cancelled → `canceled`; unfamiliar labels default to `todo`. Owner mappings take precedence for open issues. Unused board labels appear in Test connection with count zero. Closed issues remain `done` regardless of labels or overrides.
+
+The shared client refuses redirects, caps responses, and returns safe errors. Rate limits suspend snapshot, detail, and refresh calls until the shared retry time. Settings includes project path, API base, optional board ID, credential-file path, state mappings, tracker machine, and Test connection. Missing-credential and scope errors direct the owner to the GitLab credential file and `read_api` permission. The brief directs agents to their own GitLab tools for claims, comments with session handles, and issue changes; only the coordinator closes work after review. Launches and progress accept GitLab IDs and use `lab/issue-<iid>` branches.
+
+API contracts: [issues](https://docs.gitlab.com/api/issues/), [project issue boards](https://docs.gitlab.com/api/boards/), and [REST authentication](https://docs.gitlab.com/api/rest/authentication/).
 
 ## Beads
 
@@ -429,14 +444,11 @@ The project's [Settings page](./console-api.md#project-settings-page), `#/projec
 | Beads | Database: "This checkout's `.beads`" or "A database on the server" with its name; the tracker machine |
 | YouTrack | Instance URL; project short name; absolute token file path on the tracker machine; tracker machine; state overrides. Explain that this makes outbound HTTPS requests while viewed and requires a read-only account |
 | Task files | The layout (one file per item, or a table); the glob or the table file; for a table, the ID, state, depends-on and owner columns and the owner items' heading, each blank for the default; the tracker machine |
-
-- | `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
-| `url` | API trackers | Exact HTTPS API base, validated per kind; GitHub defaults to `https://api.github.com`, Linear to `https://api.linear.app` |
-| `deployment` | `jira` | Deployment mode: `cloud` or `data_center` |
-| `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
+| GitHub | Repository or Projects v2 reference; optional project; credential-file path; tracker machine |
+| GitLab | Project path; HTTPS API base; optional board ID for label states; credential-file path; tracker machine |
 
 **The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.
-- **States** (Beads and task files): the owner's `state_map`, as rows of a state and a category, with Add and Remove.
+- **States** (Beads, task files, and API trackers): the owner's `state_map`, as rows of a state and a category, with Add and Remove.
 - **Test connection** posts the page's values to `POST /v1/projects/{project}/work/test` and shows what `atcd` found: the count by category, three sample items, and every state it saw with its category, each with "Map" (adds a row to States); or the error and what to do about it ("No file matches `odd/tasks/*.md` in the checkout on alpha", "`bd` is not installed on alpha"). Saving does not need a passing test.
 
 ## Brief fragments
@@ -489,7 +501,7 @@ The console's Postgres is shared with other applications. This feature writes no
 
 | Concern | Rule |
 |---|---|
-| Credentials | Beads and task files need none. YouTrack uses the shared host-bound token file on its tracker machine; the console receives no token |
+| Credentials | Beads and task files need none. API credentials remain on the tracker machine in the bound files described above; the console sends configuration and a file path, never a token |
 | What `atcd` runs | `bd` with the fixed vectors of [Beads](#beads), never `sql`, `serve` or a write, with `--readonly`; no shell. The reference and an item ID are validated against the patterns above before they reach a command line, and an ID never starts with `-` |
 | What `atcd` reads | Only files below the checkout that pass [the file reader](#the-file-reader)'s checks |
 | Untrusted text | Titles, labels, notes and bodies are attacker-influenced. Titles and labels render as text; bodies through `markdown.js`, without images or raw HTML |

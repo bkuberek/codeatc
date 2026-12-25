@@ -1,0 +1,7 @@
+[
+  {"id":3,"position":1,"label":{"name":"Doing"}},
+  {"id":2,"position":0,"label":{"name":"Review"}},
+  {"id":1,"position":2,"label":{"name":"Ready"}},
+  {"id":4,"position":3,"label":{"name":"Unused"}},
+  {"id":5,"position":4,"assignee":{"username":"example"}}
+]

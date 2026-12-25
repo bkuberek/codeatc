@@ -25,7 +25,7 @@ var fragments embed.FS
 
 // briefTool is a tracker or a memory as the brief reads it; Layout is a files tracker's layout (files or table), and
 // Root the root its reference is relative to, as text ("the folder notes"), empty for the home repository.
-type briefTool struct{ Kind, Ref, Layout, Root, Project, ProjectOwner, ProjectNumber string }
+type briefTool struct{ Kind, Ref, Layout, Root, Project, ProjectOwner, ProjectNumber, URL, Board string }
 
 func executeBrief(source string, d briefData) (string, error) {
 	if source == "" {
@@ -37,6 +37,9 @@ func executeBrief(source string, d briefData) (string, error) {
 	}
 	if d.Tracker.Kind == protocol.TrackerGitHub {
 		tools = append(tools, "gh")
+	}
+	if d.Tracker.Kind == protocol.TrackerGitLab {
+		tools = append(tools, "your GitLab tools")
 	}
 	if d.Memory.Kind == "engram" {
 		tools = append(tools, "Engram")
@@ -491,6 +494,15 @@ func trackerOf(p store.Project) briefTool {
 	if p.TrackerKind == protocol.TrackerLinear {
 		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil {
 			t.Project = config.Project
+		}
+	}
+	if p.TrackerKind == protocol.TrackerGitLab {
+		t.URL = protocol.GitLabAPIBase
+		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil {
+			t.Board = config.Board
+			if config.URL != "" {
+				t.URL = config.URL
+			}
 		}
 	}
 	if p.TrackerKind == protocol.TrackerFiles {

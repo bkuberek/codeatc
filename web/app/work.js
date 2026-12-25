@@ -21,7 +21,7 @@
   var PREFS_KEY = 'lab-ui-project-work';
   var READY_SHOWN = 10;
   var DAY = 86400000;
-  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub', youtrack: 'YouTrack' };
+  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub', youtrack: 'YouTrack', gitlab: 'GitLab' };
   // The Work page's views: the mode stored in the preferences, and its name.
   var MODES = [['list', 'List'], ['board', 'Columns'], ['radar', 'Radar']];
 
@@ -49,8 +49,10 @@
     too_many_relays: '{machine} reads as many trackers as it may: try again shortly.',
   };
 
-  function errorHelp(code, machine) {
+  function errorHelp(code, machine, kind) {
     var text = ERROR_HELP[code];
+    if (kind === 'gitlab' && code === 'credential_missing') text = 'Set a private GitLab credential file with kind gitlab, the exact API base, and a read_api token on {machine}.';
+    if (kind === 'gitlab' && code === 'scope_missing') text = 'Check GitLab project access and read_api permission on {machine}.';
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
@@ -519,7 +521,7 @@
       head.appendChild(h('div', { class: 'btn-row' }, modes,
         t.kind !== 'none' ? UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh }) : null));
       if (view && view.error) {
-        var help = errorHelp(view.error.code, m && m.name);
+        var help = errorHelp(view.error.code, m && m.name, t.kind);
         head.appendChild(h('p', { class: 'error work-error', role: 'alert' }, view.error.message, help ? h('span', { class: 'sub', text: ' ' + help }) : null));
       }
       if (status) head.appendChild(h('p', { class: 'note', text: status }));

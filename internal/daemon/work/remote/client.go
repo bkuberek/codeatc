@@ -159,7 +159,7 @@ func NewClient(credential Credential) (*Client, error) {
 	}
 	client := &Client{BaseURL: credential.URL, Token: credential.Token, HTTP: NewHTTPClient()}
 	switch credential.Kind {
-	case "github", "youtrack":
+	case "github", "youtrack", "gitlab":
 	case "linear":
 		client.AuthScheme = "raw"
 	case "jira":

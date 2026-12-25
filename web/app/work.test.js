@@ -366,3 +366,18 @@ test('omission notices distinguish exact and lower-bound counts without guessing
   assert.equal(W.omissionNotice({ dropped: 1 }), '1 item is not shown or not scanned.');
   assert.equal(W.omissionNotice({ dropped: 0 }), '');
 });
+
+test('GitLab Settings keeps self-managed API and board configuration', function () {
+  const project = { tracker_kind: 'gitlab', tracker_ref: 'example/group/repo', tracker_config: { url: 'https://gitlab.example.com/api/v4', board: '1', token_file: '/home/user/.config/atcd/trackers/gitlab.toml', state_map: { review: 'in_review' } } };
+  const form = { kind: 'gitlab', ref: project.tracker_ref, apiConfig: { url: project.tracker_config.url, board: '1', token_file: project.tracker_config.token_file }, stateMap: { review: 'in_review' }, machine: '' };
+  assert.deepEqual(W.trackerPatch(project, form), {});
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'gitlab', tracker_ref: project.tracker_ref, tracker_config: project.tracker_config });
+  assert.deepEqual(W.trackerPatch(project, { kind: 'files', ref: 'odd/tasks/*.md' }), { tracker_kind: 'files', tracker_ref: 'odd/tasks/*.md', tracker_config: {} });
+});
+
+
+test('GitLab connection help names its credential and read scope', function () {
+  assert.match(W.errorHelp('credential_missing', 'alpha', 'gitlab'), /GitLab credential file.*read_api.*alpha/);
+  assert.match(W.errorHelp('scope_missing', 'alpha', 'gitlab'), /GitLab project access and read_api/);
+  assert.doesNotMatch(W.errorHelp('credential_missing', 'alpha', 'gitlab'), /Log gh/);
+});

@@ -65,7 +65,7 @@ Each requirement has an ID that the specs reference. IDs are stable: a requireme
 
 - **R5** Launch Claude Code or Codex on a chosen machine, in a project checkout or a new Git worktree, with an optional opening prompt and issue. Resume an ended conversation without running it twice.
 - **R6** Attach from a browser or phone with a full terminal, with several viewers at once and a read-only view.
-- **R7** Keep a project registry: its repositories and their checkout paths on each machine, its tracker (`none`, `beads`, task `files`, or `github`), its memory (`none` or `engram`), and its coordinator settings.
+- **R7** Keep a project registry: its repositories and their checkout paths on each machine, its tracker (`none`, `beads`, task `files`, `github`, or `gitlab`), its memory (`none` or `engram`), and its coordinator settings.
 - **R8** Link each launched session to the provider's own session ID, so usage is attributed to it.
 
 ### Messaging
