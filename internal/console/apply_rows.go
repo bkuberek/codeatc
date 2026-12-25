@@ -264,8 +264,8 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 	if err != nil {
 		return store.Session{}, err
 	}
-	if parent != nil {
-		project = deref(parent.ProjectID)
+	if parent != nil && parent.ProjectID != nil {
+		project = *parent.ProjectID
 	}
 
 	var handle string
@@ -392,7 +392,9 @@ func (a *applier) patch(ctx context.Context, tx *store.Tx, s store.Session, row 
 			return u, false, err
 		}
 		if parent != nil {
-			project = deref(parent.ProjectID)
+			if parent.ProjectID != nil {
+				project = *parent.ProjectID
+			}
 			set(&u.ParentLaneID, s.ParentLaneID, parent.LaneID)
 		}
 	}
