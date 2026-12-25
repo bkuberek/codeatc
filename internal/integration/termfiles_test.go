@@ -16,6 +16,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // The owner drops a photo and a note on a machine terminal's page (terminal.md, "Files from the browser"): the
@@ -37,11 +38,12 @@ func TestFilesFromTheTerminalPageAreTypedAtTheShellPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := "test-" + protocol.NewULID()
+	tmuxtest.Own(t, tmuxtest.Socket("", socket))
 	server, err := tmux.NewConsole(tmux.Options{SocketName: socket})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = server.KillServer(context.Background()) })
+
 	shell := filepath.Join(dir, "login")
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho shell-ready\nexec /bin/sh -i\n"), 0o700); err != nil {
 		t.Fatal(err)

@@ -231,6 +231,7 @@ CREATE TABLE sessions (
   launch_spec JSONB, launch_expires_at BIGINT, approval_id TEXT, -- launch_spec: the desired-state item, launch options included
   coordinator_lane_id  TEXT    REFERENCES sessions (lane_id),
   resumed_from_lane_id TEXT    REFERENCES sessions (lane_id) ON DELETE SET NULL, -- migration 0014; the observed lane a Resume here lane continues
+  parent_lane_id       TEXT    REFERENCES sessions (lane_id) ON DELETE SET NULL CHECK (parent_lane_id <> lane_id), -- migration 0030; observed nested sessions
   terminal_kind        TEXT    CHECK (terminal_kind IN ('tmux', 'ssh', 'ide', 'terminal', 'unknown')), tty TEXT,
   tmux_socket          TEXT,                         -- full socket path, on any socket
   tmux_console         BOOLEAN NOT NULL DEFAULT false, -- true when tmux_socket is the console's own, tmux -L codeatc
@@ -1068,3 +1069,7 @@ Migration `0028_notifications.sql` adds notification destinations, encrypted dev
 These points need a decision or a check before the first migration is final.
 
 - The coordinators spec applies the subscription ceiling to "the target machine's login", so windows are kept per machine. If every machine signs in to the same account, the ceiling could use the newest reading from any machine instead.
+
+## Nested session parent
+
+Migration 0030 adds nullable `sessions.parent_lane_id`, referencing `sessions.lane_id`, with an index for parent lookups. Deleting a retained parent clears the link (`ON DELETE SET NULL`); a lane cannot reference itself. It records an observed session started by another lane on the same machine. The parent supplies project attribution; the child remains observed and is excluded from worker caps.

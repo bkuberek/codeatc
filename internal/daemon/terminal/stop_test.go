@@ -15,6 +15,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // launched starts a managed launch and returns what the console would hold of it once started.
@@ -157,7 +158,7 @@ func newOtherServer(t *testing.T) *otherServer {
 	s := &otherServer{t: t, socket: "lab-test-other-" + strconv.Itoa(os.Getpid()) + "-" + strconv.FormatInt(time.Now().UnixNano()%1e6, 10)}
 	s.path = filepath.Join("/tmp", "tmux-"+strconv.Itoa(os.Getuid()), s.socket)
 	t.Cleanup(func() {
-		_ = s.tmux("kill-server").Run()
+		tmuxtest.Stop(t, s.path)
 		_ = os.Remove(s.path)
 	})
 	return s

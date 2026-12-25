@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // The helper enables bracketed paste, records bytes until a real carriage return arrives,
@@ -26,11 +28,15 @@ func TestCommandCLIHelper(_ *testing.T) {
 	if err := raw.Run(); err != nil {
 		os.Exit(2)
 	}
-	fmt.Print("\x1b[?2004h❯ ")
 	var line []byte
 	overlayMode := os.Getenv("ATC_COMMAND_OVERLAY") == "1"
 	inlineMode := os.Getenv("ATC_COMMAND_INLINE") == "1"
 	overlay := false
+	if overlayMode {
+		fmt.Print("\x1b[?2004h────\n❯ \n────\n? for shortcuts\n")
+	} else {
+		fmt.Print("\x1b[?2004h❯ ")
+	}
 	redraw := func() {
 		fmt.Print("\x1b[2J\x1b[H")
 		if overlay {
@@ -41,7 +47,11 @@ func TestCommandCLIHelper(_ *testing.T) {
 				fmt.Printf("Search prompts\n⌕ %s\nesc to cancel\n", line)
 			}
 		} else {
-			fmt.Printf("❯ %s", line)
+			if overlayMode {
+				fmt.Printf("────\n❯ %s\n────\n? for shortcuts\n", line)
+			} else {
+				fmt.Printf("❯ %s", line)
+			}
 		}
 	}
 	one := make([]byte, 1)
@@ -70,6 +80,19 @@ func TestCommandCLIHelper(_ *testing.T) {
 				redraw()
 				continue
 			}
+		}
+		if one[0] == 27 && !overlay {
+			sequence := make([]byte, 2)
+			if _, err := io.ReadFull(os.Stdin, sequence); err != nil {
+				os.Exit(5)
+			}
+			if string(sequence) == "[F" {
+				continue
+			}
+			line = append(line, 27)
+			line = append(line, sequence...)
+			fmt.Printf("%s", append([]byte{27}, sequence...))
+			continue
 		}
 		if one[0] == 21 {
 			line = nil
@@ -111,8 +134,9 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 				}
 				return string(out)
 			}
+			tmuxtest.Own(t, tmuxtest.Socket("", socketName))
 			run("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "120", "-y", "200", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_OUTPUT="+output, binary, "-test.run=^TestCommandCLIHelper$")
-			t.Cleanup(func() { _ = exec.Command("tmux", "-L", socketName, "kill-server").Run() })
+
 			console, err := tmux.NewConsole(tmux.Options{SocketName: socketName})
 			if err != nil {
 				t.Fatal(err)
@@ -157,6 +181,18 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 			}
 			wait(func() bool { data, _ := os.ReadFile(output); return string(data) == `"unsent draft"` })
 			wait(func() bool { s, _ := screen(ctx); return tmux.EmptyCommandPrompt(s) })
+			if err := typing(ctx, "discard this"); err != nil {
+				t.Fatal(err)
+			}
+			wait(func() bool { s, _ := screen(ctx); return strings.Contains(s, "discard this") })
+			cleared, err := tmux.ClearInput(ctx, screen, keys)
+			if err != nil || cleared != "discard this" {
+				t.Fatalf("cleared=%q err=%v", cleared, err)
+			}
+			dataBefore, _ := os.ReadFile(output)
+			if string(dataBefore) != `"unsent draft"` {
+				t.Fatal("clear sent Enter")
+			}
 			// The owner types between the first capture and the final verification.
 			captures := 0
 			racedScreen := func(ctx context.Context) (string, error) {

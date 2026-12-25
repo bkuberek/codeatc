@@ -1,6 +1,7 @@
 package console_test
 
 import (
+	"context"
 	"net/http"
 	"strings"
 	"sync"
@@ -88,37 +89,64 @@ func TestLocalAccessChecksTheHostOfEveryRequest(t *testing.T) {
 // wrong ones wait, the next is answered 429 at once.
 func TestTheSignInDelay(t *testing.T) {
 	const delay = 400 * time.Millisecond
-	h := newHarness(t, console.WithSignInDelays(delay, delay))
+	entered := make(chan time.Duration, 32)
+	release := make(chan struct{})
+	h := newHarness(t, console.WithSignInDelays(delay, delay), console.WithSignInWait(func(ctx context.Context, duration time.Duration) error {
+		entered <- duration
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}))
+	t.Cleanup(func() { close(release) })
 	b := h.browser()
-
-	start := time.Now()
-	if got := b.post("/v1/session", map[string]string{"token": "wrong"}); got.StatusCode != http.StatusUnauthorized || got.code() != protocol.CodeBadCredential {
-		t.Fatalf("a wrong token = %d %s", got.StatusCode, got.Body)
+	waitEntered := func() {
+		t.Helper()
+		select {
+		case got := <-entered:
+			if got != delay {
+				t.Errorf("delay=%v want=%v", got, delay)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the wrong-token request never entered its delay")
+		}
 	}
-	if waited := time.Since(start); waited < delay {
-		t.Errorf("a wrong token was answered after %v, want at least %v", waited, delay)
+	first := make(chan reply, 1)
+	go func() { first <- b.post("/v1/session", map[string]string{"token": "wrong"}) }()
+	waitEntered()
+	select {
+	case <-first:
+		t.Fatal("wrong token answered before its delay completed")
+	default:
 	}
-
+	release <- struct{}{}
+	if got := <-first; got.StatusCode != http.StatusUnauthorized || got.code() != protocol.CodeBadCredential {
+		t.Fatalf("wrong token = %d %s", got.StatusCode, got.Body)
+	}
 	var wg sync.WaitGroup
 	for range 16 {
 		wg.Go(func() {
 			if got := b.post("/v1/session", map[string]string{"token": "wrong"}); got.StatusCode != http.StatusUnauthorized {
-				t.Errorf("a waiting wrong token = %d %s", got.StatusCode, got.Body)
+				t.Errorf("waiting wrong token = %d %s", got.StatusCode, got.Body)
 			}
 		})
 	}
-	time.Sleep(delay / 4)
-	start = time.Now()
+	for range 16 {
+		waitEntered()
+	}
 	refused := b.post("/v1/session", map[string]string{"token": "wrong"})
 	if refused.StatusCode != http.StatusTooManyRequests || refused.code() != protocol.CodeTooManyAttempts || refused.Header.Get("Retry-After") != "1" {
-		t.Errorf("the 17th waiting wrong token = %d %s, Retry-After %q", refused.StatusCode, refused.Body, refused.Header.Get("Retry-After"))
+		t.Errorf("17th request = %d %s", refused.StatusCode, refused.Body)
 	}
 	right := b.post("/v1/session", map[string]string{"token": ownerToken})
 	if right.StatusCode != http.StatusOK {
-		t.Errorf("the right token while 16 wait = %d %s", right.StatusCode, right.Body)
+		t.Errorf("right token while 16 wait = %d %s", right.StatusCode, right.Body)
 	}
-	if took := time.Since(start); took >= delay/2 {
-		t.Errorf("the refusal and the right token took %v: neither waits", took)
+	// Both responses arrived while every admitted wrong-token delay remains held.
+	for range 16 {
+		release <- struct{}{}
 	}
 	wg.Wait()
 	if strings.Contains(h.log.String(), "wrong") && strings.Contains(h.log.String(), `"token"`) {

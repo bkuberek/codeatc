@@ -627,3 +627,26 @@ func (m *machine) desiredMessages() []protocol.MessageItem {
 	}
 	return d.Messages
 }
+
+func TestCoordinatorClearDisabledWithoutPaneInput(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	pane := alpha.servePanes()
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launched, store.StateIdle, "")
+	reply, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Clear: true})
+	if codeOf(err) != protocol.CodeFeatureDisabled || !strings.Contains(err.Error(), "Clear input is not available in this release") {
+		t.Fatalf("reply=%+v err=%v", reply, err)
+	}
+	if inputs := pane.typed(); len(inputs) != 0 {
+		t.Fatalf("disabled clear touched pane: %+v", inputs)
+	}
+	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: coord.LaneID, Clear: true}); err == nil {
+		t.Fatal("allowed self clear")
+	}
+}

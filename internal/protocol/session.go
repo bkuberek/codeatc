@@ -35,6 +35,7 @@ type SessionRow struct {
 	ProviderSessionID string     `json:"provider_session_id,omitempty"`
 	// ReplacesProcess attests a verified managed owner handoff, never a nested session.
 	ReplacesProcess *ProcessKey `json:"replaces_process,omitempty"`
+	ParentLaneID    string      `json:"parent_lane_id,omitempty"`
 	// ProjectID is the project registry ID that the working directory resolves to, when it does.
 	ProjectID string `json:"project_id,omitempty"`
 
@@ -99,6 +100,8 @@ func (r SessionRow) Validate() error {
 		return errors.New("tmux_console needs a tmux_target")
 	case r.Subagents < 0:
 		return errors.New("subagents is not negative")
+	case r.ParentLaneID != "" && (!ValidULID(r.ParentLaneID) || r.ParentLaneID == string(r.LaneID) || r.Kind != KindObserved):
+		return errors.New("parent_lane_id is a different ULID of an observed session")
 	case r.ProjectID != "" && !ValidULID(r.ProjectID):
 		return errors.New("project_id is a ULID")
 	}

@@ -11,6 +11,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/delivery"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // These tests are about where text for a managed session goes: into the pane of the tmux session whose @lab_lane is
@@ -157,9 +158,10 @@ func realConsoleSocket(t *testing.T, e *env, lane string) (tmuxBin, socket strin
 		return strings.TrimSpace(string(out))
 	}
 	// Two sessions, so a wrong target would have somewhere else to go: the one by the old name holds another lane.
+	tmuxtest.Own(t, socket)
 	run("new-session", "-d", "-s", "lab-old", "-x", "250", "-y", "50", "sh", "-c", "printf '❯ '; exec cat", ";", "set-option", "-t", "=lab-old:", tmux.OptionLane, lane)
 	run("new-session", "-d", "-s", "lab-bystander", "-x", "250", "-y", "50", "sh", "-c", "printf '❯ '; exec cat", ";", "set-option", "-t", "=lab-bystander:", tmux.OptionLane, protocol.NewULID())
-	t.Cleanup(func() { _ = exec.Command(bin, "-S", socket, "kill-server").Run() })
+
 	run("rename-session", "-t", "=lab-old", "lab-renamed")
 	// What discovery's row still says: the session was called lab-old, and now another session of another lane
 	// has that name.

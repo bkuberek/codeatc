@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -34,5 +35,18 @@ func TestPaneRefusalsKeepQueueBackpressureSeparate(t *testing.T) {
 			t.Fatalf("%s: HTTP %d Retry-After=%q", tc.frame, response.Code, response.Header().Get("Retry-After"))
 		}
 
+	}
+}
+
+func TestPartialClearErrorKeepsRemovedInput(t *testing.T) {
+	err := paneError(protocol.ErrorFrame{Code: "command_input", Message: "clear stalled", Cleared: "removed draft"})
+	var refused *protocol.Error
+	if !errors.As(err, &refused) || refused.Detail.Cleared != "removed draft" || !strings.Contains(refused.Detail.Message, "removed draft") {
+		t.Fatalf("partial result lost: %v", err)
+	}
+	response := httptest.NewRecorder()
+	protocol.WriteError(response, err)
+	if !strings.Contains(response.Body.String(), `"cleared":"removed draft"`) {
+		t.Fatalf("reply=%s", response.Body.String())
 	}
 }

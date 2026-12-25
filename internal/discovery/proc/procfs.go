@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -221,4 +222,37 @@ func TTYName(ttyNr int) string {
 		return fmt.Sprintf("tty%d", minor)
 	}
 	return ""
+}
+
+// TestProcess reduces the local environment to a test-only decision.
+func (p Procfs) TestProcess(ctx context.Context, pid int) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	data, err := os.ReadFile(filepath.Join(p.Root, strconv.Itoa(pid), "environ"))
+	if err != nil {
+		return false, err
+	}
+	return TestEnvironment(string(data)), nil
+}
+
+// LaneEnvironment reads only processes belonging to the daemon's user.
+func (p Procfs) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
+	if err := ctx.Err(); err != nil {
+		return LaneEnvironment{}, err
+	}
+	path := filepath.Join(p.Root, strconv.Itoa(pid), "environ")
+	info, err := os.Stat(path)
+	if err != nil {
+		return LaneEnvironment{}, goneOr(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Getuid()) {
+		return LaneEnvironment{}, os.ErrPermission
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return LaneEnvironment{}, goneOr(err)
+	}
+	return ParseLaneEnvironment(string(data)), nil
 }

@@ -55,7 +55,8 @@ const (
 	CodeApprovalRequired = "approval_required"
 	CodeApprovalClosed   = "approval_closed"
 	// CodeBusy refuses atc_command to a worker that is not at its prompt.
-	CodeBusy = "busy"
+	CodeBusy            = "busy"
+	CodeFeatureDisabled = "feature_disabled"
 
 	// Settings (console-api.md, "Settings"): a new time zone once the daily rollup counted days.
 	CodeDaysCounted = "days_counted"
@@ -116,6 +117,7 @@ var statuses = map[string]int{
 	CodeApprovalRequired: http.StatusForbidden,
 	CodeApprovalClosed:   http.StatusConflict,
 	CodeBusy:             http.StatusConflict,
+	CodeFeatureDisabled:  http.StatusConflict,
 
 	CodeHandleTaken:              http.StatusConflict,
 	CodeLaunchOptionsUnsupported: http.StatusConflict,
@@ -155,6 +157,8 @@ type ErrorBody struct {
 // the protocol numbers with protocol, HighWater with seq_gap, RetryAfterMs with a code that asks
 // the caller to wait. A message never repeats a token, credential or join string.
 type ErrorDetail struct {
+	// Cleared is the verified removed-input preview when clearing fails partway.
+	Cleared string `json:"cleared,omitempty"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	// WorkerProtocol, OldestProtocol and NewestProtocol say which protocols a refusing console accepts.

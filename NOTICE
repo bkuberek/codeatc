@@ -11,4 +11,4 @@ This product bundles third-party software under its own license:
 
 - webpush-go v1.4.0 (MIT), internal/console/notifications/webpush-license.txt
 - golang-jwt/jwt/v5 v5.2.1 (MIT), internal/console/notifications/jwt-license.txt
-- golang.org/x/crypto v0.31.0 (BSD-3-Clause), internal/console/notifications/crypto-license.txt
+- golang.org/x/crypto v0.52.0 (BSD-3-Clause), internal/console/notifications/crypto-license.txt

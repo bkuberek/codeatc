@@ -22,6 +22,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 func TestAgentInsideMachineTerminalIsObserved(t *testing.T) {
@@ -97,11 +98,12 @@ func TestMachineTerminalOverRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	socket := "test-" + protocol.NewULID()
+	tmuxtest.Own(t, tmuxtest.Socket("", socket))
 	server, err := tmux.NewConsole(tmux.Options{SocketName: socket})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = server.KillServer(context.Background()) })
+
 	shell := filepath.Join(dir, "login")
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho shell-ready\nexec /bin/sh -i\n"), 0700); err != nil {
 		t.Fatal(err)

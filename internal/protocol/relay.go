@@ -155,6 +155,7 @@ func (l Lane) Validate() error {
 // 700 milliseconds so the CLI reads it as typing and not a paste, and then sends the keys; this is
 // how the pane API's `enter: true` reaches the machine, as Keys ["Enter"].
 type Input struct {
+	Clear   bool     `json:"clear,omitempty"`
 	Command bool     `json:"command,omitempty"`
 	Type    string   `json:"type"`
 	ReqID   string   `json:"req_id"`
@@ -174,11 +175,13 @@ func (Input) FrameType() string { return FrameInput }
 // because it is typed literally and a control character would act as a key.
 func (i Input) Validate() error {
 	switch {
+	case i.Clear && (i.Command || i.Text != "" || len(i.Keys) != 0):
+		return errors.New("clear takes no command, text or keys")
 	case i.Command && (!strings.HasPrefix(i.Text, "/") || len(i.Keys) != 1 || i.Keys[0] != "Enter"):
 		return errors.New("a command frame types a slash command followed by Enter")
 	case i.ReqID == "":
 		return errors.New("an input names its req_id")
-	case i.Text == "" && len(i.Keys) == 0:
+	case !i.Clear && i.Text == "" && len(i.Keys) == 0:
 		return errors.New("an input types text or presses keys")
 	case len(i.Text) > MaxPaneText:
 		return fmt.Errorf("text is longer than %d bytes", MaxPaneText)
@@ -248,8 +251,9 @@ func (s ScrollbackResult) Validate() error {
 
 // Ack says atcd carried out an input request.
 type Ack struct {
-	Type  string `json:"type"`
-	ReqID string `json:"req_id"`
+	Cleared string `json:"cleared,omitempty"`
+	Type    string `json:"type"`
+	ReqID   string `json:"req_id"`
 }
 
 // NewAck returns an ack frame.
@@ -268,6 +272,7 @@ func (a Ack) Validate() error {
 
 // ErrorFrame says atcd could not carry out a request, or that the relay itself failed (no ReqID).
 type ErrorFrame struct {
+	Cleared string `json:"cleared,omitempty"`
 	Type    string `json:"type"`
 	ReqID   string `json:"req_id,omitempty"`
 	Code    string `json:"code"`

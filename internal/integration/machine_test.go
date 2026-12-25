@@ -17,6 +17,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/discovery/claude"
 	"github.com/bkuberek/codeatc/internal/discovery/codex"
 	"github.com/bkuberek/codeatc/internal/discovery/proc"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // fixtureRoot is where the captured fixtures are, from this package.
@@ -96,7 +97,7 @@ func newTmuxEnv(t *testing.T) *tmuxEnv {
 	}
 	e := &tmuxEnv{t: t, base: base, uid: os.Getuid(), bin: filepath.Join(base, "bin")}
 	t.Cleanup(func() {
-		e.run("kill-server")
+		tmuxtest.Stop(t, tmuxtest.Socket(base, socketName))
 		_ = os.RemoveAll(base)
 	})
 	return e

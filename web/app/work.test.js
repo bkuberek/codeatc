@@ -81,8 +81,8 @@ test('the board shows canceled only on request, unknown only when present, and t
   const many = [];
   for (let i = 0; i < 45; i++) many.push(item('d' + i, { state: 'done', closed_at: NOW - i * 1000 }));
   const done = W.columns(many, f, NOW).filter((c) => c.state === 'done')[0];
-  assert.equal(done.items.length, 30);
-  assert.equal(done.more, 15);
+  assert.equal(done.items.length, 45);
+  assert.equal(done.more, 0);
   assert.equal(done.items[0].id, 'd0');
 });
 
@@ -268,4 +268,70 @@ test('an item offers the requests the page has not answered', () => {
   assert.deepEqual(W.openRequests(k1, { r1: { option: 'Yes' } }), []);
   assert.deepEqual(W.openRequests(item('Z'), {}), []);
   assert.deepEqual(W.unblockCounts(ledger()), { 'Print-budget': 3, Consent: 1 });
+});
+
+test('heads keep full commit evidence while cards shorten the label', () => {
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(W.headText({ head: { commit: sha, branch: 'task', source: 'ledger', stale: true, reason: 'The branch tip moved.' } }),
+    { short: 'a'.repeat(12), full: sha, stale: true, reason: 'The branch tip moved.', branch: 'task', tip: '', base: '', baseTip: '' });
+  assert.equal(W.headText({}), null);
+  assert.equal(W.headText({ head: { commit: '<script>' } }), null);
+  assert.equal(W.headText({ head: { commit: sha } }).stale, false);
+});
+
+
+test('all Work views share the seven-day boundary and last-change fallback', () => {
+  const items = [
+    item('old-close', {state: 'done', closed_at: NOW - 8 * DAY, updated_at: NOW}),
+    item('old-change', {state: 'done', updated_at: NOW - 8 * DAY}),
+    item('boundary', {state: 'done', closed_at: NOW - 7 * DAY}),
+    item('recent-change', {state: 'done', updated_at: NOW - DAY}),
+    item('unknown-age', {state: 'done'}), item('active', {updated_at: NOW - 30 * DAY}),
+  ];
+  const f = W.loadPrefs(null);
+  const visible = W.filterItems(items, f, NOW);
+  assert.deepEqual(visible.map(x => x.id), ['boundary', 'recent-change', 'unknown-age', 'active']);
+  assert.deepEqual(W.columns(items, f, NOW).flatMap(c => c.items).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
+  assert.deepEqual(W.radarShown(items, f, NOW).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
+  assert.equal(W.filterItems(items, {...f, older: true}, NOW).length, 6);
+  assert.equal(W.columns(items, {...f, older: true}, NOW).flatMap(c=>c.items).length, 6);
+  assert.equal(W.radarShown(items, {...f, older: true}, NOW).length, 6);
+  assert.deepEqual(W.filterItems(items, {...f, older: true, state: 'done', text: 'old-'}, NOW).map(x=>x.id), ['old-close', 'old-change']);
+});
+
+test('Show older survives a reload and ignores malformed preferences', () => {
+  let value = '';
+  const storage = {getItem:()=>value, setItem:(k,v)=>value=v};
+  assert.equal(W.loadPrefs(storage).older, false);
+  W.savePrefs(storage, {...W.loadPrefs(storage), older: true});
+  assert.equal(W.loadPrefs(storage).older, true);
+  value = '{"older":"true"}';
+  assert.equal(W.loadPrefs(storage).older, false);
+});
+
+
+test('lanes group assignees and ledger headings, with active state counts and Unassigned last', () => {
+  const items = [item('a', {assignee:'Lane 10',state:'in_progress'}), item('b', {assignee:'Lane 2',state:'in_review'}),
+    item('c', {assignee:' Lane 2 ',state:'blocked'}), item('d', {assignee:'__proto__',state:'todo'}), item('e')];
+  const groups = W.lanes(items, items);
+  assert.deepEqual(groups.map(g=>g.name), ['__proto__', 'Lane 2', 'Lane 10', 'Unassigned']);
+  assert.deepEqual(groups[1].items.map(it=>it.id), ['b','c']);
+  assert.deepEqual(groups[1].counts, {in_progress:0,in_review:1,blocked:1});
+  assert.equal(groups[3].items[0].id, 'e');
+  assert.equal(W.laneKey({assignee:'   '}), 'unassigned');
+  assert.equal(W.lanes([],[])[0].name, 'Unassigned');
+});
+
+test('lane filter combines with other filters and retains empty or missing lanes', () => {
+  const items = [item('a',{assignee:'alpha',state:'blocked'}), item('b',{assignee:'beta',state:'in_review'}),item('c')];
+  const prefs = {...W.loadPrefs(null),lane:'assigned:alpha',state:'in_review'};
+  assert.deepEqual(W.filterItems(items,prefs,NOW),[]);
+  assert.equal(W.lanes([],items,prefs.lane)[0].name,'alpha');
+  assert.equal(W.lanes([],items,prefs.lane)[0].items.length,0);
+  assert.equal(W.lanes([],items,'assigned:missing')[0].name,'missing');
+  assert.deepEqual(W.filterItems(items,{lane:'unassigned'},NOW).map(it=>it.id),['c']);
+  let saved;
+  const storage={getItem:()=>saved,setItem:(k,v)=>saved=v};
+  W.savePrefs(storage,prefs);
+  assert.equal(W.loadPrefs(storage).lane,prefs.lane);
 });

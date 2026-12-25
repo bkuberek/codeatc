@@ -86,16 +86,16 @@ func NewReader(read protocol.WorkRead, env Env) (Reader, error) {
 		if !ok {
 			return nil, readErr(protocol.WorkErrBdMissing, "bd is not installed on this machine")
 		}
-		return &beadsReader{
+		return withHeads(&beadsReader{
 			bin: bin, checkout: read.CheckoutPath, now: env.Now,
 			states: states{defaults: beadsStates, owner: config.StateMap}, env: bdEnviron(env.Environ),
-		}, nil
+		}, read), nil
 	case protocol.TrackerFiles:
 		fr, err := files.New(read.CheckoutPath, env.Rules)
 		if err != nil {
 			return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+read.CheckoutPath+" is not a directory")
 		}
-		return &filesReader{files: fr, ref: read.Ref, config: config, states: states{defaults: defaultStates, owner: config.StateMap}}, nil
+		return withHeads(&filesReader{files: fr, ref: read.Ref, config: config, states: states{defaults: defaultStates, owner: config.StateMap}}, read), nil
 	}
 	return nil, readErr(protocol.CodeInvalid, "atcd reads no tracker of kind "+read.Kind)
 }

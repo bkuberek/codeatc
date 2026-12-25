@@ -13,6 +13,8 @@ import (
 // Intervals and limits of session-discovery.md ("Polling and file watching", "Resource limits" and the
 // rules of the merge). They are constants, not settings, in the first release.
 const (
+	// NoTranscriptAfter bounds observed sessions with no provider state or transcript.
+	NoTranscriptAfter = 10 * time.Minute
 	// ProcessScanInterval is how often the process table is read.
 	ProcessScanInterval = 3 * time.Second
 	// PanesInterval is how often list-panes runs on each live socket.

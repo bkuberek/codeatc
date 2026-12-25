@@ -4,26 +4,32 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
 	"time"
+
+	"golang.org/x/sys/unix"
 )
 
 // utc makes ps print lstart in UTC, which is how the registry writes procStart on macOS.
 var utc = []string{"TZ=UTC"}
 
-// psSource reads macOS with ps and lsof, one child process per call (session-discovery.md, "Operating
-// system sources").
+// psSource reads macOS process metadata with ps and lsof and reads environments through sysctl.
 type psSource struct {
-	run Runner
+	run        Runner
+	sysctlInfo func(string, ...int) (*unix.KinfoProc, error)
+	sysctlRaw  func(string, ...int) ([]byte, error)
 }
 
 // System returns the Source for this machine: ps and lsof on macOS.
-func System() Source { return psSource{run: ExecRunner} }
+func System() Source { return NewPS(ExecRunner) }
 
 // NewPS returns a Source over a Runner, for tests that supply canned ps and lsof output.
-func NewPS(run Runner) Source { return psSource{run: run} }
+func NewPS(run Runner) Source {
+	return psSource{run: run, sysctlInfo: unix.SysctlKinfoProc, sysctlRaw: unix.SysctlRaw}
+}
 
 // Table is one `TZ=UTC ps -axo pid=,ppid=,lstart=,tty=,comm=`.
 func (s psSource) Table(ctx context.Context) (*Table, error) {
@@ -84,4 +90,48 @@ func (s psSource) CPU(ctx context.Context, pids []int) (map[int]time.Duration, e
 func exitedWithStatus(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit)
+}
+
+// processEnvironment checks ownership before reading exact kernel argv/env boundaries.
+func (s psSource) processEnvironment(ctx context.Context, pid int) ([]byte, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	info, err := s.sysctlInfo("kern.proc.pid", pid)
+	if err != nil {
+		return nil, err
+	}
+	uid := uint32(os.Getuid())
+	if info.Eproc.Ucred.Uid != uid {
+		return nil, os.ErrPermission
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	data, err := s.sysctlRaw("kern.procargs2", pid)
+	if err != nil {
+		return nil, err
+	}
+	return processArgsEnvironment(data)
+}
+
+// environment reduces a single kernel read to the only data the production cache retains.
+func (s psSource) environment(ctx context.Context, pid int) (environmentObservation, error) {
+	data, err := s.processEnvironment(ctx, pid)
+	if err != nil {
+		return environmentObservation{}, err
+	}
+	return environmentObservation{test: TestEnvironment(string(data)), lane: ParseLaneEnvironment(string(data)), laneKnown: true}, nil
+}
+
+// TestProcess shares the exact environment reader with nested attribution.
+func (s psSource) TestProcess(ctx context.Context, pid int) (bool, error) {
+	observation, err := s.environment(ctx, pid)
+	return observation.test, err
+}
+
+// LaneEnvironment retains only the managed lane allowlist, without ps subprocesses.
+func (s psSource) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
+	observation, err := s.environment(ctx, pid)
+	return observation.lane, err
 }

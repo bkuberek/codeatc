@@ -53,50 +53,12 @@ const ownerLedger = `# Work ledger
 // phone's size, in the light and dark themes.
 func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 	path := chromium(t)
-	w := newWorkWorld(t)
-	checkout := t.TempDir()
-	w.seed(checkout)
-	write := func(rel, text string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Join(checkout, filepath.Dir(rel)), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(filepath.Join(checkout, rel), []byte(text), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("docs/ledger.md", ownerLedger)
-	ctx0 := t.Context()
-	kind, ref, config := "files", "docs/ledger.md", json.RawMessage(`{"layout":"table"}`)
-	if _, err := w.st.UpdateProject(ctx0, w.project.ID, store.ProjectUpdate{TrackerKind: &kind, TrackerRef: &ref, TrackerConfig: &config}, "owner"); err != nil {
-		t.Fatal(err)
-	}
-	asker, _, err := w.st.CreateLaunch(ctx0, store.LaunchRequest{LaunchID: w.st.NewID(), MachineID: w.machine.ID, ProjectID: w.project.ID,
-		Provider: store.ProviderClaude, Role: store.RoleCoordinator, Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor("owner")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// ask stores an open request at the owner about the owner item Print budget, as atc ask --item does.
-	ask := func() string {
-		t.Helper()
-		got, err := w.st.CreateRequest(ctx0, store.NewRequest{ID: w.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
-			ProjectID: w.project.ID, Item: "Print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget past its cap?",
-			Options: []string{"Raise it", "Keep the cap"}, Detail: "The catalog run needs **two** more batches.", ExpiresAt: w.st.Now().Add(time.Hour).UnixMilli()})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got.Request.ID
-	}
-	labdCtx, stopLabd := context.WithCancel(context.Background())
-	defer stopLabd()
-	w.labd(labdCtx)
 	shots := os.Getenv(EnvShots)
 	if shots != "" {
 		if err := os.MkdirAll(shots, 0o755); err != nil {
 			t.Fatal(err)
 		}
 	}
-	cookie := w.signIn()
 	for _, run := range []struct {
 		name          string
 		width, height int64
@@ -104,9 +66,45 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 		scheme        string
 	}{{"desk-light", 1440, 1000, false, "light"}, {"desk-dark", 1440, 1000, false, "dark"}, {"phone-light", 390, 844, true, "light"}, {"phone-dark", 390, 844, true, "dark"}} {
 		t.Run(run.name, func(t *testing.T) {
-			// Each run opens a fresh view: the last one's hub closes once nobody looks, and the new one reads the
-			// request asked for this run.
-			time.Sleep(3 * time.Second)
+			w := newWorkWorld(t)
+			checkout := t.TempDir()
+			w.seed(checkout)
+			write := func(rel, text string) {
+				t.Helper()
+				if err := os.MkdirAll(filepath.Join(checkout, filepath.Dir(rel)), 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(checkout, rel), []byte(text), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write("docs/ledger.md", ownerLedger)
+			ctx0 := t.Context()
+			kind, ref, config := "files", "docs/ledger.md", json.RawMessage(`{"layout":"table"}`)
+			if _, err := w.st.UpdateProject(ctx0, w.project.ID, store.ProjectUpdate{TrackerKind: &kind, TrackerRef: &ref, TrackerConfig: &config}, "owner"); err != nil {
+				t.Fatal(err)
+			}
+			asker, _, err := w.st.CreateLaunch(ctx0, store.LaunchRequest{LaunchID: w.st.NewID(), MachineID: w.machine.ID, ProjectID: w.project.ID,
+				Provider: store.ProviderClaude, Role: store.RoleCoordinator, Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor("owner")})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// ask stores an open request at the owner about the owner item Print budget, as atc ask --item does.
+			ask := func() string {
+				t.Helper()
+				got, err := w.st.CreateRequest(ctx0, store.NewRequest{ID: w.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
+					ProjectID: w.project.ID, Item: "Print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget past its cap?",
+					Options: []string{"Raise it", "Keep the cap"}, Detail: "The catalog run needs **two** more batches.", ExpiresAt: w.st.Now().Add(time.Hour).UnixMilli()})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return got.Request.ID
+			}
+			labdCtx, stopLabd := context.WithCancel(context.Background())
+			defer stopLabd()
+			w.labd(labdCtx)
+			cookie := w.signIn()
+			// Each viewport owns its console and tracker, so no earlier snapshot or request is reused.
 			requestID := ask()
 			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 				chromedp.WindowSize(int(run.width), int(run.height)))
@@ -157,25 +155,25 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
 					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
 					mu.Lock()
-					t.Fatalf("waiting for %s: %v\npage: %s\nerrors: %q", sel, err, text, errs)
+					errors := slices.Clone(errs)
+					mu.Unlock()
+					t.Fatalf("waiting for %s: %v\npage: %s\nerrors: %q", sel, err, text, errors)
 				}
 			}
 			waitFor := func(what, js string) {
 				t.Helper()
-				for range 200 {
-					if read("String("+js+")") == "true" {
-						return
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(60*time.Second))); err != nil {
+					t.Fatalf("%s never held: %v", what, err)
 				}
-				t.Fatalf("%s never held: %s", what, js)
 			}
 			shot := func(name string, viewport bool) {
 				t.Helper()
 				if shots == "" {
 					return
 				}
-				_ = chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond))
+				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void]("document.fonts.status === 'loaded'")); err != nil {
+					t.Fatal(err)
+				}
 				capture := chromedp.FullScreenshot(90)
 				if viewport {
 					capture = chromedp.CaptureScreenshot()
@@ -197,16 +195,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait("details.work-owner > summary")
-			// The view may still hold the last run's snapshot, read before this run's request: Refresh reads again.
-			for i := 0; read(`String(!!document.querySelector('.work-card[data-item="K1"] .work-answer'))`) != "true"; i++ {
-				if i == 60 {
-					t.Fatal("the request on K1 never showed")
-				}
-				if i%10 == 9 {
-					eval(`var b = Array.from(document.querySelectorAll('button')).find(function (x) { return x.getAttribute('aria-label') === 'Refresh'; }); if (b) b.click()`)
-				}
-				_ = chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond))
-			}
+			wait(`.work-card[data-item="K1"] .work-answer[data-request="` + requestID + `"]`)
 
 			// The strip: open, the owner items by how many items each unblocks, Answer where a request waits.
 			type stripRow struct{ Title, Unblocks, Action string }
@@ -302,15 +291,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			shot("radar", true)
 			eval(`document.querySelector('.work-head [data-mode="board"]').click()`)
 			// Closed by the owner, the strip stays closed after a reload; opened again, it stays open.
-			until := func(cond string) {
-				t.Helper()
-				for i := 0; read(`String(!!(`+cond+`))`) != "true"; i++ {
-					if i == 100 {
-						t.Fatalf("never true: %s", cond)
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(100*time.Millisecond))
-				}
-			}
+			until := func(cond string) { t.Helper(); waitFor("owner preference", cond) }
 			wait("details.work-owner > summary")
 			eval(`document.querySelector('details.work-owner > summary').click()`)
 			until(`!document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'closed'`)

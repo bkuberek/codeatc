@@ -260,6 +260,14 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 	if err != nil {
 		return store.Session{}, err
 	}
+	parent, err := a.nestedParent(ctx, tx, row, "")
+	if err != nil {
+		return store.Session{}, err
+	}
+	if parent != nil {
+		project = deref(parent.ProjectID)
+	}
+
 	var handle string
 	if ended != nil && ended.LaneID != "" {
 		if project == "" && ended.ProjectID != nil {
@@ -285,6 +293,9 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		LastActivityAt: positive(row.LastActivityAt),
 		StartedAt:      positive(row.StartedAt),
 		HandleName:     handle,
+	}
+	if parent != nil {
+		d.ParentLaneID = parent.LaneID
 	}
 	if row.Messaging != nil {
 		if d.Messaging, err = json.Marshal(row.Messaging); err != nil {
@@ -336,7 +347,7 @@ func (a *applier) advance(ctx context.Context, tx *store.Tx, s store.Session, ro
 		row.StateAt = max(row.StateAt, s.StateAt+1)
 	}
 	newer := row.StateAt > s.StateAt
-	if row.State != s.State && newer {
+	if (row.State != s.State || (deref(s.StateReason) == "no_transcript" && row.StateReason != "no_transcript")) && newer {
 		if s, _, err = tx.SetSessionState(ctx, s.LaneID, store.StateChange{
 			To: row.State, Reason: row.StateReason, Source: sourceOr(row.StateSource, store.StateSourceProcess),
 			At: row.StateAt, Actor: a.actor(),
@@ -368,6 +379,22 @@ func (a *applier) patch(ctx context.Context, tx *store.Tx, s store.Session, row 
 	project, err := a.knownProject(ctx, tx, row.ProjectID)
 	if err != nil {
 		return u, false, err
+	}
+	if s.Kind == store.KindObserved {
+		parentID := row.ParentLaneID
+		if s.ParentLaneID != nil {
+			parentID = *s.ParentLaneID
+		}
+		parentRow := row
+		parentRow.ParentLaneID = parentID
+		parent, err := a.nestedParent(ctx, tx, parentRow, s.LaneID)
+		if err != nil {
+			return u, false, err
+		}
+		if parent != nil {
+			project = deref(parent.ProjectID)
+			set(&u.ParentLaneID, s.ParentLaneID, parent.LaneID)
+		}
 	}
 	if s.Role != store.RoleCoordinator {
 		set(&u.ProjectID, s.ProjectID, project)
@@ -491,4 +518,37 @@ func nonNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// nestedParent accepts only a different lane on this machine, without parent cycles.
+func (a *applier) nestedParent(ctx context.Context, tx *store.Tx, row protocol.SessionRow, own string) (*store.Session, error) {
+	if row.Kind == protocol.KindManaged || !protocol.ValidULID(row.ParentLaneID) || row.ParentLaneID == own || row.ParentLaneID == string(row.LaneID) {
+		return nil, nil
+	}
+	parent, err := tx.GetSession(ctx, row.ParentLaneID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	if parent.MachineID != a.machine.ID || (parent.PID != nil && parent.ProcessStartedAt != nil && *parent.PID == row.PID && *parent.ProcessStartedAt == row.ProcessStartedAt) {
+		return nil, nil
+	}
+	seen := map[string]bool{own: true}
+	current := parent
+	for depth := 0; ; depth++ {
+		if seen[current.LaneID] || depth >= 64 {
+			return nil, nil
+		}
+		seen[current.LaneID] = true
+		if current.ParentLaneID == nil {
+			break
+		}
+		current, err = tx.GetSession(ctx, *current.ParentLaneID)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return &parent, nil
 }

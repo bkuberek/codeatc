@@ -702,25 +702,39 @@ func TestMessageNoRouteCanTakeIsRefused(t *testing.T) {
 // A route that keeps failing ends in a refusal, and one that fails once is tried again.
 func TestFailingRoutesAreRetriedAndThenRefused(t *testing.T) {
 	e := newEnv(t)
+	var clock atomic.Int64
+	clock.Store(time.Now().UnixNano())
+	e.now = func() time.Time { return time.Unix(0, clock.Load()) }
+	e.d = e.newDelivery()
 	s := e.codex()
 	msg := message(s.lane, "queue me")
 	e.queue.setFail(errors.New("codex queue exited with status 1: busy"))
 	e.start()
 	e.apply(msg)
-	eventually(t, "a few tries", func() bool { return len(e.queue.all()) >= 3 })
+	for n := 1; n <= 3; n++ {
+		eventually(t, "a retry attempt", func() bool { return len(e.queue.all()) >= n })
+		clock.Add(int64(4 * time.Millisecond))
+	}
 	if _, ok := e.report(msg.ID, "handed_off"); ok {
 		t.Fatal("handed off by a route that failed")
 	}
 	e.queue.setFail(nil)
+	clock.Add(int64(4 * time.Millisecond))
 	eventually(t, "handed_off", func() bool { _, ok := e.report(msg.ID, "handed_off"); return ok })
 
 	// A route that never works ends the message.
 	e2 := newEnv(t)
+	var clock2 atomic.Int64
+	clock2.Store(time.Now().UnixNano())
+	e2.now = func() time.Time { return time.Unix(0, clock2.Load()) }
+	e2.d = e2.newDelivery()
 	s2 := e2.codex()
 	msg2 := message(s2.lane, "never")
 	e2.queue.setFail(errors.New("codex queue exited with status 1: no such thread"))
 	e2.start()
 	e2.apply(msg2)
+	eventually(t, "the first failed attempt", func() bool { return strings.Contains(e2.logs.String(), "a message could not be delivered yet") })
+	clock2.Add(int64(time.Second))
 	eventually(t, "refused", func() bool { _, ok := e2.report(msg2.ID, "refused"); return ok })
 	if r, _ := e2.report(msg2.ID, "refused"); r.Reason != protocol.ReasonUndeliverable {
 		t.Errorf("reason = %q", r.Reason)

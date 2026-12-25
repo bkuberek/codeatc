@@ -25,7 +25,7 @@ type target struct {
 // same says whether two targets read the same thing on the same machine.
 func (t target) same(o target) bool {
 	return t.kind == o.kind && t.ref == o.ref && string(t.config) == string(o.config) && t.machine.ID == o.machine.ID &&
-		t.read.CheckoutPath == o.read.CheckoutPath && (t.err == nil) == (o.err == nil)
+		t.read.CheckoutPath == o.read.CheckoutPath && t.gitKey() == o.gitKey() && (t.err == nil) == (o.err == nil)
 }
 
 // readable says whether atcd is asked to read: a tracker other than none, a machine and a checkout.
@@ -76,6 +76,30 @@ func (m *Module) resolve(ctx context.Context, p store.Project, choice store.Proj
 		return t, err
 	}
 	t.read = protocol.WorkRead{Kind: t.kind, Ref: t.ref, Config: t.config, CheckoutPath: path}
+	repos, err := m.st.ListRepositories(ctx, p.ID)
+	if err != nil {
+		return t, err
+	}
+	for _, repo := range repos {
+		checkout, ok, err := m.st.RepositoryCheckoutPath(ctx, repo, machine.ID, machine.Home())
+		if err != nil {
+			return t, err
+		}
+		if !ok {
+			continue
+		}
+		t.read.Repositories = append(t.read.Repositories, protocol.WorkRepository{Slug: repo.Slug, CheckoutPath: checkout, DefaultBranch: repo.DefaultBranch})
+		if repo.ID == deref(p.HomeRepositoryID) {
+			t.read.DefaultRepository = repo.Slug
+		}
+	}
+	if folder == nil && root != "" {
+		for _, repo := range t.read.Repositories {
+			if repo.Slug == root {
+				t.read.DefaultRepository = root
+			}
+		}
+	}
 	if err := t.read.Validate(); err != nil {
 		t.err = protocol.Invalid("%s", err)
 	}
@@ -216,4 +240,12 @@ func deref[T any](p *T) T {
 		return zero
 	}
 	return *p
+}
+
+func (t target) gitKey() string {
+	raw, _ := json.Marshal(struct {
+		Repositories []protocol.WorkRepository
+		Default      string
+	}{t.read.Repositories, t.read.DefaultRepository})
+	return string(raw)
 }

@@ -19,7 +19,7 @@ func commandPromptFixture(t *testing.T, name string) string {
 }
 
 func TestCapturedCommandPromptLayouts(t *testing.T) {
-	for _, name := range []string{"claude-2.1.353-empty.ansi", "claude-2.1.353-hint.ansi", "codex-0.172.0-empty.ansi"} {
+	for _, name := range []string{"claude-2.1.353-default-idle-empty.ansi", "claude-2.1.353-hint.ansi", "codex-0.172.0-empty.ansi"} {
 		t.Run(name, func(t *testing.T) {
 			screen := commandPromptFixture(t, name)
 			if !tmux.EmptyCommandPrompt(screen) {
@@ -43,7 +43,7 @@ func TestCapturedCommandPromptLayouts(t *testing.T) {
 // In particular, no background-shell, monitor, vim-mode or queued-message screen
 // was available; their text is accepted only outside the known input boundaries.
 func TestSyntheticCommandPromptStatusLayouts(t *testing.T) {
-	claude := commandPromptFixture(t, "claude-2.1.353-empty.ansi")
+	claude := commandPromptFixture(t, "claude-2.1.353-default-idle-empty.ansi")
 	codex := commandPromptFixture(t, "codex-0.172.0-empty.ansi")
 	for _, tc := range []struct {
 		name, screen string

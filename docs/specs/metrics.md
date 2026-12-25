@@ -533,6 +533,8 @@ Each store keeps data for a fixed period. The Postgres periods are the ones in `
 | `atcd` state | Offset cache; drop files | Entries for files modified in the last 30 days; 7 days |
 | `atcd` state | Journaled rollups | Until uploaded, within the 7 day and 50 MB cap, then 24 hours |
 
+Rollup integration tests wait for the complete expected token and request totals, as well as session labels, before checking series. The presence of a row alone does not mean all points have been journaled.
+
 ## Privacy
 
 No prompt, response, tool argument, tool output, or file content reaches any rollup, event store, console table, forwarded record, or fixture.

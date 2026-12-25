@@ -450,6 +450,34 @@ func parseRow(header, cells []string, at columnIndexes, headings [6]string, cols
 	label := declaredState(cell(at.state))
 	row := tableRow{name: name, waits: cell(at.deps)}
 	row.item = protocol.WorkItem{ID: id, Title: clip(title, protocol.MaxWorkTitle), StateLabel: clip(label, protocol.MaxWorkLabel), State: st.category(label)}
+	var head protocol.WorkHead
+	var branchColumn string
+	for i, h := range header {
+		value := strings.TrimSpace(stripEmphasis(cell(i)))
+		switch strings.ToLower(stripEmphasis(h)) {
+		case "head":
+			branch, commit, found := strings.Cut(value, "@")
+			if !found {
+				commit, branch = value, ""
+			}
+			if protocol.WorkCommitID(commit) {
+				head.Commit, head.Source = strings.ToLower(commit), "ledger"
+				if branch != "" {
+					head.Branch = branch
+				}
+			}
+		case "branch":
+			branchColumn = value
+		case "base":
+			head.Base = value
+		}
+	}
+	if head.Branch == "" {
+		head.Branch = branchColumn
+	}
+	if head.Validate() == nil && (head.Commit != "" || head.Branch != "") {
+		row.item.Head = &head
+	}
 	row.explicit, row.undeclared = label != "", label == ""
 	if label == "" {
 		row.item.StateLabel, row.item.State = "no status", protocol.WorkUnknown

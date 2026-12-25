@@ -149,6 +149,8 @@ A role session launches nothing: `atc_launch`, `atc_relaunch` and `atc_stop` are
 
 ## Limits
 
+The final `max_sessions` check reads the role and counts its live sessions inside the serialized launch or relaunch transaction, including owner starts and approval decisions. Concurrent starts cannot both take its last slot.
+
 **Role sessions do not count against `max_workers` (R1);** each role has its own `max_sessions`. A coordinator's `atc_launch {role}` is checked, in this order, each refused `429 limit_reached` with a reason:
 
 1. The machine is one of the project's `allowed_machine_ids`.
@@ -211,7 +213,7 @@ Its data is the coordinator brief's (`.Name`, `.Slug`, `.Goal`, `.Repositories`,
 | Field | Shape | What it does |
 |---|---|---|
 | `role` | A role's slug | Launches a session of the project's on-demand role. A standing role is `400 invalid` (the owner starts it); a role the project lacks `404 not_found`; one with `coordinator_may_start` false `403 forbidden` for a coordinator |
-| `for_lane` | A lane ID or handle | The session whose work the launch serves: a live or ended session of the project (`404 not_found` otherwise); resolves provider `other`, and the approval and the opening prompt name it |
+| `for_lane` | A lane ID or handle | The session whose work the launch serves: a live or ended session of the project (`404 not_found` otherwise); resolves provider `other`, and the approval and the opening prompt name it. Its resolved lane ID is retained in console-only launch metadata and returned as optional `for_lane` in owner session views for radar team links |
 
 With `role`, the home, mode, provider, model and machine come from the role unless the call names them, subject to `coordinator_chooses` above for coordinator provider and model overrides; `repository`, `directory`, `branch` and `issue_ref` are `400 invalid` beside it, and `folder` and `folders` add to the role's. A launch without `role` launches a worker, as before. The coordinator's checks run in this order: it is a live coordinator (`403 forbidden`), the project is not at `manual` (`403 forbidden`), paused or under hands-off (`409 paused`), the role (above), the machine and its `atcd` (`409 roles_unsupported`), the options, the [limits](#limits), then the autonomy level. A supervised approval stores the role and `for_lane` in its request, and approving launches the role session; the inbox message says "a <provider> <role> session" for the role.
 

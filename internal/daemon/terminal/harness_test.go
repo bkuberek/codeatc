@@ -27,6 +27,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/fakeagent"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // fakeCLIPath is the fake provider CLI, built once for the tests of this package.
@@ -400,9 +401,7 @@ func mustLink(t *testing.T, target, link string) {
 func (r *rig) close() {
 	r.cancel()
 	r.handler.Wait()
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	_ = r.console.KillServer(ctx)
+	tmuxtest.Stop(r.t, tmuxtest.Socket("/tmp", r.socket))
 	_ = os.Remove(filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), r.socket))
 	_ = os.RemoveAll(filepath.Dir(r.home))
 }

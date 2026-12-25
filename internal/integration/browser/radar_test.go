@@ -275,7 +275,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if size.name == "short-landscape" {
 					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
 					waitFor(`!document.querySelector('.radar-max') && document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().height >= 160`)
-					waitFor(`(() => { var f=document.querySelector('.radar-frame').getBoundingClientRect(), s=document.querySelector('.radar-scope').getBoundingClientRect(); return f.height >= 52+s.height; })()`)
+					waitFor(`(() => { var f=document.querySelector('.radar-frame').getBoundingClientRect(), s=document.querySelector('.radar-scope').getBoundingClientRect(); return f.height >= s.height; })()`)
 					read(`document.querySelector('.radar-panel').scrollIntoView({block:'center'}), ''`)
 					shoot("-normal-short-details")
 					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
@@ -293,7 +293,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
 				waitFor(`document.querySelector('.radar-panel-wide') ? document.querySelector('.radar-items').open : !document.querySelector('.radar-items').open`)
 
-				waitFor(`(() => { var a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(); return a.bottom <= s.top; })()`)
+				waitFor(controlsOnScope)
 				shoot("-collapsed")
 				if size.mobile {
 					read(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') === 'true') b.click(); return ''; })()`)
@@ -367,7 +367,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					t.Errorf("the full-screen button says %q", got)
 				}
 				waitFor(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'false'`)
-				waitFor(`(() => { var a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(); return a.bottom <= s.top; })()`)
+				waitFor(controlsOnScope)
 				waitFor(`Array.from(document.querySelectorAll('.radar-actions button')).every(b => { var r = b.getBoundingClientRect(); return b.getAttribute('aria-label') && b.title && r.width >= (matchMedia('(pointer: coarse)').matches ? 44 : 38) && r.height >= (matchMedia('(pointer: coarse)').matches ? 44 : 38); })`)
 				waitFor(`!document.querySelector('.radar-below') || (() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel'); return s.bottom <= innerHeight && (p.hidden || p.getBoundingClientRect().height >= 160); })()`)
 				waitFor(`document.querySelector('.radar-scope').getBoundingClientRect().width >= 240`)
@@ -378,7 +378,9 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if size.mobile {
 					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
 					waitFor(`document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().width > 200`)
-					waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return document.querySelector('.radar-below') && p.top >= s.bottom && p.bottom <= innerHeight && p.height > 0; })()`)
+					// Expanded controls may leave room for a drawer rather than a below-scope panel.
+					waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.height > 0 && (document.querySelector('.radar-below') ? p.top >= s.bottom && p.bottom <= innerHeight : !!document.querySelector('.radar-drawer')); })()`)
+					waitFor(toolbarClearOfCaption)
 					shoot("-full-panel")
 					read(`document.querySelector('.radar-toolbar-toggle').click(), ''`)
 					waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)

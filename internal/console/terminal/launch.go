@@ -103,6 +103,8 @@ type LaunchRequest struct {
 	// CoordinatorScope holds the add_dirs to the project's checkouts and worktrees on the machine: the launch is a
 	// coordinator's. No body sets it.
 	CoordinatorScope bool `json:"-"`
+	// ServedLaneID is resolved by the role launcher and stays in console-only metadata.
+	ServedLaneID string `json:"-"`
 	// resumedFrom is the ended observed lane a Resume here launch continues: the new lane is driven, and its
 	// generation 1 starts with the reason resume.
 	resumedFrom string
@@ -122,10 +124,11 @@ type LaunchRequest struct {
 // storedSpec is what the console stores as a session's launch_spec: the launch item atcd reads from desired state,
 // and the opening prompt, the last non-empty prompt a launch or relaunch of the lane brought (terminal.md, "Resuming
 // a conversation"). A resume that sends no prompt keeps it, so a later plain relaunch sends the task again. Desired
-// state decodes the spec into a protocol.LaunchItem, so atcd never reads opening_prompt.
+// state decodes the spec into a protocol.LaunchItem, so atcd never reads opening_prompt or for_lane.
 type storedSpec struct {
 	protocol.LaunchItem
 	OpeningPrompt string `json:"opening_prompt,omitempty"`
+	ForLane       string `json:"for_lane,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -142,7 +145,7 @@ type Launched struct {
 
 // Launch accepts a managed launch: it checks the request, works out the directory, branch and base the launch
 // uses, stores the pending session with the item atcd will read from desired state, and wakes the machine. It is
-// idempotent on LaunchID. The limits and approvals of coordinators are checked by the caller before this.
+// idempotent on LaunchID. The final limits run inside CreateLaunch's transaction.
 func (m *Module) Launch(ctx context.Context, req LaunchRequest, by store.Actor) (Launched, error) {
 	st := m.routes.Store()
 	machine, project, err := m.resolve(ctx, req)
@@ -180,6 +183,7 @@ func (m *Module) Launch(ctx context.Context, req LaunchRequest, by store.Actor) 
 	if err != nil {
 		return Launched{}, err
 	}
+	stored.Check = m.launchCheck(req.Safety, req.CoordinatorScope)
 	session, created, err := st.CreateLaunch(ctx, stored)
 	if err != nil {
 		return Launched{}, err
@@ -211,7 +215,9 @@ func (m *Module) Prepare(ctx context.Context, req LaunchRequest, by store.Actor)
 	if err != nil {
 		return store.LaunchRequest{}, err
 	}
-	return m.storeRequest(req, item, machine, project, by, overridden)
+	stored, err := m.storeRequest(req, item, machine, project, by, overridden)
+	stored.Check = m.launchCheck(req.Safety, req.CoordinatorScope)
+	return stored, err
 }
 
 // storeRequest is the store's form of a launch whose item is built: the pending session's row with the item as its
@@ -231,7 +237,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	if item.Prompt != "" && !req.promptIsNotice {
 		opening = item.Prompt
 	}
-	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening})
+	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID})
 	if err != nil {
 		return store.LaunchRequest{}, err
 	}
@@ -556,4 +562,35 @@ func (m *Module) postLaunch(w http.ResponseWriter, r *http.Request, owner consol
 		"generation": s.Generation, "expires_at": deref(s.LaunchExpiresAt), "created": launched.Created,
 	})
 	return nil
+}
+
+// launchCheck uses only transaction queries for capacity and policy reads.
+func (m *Module) launchCheck(safety Safety, coordinator bool) func(context.Context, *store.Queries, *store.LaunchRequest) error {
+	return func(ctx context.Context, q *store.Queries, r *store.LaunchRequest) error {
+		machine, err := q.GetMachine(ctx, r.MachineID)
+		if err != nil {
+			return err
+		}
+		project, err := q.GetProject(ctx, r.ProjectID)
+		if err != nil {
+			return err
+		}
+		blocks, err := m.guardWith(ctx, q, safety, machine, project, r.Role)
+		if err != nil {
+			return err
+		}
+		if m.launchLimits != nil {
+			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, coordinator); err != nil {
+				return err
+			}
+		}
+		r.Override, r.Overridden = len(blocks) > 0, blocks
+		var spec storedSpec
+		if err := json.Unmarshal(r.Spec, &spec); err != nil {
+			return err
+		}
+		spec.OwnerOverride = r.Override
+		r.Spec, err = json.Marshal(spec)
+		return err
+	}
 }

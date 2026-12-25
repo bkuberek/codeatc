@@ -30,6 +30,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 const (
@@ -570,7 +571,7 @@ func (m *machine) stop() {
 	m.cancel()
 	m.wg.Wait()
 	m.handler.Wait()
-	exec.Command("tmux", "-L", m.socket, "kill-server").Run() //nolint:errcheck // the server may be gone already
+	tmuxtest.Stop(m.e.t, tmuxtest.Socket("/tmp", m.socket))
 	_ = os.Remove(filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), m.socket))
 	_ = os.RemoveAll(filepath.Dir(m.home))
 	m.cancel = nil
@@ -806,7 +807,7 @@ func newOwnerServer(t *testing.T, script string) *ownerServer {
 	s := &ownerServer{t: t, socket: "lab-test-owner-" + fmt.Sprint(os.Getpid()) + "-" + fmt.Sprint(time.Now().UnixNano()%1_000_000)}
 	s.path = filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), s.socket)
 	t.Cleanup(func() {
-		_ = s.tmux("kill-server").Run()
+		tmuxtest.Stop(t, s.path)
 		_ = os.Remove(s.path)
 	})
 	if out, err := s.tmux("new-session", "-d", "-s", "byhand", "-x", "100", "-y", "30", "/bin/sh", "-c", script).CombinedOutput(); err != nil {

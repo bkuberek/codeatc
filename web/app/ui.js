@@ -171,6 +171,21 @@
     });
   }
 
+  function clearInputMessage(result) {
+    return result.cleared ? 'Cleared: ' + result.cleared : 'Input is empty.';
+  }
+
+  // Session pages and radar cards use the same confirmation and API response contract.
+  function clearInputDialog(session) {
+    return form({ title: 'Clear input', submit: 'Clear input', intro: 'Discard unsent text only while this session is idle. Avoid typing until it finishes.',
+      confirmText: session.kind === 'observed' ? { label: 'Type the machine name (' + session.machine_name + ') to confirm', expect: session.machine_name } : null,
+      onSubmit: function () { return root.LabAPI.clearInput(session.lane_id, session.kind === 'observed'); }
+    }).then(function (result) {
+      if (result) toast(clearInputMessage(result));
+      return result;
+    });
+  }
+
   // notice shows a message with one button, for a secret that is shown once.
   function notice(title, content) {
     return new Promise(function (resolve) {
@@ -345,7 +360,7 @@
 
   var ACTION_ICONS = {
     Settings: 'settings', Edit: 'edit', Rename: 'edit', 'Rename handle': 'edit', Delete: 'trash', Remove: 'trash',
-    'Remove worktree': 'trash', Stop: 'stop', 'Stop workers': 'stop', Refresh: 'refresh', 'Refresh work': 'refresh',
+    'Remove worktree': 'trash', 'Clear input': 'trash', Stop: 'stop', 'Stop workers': 'stop', Refresh: 'refresh', 'Refresh work': 'refresh',
     Message: 'inbox', 'Message this session': 'inbox', Terminal: 'terminal', Pane: 'panel', 'Pane view': 'panel',
     Files: 'files', Browse: 'files', 'Open in Files': 'files', '← Files': 'back', Close: 'close', Back: 'back',
     'Add repository': 'add', 'Add folder': 'add', 'Add role': 'add', 'Add a state': 'add', 'Add a directory': 'add',
@@ -516,7 +531,7 @@
   }
 
   root.LabUI = {
-    action: action, setAction: setAction,
+    action: action, setAction: setAction, clearInputDialog: clearInputDialog, clearInputMessage: clearInputMessage,
     toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,

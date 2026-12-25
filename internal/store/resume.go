@@ -70,7 +70,7 @@ func (q *Queries) CountWorkerLaunchesSince(ctx context.Context, projectID string
 
 const countWorkerLaunchesSQL = `SELECT count(*) FROM session_generations g JOIN sessions s ON s.lane_id = g.lane_id
 WHERE g.started_at >= $2 AND g.start_reason IN ('initial', 'resume', 'relaunch')
-  AND s.project_id = $1 AND s.role NOT IN ('coordinator', 'driven') AND s.kind = 'managed'`
+  AND s.project_id = $1 AND s.role NOT IN ('coordinator', 'driven') AND s.kind = 'managed' AND s.parent_lane_id IS NULL`
 
 // GetGeneration is one generation of a lane.
 func (q *Queries) GetGeneration(ctx context.Context, laneID string, generation int) (GenerationRow, error) {

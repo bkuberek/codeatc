@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // requireTmux skips a test, with a clear reason, when tmux is not installed. CI installs it.
@@ -37,15 +38,7 @@ func newConsole(t *testing.T) *tmux.Console {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		if err := console.KillServer(ctx); err != nil {
-			t.Errorf("kill the test server %s: %v", name, err)
-		}
-		// A server that ends leaves its socket file behind, and a test must leave nothing.
-		_ = os.Remove(socketFile(name))
-	})
+	tmuxtest.Own(t, socketFile(name))
 	return console
 }
 

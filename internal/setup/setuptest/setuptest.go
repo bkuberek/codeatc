@@ -12,10 +12,13 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // Sandbox is a throwaway machine for setup: everything setup writes goes below Dir.
 type Sandbox struct {
+	t testing.TB
 	// Dir holds everything else. It is short, because a Unix socket's path is at most 103 bytes on macOS.
 	Dir string
 	// Home is HOME, with XDG_CONFIG_HOME, XDG_DATA_HOME and XDG_STATE_HOME in it.
@@ -47,7 +50,7 @@ func New(t testing.TB) *Sandbox {
 		t.Fatal(err)
 	}
 	s := &Sandbox{
-		Dir: dir, Home: filepath.Join(dir, "home"), Fakes: FakesDir(), Tools: filepath.Join(dir, "tools"),
+		t: t, Dir: dir, Home: filepath.Join(dir, "home"), Fakes: FakesDir(), Tools: filepath.Join(dir, "tools"),
 		TmuxDir: filepath.Join(dir, "tmux"), RuntimeDir: filepath.Join(dir, "run"),
 		SystemdState: filepath.Join(dir, "systemd"), LaunchdState: filepath.Join(dir, "launchd"),
 	}
@@ -167,6 +170,6 @@ func (s *Sandbox) StopAll() {
 	}
 	sockets, _ := filepath.Glob(filepath.Join(s.TmuxDir, "tmux-*", "*"))
 	for _, socket := range sockets {
-		killTmux(socket)
+		tmuxtest.Stop(s.t, socket)
 	}
 }

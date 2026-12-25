@@ -83,6 +83,10 @@ Who moves a message: the console creates it (`queued`), expires it (`expired`, `
 
 Desired state offers a machine its messages that are `queued` or `at_worker`, so that an `atcd` that restarts after it took a message and before it handed it off is offered the message again. A message leaves the list when `atcd`'s report moves it on. `atcd` writes each step of a message to its journal before it reports the step, and a message it handed off is not delivered again. The one exception is an `atcd` that stops in the instant between the provider taking a message and the journal's record of it: it delivers that message twice, and the ID in the wrapper lets the recipient tell.
 
+Retry tests advance a controlled clock only after observing failed attempts, so scheduling delays cannot consume the entire retry window before the test repairs a route.
+
+The Sessions radar consumes the existing `message.changed` event metadata for temporary radio lines ([console-api.md](./console-api.md#the-radar)). It reads no message body or thread for this feature. Each recipient row of a broadcast supplies one line; the client deduplicates lifecycle updates by message ID and ignores messages created more than four seconds ago.
+
 ## What the recipient sees
 
 `atcd` wraps every body so an agent can tell a peer message from the owner:

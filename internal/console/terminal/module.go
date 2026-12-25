@@ -20,8 +20,9 @@ import (
 
 // Module is the terminal feature. Build one with New and list it among the console's modules.
 type Module struct {
-	queueLaunch func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)
-	expiries    chan store.Terminal
+	launchLimits func(context.Context, *store.Queries, store.Project, store.Machine, string, string, bool) error
+	queueLaunch  func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)
+	expiries     chan store.Terminal
 
 	opts options
 
@@ -94,6 +95,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner(protocol.PatternAttach, m.attach, console.Streaming())
 	r.Owner("GET "+protocol.PanePath, m.paneStream, console.Streaming())
 	r.Owner("POST "+protocol.PaneInputPath, m.paneInput)
+	r.Owner("POST /v1/panes/{lane_id}/clear", m.clearInput)
 	r.Owner("GET "+protocol.PaneScrollbackPath, m.paneScrollback)
 	r.Owner("POST "+PathLaunches, m.postLaunch)
 	r.Owner("POST "+PathStop, m.postStop)
@@ -169,4 +171,9 @@ func clearDeadlines(w http.ResponseWriter) {
 // SetQueueLaunch connects the coordinators queue to the browser launch route during registration.
 func (m *Module) SetQueueLaunch(fn func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)) {
 	m.queueLaunch = fn
+}
+
+// SetLaunchLimits installs the project and role policy checked inside every launch transaction.
+func (m *Module) SetLaunchLimits(fn func(context.Context, *store.Queries, store.Project, store.Machine, string, string, bool) error) {
+	m.launchLimits = fn
 }

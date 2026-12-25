@@ -155,7 +155,7 @@ func (rec *recorder) count() int {
 // happened into its own page; in a frame it then navigates its frame to an owner route.
 const probe = `<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>probe</title></head>
-<body><pre id="results">pending</pre>
+<body><pre id="results">pending</pre><button id="navigate">Navigate frame</button>
 <form id="f" method="POST" action="/v1/hands-off"><input name="on" value="true"></form>
 <script>
 (async function () {
@@ -188,7 +188,7 @@ const probe = `<!DOCTYPE html>
   rec('form', function () { document.getElementById('f').submit(); return 'submitted'; });
   document.getElementById('results').textContent = JSON.stringify(r);
   document.body.setAttribute('data-done', '1');
-  if (framed) { setTimeout(function () { location.href = '/v1/sessions'; }, 1500); }
+  if (framed) { document.getElementById('navigate').onclick = function () { location.href = '/v1/sessions'; }; }
 })();
 </script></body></html>`
 
@@ -347,7 +347,7 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 		t.Fatalf("the card's frame: %v", err)
 	}
 	w.check(w.frameResults(ctx), true)
-	// Wait for the probe's delayed navigation to reach the server, rather than a fixed sleep.
+	// Wait for the probe's requested navigation to reach the server, rather than a fixed sleep.
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	waiting := true
@@ -456,7 +456,11 @@ func (w *world) frameResults(ctx context.Context) map[string]outcome {
 			}
 			cancel()
 			if err == nil {
-				return decode(t, raw)
+				results := decode(t, raw)
+				if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#navigate"), chromedp.FromNode(nodes[0]))); err != nil {
+					t.Fatal(err)
+				}
+				return results
 			}
 		}
 		time.Sleep(200 * time.Millisecond)
@@ -477,7 +481,11 @@ func (w *world) readTarget(ctx context.Context, info *target.Info) map[string]ou
 	if err != nil {
 		w.t.Fatalf("read the frame's results: %v", err)
 	}
-	return decode(w.t, raw)
+	results := decode(w.t, raw)
+	if err := chromedp.Do(frame, chromedp.Click(chromedp.CSS("#navigate"))); err != nil {
+		w.t.Fatal(err)
+	}
+	return results
 }
 
 // stillAt fails unless the console's page is still open in its own tab, at url: the browser still lists the page's

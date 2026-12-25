@@ -94,6 +94,8 @@ The console checks every `atc_launch` against the project's limits and refuses w
 | Concurrent workers per machine, all projects | The machine's `worker_cap`, else the `default_worker_cap` setting (2 by default); from release A7 it counts role sessions too ([roles.md](./roles.md#limits)) |
 | Launches per project | `launches_per_hour` of the project, 12 by default; 0 is no limit (Settings: "Launches per hour") |
 
+Every launch path (live launch, relaunch, approval, schedule, and queue runner) checks its applicable limits in the same serialized write transaction that creates the pending session or next generation. The transaction takes the events lock before reading counts, and reads machine, project, and role settings again there. Pending sessions count as live. A successful retry of an existing launch ID returns that session before checking capacity again. A refusal creates no session, generation, launch event, desired revision, or approval decision. The existing owner exemptions, explicit owner overrides, and schedule gates still apply; serialization does not add limits to paths exempt from them.
+
 Each refusal goes back to the coordinator as an error it can act on, for example by waiting or choosing another machine.
 
 These limits bind coordinators. Two kinds are mixed in the table. The machine safeties (the machines the project may use, memory, capacity and the cap of workers per machine, which counts workers and so never blocks a coordinator or a Resume here lane) also apply to the owner's launches from the browser, which the owner can override with a warning ([terminal.md](./terminal.md#owner-override)). The project's policy (concurrent workers in the project, launches per hour, the subscription ceiling) binds coordinators only: the owner's own launches, from the browser or through `atc`, are bound by none of it, and neither by a kill switch. A coordinator, an approval, `atc` and a schedule never launch over a safety: asking to is `403 forbidden`.
@@ -274,6 +276,8 @@ Settings offers **Preview brief**, showing the rendered brief from saved setting
 
 Each switch writes its event with the owner as actor (`project.paused`, `project.resumed`, `project.workers_stopped`, `console.hands_off_changed`), whether flipped in the console or through `atc`. `project.resumed` and `console.hands_off_changed` with `on` false come only from the console's owner routes.
 
+The Sessions radar reflects these switches without changing them: hands-off makes its sweep red; paused projects dim their blips and show a pause mark. Its team links use a worker's launching coordinator and an on-demand role's served lane. The served lane's resolved ID is kept in console-only launch metadata, retained on relaunch, and returned as optional `for_lane` in session views ([console-api.md](./console-api.md#the-radar)). No migration or new daemon capability is needed.
+
 ## Approval notification attention
 
 A newly pending approval creates notification jobs in its transaction. The foreground approval detail acknowledges attention independently of approve/deny state. The associated inbox message is excluded from ordinary message alerts. Seen or finalized approvals never send on a subsequent dispatch or retry; [notifications.md](./notifications.md) defines delivery.
@@ -282,3 +286,9 @@ A newly pending approval creates notification jobs in its transaction. The foreg
 
 - The exact Beads claim command in the installed version.
 - Whether coordinators also handle pull request review comments from GitHub, or the owner relays them.
+
+## Clearing a worker's input
+
+Clear input is off in v0.13.0 while X6 review remains open. The console release switch defaults to off: clear requests return HTTP `409` with code `feature_disabled` and message "Clear input is not available in this release", before opening a pane or sending any keys. Session payloads expose `clear_input: false`; the session page, terminal page, and radar card omit Clear input controls. CLI `--clear` and MCP `clear: true` report the refusal. The guarded implementation and direct tmux tests remain for a later release to enable after review.
+
+`atc command <worker> --clear` and `atc_command {lane_id, clear: true}` clear a worker's unsent input, independently of the `/clear` conversation command. They take no command, instructions, `when_idle`, or timeout. The same coordinator, project, worker, autonomy, pause, and hands-off checks as `atc_command` apply. Clearing the coordinator itself is refused. Only an idle worker qualifies. The guarded clear path and its truncated `cleared` reply are defined in [terminal.md](./terminal.md#clear-input); it never sends Enter or changes the generation.

@@ -13,6 +13,7 @@ import (
 	"github.com/creack/pty"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // twoServers is a new and an old console server on disposable sockets, with a session on each: "atc-own" on the new
@@ -26,13 +27,13 @@ func twoServers(t *testing.T) (*consoles, string, string) {
 	suffix := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano()%1_000_000)
 	newSocket, oldSocket := "cxn-"+suffix, "cxo-"+suffix
 	for _, s := range []struct{ socket, name string }{{newSocket, "atc-own"}, {oldSocket, "lab-adopted"}} {
+		tmuxtest.Own(t, tmuxtest.Socket("", s.socket))
 		out, err := exec.Command("tmux", "-f", "/dev/null", "-L", s.socket, "new-session", "-d", "-x", "100", "-y", "30",
 			"-s", s.name, "sh", "-c", `trap "" TERM; exec cat`).CombinedOutput()
 		if err != nil {
 			t.Fatalf("start %s: %v %s", s.socket, err, out)
 		}
-		socket := s.socket
-		t.Cleanup(func() { _ = exec.Command("tmux", "-L", socket, "kill-server").Run() })
+
 	}
 	if out, err := exec.Command("tmux", "-L", oldSocket, "set-option", "-t", "lab-adopted", "@lab_lane", "L1").CombinedOutput(); err != nil {
 		t.Fatalf("set the lane: %v %s", err, out)

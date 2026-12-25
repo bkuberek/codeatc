@@ -5,6 +5,8 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
+	"strings"
 	"testing"
 	"time"
 
@@ -106,7 +108,17 @@ func TestTheDetachKeyEndsTheClientCleanly(t *testing.T) {
 		n, _ := console.Clients(t.Context(), "lab-detach")
 		return n == 1
 	})
-	client.send(t, "\x02d")
+	// Client registration can precede terminal readiness. Observe tmux accepting
+	// the prefix before sending its detach binding; retry a prefix lost in setup.
+	waitFor(t, "the client to accept its prefix", func() bool {
+		out, err := exec.CommandContext(t.Context(), "tmux", "-L", console.SocketName(), "list-clients", "-t", "=lab-detach:", "-F", "#{client_prefix}").Output()
+		if err == nil && strings.TrimSpace(string(out)) == "1" {
+			return true
+		}
+		client.send(t, "\x02")
+		return false
+	})
+	client.send(t, "d")
 	if err := client.wait(t); err != nil {
 		t.Errorf("the detach key ended the client with %v", err)
 	}

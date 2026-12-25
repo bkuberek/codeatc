@@ -1,0 +1,4 @@
+{
+  "args": ["/opt/bin/claude", "--print", "ATC_LANE_ID=argument", "ATC_PROJECT=argument", "ATC_ROLE=argument", "", "Inspect\nATC_LANE_ID=argument"],
+  "environment": ["HOME=/home/user", "IGNORED=placeholder", "ATC_LANE_ID=01JF4000000000000000000001", "ATC_PROJECT=example", "ATC_ROLE=reviewer"]
+}

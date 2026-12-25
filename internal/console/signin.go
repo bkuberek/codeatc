@@ -81,13 +81,10 @@ func (c *Console) refuseSignIn(w http.ResponseWriter, r *http.Request, owner Own
 	}
 	defer c.signIn.done(source)
 	c.log.Warn("sign-in refused", "login", owner.Login, "delay", delay.String())
-	timer := time.NewTimer(delay)
-	defer timer.Stop()
-	select {
-	case <-r.Context().Done():
-		return r.Context().Err()
-	case <-timer.C:
+	if err := c.opts.signInWait(r.Context(), delay); err != nil {
+		return err
 	}
+
 	if form {
 		c.writePage(w, http.StatusUnauthorized, signInPage, signInData{Failed: true})
 		return nil
@@ -281,3 +278,14 @@ var homePage = template.Must(template.New("home").Parse(pageHead + `
 {{else}}<tr><td colspan="5" class="dim">No live session.</td></tr>{{end}}
 </table></div>
 </body></html>`))
+
+func waitSignIn(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}

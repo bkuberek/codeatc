@@ -78,6 +78,13 @@
     var modeButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Read-only' });
     var reconnectButton = UI.action('button', { class: 'btn small hidden', type: 'button', text: 'Reconnect' });
     var copyButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Copy', title: 'Copy the selection, or the text tmux copied last' });
+    var clearButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Clear input', onclick: function () {
+      if (readOnly || !session) { say('Take control before clearing input.', 'bad'); return; }
+      clearButton.disabled = true;
+      API.clearInput(session.lane_id, session.kind === 'observed' && confirmed).then(function (r) {
+        say(UI.clearInputMessage(r));
+      }, function (e) { say(UI.messageOf(e), 'bad'); }).finally(function () { clearButton.disabled = false; });
+    } });
     var selectButton = h('button', { class: 'btn small', type: 'button', text: 'History', title: "Scroll and select the session's history as text" });
     var termEl = h('div', { class: 'term-screen' });
     var keysEl = h('div', { class: 'keys term-keys' });
@@ -91,7 +98,7 @@
     host.appendChild(termEl);
     host.appendChild(keysEl);
 
-    if (terminalID) paneLink.classList.add('hidden');
+    if (terminalID) { paneLink.classList.add('hidden'); clearButton.classList.add('hidden'); }
     if (!lane && !terminalID) { status.textContent = 'No session named.'; return; }
 
     var session = null;
@@ -116,6 +123,7 @@
     var fit = new root.FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(termEl);
+    root.LabTermLinks.install(term, termEl, function (url, target, features) { return root.open(url, target, features); });
     // The WebGL renderer draws a full-screen redraw (tmux scrolling its history) far faster than the DOM one, which
     // matters most on a phone. Without WebGL, or when the GPU drops the context, the DOM renderer carries on.
     if (root.WebglAddon) {
@@ -769,6 +777,7 @@
 
     API.sessionDetail(lane).then(function (r) {
       session = r.session;
+      if (session.clear_input === true) modeButton.before(clearButton);
       loadMachine(session.machine_id);
       backLink.setAttribute('href', '/' + U.sessionHref(session));
       paneLink.setAttribute('href', '/' + U.sessionPaneHref(session));

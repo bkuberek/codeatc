@@ -136,7 +136,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		Repository: cmpOr(req.Repository, last.Project.Repository), Mode: last.Mode, Directory: last.Directory, IssueRef: last.Issue(), Prompt: opening, Model: last.Model, Effort: last.Effort,
 		PermissionMode: last.PermissionMode, CoordinatorLaneID: last.CoordinatorLaneID, ExpiresInMs: req.ExpiresInMs,
 		AddDirs: last.AddDirs, CodexConfig: last.CodexConfig, CoordinatorScope: req.CoordinatorScope,
-		openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
+		ServedLaneID: spec.ForLane, openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
 		repeat: &launchFolders{folder: last.Folder, folders: last.Folders},
 	}
 	if s.Role == store.RoleDriven {
@@ -216,6 +216,14 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, AddDirs: addDirs, CodexConfig: codexConfig,
 		ResumeSkipped: req.ResumeSkipped, ContextPct: req.ContextPct, ScheduleID: req.ScheduleID,
 		Override: stored.Override, Overridden: stored.Overridden,
+	}
+	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
+		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: deref(s.ProjectID), Provider: s.Provider, Role: s.Role, Spec: r.Spec}
+		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
+			return err
+		}
+		r.Spec, r.Override, r.Overridden = check.Spec, check.Override, check.Overridden
+		return nil
 	}
 	return out, nil
 }

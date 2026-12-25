@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -177,8 +178,17 @@ func (w *workWorld) seed(checkout string) {
 // labd serves every work relay desired state names, with the real reader, until the test ends.
 func (w *workWorld) labd(ctx context.Context) {
 	served := map[string]bool{}
+	finished := make(chan string, 64)
 	go func() {
 		for ctx.Err() == nil {
+			for draining := true; draining; {
+				select {
+				case id := <-finished:
+					delete(served, id)
+				default:
+					draining = false
+				}
+			}
 			d, err := w.client.Desired(ctx, w.machine.Epoch, 0)
 			if err != nil && ctx.Err() == nil {
 				w.t.Logf("labd: desired state: %v", err)
@@ -188,13 +198,19 @@ func (w *workWorld) labd(ctx context.Context) {
 					if item.Kind != protocol.RelayWork || served[item.RelayID] {
 						continue
 					}
-					served[item.RelayID] = true
 					conn, err := w.client.DialRelay(ctx, w.machine.Epoch, item.RelayID)
 					if err != nil {
 						w.t.Logf("labd: relay: %v", err)
 						continue
 					}
+					served[item.RelayID] = true
 					go func() {
+						defer func() {
+							select {
+							case finished <- item.RelayID:
+							case <-ctx.Done():
+							}
+						}()
 						defer func() { _ = conn.CloseNow() }()
 						labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
 							return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})
@@ -455,13 +471,32 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				other = "board"
 			}
 			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
-			if err := chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond)); err != nil {
-				t.Fatal(err)
+			if other == "board" {
+				wait(".work-board")
+			} else {
+				wait(".work-list")
 			}
 			if again := read(); again.Mode != other || again.Sideways {
 				t.Errorf("after switching to %s: %+v", other, again)
-			} else if other == "board" && !slices.Equal(again.Columns[:6], []string{"Backlog 2", "To do 2", "In progress 1", "Blocked 1", "In review 1", "Done 1"}) {
-				t.Errorf("columns = %q", again.Columns)
+			} else if other == "board" {
+				// State totals are unchanged when the board repeats its columns for each lane.
+				totals := map[string]int{}
+				for _, column := range again.Columns {
+					split := strings.LastIndexByte(column, ' ')
+					if split < 0 {
+						t.Fatalf("column has no count: %q", column)
+					}
+					count, err := strconv.Atoi(column[split+1:])
+					if err != nil {
+						t.Fatal(err)
+					}
+					totals[column[:split]] += count
+				}
+				for name, want := range map[string]int{"Backlog": 2, "To do": 2, "In progress": 1, "Blocked": 1, "In review": 1, "Done": 1, "Unknown": 1} {
+					if totals[name] != want {
+						t.Errorf("%s total = %d, want %d", name, totals[name], want)
+					}
+				}
 			}
 			if other == "board" {
 				checkBoard()
@@ -531,7 +566,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
 			eval(`document.querySelector('.radar-full').click()`)
 			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
-			waitFor(`(() => { var a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(); return a.bottom <= s.top; })()`)
+			waitFor(controlsOnScope)
 			if size.mobile {
 				eval(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); })()`)
 				waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.top >= s.bottom && p.height > 0 && p.bottom <= innerHeight; })()`)

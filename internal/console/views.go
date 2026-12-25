@@ -49,6 +49,7 @@ type MachineView struct {
 	RevokedAt          *int64 `json:"revoked_at"`
 	// LiveSessions counts the machine's sessions that have not ended.
 	LiveSessions int `json:"live_sessions"`
+	LiveWorkers  int `json:"live_workers"`
 	// Warnings are the machine warnings of the last report (metrics.md, "Console dashboard fields").
 	Warnings []string `json:"warnings"`
 	// Report is the last heartbeat report and Manifest the last session-open manifest, as stored.
@@ -87,10 +88,16 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 	return v
 }
 
+// ClearInputEnabled is the release switch; enable only after X6 review completes.
+const ClearInputEnabled = false
+
 // SessionView is a session as the owner API shows it. Unreachable, Stalled and Freshness are derived on read, and
 // none of them is stored (architecture.md, "Sessions and identifiers"). It leaves out the launch spec, which holds
 // the opening prompt.
 type SessionView struct {
+	ClearInput        bool    `json:"clear_input"`
+	ParentLaneID      *string `json:"parent_lane_id"`
+	ParentHandle      *string `json:"parent_handle"`
 	LaneID            string  `json:"lane_id"`
 	Handle            string  `json:"handle"`
 	MachineID         string  `json:"machine_id"`
@@ -107,6 +114,7 @@ type SessionView struct {
 	ProviderSessionID *string `json:"provider_session_id"`
 	LaunchID          *string `json:"launch_id"`
 	CoordinatorLaneID *string `json:"coordinator_lane_id"`
+	ForLane           string  `json:"for_lane,omitempty"`
 	TerminalKind      *string `json:"terminal_kind"`
 	TTY               *string `json:"tty"`
 	TmuxSocket        *string `json:"tmux_socket"`
@@ -184,7 +192,9 @@ func (v *SessionView) withContext(use store.ContextUse, ok bool) {
 // sessionView derives the view of a session on its machine at nowMs.
 func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionView {
 	v := SessionView{
-		LaneID: s.LaneID, Handle: s.Handle, MachineID: s.MachineID, MachineName: machine.Name, ProjectID: s.ProjectID,
+		ClearInput:   ClearInputEnabled,
+		ParentLaneID: s.ParentLaneID,
+		LaneID:       s.LaneID, Handle: s.Handle, MachineID: s.MachineID, MachineName: machine.Name, ProjectID: s.ProjectID,
 		Provider: s.Provider, Kind: s.Kind, Role: s.Role, State: s.State, StateReason: s.StateReason,
 		StateSource: s.StateSource, StateAt: s.StateAt, Generation: s.Generation,
 		ProviderSessionID: s.ProviderSessionID, LaunchID: s.LaunchID, CoordinatorLaneID: s.CoordinatorLaneID,
@@ -219,6 +229,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 	}
 	if len(s.LaunchSpec) > 0 {
 		var launched struct {
+			ForLane   string `json:"for_lane"`
 			Mode      string `json:"mode"`
 			Directory string `json:"directory"`
 			Project   struct {
@@ -227,6 +238,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 			} `json:"project"`
 		}
 		if json.Unmarshal(s.LaunchSpec, &launched) == nil {
+			v.ForLane = launched.ForLane
 			v.Repository = cmp.Or(launched.Project.Repository, launched.Project.Slug)
 			if launched.Mode == protocol.ModeDirectory && launched.Directory != "" && s.ProjectID != nil {
 				v.placeIn, v.launchRepository = launched.Directory, launched.Project.Repository

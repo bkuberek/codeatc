@@ -103,7 +103,11 @@ func (c *Console) machineViews(r *http.Request, includeRevoked bool) ([]MachineV
 		if err != nil {
 			return nil, err
 		}
-		views = append(views, machineView(m, live, settings))
+		v, err := c.machineWorkerView(r, m, live, settings)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
 	}
 	return views, nil
 }
@@ -130,8 +134,19 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 	if err != nil {
 		return err
 	}
-	protocol.WriteJSON(w, http.StatusOK, machineView(m, live, settings))
+	view, err := c.machineWorkerView(r, m, live, settings)
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, view)
 	return nil
+}
+
+func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings) (MachineView, error) {
+	view := machineView(machine, live, settings)
+	workers, err := c.st.CountSessions(r.Context(), store.SessionFilter{MachineID: machine.ID, Live: true, Kind: store.KindManaged, CapCounted: true})
+	view.LiveWorkers = workers
+	return view, err
 }
 
 // sessionViews lists sessions with the freshness of their machines applied.
@@ -156,10 +171,25 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
+	parentIDs := make([]string, 0)
+	for _, s := range sessions {
+		if s.ParentLaneID != nil {
+			parentIDs = append(parentIDs, *s.ParentLaneID)
+		}
+	}
+	parents, err := c.st.SessionHandles(r.Context(), parentIDs)
+	if err != nil {
+		return nil, err
+	}
 	now := c.nowMs()
 	views := make([]SessionView, 0, len(sessions))
 	for _, s := range sessions {
 		v := sessionView(s, byID[s.MachineID], now)
+		if s.ParentLaneID != nil {
+			if handle, ok := parents[*s.ParentLaneID]; ok {
+				v.ParentHandle = &handle
+			}
+		}
 		use, ok := contexts[s.LaneID]
 		v.withContext(use, ok)
 		views = append(views, v)
@@ -220,6 +250,13 @@ func (c *Console) getSessionDetail(w http.ResponseWriter, r *http.Request, _ Own
 		return err
 	}
 	views := []SessionView{sessionView(s, m, c.nowMs())}
+	if s.ParentLaneID != nil {
+		parent, err := c.st.GetSession(r.Context(), *s.ParentLaneID)
+		if err != nil {
+			return err
+		}
+		views[0].ParentHandle = &parent.Handle
+	}
 	use, ok := contexts[s.LaneID]
 	views[0].withContext(use, ok)
 	if err := c.placeDirectoryLaunches(r.Context(), views, map[string]store.Machine{m.ID: m}); err != nil {

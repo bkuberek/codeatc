@@ -183,7 +183,7 @@ func New(cfg Config) (*Engine, error) {
 		cfg.SelfPID = os.Getpid()
 	}
 	if cfg.Procs == nil {
-		cfg.Procs = proc.System()
+		cfg.Procs = proc.Production()
 	}
 	if cfg.FS == nil {
 		cfg.FS = OS{}

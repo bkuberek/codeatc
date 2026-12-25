@@ -151,6 +151,9 @@
     paneInput: function (lane, input, observed) {
       return post('/v1/panes/' + enc(lane) + '/input' + (observed ? '?confirm=observed' : ''), input);
     },
+    clearInput: function (lane, observed) {
+      return post('/v1/panes/' + enc(lane) + '/clear' + (observed ? '?confirm=observed' : ''), {});
+    },
     paneScrollback: function (lane, lines) { return get('/v1/panes/' + enc(lane) + '/scrollback', { lines: lines }); },
     attachURL: function (lane, p) {
       var scheme = root.location.protocol === 'https:' ? 'wss:' : 'ws:';

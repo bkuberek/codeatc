@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // shortDir is a directory with a short path: a Unix socket path is at most 103 bytes.
@@ -197,11 +198,9 @@ func TestViaTmuxTypesIntoAnIdlePaneOnly(t *testing.T) {
 		}
 		return strings.TrimSpace(string(got))
 	}
+	tmuxtest.Own(t, socket)
 	run("new-session", "-d", "-s", "idle", "-x", "200", "-y", "50", "sh "+script+" "+out)
-	t.Cleanup(func() {
-		cmd := exec.Command("tmux", "-S", socket, "kill-server")
-		_ = cmd.Run()
-	})
+
 	target := run("list-panes", "-t", "idle:", "-F", "#{session_name}:#{window_id}.#{pane_id}")
 
 	typer, err := observerFor("")(socket)

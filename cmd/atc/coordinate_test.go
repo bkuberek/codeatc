@@ -133,11 +133,15 @@ func startCoordLabd(t *testing.T) *coordLabd {
 			})
 			return
 		}
+		if in.Clear {
+			protocol.WriteError(w, protocol.NewError(protocol.CodeFeatureDisabled, "Clear input is not available in this release"))
+			return
+		}
 		if in.Command == protocol.CommandClear {
 			protocol.WriteError(w, protocol.NewError(protocol.CodeBusy, "lane:%s is working, not at its prompt: try once the worker is idle", in.LaneID))
 			return
 		}
-		protocol.WriteJSON(w, http.StatusOK, protocol.LabCommandReply{LaneID: resolvedLane(in.LaneID), Handle: handleOf(in.LaneID), Command: in.Command, Generation: 2})
+		protocol.WriteJSON(w, http.StatusOK, protocol.LabCommandReply{LaneID: resolvedLane(in.LaneID), Handle: handleOf(in.LaneID), Command: in.Command, Generation: 2, Clear: in.Clear, Cleared: "old draft"})
 	})
 	mux.HandleFunc("POST "+localapi.PathSwitch, func(w http.ResponseWriter, r *http.Request) {
 		var in protocol.LabSwitch
@@ -530,6 +534,28 @@ func TestProjectTextShowsReviewPolicy(t *testing.T) {
 		text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", ReviewPolicy: policy, MergePolicy: "coordinator_after_review"})
 		if !strings.Contains(text, "review       "+policy+"\n") {
 			t.Fatalf("review policy missing:\n%s", text)
+		}
+	}
+}
+
+func TestClearWorkerInputCLI(t *testing.T) {
+	f := startCoordLabd(t)
+	status, stdout, stderr := atc("command", "alpha-worker-1", "--clear")
+	if status != exitFailure || !strings.Contains(stderr, "Clear input is not available in this release") {
+		t.Fatalf("status=%d out=%s err=%s", status, stdout, stderr)
+	}
+	answers := mcpRun(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"alpha-worker-1","clear":true}}}`)
+	if text, isError := toolText(t, answers[0]); !isError || !strings.Contains(text, "Clear input is not available in this release") {
+		t.Fatalf("MCP clear refusal: %v %q", isError, text)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.commands) != 2 || !f.commands[0].Clear || f.commands[0].Command != "" {
+		t.Fatalf("commands=%+v", f.commands)
+	}
+	for _, args := range [][]string{{"command", "alpha-worker-1", "--clear", "/compact"}, {"command", "alpha-worker-1", "--clear", "--when-idle"}} {
+		if status, _, _ := atc(args...); status != exitUsage {
+			t.Fatalf("accepted %v", args)
 		}
 	}
 }

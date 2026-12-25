@@ -30,7 +30,7 @@ var copyLater = map[string]struct {
 	cols []string
 }{
 	"projects": {"id", []string{"home_repository_id"}},
-	"sessions": {"lane_id", []string{"coordinator_lane_id", "resumed_from_lane_id"}},
+	"sessions": {"lane_id", []string{"coordinator_lane_id", "resumed_from_lane_id", "parent_lane_id"}},
 	"messages": {"id", []string{"reply_to"}},
 }
 
