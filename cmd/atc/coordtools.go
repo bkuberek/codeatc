@@ -42,12 +42,13 @@ const (
 "mode":{"type":"string","enum":["graceful","kill"],"description":"graceful (the default) ends the process with SIGTERM, then SIGKILL after 10 seconds."}},
 "required":["lane_id"]}`
 	commandSchema = `{"type":"object","properties":{
+"clear":{"type":"boolean","description":"Clear idle worker input without Enter; takes no command, instructions, when_idle or timeout."},
 "lane_id":{"type":"string","description":"The worker to type at: its handle (such as codeatc-worker-3) or its lane ID, from atc_sessions or atc_launch."},
 "command":{"type":"string","enum":["/compact","/clear","/new","/rename"],"description":"/compact (Claude Code and Codex), /clear (Claude Code; on Codex it is /new), /new (Codex) or /rename (Claude Code: the instructions are the new name)."},
 "instructions":{"type":"string","description":"With /compact on Claude Code: what the summary should keep, one line of at most 1000 characters. With /rename: the new session name, at most 64 characters."},
 "when_idle":{"type":"boolean","description":"Queue the command if the worker is not at its prompt: its machine types it the moment the worker reaches its prompt, before any message waiting for it. One per worker; a newer one replaces it. Not with /rename."},
 "timeout":{"type":"string","description":"With when_idle: how long the command waits for the prompt, as a duration such as 45m or 2h; 30m by default, 1m to 24h."}},
-"required":["lane_id","command"]}`
+"required":["lane_id"],"oneOf":[{"required":["command"]},{"required":["clear"]}]}`
 	screenSchema = `{"type":"object","properties":{
 "lane_id":{"type":"string","description":"The worker to read: its handle (such as codeatc-worker-3) or its lane ID, from atc_sessions or atc_launch."},
 "lines":{"type":"integer","minimum":1,"maximum":300,"description":"How many lines of the bottom of the screen to read; 60 by default."}},
@@ -273,6 +274,9 @@ func launchText(r protocol.LabLaunchReply) string {
 // commandText says what a command typed. The reply names the worker's handle, when the console gives one, beside
 // its lane ID.
 func commandText(r protocol.LabCommandReply) string {
+	if r.Clear {
+		return fmt.Sprintf("cleared input of lane:%s: %q\n", r.LaneID, r.Cleared)
+	}
 	generation := fmt.Sprintf("generation %d", r.Generation)
 	if r.Handle != "" {
 		generation = "handle " + r.Handle + ", " + generation

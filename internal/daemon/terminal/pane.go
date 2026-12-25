@@ -169,7 +169,18 @@ func (h *Handler) servePaneRequests(ctx context.Context, conn *websocket.Conn, t
 		case frame := <-requests:
 			switch f := frame.(type) {
 			case protocol.Input:
-				h.answer(ctx, conn, f.ReqID, h.typeInto(ctx, term, f))
+				if f.Clear {
+					cleared, err := tmux.ClearInput(ctx, term.screen, term.keys)
+					if err != nil {
+						h.answer(ctx, conn, f.ReqID, err)
+					} else {
+						ack := protocol.NewAck(f.ReqID)
+						ack.Cleared = cleared
+						_ = sendFrame(ctx, conn, ack)
+					}
+				} else {
+					h.answer(ctx, conn, f.ReqID, h.typeInto(ctx, term, f))
+				}
 			case protocol.Scrollback:
 				h.sendScrollback(ctx, conn, term, f)
 			}

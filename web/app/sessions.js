@@ -642,6 +642,12 @@
       if (canAttach(s)) {
         actions.appendChild(UI.action('a', { class: 'btn primary', href: U.sessionTerminalHref(s), text: 'Terminal' }));
         actions.appendChild(UI.action('a', { class: 'btn', href: U.sessionPaneHref(s), text: 'Pane view' }));
+        actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Clear input', onclick: function () {
+          UI.form({ title: 'Clear input', submit: 'Clear input', intro: 'Discard unsent text only while this session is idle. Avoid typing until it finishes.',
+            confirmText: s.kind === 'observed' ? { label: 'Type the machine name (' + s.machine_name + ') to confirm', expect: s.machine_name } : null,
+            onSubmit: function () { return API.clearInput(s.lane_id, s.kind === 'observed'); }
+          }).then(function (r) { if (r) UI.toast(r.cleared ? 'Cleared: ' + r.cleared : 'Input is empty.'); });
+        } }));
       }
       if (s.state !== 'ended') {
         actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { messageDialog('lane:' + s.lane_id, U.sessionName(s)); } }));

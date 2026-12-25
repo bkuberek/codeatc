@@ -78,6 +78,13 @@
     var modeButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Read-only' });
     var reconnectButton = UI.action('button', { class: 'btn small hidden', type: 'button', text: 'Reconnect' });
     var copyButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Copy', title: 'Copy the selection, or the text tmux copied last' });
+    var clearButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Clear input', onclick: function () {
+      if (readOnly || !session) { say('Take control before clearing input.', 'bad'); return; }
+      clearButton.disabled = true;
+      API.clearInput(session.lane_id, session.kind === 'observed' && confirmed).then(function (r) {
+        say(r.cleared ? 'Cleared: ' + r.cleared : 'Input is empty.');
+      }, function (e) { say(UI.messageOf(e), 'bad'); }).finally(function () { clearButton.disabled = false; });
+    } });
     var selectButton = h('button', { class: 'btn small', type: 'button', text: 'History', title: "Scroll and select the session's history as text" });
     var termEl = h('div', { class: 'term-screen' });
     var keysEl = h('div', { class: 'keys term-keys' });
@@ -86,12 +93,12 @@
     var paneLink = UI.action('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane) + '/pane', text: 'Pane' });
     host.appendChild(h('div', { class: 'term-bar' },
       backLink, title, h('span', { class: 'grow' }), status,
-      selectButton, modeButton, reconnectButton,
+      selectButton, clearButton, modeButton, reconnectButton,
       paneLink));
     host.appendChild(termEl);
     host.appendChild(keysEl);
 
-    if (terminalID) paneLink.classList.add('hidden');
+    if (terminalID) { paneLink.classList.add('hidden'); clearButton.classList.add('hidden'); }
     if (!lane && !terminalID) { status.textContent = 'No session named.'; return; }
 
     var session = null;

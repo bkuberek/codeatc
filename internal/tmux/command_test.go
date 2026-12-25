@@ -157,6 +157,18 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 			}
 			wait(func() bool { data, _ := os.ReadFile(output); return string(data) == `"unsent draft"` })
 			wait(func() bool { s, _ := screen(ctx); return tmux.EmptyCommandPrompt(s) })
+			if err := typing(ctx, "discard this"); err != nil {
+				t.Fatal(err)
+			}
+			wait(func() bool { s, _ := screen(ctx); return strings.Contains(s, "discard this") })
+			cleared, err := tmux.ClearInput(ctx, screen, keys)
+			if err != nil || cleared != "discard this" {
+				t.Fatalf("cleared=%q err=%v", cleared, err)
+			}
+			dataBefore, _ := os.ReadFile(output)
+			if string(dataBefore) != `"unsent draft"` {
+				t.Fatal("clear sent Enter")
+			}
 			// The owner types between the first capture and the final verification.
 			captures := 0
 			racedScreen := func(ctx context.Context) (string, error) {

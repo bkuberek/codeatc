@@ -94,6 +94,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner(protocol.PatternAttach, m.attach, console.Streaming())
 	r.Owner("GET "+protocol.PanePath, m.paneStream, console.Streaming())
 	r.Owner("POST "+protocol.PaneInputPath, m.paneInput)
+	r.Owner("POST /v1/panes/{lane_id}/clear", m.clearInput)
 	r.Owner("GET "+protocol.PaneScrollbackPath, m.paneScrollback)
 	r.Owner("POST "+PathLaunches, m.postLaunch)
 	r.Owner("POST "+PathStop, m.postStop)

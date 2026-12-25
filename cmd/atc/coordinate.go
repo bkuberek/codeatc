@@ -37,7 +37,7 @@ const coordinateUsage = `usage:
                                                               relaunch an ended worker you launched (atc relaunch -h)
   atc stop [--kill] [--confirm-observed] [--json] <session>   stop a session
   atc command [--json] [--when-idle [--timeout <dur>]] <session> /compact|/clear|/new|/rename [<instructions or name>...]
-                                                              type a slash command at a worker's prompt (a
+                                                              type a slash command, or use <session> --clear to clear input (a
                                                               coordinator's own project): at once, refused as busy
                                                               unless the worker is idle; with --when-idle, queued
                                                               and typed the moment the worker reaches its prompt,
@@ -259,18 +259,23 @@ func commandCommand(args []string, stdout, stderr io.Writer) int {
 	flags := flag.NewFlagSet("atc command", flag.ContinueOnError)
 	flags.SetOutput(io.Discard)
 	asJSON := flags.Bool("json", false, "print the answer as JSON")
+	clearInput := flags.Bool("clear", false, "clear idle worker input without sending Enter")
 	whenIdle := flags.Bool("when-idle", false, "queue the command until the worker is at its prompt")
 	timeout := flags.Duration("timeout", 0, "how long a command queued with --when-idle waits")
 	words, err := parseInterspersed(flags, args)
 	if err != nil {
 		return usageError(stderr, err)
 	}
-	if len(words) < 2 {
+	if len(words) < 1 || (!*clearInput && len(words) < 2) {
 		return usageError(stderr, fmt.Errorf("command takes a session (its handle or its lane ID) and a command, then the command's instructions"))
 	}
 	req := protocol.LabCommand{
-		LaneID: laneArg(words[0]), Command: words[1], Instructions: strings.Join(words[2:], " "),
+		LaneID: laneArg(words[0]), Clear: *clearInput,
 		WhenIdle: *whenIdle, TimeoutMs: timeout.Milliseconds(),
+	}
+	if len(words) > 1 {
+		req.Command = words[1]
+		req.Instructions = strings.Join(words[2:], " ")
 	}
 	if *timeout > 0 {
 		// A timeout under a millisecond is still one given, which Validate refuses as too short.

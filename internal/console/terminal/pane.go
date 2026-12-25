@@ -582,3 +582,48 @@ func (m *Module) paneScrollback(w http.ResponseWriter, r *http.Request, _ consol
 	}
 	return errors.New("atcd answered the scrollback in a way the console does not know")
 }
+
+func (m *Module) clearInput(w http.ResponseWriter, r *http.Request, _ console.Owner) error {
+	cleared, err := m.ClearInput(r.Context(), r.PathValue("lane_id"), r.URL.Query().Get("confirm") == protocol.ConfirmObserved)
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, map[string]string{"cleared": cleared})
+	return nil
+}
+
+// ClearInput shares the pane relay and observed-session confirmation with Type.
+func (m *Module) ClearInput(ctx context.Context, laneID string, observedConfirmed bool) (string, error) {
+	s, machine, err := m.viewable(ctx, laneID, "")
+	if err != nil {
+		return "", err
+	}
+	if s.Kind == store.KindObserved && !observedConfirmed {
+		return "", protocol.NewError(protocol.CodeObservedConfirmationRequired, "clearing observed input needs confirm=%s", protocol.ConfirmObserved)
+	}
+	session, err := m.routes.Store().GetSession(ctx, laneID)
+	if err != nil {
+		return "", err
+	}
+	if session.State != store.StateIdle {
+		return "", protocol.NewError(protocol.CodeBusy, "the session must be idle before clearing its input")
+	}
+	hub, err := m.acquirePane(ctx, s, machine)
+	if err != nil {
+		return "", err
+	}
+	defer hub.release()
+	answer, err := hub.request(ctx, func(id string) protocol.Frame {
+		return protocol.Input{Type: protocol.FrameInput, ReqID: id, Clear: true}
+	})
+	if err != nil {
+		return "", err
+	}
+	switch f := answer.(type) {
+	case protocol.Ack:
+		return f.Cleared, nil
+	case protocol.ErrorFrame:
+		return "", paneError(f)
+	}
+	return "", protocol.NewError(protocol.CodeInternal, "unrecognized clear acknowledgement")
+}

@@ -282,3 +282,7 @@ A newly pending approval creates notification jobs in its transaction. The foreg
 
 - The exact Beads claim command in the installed version.
 - Whether coordinators also handle pull request review comments from GitHub, or the owner relays them.
+
+## Clearing a worker's input
+
+`atc command <worker> --clear` and `atc_command {lane_id, clear: true}` clear a worker's unsent input, independently of the `/clear` conversation command. They take no command, instructions, `when_idle`, or timeout. The same coordinator, project, worker, autonomy, pause, and hands-off checks as `atc_command` apply. Clearing the coordinator itself is refused. Only an idle worker qualifies. The guarded clear path and its truncated `cleared` reply are defined in [terminal.md](./terminal.md#clear-input); it never sends Enter or changes the generation.

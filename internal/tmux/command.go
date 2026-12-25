@@ -339,3 +339,24 @@ func commandPromptText(input string) string {
 	}
 	return out.String()
 }
+
+// ClearInput clears only a recognized idle composer and returns a bounded preview.
+// Each cleanup key is sent alone, and success requires a fresh empty capture.
+func ClearInput(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error) (string, error) {
+	view, err := screen(ctx)
+	if err != nil {
+		return "", err
+	}
+	input, ok := commandInput(view)
+	if commandRunning(view) || (!ok && !commandHistorySearch(view)) {
+		return "", ErrCommandInput
+	}
+	if err := clearCommandInput(ctx, screen, keys, view); err != nil {
+		return "", errors.Join(ErrCommandInput, err)
+	}
+	preview := []rune(input)
+	if len(preview) > 200 {
+		return string(preview[:200]) + "…", nil
+	}
+	return input, nil
+}

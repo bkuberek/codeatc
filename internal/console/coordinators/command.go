@@ -30,12 +30,20 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 		return err
 	}
 	req.LaneID = laneID
-	if c, p, err := m.coordinatorOf(ctx, machine, req.Epoch, req.From, "atc command"); err == nil && req.LaneID == c.session.LaneID {
+	if c, p, err := m.coordinatorOf(ctx, machine, req.Epoch, req.From, "atc command"); err == nil && req.LaneID == c.session.LaneID && !req.Clear {
 		return m.queueSelfCommand(w, c, p, req.LabCommand)
 	}
 	c, p, target, err := m.typingTarget(ctx, machine, req.Epoch, req.From, req.LaneID, "atc command", "send no command")
 	if err != nil {
 		return err
+	}
+	if req.Clear {
+		cleared, err := m.term.ClearInput(ctx, target.LaneID, false)
+		if err != nil {
+			return err
+		}
+		protocol.WriteJSON(w, http.StatusOK, protocol.LabCommandReply{LaneID: target.LaneID, Handle: target.Handle, Generation: target.Generation, Clear: true, Cleared: cleared})
+		return nil
 	}
 	command, text, err := protocol.CommandText(target.Provider, req.LabCommand)
 	if err != nil {

@@ -271,6 +271,7 @@ const (
 
 // LabCommand is what `atc_command` asks for: a slash command typed at a worker's prompt.
 type LabCommand struct {
+	Clear  bool   `json:"clear,omitempty"`
 	LaneID string `json:"lane_id"`
 	// Command is /compact, /clear or /new; the leading slash may be left out.
 	Command string `json:"command"`
@@ -309,6 +310,15 @@ func (c LabCommand) name() string {
 // type as one line.
 func (c LabCommand) Validate() error {
 	instructions := strings.TrimSpace(c.Instructions)
+	if c.Clear {
+		if !ValidLaneRef(c.LaneID) {
+			return errors.New("lane_id must name a worker")
+		}
+		if c.Command != "" || c.Instructions != "" || c.WhenIdle || c.TimeoutMs != 0 {
+			return errors.New("clear takes no command, instructions, when_idle or timeout")
+		}
+		return nil
+	}
 	switch name := c.name(); {
 	case !ValidLaneRef(c.LaneID):
 		return errors.New("lane_id is the lane ID or the handle of the worker (atc_sessions lists them)")
@@ -381,7 +391,9 @@ func (r LabCommandRequest) Validate() error {
 
 // LabCommandReply says what atc_command typed.
 type LabCommandReply struct {
-	LaneID string `json:"lane_id"`
+	Clear   bool   `json:"clear,omitempty"`
+	Cleared string `json:"cleared,omitempty"`
+	LaneID  string `json:"lane_id"`
 	// Handle is the worker's handle (terminal.md, "Session handles", Resolving).
 	Handle string `json:"handle,omitempty"`
 	// Command is the command typed, without its instructions: /new for /clear on Codex.

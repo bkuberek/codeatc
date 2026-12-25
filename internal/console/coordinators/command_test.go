@@ -627,3 +627,27 @@ func (m *machine) desiredMessages() []protocol.MessageItem {
 	}
 	return d.Messages
 }
+
+func TestCoordinatorClearsOnlyItsIdleWorkers(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	pane := alpha.servePanes()
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launched, store.StateIdle, "")
+	reply, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Clear: true})
+	if err != nil || !reply.Clear || reply.Generation != worker.Generation {
+		t.Fatalf("reply=%+v err=%v", reply, err)
+	}
+	inputs := pane.typed()
+	if len(inputs) != 1 || !inputs[0].Clear || inputs[0].Text != "" || len(inputs[0].Keys) != 0 {
+		t.Fatalf("inputs=%+v", inputs)
+	}
+	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: coord.LaneID, Clear: true}); err == nil {
+		t.Fatal("allowed self clear")
+	}
+}
