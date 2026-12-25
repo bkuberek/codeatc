@@ -268,16 +268,17 @@ type ChecklistEntry struct {
 
 // WorkItem is one item of a tracker, in the one shape every reader returns (work.md, "The work item").
 type WorkItem struct {
-	ID         string   `json:"id"`
-	Title      string   `json:"title"`
-	State      string   `json:"state"`
-	StateLabel string   `json:"state_label"`
-	Ready      bool     `json:"ready"`
-	Priority   *int     `json:"priority,omitempty"`
-	Type       string   `json:"type,omitempty"`
-	Labels     []string `json:"labels,omitempty"`
-	Assignee   string   `json:"assignee,omitempty"`
-	Parent     string   `json:"parent,omitempty"`
+	ID         string    `json:"id"`
+	Title      string    `json:"title"`
+	State      string    `json:"state"`
+	StateLabel string    `json:"state_label"`
+	Ready      bool      `json:"ready"`
+	Head       *WorkHead `json:"head,omitempty"`
+	Priority   *int      `json:"priority,omitempty"`
+	Type       string    `json:"type,omitempty"`
+	Labels     []string  `json:"labels,omitempty"`
+	Assignee   string    `json:"assignee,omitempty"`
+	Parent     string    `json:"parent,omitempty"`
 	// Kind is WorkKindOwner for an owner item, empty for every other item.
 	Kind      string   `json:"kind,omitempty"`
 	BlockedBy []string `json:"blocked_by,omitempty"`
@@ -306,6 +307,11 @@ type WorkOutside struct {
 
 // Validate checks an item's shape and limits.
 func (w WorkItem) Validate() error {
+	if w.Head != nil {
+		if err := w.Head.Validate(); err != nil {
+			return err
+		}
+	}
 	switch {
 	case w.ID == "" || len(w.ID) > 256 || strings.IndexFunc(w.ID, unicode.IsControl) >= 0:
 		return errors.New("an item has an id of 1 to 256 bytes")
@@ -375,7 +381,8 @@ const (
 
 // Refresh asks atcd to read the tracker now.
 type Refresh struct {
-	Type string `json:"type"`
+	Type     string       `json:"type"`
+	Branches []WorkBranch `json:"branches"`
 }
 
 // NewRefresh returns a refresh frame.
@@ -384,8 +391,18 @@ func NewRefresh() Refresh { return Refresh{Type: FrameRefresh} }
 // FrameType implements Frame.
 func (Refresh) FrameType() string { return FrameRefresh }
 
-// Validate accepts every refresh.
-func (Refresh) Validate() error { return nil }
+// Validate bounds optional session branch hints.
+func (r Refresh) Validate() error {
+	if len(r.Branches) > MaxWorkItems {
+		return errors.New("too many work branch hints")
+	}
+	for _, b := range r.Branches {
+		if err := b.Validate(); err != nil {
+			return err
+		}
+	}
+	return nil
+}
 
 // ItemRequest asks atcd for one item with its body.
 type ItemRequest struct {
@@ -484,15 +501,28 @@ func (r ItemResult) Validate() error {
 
 // WorkRead is what a work relay item asks atcd to read: the tracker, never a credential.
 type WorkRead struct {
-	Kind         string          `json:"kind"`
-	Ref          string          `json:"ref"`
-	Config       json.RawMessage `json:"config,omitempty"`
-	CheckoutPath string          `json:"checkout_path"`
-	Once         bool            `json:"once,omitempty"`
+	Repositories      []WorkRepository `json:"repositories,omitempty"`
+	DefaultRepository string           `json:"default_repository,omitempty"`
+	Kind              string           `json:"kind"`
+	Ref               string           `json:"ref"`
+	Config            json.RawMessage  `json:"config,omitempty"`
+	CheckoutPath      string           `json:"checkout_path"`
+	Once              bool             `json:"once,omitempty"`
 }
 
 // Validate checks a read: a readable kind with its reference and config, and an absolute checkout path.
 func (w WorkRead) Validate() error {
+	if len(w.Repositories) > 64 {
+		return errors.New("too many work repositories")
+	}
+	for _, r := range w.Repositories {
+		if !ValidRootSlug(r.Slug) || !path.IsAbs(r.CheckoutPath) || path.Clean(r.CheckoutPath) != r.CheckoutPath || !workRefText(r.DefaultBranch) {
+			return errors.New("invalid work repository")
+		}
+	}
+	if w.DefaultRepository != "" && !ValidRootSlug(w.DefaultRepository) {
+		return errors.New("invalid default work repository")
+	}
 	if !ReadableTracker(w.Kind) {
 		return errors.New("a work read names a tracker atcd reads: beads or files")
 	}
@@ -595,4 +625,69 @@ func ItemKey(name string) string {
 		return strings.ToLower(id)
 	}
 	return strings.ToLower(strings.TrimSpace(name))
+}
+
+// WorkHead describes a recorded commit and locally observed branch and base refs.
+type WorkHead struct {
+	Commit  string `json:"commit,omitempty"`
+	Source  string `json:"source,omitempty"`
+	Branch  string `json:"branch,omitempty"`
+	Tip     string `json:"tip,omitempty"`
+	Base    string `json:"base,omitempty"`
+	BaseTip string `json:"base_tip,omitempty"`
+	Stale   bool   `json:"stale,omitempty"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// WorkCommitID accepts only hexadecimal Git object names, never revision expressions.
+func WorkCommitID(s string) bool {
+	if len(s) < 7 || len(s) > 64 {
+		return false
+	}
+	for _, c := range s {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') && (c < 'A' || c > 'F') {
+			return false
+		}
+	}
+	return true
+}
+
+func workRefText(s string) bool { return len(s) <= 256 && strings.IndexFunc(s, unicode.IsControl) < 0 }
+
+// Validate bounds all daemon-supplied head fields.
+func (h WorkHead) Validate() error {
+	for _, sha := range []string{h.Commit, h.Tip, h.BaseTip} {
+		if sha != "" && !WorkCommitID(sha) {
+			return errors.New("invalid work head commit")
+		}
+	}
+	if h.Source != "" && h.Source != "ledger" && h.Source != "branch" {
+		return errors.New("invalid work head source")
+	}
+	if !workRefText(h.Branch) || !workRefText(h.Base) || len(h.Reason) > 300 || strings.IndexFunc(h.Reason, unicode.IsControl) >= 0 {
+		return errors.New("invalid work head text")
+	}
+	return nil
+}
+
+// WorkBranch identifies the newest session branch associated with an item.
+type WorkBranch struct {
+	ItemID     string `json:"item_id"`
+	Branch     string `json:"branch"`
+	Repository string `json:"repository,omitempty"`
+}
+
+// Validate bounds a branch hint. It is data, never a Git argument.
+func (b WorkBranch) Validate() error {
+	if b.ItemID == "" || !workRefText(b.ItemID) || b.Branch == "" || !workRefText(b.Branch) || b.Repository != "" && !ValidRootSlug(b.Repository) {
+		return errors.New("invalid work branch hint")
+	}
+	return nil
+}
+
+// WorkRepository is a registered checkout available for read-only local Git refs.
+type WorkRepository struct {
+	Slug          string `json:"slug"`
+	CheckoutPath  string `json:"checkout_path"`
+	DefaultBranch string `json:"default_branch"`
 }

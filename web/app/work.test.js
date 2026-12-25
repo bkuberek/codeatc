@@ -270,6 +270,15 @@ test('an item offers the requests the page has not answered', () => {
   assert.deepEqual(W.unblockCounts(ledger()), { 'Print-budget': 3, Consent: 1 });
 });
 
+test('heads keep full commit evidence while cards shorten the label', () => {
+  const sha = 'a'.repeat(40);
+  assert.deepEqual(W.headText({ head: { commit: sha, branch: 'task', source: 'ledger', stale: true, reason: 'The branch tip moved.' } }),
+    { short: 'a'.repeat(12), full: sha, stale: true, reason: 'The branch tip moved.', branch: 'task', tip: '', base: '', baseTip: '' });
+  assert.equal(W.headText({}), null);
+  assert.equal(W.headText({ head: { commit: '<script>' } }), null);
+  assert.equal(W.headText({ head: { commit: sha } }).stale, false);
+});
+
 
 test('all Work views share the seven-day boundary and last-change fallback', () => {
   const items = [

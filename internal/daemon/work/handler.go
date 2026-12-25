@@ -154,6 +154,11 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 		if !h.knownCheckout(item.ProjectID, item.Work.CheckoutPath) {
 			return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+item.Work.CheckoutPath+" is not one of the project's repositories or folders on this machine")
 		}
+		for _, repo := range item.Work.Repositories {
+			if !h.knownRepository(item.ProjectID, repo.CheckoutPath) {
+				return nil, readErr(protocol.WorkErrCheckoutMissing, "a Git checkout is not registered for this project")
+			}
+		}
 		return NewReader(*item.Work, h.env)
 	}
 	Serve(ctx, conn, item.Work.Once, build, Timing{Every: h.cfg.ReadEvery, Now: h.host.Now})
@@ -176,6 +181,24 @@ func (h *Handler) knownCheckout(projectID, path string) bool {
 		}
 		if h.knownFolder(p, path) {
 			return true
+		}
+	}
+	return false
+}
+
+// knownRepository excludes folders from the authority for local Git reads.
+func (h *Handler) knownRepository(projectID, checkout string) bool {
+	for _, p := range h.host.Projects() {
+		if p.ID != projectID {
+			continue
+		}
+		if p.CheckoutPath == checkout {
+			return true
+		}
+		for _, repo := range p.Repositories {
+			if repo.CheckoutPath == checkout {
+				return true
+			}
 		}
 	}
 	return false
@@ -228,6 +251,14 @@ func Serve(ctx context.Context, conn *websocket.Conn, once bool, build func() (R
 			}
 			switch f := frame.(type) {
 			case protocol.Refresh:
+				if f.Branches != nil {
+					s.mu.Lock()
+					s.branches = f.Branches
+					if reader, ok := s.reader.(*headsReader); ok {
+						reader.setBranches(f.Branches)
+					}
+					s.mu.Unlock()
+				}
 				select {
 				case refresh <- struct{}{}:
 				default:
@@ -271,6 +302,7 @@ type server struct {
 	now   func() time.Time
 
 	mu       sync.Mutex // one read at a time, and the reader with it
+	branches []protocol.WorkBranch
 	reader   Reader
 	lastHash [32]byte
 	sent     bool
@@ -286,6 +318,9 @@ func (s *server) readerLocked() (Reader, error) {
 	r, err := s.build()
 	if err != nil {
 		return nil, err
+	}
+	if reader, ok := r.(*headsReader); ok {
+		reader.setBranches(s.branches)
 	}
 	s.reader = r
 	return r, nil

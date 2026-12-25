@@ -217,6 +217,14 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		ResumeSkipped: req.ResumeSkipped, ContextPct: req.ContextPct, ScheduleID: req.ScheduleID,
 		Override: stored.Override, Overridden: stored.Overridden,
 	}
+	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
+		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: deref(s.ProjectID), Provider: s.Provider, Role: s.Role, Spec: r.Spec}
+		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
+			return err
+		}
+		r.Spec, r.Override, r.Overridden = check.Spec, check.Override, check.Overridden
+		return nil
+	}
 	return out, nil
 }
 

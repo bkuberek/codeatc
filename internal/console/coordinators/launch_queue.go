@@ -226,7 +226,7 @@ func (m *Module) prepareQueued(ctx context.Context, req queueRequest, by store.A
 }
 
 func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Project, target store.Machine, req terminal.LaunchRequest, by store.Actor) ([]protocol.LaunchBlock, error) {
-	blocks, err := m.term.MachineSafeties(ctx, target, p, cmpOr(req.Role, protocol.RoleWorker))
+	blocks, err := m.term.MachineSafetiesWith(ctx, q, target, p, cmpOr(req.Role, protocol.RoleWorker))
 	if err != nil {
 		return nil, err
 	}

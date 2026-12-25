@@ -332,13 +332,7 @@ func (m *Module) approve(ctx context.Context, a store.Approval, by, note string)
 		if launch, _, err = m.roleRequest(ctx, p, role, start); err != nil {
 			return nil, a, err
 		}
-		if err := m.checkLimitsOf(ctx, p, &role, target, launch.Provider); err != nil {
-			return nil, a, err
-		}
 	} else {
-		if err := m.checkLimits(ctx, p, target, req.Provider); err != nil {
-			return nil, a, err
-		}
 		launch = workerRequest(p, target, deref(a.RequestedByLaneID), req.LabLaunch)
 	}
 	launch.LaunchID, launch.ApprovalID = a.LaunchID, a.ID

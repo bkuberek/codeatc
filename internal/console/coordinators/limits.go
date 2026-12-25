@@ -53,7 +53,11 @@ func (m *Module) liveWorkers(ctx context.Context, f store.SessionFilter) (int, e
 // machineBlocks lists why the machine takes no coordinator's worker now, whatever the project: the owner's mark,
 // reachability, capacity, memory and its cap of workers. It is empty when the machine would take one.
 func (m *Module) machineBlocks(ctx context.Context, machine store.Machine) ([]string, error) {
-	settings, err := m.consoleSettings(ctx)
+	return m.machineBlocksWith(ctx, m.st.Queries, machine)
+}
+
+func (m *Module) machineBlocksWith(ctx context.Context, q *store.Queries, machine store.Machine) ([]string, error) {
+	settings, err := q.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -83,7 +87,7 @@ func (m *Module) machineBlocks(ctx context.Context, machine store.Machine) ([]st
 		}
 	}
 	// The cap counts workers and role sessions alike (roles.md, "Limits").
-	workers, err := m.st.CountSessions(ctx, store.SessionFilter{MachineID: machine.ID, CapCounted: true, Kind: store.KindManaged, Live: true})
+	workers, err := q.CountSessions(ctx, store.SessionFilter{MachineID: machine.ID, CapCounted: true, Kind: store.KindManaged, Live: true})
 	if err != nil {
 		return nil, err
 	}
@@ -102,11 +106,19 @@ func (m *Module) checkLimits(ctx context.Context, p store.Project, machine store
 // checkLimitsOf is checkLimits for a worker (role nil) or a session of an on-demand role, which max_sessions bounds in
 // place of max_workers (roles.md, "Limits").
 func (m *Module) checkLimitsOf(ctx context.Context, p store.Project, role *store.Role, machine store.Machine, provider string) error {
+	return m.checkLimitsWith(ctx, m.st.Queries, p, role, machine, provider)
+}
+
+func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
 	if !slices.Contains(p.AllowedMachineIDs, machine.ID) {
-		names, err := m.machineNames(ctx)
+		machines, err := q.ListMachines(ctx, true)
+		names := map[string]string{}
+		for _, host := range machines {
+			names[host.ID] = host.Name
+		}
 		if err != nil {
 			return err
 		}
@@ -116,14 +128,14 @@ func (m *Module) checkLimitsOf(ctx context.Context, p store.Project, role *store
 		}
 		return refuse("the project may use %s, not %s", orNone(allowed), machine.Name)
 	}
-	blocks, err := m.machineBlocks(ctx, machine)
+	blocks, err := m.machineBlocksWith(ctx, q, machine)
 	if err != nil {
 		return err
 	}
 	if len(blocks) > 0 {
 		return refuse("%s takes no worker now: %s", machine.Name, strings.Join(blocks, "; "))
 	}
-	return m.projectLimitsOf(ctx, m.st.Queries, p, role, machine, provider)
+	return m.projectLimitsOf(ctx, q, p, role, machine, provider)
 }
 
 // ProjectLimits is the part of the limits a schedule's launch and its resume of a worker are bound by (schedules.md,
@@ -204,4 +216,27 @@ func orNone(names []string) string {
 		return "no machine"
 	}
 	return strings.Join(names, ", ")
+}
+
+// launchLimits is the final check under the launch transaction's write lock.
+func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider string, coordinator bool) error {
+	var role *store.Role
+	if slug != "" && slug != store.RoleWorker && slug != store.RoleCoordinator && slug != store.RoleDriven {
+		r, err := q.FindRole(ctx, p.ID, slug)
+		if err != nil {
+			return err
+		}
+		role = &r
+		live, err := m.liveRoleSessions(ctx, q, p, r)
+		if err != nil {
+			return err
+		}
+		if live >= r.MaxSessions {
+			return protocol.NewError(protocol.CodeLimitReached, "%s: the role %s has %d live sessions, its max_sessions; stop one first", p.Slug, r.Slug, live)
+		}
+	}
+	if coordinator {
+		return m.checkLimitsWith(ctx, q, p, role, machine, provider)
+	}
+	return nil
 }

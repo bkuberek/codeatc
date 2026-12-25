@@ -42,6 +42,7 @@ type rig struct {
 	owner *http.Client
 	ckie  *http.Cookie
 	coord *coordinators.Module
+	term  *terminal.Module
 }
 
 func newRig(t *testing.T, opts ...coordinators.Option) *rig {
@@ -72,7 +73,7 @@ func newRigWithStore(t *testing.T, storeOpts []store.Option, opts ...coordinator
 	srv := httptest.NewServer(con.Handler())
 	t.Cleanup(srv.Close)
 	t.Cleanup(con.Close)
-	r := &rig{t: t, st: st, clock: clock, srv: srv, owner: &http.Client{}, coord: coord}
+	r := &rig{t: t, st: st, clock: clock, srv: srv, owner: &http.Client{}, coord: coord, term: term}
 	got := r.do(http.MethodPost, "/v1/session", map[string]string{"token": ownerToken})
 	if got.status != http.StatusOK {
 		t.Fatalf("sign-in = %d %s", got.status, got.body)

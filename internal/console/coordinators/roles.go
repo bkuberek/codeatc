@@ -630,14 +630,6 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 		}
 	}
 	if !r.Standing() {
-		live, err := m.liveRoleSessions(ctx, m.st.Queries, p, r)
-		if err != nil {
-			return store.Session{}, err
-		}
-		if live >= r.MaxSessions {
-			return store.Session{}, protocol.NewError(protocol.CodeLimitReached,
-				"%s: the role %s has %d live sessions, its max_sessions; stop one first", p.Slug, r.Slug, live)
-		}
 		req, _, err := m.roleRequest(ctx, p, r, in)
 		if err != nil {
 			return store.Session{}, err
@@ -1019,10 +1011,10 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 	if err := m.term.CheckOptions(ctx, req.Options(), req.Provider, target, p, true); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider); err != nil {
-		return protocol.LabLaunchReply{}, err
-	}
 	if p.Autonomy == store.AutonomySupervised {
+		if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 		in.Machine, in.Provider, in.Model, in.Effort = target.Name, req.Provider, req.Model, req.Effort
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}

@@ -1201,3 +1201,8 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .work-lane-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
 .work-lane-head h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
 .work-lane-counts { color: var(--muted); font-size: 13px; }
+
+/* Local Git head facts on Work cards and sheets. */
+.work-head-commit { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; max-width: 100%; color: var(--muted); font-size: .8rem; }
+.work-commit-full { overflow-wrap: anywhere; word-break: break-word; }
+.work-list .work-head-commit { display: flex; margin-top: .25rem; }

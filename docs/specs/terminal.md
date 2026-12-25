@@ -296,6 +296,8 @@ Queue-enabled launches use the [launch queue](./coordinators.md#launch-queue) be
 
 ## Owner override
 
+The final safety check runs inside the session creation or relaunch transaction, after its events lock and before writing the pending generation. Counts use that transaction, so concurrent launches cannot both take its last worker slot. Explicit overrides retain the bypass described below.
+
 A machine's safeties keep launches off a machine that cannot carry them: `atcd` reports no capacity (below its 4 GiB memory floor, memory pressure, a full disk, no tmux) and takes no launch while it does, and the console counts each machine's workers against its cap. The owner could start the CLI from a shell anyway, so the console lets the owner launch over them from the browser, after saying which ones block.
 
 **The check.** The owner's browser routes that start a process check the machine before they store anything: `POST /v1/launches`, `POST /v1/sessions/{lane_id}/relaunch`, `POST /v1/sessions/{lane_id}/resume-here` ([Resume here](#resume-here)), and `POST /v1/projects/{project}/coordinator` (a start or a restart of a coordinator) ([console-api.md](./console-api.md#launch-stop-and-worktrees)). In order:

@@ -521,7 +521,7 @@ Frames: binary frames carry terminal bytes (`attach` only). Text frames carry on
 | `atcd` to console | `ack` | `req_id` |
 | `atcd` to console | `error` | `req_id` (optional), `code`, `message`. On a pane relay, `command_input` refuses command input (`409 busy`); `busy` means a full request queue (`503 unavailable` with `Retry-After: 1`). A command is acknowledged only after Enter succeeds |
 | `atcd` to console | `summary` | `at_ms`, `machine` (load and memory fields of the report), `sessions` (array of `lane_id`, `generation`, `state`, `last_activity_at`, `context_tokens`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `cost_usd`) |
-| Console to `atcd` | `refresh` | none: read the tracker now (`work` only) |
+| Console to `atcd` | `refresh` | optional `branches` item/branch/repository hints; read the tracker now (`work` only) |
 | Console to `atcd` | `item` | `req_id`, `id`: read one item with its body (`work` only) |
 | `atcd` to console | `work_snapshot` | `at_ms`, `items`, `dropped`, `states` ([work.md](./work.md#the-work-relay)) |
 | `atcd` to console | `item_result` | `req_id`, `item` |
@@ -542,6 +542,13 @@ Limits and timing:
 The console owns the relay route (`protocol.PatternRelay`) and hands each socket to the module that asked for the relay (`console.RelayClaimer`): the terminal module's `attach` and `pane` relays the work module's `work` and `folder` relays, and the files module's `files` relays.
 
 The [terminal spec](./terminal.md) defines what `atcd` does at each end of an `attach` and `pane` relay.
+
+### Work head reads
+
+The optional `repositories` and `default_repository` fields of a work read name the project's checkout roots on the tracker machine (repository slug, checkout path, and default branch), for [head and stale reads](./work.md#head-commit-and-stale-review). The daemon validates every path against that project's repository registry; a folder is not a Git checkout authority. Older daemons ignore these additions and return work without head verification.
+
+A work `refresh` frame may carry `branches`, at most 2,000 `{item_id, branch, repository}` hints. An empty list clears prior hints; absence retains them. These hints contain no paths, commands, credentials, or remote URLs. The daemon validates their lengths and resolves them only through the read's registered checkouts. Both `work_snapshot` items and `item_result` may include the optional `head` object. All head and Git reads share the existing on-demand work relay lifecycle, message bounds, and read timeout; they create no background discovery or database writes.
+
 
 ## Messages
 
