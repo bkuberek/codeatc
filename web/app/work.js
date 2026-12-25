@@ -19,7 +19,6 @@
   };
   var STATE_KIND = { backlog: 'dim', todo: 'muted', in_progress: 'accent', in_review: 'warn', blocked: 'bad', done: 'ok', canceled: 'dim', unknown: 'warn' };
   var PREFS_KEY = 'lab-ui-project-work';
-  var DONE_SHOWN = 30;
   var READY_SHOWN = 10;
   var DAY = 86400000;
   var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files' };
@@ -47,7 +46,7 @@
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
-  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, sort: 'priority', dir: 'asc', owner: '' }; }
+  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
 
   // loadPrefs reads the filters and the mode from localStorage; anything unreadable is the default.
   function loadPrefs(storage) {
@@ -77,7 +76,15 @@
     return true;
   }
 
-  function filterItems(items, f) { return (items || []).filter(function (it) { return matches(it, f); }); }
+  function recentItem(item, f, now) {
+    var changed = item.closed_at || item.updated_at;
+    return f.older || item.state !== 'done' || !changed || now - changed <= 7 * DAY;
+  }
+
+  function filterItems(items, f, now) {
+    now = now === undefined ? Date.now() : now;
+    return (items || []).filter(function (it) { return recentItem(it, f, now) && matches(it, f); });
+  }
 
   function prio(it) { return it.priority === undefined || it.priority === null ? 9 : it.priority; }
   function stateRank(s) { for (var i = 0; i < STATES.length; i++) if (STATES[i][0] === s) return i; return STATES.length; }
@@ -104,17 +111,15 @@
   }
 
   // columns groups items into the board's columns: Backlog to Done, Canceled only when the state filter names it, and
-  // Unknown only when an item is. Done keeps what closed in the last 7 days, or what has no close time, the most recent
-  // first, at most 30, and counts the rest.
+  // Unknown only when an item is. All views share the seven-day rule and Show older preference.
   function columns(items, f, now) {
     var cols = STATES.map(function (s) { return { state: s[0], name: s[1], meaning: MEANING[s[0]], items: [], more: 0 }; });
     var at = {};
     cols.forEach(function (c) { at[c.state] = c; });
     (items || []).forEach(function (it) { (at[it.state] || at.unknown).items.push(it); });
     var done = at.done;
-    done.items = done.items.filter(function (it) { return !it.closed_at || now - it.closed_at <= 7 * DAY; })
+    done.items = done.items.filter(function (it) { return recentItem(it, f, now); })
       .sort(function (a, b) { return (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0); });
-    if (done.items.length > DONE_SHOWN) { done.more = done.items.length - DONE_SHOWN; done.items = done.items.slice(0, DONE_SHOWN); }
     cols.forEach(function (c) { if (c.state !== 'done') c.items = sortItems(c.items, 'priority', 'asc'); });
     return cols.filter(function (c) {
       if (c.state === 'canceled') return f.state === 'canceled';
@@ -123,8 +128,7 @@
     });
   }
 
-  // radarShown is what the radar draws of the filtered items: what the columns would show, so done keeps its last 7
-  // days and its 30 most recent, and canceled shows only when the state filter names it.
+  // radarShown is what the columns show, including the shared age preference and canceled state filter.
   function radarShown(items, f, now) {
     var out = [];
     columns(items, f, now).forEach(function (c) { out = out.concat(c.items); });
@@ -478,12 +482,15 @@
       text.addEventListener('input', function () { prefs.text = text.value; save(); drawItems(); });
       var ready = h('input', { type: 'checkbox', id: 'work-ready-only', checked: prefs.ready });
       ready.addEventListener('change', function () { prefs.ready = ready.checked; save(); draw(); });
+      var older = h('input', { type: 'checkbox', id: 'work-show-older', checked: prefs.older });
+      older.addEventListener('change', function () { prefs.older = older.checked; save(); draw(); });
       return h('div', { class: 'work-filters' }, text,
         sel('state', 'Any state', STATES.map(function (s) { return [s[0], s[1]]; })),
         c.labels.length ? sel('label', 'Any label', c.labels.map(function (l) { return [l, l]; })) : null,
         c.assignees.length ? sel('assignee', 'Anyone', c.assignees.map(function (a) { return [a, a]; })) : null,
         sel('session', 'With or without a session', [['has', 'Has a session'], ['none', 'No session']]),
-        h('label', { class: 'work-check', for: 'work-ready-only' }, ready, 'Ready only'));
+        h('label', { class: 'work-check', for: 'work-ready-only' }, ready, 'Ready only'),
+        h('label', { class: 'work-check', for: 'work-show-older' }, older, 'Show older'));
     }
 
     // byId finds an item of the view by ID; counts are the owner items' unblock counts. Both are made once per draw.
@@ -729,7 +736,7 @@
         radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
-      radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.session, prefs.ready].filter(Boolean).length);
+      radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
       var shown = radarShown(items, prefs, Date.now());
       var groups = radarGroups(shown);
       var tones = {};

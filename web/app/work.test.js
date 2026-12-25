@@ -81,8 +81,8 @@ test('the board shows canceled only on request, unknown only when present, and t
   const many = [];
   for (let i = 0; i < 45; i++) many.push(item('d' + i, { state: 'done', closed_at: NOW - i * 1000 }));
   const done = W.columns(many, f, NOW).filter((c) => c.state === 'done')[0];
-  assert.equal(done.items.length, 30);
-  assert.equal(done.more, 15);
+  assert.equal(done.items.length, 45);
+  assert.equal(done.more, 0);
   assert.equal(done.items[0].id, 'd0');
 });
 
@@ -268,4 +268,34 @@ test('an item offers the requests the page has not answered', () => {
   assert.deepEqual(W.openRequests(k1, { r1: { option: 'Yes' } }), []);
   assert.deepEqual(W.openRequests(item('Z'), {}), []);
   assert.deepEqual(W.unblockCounts(ledger()), { 'Print-budget': 3, Consent: 1 });
+});
+
+
+test('all Work views share the seven-day boundary and last-change fallback', () => {
+  const items = [
+    item('old-close', {state: 'done', closed_at: NOW - 8 * DAY, updated_at: NOW}),
+    item('old-change', {state: 'done', updated_at: NOW - 8 * DAY}),
+    item('boundary', {state: 'done', closed_at: NOW - 7 * DAY}),
+    item('recent-change', {state: 'done', updated_at: NOW - DAY}),
+    item('unknown-age', {state: 'done'}), item('active', {updated_at: NOW - 30 * DAY}),
+  ];
+  const f = W.loadPrefs(null);
+  const visible = W.filterItems(items, f, NOW);
+  assert.deepEqual(visible.map(x => x.id), ['boundary', 'recent-change', 'unknown-age', 'active']);
+  assert.deepEqual(W.columns(items, f, NOW).flatMap(c => c.items).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
+  assert.deepEqual(W.radarShown(items, f, NOW).map(x=>x.id).sort(), visible.map(x=>x.id).sort());
+  assert.equal(W.filterItems(items, {...f, older: true}, NOW).length, 6);
+  assert.equal(W.columns(items, {...f, older: true}, NOW).flatMap(c=>c.items).length, 6);
+  assert.equal(W.radarShown(items, {...f, older: true}, NOW).length, 6);
+  assert.deepEqual(W.filterItems(items, {...f, older: true, state: 'done', text: 'old-'}, NOW).map(x=>x.id), ['old-close', 'old-change']);
+});
+
+test('Show older survives a reload and ignores malformed preferences', () => {
+  let value = '';
+  const storage = {getItem:()=>value, setItem:(k,v)=>value=v};
+  assert.equal(W.loadPrefs(storage).older, false);
+  W.savePrefs(storage, {...W.loadPrefs(storage), older: true});
+  assert.equal(W.loadPrefs(storage).older, true);
+  value = '{"older":"true"}';
+  assert.equal(W.loadPrefs(storage).older, false);
 });
