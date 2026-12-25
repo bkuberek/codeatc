@@ -151,6 +151,8 @@ The console sends item/branch/repository hints in the work relay's `refresh` fra
 
 ### The `work` relay
 
+A new project hub becomes shared only after its initial session and owner-request read succeeds. Canceling or failing that read leaves no hub for another subscriber to join. Concurrent successful subscribers reuse one initialized hub and one relay; a quick reload must start a new read rather than show a silent empty tracker.
+
 The console asks for reads with a relay of kind `work` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), as the pane view does:
 
 1. A browser opens a project's Work view (`GET /v1/projects/{project}/work/stream`). The console adds a `work` relay for the project to the tracker machine's desired state, unless one is open, and counts the viewer on it.
@@ -520,7 +522,7 @@ The console's Postgres is shared with other applications. This feature writes no
 - The view's join of requests: by the item's ID, by an owner item in `waits_on_owner`, ignoring case and spacing; closed requests and other projects' left out; one read per load, none per item.
 - UI: the board, the list, the filters and the detail at 1440 × 1000 and 390 × 844 in a real browser; `markdown.js` against hostile bodies; a blocked card's reason and badge, the strip and its order, and Answer opening the request inline and clearing it once answered, in the light and dark themes.
 
-Browser tests wait for the requested item and its owner request in the current snapshot before opening controls. Their disposable daemon retries failed relay opens and can reopen relays that ended.
+Browser tests wait for the requested item and its owner request in the current snapshot before opening controls or reloading to check saved preferences. This keeps a preference check from canceling the initial tracker subscription before its first snapshot. Their disposable daemon retries failed relay opens and can reopen relays that ended.
 
 ## Deferred
 

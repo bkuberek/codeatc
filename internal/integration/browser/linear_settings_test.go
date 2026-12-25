@@ -50,7 +50,7 @@ func TestLinearTrackerSettings(t *testing.T) {
 				t.Helper()
 				poll, stop := context.WithTimeout(ctx, 15*time.Second)
 				defer stop()
-				if err := chromedp.Do(poll, chromedp.Poll[chromedp.Void](js)); err != nil {
+				if err := waitPredicate(poll, js, 15*time.Second); err != nil {
 					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body.innerText`))
 					t.Fatalf("%s: %v; %s", js, err, text)
 				}
@@ -73,9 +73,7 @@ func TestLinearTrackerSettings(t *testing.T) {
 			if saved.TrackerKind != "linear" || saved.TrackerRef == nil || *saved.TrackerRef != "ENG" || config["token_file"] != "/srv/credentials/linear.toml" || config["project"] != "00000000-0000-4000-8000-000000000001" {
 				t.Fatalf("settings not saved: kind=%s config=%v", saved.TrackerKind, config)
 			}
-			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-				t.Fatal(err)
-			}
+			reloadPage(ctx, t)
 			wait(`document.querySelector('[aria-label="Tracker"]')?.value==='linear' && document.querySelector('[aria-label="Linear team key"]')?.value==='ENG' && document.querySelector('[aria-label="Linear key file on tracker machine"]')?.value==='/srv/credentials/linear.toml'`)
 			wait(`document.documentElement.scrollWidth<=innerWidth+1`)
 			eval(`document.querySelector('.tracker-linear').scrollIntoView({block:'center'})`)

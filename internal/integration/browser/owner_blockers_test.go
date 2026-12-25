@@ -152,7 +152,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 				t.Helper()
 				wctx, cancel := context.WithTimeout(ctx, 60*time.Second) // a CI runner under load reads the tracker slowly
 				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
+				if err := waitPredicate(wctx, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0`, 60*time.Second); err != nil {
 					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
 					mu.Lock()
 					errors := slices.Clone(errs)
@@ -162,7 +162,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			}
 			waitFor := func(what, js string) {
 				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js, chromedp.WithPollingTimeout(60*time.Second))); err != nil {
+				if err := waitPredicate(ctx, js, 60*time.Second); err != nil {
 					t.Fatalf("%s never held: %v", what, err)
 				}
 			}
@@ -189,11 +189,12 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/work")); err != nil {
 				t.Fatal(err)
 			}
+			// Let the first tracker subscription deliver its snapshot before a
+			// preference reload can cancel its initialization.
+			wait(`.work-answer[data-request="` + requestID + `"]`)
 			// The columns, on a phone too, so every card is drawn.
 			eval(`localStorage.setItem('lab-ui-project-work', JSON.stringify({mode: 'board'}))`)
-			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-				t.Fatal(err)
-			}
+			reloadPage(ctx, t)
 			wait("details.work-owner > summary")
 			wait(`.work-card[data-item="K1"] .work-answer[data-request="` + requestID + `"]`)
 
@@ -295,9 +296,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			wait("details.work-owner > summary")
 			eval(`document.querySelector('details.work-owner > summary').click()`)
 			until(`!document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'closed'`)
-			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-				t.Fatal(err)
-			}
+			reloadPage(ctx, t)
 			wait("details.work-owner > summary")
 			if got := read(`String(document.querySelector('details.work-owner').open)`); got != "false" {
 				t.Errorf("the strip after a reload: open = %s, want closed", got)

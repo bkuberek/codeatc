@@ -82,20 +82,33 @@ func (m *Module) acquire(ctx context.Context, p store.Project) (*hub, error) {
 	if err != nil {
 		return nil, err
 	}
+	return m.acquireTarget(ctx, p.ID, t)
+}
+
+// acquireTarget shares only hubs whose first session read succeeded.
+func (m *Module) acquireTarget(ctx context.Context, projectID string, t target) (*hub, error) {
 	m.mu.Lock()
-	h, ok := m.hubs[p.ID]
+	h, ok := m.hubs[projectID]
 	if ok && h.join() {
 		m.mu.Unlock()
 		h.retarget(ctx, t)
 		return h, nil
 	}
-	h = &hub{m: m, projectID: p.ID, viewers: 1, subs: map[chan []byte]struct{}{}, pending: map[string]chan protocol.Frame{}, target: t}
-	m.hubs[p.ID] = h
 	m.mu.Unlock()
+	h = &hub{m: m, projectID: projectID, viewers: 1, subs: map[chan []byte]struct{}{}, pending: map[string]chan protocol.Frame{}, target: t}
 	if err := h.loadSessions(ctx, true); err != nil {
-		h.release()
 		return nil, err
 	}
+	// Another subscriber may have finished its initial read while this one
+	// loaded. Reuse that hub without starting a second relay.
+	m.mu.Lock()
+	if shared, ok := m.hubs[projectID]; ok && shared.join() {
+		m.mu.Unlock()
+		shared.retarget(ctx, t)
+		return shared, nil
+	}
+	m.hubs[projectID] = h
+	m.mu.Unlock()
 	h.start(ctx)
 	return h, nil
 }
