@@ -1,0 +1,163 @@
+package remote_test
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/daemon/work/remote"
+)
+
+func code(t *testing.T, err error) string {
+	t.Helper()
+	var failure *remote.Error
+	if !errors.As(err, &failure) {
+		t.Fatalf("expected safe error, got %v", err)
+	}
+	return failure.Code
+}
+
+func TestCredentialIsPrivateHostBoundAndRedacted(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	filename := filepath.Join(dir, "github.toml")
+	data := []byte("kind = \"github\"\nurl = \"https://api.github.com/graphql\"\ntoken = \"test-placeholder\"\n")
+	write := func(mode os.FileMode) {
+		t.Helper()
+		if err := os.WriteFile(filename, data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filename, mode); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(0600)
+	credential, err := remote.ReadCredential(filename, "https://api.github.com/graphql")
+	if err != nil || credential.Token != "test-placeholder" || credential.Kind != "github" {
+		t.Fatalf("credential parse failed: %v", err)
+	}
+	if strings.Contains(fmt.Sprintf("%v %+v %#v", credential, credential, credential), credential.Token) {
+		t.Fatal("credential formatting discloses token")
+	}
+	if _, err := remote.ReadCredential(filename, "https://other.example.com"); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+	write(0644)
+	if _, err := remote.ReadCredential(filename, "https://api.github.com/graphql"); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+	write(0600)
+	if err := os.Chmod(dir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.ReadCredential(filename, "https://api.github.com/graphql"); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link.toml")
+	if err := os.Symlink(filename, link); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := remote.ReadCredential(link, "https://api.github.com/graphql"); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+	if _, err := remote.ReadCredential(filepath.Join(dir, "missing"), "https://api.github.com/graphql"); code(t, err) != "credential_missing" {
+		t.Fatal(err)
+	}
+	data = []byte(`{"kind":"linear","url":"https://api.linear.app/graphql","token":"test-placeholder"}`)
+	write(0600)
+	if _, err := remote.ReadCredential(filename, "https://api.linear.app/graphql"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestClientRefusesRedirectsAndUnsafeDestinations(t *testing.T) {
+	calls := 0
+	destination := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { calls++; _, _ = w.Write([]byte(`{}`)) }))
+	t.Cleanup(destination.Close)
+	origin := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer test-placeholder" {
+			t.Error("authorization missing")
+		}
+		http.Redirect(w, r, destination.URL, http.StatusFound)
+	}))
+	t.Cleanup(origin.Close)
+	client := remote.Client{BaseURL: origin.URL, Token: "test-placeholder", HTTP: origin.Client()}
+	var out any
+	if _, err := client.JSON(t.Context(), "GET", origin.URL, nil, &out); code(t, err) != "unreachable" {
+		t.Fatal(err)
+	}
+	if calls != 0 {
+		t.Fatal("followed redirect")
+	}
+	if _, err := client.JSON(t.Context(), "GET", destination.URL, nil, &out); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+	client.BaseURL = "http://example.com"
+	if _, err := client.JSON(t.Context(), "GET", "/", nil, &out); code(t, err) != "credential_refused" {
+		t.Fatal(err)
+	}
+}
+
+func TestGraphQLAndBoundedErrors(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/graphql":
+			var query struct {
+				Query     string
+				Variables map[string]any
+			}
+			if err := json.NewDecoder(r.Body).Decode(&query); err != nil || query.Query != "query { viewer { login } }" || query.Variables["owner"] != "example" {
+				t.Error("invalid GraphQL request")
+			}
+			_, _ = w.Write([]byte(`{"data":{"viewer":{"login":"alpha"}}}`))
+		case "/large":
+			_, _ = w.Write([]byte(strings.Repeat("x", remote.MaxResponseBytes+1)))
+		case "/bad":
+			_, _ = w.Write([]byte(`token test-placeholder`))
+		case "/rate":
+			w.Header().Set("Retry-After", "120")
+			w.WriteHeader(429)
+			_, _ = w.Write([]byte(`test-placeholder`))
+		case "/denied":
+			w.WriteHeader(401)
+			_, _ = w.Write([]byte(`test-placeholder`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	client := remote.Client{BaseURL: server.URL + "/graphql", Token: "test-placeholder", HTTP: server.Client(), Now: func() time.Time { return now }}
+	var out map[string]any
+	if _, err := client.GraphQL(t.Context(), "query { viewer { login } }", map[string]any{"owner": "example"}, &out); err != nil || out["data"] == nil {
+		t.Fatal(err)
+	}
+	for path, expected := range map[string]string{"/large": "response_too_large", "/bad": "invalid_response", "/rate": "rate_limited", "/denied": "unauthorized"} {
+		_, err := client.JSON(t.Context(), "GET", path, nil, &out)
+		if code(t, err) != expected || strings.Contains(err.Error(), client.Token) {
+			t.Fatal(path, err)
+		}
+		if path == "/rate" {
+			var failure *remote.Error
+			if !errors.As(err, &failure) || !failure.RetryAt.Equal(now.Add(2*time.Minute)) {
+				t.Fatal("retry time wrong")
+			}
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := client.JSON(ctx, "GET", "/graphql", nil, &out); code(t, err) != "unreachable" {
+		t.Fatal(err)
+	}
+}
