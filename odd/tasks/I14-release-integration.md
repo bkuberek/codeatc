@@ -14,7 +14,11 @@ GitHub uses `gh auth token` only for local credential retrieval. All API traffic
 
 Linear combines its reset headers before applying the common 5-second minimum and 1-hour maximum backoff.
 
+YouTrack probes one extra issue at the 500-item cap and carries the truncation lower bound through its snapshot cache. Exactly 500 items remain distinguishable from a truncated result.
+
 ## Tests
+
+YouTrack regressions reproduce missing truncation metadata before the fix and pass afterward for exactly 500 and 501 eligible issues, including cached rereads.
 
 Linear regression cases reproduce unbounded one-second and one-day delays before the fix; the reader tests pass with the final delay bounded for Retry-After and millisecond reset headers.
 

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -147,18 +148,20 @@ func TestStateMapping(t *testing.T) {
 func TestSnapshotCapAndRepeatedPages(t *testing.T) {
 	t.Run("cap", func(t *testing.T) {
 		requests := 0
-		r := newTestReader(t, func(_ *http.Request) (*http.Response, error) {
-			page := make([]issue, 100)
+		r := newTestReader(t, func(req *http.Request) (*http.Response, error) {
+			top, _ := strconv.Atoi(req.URL.Query().Get("$top"))
+			skip, _ := strconv.Atoi(req.URL.Query().Get("$skip"))
+			page := make([]issue, top)
 			for i := range page {
 				page[i] = fixture(t)[1]
-				page[i].ID = fmt.Sprintf("PRJ-%d", requests*100+i+1)
+				page[i].ID = fmt.Sprintf("PRJ-%d", skip+i+1)
 			}
 			requests++
 			return response(200, encoded(t, page)), nil
 		})
 		frame, err := r.Snapshot(t.Context())
 		items := frame.Items
-		if err != nil || len(items) != 500 || requests != 5 {
+		if err != nil || len(items) != 500 || frame.Dropped != 1 || requests != 6 {
 			t.Fatalf("count=%d requests=%d err=%v", len(items), requests, err)
 		}
 	})
@@ -258,5 +261,35 @@ func TestConfigValidation(t *testing.T) {
 		if c.Validate("PRJ") == nil {
 			t.Errorf("accepted path %q", path)
 		}
+	}
+}
+
+func TestSnapshotTruncationAndCachedDroppedCount(t *testing.T) {
+	for _, count := range []int{500, 501} {
+		t.Run(fmt.Sprint(count), func(t *testing.T) {
+			calls := 0
+			base := fixture(t)[1]
+			r := newTestReader(t, func(req *http.Request) (*http.Response, error) {
+				calls++
+				skip, _ := strconv.Atoi(req.URL.Query().Get("$skip"))
+				top, _ := strconv.Atoi(req.URL.Query().Get("$top"))
+				page := []issue{}
+				for i := skip; i < min(skip+top, count); i++ {
+					node := base
+					node.ID = fmt.Sprintf("PRJ-%d", i+1)
+					page = append(page, node)
+				}
+				return response(200, encoded(t, page)), nil
+			})
+			for range 2 {
+				frame, err := r.Snapshot(t.Context())
+				if err != nil || len(frame.Items) != 500 || frame.Dropped != count-500 {
+					t.Fatalf("count=%d items=%d dropped=%d err=%v", count, len(frame.Items), frame.Dropped, err)
+				}
+			}
+			if calls != 6 {
+				t.Fatalf("calls=%d, want five pages and one probe, with cached reread", calls)
+			}
+		})
 	}
 }

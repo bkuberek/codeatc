@@ -21,18 +21,19 @@ const maxResponse = 8 << 20
 
 // Reader owns a single project's HTTP reads and rate-limit backoff.
 type Reader struct {
-	config     Config
-	project    string
-	client     *http.Client
-	now        func() time.Time
-	mu         sync.Mutex
-	retryAt    time.Time
-	snapshotMu sync.Mutex
-	lastAt     time.Time
-	lastItems  []protocol.WorkItem
-	lastErr    error
-	hasRead    bool
-	token      func() (string, error)
+	config      Config
+	project     string
+	client      *http.Client
+	now         func() time.Time
+	mu          sync.Mutex
+	retryAt     time.Time
+	snapshotMu  sync.Mutex
+	lastAt      time.Time
+	lastItems   []protocol.WorkItem
+	lastDropped int
+	lastErr     error
+	hasRead     bool
+	token       func() (string, error)
 }
 
 // New makes a bounded HTTP reader. Production leaves transport and token nil to
@@ -66,7 +67,7 @@ func New(project string, config Config, transport http.RoundTripper, token func(
 
 // Snapshot reads a paged issue list without descriptions.
 func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
-	items, err := r.readItems(ctx)
+	items, dropped, err := r.readItems(ctx)
 	if err != nil {
 		return protocol.WorkSnapshot{}, err
 	}
@@ -81,45 +82,51 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 			states = append(states, protocol.WorkStateSeen{Label: item.StateLabel, State: item.State, Count: 1})
 		}
 	}
-	return protocol.NewWorkSnapshot(r.now().UnixMilli(), items, 0, states), nil
+	return protocol.NewWorkSnapshot(r.now().UnixMilli(), items, dropped, states), nil
 }
 
-func (r *Reader) readItems(ctx context.Context) (result []protocol.WorkItem, failure error) {
+func (r *Reader) readItems(ctx context.Context) (result []protocol.WorkItem, dropped int, failure error) {
 	r.snapshotMu.Lock()
 	defer r.snapshotMu.Unlock()
 	if r.hasRead && r.now().Sub(r.lastAt) < time.Minute {
-		return slices.Clone(r.lastItems), r.lastErr
+		return slices.Clone(r.lastItems), r.lastDropped, r.lastErr
 	}
-	defer func() { r.lastAt = r.now(); r.hasRead = true; r.lastItems = slices.Clone(result); r.lastErr = failure }()
+	defer func() {
+		r.lastAt = r.now()
+		r.hasRead = true
+		r.lastItems = slices.Clone(result)
+		r.lastDropped = dropped
+		r.lastErr = failure
+	}()
 
 	items := []protocol.WorkItem{}
 	seen := map[string]bool{}
 	query := "project: {" + r.project + "} (#Unresolved or resolved date: " + r.now().AddDate(0, 0, -protocol.WorkClosedWindowDays).UTC().Format("2006-01-02") + " .. *) sort by: updated desc"
-	for skip := 0; len(items) < maxItems; {
-		params := url.Values{"fields": {fields}, "query": {query}, "$top": {strconv.Itoa(min(100, maxItems-len(items)))}, "$skip": {strconv.Itoa(skip)}}
+	for skip := 0; len(items) <= maxItems; {
+		params := url.Values{"fields": {fields}, "query": {query}, "$top": {strconv.Itoa(min(100, maxItems+1-len(items)))}, "$skip": {strconv.Itoa(skip)}}
 		var page []issue
 		if err := r.get(ctx, "/api/issues", params, &page); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
-		if page == nil {
-			return nil, parseError()
+		if page == nil || len(page) > min(100, maxItems+1-len(items)) {
+			return nil, 0, parseError()
 		}
 		if len(page) == 0 {
 			break
 		}
 		for _, source := range page {
 			if !r.ownIssue(source) || seen[source.ID] {
-				return nil, parseError()
+				return nil, 0, parseError()
 			}
 			seen[source.ID] = true
 			items = append(items, r.mapIssue(source, false))
-			if len(items) == maxItems {
-				break
+			if len(items) > maxItems {
+				return items[:maxItems], 1, nil
 			}
 		}
 		skip += len(page)
 	}
-	return items, nil
+	return items, 0, nil
 }
 
 // Item reads a detail only for an identifier in this project.

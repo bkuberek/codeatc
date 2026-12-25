@@ -72,7 +72,7 @@ information, query, fragment, or traversal.
 The reader uses GET `/api/issues` with explicit `fields`, `$top=100`, `$skip`, and
 `query=project: {PRJ} (#Unresolved or resolved date: <14 days ago> .. *) sort by: updated desc`.
 It advances by the actual page length until an empty page, rejecting repeated IDs,
-and reads at most 500 issues. Detail uses GET `/api/issues/<ID>` with description,
+and retains at most 500 issues. At the cap it probes one extra issue: `dropped` is a lower bound of one if another issue exists, and zero for exactly 500. The cached snapshot retains that truncation count. Detail uses GET `/api/issues/<ID>` with description,
 validates the ID and project before requesting, and checks the returned project.
 Responses are bounded to 8 MiB per page; each read has the relay's 30-second deadline.
 Normal polling and refreshes are limited to once per 60 seconds for this kind.
