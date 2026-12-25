@@ -313,6 +313,7 @@
     lock: 'r4.5 10.5 15 10 2.2|pM8 10.5v-3a4 4 0 0 1 8 0v3M12 14.5v2',
     unlock: 'r4.5 10.5 15 10 2.2|pM8 10.5v-3a4 4 0 0 1 7.5-2M12 14.5v2',
     holding: 'r3 7.5 18 9 4.5|pm13.5 5.5 2 2-2 2',
+    pause: 'pM9 5v14M15 5v14',
     play: 'c12 12 9|pm10 8.5 5.5 3.5-5.5 3.5z',
     download: 'pM12 3v12m-5-5 5 5 5-5M4 16v5h16v-5',
     reply: 'pM10 5 3 12l7 7M3 12h10a7 7 0 0 1 7 7',
@@ -365,7 +366,7 @@
     Files: 'files', Browse: 'files', 'Open in Files': 'files', '← Files': 'back', Close: 'close', Back: 'back',
     'Add repository': 'add', 'Add folder': 'add', 'Add role': 'add', 'Add a state': 'add', 'Add a directory': 'add',
     'Add destination': 'add', 'Add photo': 'photo', 'Add file': 'attach', '×': 'close',
-    Pause: 'holding', Resume: 'play', 'Run now': 'play', Copy: 'copy', 'Copy all': 'copy', Paste: 'paste',
+    Pause: 'pause', Resume: 'play', 'Run now': 'play', Copy: 'copy', 'Copy all': 'copy', Paste: 'paste',
     Reply: 'reply', Download: 'download', Reconnect: 'refresh', 'Read-only': 'lock', 'Take control': 'unlock',
   };
 
