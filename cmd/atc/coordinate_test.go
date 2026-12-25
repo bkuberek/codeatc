@@ -524,3 +524,12 @@ func TestProjectTextListsTheCheckouts(t *testing.T) {
 		t.Errorf("a repository with no checkout printed one:\n%s", text)
 	}
 }
+
+func TestProjectTextShowsReviewPolicy(t *testing.T) {
+	for _, policy := range []string{"reviewer_role", "coordinator_chooses", "other_provider"} {
+		text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", ReviewPolicy: policy, MergePolicy: "coordinator_after_review"})
+		if !strings.Contains(text, "review       "+policy+"\n") {
+			t.Fatalf("review policy missing:\n%s", text)
+		}
+	}
+}

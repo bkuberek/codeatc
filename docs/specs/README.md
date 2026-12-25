@@ -10,6 +10,7 @@ These specs define how CodeATC meets the [product requirements](../PRD.md). Star
 | [data-model.md](./data-model.md) | The console's schema on SQLite or Postgres, storage, and the event catalog |
 | [session-discovery.md](./session-discovery.md) | Finding every Claude Code and Codex session and deriving its state |
 | [terminal.md](./terminal.md) | Launching, attaching, stopping, worktrees, session handles, and machine terminals |
+| [notifications.md](./notifications.md) | Owner alerts, destinations, devices, batching, quiet hours, encrypted secrets, and delivery |
 | [messaging.md](./messaging.md) | Agent-to-agent messages and waking idle sessions |
 | [coordinators.md](./coordinators.md) | Coordinators, autonomy levels, limits, and kill switches |
 | [schedules.md](./schedules.md) | Prompts, worker launches and coordinator starts the console runs at set times |

@@ -120,6 +120,9 @@ func TestLabSendAttachReachesTheOwnerAndRefusesWhatMayNotLeave(t *testing.T) {
 		t.Fatalf("inbox = %+v", inbox)
 	}
 	file := inbox.Messages[0].Attachments[0]
+	if file.SourcePath == nil || *file.SourcePath != report {
+		t.Fatalf("source path was not preserved")
+	}
 	if file.Filename != "report.txt" || file.MediaType != protocol.MediaPlainText {
 		t.Fatalf("attachment = %+v", file)
 	}

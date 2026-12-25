@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
@@ -30,7 +31,8 @@ func removalKey(w protocol.WorktreeRemoval) string {
 // Handler applies the terminal items of desired state: launches, stops, relays, worktree removals and tmux renames.
 // It is a daemon.DesiredHandler and a daemon.Binder, and is safe for concurrent use.
 type Handler struct {
-	shells shellLedger
+	executables proc.ExeCache
+	shells      shellLedger
 
 	cfg Config
 
@@ -82,6 +84,13 @@ func (h *Handler) Bind(ctx context.Context, host daemon.HandlerHost) error {
 		h.cfg.Logger.Warn("launches.json", "error", err)
 	}
 	h.ledger = led
+	if h.cfg.Discovery != nil {
+		for _, entry := range led.all() {
+			if entry.State == stateLive {
+				h.cfg.Discovery.NoteLaunch(Launch{LaunchID: entry.LaunchID, LaneID: entry.LaneID, Generation: entry.Generation, Provider: entry.Provider, PID: entry.PID, ProcessStartedAt: entry.ProcessStartedAt})
+			}
+		}
+	}
 	if err := h.loadShells(); err != nil {
 		return err
 	}

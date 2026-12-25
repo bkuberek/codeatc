@@ -358,6 +358,17 @@ func TestTheFilesViewReadsThroughTheRelay(t *testing.T) {
 		t.Errorf("events were written while files were read: %d -> %d (%v)", rev, after, err)
 	}
 
+	source := filepath.Join(checkout, "docs", "proposals", "plan.md")
+	a, err := r.st.CreateAttachment(t.Context(), store.NewAttachment{Filename: "plan.md", MediaType: protocol.MediaMarkdown, SizeBytes: 10,
+		SHA256: strings.Repeat("ab", 32), UploadedByKind: store.FromOwner, UploadedByID: "owner", SourcePath: &source})
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, body, _ = r.do(http.MethodGet, "/v1/files/resolve?"+q(map[string]string{"machine": "alpha", "attachment": a.ID, "path": "../plan.md"}), nil)
+	var attachmentResult files.Resolved
+	if status != http.StatusOK || json.Unmarshal([]byte(body), &attachmentResult) != nil || attachmentResult.Path != "docs/plan.md" {
+		t.Errorf("resolve attachment source = %d %s", status, body)
+	}
 	// The resolver finds the root that holds an absolute path.
 	status, body, _ = r.do(http.MethodGet, "/v1/files/resolve?"+q(map[string]string{"machine": "alpha", "path": filepath.Join(checkout, "docs", "plan.md")}), nil)
 	var res files.Resolved

@@ -63,7 +63,7 @@
           chip.appendChild(img);
         }
         chip.appendChild(h('span', { text: (f.name || 'pasted image') + ' (' + U.bytes(f.size) + ')' }));
-        chip.appendChild(h('button', { type: 'button', class: 'btn small', 'aria-label': 'Remove ' + (f.name || 'file'), text: '×',
+        chip.appendChild(UI.action('button', { type: 'button', class: 'btn small', 'aria-label': 'Remove ' + (f.name || 'file'), text: '×',
           onclick: function () { files.splice(i, 1); draw(); } }));
         list.appendChild(chip);
       });
@@ -77,8 +77,8 @@
     var any = picker('image/*,text/plain,text/markdown,text/html,application/pdf,.txt,.md,.markdown,.html,.htm,.log,.pdf,.heic');
     var node = h('div', { class: 'attach' },
       h('div', { class: 'btn-row wrap' },
-        h('button', { type: 'button', class: 'btn small', text: 'Add photo', onclick: function () { photo.click(); } }),
-        h('button', { type: 'button', class: 'btn small', text: 'Add file', onclick: function () { any.click(); } }), photo, any),
+        UI.action('button', { type: 'button', class: 'btn small', text: 'Add photo', onclick: function () { photo.click(); } }),
+        UI.action('button', { type: 'button', class: 'btn small', text: 'Add file', onclick: function () { any.click(); } }), photo, any),
       list,
       h('span', { class: 'help', text: 'Up to 5 files of 10 MiB each: images, plain text, markdown, HTML or PDF. You can also paste an image.' }));
 
@@ -240,11 +240,11 @@
       // A code span that names a file opens it in the Files view, read against the sending session (files.md, "Links").
       // A URL opens in a new tab, from whoever sent it (markdown.js, linkText).
       h('div', { class: 'body' }, bodyNodes(m)),
-      root.LabFiles.node(m.attachments),
+      root.LabFiles.node(m.attachments, m.from && m.from.kind === 'session' ? { lane: m.from.id } : null),
       m.reason ? h('p', { class: 'note', text: 'Not delivered: ' + m.reason.replace(/_/g, ' ') }) : null,
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
       h('footer', { class: 'btn-row wrap' },
-        Sel.canReply(m) && !opts.noReply ? h('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) settled(); }); } }) : null,
+        Sel.canReply(m) && !opts.noReply ? UI.action('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) settled(); }); } }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Mark answered', title: 'You answered it elsewhere, such as in the session\'s terminal', onclick: closeAs('answered') }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Dismiss', title: 'It needs no answer', onclick: closeAs('dismissed') }) : null,
         m.approval_pending ? UI.link('#/approvals', 'Decide in Approvals', 'btn small') : null,

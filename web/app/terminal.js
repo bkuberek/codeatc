@@ -75,15 +75,15 @@
     var host = document.getElementById('terminal-app');
     var title = h('span', { class: 'term-title', text: 'Terminal' });
     var status = h('span', { class: 'term-status', text: 'Connecting…' });
-    var modeButton = h('button', { class: 'btn small', type: 'button', text: 'Read-only' });
-    var reconnectButton = h('button', { class: 'btn small hidden', type: 'button', text: 'Reconnect' });
-    var copyButton = h('button', { class: 'btn small', type: 'button', text: 'Copy', title: 'Copy the selection, or the text tmux copied last' });
+    var modeButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Read-only' });
+    var reconnectButton = UI.action('button', { class: 'btn small hidden', type: 'button', text: 'Reconnect' });
+    var copyButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Copy', title: 'Copy the selection, or the text tmux copied last' });
     var selectButton = h('button', { class: 'btn small', type: 'button', text: 'History', title: "Scroll and select the session's history as text" });
     var termEl = h('div', { class: 'term-screen' });
     var keysEl = h('div', { class: 'keys term-keys' });
     // The links name the session as the address did; once the session is read they are written with its handle.
-    var backLink = h('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane), text: 'Back' });
-    var paneLink = h('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane) + '/pane', text: 'Pane' });
+    var backLink = UI.action('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane), text: 'Back' });
+    var paneLink = UI.action('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane) + '/pane', text: 'Pane' });
     host.appendChild(h('div', { class: 'term-bar' },
       backLink, title, h('span', { class: 'grow' }), status,
       selectButton, modeButton, reconnectButton,
@@ -462,8 +462,8 @@
       sheet = h('div', { class: 'term-select', role: 'dialog', 'aria-label': 'Select terminal text' },
         h('div', { class: 'term-select-bar' },
           h('span', { class: 'term-title', text: 'History' }), h('span', { class: 'grow' }),
-          h('button', { class: 'btn small', type: 'button', text: 'Copy all', onclick: function () { copy(area.value); } }),
-          h('button', { class: 'btn small', type: 'button', text: 'Close', onclick: close })),
+          UI.action('button', { class: 'btn small', type: 'button', text: 'Copy all', onclick: function () { copy(area.value); } }),
+          UI.action('button', { class: 'btn small', type: 'button', text: 'Close', onclick: close })),
         area);
       sheet.addEventListener('keydown', function (e) { if (e.key === 'Escape') close(); });
       host.appendChild(sheet);
@@ -494,7 +494,7 @@
     keysEl.appendChild(copyButton);
     // Paste, after Copy, reads the clipboard (the browser may ask once) and pastes it as the terminal would, bracketed when the
     // program asked for that.
-    keysEl.appendChild(h('button', { class: 'btn small', type: 'button', text: 'Paste', onclick: function () {
+    keysEl.appendChild(UI.action('button', { class: 'btn small', type: 'button', text: 'Paste', onclick: function () {
       if (!root.navigator.clipboard || !root.navigator.clipboard.readText) { flash('This browser cannot paste here', 'bad'); return; }
       root.navigator.clipboard.readText().then(function (text) {
         if (!text) return;
@@ -510,8 +510,8 @@
     var machineView = null, sending = false, noteTimer = null;
     var photoInput = h('input', { type: 'file', accept: 'image/*', multiple: true, class: 'hidden', 'aria-hidden': 'true', tabindex: '-1' });
     var fileInput = h('input', { type: 'file', accept: FILES.ACCEPT, multiple: true, class: 'hidden', 'aria-hidden': 'true', tabindex: '-1' });
-    var photoButton = h('button', { class: 'btn small', type: 'button', text: 'Add photo' });
-    var fileButton = h('button', { class: 'btn small', type: 'button', text: 'Add file' });
+    var photoButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Add photo' });
+    var fileButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Add file' });
     var filesNote = h('div', { class: 'term-files hidden', role: 'status', 'aria-live': 'polite' });
     host.appendChild(photoInput);
     host.appendChild(fileInput);
@@ -618,7 +618,7 @@
     drawFiles();
 
     function drawMode() {
-      modeButton.textContent = readOnly ? 'Take control' : 'Read-only';
+      UI.setAction(modeButton, readOnly ? 'Take control' : 'Read-only');
       // Read-only, the key bar keeps Copy alone: nothing else of it can reach the program.
       Array.prototype.forEach.call(keysEl.children, function (b) { if (b !== copyButton) b.classList.toggle('hidden', readOnly); });
       if (composeEl) composeEl.classList.toggle('hidden', readOnly);
@@ -637,6 +637,9 @@
       say(reason === 'exited' || !reason ? 'The shell exited.' : 'Terminal closed (' + reason + ').', 'bad');
       modeButton.classList.add('hidden');
       reconnectButton.textContent = 'New terminal';
+      reconnectButton.classList.remove('icon-btn');
+      reconnectButton.setAttribute('aria-label', 'New terminal');
+      reconnectButton.setAttribute('title', 'New terminal');
       reconnectButton.classList.remove('hidden');
     }
 

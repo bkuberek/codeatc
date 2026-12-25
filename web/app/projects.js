@@ -53,7 +53,13 @@
     return (withPath || (machines || [])[0] || {}).id || '';
   }
 
-  var X = { machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine, settingsPatch: settingsPatch };
+  function reviewPolicyText(policy) {
+    return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
+      : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
+      : 'the other provider';
+  }
+
+  var X = { settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -61,7 +67,7 @@
 
   var AUTONOMY = [['manual', 'Manual: no coordinator, you launch'], ['supervised', 'Supervised: you approve each launch'], ['autonomous', 'Autonomous: launches within limits']];
   var AUTONOMY_KIND = { manual: 'muted', supervised: 'warn', autonomous: 'accent' };
-  var MERGE = [['owner', 'You merge'], ['coordinator_after_review', 'The coordinator merges after a review by the other provider']];
+  var MERGE = [['owner', 'You merge'], ['coordinator_after_review', 'The coordinator merges after an approving review']];
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
 
   function machineName(machines, id) { return (machines.filter(function (m) { return m.id === id; })[0] || {}).name || U.shortId(id); }
@@ -263,9 +269,9 @@
           ? 'You made this session the coordinator. The console does not restart it if it ends.'
           : 'The console launched it, and restarts it if it ends, up to 3 times an hour.' }),
         h('div', { class: 'btn-row wrap' },
-          h('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { S.messageDialog('coordinator:' + p.slug, 'the coordinator of ' + p.slug); } }),
+          UI.action('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { S.messageDialog('coordinator:' + p.slug, 'the coordinator of ' + p.slug); } }),
           h('button', { class: 'btn', type: 'button', text: 'Release', onclick: function () { after(confirmRelease(p, current)); } }),
-          p.coordinator_adopted ? null : h('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { after(S.stopDialog(current)); } })));
+          p.coordinator_adopted ? null : UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { after(S.stopDialog(current)); } })));
     }
     var content = h('div');
     var ended = p.coordinator_lane_id && !p.coordinator_adopted && p.coordinator_state === 'ended';
@@ -309,7 +315,7 @@
       fields: [
         { name: 'slug', label: 'Slug', required: true, placeholder: 'ropeshift', help: 'Lowercase letters, digits and hyphens. Addresses use it: coordinator:<slug>.' },
         { name: 'name', label: 'Name', required: true },
-        { name: 'repo_url', label: 'First repository URL', placeholder: 'git@github.com:owner/repo.git', help: 'Optional. It becomes the home repository, where the coordinator runs; add more on the project’s page.' },
+        { name: 'repo_url', label: 'First repository URL', placeholder: 'git@github.com:owner/repo.git', help: 'Optional. It becomes the home repository, where the coordinator runs; add more in project Settings.' },
         { name: 'default_branch', label: 'Its default branch', value: 'main' },
       ],
       onSubmit: function (v) {
@@ -388,7 +394,7 @@
   }
 
   function repositoriesPanel(p, machines, reload, openFiles) {
-    var add = h('button', { class: 'btn small', type: 'button', text: 'Add repository', onclick: function () { repositoryDialog(p).then(function (res) { if (res) reload(); }); } });
+    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add repository', onclick: function () { repositoryDialog(p).then(function (res) { if (res) reload(); }); } });
     return UI.panel('Repositories', UI.table([
       { label: 'Repository', cls: 'main', cell: function (r) {
         return h('div', null, h('span', { text: r.name + ' ' }), r.home ? UI.badge('home', 'accent') : null, h('div', { class: 'sub', text: r.slug + ' · ' + r.repo_url }));
@@ -396,19 +402,35 @@
       { label: 'Default branch', cell: function (r) { return r.default_branch; } },
       { label: 'Checkouts', cell: function (r) {
         var browse = function (machine) {
-          return openFiles ? h('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: machine, root: r.slug, path: '' }); } }) : null;
+          return openFiles ? UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: machine, root: r.slug, path: '' }); } }) : null;
         };
         if (!r.checkouts.length) return h('div', null, h('span', { text: 'the default ' }), browse(''));
         return h('div', null, r.checkouts.map(function (c) { return h('div', { class: 'sub' }, h('span', { text: (c.machine || U.shortId(c.machine_id)) + ': ' + c.path + ' ' }), browse(c.machine_id)); }));
       } },
       { label: '', cell: function (r) {
         return h('div', { class: 'btn-row wrap' },
-          h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { repositoryDialog(p, r).then(function (res) { if (res) reload(); }); } }),
+          UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { repositoryDialog(p, r).then(function (res) { if (res) reload(); }); } }),
           h('button', { class: 'btn small', type: 'button', text: 'Checkout path', onclick: function () { checkoutDialog(p, r, machines).then(function (res) { if (res) reload(); }); } }),
           r.home ? null : h('button', { class: 'btn small', type: 'button', text: 'Make home', onclick: function () { UI.run(API.updateRepository(p.id, r.id, { home: true }), r.slug + ' is the home repository.').then(reload); } }),
-          h('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemoveRepository(p, r).then(function (res) { if (res) reload(); }); } }));
+          UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemoveRepository(p, r).then(function (res) { if (res) reload(); }); } }));
       } },
     ], p.repositories || [], { empty: 'No repository yet. Add one to launch work into the project.' }), add);
+  }
+
+  // Read-only roots on the project page; all changes belong to Settings.
+  function resourceSummary(p, kind, resources, openFiles) {
+    return UI.panel(kind === 'repositories' ? 'Repositories' : 'Folders',
+      resources.length ? h('ul', { class: 'resource-summary' }, resources.map(function (resource) {
+        var paths = resource.checkouts || resource.paths || [];
+        return h('li', null, h('strong', { text: resource.name || resource.slug }),
+          resource.home ? UI.badge('home', 'accent') : null,
+          paths.map(function (path) {
+            return h('div', { class: 'sub' }, (path.machine || U.shortId(path.machine_id)) + ': ',
+              h('span', { class: 'mono', text: path.path }), ' ',
+              UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: path.machine_id, root: resource.slug, path: '' }); } }));
+          }));
+      })) : h('p', { class: 'note', text: 'No ' + kind + ' yet.' }),
+      UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings?section=' + kind, text: 'Edit', 'aria-label': 'Edit ' + kind }));
   }
 
   // A custom opening prompt replaces the rendered brief in full.
@@ -504,7 +526,7 @@
       var w = h('input', { 'aria-label': 'Tracker state', placeholder: 'fix round', value: word || '' });
       var c = h('select', { 'aria-label': 'Category' }, W.STATES.filter(function (x) { return x[0] !== 'unknown'; }).map(function (x) { return h('option', { value: x[0], text: x[1] }); }));
       c.value = state || 'todo';
-      var row = h('div', { class: 'tracker-map-row' }, w, c, h('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: function () { row.remove(); } }));
+      var row = h('div', { class: 'tracker-map-row' }, w, c, UI.action('button', { class: 'btn small', type: 'button', text: 'Remove', onclick: function () { row.remove(); } }));
       mapRows.appendChild(row);
     }
     Object.keys(config.state_map || {}).forEach(function (k) { addMapping(k, config.state_map[k]); });
@@ -517,7 +539,7 @@
       return out;
     }
     var states = h('div', { class: 'tracker-states' }, h('span', { class: 'help', text: 'States: how a word your tracker uses maps to a column. Only your additions are kept.' }), mapRows,
-      h('button', { class: 'btn small', type: 'button', text: 'Add a state', onclick: function () { addMapping('', 'todo'); } }));
+      UI.action('button', { class: 'btn small', type: 'button', text: 'Add a state', onclick: function () { addMapping('', 'todo'); } }));
     var result = h('div', { class: 'tracker-test', 'aria-live': 'polite' });
     function form() {
       return { kind: kind.value, ref: kind.value === 'beads' ? beadsName.value : ref.value, beadsOwn: beadsOwn.checked, layout: layout.value,
@@ -636,6 +658,29 @@
     };
   }
 
+  function reviewPolicyField(p) {
+    return { name: 'review_policy', label: 'Review before merging', type: 'select', value: p.review_policy || 'other_provider',
+      options: [['reviewer_role', "The project's reviewer role"], ['coordinator_chooses', 'Coordinator chooses'], ['other_provider', 'The other provider']],
+      help: 'The reviewer role uses its configured provider and model; without a marked reviewer, the coordinator chooses. The author never reviews its own work.',
+      mount: function (host, control) {
+        function sync() {
+          var merge = host.querySelector('[name="merge_policy"]'), wrap = control.closest('.field');
+          if (!merge || !wrap) return;
+          wrap.classList.add('settings-review-policy');
+          wrap.classList.toggle('hidden', merge.value !== 'coordinator_after_review');
+          var help = wrap.querySelector('.help');
+          if (help) help.textContent = control.value === 'reviewer_role'
+            ? 'Use the marked reviewer role’s provider and model; without one, the coordinator chooses. The author never reviews its own work.'
+            : control.value === 'coordinator_chooses'
+              ? 'The coordinator chooses a provider and model per review, in a separate session from the author; the same provider is allowed.'
+              : 'Require the other provider, using the marked reviewer role when present. The author never reviews its own work.';
+        }
+        host.addEventListener('change', sync);
+        root.queueMicrotask(sync);
+      },
+    };
+  }
+
   function settingsFields(p, machines) {
     var repos = p.repositories || [];
     var fields = [{ name: 'name', label: 'Name', value: p.name, required: true }].concat(repos.length ? [
@@ -643,6 +688,7 @@
     ] : []).concat([
       { name: 'autonomy', label: 'Autonomy', type: 'select', value: p.autonomy, options: AUTONOMY, help: 'Manual has no coordinator: it cancels the pending approvals, stops a coordinator the console launched and releases one you chose.' },
       { name: 'merge_policy', label: 'Merging', type: 'select', value: p.merge_policy, options: MERGE },
+      reviewPolicyField(p),
       allowedMachinesField(p, machines),
       { name: 'max_workers', label: 'Concurrent workers', type: 'number', min: 0, max: 20, value: p.max_workers },
       { name: 'launches_per_hour', label: 'Launches per hour', type: 'number', min: 0, max: 1000, value: p.launches_per_hour, help: 'How many workers the coordinator may launch in an hour. 0: no limit.' },
@@ -689,12 +735,15 @@
     var base = '#/projects/' + encodeURIComponent(params.id) + '/settings';
     var sections = [
       ['general', 'General', 'Choose how the project appears and where work starts.', ['name', 'home_repository', 'color', 'coordinator_brief']],
-      ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy']],
+      ['repositories', 'Repositories', 'Manage repositories, checkout paths, and the home for new work.', []],
+      ['folders', 'Folders', 'Manage the directories and access rules shared with project sessions.', []],
+      ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
+      ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
     var positioning = true, positionFrame = null;
@@ -716,7 +765,13 @@
       var panel = panels && panels[id];
       if (!panel) return;
       links.forEach(function (link) {
-        if (link.dataset.section === id) link.setAttribute('aria-current', 'location');
+        if (link.dataset.section === id) {
+          link.setAttribute('aria-current', 'location');
+          if (root.innerWidth <= 720) {
+            var rail = link.parentElement, item = link.getBoundingClientRect(), bounds = rail.getBoundingClientRect();
+            if (item.left < bounds.left || item.right > bounds.right) rail.scrollLeft += item.left + item.width / 2 - bounds.left - bounds.width / 2;
+          }
+        }
         else link.removeAttribute('aria-current');
       });
       activeSection = id;
@@ -775,6 +830,30 @@
         target.wrap.scrollIntoView({ block: 'center' });
       } else error.textContent = message;
     }
+    function resourcePanel(section, project, machines) {
+      function browse(place) { root.location.hash = root.LabBrowse.href(project.id, place); }
+      var node = section[0] === 'repositories'
+        ? repositoriesPanel(project, machines, refreshResources, browse)
+        : root.LabFolders.panel(project, machines, refreshResources, browse);
+      node.insertBefore(h('p', { class: 'help', text: section[2] }), node.children[1]);
+      return node;
+    }
+    function refreshResources() {
+      if (!dirty) return load();
+      return API.project(params.id).then(function (result) {
+        if (gone) return;
+        var project = result.project || result;
+        return S.context().then(function (ctx) {
+          if (gone) return;
+          sections.slice(1, 3).forEach(function (section) {
+            var next = resourcePanel(section, project, ctx.machines.filter(function (m) { return m.status !== 'revoked'; }));
+            var panel = panels[section[0]];
+            U.clear(panel);
+            while (next.firstChild) panel.appendChild(next.firstChild);
+          });
+        });
+      }).catch(showError);
+    }
     function load(force) {
       if (dirty && !force || saving && !force) return Promise.resolve();
       return Promise.all([API.project(params.id), S.context()]).then(function (r) {
@@ -794,6 +873,7 @@
           h('h1', null, h('span', { class: 'settings-title-prefix', text: 'Settings · ' }), p.name || p.slug))));
         var nav = h('nav', { class: 'settings-nav', 'aria-label': 'Settings sections' });
         form = h('form', { class: 'project-settings-form' });
+        var ready = [];
         sections.forEach(function (section) {
           var specs = section[3].map(function (name) { return fields.find(function (f) { return f.name === name; }); }).filter(Boolean);
           var group = UI.fieldGroup(specs);
@@ -801,7 +881,13 @@
           specs.forEach(function (f) {
             if (f.type === 'custom' || f.type === 'textarea') group.find(f.name).wrap.classList.add('settings-full');
           });
-          var panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
+          var panel;
+          if (section[0] === 'notifications' && root.LabNotifications) {
+            panel = root.LabNotifications.render(form, p.id, { help: section[2] });
+            ready.push(panel.atcReady);
+          } else panel = section[0] === 'repositories' || section[0] === 'folders'
+            ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
+            : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
           panel.id = 'settings-' + section[0];
           panels[section[0]] = panel;
           form.appendChild(panel);
@@ -843,7 +929,9 @@
         });
         dirty = false; changed();
         var renderedForm = form;
-        positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+        Promise.all(ready).then(function () {
+          if (!gone && form === renderedForm && root.location.hash.split('?')[0] === base) positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+        });
         observer = new root.IntersectionObserver(function () {
           if (gone || form !== renderedForm || positioning || root.location.hash !== currentHash) return;
           var line = root.innerHeight * 0.15;
@@ -874,7 +962,7 @@
     var body = h('div', null, UI.loading());
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Projects' }),
       h('div', { class: 'btn-row' },
-        h('button', { class: 'btn', type: 'button', text: 'Refresh work', title: 'Read every project’s tracker once', onclick: function () {
+        UI.action('button', { class: 'btn', type: 'button', text: 'Refresh work', title: 'Read every project’s tracker once', onclick: function () {
           UI.run(API.refreshWorkSummaries()).then(function (res) {
             if (!res) return;
             UI.toast(res.projects ? 'Reading ' + res.projects + ' trackers…' : 'No project has a tracker to read.');
@@ -1003,10 +1091,10 @@
         var actions = h('div', { class: 'btn-row wrap' },
           h('button', { class: 'btn primary', type: 'button', text: 'Launch a worker', onclick: function () { S.launchDialog(ctx, { project: p.slug }); } }),
           p.paused
-            ? h('button', { class: 'btn', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); } })
-            : h('button', { class: 'btn', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); } }),
-          h('button', { class: 'btn danger-text', type: 'button', text: 'Stop workers', onclick: function () { confirmStop(p).then(load); } }),
-          h('a', { class: 'btn', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Settings' }));
+            ? UI.action('button', { class: 'btn', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), 'Project resumed.').then(load); } })
+            : UI.action('button', { class: 'btn', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), 'Project paused.').then(load); } }),
+          UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Stop workers', onclick: function () { confirmStop(p).then(load); } }),
+          UI.action('a', { class: 'btn', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Settings' }));
         head.appendChild(actions);
 
         U.clear(body);
@@ -1027,20 +1115,21 @@
         stats.update({ project: p, sessions: sessions, approvals: approvals, ctx: ctx });
         body.appendChild(stats.node);
         body.appendChild(messages.node);
-        body.appendChild(repositoriesPanel(p, ctx.machines.filter(function (m) { return m.status !== 'revoked'; }), load, openFiles));
-        body.appendChild(root.LabFolders.panel(p, ctx.machines, load, openFiles));
+        body.appendChild(resourceSummary(p, 'repositories', p.repositories || [], openFiles));
+        body.appendChild(resourceSummary(p, 'folders', p.folders || [], openFiles));
         body.appendChild(UI.panel('Settings', UI.facts([
           ['Colour', UI.projectColor(p) ? h('span', { class: 'color-fact' }, UI.projectDot(p), UI.projectColor(p)) : ''],
           ['Home repository', p.home_repository],
           ['Goal', h('div', { class: 'project-goal-summary', text: p.coordinator_brief || 'Not set' })],
-          ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after a cross-provider review'],
+          ['Notifications', root.LabNotifications ? root.LabNotifications.summary(p.id) : ''],
+          ['Autonomy', p.autonomy], ['Merging', p.merge_policy === 'owner' ? 'You merge' : 'The coordinator merges after approval from ' + reviewPolicyText(p.review_policy)],
           ['New coordinator', p.coordinator_provider ? newCoordinatorLabel(p, ctx.machines) : 'not set'],
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
           ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
-        ]), UI.link('#/projects/' + encodeURIComponent(p.id) + '/settings', 'Edit')));
+        ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([
           { label: 'When', cell: function (e) { return U.clock(e.occurred_at || e.recorded_at); } },
           { label: 'Event', cell: function (e) { return e.type; } },

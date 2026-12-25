@@ -30,6 +30,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/console/notifications"
 	"github.com/bkuberek/codeatc/internal/console/requests"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/console/webui"
@@ -72,7 +73,7 @@ func newWorkWorld(t *testing.T) *workWorld {
 	term := terminal.New()
 	msgs := messaging.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), work.New(work.WithTiming(10*time.Second, 2*time.Second, time.Second)), webui.New()))
+		console.WithModules(metrics.New(), notifications.New(), term, msgs, coordinators.New(term), requests.New(msgs), work.New(work.WithTiming(10*time.Second, 2*time.Second, time.Second)), webui.New()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -651,9 +652,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			return window.originalWatch(opts, fn); };
 			window.originalFetch = fetch; window.settingsPatches = [];
 			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); return window.originalFetch(url, options); };`)
-			eval(`[].filter.call(document.querySelectorAll('.page-head a'), function (b) { return b.textContent === 'Settings'; })[0].click()`)
+			eval(`[].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0].click()`)
 			wait(".tracker-field")
-			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return b.textContent === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
+			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
 			wait(".tracker-seen")
 			result, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.tracker-test').textContent`))
 			if err != nil || !strings.Contains(result, "9 items on alpha") {
@@ -681,6 +682,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatalf("condition %s: %v; settings: %s", js, err, state)
 				}
 			}
+			poll(`document.querySelector('#settings-repositories') && document.querySelector('#settings-folders') && [...document.querySelectorAll('.project-settings-form > .panel')].slice(0,3).map(p=>p.id).join(',') === 'settings-general,settings-repositories,settings-folders'`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden') && getComputedStyle(document.querySelector('.settings-save')).display === 'none'`)
 			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
 			poll(`document.querySelector('.settings-nav a[data-section="tracker"][aria-current]') !== null`)
@@ -712,7 +714,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			wait(".color-field + .field-error")
 			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 7 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
+			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 10 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
 			if err != nil || !layoutOK {
 				t.Errorf("settings layout = %v, %v", layoutOK, err)
 			}

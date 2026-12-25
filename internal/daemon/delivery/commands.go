@@ -3,11 +3,11 @@ package delivery
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
 // commandPrefix starts the key of a coordinator's pending command in the journal's applied items.
@@ -156,18 +156,11 @@ func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, tex
 	if err != nil {
 		return err
 	}
-	if err := typer.Type(ctx, target, text); err != nil {
-		return fmt.Errorf("type into the pane: %w", err)
-	}
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d.cfg.Timing.D(protocol.PaneEnterDelay)):
-	}
-	if err := typer.Keys(ctx, target, "Enter"); err != nil {
-		return fmt.Errorf("press Enter in the pane: %w", err)
-	}
-	return nil
+	return tmux.SendCommand(ctx,
+		func(ctx context.Context) (string, error) { return typer.Screen(ctx, target) },
+		func(ctx context.Context, text string) error { return typer.Type(ctx, target, text) },
+		func(ctx context.Context, keys ...string) error { return typer.Keys(ctx, target, keys...) },
+		text, d.cfg.Timing.D(protocol.PaneEnterDelay))
 }
 
 // reportTyped journals session.command_typed, and forgets the command once it is journaled. A failure is tried

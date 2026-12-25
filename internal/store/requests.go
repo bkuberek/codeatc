@@ -197,6 +197,11 @@ ON CONFLICT (id) DO NOTHING RETURNING `+requestCols,
 		if out.Request.Detail != nil {
 			detail = len(*out.Request.Detail)
 		}
+		if state == RequestAtOwner {
+			if err := q.enqueueNotification(ctx, "request", n.ID, "at_owner", n.ProjectID); err != nil {
+				return err
+			}
+		}
 		return q.emit(ctx, SessionActor(n.AskerLaneID), protocol.EventRequestCreated, Subject{SubjectRequest, n.ID}, protocol.RequestCreated{
 			Kind: n.Kind, AskerLaneID: n.AskerLaneID, ProjectID: n.ProjectID, To: to, CoordinatorLaneID: n.CoordinatorLaneID,
 			OptionCount: len(n.Options), QuestionBytes: len(n.Question), DetailBytes: detail, ItemBytes: len(n.Item), Attachments: refs,
@@ -497,6 +502,13 @@ func (q *Queries) escalated(ctx context.Context, r Request, ownerMessage string)
 		return err
 	}
 	if err := q.settleCoordinatorMessage(ctx, r, actor); err != nil {
+		return err
+	}
+	project := ""
+	if r.ProjectID != nil {
+		project = *r.ProjectID
+	}
+	if err := q.enqueueNotification(ctx, "request", r.ID, "at_owner", project); err != nil {
 		return err
 	}
 	return q.emit(ctx, actor, protocol.EventRequestEscalated, Subject{SubjectRequest, r.ID}, protocol.RequestEscalated{

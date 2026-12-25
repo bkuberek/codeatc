@@ -435,6 +435,7 @@ func projectText(p protocol.ProjectSettings) string {
 	} else {
 		fmt.Fprintf(&b, "beads        %s\nengram       %s\nmerging      %s\n", orDash(p.BeadsDatabase), orDash(p.EngramProject), p.MergePolicy)
 	}
+	fmt.Fprintf(&b, "review       %s\n", orDash(p.ReviewPolicy))
 	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), p.Coordinator.Model, orDash(p.Coordinator.Effort), p.Coordinator.Machine,
 		p.Coordinator.Address)
 	rate := "no limit"

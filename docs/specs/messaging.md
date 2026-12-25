@@ -223,7 +223,7 @@ The type is the content's: the console sniffs the first 512 bytes of every file 
 A file goes up before the send that names it. The uploader is recorded, and a send attaches only uploads of the same sender that no message has yet (`invalid` otherwise), so the attachment IDs of the send are the console's answer to the upload:
 
 - **The owner** picks files in the Message dialog or the reply box of the inbox (the phone's camera or photo library, any file, or an image pasted into the form). The browser uploads each to `POST /v1/attachments` ([console-api.md](./console-api.md#messages)) and sends the message with their IDs in `attachments`.
-- **A session** (or the owner at a shell) names files by path: `atc send --attach <file>` (repeatable) or the `attachments` of `atc_send`. `atc` makes each path absolute against its own directory, and `atcd` checks it ([Attachment paths](#attachment-paths), [security.md](./security.md#attachments)): a regular file it can read, within the limits above, of an allowed type, and none of the places and names the check refuses. A refusal names the file and why, and nothing leaves the machine. `atcd` uploads the files over its link ([worker-protocol.md](./worker-protocol.md#attachments)) as the sender of the send, and forwards the send with the IDs the console gave.
+- **A session** (or the owner at a shell) names files by path: `atc send --attach <file>` (repeatable) or the `attachments` of `atc_send`. `atc` makes each path absolute against its own directory, and the upload records that absolute `source_path` (the given path, before resolving symlinks) for owner-only link resolution. This metadata is optional: atcd and the link writer omit paths with control characters, invalid UTF-8, or more than 2,048 bytes before forming multipart headers; the console drops overlong metadata without rejecting the file. `atcd` checks the file ([Attachment paths](#attachment-paths), [security.md](./security.md#attachments)): a regular file it can read, within the limits above, of an allowed type, and none of the places and names the check refuses. A refusal names the file and why, and nothing leaves the machine. `atcd` uploads the files over its link ([worker-protocol.md](./worker-protocol.md#attachments)) as the sender of the send, and forwards the send with the IDs the console gave.
 
 The terminal page uploads files the same way for a file delivery, which types their paths at a session's or a machine terminal's prompt instead of sending a message ([terminal.md](./terminal.md#files-from-the-browser)); its files follow the rules of this section, and `atcd` keeps them in `~/.local/state/atcd/uploads/<delivery id>/`.
 
@@ -284,9 +284,12 @@ The owner decided on December 13, 2026 (decision D3) to keep MCP Agent Mail out 
 - **What it offers that the console lacks.** Advisory file leases and Git-archived threads.
 - **When to revisit.** If workers collide in shared checkouts. Because the console has one message store, Agent Mail can be added later as another transport.
 
+## Outbound owner alerts
+
+New owner messages create notification outbox references in their source transaction under [notifications.md](./notifications.md). Request and approval copies are excluded. Read or closed inbox items are suppressed before each delivery attempt. Admission alone is never attention.
+
 ## Open questions
 
-- Phone notifications for the owner inbox: a web push from the console, or a notifier the owner runs. None exists today; when one is built, an owner request reaching the owner ([owner-requests.md](./owner-requests.md#the-approvals-page)) is one of its triggers.
 - The `asyncRewake` hook route (above): its `atcd` side is built if the socket route proves unreliable on the real machines.
 - Where Claude Code keeps `crossSessionInbound`, and what a session that holds or refuses does with the line.
 - Whether a Claude Code session that has been handed a message by its socket and does not admit it within a few seconds should get the message again through its pane. The delivery does not do this, because a message that was only slow would arrive twice.

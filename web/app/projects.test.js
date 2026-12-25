@@ -45,6 +45,12 @@ test('another machine is filled again: blank, with its default path as the place
   assert.deepEqual(P.checkoutPrefill(repo, machines, 'MC'), { path: '', placeholder: '/home/user/development/owner/repo' });
 });
 
+test('review choice summaries distinguish role fallback, coordinator choice and the other provider', () => {
+  assert.match(P.reviewPolicyText('reviewer_role'), /reviewer role.*coordinator chooses/);
+  assert.match(P.reviewPolicyText('coordinator_chooses'), /provider and model the coordinator chooses/);
+  assert.equal(P.reviewPolicyText('other_provider'), 'the other provider');
+});
+
 test('clearing the goal sends an empty string while clearing the custom opening prompt sends null', () => {
   assert.deepEqual(P.settingsPatch([
     { name: 'coordinator_brief', type: 'textarea', value: 'Ship reliable handoffs.' },

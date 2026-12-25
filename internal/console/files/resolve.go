@@ -41,6 +41,18 @@ func (m *Module) resolve(w http.ResponseWriter, r *http.Request, _ console.Owner
 	if p == "" || len(p) > protocol.MaxBrowsePath*2 || strings.ContainsFunc(p, unicode.IsControl) {
 		return protocol.Invalid("name a path")
 	}
+	if id := q.Get("attachment"); id != "" {
+		a, err := m.st.GetAttachment(ctx, id)
+		if err != nil {
+			return err
+		}
+		if a.SourcePath != nil && !path.IsAbs(p) {
+			p = path.Join(path.Dir(*a.SourcePath), p)
+		}
+		if a.UploadedByKind == store.FromSession {
+			q.Set("lane", a.UploadedByID)
+		}
+	}
 	var machine store.Machine
 	var err error
 	switch {

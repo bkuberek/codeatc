@@ -120,6 +120,9 @@ RETURNING `+approvalCols,
 		if a.Kind == ApprovalKindRelaunch {
 			data["lane_id"], data["generation"], data["resume"] = a.LaneID, a.Generation, a.Resume
 		}
+		if err := q.enqueueNotification(ctx, "approval", id, "pending", a.ProjectID); err != nil {
+			return err
+		}
 		return q.emit(ctx, actor, "approval.requested", Subject{SubjectApproval, id}, data)
 	})
 	return out, created, err

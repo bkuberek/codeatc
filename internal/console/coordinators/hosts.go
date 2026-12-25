@@ -149,7 +149,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 	out := protocol.ProjectSettings{
 		ID: p.ID, Slug: p.Slug, Name: p.Name, Repositories: []protocol.ProjectRepository{},
 		TrackerKind: p.TrackerKind, TrackerRef: deref(p.TrackerRef), MemoryKind: p.MemoryKind, MemoryRef: deref(p.MemoryRef), Autonomy: p.Autonomy,
-		Paused: p.Paused, MergePolicy: p.MergePolicy,
+		Paused: p.Paused, MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy,
 		Coordinator: protocol.ProjectCoordinator{
 			Provider: deref(p.CoordinatorProvider), Model: deref(p.CoordinatorModel), Effort: deref(p.CoordinatorEffort), LaneID: deref(p.CoordinatorLaneID),
 			Machine: defaultMachine, Address: protocol.AddressCoordinator + p.Slug,

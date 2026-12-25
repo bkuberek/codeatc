@@ -132,7 +132,7 @@ func TestAPendingCommandGoesToThePaneFoundByTheLanesOption(t *testing.T) {
 	cmd := command(s.lane, "/compact keep the plan", time.Now().Add(time.Hour))
 	e.applyAll(nil, cmd)
 	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
-	if got := e.panes.all(); len(got) != 2 || got[0] != "type %7 /compact keep the plan" || got[1] != "keys %7 Enter" {
+	if got := joinedCommandCalls(e.panes.all()); len(got) != 2 || got[0] != "type %7 /compact keep the plan" || got[1] != "keys %7 Enter" {
 		t.Fatalf("typed %q", got)
 	}
 }
@@ -157,8 +157,8 @@ func realConsoleSocket(t *testing.T, e *env, lane string) (tmuxBin, socket strin
 		return strings.TrimSpace(string(out))
 	}
 	// Two sessions, so a wrong target would have somewhere else to go: the one by the old name holds another lane.
-	run("new-session", "-d", "-s", "lab-old", "-x", "250", "-y", "50", "cat", ";", "set-option", "-t", "=lab-old:", tmux.OptionLane, lane)
-	run("new-session", "-d", "-s", "lab-bystander", "-x", "250", "-y", "50", "cat", ";", "set-option", "-t", "=lab-bystander:", tmux.OptionLane, protocol.NewULID())
+	run("new-session", "-d", "-s", "lab-old", "-x", "250", "-y", "50", "sh", "-c", "printf '❯ '; exec cat", ";", "set-option", "-t", "=lab-old:", tmux.OptionLane, lane)
+	run("new-session", "-d", "-s", "lab-bystander", "-x", "250", "-y", "50", "sh", "-c", "printf '❯ '; exec cat", ";", "set-option", "-t", "=lab-bystander:", tmux.OptionLane, protocol.NewULID())
 	t.Cleanup(func() { _ = exec.Command(bin, "-S", socket, "kill-server").Run() })
 	run("rename-session", "-t", "=lab-old", "lab-renamed")
 	// What discovery's row still says: the session was called lab-old, and now another session of another lane

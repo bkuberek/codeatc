@@ -12,7 +12,7 @@ import "embed"
 
 // Files holds the pages, scripts, styles, icons, manifest and service worker.
 //
-//go:embed index.html terminal.html app.css util.js api.js ui.js live.js launch.js radar.js sessions.js pane.js machines.js projects.js selection.js override.js markdown.js files.js requests.js messages.js control.js schedules.js stats.js work.js folders.js roles.js browse.js settings.js credits.js app.js termsize.js termfiles.js terminal.js
+//go:embed index.html terminal.html app.css util.js api.js ui.js live.js launch.js radar.js sessions.js pane.js machines.js projects.js selection.js override.js markdown.js files.js requests.js messages.js control.js schedules.js stats.js work.js folders.js roles.js browse.js notifications.js settings.js credits.js app.js termsize.js termfiles.js terminal.js
 //go:embed sw.js manifest.webmanifest favicon.svg app-icon.svg icon-maskable.svg favicon-32.png apple-touch-icon.png icon-192.png icon-512.png icon-maskable-192.png icon-maskable-512.png
 //go:embed wordmark-on-light.svg wordmark-on-dark.svg inter.woff2 space-grotesk.woff2 jetbrains-mono.woff2 inter-OFL.txt space-grotesk-OFL.txt jetbrains-mono-OFL.txt
 var Files embed.FS

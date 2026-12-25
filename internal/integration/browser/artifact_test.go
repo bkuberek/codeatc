@@ -33,6 +33,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/console/notifications"
 	"github.com/bkuberek/codeatc/internal/console/requests"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/console/webui"
@@ -209,7 +210,7 @@ type world struct {
 	artifact string
 }
 
-func newWorld(t *testing.T) *world {
+func newWorld(t *testing.T, extra ...console.Module) *world {
 	t.Helper()
 	st := storetest.New(t)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
@@ -233,7 +234,7 @@ func newWorld(t *testing.T) *world {
 	term := terminal.New()
 	msgs := messaging.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), webui.New()))
+		console.WithModules(append([]console.Module{metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), webui.New()}, extra...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -314,7 +315,7 @@ func (w *world) seed(dataDir string) {
 
 func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 	path := chromium(t)
-	w := newWorld(t)
+	w := newWorld(t, notifications.New())
 
 	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox)
 	alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
@@ -346,8 +347,24 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 		t.Fatalf("the card's frame: %v", err)
 	}
 	w.check(w.frameResults(ctx), true)
-	if err := chromedp.Do(ctx, chromedp.Sleep(3*time.Second)); err != nil {
-		t.Fatal(err)
+	// Wait for the probe's delayed navigation to reach the server, rather than a fixed sleep.
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	waiting := true
+	for waiting {
+		for _, seen := range w.rec.since(mark) {
+			if seen.Method == http.MethodGet && seen.Path == "/v1/sessions" && seen.FetchSite == "cross-site" {
+				waiting = false
+				break
+			}
+		}
+		if waiting {
+			select {
+			case <-ctx.Done():
+				t.Fatal("waiting for sandbox navigation")
+			case <-ticker.C:
+			}
+		}
 	}
 	w.stillAt(ctx, page)
 
@@ -378,6 +395,8 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 			}
 		case !ownPage && s.Cookie:
 			t.Errorf("a request from the artifact carried the session cookie: %+v", s)
+		case ownPage && s.Cookie && s.Method == http.MethodPost && s.Path == "/v1/notifications/attention/request/"+w.request && s.Status == http.StatusNoContent:
+			// The foreground console acknowledges its displayed detail; the sandbox cannot do this.
 		case s.Method != http.MethodGet:
 			t.Errorf("the console received a %s %s after the sign-in", s.Method, s.Path)
 		case s.Path == "/v1/hands-off" || s.Path == "/v1/messages":
@@ -392,8 +411,20 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 		t.Fatal(err)
 	}
 	if after != rev {
-		evs, _ := w.st.EventsAfter(t.Context(), rev, 20)
-		t.Errorf("events were written while the artifact ran: %d -> %d %+v", rev, after, evs)
+		evs, err := w.st.EventsAfter(t.Context(), rev, 20)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range evs {
+			var data struct {
+				Kind string `json:"kind"`
+				ID   string `json:"id"`
+			}
+			_ = json.Unmarshal(event.Data, &data)
+			if event.Type != "notification.seen" || event.ActorKind != store.ActorOwner || event.ActorID != "owner" || data.Kind != "request" || data.ID != w.request {
+				t.Errorf("unexpected event while artifact ran: %s", event.Type)
+			}
+		}
 	}
 	if on, err := w.st.HandsOff(t.Context()); err != nil || on {
 		t.Errorf("hands-off = %v, %v", on, err)

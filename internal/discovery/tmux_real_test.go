@@ -23,6 +23,26 @@ import (
 const fakeAgentEnv = "ATC_FAKE_AGENT"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeAgentEnv) == "codex-parent" {
+		cmd := exec.Command("bash", "-lc", strconv.Quote(os.Args[0])+" --no-daemon")
+		cmd.Env = append(os.Environ(), fakeAgentEnv+"=codex-child")
+		if err := cmd.Run(); err != nil {
+			os.Exit(1)
+		}
+		return
+	}
+	if os.Getenv(fakeAgentEnv) == "codex-child" {
+		lock, err := os.OpenFile(os.Getenv("ATC_FAKE_CODEX_LOCK"), os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			os.Exit(1)
+		}
+		defer lock.Close()
+		if err := os.WriteFile(os.Getenv("ATC_FAKE_CODEX_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
+			os.Exit(1)
+		}
+		time.Sleep(10 * time.Minute)
+		return
+	}
 	if os.Getenv(fakeAgentEnv) != "" {
 		time.Sleep(10 * time.Minute)
 		return
@@ -448,4 +468,133 @@ func (s scopedProcs) Table(ctx context.Context) (*proc.Table, error) {
 		}
 	}
 	return proc.NewTable(procs), nil
+}
+
+// A real shell keeps the pane PID while it waits for a forked provider. The launch records that
+// shell, and discovery must attest the native owner's handoff rather than ending or duplicating the lane.
+func TestRealTmuxForkingWrapperHandsOffManagedOwner(t *testing.T) {
+	env := newTmuxEnv(t)
+	home := t.TempDir()
+	agent := filepath.Join(env.base, "bin", "claude")
+	copyExecutable(t, agent)
+	wrapper := filepath.Join(env.base, "launcher.sh")
+	mustWrite(t, wrapper, "#!/bin/sh\nenv "+fakeAgentEnv+"=1 "+agent+" &\nwait\n")
+	env.tmux("codeatc", "new-session", "-d", "-s", "example-worker", "/bin/sh", wrapper)
+	lane, launch := protocol.NewULID(), protocol.NewULID()
+	env.tmux("codeatc", "set-option", "-t", "example-worker", "@lab_lane", lane)
+	env.tmux("codeatc", "set-option", "-t", "example-worker", "@lab_launch", launch)
+	env.tmux("codeatc", "set-option", "-t", "example-worker", "@lab_generation", "1")
+	panePID, err := strconv.Atoi(env.output("codeatc", "list-panes", "-F", "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	owner := waitForClaude(t, panePID)
+	if owner.PID == panePID {
+		t.Fatal("test did not fork a provider")
+	}
+	target := env.output("codeatc", "list-panes", "-F", "#{session_name}:#{window_id}.#{pane_id}")
+	registryFor(t, home, owner, "11111111-2222-4333-8444-555555555553", "/home/user/repo", "busy", target)
+	source := scoped(panePID)
+	table, err := source.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	launcher, ok := table.Get(panePID)
+	if !ok {
+		t.Fatal("launcher missing")
+	}
+	cfg := discovery.Config{Home: home, StateDir: filepath.Join(home, "state"), TmuxTmpDir: env.base, UID: env.uid, Procs: source}
+	engine, err := discovery.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.NoteLaunch(discovery.Launch{LaunchID: launch, LaneID: lane, Generation: 1, Provider: protocol.ProviderClaude, PID: launcher.PID, ProcessStartedAt: launcher.StartedAt(), ProviderSessionID: "11111111-2222-4333-8444-555555555553"})
+	events := engine.Step(t.Context())
+	rows := rowsOf(t, events)
+	if len(rows) != 1 || rows[0].PID != owner.PID || string(rows[0].LaneID) != lane || rows[0].ReplacesProcess == nil || rows[0].ReplacesProcess.PID != launcher.PID {
+		t.Fatalf("forking launch lost its lane: %+v", rows)
+	}
+	everyEventIsUploadable(t, events)
+	engine.Flush()
+	again, err := discovery.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again.NoteLaunch(discovery.Launch{LaunchID: launch, LaneID: lane, Generation: 1, Provider: protocol.ProviderClaude, PID: launcher.PID, ProcessStartedAt: launcher.StartedAt()})
+	after := rowsOf(t, again.Step(t.Context()))
+	if len(after) != 1 || after[0].ProcessKey() != rows[0].ProcessKey() || after[0].ReplacesProcess == nil || *after[0].ReplacesProcess != *rows[0].ReplacesProcess {
+		t.Fatalf("daemon restart lost wrapper handoff: %+v", after)
+	}
+}
+
+// Real bash optimizes a single command into exec. Discovery must preserve the
+// unbound pane owner when its same-executable native child takes a writer lock.
+func TestRealTmuxCodexToolShellExecDoesNotStealManagedLane(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("bash is required")
+	}
+	env := newTmuxEnv(t)
+	home := t.TempDir()
+	agent := filepath.Join(env.base, "bin", "codex")
+	copyExecutable(t, agent)
+	text := caseNamed(t, "codex/0.172.0/linux/managed-starting-race").read(t, "rollout.jsonl")
+	id, started := rolloutMeta(t, text)
+	lock := filepath.Join(home, ".codex", "thread-writer-locks", id+".lock")
+	if err := os.MkdirAll(filepath.Dir(lock), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, filepath.Join(home, ".codex", "sessions", started.Format("2006/01/02"), "rollout-"+started.Format("2006-01-02T15-04-05")+"-"+id+".jsonl"), text)
+	childFile := filepath.Join(env.base, "child.pid")
+	env.tmux("codeatc", "new-session", "-d", "-s", "example-worker", "env", fakeAgentEnv+"=codex-parent", "ATC_FAKE_CODEX_LOCK="+lock, "ATC_FAKE_CODEX_PID="+childFile, agent, "--no-daemon")
+	lane, launch := protocol.NewULID(), protocol.NewULID()
+	for option, value := range map[string]string{"@lab_lane": lane, "@lab_launch": launch, "@lab_generation": "1"} {
+		env.tmux("codeatc", "set-option", "-t", "example-worker", option, value)
+	}
+	panePID, err := strconv.Atoi(env.output("codeatc", "list-panes", "-F", "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var parent, child proc.Proc
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		raw, readErr := os.ReadFile(childFile)
+		table, tableErr := proc.System().Table(t.Context())
+		if readErr == nil && tableErr == nil {
+			pid, _ := strconv.Atoi(string(raw))
+			parent, _ = table.Get(panePID)
+			child, _ = table.Get(pid)
+			if parent.Comm == "codex" && child.Comm == "codex" && child.PPID == parent.PID && child.Exe == parent.Exe && child.Exe != "" {
+				break
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("shell did not exec to direct native child: parent=%+v child=%+v", parent, child)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	cfg := discovery.Config{Home: home, StateDir: filepath.Join(home, "state"), TmuxTmpDir: env.base, UID: env.uid, Procs: scoped(panePID)}
+	engine, err := discovery.New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.NoteLaunch(discovery.Launch{LaunchID: launch, LaneID: lane, Generation: 1, Provider: protocol.ProviderCodex, PID: parent.PID, ProcessStartedAt: parent.StartedAt()})
+	rows := rowsOf(t, engine.Step(t.Context()))
+	var ownerSeen, childSeen bool
+	for _, row := range rows {
+		if row.PID == parent.PID {
+			ownerSeen = true
+			if string(row.LaneID) != lane || row.ReplacesProcess != nil {
+				t.Fatalf("worker lost lane: %+v", row)
+			}
+		}
+		if row.PID == child.PID {
+			childSeen = true
+			if row.ProviderSessionID != id || row.Kind != protocol.KindObserved || row.TmuxTarget != "" || row.ReplacesProcess != nil {
+				t.Fatalf("nested child stole lane: %+v", row)
+			}
+		}
+	}
+	if !ownerSeen || !childSeen {
+		t.Fatalf("missing worker or bound nested child: %+v", rows)
+	}
 }

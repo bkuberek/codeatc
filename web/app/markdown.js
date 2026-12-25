@@ -9,7 +9,8 @@
 //
 // Links: [text](url), <url> and a bare http:// or https:// URL in running text become links only when the URL parses
 // (new URL) as an absolute http: or https: URL with a host and no credentials; anything else (javascript:, data:,
-// vbscript:, file:, a relative path) stays text. The element is an `a` with href from the parsed URL, target=_blank and
+// vbscript:, file:) stays text. Path links use the file hook to resolve on click. An external link is an `a` with
+// href from the parsed URL, target=_blank and
 // rel="noopener noreferrer", and the link's host follows its text in muted type, so a link's text cannot hide where it
 // goes. The tree has no DOM in it, so node tests it (`node --test web/app`).
 //
@@ -50,8 +51,15 @@
   function bareNode(u, shown) { return node('a', [text(shown)], { href: u.href, host: u.host, bare: true }); }
 
   // relativeLinks is set while parse reads with {relative: true}: the file browser's markdown, whose links to its
-  // neighbours ([plan](../plan.md)) may open in the view. Elsewhere a relative link stays text, as before.
+  // neighbours ([plan](../plan.md)) may open in the view. fileLinks enables path candidates for the file drawer.
   var relativeLinks = false;
+  var fileLinks = false;
+
+  function fileTarget(dest) {
+    var path = dest.split('#')[0];
+    return !!path && !/^[a-z][a-z0-9+.-]*:/i.test(dest) && !/^(\/\/|\\)/.test(dest) &&
+      !/[\s\u0000-\u001f\u007f]/.test(dest) && (path.indexOf("/") >= 0 || /\.[a-z0-9]+$/i.test(path));
+  }
 
   // relativeTarget says whether a link's destination is a relative path: no scheme, no leading / or //, no fragment
   // alone. Only build's relative option turns one into a link, and only to where it says.
@@ -130,7 +138,7 @@
     if (dest.charAt(0) === '<' && dest.charAt(dest.length - 1) === '>') dest = dest.slice(1, -1);
     if (!dest || dest.length > MAX_LINK_URL || /\s/.test(dest)) return null;
     var u = safeURL(dest);
-    if (!u && !noLinks && relativeLinks && relativeTarget(dest)) {
+    if (!u && !noLinks && ((relativeLinks && relativeTarget(dest)) || (fileLinks && fileTarget(dest)))) {
       var inner = parseInline(label, depth + 1, true);
       return { end: k + 1, node: node('rel', inner.length ? inner : [text(dest)], { rel: dest, raw: s.slice(i, k + 1) }) };
     }
@@ -249,6 +257,12 @@
   // code spans and fenced blocks stay text, and each single-backtick code span goes to opts.code(text) first, which may
   // answer a DOM node for it (the path links of F2). Everything else, emphasis and HTML-looking text included, is text.
   function linkText(src, opts) {
+    var previous = fileLinks;
+    fileLinks = !!(opts && opts.file);
+    try { return parseLinkText(src, opts); } finally { fileLinks = previous; }
+  }
+
+  function parseLinkText(src, opts) {
     var s = String(src === undefined || src === null ? '' : src).replace(/\u0000/g, '');
     var out = [], buf = '', i = 0;
     function flush() { if (buf) { out.push(text(buf)); buf = ''; } }
@@ -269,7 +283,7 @@
       }
       if (c === '[') {
         var link = matchLink(s, i, MAX_DEPTH, false);
-        if (link && link.node.tag === 'a') { flush(); out.push(link.node); i = link.end; continue; }
+        if (link && (link.node.tag === 'a' || link.node.tag === 'rel')) { flush(); out.push(link.node); i = link.end; continue; }
         buf += c; i++; continue;
       }
       if (c === '<') {
@@ -486,7 +500,8 @@
   function parse(src, opts) {
     var s = String(src === undefined || src === null ? '' : src).replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
     relativeLinks = !!(opts && opts.relative);
-    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; }
+    fileLinks = !!(opts && opts.file);
+    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; fileLinks = false; }
   }
 
   // --- DOM ---
@@ -503,10 +518,12 @@
   // show for an inline code span (el, or an element around it); both are the file browser's.
   function build(tree, doc, opts) {
     opts = opts || {};
+    var headings = Object.create(null);
     function make(n) {
       if (n.tag === '#text') return doc.createTextNode(n.text);
       if (n.tag === '#dom') return n.dom;
       if (n.tag === 'rel') {
+        if (opts.file) return opts.file(n.rel, textOf(n)) || doc.createTextNode(n.raw);
         var href = opts.relative ? opts.relative(n.rel) : null;
         if (!href) return doc.createTextNode(n.raw);
         var a = doc.createElement('a');
@@ -517,6 +534,13 @@
       }
       var el = doc.createElement(n.tag);
       if (n.cls) el.setAttribute('class', n.cls);
+      if (/^h[3-6]$/.test(n.tag)) {
+        var slug = textOf(n).toLowerCase().replace(/[^\p{L}\p{N}\p{M}_\-\s]/gu, '').replace(/ /g, '-');
+        var id = 'user-content-' + slug, suffix = 0;
+        while (headings[id]) id = 'user-content-' + slug + '-' + (++suffix);
+        headings[id] = true;
+        el.setAttribute('id', id);
+      }
       if (n.tag === 'pre') {
         var code = doc.createElement('code');
         code.textContent = n.text;
@@ -561,10 +585,10 @@
   function linkFragment(src, doc, opts) {
     doc = doc || root.document;
     var frag = doc.createDocumentFragment();
-    frag.appendChild(build(linkText(src, opts), doc));
+    frag.appendChild(build(linkText(src, opts), doc, opts));
     return frag;
   }
 
-  var M = { parse: parse, build: build, render: render, safeURL: safeURL, linkText: linkText, linkFragment: linkFragment };
+  var M = { parse: parse, build: build, render: render, safeURL: safeURL, fileTarget: fileTarget, linkText: linkText, linkFragment: linkFragment };
   if (typeof module !== 'undefined' && module.exports) module.exports = M; else root.LabMarkdown = M;
 })(typeof window !== 'undefined' ? window : globalThis);

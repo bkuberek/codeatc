@@ -233,7 +233,7 @@ Pressing an option answers at once, with the comment when one is written: one cl
 
 **The badge.** The Approvals entry and the More tab carry the pending approvals plus the requests `at_owner` (`at_owner` of `GET /v1/requests`), read again on each `approval.` and `request.` event of the live feed. The inbox shows a request's message with a link to its card (`#/approvals?request=<id>`, which scrolls to it and opens it) instead of the reply box's answer, and counts it in `awaiting` while the request is `at_owner`.
 
-**Phone notifications.** None exists today: the console sends no push, and the installed app's service worker caches the UI's files only ([console-api.md](./console-api.md#web-ui)). A request reaches a phone as the badge, when the app is open. Pushing to the owner's phone is still the open question of [messaging.md](./messaging.md#open-questions); when it is settled, a request reaching `at_owner` is one of its triggers.
+**Phone notifications.** Requests entering `at_owner` follow [notifications.md](./notifications.md), independently of sign-in and network access to the linked console.
 
 ### Rendering the detail
 
@@ -319,3 +319,7 @@ The subject kind is `request`, and the subject ID the request's. Events record s
 - UI: `node --test web/app` covers the cards, one click per option, the comment, the refusal shown on the card, the "Waiting on coordinators" section, the filters, the badge's sum, the inbox's link, and `markdown.js` with hostile input (`<script>`, `<img onerror>`, `javascript:`, `data:` and relative links, a URL with credentials, raw HTML) rendering as text, and a link's shown host.
 - Browser, with headless Chromium: an HTML artifact of a request, in its card's frame and in a tab of its own, cannot read the cookie or storage, call the API or move the page ([console-api.md](./console-api.md#tests-of-the-ui)).
 - Integration (`internal/integration`), with real tmux and a disposable directory: a worker asks, its coordinator escalates, the owner answers in the browser route, and the worker's pane receives `[answer <id>] <option>` in the request's thread while the coordinator receives the copy.
+
+## Notification attention
+
+Requests entering `at_owner` create notification jobs atomically, including escalation. The foreground detail explicitly acknowledges attention through the owner notification route; this never answers the request. Seen or closed requests are suppressed at every dispatch and retry. See [notifications.md](./notifications.md).

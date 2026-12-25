@@ -2,6 +2,8 @@ package terminal_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -274,4 +276,140 @@ func indexOf(list []string, want string) int {
 		}
 	}
 	return -1
+}
+
+func TestManagedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T) {
+	for _, macOS := range []bool{false, true} {
+		name := "native"
+		if macOS {
+			name = "macos-shaped"
+		}
+		t.Run(name, func(t *testing.T) {
+			managedStopTargetsTheOwnerBelowAForkingWrapper(t, macOS)
+		})
+	}
+}
+
+func managedStopTargetsTheOwnerBelowAForkingWrapper(t *testing.T, macOS bool) {
+	source := proc.System()
+	if macOS {
+		source = macOSProcessSource{Source: source}
+	}
+	r := newRig(t, func(o *rigOptions) { o.procs = source })
+	path := filepath.Join(r.bin, "claude")
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Keep the launcher shell alive while it waits for its native child. Probes still exit normally.
+	wrapper := strings.Replace(string(raw), "exec -a ", "bash -c 'exec -a ", 1)
+	wrapper = strings.Replace(wrapper, " \"$@\"\n", " \"$@\"' -- \"$@\" < /dev/tty &\nwait\n", 1)
+	if err = os.WriteFile(path, []byte(wrapper), 0755); err != nil {
+		t.Fatal(err)
+	}
+	rp := r.newRepo("example")
+	item := r.launchItem(rp)
+	started := r.launched(item)
+	owner := r.record()
+	if owner.PID == started.PID {
+		t.Fatal("test launcher did not fork")
+	}
+	table, err := source.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := table.Get(owner.PID)
+	if !ok {
+		t.Fatal("provider process missing")
+	}
+	stop := stopItem(item, started, protocol.StopGraceful)
+	stop.PID, stop.ProcessStartedAt = p.PID, p.StartedAt()
+	r.applyStop(stop)
+	stopped := decode[protocol.SessionStopped](t, r.waitEvent(protocol.EventSessionStopped, 1))
+	if stopped.EndReason != protocol.EndStopped {
+		t.Fatalf("native owner was not stopped: %+v", stopped)
+	}
+	waitFor(t, "the wrapper session to close", func() bool {
+		sessions, err := r.console.ListSessions(t.Context())
+		return err != nil || len(sessions) == 0
+	})
+}
+
+func TestManagedStopRefusesSameExecutableNestedCodex(t *testing.T) {
+	for _, macOS := range []bool{false, true} {
+		name := "native"
+		if macOS {
+			name = "macos-shaped"
+		}
+		t.Run(name, func(t *testing.T) {
+			managedStopRefusesSameExecutableNestedCodex(t, macOS)
+		})
+	}
+}
+
+func managedStopRefusesSameExecutableNestedCodex(t *testing.T, macOS bool) {
+	source := proc.System()
+	if macOS {
+		source = macOSProcessSource{Source: source}
+	}
+	r := newRig(t, func(o *rigOptions) { o.procs = source })
+	r.writeEnv(map[string]string{fakeModeEnv: "nested-codex"})
+	item := r.launchItem(r.newRepo("example"), func(item *protocol.LaunchItem) { item.Provider = protocol.ProviderCodex })
+	started := r.launched(item)
+	var child fakeRecord
+	waitFor(t, "nested Codex record", func() bool {
+		raw, err := os.ReadFile(filepath.Join(r.state, "fake-record.json.child"))
+		return err == nil && json.Unmarshal(raw, &child) == nil && child.PID > 0
+	})
+	table, err := source.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	parent, _ := table.Get(started.PID)
+	nested, _ := table.Get(child.PID)
+	parent.Exe, err = source.Exe(t.Context(), parent.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	nested.Exe, err = source.Exe(t.Context(), nested.PID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if nested.PPID != parent.PID || nested.Exe == "" || nested.Exe != parent.Exe {
+		t.Fatalf("not a direct same-executable tool child: parent=%+v child=%+v", parent, nested)
+	}
+	stop := stopItem(item, started, protocol.StopKill)
+	stop.PID, stop.ProcessStartedAt = nested.PID, nested.StartedAt()
+	r.applyStop(stop)
+	stopped := decode[protocol.SessionStopped](t, r.waitEvent(protocol.EventSessionStopped, 1))
+	if stopped.EndReason != protocol.EndExited {
+		t.Fatalf("nested child was signaled: %+v", stopped)
+	}
+	waitFor(t, "stop to finish", func() bool { return !r.handler.Stopping(item.LaneID, item.Generation) })
+	for _, pid := range []int{parent.PID, nested.PID} {
+		if err := syscall.Kill(pid, 0); err != nil {
+			t.Fatalf("process %d was signaled: %v", pid, err)
+		}
+	}
+	sessions, err := r.console.ListSessions(t.Context())
+	if err != nil || len(sessions) != 1 {
+		t.Fatalf("pane was closed: %+v %v", sessions, err)
+	}
+}
+
+// macOSProcessSource reproduces ps comm= with relative argv[0] on Linux too.
+// The inherited Exe method reads the real executable through the OS source.
+type macOSProcessSource struct{ proc.Source }
+
+func (s macOSProcessSource) Table(ctx context.Context) (*proc.Table, error) {
+	table, err := s.Source.Table(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var ps strings.Builder
+	for _, p := range table.All() {
+		fmt.Fprintf(&ps, "%d %d %s ?? %s\n", p.PID, p.PPID, proc.FormatLstart(p.Start), p.Comm)
+	}
+	rows, _ := proc.ParsePS(ps.String())
+	return proc.NewTable(rows), nil
 }

@@ -529,6 +529,16 @@ The generic rules name no one. The owner's own terms (names, hostnames, the tail
 
 `make hygiene` needs `git` and `perl`, which macOS and the common Linux distributions ship. `scripts/hygiene_test.go` runs the script in a throwaway repository.
 
+## Notification master key
+
+Notifications require a protected `ATC_TOWER_DATA_DIR`; when neither this variable nor `HOME` exists, startup requires the owner to configure a data directory. The console sets its directory mode to 0700. On first start, when no encrypted notification records exist, create `notification-keys.json` atomically with mode 0600 in that 0700 directory. Generate a random 32-byte AES key, version 1. The JSON keyring has an active version and version-to-base64-key mapping. Refuse symlinks, permissive modes, malformed keyrings, and missing key versions. If encrypted records exist but the file is missing, corrupt, too permissive, or cannot decrypt existing rows, keep the console running with notifications degraded (`key_unavailable` in Settings). Do not send notifications or write credentials in this mode. Never silently generate replacement keys. VAPID keys are generated only when the owner begins registering the first browser device.
+
+Back up this file separately from SQLite backups or Postgres dumps, using protected offline storage. Database backups alone cannot restore notifications; never bundle the key into the nightly database backup. Restore the matching keyring before starting a restored database. `db copy` needs the keyring copied separately by the owner. Loss of every key backup requires the owner to confirm Reset notifications in Settings (POST `/v1/notifications/reset` with `confirm: true`). This discards encrypted destinations, devices, installation secrets, pending payloads, and rules, then replaces the keyring; delivery metadata remains. Register destinations/devices again. Plaintext cannot be recovered.
+
+The owner-only rotate-key route first atomically persists a new key version alongside all old versions, then re-encrypts destination, device, installation-secret, and prepared-payload records in one database transaction. A crash before commit leaves old versions usable; a crash after commit uses the new version. Keep old key versions while any retained database backup needs them, and back up the updated keyring separately after each rotation. No key is returned by the API or logged. `teardown --purge` deletes the local keyring along with console data; keep the separate key backup if retaining a database dump.
+
+Notification links require an explicitly configured canonical HTTPS `ATC_TOWER_BASE_URL`; request-derived addresses are never used for outbound content. Without it, choose no link. All providers are outbound only; do not expose the console publicly.
+
 ## Open questions
 
 - When to stop building for macOS 12 ([Go version](#go-version)).

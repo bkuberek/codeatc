@@ -186,7 +186,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	click := func(dialogText, button string) {
 		t.Helper()
 		js := fmt.Sprintf(`(function(){var d=[].filter.call(document.querySelectorAll('dialog[open]'),function(d){return d.textContent.indexOf(%q)>=0;}).pop();
-			if(!d)return 'no dialog';var b=[].filter.call(d.querySelectorAll('button'),function(b){return b.textContent===%q;})[0];
+			if(!d)return 'no dialog';var b=[].filter.call(d.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)===%q;})[0];
 			if(!b)return 'no button';b.click();return 'ok';})()`, dialogText, button)
 		var got string
 		for range 40 {
@@ -202,7 +202,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/sessions/"+launched.Handle), chromedp.WaitVisible(chromedp.CSS(".btn.primary"))); err != nil {
 		t.Fatal(err)
 	}
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Relaunch';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Relaunch';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
 		t.Fatalf("Relaunch button: %s", got)
 	}
 	click("Starts generation 2", "Relaunch")
@@ -241,7 +241,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		t.Fatal(err)
 	}
 	replies := `(function(){var out=[];[].forEach.call(document.querySelectorAll('article.message'),function(a){
-		var r=[].some.call(a.querySelectorAll('button'),function(b){return b.textContent==='Reply';});
+		var r=[].some.call(a.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Reply';});
 		if(a.textContent.indexOf('a notice of the console')>=0)out.push('notice:'+r);
 		if(a.textContent.indexOf('question 59 from the session')>=0)out.push('session:'+r);});return out.join(',');})()`
 	if got := eval(replies); got != "session:true,notice:false" && got != "notice:false,session:true" {
@@ -251,7 +251,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	if got := eval(count); got != "50" {
 		t.Errorf("the inbox's first page holds %s messages, want 50", got)
 	}
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Older messages';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Older messages';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
 		t.Fatalf("Older messages: %s", got)
 	}
 	// 62: the 60 questions, the notice, and the seeded request's message.
@@ -267,7 +267,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// A refresh of the view (here after "Mark all read"; a live event and the fallback timer call the same load)
 	// reads again as many messages as it has loaded, so the older page stays (it showed the first 50 only before).
 	mark := w.rec.count()
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Mark all read';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
 		t.Fatalf("Mark all read: %s", got)
 	}
 	refreshed := false
@@ -289,7 +289,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// Dismiss far down the list keeps the page where it was: the list is rebuilt in place, not from the top. Safari
 	// has no scroll anchoring, which hid this in Chromium: it is turned off here as Safari has it.
 	eval(`document.documentElement.style.overflowAnchor = 'none'; document.body.style.overflowAnchor = 'none'; 'ok'`)
-	before := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return b.textContent==='Dismiss';});
+	before := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Dismiss';});
 		var x=b[Math.floor(b.length/2)];if(!x)return 'none';x.scrollIntoView({block:'center'});return String(Math.round(window.scrollY));})()`)
 	if before == "none" || before == "0" {
 		t.Fatalf("no Dismiss far down the inbox (scrollY %s)", before)
@@ -297,7 +297,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// The cards that did not change are kept, not rebuilt: mark the first one and find it again after the redraw.
 	eval(`document.querySelector('article.message').dataset.kept = 'yes'; 'ok'`)
 	mark = w.rec.count()
-	target := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return b.textContent==='Dismiss';});
+	target := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Dismiss';});
 		var x=b[Math.floor(b.length/2)];var card=x.closest('article.message');var body=card.querySelector('.body').textContent;
 		if(!card.classList.contains('unread'))return 'not new: '+body;
 		var r=x.getBoundingClientRect();document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).click();return body;})()`)
@@ -360,7 +360,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// another so the bar stays, and Clear.
 	eval(clickPick)
 	mark = w.rec.count()
-	eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return b.textContent==='Mark all read';})[0];b.click();return 'ok';})()`)
+	eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];b.click();return 'ok';})()`)
 	for i := 0; ; i++ {
 		redrawn := false
 		for _, s := range w.rec.since(mark) {

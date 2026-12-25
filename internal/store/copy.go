@@ -20,6 +20,7 @@ var copyOrder = []string{
 	"terminals", "file_deliveries", "attachments", "pending_commands", "schedule_runs", "project_roles", "folders", "folder_paths",
 	"project_work", "events", "usage_minute", "usage_session", "usage_daily", "usage_daily_project", "provider_windows",
 	"handle_counters", "launch_queue",
+	"notification_destinations", "notification_devices", "notification_rules", "notification_secrets", "notification_attention", "notification_jobs", "notification_log",
 }
 
 // copyLater are the foreign keys no table order satisfies: a table's reference to a later table or to itself. The copy

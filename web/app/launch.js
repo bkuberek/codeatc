@@ -183,12 +183,12 @@
     initial = initial || {};
     var current = provider || 'claude';
     var rows = h('div', { class: 'dir-list' });
-    var add = h('button', { class: 'btn small', type: 'button', text: 'Add a directory' });
+    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add a directory' });
     function addRow(value) {
       var input = h('input', { type: 'text', class: 'mono', placeholder: '/home/user/development/other-repo', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Extra directory' });
       input.value = value || '';
       var row = h('div', { class: 'dir-row' }, input,
-        h('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { row.remove(); sync(); } }));
+        UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { row.remove(); sync(); } }));
       rows.appendChild(row);
       sync();
       return input;

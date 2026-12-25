@@ -532,10 +532,10 @@
         return canRelaunch(s) ? h('button', { class: 'btn small', type: 'button', text: 'Relaunch', onclick: function () { relaunchDialog(s).then(function (r) { if (r) load(); }); } }) : '';
       }
       return h('span', { class: 'btn-row' },
-        canAttach(s) ? h('a', { class: 'btn small', href: U.sessionTerminalHref(s), text: 'Terminal' }) : null,
-        canAttach(s) ? h('a', { class: 'btn small', href: U.sessionPaneHref(s), text: 'Pane' }) : null,
-        h('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: function () { renameDialog(s).then(function (r) { if (r) load(); }); } }),
-        h('button', { class: 'btn small danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
+        canAttach(s) ? UI.action('a', { class: 'btn small', href: U.sessionTerminalHref(s), text: 'Terminal' }) : null,
+        canAttach(s) ? UI.action('a', { class: 'btn small', href: U.sessionPaneHref(s), text: 'Pane' }) : null,
+        UI.action('button', { class: 'btn small', type: 'button', text: 'Rename', onclick: function () { renameDialog(s).then(function (r) { if (r) load(); }); } }),
+        UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
     }
 
     function load() {
@@ -618,7 +618,7 @@
     // The threads this session is part of, with the owner or with other sessions. The panel reads them itself and is
     // put back after each draw, so a refresh of the page does not read them again.
     var current = null;
-    var messageButton = h('button', { class: 'btn small', type: 'button', text: 'Message this session', onclick: function () {
+    var messageButton = UI.action('button', { class: 'btn small', type: 'button', text: 'Message this session', onclick: function () {
       if (current) messageDialog('lane:' + current.lane_id, U.sessionName(current));
     } });
     // The panel filters by the lane ID, which the page knows once the session is read: the address may be a handle.
@@ -640,13 +640,13 @@
         s.handle ? h('div', { class: 'handle', text: s.handle }) : null, LL.resumeLinks(s)));
       var actions = h('div', { class: 'btn-row wrap' });
       if (canAttach(s)) {
-        actions.appendChild(h('a', { class: 'btn primary', href: U.sessionTerminalHref(s), text: 'Terminal' }));
-        actions.appendChild(h('a', { class: 'btn', href: U.sessionPaneHref(s), text: 'Pane view' }));
+        actions.appendChild(UI.action('a', { class: 'btn primary', href: U.sessionTerminalHref(s), text: 'Terminal' }));
+        actions.appendChild(UI.action('a', { class: 'btn', href: U.sessionPaneHref(s), text: 'Pane view' }));
       }
       if (s.state !== 'ended') {
-        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { messageDialog('lane:' + s.lane_id, U.sessionName(s)); } }));
-        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Rename', onclick: function () { renameDialog(s).then(function (r) { if (r) afterRename(r, s, load); }); } }));
-        actions.appendChild(h('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
+        actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Message', onclick: function () { messageDialog('lane:' + s.lane_id, U.sessionName(s)); } }));
+        actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Rename', onclick: function () { renameDialog(s).then(function (r) { if (r) afterRename(r, s, load); }); } }));
+        actions.appendChild(UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Stop', onclick: function () { stopDialog(s); } }));
       } else {
         if (canRelaunch(s)) actions.appendChild(h('button', { class: 'btn primary', type: 'button', text: 'Relaunch', onclick: function () { relaunchDialog(s).then(function (r) { if (r) load(); }); } }));
         var here = LL.resumeHereState(s);
@@ -655,15 +655,15 @@
             onclick: function () { LL.resumeHereDialog(s, ctxCache || { projects: [], projectsById: {} }); } }));
           if (here.reason) actions.appendChild(h('span', { class: 'note', text: here.reason }));
         }
-        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Rename handle', onclick: function () { renameDialog(s).then(function (r) { if (r) afterRename(r, s, load); }); } }));
+        actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Rename handle', onclick: function () { renameDialog(s).then(function (r) { if (r) afterRename(r, s, load); }); } }));
         if (s.kind === 'managed' && (s.worktree_state === 'present' || s.worktree_state === 'kept')) {
-          actions.appendChild(h('button', { class: 'btn danger-text', type: 'button', text: 'Remove worktree', onclick: function () { worktreeDialog(s); } }));
+          actions.appendChild(UI.action('button', { class: 'btn danger-text', type: 'button', text: 'Remove worktree', onclick: function () { worktreeDialog(s); } }));
         }
       }
       // Files opens the session's working directory in its project's Files view, when it lies in a root (files.md, "Links").
       var dir = s.worktree_path || s.cwd;
       if (dir && s.project_id && root.LabBrowse) {
-        actions.appendChild(h('button', { class: 'btn', type: 'button', text: 'Files', title: 'Browse ' + dir, onclick: function () {
+        actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Files', title: 'Browse ' + dir, onclick: function () {
           root.LabBrowse.openPath({ machine: s.machine_id, path: dir, project: s.project_id });
         } }));
       }

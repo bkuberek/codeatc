@@ -855,6 +855,9 @@ func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateCha
 		if !validStateMove(s.State, c.To) {
 			return fmt.Errorf("store: session %s %s -> %s: %w", laneID, s.State, c.To, ErrInvalidTransition)
 		}
+		if c.At != 0 && c.At <= s.StateAt && s.State != StatePending {
+			return nil
+		}
 		now := q.nowMs()
 		at := c.At
 		if at == 0 {
@@ -888,29 +891,31 @@ func validStateMove(from, to string) bool {
 // SessionUpdate patches the observed fields of a session. A nil field is left
 // as it is.
 type SessionUpdate struct {
-	ProjectID       *string
-	IssueRef        *string
-	TerminalKind    *string
-	TTY             *string
-	TmuxSocket      *string
-	TmuxConsole     *bool
-	TmuxTarget      *string
-	ClientPID       *int
-	CWD             *string
-	WorktreePath    *string
-	WorktreeState   *string
-	Branch          *string
-	Title           *string
-	Model           *string
-	Effort          *string
-	CLIVersion      *string
-	Entrypoint      *string
-	Subagents       *int
-	Messaging       json.RawMessage
-	Warnings        *[]string
-	LastActivityAt  *int64
-	CoordinatorLane *string
-	Actor           Actor // defaults to the session's machine
+	PID              *int
+	ProcessStartedAt *int64
+	ProjectID        *string
+	IssueRef         *string
+	TerminalKind     *string
+	TTY              *string
+	TmuxSocket       *string
+	TmuxConsole      *bool
+	TmuxTarget       *string
+	ClientPID        *int
+	CWD              *string
+	WorktreePath     *string
+	WorktreeState    *string
+	Branch           *string
+	Title            *string
+	Model            *string
+	Effort           *string
+	CLIVersion       *string
+	Entrypoint       *string
+	Subagents        *int
+	Messaging        json.RawMessage
+	Warnings         *[]string
+	LastActivityAt   *int64
+	CoordinatorLane  *string
+	Actor            Actor // defaults to the session's machine
 }
 
 // UpdateSession applies the patch. When it carries LastActivityAt it writes
@@ -938,12 +943,12 @@ UPDATE sessions SET
   entrypoint = coalesce($18, entrypoint), subagents = coalesce($19, subagents),
   messaging = coalesce($20::jsonb, messaging), warnings = coalesce($21::text[], warnings),
   last_activity_at = coalesce($22, last_activity_at), coordinator_lane_id = coalesce($23, coordinator_lane_id),
-  updated_at = $24
+  updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			laneID, u.ProjectID, u.IssueRef, u.TerminalKind, u.TTY, u.TmuxSocket, u.TmuxConsole, u.TmuxTarget,
 			u.ClientPID, u.CWD, u.WorktreePath, u.WorktreeState, u.Branch, u.Title, u.Model, u.Effort, u.CLIVersion,
 			u.Entrypoint, u.Subagents, nullJSON(u.Messaging), warningsArg(u.Warnings, warnings), u.LastActivityAt,
-			u.CoordinatorLane, now)
+			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt)
 		if err != nil {
 			return fmt.Errorf("store: update session: %w", err)
 		}

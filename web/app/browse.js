@@ -141,11 +141,120 @@
     };
   }
 
+  // File candidates resolve on click. The owner's file route checks existence and confinement before a drawer opens.
+  function fileLink(ctx) {
+    return function (dest, label) {
+      if (!ctx || (!ctx.lane && !ctx.machine)) return null;
+      var a = root.LabUtil.h('a', { class: 'path-link md-file', href: '#', text: label, title: 'Open file' });
+      var pending = false;
+      a.addEventListener('click', function (e) {
+        e.preventDefault(); e.stopPropagation();
+        if (pending) return;
+        pending = true;
+        var parts = dest.split('#'), path;
+        try { path = decodeURIComponent(parts[0]); } catch (_) { missing(); return; }
+        var anchor = parts.slice(1).join('#');
+        var params = Object.assign({}, ctx, { path: path });
+        return root.LabAPI.resolveFile(params).then(function (r) {
+          return readPreview(r).then(function (preview) {
+            fileDrawer(r, preview, anchor);
+          });
+        }).catch(missing).finally(function () { pending = false; });
+        function missing(err) {
+          if (retryAuthentication(err)) return;
+          var text = root.LabUtil.h('span', { class: 'file-not-found', text: label, title: 'File not found: ' + dest });
+          a.replaceWith(text);
+        }
+      });
+      return a;
+    };
+  }
+
+  function retryAuthentication(err) {
+    if (!err || err.status !== 401) return false;
+    root.LabUI.toast('Sign in to open this file, then try the link again.', 'error');
+    return true;
+  }
+
+  function readPreview(loc) {
+    var API = root.LabAPI;
+    return root.fetch(API.fileURL(loc.project, loc), { credentials: 'same-origin' }).then(function (res) {
+      if (!res.ok) { var err = new Error('File not found'); err.status = res.status; throw err; }
+      var kind = shownAs(res.headers.get('Content-Type'));
+      if (kind === 'markdown' || kind === 'text') {
+        return root.LabFiles.readText(res, MAX_TEXT).then(function (r) { return { kind: kind, text: r.text, partial: r.partial }; });
+      }
+      if (res.body) res.body.cancel();
+      return { kind: kind };
+    });
+  }
+
+  function fileDrawer(loc, preview, anchor) {
+    var U = root.LabUtil, h = U.h, UI = root.LabUI, API = root.LabAPI;
+    var stack = [], current, dlg, navigation = 0;
+    var box = h('div', { class: 'file-drawer-content' });
+    var initialScroll = root.scrollY;
+    function show(at, data, fragment, back) {
+      if (current && !back) stack.push({ loc: current.loc, preview: current.preview, scroll: box.querySelector('.file-drawer-body').scrollTop });
+      current = { loc: at, preview: data };
+      U.clear(box);
+      var body = h('div', { class: 'file-drawer-body' });
+      var url = API.fileURL(at.project, at);
+      var actions = h('div', { class: 'btn-row wrap' },
+        stack.length ? UI.action('button', { class: 'btn small drawer-back', text: 'Back', onclick: function () {
+          navigation++; var prev = stack.pop(); show(prev.loc, prev.preview, '', true); box.querySelector('.file-drawer-body').scrollTop = prev.scroll;
+        } }) : null,
+        UI.action('a', { class: 'btn small', href: href(at.project, at), text: 'Open in Files' }),
+        UI.action('button', { class: 'btn small drawer-close', text: 'Close', onclick: function () { dlg.close(); } }));
+      box.appendChild(h('header', null, h('h2', { text: baseOf(at.path) }), h('p', { class: 'mono sub', text: at.project + '/' + at.path }), actions));
+      box.appendChild(body);
+      var directory = parentOf(at.path);
+      // The location is already relative to a known root. Resolve the next path through that root's Files URL,
+      // then read it with the same checks; no guessed absolute checkout path is sent to the resolver.
+      var next = function (dest, label) {
+        var a = h('a', { href: '#', class: 'path-link md-file', text: label });
+        a.addEventListener('click', function (e) {
+          e.preventDefault(); e.stopPropagation();
+          var bits = dest.split('#'), path;
+          function missing(err) { if (!retryAuthentication(err)) a.replaceWith(h('span', { text: label, title: 'File not found: ' + dest })); }
+          try { path = decodeURIComponent(bits[0]); } catch (_) { missing(); return; }
+          var request = ++navigation;
+          if (path.charAt(0) === '/') {
+            API.resolveFile({ machine: at.machine, path: path }).then(function (target) {
+              return readPreview(target).then(function (r) { if (request === navigation && dlg.open) show(target, r, bits.slice(1).join('#')); });
+            }).catch(missing);
+            return;
+          }
+          var to = path ? clean((directory ? directory + '/' : '') + path) : at.path;
+          if (to === null) { missing(); return; }
+          var target = Object.assign({}, at, { path: to });
+          readPreview(target).then(function (r) { if (request === navigation && dlg.open) show(target, r, bits.slice(1).join('#')); }).catch(missing);
+        });
+        return a;
+      };
+      if (data.kind === 'markdown' && !data.partial) body.appendChild(root.LabMarkdown.render(data.text, null, { file: next }));
+      else if (data.kind === 'text' || data.kind === 'markdown') body.appendChild(h('pre', { class: 'file-text', text: data.text }));
+      else if (data.kind === 'image') body.appendChild(h('img', { class: 'browse-image', src: url, alt: baseOf(at.path) }));
+      else if (data.kind === 'html') body.appendChild(h('iframe', { class: 'artifact-frame', sandbox: 'allow-scripts', referrerpolicy: 'no-referrer', src: API.fileURL(at.project, at, 'artifact'), title: baseOf(at.path) }));
+      else body.appendChild(UI.action('a', { class: 'btn', href: url, download: baseOf(at.path), text: 'Download' }));
+      if (data.partial) body.appendChild(h('a', { href: url, text: 'Download the complete file' }));
+      if (fragment) root.requestAnimationFrame(function () {
+        var id; try { id = decodeURIComponent(fragment); } catch (_) { return; }
+        var heading = Array.prototype.find.call(body.querySelectorAll('[id]'), function (el) { return el.id === id || el.id === 'user-content-' + id; });
+        if (heading) body.scrollTop = heading.offsetTop;
+      });
+    }
+    show(loc, preview, anchor);
+    dlg = UI.sheet('Project file', box);
+    dlg.classList.add('file-drawer');
+    dlg.addEventListener('close', function () { root.scrollTo(0, initialScroll); });
+  }
+
   // pathText shows plain text (a message's body) with its code spans that name a file as links, its URLs as links that
   // open in a new tab (markdown.js, linkText), and the rest as text. Without ctx a code span stays text.
   function pathText(text, ctx) {
     var link = ctx ? codeLink(ctx) : null;
-    return root.LabMarkdown.linkFragment(text, root.document, { code: function (span) {
+    return root.LabMarkdown.linkFragment(text, root.document, { file: ctx ? fileLink(ctx) : null, code: function (span) {
       if (!link) return null;
       var el = root.LabUtil.h('code', { text: span });
       var out = link(span, el);
@@ -171,7 +280,7 @@
       var v = rootSel.value.split('\u0000');
       go({ machine: loc.machine, root: v[0], worktree: v[1] || '', path: '' });
     } });
-    var refresh = h('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: function () { reload(); } });
+    var refresh = UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: function () { reload(); } });
     var copy = UI.copyButton(function () { return absolute(file || loc.path); }, 'Copy path');
     var crumbs = h('nav', { class: 'browse-crumbs', 'aria-label': 'Path' });
     var filterBox = h('input', { type: 'search', class: 'browse-filter', placeholder: 'Filter by name', 'aria-label': 'Filter by name', oninput: function () {
@@ -399,7 +508,7 @@
       var at = { machine: loc.machine, root: loc.root, worktree: loc.worktree, path: path };
       var rawURL = API.fileURL(p.id, at, 'raw'), downloadURL = API.fileURL(p.id, at, 'raw', true);
       var name = baseOf(path);
-      var back = h('button', { class: 'btn small browse-back', type: 'button', text: '← Files', onclick: function () { file = ''; keep(); drawCrumbs(); showDirectory(); } });
+      var back = UI.action('button', { class: 'btn small browse-back', type: 'button', text: '← Files', onclick: function () { file = ''; keep(); drawCrumbs(); showDirectory(); } });
       var actions = h('span', { class: 'btn-row wrap file-actions' });
       var head = h('div', { class: 'file-head' }, back, h('span', { class: 'file-name', text: name }),
         h('span', { class: 'sub', text: [typeof entry.size === 'number' ? U.bytes(entry.size) : '', entry.mtime_ms ? 'changed ' + U.ago(entry.mtime_ms) : ''].filter(Boolean).join(' · ') }), actions);
@@ -407,7 +516,7 @@
       U.clear(fileBox);
       fileBox.appendChild(head);
       fileBox.appendChild(body);
-      function download() { actions.appendChild(h('a', { class: 'btn small', href: downloadURL, download: name, text: 'Download' })); }
+      function download() { actions.appendChild(UI.action('a', { class: 'btn small', href: downloadURL, download: name, text: 'Download' })); }
       var view = viewOf(name, entry.size);
       if (view === 'large') { body.appendChild(h('p', { class: 'note', text: 'This file is larger than 10 MiB, which the view does not read.' })); return; }
       if (view === 'image') {
@@ -531,7 +640,7 @@
   var B = {
     looksLikePath: looksLikePath, clean: clean, parentOf: parentOf, baseOf: baseOf, relativeTo: relativeTo, viewOf: viewOf, shownAs: shownAs,
     loadsNeighbours: loadsNeighbours, codeSpans: codeSpans, numbered: numbered, href: href,
-    panel: panel, openPath: openPath, codeLink: codeLink, pathText: pathText,
+    fileLink: fileLink, fileDrawer: fileDrawer, panel: panel, openPath: openPath, codeLink: codeLink, pathText: pathText,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = B; else root.LabBrowse = B;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -38,7 +38,7 @@
     var machine = req.machine || (ctx.machines.filter(function (m) { return m.id === req.machine_id; })[0] || {}).name;
     var pending = a.state === 'pending';
     var now = Date.now();
-    return h('article', { class: 'message' + (pending ? ' needs-answer' : '') },
+    var card = h('article', { class: 'message' + (pending ? ' needs-answer' : '') },
       h('header', null,
         h('strong', null, project ? UI.link('#/projects/' + project.id, project.slug) : U.shortId(a.project_id)),
         h('span', { class: 'sub', text: ' · ' + U.ago(a.created_at, now) + ' ago' }),
@@ -58,6 +58,8 @@
       pending ? h('footer', { class: 'btn-row' },
         h('button', { class: 'btn primary', type: 'button', text: 'Approve', onclick: function () { UI.run(API.decideApproval(a.id, true, '')).then(function (r) { if (r) { UI.toast(r.queued ? 'Approved. The launch is queued for room.' : 'Approved. The launch is on its way.'); onChange(); } }); } }),
         h('button', { class: 'btn danger-text', type: 'button', text: 'Deny', onclick: function () { denyDialog(a).then(function (r) { if (r) { UI.toast('Denied.'); onChange(); } }); } })) : null);
+    if (root.LabNotifications && pending) root.LabNotifications.observeAttention(card, 'approval', a.id);
+    return card;
   }
 
   function approvalList(approvals, ctx, onChange) {
@@ -211,9 +213,9 @@
           { label: '', cls: 'row-actions', cell: function (p) {
             return h('span', { class: 'btn-row' },
               p.paused
-                ? h('button', { class: 'btn small', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), p.slug + ' resumed.').then(load); } })
-                : h('button', { class: 'btn small', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), p.slug + ' paused.').then(load); } }),
-              h('button', { class: 'btn small danger-text', type: 'button', text: 'Stop workers', onclick: function () {
+                ? UI.action('button', { class: 'btn small', type: 'button', text: 'Resume', onclick: function () { UI.run(API.resumeProject(p.id), p.slug + ' resumed.').then(load); } })
+                : UI.action('button', { class: 'btn small', type: 'button', text: 'Pause', onclick: function () { UI.run(API.pauseProject(p.id), p.slug + ' paused.').then(load); } }),
+              UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Stop workers', onclick: function () {
                 confirm('Stop the workers of ' + p.slug, 'Every worker of the project stops now. Worktrees stay for inspection.', 'Stop workers', function () { return API.stopProjectWorkers(p.id); }, 'Workers are being stopped.');
               } }));
           } },

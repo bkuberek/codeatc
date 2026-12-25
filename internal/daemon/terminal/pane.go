@@ -185,6 +185,8 @@ func (h *Handler) answer(ctx context.Context, conn *websocket.Conn, reqID string
 		frame = protocol.NewAck(reqID)
 	case errors.Is(err, tmux.ErrNotFound):
 		frame = protocol.NewErrorFrame(reqID, "not_found", "the pane is gone")
+	case errors.Is(err, tmux.ErrCommandInput):
+		frame = protocol.NewErrorFrame(reqID, "command_input", err.Error())
 	case errors.Is(err, tmux.ErrTextTooLong):
 		frame = protocol.NewErrorFrame(reqID, "invalid", "the text is too long for this pane")
 	default:
@@ -199,6 +201,9 @@ func (h *Handler) answer(ctx context.Context, conn *websocket.Conn, reqID string
 // typeInto types the text of an input, waits EnterDelay when keys follow it, so that the CLI reads the text as
 // typing and not as a paste, and then presses the keys.
 func (h *Handler) typeInto(ctx context.Context, term paneTerm, in protocol.Input) error {
+	if in.Command {
+		return tmux.SendCommand(ctx, term.screen, term.typing, term.keys, in.Text, h.cfg.Timing.EnterDelay)
+	}
 	if in.Text != "" {
 		if err := term.typing(ctx, in.Text); err != nil {
 			return err

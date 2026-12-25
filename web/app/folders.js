@@ -1,4 +1,4 @@
-// A project's folders (folders.md, "UI"): the Folders panel of the project page, under Repositories, with a card per
+// A project's folders (folders.md, "UI"): the Folders panel of the project Settings page, under Repositories, with a card per
 // folder (its purpose, access, attach, manager, description and its paths per machine with each machine's state),
 // Add, Edit, Check and Remove; and the Folder and Folders fields of the launch form. The first half is the logic that
 // node tests; the second draws the panel. A folder's text goes into the page as text, never as markup.
@@ -218,20 +218,20 @@
         ? h('ul', { class: 'folder-paths' }, rows.map(function (r) {
           return h('li', null, h('span', { class: 'folder-machine' }, h('span', { class: 'state-dot ' + r.state, 'aria-hidden': 'true' }), r.machine, ' ', h('span', { class: 'sub', text: r.state })),
             h('span', { class: 'mono folder-path', text: r.path }),
-            openFiles ? h('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: r.machineID, root: f.slug, path: '' }); } }) : null);
+            openFiles ? UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: r.machineID, root: f.slug, path: '' }); } }) : null);
         }))
         : h('p', { class: 'note', text: 'No path yet: edit it to say where the folder is.' }),
       checks,
       h('div', { class: 'btn-row wrap' },
-        h('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { folderDialog(p, f, machines).then(function (res) { if (res) reload(); }); } }),
+        UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { folderDialog(p, f, machines).then(function (res) { if (res) reload(); }); } }),
         checkButton,
-        h('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemove(p, f).then(function (res) { if (res) reload(); }); } })));
+        UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemove(p, f).then(function (res) { if (res) reload(); }); } })));
   }
 
-  // panel is the Folders panel of a project's page.
+  // panel is the Folders panel of a project's Settings page.
   function panel(p, machines, reload, openFiles) {
     var live = machines.filter(function (m) { return m.status !== 'revoked'; });
-    var add = h('button', { class: 'btn small', type: 'button', text: 'Add folder', onclick: function () { folderDialog(p, null, live).then(function (res) { if (res) reload(); }); } });
+    var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add folder', onclick: function () { folderDialog(p, null, live).then(function (res) { if (res) reload(); }); } });
     var folders = p.folders || [];
     var content = folders.length
       ? h('div', { class: 'folder-cards' }, folders.map(function (f) { return card(p, f, machines, reload, openFiles); }))

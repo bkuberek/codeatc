@@ -14,7 +14,7 @@ These rules apply to every table below.
 - Times are UTC epoch milliseconds in `BIGINT`, named `*_at`, as in RopeShift. Wire times use the same unit; `atcd` converts the native formats of the files it reads (RFC 3339 strings, epoch seconds) before it reports them. The console's clock writes every `*_at` except `occurred_at`, which is what a machine reported.
 - IDs are 26-character ULIDs in `TEXT`. `internal/store` generates the IDs it assigns with `store.NewULID`, which is `protocol.NewULIDAt`, the copy of `internal/ledger/ulid.go`, so the console and the daemons make IDs of one format with one implementation; `store.WithIDGenerator` swaps in another generator. Exceptions: `projects.slug`, `console_settings.key`, `sessions.handle`, `handle_counters.prefix`, and provider session IDs, which are whatever the provider assigned.
 - Enumerations are `TEXT` with a `CHECK` constraint, so a migration can widen one without a type change.
-- Secrets are never stored. Credentials, join token secrets and owner session tokens are stored as their SHA-256 digest in lowercase hex.
+- Authentication credentials, join token secrets, and owner session tokens store only SHA-256 digests. Recoverable notification credentials are encrypted as [notifications.md](./notifications.md) requires.
 - Every write that changes state appends its event in the same transaction (see [Event ordering](#event-ordering)).
 - Two backends run one store: SQLite, the default, and Postgres 16 or later ([Storage](#storage), phase B of [proposal 0001](../proposals/0001-portable-deployments.md#storage)). The Go code uses `database/sql`, with pgx's `stdlib` driver for Postgres and `modernc.org/sqlite` for SQLite, and a pool of at most 10 connections. A Postgres URL's `pool_max_conns` (lower only), `pool_min_conns`, `pool_max_conn_lifetime` and `pool_max_conn_idle_time` set the pool and are never sent to the server as settings; without them a connection lives at most 1 hour and idles at most 30 minutes, pgxpool's defaults. `database/sql` opens connections on demand, so `pool_min_conns` only keeps the connections it opened. On Postgres every connection starts with `statement_timeout` 15 s and `idle_in_transaction_session_timeout` 30 s, so when the database's disk stalls a query fails fast instead of holding its connection until the host recovers (migrations lift the statement timeout on their own connection). The backend comes from `ATC_TOWER_DATABASE_URL`: unset for SQLite, or a Postgres URL such as `postgres://lab_console@192.168.1.201:5432/lab_console?sslmode=prefer`.
 
@@ -100,6 +100,8 @@ CREATE TABLE projects (
   paused                   BOOLEAN NOT NULL DEFAULT false,
   merge_policy             TEXT    NOT NULL DEFAULT 'owner'
                            CHECK (merge_policy IN ('owner', 'coordinator_after_review')),
+  review_policy            TEXT    NOT NULL DEFAULT 'other_provider' -- migration 0029; creation explicitly uses reviewer_role
+                           CHECK (review_policy IN ('reviewer_role', 'coordinator_chooses', 'other_provider')),
   coordinator_provider     TEXT    CHECK (coordinator_provider IN ('claude', 'codex')), -- a new coordinator's
   coordinator_effort       TEXT,                     -- migration 0026; empty or NULL: the CLI default
   coordinator_model        TEXT,                     -- a new coordinator's model; the CLI's default when NULL
@@ -371,6 +373,8 @@ Rules the store adds:
 
 ### Attachments
 
+Attachment migration 0027 adds nullable `source_path` for the absolute path of an uploaded file on the sender machine. Broadcast copies retain it. Only owner views expose this field; delivery metadata omits it.
+
 The files of messages ([messaging.md](./messaging.md#attachments)). A row says what a file is; its bytes are a file of the console's data directory (`$ATC_TOWER_DATA_DIR/attachments/<id>`, mode 0600 in a 0700 directory), never a column, so the database stays small and its backups with it.
 
 ```sql
@@ -379,6 +383,7 @@ CREATE TABLE attachments (
   message_id       TEXT   REFERENCES messages (id) ON DELETE CASCADE, -- NULL while the upload waits for its send
   request_id       TEXT   REFERENCES owner_requests (id) ON DELETE CASCADE, -- migration 0015; a request's own files
   delivery_id      TEXT   REFERENCES file_deliveries (id) ON DELETE CASCADE, -- migration 0022; a file delivery's files
+  source_path      TEXT,                            -- migration 0027; absolute path on sender, owner-only
   filename         TEXT   NOT NULL CHECK (octet_length(filename) BETWEEN 1 AND 128), -- sanitized
   media_type       TEXT   NOT NULL CHECK (media_type IN ('image/png', 'image/jpeg', 'image/webp', 'image/gif',
                                                           'image/heic', 'text/plain', 'application/pdf',
@@ -904,6 +909,8 @@ CI runs the whole suite twice, once per backend. A test of a Postgres-only migra
 
 ## Migrations
 
+Migration `0029_review_policy.sql` adds `projects.review_policy` on SQLite and Postgres with a CHECK for `reviewer_role`, `coordinator_chooses`, and `other_provider`. The database default `other_provider` preserves every existing row. Project creation explicitly supplies `reviewer_role` unless the caller chooses another value. Updates record the changed policy in `project.updated`; no-op updates write nothing.
+
 Migrations are plain SQL files embedded in the `atc-tower` binary. They run at start, before the HTTP listener opens.
 
 - Location: one directory per backend, `internal/store/migrations/postgres/NNNN_name.sql` and `internal/store/migrations/sqlite/NNNN_name.sql`, loaded with `embed.FS`. The Postgres files `0001` to `0020` moved into `postgres/` unchanged, byte for byte, so their checksums stay. SQLite starts at its baseline, `0020_baseline.sql`, which creates in one file the schema Postgres has after `0020`, in the forms of [Storage](#storage): no SQLite database existed before phase B, so it has no history to replay. From `0021` every migration has a twin in each directory under the same number and name, and the [schema equivalence](#tests) test keeps them in step. A change the portable schema needs from Postgres arrives as a new Postgres migration from `0021`; `0001` to `0020` are never edited.
@@ -1051,6 +1058,10 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `usage.minute` (atcd; applied to `usage_minute`; only a `dropped` marker is stored in `events`) | machine | session, or machine for a `dropped` marker | `minute_at`, `provider`, `provider_session_id`, `generation`, `project_id`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `reasoning_tokens`, `cost_usd`, `active_ms`, `request_count`, `error_count`, `detail`; or only `dropped` (true) and `minute_at` for a rollup that `atcd` discarded from its buffer. The envelope's `lane_id` is null for an unattributed rollup. |
 
 `message.changed` drops `body` and `reply` so that message retention, not event retention, decides how long text lives. RopeShift does this only for assistant messages.
+
+## Notification storage
+
+Migration `0028_notifications.sql` adds notification destinations, encrypted device subscriptions, rules, source-reference jobs, attention acknowledgements, installation encrypted secrets, and a metadata-only delivery log. Every source enqueue is in the source transaction and deduplicates kind/source/transition/destination. Destinations contain only labels and policy outside ciphertext. Jobs retain source references, attempt/hold deadlines, stable batch IDs, encrypted prepared payloads, and claim leases; terminal jobs are purged. Destination, rule, attention, owner key-rotation, and confirmed owner reset changes append sanitized console-subject events. `notification.reset` has no data and records deletion of encrypted configuration, pending jobs, and destination selections while retaining delivery metadata. Internal queue leases, attempts, and metadata-log writes do not publish events. Log retention is 30 days, quiet holds at most seven days, and retries at most eight in 24 hours. See [notifications.md](./notifications.md).
 
 ## Open questions
 

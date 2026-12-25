@@ -69,6 +69,7 @@ type MessageView struct {
 
 // AttachmentView is a file of a message as the owner's browser reads it, with the route that serves its bytes.
 type AttachmentView struct {
+	SourcePath *string `json:"source_path,omitempty"`
 	protocol.Attachment
 	URL string `json:"url"`
 	// ArtifactURL is the route that runs an HTML file in its sandbox (messaging.md, "HTML artifacts").
@@ -76,7 +77,7 @@ type AttachmentView struct {
 }
 
 func attachmentView(a store.Attachment) AttachmentView {
-	v := AttachmentView{Attachment: attachmentOf(a), URL: protocol.PathOwnerAttachments + "/" + a.ID}
+	v := AttachmentView{SourcePath: a.SourcePath, Attachment: attachmentOf(a), URL: protocol.PathOwnerAttachments + "/" + a.ID}
 	if a.MediaType == protocol.MediaHTML {
 		v.ArtifactURL = v.URL + protocol.PathArtifactSuffix
 	}

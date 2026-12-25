@@ -188,7 +188,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			}
 			click := func(scope, text string) {
 				t.Helper()
-				eval(`(function(){ var b = [].filter.call(document.querySelectorAll(` + jsString(scope+" button") + `), function (b) { return b.textContent === ` + jsString(text) + `; })[0]; b.scrollIntoView({block: 'center'}); b.click(); })()`)
+				eval(`(function(){ var b = [].filter.call(document.querySelectorAll(` + jsString(scope+" button") + `), function (b) { return (b.getAttribute('aria-label') || b.textContent) === ` + jsString(text) + `; })[0]; b.scrollIntoView({block: 'center'}); b.click(); })()`)
 			}
 
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
@@ -203,7 +203,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 				Narrow   bool     `json:"narrow"`
 			}
 			got, err := chromedp.Run(ctx, chromedp.Evaluate[panel](`(function(){
-				function texts(sel) { return [].map.call(document.querySelectorAll(sel), function (n) { return n.textContent.trim().replace(/\s+/g, ' '); }); }
+				function texts(sel) { return [].map.call(document.querySelectorAll(sel), function (n) { return (n.getAttribute('aria-label') || n.textContent).trim().replace(/\s+/g, ' '); }); }
 				var se = document.scrollingElement;
 				var cards = document.querySelectorAll('.role-card');
 				var narrow = [].every.call(cards, function (c) { return c.getBoundingClientRect().right <= window.innerWidth + 1; });

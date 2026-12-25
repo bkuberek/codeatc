@@ -135,6 +135,13 @@ type panes struct {
 	calls   []string
 	listing []tmux.PaneInfo
 	lists   int
+	input   map[string]string
+}
+
+func (p *panes) Screen(_ context.Context, target string) (string, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return "❯ " + p.input[target], nil
 }
 
 func (p *panes) ListPanes(context.Context) ([]tmux.PaneInfo, error) {
@@ -153,6 +160,10 @@ func (p *panes) listed() int {
 func (p *panes) Type(_ context.Context, target, text string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.input == nil {
+		p.input = make(map[string]string)
+	}
+	p.input[target] += text
 	p.calls = append(p.calls, "type "+target+" "+text)
 	return nil
 }
@@ -160,6 +171,11 @@ func (p *panes) Type(_ context.Context, target, text string) error {
 func (p *panes) Keys(_ context.Context, target string, keys ...string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	for _, key := range keys {
+		if key == "Enter" || key == "C-u" {
+			delete(p.input, target)
+		}
+	}
 	p.calls = append(p.calls, "keys "+target+" "+strings.Join(keys, " "))
 	return nil
 }

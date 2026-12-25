@@ -36,6 +36,7 @@ type ProjectView struct {
 	Autonomy             string           `json:"autonomy"`
 	Paused               bool             `json:"paused"`
 	MergePolicy          string           `json:"merge_policy"`
+	ReviewPolicy         string           `json:"review_policy"`
 	CoordinatorProvider  *string          `json:"coordinator_provider"`
 	CoordinatorModel     *string          `json:"coordinator_model"`
 	CoordinatorEffort    *string          `json:"coordinator_effort"`
@@ -182,7 +183,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		ID: p.ID, Slug: p.Slug, Name: p.Name, HomeRepositoryID: p.HomeRepositoryID, Repositories: []RepositoryView{},
 		TrackerKind: p.TrackerKind, MemoryKind: p.MemoryKind, BriefTemplate: p.BriefTemplate, TrackerRef: p.TrackerRef, MemoryRef: p.MemoryRef, Autonomy: p.Autonomy, Paused: p.Paused,
 		TrackerConfig: orObject(p.TrackerConfig), TrackerMachineID: p.TrackerMachineID,
-		MergePolicy: p.MergePolicy, CoordinatorProvider: p.CoordinatorProvider, CoordinatorModel: p.CoordinatorModel, CoordinatorEffort: p.CoordinatorEffort,
+		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, CoordinatorProvider: p.CoordinatorProvider, CoordinatorModel: p.CoordinatorModel, CoordinatorEffort: p.CoordinatorEffort,
 		CoordinatorMachineID: p.CoordinatorMachineID, CoordinatorBrief: p.CoordinatorBrief,
 		CoordinatorPrompt: p.CoordinatorPrompt, WorkerPrompt: p.WorkerPrompt,
 		CoordinatorLaneID: p.CoordinatorLaneID, CoordinatorAdopted: p.CoordinatorAdopted, MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, AllowedMachineIDs: p.AllowedMachineIDs,
@@ -331,6 +332,7 @@ type projectInput struct {
 	MemoryRef              *string            `json:"memory_ref"`
 	Autonomy               *string            `json:"autonomy"`
 	MergePolicy            *string            `json:"merge_policy"`
+	ReviewPolicy           *string            `json:"review_policy"`
 	CoordinatorProvider    *string            `json:"coordinator_provider"`
 	CoordinatorModel       *string            `json:"coordinator_model"`
 	CoordinatorEffort      *string            `json:"coordinator_effort"`
@@ -470,6 +472,8 @@ func (in projectInput) check() error {
 		return protocol.Invalid("autonomy is manual, supervised or autonomous")
 	case in.MergePolicy != nil && *in.MergePolicy != store.MergeOwner && *in.MergePolicy != store.MergeCoordinatorAfterReview:
 		return protocol.Invalid("merge_policy is owner or coordinator_after_review")
+	case in.ReviewPolicy != nil && !slices.Contains([]string{store.ReviewReviewerRole, store.ReviewCoordinatorChooses, store.ReviewOtherProvider}, *in.ReviewPolicy):
+		return protocol.Invalid("review_policy is reviewer_role, coordinator_chooses or other_provider")
 	case in.CoordinatorProvider != nil && *in.CoordinatorProvider != "" && !protocol.ValidProvider(*in.CoordinatorProvider):
 		return protocol.Invalid("coordinator_provider is claude, codex, or empty for no coordinator")
 	case in.MaxWorkers != nil && (*in.MaxWorkers < 0 || *in.MaxWorkers > 20):
@@ -561,7 +565,7 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		TrackerKind: deref(in.TrackerKind), MemoryKind: deref(in.MemoryKind), BriefTemplate: deref(trimmed(in.BriefTemplate)),
 		CoordinatorPrompt: deref(trimmed(in.CoordinatorPrompt)), WorkerPrompt: deref(trimmed(in.WorkerPrompt)),
 		Slug: *in.Slug, Name: *in.Name, TrackerRef: deref(in.TrackerRef), MemoryRef: deref(in.MemoryRef), Autonomy: deref(in.Autonomy),
-		MergePolicy: deref(in.MergePolicy), CoordinatorProvider: deref(in.CoordinatorProvider),
+		MergePolicy: deref(in.MergePolicy), ReviewPolicy: deref(in.ReviewPolicy), CoordinatorProvider: deref(in.CoordinatorProvider),
 		CoordinatorModel: deref(in.CoordinatorModel), CoordinatorEffort: deref(in.CoordinatorEffort), CoordinatorBrief: deref(in.CoordinatorBrief), MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
 		SubscriptionCeilingPct: deref(in.SubscriptionCeilingPct), ClaudePermissionMode: deref(in.ClaudePermissionMode),
 		CodexPermissionMode: deref(in.CodexPermissionMode), Color: deref(in.Color), TrackerConfig: deref(in.TrackerConfig),
@@ -684,7 +688,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 	u := store.ProjectUpdate{
 		TrackerKind: in.TrackerKind, MemoryKind: in.MemoryKind, BriefTemplate: trimmed(in.BriefTemplate),
 		Name: in.Name, TrackerRef: in.TrackerRef,
-		MemoryRef: in.MemoryRef, MergePolicy: in.MergePolicy, CoordinatorProvider: in.CoordinatorProvider,
+		MemoryRef: in.MemoryRef, MergePolicy: in.MergePolicy, ReviewPolicy: in.ReviewPolicy, CoordinatorProvider: in.CoordinatorProvider,
 		CoordinatorModel: in.CoordinatorModel, CoordinatorEffort: in.CoordinatorEffort, CoordinatorBrief: in.CoordinatorBrief, MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
 		CoordinatorPrompt: trimmed(in.CoordinatorPrompt), WorkerPrompt: trimmed(in.WorkerPrompt),
 		SubscriptionCeilingPct: in.SubscriptionCeilingPct, ClaudePermissionMode: in.ClaudePermissionMode,

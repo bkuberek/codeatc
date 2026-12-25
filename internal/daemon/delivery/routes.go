@@ -98,6 +98,8 @@ func viaSocket(ctx context.Context, dial Dialer, path, text string) error {
 
 // Typer types into a tmux pane. internal/tmux's Observer is one.
 type Typer interface {
+	// Screen reads the styled input prompt, including dim provider placeholders.
+	Screen(context.Context, string) (string, error)
 	// Type sends literal text to the pane, as keys.
 	Type(ctx context.Context, target, text string) error
 	// Keys sends named keys.

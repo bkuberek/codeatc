@@ -634,9 +634,11 @@ type ProjectSettings struct {
 	Paused   bool   `json:"paused"`
 	HandsOff bool   `json:"hands_off"`
 	// MergePolicy is owner or coordinator_after_review.
-	MergePolicy string             `json:"merge_policy"`
-	Coordinator ProjectCoordinator `json:"coordinator"`
-	Limits      ProjectLimits      `json:"limits"`
+	MergePolicy string `json:"merge_policy"`
+	// ReviewPolicy selects reviewer_role, coordinator_chooses or other_provider.
+	ReviewPolicy string             `json:"review_policy"`
+	Coordinator  ProjectCoordinator `json:"coordinator"`
+	Limits       ProjectLimits      `json:"limits"`
 	// LiveWorkers and LaunchesLastHour are what the project uses of its limits now; PendingApprovals waits for the
 	// owner.
 	LiveWorkers      int `json:"live_workers"`

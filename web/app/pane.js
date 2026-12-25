@@ -46,7 +46,7 @@
 
     // The links name the session as the address did; once the session is read they are written with its handle.
     var sessionLink = UI.link('#/sessions/' + encodeURIComponent(lane), 'session');
-    var terminalLink = h('a', { class: 'btn', href: '/terminal?lane=' + encodeURIComponent(lane), text: 'Terminal' });
+    var terminalLink = UI.action('a', { class: 'btn', href: '/terminal?lane=' + encodeURIComponent(lane), text: 'Terminal' });
     host.appendChild(h('div', { class: 'page-head' }, h('div', null,
       h('p', { class: 'crumbs' }, UI.link('#/', 'Sessions'), ' / ', sessionLink, ' / pane'), title),
       h('div', { class: 'btn-row' },

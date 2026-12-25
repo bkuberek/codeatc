@@ -323,6 +323,8 @@ func (e *Engine) classify(ctx context.Context) ([]merge.ClaudeInput, []merge.Cod
 		if reg == nil && !invalid && hasRegisteredAncestor(e.table, p, registered) {
 			continue // a helper of a session, not a session
 		}
+		e.executables.ResolveAncestors(ctx, e.cfg.Procs, e.table, p.PID)
+		p, _ = e.table.Get(p.PID)
 		in := merge.ClaudeInput{Proc: p, Registry: reg, RegistryInvalid: invalid}
 		if launch, ok := e.launch[protocol.ProcessKey{PID: p.PID, ProcessStartedAt: p.StartedAt()}]; ok && reg == nil {
 			in.FlagSessionID = launch.ProviderSessionID
@@ -334,6 +336,8 @@ func (e *Engine) classify(ctx context.Context) ([]merge.ClaudeInput, []merge.Cod
 		if p.Comm != "codex" || p.PID == e.cfg.SelfPID || p.PPID == e.cfg.SelfPID {
 			continue
 		}
+		e.executables.ResolveAncestors(ctx, e.cfg.Procs, e.table, p.PID)
+		p, _ = e.table.Get(p.PID)
 		info := e.codexInfo(ctx, p)
 		if info == nil {
 			continue
@@ -384,20 +388,7 @@ func (e *Engine) codexInfo(ctx context.Context, p proc.Proc) *procInfo {
 		}
 		info.flags = append([]string{}, flags...)
 	}
-	// ps names a Codex TUI by the name it was started with, so its path is read once from the program text.
-	if info.exe == "" {
-		info.exe = p.Exe
-	}
-	if info.exe == "" && !info.exeGone && (info.exeTried.IsZero() || e.now.Sub(info.exeTried) >= e.iv.Reconcile) {
-		info.exeTried = e.now
-		exe, err := e.cfg.Procs.Exe(ctx, p.PID)
-		switch {
-		case err == nil:
-			info.exe = exe
-		case errors.Is(err, proc.ErrGone):
-			info.exeGone = true // the process has no readable program text: asking again will not change that
-		}
-	}
+	info.exe = p.Exe
 	info.daemon = slices.Contains(info.flags, "--listen") || (info.exe != "" && strings.HasPrefix(info.exe, e.paths.codexDaemon+"/"))
 	if !info.daemon && !slices.Contains(info.flags, "--no-daemon") && info.cwd == "" &&
 		(info.cwdTried.IsZero() || e.now.Sub(info.cwdTried) >= e.iv.Reconcile) {

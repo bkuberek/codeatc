@@ -86,7 +86,7 @@ Each requirement has an ID that the specs reference. IDs are stable: a requireme
 ### Trackers and memory
 
 - **R18** Workers and coordinators of a project use the project's tracker and memory when it names them, and work from the project's goal and the owner's messages when it names none. The console shows which session is on which item, and never writes to a tracker.
-- **R19** Workers are instructed to use worktrees and branches, open pull requests, and never push to the default branch. Merging stays with the owner unless a project opts into merging by the coordinator after an approving review from the other provider.
+- **R19** Workers are instructed to use worktrees and branches, open pull requests, and never push to the default branch. Merging stays with the owner unless a project opts into merging by the coordinator after an approving review under the project’s selected review policy.
 
 ### Metrics
 

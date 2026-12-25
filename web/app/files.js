@@ -71,11 +71,11 @@
   // --- DOM ---
 
   function link(h, href, label, extra) {
-    return h('a', Object.assign({ class: 'btn small', href: href, text: label }, extra || {}));
+    return root.LabUI.action('a', Object.assign({ class: 'btn small', href: href, text: label }, extra || {}));
   }
 
   // fileNode draws one file: its name, size and links, and under them what the file's type shows.
-  function fileNode(a) {
+  function fileNode(a, ctx) {
     var U = root.LabUtil, h = U.h;
     var url = a.url || root.LabAPI.attachmentURL(a.id);
     var kind = kindOf(a);
@@ -92,7 +92,7 @@
       actions.push(link(h, url, 'Open', { target: '_blank', rel: 'noopener' }));
     } else if (kind === 'markdown' || kind === 'text') {
       body = h('div', { class: 'file-body' }, h('p', { class: 'note', text: 'Loading…' }));
-      whenShown(body, function () { loadText(a, url, kind, body); });
+      whenShown(body, function () { loadText(a, url, kind, body, ctx); });
     } else if (kind === 'html') {
       var src = artifactURL(a, url);
       // sandbox comes first: the frame never loads without it, and without allow-same-origin its page has no origin
@@ -112,7 +112,7 @@
   }
 
   // loadText fetches a markdown or plain text file and puts it in box.
-  function loadText(a, url, kind, box) {
+  function loadText(a, url, kind, box, ctx) {
     var U = root.LabUtil, h = U.h;
     function failed() {
       U.clear(box);
@@ -125,7 +125,7 @@
       U.clear(box);
       if (kind === 'markdown') {
         if (r.partial) { failed(); return; } // it grew past the limit since it was listed: only Download is left
-        box.appendChild(root.LabMarkdown.render(r.text));
+        box.appendChild(root.LabMarkdown.render(r.text, null, { file: root.LabBrowse && ctx ? root.LabBrowse.fileLink(Object.assign({}, ctx, { attachment: a.id })) : null }));
         return;
       }
       var cut = firstLines(r.text, MAX_TEXT_LINES);
@@ -136,9 +136,9 @@
   }
 
   // node draws the files of a message or a request (their attachments): a div, or null when there are none.
-  function node(list) {
+  function node(list, ctx) {
     if (!list || !list.length) return null;
-    return root.LabUtil.h('div', { class: 'attachments files' }, list.map(fileNode));
+    return root.LabUtil.h('div', { class: 'attachments files' }, list.map(function (a) { return fileNode(a, ctx); }));
   }
 
   var F = {

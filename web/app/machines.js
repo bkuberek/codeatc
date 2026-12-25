@@ -35,7 +35,7 @@
       return UI.notice('Join string', h('div', null,
         h('p', { class: 'note', text: 'Run this on the machine, then close this window. It is not shown again.' }),
         h('pre', { class: 'screen small', text: 'atcd join <the join string>' }), box,
-        h('button', { class: 'btn', type: 'button', text: 'Copy', onclick: function () {
+        UI.action('button', { class: 'btn', type: 'button', text: 'Copy', onclick: function () {
           box.select();
           if (root.navigator.clipboard) root.navigator.clipboard.writeText(box.value).then(function () { UI.toast('Copied.'); }, function () { UI.toast('Select the text and copy it by hand.'); });
         } })));
@@ -104,7 +104,7 @@
     } });
     create.disabled = !!reason;
     function actions(t) {
-      var close = h('button', { class: 'btn small danger-text', type: 'button', text: 'Close', onclick: function () {
+      var close = UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Close', onclick: function () {
         UI.form({
           title: 'Close terminal on ' + m.name + '?', danger: true, submit: 'Close',
           intro: 'This ends the shell and its foreground jobs in ' + (t.cwd || 'the home directory') + '.',
