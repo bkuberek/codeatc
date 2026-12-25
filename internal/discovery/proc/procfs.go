@@ -225,12 +225,15 @@ func TTYName(ttyNr int) string {
 }
 
 // TestProcess reduces the local environment to a test-only decision.
-func (p Procfs) TestProcess(ctx context.Context, pid int) bool {
-	if ctx.Err() != nil {
-		return false
+func (p Procfs) TestProcess(ctx context.Context, pid int) (bool, error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
 	}
 	data, err := os.ReadFile(filepath.Join(p.Root, strconv.Itoa(pid), "environ"))
-	return err == nil && TestEnvironment(string(data))
+	if err != nil {
+		return false, err
+	}
+	return TestEnvironment(string(data)), nil
 }
 
 // LaneEnvironment reads only processes belonging to the daemon's user.

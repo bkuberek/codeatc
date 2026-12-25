@@ -74,6 +74,26 @@ func (r *headsReader) heads(ctx context.Context, items []protocol.WorkItem) {
 	refs := map[string]map[string]string{}
 	comparisons := map[string]int{}
 	budget := 128
+	ancestor := func(checkout, base, head string) int {
+		key := checkout + "\x00" + base + "\x00" + head
+		if result, known := comparisons[key]; known {
+			return result
+		}
+		if budget == 0 {
+			return -1
+		}
+		budget--
+		_, err := localGit(ctx, checkout, "merge-base", "--is-ancestor", base, head)
+		result := -1
+		var exit *exec.ExitError
+		if err == nil {
+			result = 0
+		} else if errors.As(err, &exit) && exit.ExitCode() == 1 {
+			result = 1
+		}
+		comparisons[key] = result
+		return result
+	}
 	for i := range items {
 		item := &items[i]
 		if item.Kind == protocol.WorkKindOwner {
@@ -131,24 +151,12 @@ func (r *headsReader) heads(ctx context.Context, items []protocol.WorkItem) {
 			case head.Tip != "" && !strings.HasPrefix(head.Tip, strings.ToLower(head.Commit)):
 				head.Stale, head.Reason = true, "The branch tip no longer matches this head."
 			case head.BaseTip != "":
-				key := repo.CheckoutPath + "\x00" + head.BaseTip + "\x00" + head.Commit
-				result, known := comparisons[key]
-				if !known && budget > 0 {
-					budget--
-					_, err := localGit(ctx, repo.CheckoutPath, "merge-base", "--is-ancestor", head.BaseTip, head.Commit)
-					result = -1
-					var exit *exec.ExitError
-					if err == nil {
-						result = 0
-					} else if errors.As(err, &exit) && exit.ExitCode() == 1 {
-						result = 1
-					}
-					comparisons[key] = result
-				} else if !known {
-					result = -1
-				}
+				result := ancestor(repo.CheckoutPath, head.BaseTip, head.Commit)
 				if result == 1 {
 					head.Stale, head.Reason = true, "The base branch has commits outside this head."
+					if head.Tip == "" && ancestor(repo.CheckoutPath, head.Commit, head.BaseTip) == 0 {
+						head.Reason = "This head is already merged into the base branch; its branch is absent locally."
+					}
 				}
 			}
 		}

@@ -172,7 +172,13 @@ func (h *Handler) servePaneRequests(ctx context.Context, conn *websocket.Conn, t
 				if f.Clear {
 					cleared, err := tmux.ClearInput(ctx, term.screen, term.keys)
 					if err != nil {
-						h.answer(ctx, conn, f.ReqID, err)
+						if errors.Is(err, tmux.ErrCommandInput) {
+							failure := protocol.NewErrorFrame(f.ReqID, "command_input", err.Error())
+							failure.Cleared = cleared
+							_ = sendFrame(ctx, conn, failure)
+						} else {
+							h.answer(ctx, conn, f.ReqID, err)
+						}
 					} else {
 						ack := protocol.NewAck(f.ReqID)
 						ack.Cleared = cleared

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -76,4 +77,55 @@ func TestCommandInputRefusalUsesItsOwnFrameCode(t *testing.T) {
 	if frame.Code != "command_input" || frame.ReqID != "command" {
 		t.Fatalf("frame=%+v", frame)
 	}
+}
+
+func TestClearFrameReturnsPartialTextOnError(t *testing.T) {
+	stop := make(chan struct{})
+	var once sync.Once
+	finish := func() { once.Do(func() { close(stop) }) }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer func() { _ = conn.CloseNow() }()
+		ctx, cancel := context.WithCancel(r.Context())
+		defer cancel()
+		view := "────\n❯ first\nsecond\n────"
+		term := paneTerm{screen: func(context.Context) (string, error) { return view, nil }, keys: func(_ context.Context, keys ...string) error {
+			if keys[0] == "C-u" {
+				view = "────\n❯ first\n\n────"
+			}
+			return nil
+		}}
+		requests := make(chan protocol.Frame, 1)
+		requests <- protocol.Input{Type: protocol.FrameInput, ReqID: "clear", Clear: true}
+		done := make(chan struct{})
+		go func() { defer close(done); new(Handler).servePaneRequests(ctx, conn, term, requests) }()
+		<-stop
+		cancel()
+		<-done
+	}))
+	t.Cleanup(server.Close)
+	t.Cleanup(finish)
+	conn, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+	if response != nil && response.Body != nil {
+		_ = response.Body.Close()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	_, data, err := conn.Read(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var frame protocol.ErrorFrame
+	if err := json.Unmarshal(data, &frame); err != nil {
+		t.Fatal(err)
+	}
+	if frame.Code != "command_input" || frame.Cleared != "second" || frame.ReqID != "clear" {
+		t.Fatalf("frame=%+v", frame)
+	}
+	finish()
 }

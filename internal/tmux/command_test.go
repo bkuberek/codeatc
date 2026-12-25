@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -27,11 +28,15 @@ func TestCommandCLIHelper(_ *testing.T) {
 	if err := raw.Run(); err != nil {
 		os.Exit(2)
 	}
-	fmt.Print("\x1b[?2004h❯ ")
 	var line []byte
 	overlayMode := os.Getenv("ATC_COMMAND_OVERLAY") == "1"
 	inlineMode := os.Getenv("ATC_COMMAND_INLINE") == "1"
 	overlay := false
+	if overlayMode {
+		fmt.Print("\x1b[?2004h────\n❯ \n────\n? for shortcuts\n")
+	} else {
+		fmt.Print("\x1b[?2004h❯ ")
+	}
 	redraw := func() {
 		fmt.Print("\x1b[2J\x1b[H")
 		if overlay {
@@ -42,7 +47,11 @@ func TestCommandCLIHelper(_ *testing.T) {
 				fmt.Printf("Search prompts\n⌕ %s\nesc to cancel\n", line)
 			}
 		} else {
-			fmt.Printf("❯ %s", line)
+			if overlayMode {
+				fmt.Printf("────\n❯ %s\n────\n? for shortcuts\n", line)
+			} else {
+				fmt.Printf("❯ %s", line)
+			}
 		}
 	}
 	one := make([]byte, 1)
@@ -71,6 +80,19 @@ func TestCommandCLIHelper(_ *testing.T) {
 				redraw()
 				continue
 			}
+		}
+		if one[0] == 27 && !overlay {
+			sequence := make([]byte, 2)
+			if _, err := io.ReadFull(os.Stdin, sequence); err != nil {
+				os.Exit(5)
+			}
+			if string(sequence) == "[F" {
+				continue
+			}
+			line = append(line, 27)
+			line = append(line, sequence...)
+			fmt.Printf("%s", append([]byte{27}, sequence...))
+			continue
 		}
 		if one[0] == 21 {
 			line = nil

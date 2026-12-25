@@ -31,9 +31,19 @@ func commandRule(line string) bool {
 
 // commandInput retains spaces in drafts, but removes the one separator after the
 // prompt and terminal padding. Wrapped rows are joined; truncated input fails closed.
+type commandDraft struct {
+	text string
+	rows int
+}
+
 func commandInput(screen string) (string, bool) {
+	draft, ok := commandComposer(screen)
+	return draft.text, ok
+}
+
+func commandComposer(screen string) (commandDraft, bool) {
 	if commandRunning(screen) || commandHistorySearch(screen) {
-		return "", false
+		return commandDraft{}, false
 	}
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
@@ -45,7 +55,7 @@ func commandInput(screen string) (string, bool) {
 			end := commandInputEnd(lines, i, marker)
 			if marker == "❯" {
 				if commandNormalMode.MatchString(commandANSI.ReplaceAllString(strings.Join(lines[i:], "\n"), "")) {
-					return "", false
+					return commandDraft{}, false
 				}
 				for j := i + 1; j < len(lines); j++ {
 					if commandRule(lines[j]) {
@@ -78,10 +88,10 @@ func commandInput(screen string) (string, bool) {
 				}
 				input.WriteString(commandPromptText(following))
 			}
-			return input.String(), true
+			return commandDraft{text: input.String(), rows: end - i}, true
 		}
 	}
-	return "", false
+	return commandDraft{}, false
 }
 
 // commandInputEnd recognizes the unboxed footer in the captured Codex composer.
@@ -115,6 +125,7 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		return errors.New("a command must be one slash-command line")
 	}
 	expected := text
+	idleSeen := false
 	view, err := screen(ctx)
 	if err != nil {
 		return err
@@ -122,6 +133,7 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 	if !EmptyCommandPrompt(view) {
 		return ErrCommandInput
 	}
+	idleSeen = commandIdleFooter(view)
 	// Give the CLI individual keystrokes for the command name. Some CLIs classify a
 	// burst as pasted text even when the terminal did not send bracketed-paste markers.
 	name, rest, hasInstructions := strings.Cut(text, " ")
@@ -155,14 +167,58 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		return errors.Join(ErrCommandInput, err)
 	}
 	if input, ok := commandInput(view); !ok || input != expected {
-		return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view))
+		return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
 	}
 	return keys(ctx, "Enter")
 }
 
 // A working turn must never receive Escape: it would cancel the agent's work.
 func commandRunning(screen string) bool {
-	return strings.Contains(strings.ToLower(commandFooter(screen)), "esc to interrupt")
+	plain := commandANSI.ReplaceAllString(screen, "")
+	footer := strings.ToLower(commandFooter(plain))
+	if strings.Contains(footer, "esc to interrupt") {
+		return true
+	}
+	lines := strings.Split(plain, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(strings.TrimSpace(lines[i]), "›") {
+			for _, line := range lines[i+1:] {
+				if strings.Contains(strings.ToLower(line), "tab to queue message") {
+					return true
+				}
+			}
+			break
+		}
+	}
+	for i := len(lines) - 1; i >= 0; i-- {
+		if !strings.HasPrefix(strings.TrimSpace(lines[i]), "❯") {
+			continue
+		}
+		top := i - 1
+		if top < 0 || !commandRule(lines[top]) {
+			continue
+		}
+		top--
+		for top >= 0 && strings.TrimSpace(lines[top]) == "" {
+			top--
+		}
+		if top >= 0 {
+			status := strings.TrimSpace(lines[top])
+			first, _ := utf8.DecodeRuneInString(status)
+			if strings.ContainsRune("✻✽✢✳✶✷✹✺✼✵·", first) && (strings.Contains(status, "…") || strings.Contains(status, "...")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func commandIdleFooter(view string) bool {
+	if commandRunning(view) {
+		return false
+	}
+	footer := commandFooter(view)
+	return strings.Contains(footer, "shift+tab to cycle") || strings.Contains(footer, "? for shortcuts")
 }
 
 // commandFooter excludes conversation and input text above the lower rule.
@@ -197,7 +253,7 @@ func commandHistorySearch(screen string) bool {
 	return heading && search
 }
 
-func clearCommandInput(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, view string) error {
+func clearCommandInput(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, view string, idleSeen bool) error {
 	captureAfterKey := func(key string) error {
 		if err := keys(ctx, key); err != nil {
 			return err
@@ -214,6 +270,9 @@ func clearCommandInput(ctx context.Context, screen func(context.Context) (string
 		return errors.New("the agent started working; input was not cleared")
 	}
 	if commandHistorySearch(view) {
+		if !idleSeen && !commandIdleFooter(view) {
+			return errors.New("search hides the idle footer; input was not cleared")
+		}
 		return dismissCommandSearch(ctx, screen, keys)
 	}
 	input, ok := commandInput(view)
@@ -347,16 +406,100 @@ func ClearInput(ctx context.Context, screen func(context.Context) (string, error
 	if err != nil {
 		return "", err
 	}
-	input, ok := commandInput(view)
-	if commandRunning(view) || (!ok && !commandHistorySearch(view)) {
+	if commandRunning(view) {
 		return "", ErrCommandInput
 	}
-	if err := clearCommandInput(ctx, screen, keys, view); err != nil {
-		return "", errors.Join(ErrCommandInput, err)
+	if commandHistorySearch(view) {
+		if !commandIdleFooter(view) {
+			return "", errors.Join(ErrCommandInput, errors.New("search hides the idle footer; input was not cleared"))
+		}
+		err := dismissCommandSearch(ctx, screen, keys)
+		if err != nil {
+			err = errors.Join(ErrCommandInput, err)
+		}
+		return "", err
 	}
-	preview := []rune(input)
-	if len(preview) > 200 {
-		return string(preview[:200]) + "…", nil
+	draft, ok := commandComposer(view)
+	if !ok {
+		return "", ErrCommandInput
 	}
-	return input, nil
+	original := draft.text
+	result := func(err error) (string, error) {
+		removed := commandRemoved(original, draft.text)
+		preview := []rune(removed)
+		if len(preview) > 200 {
+			removed = string(preview[:200]) + "…"
+		}
+		if err != nil {
+			err = errors.Join(ErrCommandInput, err)
+		}
+		return removed, err
+	}
+	if original == "" {
+		return "", nil
+	}
+	capture := func(key string) error {
+		if err := keys(ctx, key); err != nil {
+			return err
+		}
+		if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+			return err
+		}
+		next, err := screen(ctx)
+		if err != nil {
+			return err
+		}
+		value, ok := commandComposer(next)
+		if !ok {
+			return errors.New("the input became busy or unrecognized; clear it manually")
+		}
+		if !commandSubsequence(draft.text, value.text) {
+			return errors.New("the input changed during clearing; clear it manually")
+		}
+		draft = value
+		return nil
+	}
+	if err := capture("End"); err != nil {
+		return result(err)
+	}
+	if draft.text != original {
+		return result(errors.New("moving the cursor changed the input; clear it manually"))
+	}
+	limit := min(64, 2*draft.rows+1)
+	for range limit {
+		before := draft
+		if err := capture("C-u"); err != nil {
+			return result(err)
+		}
+		if draft.text == "" {
+			return result(nil)
+		}
+		if draft.text == before.text && draft.rows >= before.rows {
+			return result(errors.New("the command input remains nonempty; clearing made no progress"))
+		}
+	}
+	return result(errors.New("the input exceeded the cleanup limit; clear it manually"))
+}
+
+func commandSubsequence(before, after string) bool {
+	remaining := []rune(after)
+	for _, r := range before {
+		if len(remaining) > 0 && r == remaining[0] {
+			remaining = remaining[1:]
+		}
+	}
+	return len(remaining) == 0
+}
+
+func commandRemoved(original, remaining string) string {
+	rest := []rune(remaining)
+	var removed strings.Builder
+	for _, r := range original {
+		if len(rest) > 0 && r == rest[0] {
+			rest = rest[1:]
+		} else {
+			removed.WriteRune(r)
+		}
+	}
+	return removed.String()
 }
