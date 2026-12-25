@@ -566,7 +566,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
 			eval(`document.querySelector('.radar-full').click()`)
 			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
-			waitFor(`(() => { var a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(); return a.bottom <= s.top; })()`)
+			waitFor(controlsOnScope)
 			if size.mobile {
 				eval(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); })()`)
 				waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.top >= s.bottom && p.height > 0 && p.bottom <= innerHeight; })()`)

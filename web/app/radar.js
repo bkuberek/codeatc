@@ -209,7 +209,7 @@
   // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, shape ('circle', 'diamond' or 'square', a Work page's owner item), ring (a colour or ''), marks (colours), size, label, sub, text (what
   // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), href}.
-  // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) moves the page's controls into the reserved toolbar row.
+  // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) moves the page's controls into the scope overlay.
   // hideControls() restores them when switching views; stop() removes listeners and restores controls.
   function displayPrefs(saved, reduced) {
     var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false };
@@ -443,6 +443,11 @@
 
     // --- geometry ---
 
+    var controlBounds = null;
+    function overlapsControls(rect) {
+      var c = controlBounds;
+      return c && rect.x < c.x + c.w && c.x < rect.x + rect.w && rect.y < c.y + c.h && c.y < rect.y + rect.h;
+    }
     function px(r) { return T + r * (R - T); }
     function fitLayout() {
       if (!frameEl.isConnected) return;
@@ -451,9 +456,8 @@
       var width = Math.max(0, rect.width - padding);
       if (width <= 0) return;
       var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
-      var row = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
-      if (isFull()) row += 12;
-      if (!toolbarControls.hidden) row += Math.ceil(toolbarControls.getBoundingClientRect().height) + 8;
+      var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
+      var row = isFull() ? 12 : 0;
       frameEl.style.setProperty('--radar-content-top', row + 'px');
       var portrait = height - row - 16 - 160 >= width;
       var beside = !portrait && width >= 1100;
@@ -471,6 +475,11 @@
       frameEl.style.setProperty('--radar-size', side + 'px');
       frameEl.style.setProperty('--radar-height', Math.max(height, row + side) + 'px');
       frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - row - side - 16) + 'px');
+      var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
+      frameEl.style.setProperty('--radar-drawer-top', row + drawerOffset + 'px');
+      frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
+      var scopeRect = box.getBoundingClientRect(), controlsRect = actions.getBoundingClientRect();
+      controlBounds = { x: controlsRect.left - scopeRect.left - 4, y: controlsRect.top - scopeRect.top - 4, w: controlsRect.width + 8, h: controlsRect.height + 8 };
     }
     function syncPanelLayout() {
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
@@ -541,10 +550,20 @@
         var name = s.name || String(s.key);
         var room = Math.min(s.width * at - 16, W * 0.6);
         while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '…';
-        var turn = s.mid + Math.PI / 2;
-        if (Math.sin(s.mid) > 0.01) turn -= Math.PI;
+        var angle = s.mid, turn, labelBox;
+        var textWidth = g.measureText(name).width, textHeight = W < 420 ? 12 : 14;
+        for (var attempt = 0; attempt <= 8; attempt++) {
+          angle = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
+          turn = angle + Math.PI / 2;
+          if (Math.sin(angle) > 0.01) turn -= Math.PI;
+          var rw = Math.abs(Math.cos(turn)) * textWidth + Math.abs(Math.sin(turn)) * textHeight;
+          var rh = Math.abs(Math.sin(turn)) * textWidth + Math.abs(Math.cos(turn)) * textHeight;
+          labelBox = { x: C + Math.cos(angle) * at - rw / 2, y: C + Math.sin(angle) * at - rh / 2, w: rw, h: rh };
+          if (!overlapsControls(labelBox)) break;
+        }
+        if (overlapsControls(labelBox)) labelBox.y = controlBounds.y + controlBounds.h + 4;
         g.save();
-        g.translate(C + Math.cos(s.mid) * at, C + Math.sin(s.mid) * at);
+        g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
         g.rotate(turn);
         g.fillText(name, 0, 0);
         g.restore();
@@ -739,16 +758,17 @@
         var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
         var left = st.x + 12 + w > W - 4;
         var bx = { x: left ? st.x - 12 - w : st.x + 12, y: st.y - hgt / 2, w: w, h: hgt };
+        if (overlapsControls(bx)) bx.y = controlBounds.y + controlBounds.h + 4;
         var hits = boxes.some(function (o) { return bx.x < o.x + o.w + 6 && o.x < bx.x + bx.w + 6 && bx.y < o.y + o.h + 2 && o.y < bx.y + bx.h + 2; });
         if (hits && b.id !== lit) continue;
         boxes.push(bx);
         ctx.globalAlpha = Math.max(0.75, st.al);
         ctx.textAlign = 'left';
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        ctx.fillStyle = col.text; ctx.fillText(b.label, bx.x, sub ? st.y - 6 : st.y);
+        ctx.fillStyle = col.text; ctx.fillText(b.label, bx.x, sub ? bx.y + hgt / 2 - 6 : bx.y + hgt / 2);
         if (sub) {
           ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-          ctx.fillStyle = col.label; ctx.fillText(sub, bx.x, st.y + 7);
+          ctx.fillStyle = col.label; ctx.fillText(sub, bx.x, bx.y + hgt / 2 + 7);
         }
       }
       ctx.globalAlpha = 1;

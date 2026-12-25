@@ -1123,31 +1123,26 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 }
 
 /* Frame geometry is measured, including when the frame is lifted into full screen. */
-.radar-frame, .radar-frame.radar-max { box-sizing: border-box; height: var(--radar-height); padding-top: var(--radar-content-top, 52px); grid-template-columns: var(--radar-size) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-content: start; }
-.radar-frame.radar-max { height: auto; padding-top: var(--radar-content-top, 64px); overflow: auto; }
+.radar-frame, .radar-frame.radar-max { box-sizing: border-box; height: var(--radar-height); padding-top: var(--radar-content-top, 0px); --radar-inset: 0px; --radar-control-row: 52px; grid-template-columns: var(--radar-size) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-content: start; }
+.radar-frame.radar-max { height: auto; padding-top: var(--radar-content-top, 12px); --radar-inset: 12px; overflow: auto; }
 .radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--radar-size) minmax(0, 1fr); }
 .radar-frame.radar-drawer { grid-template-columns: var(--radar-size); }
 .radar-frame .radar-panel { min-height: 0; height: var(--radar-size); max-height: var(--radar-size); }
 .radar-frame.radar-below .radar-panel { position: static; width: 100%; height: var(--radar-panel-height); max-height: var(--radar-panel-height); display: block; box-shadow: none; }
 .radar-frame .radar-panel[hidden] { display: none; }
 .radar-frame .radar-panel > summary { display: none; }
-.radar-frame.radar-drawer .radar-panel { position: absolute; z-index: 5; top: calc(var(--radar-content-top, 52px) + 6px); bottom: auto; right: 12px; width: min(24rem, calc(100% - 24px)); height: var(--radar-size); max-height: var(--radar-size); box-shadow: 0 12px 32px #0008; }
-.radar-actions { position: absolute; top: 4px; right: 4px; z-index: 6; display: flex; gap: 6px; }
-.radar-max .radar-actions { top: 16px; right: 16px; }
+.radar-frame.radar-drawer .radar-panel { position: absolute; z-index: 5; top: var(--radar-drawer-top, 52px); bottom: auto; right: 12px; width: min(24rem, calc(100% - 24px)); height: var(--radar-drawer-height, var(--radar-size)); max-height: var(--radar-drawer-height, var(--radar-size)); box-shadow: 0 12px 32px #0008; }
+.radar-actions { position: absolute; top: calc(var(--radar-inset) + 4px); right: calc(100% - var(--radar-size) - var(--radar-inset) + 4px); z-index: 6; display: flex; gap: 6px; }
 .radar-frame .radar-actions button { position: relative; inset: auto; display: grid; place-items: center; width: 38px; height: 38px; min-height: 38px; padding: 0; border-radius: 8px; border: 1px solid #26344f; background: rgba(7, 11, 20, .96); color: #c9d3e6; cursor: pointer; }
 .radar-actions button:hover { color: #fff; border-color: #566480; }
 .radar-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .radar-actions svg { width: 18px; height: 18px; }
 .radar-filter-count { position: absolute; top: -3px; right: -3px; font-size: 10px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-frame .radar-toolbar { top: 0; left: 0; right: 0; max-width: 100%; }
-.radar-toolbar-controls { top: 52px; left: 4px; right: auto; width: min(680px, calc(100% - 8px)); box-sizing: border-box; }
-.radar-max .radar-toolbar-controls { top: 64px; left: 12px; right: auto; width: min(680px, calc(100% - 24px)); }
+.radar-toolbar-controls { top: calc(var(--radar-inset) + var(--radar-control-row)); left: calc(var(--radar-inset) + 4px); right: auto; width: min(680px, calc(var(--radar-size) - 8px)); max-height: max(40px, calc(var(--radar-size) - var(--radar-control-row) - 88px)); box-sizing: border-box; }
 @media (pointer: coarse) {
-  .radar-frame { padding-top: var(--radar-content-top, 58px); }
-  .radar-frame.radar-max { padding-top: var(--radar-content-top, 70px); }
+  .radar-frame, .radar-frame.radar-max { --radar-control-row: 58px; }
   .radar-frame .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
-  .radar-toolbar-controls { top: 58px; }
-  .radar-max .radar-toolbar-controls { top: 70px; }
 }
 
 /* Message file previews keep the conversation underneath them. */
