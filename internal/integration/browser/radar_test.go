@@ -378,7 +378,9 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if size.mobile {
 					read(`document.querySelector('.radar-panel-toggle').click(), ''`)
 					waitFor(`document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().width > 200`)
-					waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return document.querySelector('.radar-below') && p.top >= s.bottom && p.bottom <= innerHeight && p.height > 0; })()`)
+					// Expanded controls may leave room for a drawer rather than a below-scope panel.
+					waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.height > 0 && (document.querySelector('.radar-below') ? p.top >= s.bottom && p.bottom <= innerHeight : !!document.querySelector('.radar-drawer')); })()`)
+					waitFor(toolbarClearOfCaption)
 					shoot("-full-panel")
 					read(`document.querySelector('.radar-toolbar-toggle').click(), ''`)
 					waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)

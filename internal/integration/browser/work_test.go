@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -455,13 +456,32 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				other = "board"
 			}
 			eval(`document.querySelector('.work-head [data-mode="` + other + `"]').click()`)
-			if err := chromedp.Do(ctx, chromedp.Sleep(400*time.Millisecond)); err != nil {
-				t.Fatal(err)
+			if other == "board" {
+				wait(".work-board")
+			} else {
+				wait(".work-list")
 			}
 			if again := read(); again.Mode != other || again.Sideways {
 				t.Errorf("after switching to %s: %+v", other, again)
-			} else if other == "board" && !slices.Equal(again.Columns[:6], []string{"Backlog 2", "To do 2", "In progress 1", "Blocked 1", "In review 1", "Done 1"}) {
-				t.Errorf("columns = %q", again.Columns)
+			} else if other == "board" {
+				// State totals are unchanged when the board repeats its columns for each lane.
+				totals := map[string]int{}
+				for _, column := range again.Columns {
+					split := strings.LastIndexByte(column, ' ')
+					if split < 0 {
+						t.Fatalf("column has no count: %q", column)
+					}
+					count, err := strconv.Atoi(column[split+1:])
+					if err != nil {
+						t.Fatal(err)
+					}
+					totals[column[:split]] += count
+				}
+				for name, want := range map[string]int{"Backlog": 2, "To do": 2, "In progress": 1, "Blocked": 1, "In review": 1, "Done": 1, "Unknown": 1} {
+					if totals[name] != want {
+						t.Errorf("%s total = %d, want %d", name, totals[name], want)
+					}
+				}
 			}
 			if other == "board" {
 				checkBoard()

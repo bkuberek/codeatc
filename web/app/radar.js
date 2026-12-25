@@ -209,7 +209,7 @@
   // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, shape ('circle', 'diamond' or 'square', a Work page's owner item), ring (a colour or ''), marks (colours), size, label, sub, text (what
   // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), href}.
-  // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) portals the page's controls into the overlay.
+  // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) moves the page's controls into the reserved toolbar row.
   // hideControls() restores them when switching views; stop() removes listeners and restores controls.
   function displayPrefs(saved, reduced) {
     var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false };
@@ -322,6 +322,7 @@
       optionsButton.title = 'Filters (T)' + (filterCount ? ' · ' + filterCount : '');
       optionsButton.setAttribute('aria-expanded', String(expanded));
       toolbarControls.hidden = !expanded;
+      root.requestAnimationFrame(function () { if (!stopped && frameEl.isConnected) onResize(); });
     }
     function toggleToolbar() {
       var mode = isFull() ? 'full' : 'normal';
@@ -451,6 +452,9 @@
       if (width <= 0) return;
       var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
       var row = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
+      if (isFull()) row += 12;
+      if (!toolbarControls.hidden) row += Math.ceil(toolbarControls.getBoundingClientRect().height) + 8;
+      frameEl.style.setProperty('--radar-content-top', row + 'px');
       var portrait = height - row - 16 - 160 >= width;
       var beside = !portrait && width >= 1100;
       frameEl.classList.toggle('radar-below', portrait);
@@ -997,7 +1001,7 @@
     }
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
-    if (ro) { ro.observe(frameEl); ro.observe(node); }
+    if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); }
     function onResize() { if (resize()) redraw(); }
     root.addEventListener('resize', onResize);
     var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) resume(); else pause(); }) : null;
