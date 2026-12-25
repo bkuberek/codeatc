@@ -473,15 +473,21 @@
     function fitLayout() {
       if (!frameEl.isConnected) return;
       var rect = frameEl.getBoundingClientRect();
-      var padding = isFull() ? 24 : 0;
-      var width = Math.max(0, rect.width - padding);
+      var style = root.getComputedStyle(frameEl);
+      var left = isFull() ? parseFloat(style.paddingLeft) || 0 : 0;
+      var right = isFull() ? parseFloat(style.paddingRight) || 0 : 0;
+      var top = isFull() ? parseFloat(style.paddingTop) || 0 : 0;
+      var bottom = isFull() ? parseFloat(style.paddingBottom) || 0 : 0;
+      var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
+      var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
       var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
-      var row = isFull() ? 12 : 0;
-      frameEl.style.setProperty('--radar-content-top', row + 'px');
-      var portrait = height - row - 16 - 160 >= width;
-      var beside = !portrait && width >= 1100;
+      frameEl.style.setProperty('--radar-content-top', top + 'px');
+      frameEl.style.setProperty('--radar-inset', left + 'px');
+      var portrait = height - 16 - 160 >= width;
+      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
+      var landscapeFull = isFull() && root.innerWidth > root.innerHeight;
+      var beside = !portrait && (landscapeFull ? width - height >= panelWidth : width >= 1100);
       frameEl.classList.toggle('radar-below', portrait);
       frameEl.classList.toggle('radar-beside', beside);
       frameEl.classList.toggle('radar-drawer', !portrait && !beside);
@@ -491,13 +497,12 @@
         display.panel = panelVisible;
         syncPanel();
       }
-      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
-      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height - row, width - (beside && panelVisible ? panelWidth : 0))));
+      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height, width - (beside && panelVisible ? panelWidth : 0))));
       frameEl.style.setProperty('--radar-size', side + 'px');
-      frameEl.style.setProperty('--radar-height', Math.max(height, row + side) + 'px');
-      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - row - side - 16) + 'px');
+      frameEl.style.setProperty('--radar-height', Math.max(height, side) + 'px');
+      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - side - 16) + 'px');
       var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
-      frameEl.style.setProperty('--radar-drawer-top', row + drawerOffset + 'px');
+      frameEl.style.setProperty('--radar-drawer-top', top + drawerOffset + 'px');
       frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
       var scopeRect = box.getBoundingClientRect(), controlsRect = actions.getBoundingClientRect();
       controlBounds = { x: controlsRect.left - scopeRect.left - 4, y: controlsRect.top - scopeRect.top - 4, w: controlsRect.width + 8, h: controlsRect.height + 8 };
@@ -520,7 +525,14 @@
       W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
       [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
       canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
-      C = W / 2; R = C - (W < 420 ? 20 : 26); T = Math.max(10, R * 0.05);
+      C = W / 2; R = C - (W < 420 ? 20 : 26);
+      if (isFull() && root.matchMedia('(pointer: coarse) and (orientation: landscape) and (max-height: 600px)').matches && controlBounds) {
+        // Keep the rim outside the corner controls, including their four-pixel label exclusion margin.
+        var nearestX = Math.max(controlBounds.x, Math.min(C, controlBounds.x + controlBounds.w));
+        var nearestY = Math.max(controlBounds.y, Math.min(C, controlBounds.y + controlBounds.h));
+        R = Math.min(R, Math.hypot(C - nearestX, C - nearestY) - 8);
+      }
+      T = Math.max(10, R * 0.05);
       drawStatic();
       return true;
     }

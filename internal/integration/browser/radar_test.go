@@ -464,10 +464,10 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 						t.Fatal(err)
 					}
 					read(`document.querySelector('.radar-full').click(), ''`)
-					waitFor(`document.querySelector('.radar-max.radar-drawer')`)
+					waitFor(`document.querySelector('.radar-max.radar-beside')`)
 					read(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); return ''; })()`)
-					waitFor(`getComputedStyle(document.querySelector('.radar-panel')).position === 'absolute' && document.querySelector('.radar-panel').getBoundingClientRect().height > 0`)
-					shoot("-landscape-drawer")
+					waitFor(`getComputedStyle(document.querySelector('.radar-panel')).position === 'static' && document.querySelector('.radar-panel').getBoundingClientRect().height > 0`)
+					shoot("-landscape-panel")
 				}
 				mu.Lock()
 				defer mu.Unlock()
