@@ -24,6 +24,7 @@ var wantTables = []string{
 	"folder_paths",
 	"folders",
 	"handle_counters",
+	"idle_worker_watches",
 	"join_grants",
 	"launch_queue",
 	"machine_subscriptions",

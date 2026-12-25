@@ -1,0 +1,30 @@
+# C1 Stop idle workers
+
+Branch `feat/stop-idle-workers`. Specs: coordinators.md ("Rules in the coordinator brief", "Idle-worker safeguard"), console-api.md ("Settings"), and data-model.md ("Idle-worker tracking").
+
+## Scope
+
+The coordinator brief requires an immediate next assignment or a stop after reviewing a finished worker's result. Waiting on review or CI that the worker will act on is unfinished work. Regenerated coordinator briefs cover every tracker and review policy.
+
+A project setting, **Stop idle workers after**, defaults to 30 minutes, with 0 disabling the safeguard. The console warns the launching coordinator before requesting a graceful stop, retaining the worktree. Standing roles, coordinators, driven and observed sessions, pending deliveries and commands, paused projects, manual autonomy, and hands-off are excluded.
+
+## Decisions
+
+The safeguard trusts reported lane turn state, so it depends on accurate provider state rather than terminal silence. Tracking starts conservatively at the first eligible supervisor observation. Migration 0036 adds the setting and persistent watches for both database backends; database copies include the watches.
+
+A five-minute grace period starts when the supervisor observes admission of the warning. The coordinator can answer in that thread to defer for another full idle interval. The notice supplies an explicit owner-addressed reply command because system notices have no implicit reply destination. This also preserves the coordinator's reason in the owner's inbox. Other senders cannot extend the deadline. Eligibility checks, warning creation, and stop requests share a serialized transaction; new work, generation changes, or loss of eligibility reset tracking.
+
+## Tests
+
+Focused store tests cover timeout boundaries, admission before grace, coordinator acknowledgement, unrelated replies, turn-state cancellation, exemptions, settings validation, owner launches, on-demand roles, generation changes, and persistence across store reopen. API tests cover defaults, explicit off, updates, owner reads, and agent reads. Browser tests cover desktop and phone settings persistence, disabling, and layout. Messaging tests verify the explicit acknowledgement route.
+
+Validation:
+
+- `go test ./...` passes on SQLite and Postgres, using temporary home directories and a disposable Postgres server with data in tmpfs. A terminal relay assertion failed once during a SQLite run; the unchanged full rerun passed.
+- `go test -tags browser ./internal/integration/browser/` passes, including desktop and phone settings checks and screenshots.
+- `node --test web/app/*.test.js` passes all 289 tests.
+- `mise x golangci-lint@2.15.0 -- golangci-lint run` reports zero issues.
+
+## Not done
+
+Provider turn-state detection is a separate change. Migrations 0032–0035 belong to other integration branches; local empty placeholders support isolated validation and are excluded from the commit.

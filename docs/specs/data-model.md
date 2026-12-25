@@ -1092,3 +1092,7 @@ These points need a decision or a check before the first migration is final.
 Migration 0030 adds nullable `sessions.parent_lane_id`, referencing `sessions.lane_id`, with an index for parent lookups. Deleting a retained parent clears the link (`ON DELETE SET NULL`); a lane cannot reference itself. It records an observed session started by another lane on the same machine. The parent supplies project attribution; the child remains observed and is excluded from worker caps.
 
 Migration `0031_api_trackers.sql` widens the tracker kind check for all four API tracker tasks. Postgres replaces that constraint in place. SQLite rebuilds `projects` with foreign keys disabled outside the migration transaction, copies every column, and verifies incoming references before reenabling foreign keys. It adds no credential or item storage.
+
+## Idle-worker tracking
+
+Migration `0036_stop_idle_workers.sql` adds `projects.stop_idle_workers_after_minutes` (integer, default 30, range 0–10080) and `idle_worker_watches`. Each watch holds a lane ID (primary key, cascading session reference), worker and coordinator generations, state timestamp, activity timestamp, idle-since timestamp, nullable grace-start timestamp, and nullable notice ID (message reference). The coordinator supervisor updates these transactionally as [coordinators.md](./coordinators.md#idle-worker-safeguard) defines.

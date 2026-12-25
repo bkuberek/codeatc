@@ -50,18 +50,19 @@ type ProjectView struct {
 	CoordinatorState     string           `json:"coordinator_state,omitempty"`
 	// CoordinatorLaunchFailure is why the coordinator the console launched failed to launch, when it ended with
 	// end_reason launch_failed; null otherwise.
-	CoordinatorLaunchFailure *LaunchFailureView `json:"coordinator_launch_failure"`
-	MaxWorkers               int                `json:"max_workers"`
-	LaunchesPerHour          int                `json:"launches_per_hour"`
-	AllowedMachineIDs        []string           `json:"allowed_machine_ids"`
-	AllowedMachines          []string           `json:"allowed_machines"`
-	SubscriptionCeilingPct   int                `json:"subscription_ceiling_pct"`
-	ClaudePermissionMode     string             `json:"claude_permission_mode"`
-	CodexPermissionMode      string             `json:"codex_permission_mode"`
-	Color                    *string            `json:"color"` // the web UI's colour, '#rrggbb' in lowercase; null for none
-	CreatedAt                int64              `json:"created_at"`
-	UpdatedAt                int64              `json:"updated_at"`
-	ArchivedAt               *int64             `json:"archived_at"`
+	CoordinatorLaunchFailure    *LaunchFailureView `json:"coordinator_launch_failure"`
+	MaxWorkers                  int                `json:"max_workers"`
+	StopIdleWorkersAfterMinutes int                `json:"stop_idle_workers_after_minutes"`
+	LaunchesPerHour             int                `json:"launches_per_hour"`
+	AllowedMachineIDs           []string           `json:"allowed_machine_ids"`
+	AllowedMachines             []string           `json:"allowed_machines"`
+	SubscriptionCeilingPct      int                `json:"subscription_ceiling_pct"`
+	ClaudePermissionMode        string             `json:"claude_permission_mode"`
+	CodexPermissionMode         string             `json:"codex_permission_mode"`
+	Color                       *string            `json:"color"` // the web UI's colour, '#rrggbb' in lowercase; null for none
+	CreatedAt                   int64              `json:"created_at"`
+	UpdatedAt                   int64              `json:"updated_at"`
+	ArchivedAt                  *int64             `json:"archived_at"`
 	// CoordinatorRestartResume makes the console's restarts of the coordinator resume its conversation.
 	CoordinatorRestartResume bool `json:"coordinator_restart_resume"`
 
@@ -186,7 +187,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, CoordinatorProvider: p.CoordinatorProvider, CoordinatorModel: p.CoordinatorModel, CoordinatorEffort: p.CoordinatorEffort,
 		CoordinatorMachineID: p.CoordinatorMachineID, CoordinatorBrief: p.CoordinatorBrief,
 		CoordinatorPrompt: p.CoordinatorPrompt, WorkerPrompt: p.WorkerPrompt,
-		CoordinatorLaneID: p.CoordinatorLaneID, CoordinatorAdopted: p.CoordinatorAdopted, MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, AllowedMachineIDs: p.AllowedMachineIDs,
+		CoordinatorLaneID: p.CoordinatorLaneID, CoordinatorAdopted: p.CoordinatorAdopted, MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, StopIdleWorkersAfterMinutes: p.StopIdleWorkersAfterMinutes, AllowedMachineIDs: p.AllowedMachineIDs,
 		AllowedMachines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 		ClaudePermissionMode: p.ClaudePermissionMode, CodexPermissionMode: p.CodexPermissionMode, Color: p.Color,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt, CoordinatorRestartResume: p.CoordinatorRestartResume,
@@ -317,38 +318,39 @@ func (m *Module) listProjects(w http.ResponseWriter, r *http.Request, _ console.
 // allowed_machine_ids. repositories is for the creation only; home_repository (or home_repository_id), a slug or
 // an ID, is for the edit only.
 type projectInput struct {
-	Slug                   *string            `json:"slug"`
-	Name                   *string            `json:"name"`
-	Repositories           *[]repositoryInput `json:"repositories"`
-	HomeRepository         *string            `json:"home_repository"`
-	HomeRepositoryID       *string            `json:"home_repository_id"`
-	TrackerKind            *string            `json:"tracker_kind"`
-	MemoryKind             *string            `json:"memory_kind"`
-	BriefTemplate          *string            `json:"brief_template"`
-	TrackerRef             *string            `json:"tracker_ref"`
-	TrackerConfig          *json.RawMessage   `json:"tracker_config"`
-	TrackerMachine         *string            `json:"tracker_machine"`
-	TrackerMachineID       *string            `json:"tracker_machine_id"`
-	MemoryRef              *string            `json:"memory_ref"`
-	Autonomy               *string            `json:"autonomy"`
-	MergePolicy            *string            `json:"merge_policy"`
-	ReviewPolicy           *string            `json:"review_policy"`
-	CoordinatorProvider    *string            `json:"coordinator_provider"`
-	CoordinatorModel       *string            `json:"coordinator_model"`
-	CoordinatorEffort      *string            `json:"coordinator_effort"`
-	CoordinatorMachine     *string            `json:"coordinator_machine"`
-	CoordinatorMachineID   *string            `json:"coordinator_machine_id"`
-	CoordinatorBrief       *string            `json:"coordinator_brief"`
-	CoordinatorPrompt      *string            `json:"coordinator_prompt"`
-	WorkerPrompt           *string            `json:"worker_prompt"`
-	MaxWorkers             *int               `json:"max_workers"`
-	LaunchesPerHour        *int               `json:"launches_per_hour"`
-	AllowedMachines        *[]string          `json:"allowed_machines"`
-	AllowedMachineIDs      *[]string          `json:"allowed_machine_ids"`
-	SubscriptionCeilingPct *int               `json:"subscription_ceiling_pct"`
-	ClaudePermissionMode   *string            `json:"claude_permission_mode"`
-	CodexPermissionMode    *string            `json:"codex_permission_mode"`
-	Color                  *string            `json:"color"`
+	Slug                        *string            `json:"slug"`
+	Name                        *string            `json:"name"`
+	Repositories                *[]repositoryInput `json:"repositories"`
+	HomeRepository              *string            `json:"home_repository"`
+	HomeRepositoryID            *string            `json:"home_repository_id"`
+	TrackerKind                 *string            `json:"tracker_kind"`
+	MemoryKind                  *string            `json:"memory_kind"`
+	BriefTemplate               *string            `json:"brief_template"`
+	TrackerRef                  *string            `json:"tracker_ref"`
+	TrackerConfig               *json.RawMessage   `json:"tracker_config"`
+	TrackerMachine              *string            `json:"tracker_machine"`
+	TrackerMachineID            *string            `json:"tracker_machine_id"`
+	MemoryRef                   *string            `json:"memory_ref"`
+	Autonomy                    *string            `json:"autonomy"`
+	MergePolicy                 *string            `json:"merge_policy"`
+	ReviewPolicy                *string            `json:"review_policy"`
+	CoordinatorProvider         *string            `json:"coordinator_provider"`
+	CoordinatorModel            *string            `json:"coordinator_model"`
+	CoordinatorEffort           *string            `json:"coordinator_effort"`
+	CoordinatorMachine          *string            `json:"coordinator_machine"`
+	CoordinatorMachineID        *string            `json:"coordinator_machine_id"`
+	CoordinatorBrief            *string            `json:"coordinator_brief"`
+	CoordinatorPrompt           *string            `json:"coordinator_prompt"`
+	WorkerPrompt                *string            `json:"worker_prompt"`
+	MaxWorkers                  *int               `json:"max_workers"`
+	StopIdleWorkersAfterMinutes *int               `json:"stop_idle_workers_after_minutes"`
+	LaunchesPerHour             *int               `json:"launches_per_hour"`
+	AllowedMachines             *[]string          `json:"allowed_machines"`
+	AllowedMachineIDs           *[]string          `json:"allowed_machine_ids"`
+	SubscriptionCeilingPct      *int               `json:"subscription_ceiling_pct"`
+	ClaudePermissionMode        *string            `json:"claude_permission_mode"`
+	CodexPermissionMode         *string            `json:"codex_permission_mode"`
+	Color                       *string            `json:"color"`
 	// CoordinatorRestartResume is "Resume the coordinator's conversation when the console restarts it".
 	CoordinatorRestartResume *bool `json:"coordinator_restart_resume"`
 }
@@ -478,6 +480,8 @@ func (in projectInput) check() error {
 		return protocol.Invalid("coordinator_provider is claude, codex, or empty for no coordinator")
 	case in.MaxWorkers != nil && (*in.MaxWorkers < 0 || *in.MaxWorkers > 20):
 		return protocol.Invalid("max_workers is from 0 to 20")
+	case in.StopIdleWorkersAfterMinutes != nil && (*in.StopIdleWorkersAfterMinutes < 0 || *in.StopIdleWorkersAfterMinutes > 10080):
+		return protocol.Invalid("stop_idle_workers_after_minutes is from 0 (off) to 10080")
 	case in.LaunchesPerHour != nil && (*in.LaunchesPerHour < 0 || *in.LaunchesPerHour > 1000):
 		return protocol.Invalid("launches_per_hour is from 0 (no limit) to 1000")
 	case in.SubscriptionCeilingPct != nil && (*in.SubscriptionCeilingPct < 1 || *in.SubscriptionCeilingPct > 100):
@@ -566,7 +570,7 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		CoordinatorPrompt: deref(trimmed(in.CoordinatorPrompt)), WorkerPrompt: deref(trimmed(in.WorkerPrompt)),
 		Slug: *in.Slug, Name: *in.Name, TrackerRef: deref(in.TrackerRef), MemoryRef: deref(in.MemoryRef), Autonomy: deref(in.Autonomy),
 		MergePolicy: deref(in.MergePolicy), ReviewPolicy: deref(in.ReviewPolicy), CoordinatorProvider: deref(in.CoordinatorProvider),
-		CoordinatorModel: deref(in.CoordinatorModel), CoordinatorEffort: deref(in.CoordinatorEffort), CoordinatorBrief: deref(in.CoordinatorBrief), MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
+		CoordinatorModel: deref(in.CoordinatorModel), CoordinatorEffort: deref(in.CoordinatorEffort), CoordinatorBrief: deref(in.CoordinatorBrief), MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour, StopIdleWorkersAfterMinutes: in.StopIdleWorkersAfterMinutes,
 		SubscriptionCeilingPct: deref(in.SubscriptionCeilingPct), ClaudePermissionMode: deref(in.ClaudePermissionMode),
 		CodexPermissionMode: deref(in.CodexPermissionMode), Color: deref(in.Color), TrackerConfig: deref(in.TrackerConfig),
 	}
@@ -689,7 +693,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		TrackerKind: in.TrackerKind, MemoryKind: in.MemoryKind, BriefTemplate: trimmed(in.BriefTemplate),
 		Name: in.Name, TrackerRef: in.TrackerRef,
 		MemoryRef: in.MemoryRef, MergePolicy: in.MergePolicy, ReviewPolicy: in.ReviewPolicy, CoordinatorProvider: in.CoordinatorProvider,
-		CoordinatorModel: in.CoordinatorModel, CoordinatorEffort: in.CoordinatorEffort, CoordinatorBrief: in.CoordinatorBrief, MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour,
+		CoordinatorModel: in.CoordinatorModel, CoordinatorEffort: in.CoordinatorEffort, CoordinatorBrief: in.CoordinatorBrief, MaxWorkers: in.MaxWorkers, LaunchesPerHour: in.LaunchesPerHour, StopIdleWorkersAfterMinutes: in.StopIdleWorkersAfterMinutes,
 		CoordinatorPrompt: trimmed(in.CoordinatorPrompt), WorkerPrompt: trimmed(in.WorkerPrompt),
 		SubscriptionCeilingPct: in.SubscriptionCeilingPct, ClaudePermissionMode: in.ClaudePermissionMode,
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,

@@ -45,34 +45,35 @@ type Project struct {
 	TrackerRef       *string `db:"tracker_ref"`  // beads: the database name or .beads; files: the glob; nil for none
 	// TrackerConfig is the kind's settings (work.md, "Trackers"), {} when none; TrackerMachineID the machine whose atcd
 	// reads the tracker, nil for the default (migration 0018).
-	TrackerConfig          json.RawMessage `db:"tracker_config"`
-	TrackerMachineID       *string         `db:"tracker_machine_id"`
-	MemoryKind             string          `db:"memory_kind"` // none or engram
-	MemoryRef              *string         `db:"memory_ref"`  // engram: the Engram project; nil for none
-	BriefTemplate          string          `db:"brief_template"`
-	Autonomy               string          `db:"autonomy"`
-	Paused                 bool            `db:"paused"`
-	MergePolicy            string          `db:"merge_policy"`
-	ReviewPolicy           string          `db:"review_policy"`
-	CoordinatorProvider    *string         `db:"coordinator_provider"`
-	CoordinatorModel       *string         `db:"coordinator_model"`
-	CoordinatorEffort      *string         `db:"coordinator_effort"`
-	CoordinatorMachineID   *string         `db:"coordinator_machine_id"`
-	CoordinatorBrief       string          `db:"coordinator_brief"`
-	CoordinatorPrompt      string          `db:"coordinator_prompt"`
-	WorkerPrompt           string          `db:"worker_prompt"`
-	CoordinatorLaneID      *string         `db:"coordinator_lane_id"`
-	CoordinatorAdopted     bool            `db:"coordinator_adopted"`
-	MaxWorkers             int             `db:"max_workers"`
-	LaunchesPerHour        int             `db:"launches_per_hour"`
-	AllowedMachineIDs      []string        `db:"allowed_machine_ids"`
-	SubscriptionCeilingPct int             `db:"subscription_ceiling_pct"`
-	ClaudePermissionMode   string          `db:"claude_permission_mode"`
-	CodexPermissionMode    string          `db:"codex_permission_mode"`
-	Color                  *string         `db:"color"` // the web UI's colour, '#rrggbb' in lowercase; nil when none is chosen
-	CreatedAt              int64           `db:"created_at"`
-	UpdatedAt              int64           `db:"updated_at"`
-	ArchivedAt             *int64          `db:"archived_at"`
+	TrackerConfig               json.RawMessage `db:"tracker_config"`
+	TrackerMachineID            *string         `db:"tracker_machine_id"`
+	MemoryKind                  string          `db:"memory_kind"` // none or engram
+	MemoryRef                   *string         `db:"memory_ref"`  // engram: the Engram project; nil for none
+	BriefTemplate               string          `db:"brief_template"`
+	Autonomy                    string          `db:"autonomy"`
+	Paused                      bool            `db:"paused"`
+	MergePolicy                 string          `db:"merge_policy"`
+	ReviewPolicy                string          `db:"review_policy"`
+	CoordinatorProvider         *string         `db:"coordinator_provider"`
+	CoordinatorModel            *string         `db:"coordinator_model"`
+	CoordinatorEffort           *string         `db:"coordinator_effort"`
+	CoordinatorMachineID        *string         `db:"coordinator_machine_id"`
+	CoordinatorBrief            string          `db:"coordinator_brief"`
+	CoordinatorPrompt           string          `db:"coordinator_prompt"`
+	WorkerPrompt                string          `db:"worker_prompt"`
+	CoordinatorLaneID           *string         `db:"coordinator_lane_id"`
+	CoordinatorAdopted          bool            `db:"coordinator_adopted"`
+	MaxWorkers                  int             `db:"max_workers"`
+	StopIdleWorkersAfterMinutes int             `db:"stop_idle_workers_after_minutes"`
+	LaunchesPerHour             int             `db:"launches_per_hour"`
+	AllowedMachineIDs           []string        `db:"allowed_machine_ids"`
+	SubscriptionCeilingPct      int             `db:"subscription_ceiling_pct"`
+	ClaudePermissionMode        string          `db:"claude_permission_mode"`
+	CodexPermissionMode         string          `db:"codex_permission_mode"`
+	Color                       *string         `db:"color"` // the web UI's colour, '#rrggbb' in lowercase; nil when none is chosen
+	CreatedAt                   int64           `db:"created_at"`
+	UpdatedAt                   int64           `db:"updated_at"`
+	ArchivedAt                  *int64          `db:"archived_at"`
 	// CoordinatorRestartResume makes the console's restart of a coordinator it launched resume the last
 	// conversation (migration 0014; coordinators.md, "How the console applies this", Restart).
 	CoordinatorRestartResume bool `db:"coordinator_restart_resume"`
@@ -82,7 +83,7 @@ const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_r
   brief_template, autonomy, paused,
   merge_policy, review_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
-  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id`
+  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes`
 
 // colorPattern is the CHECK on projects.color.
 var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
@@ -105,31 +106,32 @@ type NewProject struct {
 	Slug string
 	Name string
 	// Repositories are added with the project; the first becomes its home repository.
-	Repositories           []NewRepository
-	TrackerKind            string // "" is none
-	TrackerRef             string
-	TrackerConfig          json.RawMessage // nil is {}
-	TrackerMachineID       string          // "" is the default
-	MemoryKind             string          // "" is none
-	MemoryRef              string
-	BriefTemplate          string
-	CoordinatorPrompt      string // the coordinator's opening prompt; "" is the coordinator brief
-	WorkerPrompt           string // put before every worker's opening prompt; "" is none
-	Autonomy               string
-	MergePolicy            string
-	ReviewPolicy           string // empty: reviewer_role for a new project
-	CoordinatorProvider    string
-	CoordinatorModel       string
-	CoordinatorEffort      string
-	CoordinatorMachineID   string
-	CoordinatorBrief       string
-	MaxWorkers             *int
-	LaunchesPerHour        *int     // nil: DefaultLaunchesPerHour; 0 is no limit
-	AllowedMachineIDs      []string // nil: the live machines marked for workers
-	SubscriptionCeilingPct int
-	ClaudePermissionMode   string
-	CodexPermissionMode    string
-	Color                  string // '#rrggbb' in either case; "" is none
+	Repositories                []NewRepository
+	TrackerKind                 string // "" is none
+	TrackerRef                  string
+	TrackerConfig               json.RawMessage // nil is {}
+	TrackerMachineID            string          // "" is the default
+	MemoryKind                  string          // "" is none
+	MemoryRef                   string
+	BriefTemplate               string
+	CoordinatorPrompt           string // the coordinator's opening prompt; "" is the coordinator brief
+	WorkerPrompt                string // put before every worker's opening prompt; "" is none
+	Autonomy                    string
+	MergePolicy                 string
+	ReviewPolicy                string // empty: reviewer_role for a new project
+	CoordinatorProvider         string
+	CoordinatorModel            string
+	CoordinatorEffort           string
+	CoordinatorMachineID        string
+	CoordinatorBrief            string
+	MaxWorkers                  *int
+	StopIdleWorkersAfterMinutes *int
+	LaunchesPerHour             *int     // nil: DefaultLaunchesPerHour; 0 is no limit
+	AllowedMachineIDs           []string // nil: the live machines marked for workers
+	SubscriptionCeilingPct      int
+	ClaudePermissionMode        string
+	CodexPermissionMode         string
+	Color                       string // '#rrggbb' in either case; "" is none
 }
 
 // CreateProject registers a project and writes project.created, then adds its
@@ -166,16 +168,20 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		if !ok {
 			return invalid("color %q is #rrggbb", p.Color)
 		}
+		idleMinutes := 30
+		if p.StopIdleWorkersAfterMinutes != nil {
+			idleMinutes = *p.StopIdleWorkersAfterMinutes
+		}
 		var err error
 		out, err = queryOne[Project](ctx, q.db, `
 INSERT INTO projects (id, slug, name, tracker_kind, tracker_ref, autonomy,
   merge_policy, coordinator_provider, coordinator_machine_id, coordinator_brief, max_workers, allowed_machine_ids,
   subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, created_at, updated_at, coordinator_model,
   memory_kind, memory_ref, brief_template, coordinator_prompt, worker_prompt, color, launches_per_hour,
-  tracker_config, tracker_machine_id, coordinator_effort, review_policy)
+  tracker_config, tracker_machine_id, coordinator_effort, review_policy, stop_idle_workers_after_minutes)
 VALUES ($1, $2, $3, coalesce($4, 'none'), $5, coalesce($6, 'manual'), coalesce($7, 'owner'), $8, $9,
   $10, $11, $12, $13, coalesce($14, 'default'), coalesce($15, 'default'), $16, $16, $17,
-  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27, coalesce($28, 'reviewer_role'))
+  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27, coalesce($28, 'reviewer_role'), $29)
 RETURNING `+projectCols,
 			id, p.Slug, p.Name, nullString(p.TrackerKind),
 			nullString(p.TrackerRef), nullString(p.Autonomy), nullString(p.MergePolicy),
@@ -183,7 +189,7 @@ RETURNING `+projectCols,
 			allowed, ceilingOrDefault(p.SubscriptionCeilingPct), nullString(p.ClaudePermissionMode),
 			nullString(p.CodexPermissionMode), now, nullString(p.CoordinatorModel),
 			nullString(p.MemoryKind), nullString(p.MemoryRef), p.BriefTemplate, p.CoordinatorPrompt, p.WorkerPrompt,
-			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort), nullString(p.ReviewPolicy))
+			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort), nullString(p.ReviewPolicy), idleMinutes)
 		if err != nil {
 			return fmt.Errorf("store: create project: %w", err)
 		}
@@ -213,7 +219,8 @@ RETURNING `+projectCols,
 			"worker_prompt":        map[string]int{"bytes": len(out.WorkerPrompt)},
 			"coordinator_provider": out.CoordinatorProvider, "coordinator_model": out.CoordinatorModel, "coordinator_effort": out.CoordinatorEffort,
 			"autonomy": out.Autonomy, "merge_policy": out.MergePolicy, "review_policy": out.ReviewPolicy, "max_workers": out.MaxWorkers,
-			"launches_per_hour": out.LaunchesPerHour, "allowed_machine_ids": out.AllowedMachineIDs, "subscription_ceiling_pct": out.SubscriptionCeilingPct,
+			"stop_idle_workers_after_minutes": out.StopIdleWorkersAfterMinutes,
+			"launches_per_hour":               out.LaunchesPerHour, "allowed_machine_ids": out.AllowedMachineIDs, "subscription_ceiling_pct": out.SubscriptionCeilingPct,
 		}
 		if out.Color != nil {
 			data["color"] = *out.Color
@@ -267,29 +274,30 @@ type ProjectUpdate struct {
 	Name *string
 	// TrackerKind and TrackerRef change together, and so do MemoryKind and MemoryRef: a kind other than none
 	// needs its reference, and none has none (the table's constraints). A nil field is left as it is.
-	TrackerKind            *string
-	TrackerRef             *string // "" clears it
-	TrackerConfig          *json.RawMessage
-	TrackerMachineID       *string // "" clears it: the default
-	MemoryKind             *string
-	MemoryRef              *string // "" clears it
-	BriefTemplate          *string // the owner's template of the brief; "" is the console's
-	MergePolicy            *string
-	ReviewPolicy           *string
-	CoordinatorProvider    *string // a new coordinator's provider; "" clears it, so the console starts none
-	CoordinatorModel       *string // a new coordinator's model; "" clears it
-	CoordinatorEffort      *string // a new coordinator's effort; "" clears it
-	CoordinatorMachineID   *string // a new coordinator's machine; "" clears it: the default coordinator machine
-	CoordinatorBrief       *string
-	CoordinatorPrompt      *string // the coordinator's opening prompt; "" is the coordinator brief
-	WorkerPrompt           *string // put before every worker's opening prompt; "" is none
-	MaxWorkers             *int
-	LaunchesPerHour        *int // 0 is no limit
-	AllowedMachineIDs      *[]string
-	SubscriptionCeilingPct *int
-	ClaudePermissionMode   *string
-	CodexPermissionMode    *string
-	Color                  *string // '#rrggbb' in either case; "" clears it
+	TrackerKind                 *string
+	TrackerRef                  *string // "" clears it
+	TrackerConfig               *json.RawMessage
+	TrackerMachineID            *string // "" clears it: the default
+	MemoryKind                  *string
+	MemoryRef                   *string // "" clears it
+	BriefTemplate               *string // the owner's template of the brief; "" is the console's
+	MergePolicy                 *string
+	ReviewPolicy                *string
+	CoordinatorProvider         *string // a new coordinator's provider; "" clears it, so the console starts none
+	CoordinatorModel            *string // a new coordinator's model; "" clears it
+	CoordinatorEffort           *string // a new coordinator's effort; "" clears it
+	CoordinatorMachineID        *string // a new coordinator's machine; "" clears it: the default coordinator machine
+	CoordinatorBrief            *string
+	CoordinatorPrompt           *string // the coordinator's opening prompt; "" is the coordinator brief
+	WorkerPrompt                *string // put before every worker's opening prompt; "" is none
+	MaxWorkers                  *int
+	StopIdleWorkersAfterMinutes *int
+	LaunchesPerHour             *int // 0 is no limit
+	AllowedMachineIDs           *[]string
+	SubscriptionCeilingPct      *int
+	ClaudePermissionMode        *string
+	CodexPermissionMode         *string
+	Color                       *string // '#rrggbb' in either case; "" clears it
 	// CoordinatorRestartResume: the console's restarts of the coordinator resume its conversation.
 	CoordinatorRestartResume *bool
 }
@@ -367,6 +375,7 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 	str("codex_permission_mode", u.CodexPermissionMode, cur.CodexPermissionMode)
 	num("max_workers", u.MaxWorkers, cur.MaxWorkers)
 	num("launches_per_hour", u.LaunchesPerHour, cur.LaunchesPerHour)
+	num("stop_idle_workers_after_minutes", u.StopIdleWorkersAfterMinutes, cur.StopIdleWorkersAfterMinutes)
 	num("subscription_ceiling_pct", u.SubscriptionCeilingPct, cur.SubscriptionCeilingPct)
 	if u.CoordinatorRestartResume != nil && *u.CoordinatorRestartResume != cur.CoordinatorRestartResume {
 		s.add("coordinator_restart_resume", *u.CoordinatorRestartResume, *u.CoordinatorRestartResume)
@@ -408,6 +417,11 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 				" WHERE id = $1 RETURNING "+projectCols, args...)
 		if err != nil {
 			return fmt.Errorf("store: update project: %w", err)
+		}
+		if _, changed := set.changed["stop_idle_workers_after_minutes"]; changed {
+			if _, err := q.db.Exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id IN (SELECT lane_id FROM sessions WHERE project_id = $1)", id); err != nil {
+				return err
+			}
 		}
 		if _, color := set.changed["color"]; !color || len(set.changed) > 1 {
 			if err := q.bumpAllDesiredRevs(ctx); err != nil {

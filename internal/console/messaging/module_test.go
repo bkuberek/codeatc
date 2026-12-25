@@ -1212,3 +1212,25 @@ func TestTheSenderIsNamedByHandleOnceEveryLabdKnowsHandles(t *testing.T) {
 		t.Errorf("once every atcd names handles: %+v", got)
 	}
 }
+
+// Idle-worker notices give an explicit owner address because a system sender
+// has no implicit reply destination. The coordinator's reason remains in the thread.
+func TestSystemNoticeAcknowledgementWithExplicitOwner(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project("example")
+	coord := r.session(alpha, seat{name: "coordinator", role: store.RoleCoordinator, project: p.ID, socket: "/tmp/cc-socks/c.sock"})
+	notice, _, err := r.st.CreateMessage(r.ctx(), store.NewMessage{
+		Address: "lane:" + coord.LaneID, ToLaneID: coord.LaneID, FromKind: store.FromSystem, FromID: "console", SenderSeq: 1,
+		Kind: store.MsgNotice, Body: "Acknowledge with an explicit owner address."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := alpha.as(coord.LaneID, protocol.SendBody{ReplyTo: notice.ID, To: "owner", Body: "Waiting for CI."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.ThreadID != notice.ThreadID || len(reply.Messages) != 1 || reply.Messages[0].To != "owner" {
+		t.Fatalf("reply: %+v", reply)
+	}
+}

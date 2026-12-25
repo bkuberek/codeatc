@@ -42,6 +42,11 @@ func (m *Module) loop(ctx context.Context) {
 			}
 		case <-queueFire:
 			queueFire = nil
+			if changed, err := m.st.SuperviseIdleWorkers(ctx); err != nil {
+				m.log.Warn("idle workers could not be checked", "error", err)
+			} else if changed {
+				m.hub.Poke()
+			}
 			m.runLaunchQueue(ctx)
 		case <-ctx.Done():
 			return

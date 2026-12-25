@@ -730,12 +730,13 @@ type ProjectCoordinator struct {
 
 // ProjectLimits are the limits every coordinator launch is checked against (coordinators.md, "Limits").
 type ProjectLimits struct {
-	MaxWorkers             int            `json:"max_workers"`
-	Machines               []string       `json:"machines"`
-	SubscriptionCeilingPct int            `json:"subscription_ceiling_pct"`
-	LaunchesPerHour        int            `json:"launches_per_hour"`
-	MemoryFloorBytes       int64          `json:"memory_floor_bytes"`
-	WorkersPerMachine      map[string]int `json:"workers_per_machine"`
+	MaxWorkers                  int            `json:"max_workers"`
+	Machines                    []string       `json:"machines"`
+	SubscriptionCeilingPct      int            `json:"subscription_ceiling_pct"`
+	StopIdleWorkersAfterMinutes int            `json:"stop_idle_workers_after_minutes"`
+	LaunchesPerHour             int            `json:"launches_per_hour"`
+	MemoryFloorBytes            int64          `json:"memory_floor_bytes"`
+	WorkersPerMachine           map[string]int `json:"workers_per_machine"`
 }
 
 // ResolveIssue accepts the previous release's spelling until v0.3.0.
