@@ -82,7 +82,9 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 			states = append(states, protocol.WorkStateSeen{Label: item.StateLabel, State: item.State, Count: 1})
 		}
 	}
-	return protocol.NewWorkSnapshot(r.now().UnixMilli(), items, dropped, states), nil
+	frame := protocol.NewWorkSnapshot(r.now().UnixMilli(), items, dropped, states)
+	frame.DroppedLowerBound = dropped > 0
+	return frame, nil
 }
 
 func (r *Reader) readItems(ctx context.Context) (result []protocol.WorkItem, dropped int, failure error) {

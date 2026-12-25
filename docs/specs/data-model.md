@@ -174,7 +174,7 @@ The console calls no tracker or memory API: agents use their own tools, and the 
 CREATE TABLE project_work (                         -- migration 0018
   project_id TEXT   PRIMARY KEY REFERENCES projects (id) ON DELETE CASCADE,
   machine_id TEXT,                                  -- the machine whose read gave it
-  summary    JSONB  NOT NULL,                       -- {"counts": {"<state>": n}, "ready", "unknown", "dropped", "total"}
+  summary    JSONB  NOT NULL,                       -- {"counts": {"<state>": n}, "ready", "unknown", "dropped", "dropped_lower_bound"?, "total"}
   error_code TEXT,                                  -- the last read's error, NULL when it worked
   changed_at BIGINT NOT NULL                        -- when summary or error_code last changed
 );

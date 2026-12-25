@@ -354,3 +354,15 @@ test('Linear settings preserve the machine-local key path and optional project',
   assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config });
   assert.deepEqual(W.trackerPatch(project, Object.assign({}, form, { apiConfig: { token_file: config.token_file } })), { tracker_config: { token_file: config.token_file } });
 });
+
+
+test('omission notices distinguish exact and lower-bound counts without guessing item states', () => {
+  assert.equal(W.omissionNotice({ dropped: 1, tracker: { kind: 'github' } }), '1 item is not shown or not scanned. Reader limit: 500 items.');
+  assert.equal(W.omissionNotice({ dropped: 2, dropped_lower_bound: true, tracker: { kind: 'jira' } }), 'At least 2 items are not shown or not scanned. Reader limit: 500 items.');
+  for (const kind of ['linear', 'youtrack']) {
+    assert.equal(W.omissionNotice({ dropped: 1, dropped_lower_bound: true, tracker: { kind } }), 'At least 1 item is not shown or not scanned. Reader limit: 500 items.');
+  }
+  assert.equal(W.omissionNotice({ dropped: 3, tracker: { kind: 'files' } }), '3 items are not shown or not scanned. Reader limit: 2,000 items.');
+  assert.equal(W.omissionNotice({ dropped: 1 }), '1 item is not shown or not scanned.');
+  assert.equal(W.omissionNotice({ dropped: 0 }), '');
+});

@@ -1,10 +1,12 @@
 # V14 Review fixes
 
-Branch `fix/v14-review`. Specs: [work.md](../../docs/specs/work.md), Jira and snapshot limits.
+Branch `fix/v14-review`. Specs: [work.md](../../docs/specs/work.md), Jira, API readers, snapshot limits, and omission notices; [data-model.md](../../docs/specs/data-model.md), work summary metadata.
 
 ## Scope
 
 Preserve Jira pagination omissions in snapshots on Cloud and Data Center. Restore the review regression and distinguish exactly 500 eligible issues from 501 or more.
+
+The Work view now describes omitted or unscanned items without guessing their state, names each reader’s budget, and distinguishes exact counts from lower bounds. Linear and YouTrack mark their conservative counts. The flag reaches the stream, connection test, and stored summaries. The browser regression uses the production GitHub reader with 501 open issues.
 
 ## Decisions
 

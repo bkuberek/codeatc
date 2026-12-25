@@ -414,7 +414,18 @@
       tip: head.tip || '', base: head.base || '', baseTip: head.base_tip || '' };
   }
 
-  var X = { headText: headText,
+  function omissionNotice(view) {
+    if (!view || !view.dropped) return '';
+    var count = view.dropped;
+    var kind = view.tracker && view.tracker.kind;
+    var cap = ['github', 'linear', 'youtrack', 'jira'].indexOf(kind) >= 0 ? '500' :
+      ['files', 'beads'].indexOf(kind) >= 0 ? '2,000' : '';
+    return (view.dropped_lower_bound ? 'At least ' : '') + count +
+      (count === 1 ? ' item is' : ' items are') + ' not shown or not scanned.' +
+      (cap ? ' Reader limit: ' + cap + ' items.' : '');
+  }
+
+  var X = { headText: headText, omissionNotice: omissionNotice,
     isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, blockReason: blockReason,
     unblocksText: unblocksText, laneKey: laneKey, lanes: lanes,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
@@ -869,7 +880,7 @@
       } else if (view.reading && !view.items.length) {
         body.appendChild(h('p', { class: 'note', text: 'Reading the tracker…' }));
       }
-      if (view.dropped) body.appendChild(h('p', { class: 'note', text: view.dropped + ' closed items are not shown: the tracker holds more than 2,000.' }));
+      if (view.dropped) body.appendChild(h('p', { class: 'note', text: omissionNotice(view) }));
       index();
       var ready = readyPanel(view.items);
       if (ready && mode() !== 'radar') body.appendChild(ready);

@@ -12,16 +12,17 @@ import (
 
 // Summary is a project's work in counts (work.md, "Owner routes"): what project_work holds.
 type Summary struct {
-	Counts  map[string]int `json:"counts"`
-	Ready   int            `json:"ready"`
-	Unknown int            `json:"unknown"`
-	Dropped int            `json:"dropped"`
-	Total   int            `json:"total"`
+	Counts            map[string]int `json:"counts"`
+	Ready             int            `json:"ready"`
+	Unknown           int            `json:"unknown"`
+	Dropped           int            `json:"dropped"`
+	DroppedLowerBound bool           `json:"dropped_lower_bound,omitempty"`
+	Total             int            `json:"total"`
 }
 
 // summarize counts a snapshot.
 func summarize(snap protocol.WorkSnapshot) Summary {
-	s := Summary{Counts: map[string]int{}, Dropped: snap.Dropped, Total: len(snap.Items) + snap.Dropped}
+	s := Summary{Counts: map[string]int{}, Dropped: snap.Dropped, DroppedLowerBound: snap.DroppedLowerBound, Total: len(snap.Items) + snap.Dropped}
 	for _, item := range snap.Items {
 		s.Counts[item.State]++
 		if item.Ready {

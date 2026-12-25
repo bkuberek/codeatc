@@ -13,14 +13,15 @@ import (
 
 // View is what a Work view's stream sends (work.md, "Owner routes").
 type View struct {
-	AtMs         int64                    `json:"at_ms"`
-	Items        []ItemView               `json:"items"`
-	Dropped      int                      `json:"dropped"`
-	States       []protocol.WorkStateSeen `json:"states"`
-	SessionsFree []SessionOnItem          `json:"sessions_free"`
-	Error        *ViewError               `json:"error"`
-	Machine      *ViewMachine             `json:"machine"`
-	Tracker      ViewTracker              `json:"tracker"`
+	AtMs              int64                    `json:"at_ms"`
+	Items             []ItemView               `json:"items"`
+	Dropped           int                      `json:"dropped"`
+	DroppedLowerBound bool                     `json:"dropped_lower_bound,omitempty"`
+	States            []protocol.WorkStateSeen `json:"states"`
+	SessionsFree      []SessionOnItem          `json:"sessions_free"`
+	Error             *ViewError               `json:"error"`
+	Machine           *ViewMachine             `json:"machine"`
+	Tracker           ViewTracker              `json:"tracker"`
 	// Reading says a read is under way and no snapshot came yet.
 	Reading bool `json:"reading"`
 }
@@ -387,6 +388,7 @@ func (h *hub) view() View {
 	switch {
 	case h.snapshot != nil:
 		v.AtMs, v.Dropped, v.States = h.snapshot.AtMs, h.snapshot.Dropped, h.snapshot.States
+		v.DroppedLowerBound = h.snapshot.DroppedLowerBound
 		items = h.snapshot.Items
 	case !protocol.ReadableTracker(t.kind):
 		v.AtMs = h.m.st.Now().UnixMilli()

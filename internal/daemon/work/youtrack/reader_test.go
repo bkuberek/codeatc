@@ -283,7 +283,7 @@ func TestSnapshotTruncationAndCachedDroppedCount(t *testing.T) {
 			})
 			for range 2 {
 				frame, err := r.Snapshot(t.Context())
-				if err != nil || len(frame.Items) != 500 || frame.Dropped != count-500 {
+				if err != nil || len(frame.Items) != 500 || frame.Dropped != count-500 || frame.DroppedLowerBound != (count > 500) {
 					t.Fatalf("count=%d items=%d dropped=%d err=%v", count, len(frame.Items), frame.Dropped, err)
 				}
 			}

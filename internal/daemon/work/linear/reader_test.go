@@ -160,7 +160,7 @@ func TestProjectFilterAndCap(t *testing.T) {
 		return json.Unmarshal(data, out)
 	}, Config{Project: project})
 	s, err := r.Snapshot(context.Background())
-	if err != nil || len(s.Items) != 500 || s.Dropped != 1 || calls != 500 {
+	if err != nil || len(s.Items) != 500 || s.Dropped != 1 || !s.DroppedLowerBound || calls != 500 {
 		t.Fatalf("items=%d dropped=%d calls=%d err=%v", len(s.Items), s.Dropped, calls, err)
 	}
 }

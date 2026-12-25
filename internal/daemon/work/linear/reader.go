@@ -141,7 +141,9 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 			counts[at].Count++
 		}
 	}
-	return protocol.NewWorkSnapshot(r.config.Now().UnixMilli(), items, dropped, counts), nil
+	frame := protocol.NewWorkSnapshot(r.config.Now().UnixMilli(), items, dropped, counts)
+	frame.DroppedLowerBound = dropped > 0
+	return frame, nil
 }
 
 func (r *Reader) filter(closed bool) map[string]any {
