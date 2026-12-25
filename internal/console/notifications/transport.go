@@ -45,7 +45,10 @@ func validateURL(raw, provider string, private bool) (*url.URL, error) {
 	if err != nil || u.Host == "" || u.User != nil || u.Fragment != "" || u.Opaque != "" || strings.ContainsAny(raw, "\r\n\x00") {
 		return nil, errDestination
 	}
-	if u.Scheme != "https" && (u.Scheme != "http" || !private) {
+	if (provider != "email" || u.Scheme != "smtp") && u.Scheme != "https" && (u.Scheme != "http" || !private) {
+		return nil, errDestination
+	}
+	if provider == "email" && (u.Scheme != "smtp" || u.Path != "" || u.RawQuery != "" || u.ForceQuery) {
 		return nil, errDestination
 	}
 	host := strings.ToLower(u.Hostname())
@@ -89,6 +92,9 @@ func destinationClient(u *url.URL, private bool) *http.Client {
 		port = "443"
 		if u.Scheme == "http" {
 			port = "80"
+		}
+		if u.Scheme == "smtp" {
+			port = "587"
 		}
 	}
 	transport := &http.Transport{Proxy: nil, TLSHandshakeTimeout: 5 * time.Second, ResponseHeaderTimeout: 10 * time.Second, MaxResponseHeaderBytes: 8192, DisableKeepAlives: true}
