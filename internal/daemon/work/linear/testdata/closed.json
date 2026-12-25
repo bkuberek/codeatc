@@ -1,0 +1,71 @@
+{
+  "issues": {
+    "nodes": [
+      {
+        "identifier": "ENG-8",
+        "title": "Example issue 8",
+        "state": {
+          "name": "Done",
+          "type": "completed"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z",
+        "completedAt": "2026-12-23T00:00:00Z"
+      },
+      {
+        "identifier": "ENG-9",
+        "title": "Example issue 9",
+        "state": {
+          "name": "Canceled",
+          "type": "canceled"
+        },
+        "team": {
+          "key": "ENG"
+        },
+        "project": {
+          "id": "00000000-0000-4000-8000-000000000001"
+        },
+        "priority": 0,
+        "labels": {
+          "nodes": [
+            {
+              "name": "example"
+            }
+          ]
+        },
+        "inverseRelations": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z",
+        "canceledAt": "2026-12-24T00:00:00Z"
+      }
+    ],
+    "pageInfo": {
+      "hasNextPage": false
+    }
+  }
+}

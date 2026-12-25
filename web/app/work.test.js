@@ -345,3 +345,12 @@ test('GitHub Settings keeps API configuration and only writes changes', function
   assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'github', tracker_ref: 'example/repo', tracker_config: project.tracker_config });
   assert.match(W.errorHelp('scope_missing', 'alpha'), /read:project/);
 });
+
+test('Linear settings preserve the machine-local key path and optional project', () => {
+  const config = { token_file: '/srv/credentials/linear.toml', project: '00000000-0000-4000-8000-000000000001' };
+  const project = { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config };
+  const form = { kind: 'linear', ref: 'ENG', apiConfig: config };
+  assert.deepEqual(W.trackerPatch(project, form), {});
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config });
+  assert.deepEqual(W.trackerPatch(project, Object.assign({}, form, { apiConfig: { token_file: config.token_file } })), { tracker_config: { token_file: config.token_file } });
+});

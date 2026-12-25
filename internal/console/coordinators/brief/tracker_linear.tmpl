@@ -1,0 +1,12 @@
+{{define "tracker.goal"}}Work through the ready issues of the Linear team {{.Tracker.Ref}}, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- Linear team: {{.Tracker.Ref}}{{if .Tracker.Project}}; project UUID: {{.Tracker.Project}}{{end}}. Use your own Linear tools; the Work view's read-only key stays on the tracker machine.{{end}}
+{{define "tracker.launch_arg"}}Linear issue identifier, {{end}}
+{{define "tracker.find"}}1. Read the team's unstarted issues through your Linear MCP server or API tools. An issue is ready only when it has no open incoming blocks relation. {{if .Tracker.Project}}Restrict the issues to project UUID {{.Tracker.Project}}.{{else}}Respect the project's configured project filter.{{end}}
+2. Choose an issue, move it to the team's first started state, and comment with the worker's handle. You claim and close issues; workers report milestones with atc_progress.
+{{end}}
+{{define "tracker.launch"}}the issue identifier (such as ENG-123), a branch named lab/<identifier in lowercase> (such as lab/eng-123){{end}}
+{{define "tracker.progress"}}reports milestones with atc_progress, {{end}}
+{{define "tracker.close"}} Then move the Linear issue to a completed state through your own Linear tools. Never complete it before merge.{{end}}
+{{define "tracker.rule"}} and Linear team{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the Linear issue identifier, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count; it never uses the daemon's read-only key to change Linear{{end}}
+{{define "tracker.owner"}}{{end}}

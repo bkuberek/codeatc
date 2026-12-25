@@ -1,0 +1,33 @@
+{
+  "issue": {
+    "identifier": "ENG-1",
+    "title": "Example issue 1",
+    "state": {
+      "name": "Todo",
+      "type": "unstarted"
+    },
+    "team": {
+      "key": "ENG"
+    },
+    "project": {
+      "id": "00000000-0000-4000-8000-000000000001"
+    },
+    "priority": 0,
+    "labels": {
+      "nodes": [
+        {
+          "name": "example"
+        }
+      ]
+    },
+    "inverseRelations": {
+      "nodes": [],
+      "pageInfo": {
+        "hasNextPage": false
+      }
+    },
+    "createdAt": "2026-12-01T00:00:00Z",
+    "updatedAt": "2026-12-24T00:00:00Z",
+    "description": "Example description.\n\n- [ ] Review the change."
+  }
+}

@@ -488,6 +488,11 @@ func trackerOf(p store.Project) briefTool {
 			t.ProjectOwner, t.ProjectNumber = parts[1], parts[3]
 		}
 	}
+	if p.TrackerKind == protocol.TrackerLinear {
+		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil {
+			t.Project = config.Project
+		}
+	}
 	if p.TrackerKind == protocol.TrackerFiles {
 		t.Layout = protocol.LayoutFiles
 		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil && config.TableLayout() {

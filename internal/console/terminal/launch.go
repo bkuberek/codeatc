@@ -36,6 +36,7 @@ var trackers = map[string]struct {
 	protocol.TrackerNone:   {protocol.ItemPattern, labBranch},
 	protocol.TrackerBeads:  {protocol.ItemPattern, labBranch},
 	protocol.TrackerFiles:  {protocol.ItemPattern, labBranch},
+	protocol.TrackerLinear: {protocol.LinearIssuePattern, func(id string) string { return "lab/" + strings.ToLower(id) }},
 	protocol.TrackerGitHub: {protocol.GitHubIssuePattern, githubBranch},
 }
 
