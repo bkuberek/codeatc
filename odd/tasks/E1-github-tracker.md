@@ -12,7 +12,7 @@ Use the existing tracker configuration for the optional project, fixed API base 
 
 ## Tests
 
-Shared foundation: protocol tests and focused owner API tests pass; migration 0031 preserves project fields and repository/folder references on SQLite and Postgres. The 25 Work UI logic tests pass. Shared transport tests cover private permissions, host binding, symlinks, redaction, redirect refusal, response limits, GraphQL requests, cancellation, and rate-limit retry times, including non-2xx GraphQL rate-limit envelopes with Retry-After. Full reader and end-to-end verification follow with the implementation.
+Shared foundation: protocol tests and focused owner API tests pass; migration 0031 preserves project fields and repository/folder references on SQLite and Postgres. The 25 Work UI logic tests pass. Shared transport tests cover private permissions, host binding, symlinks, redaction, redirect refusal, response limits, GraphQL requests, cancellation, and rate-limit retry times, including non-2xx GraphQL rate-limit envelopes with Retry-After. GitHub reader race tests replay invented GraphQL fixtures for repository and project state mapping, unused Status options, open blockers, qualified IDs, detail confinement, the 500-item budget, repeated cursors, backoff, a fake logged-in gh, and credential fallback without network access. The relay adapter test preserves unused state options. Existing work reader tests pass. End-to-end verification follows with Settings and the brief.
 
 ## Not done
 

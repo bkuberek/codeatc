@@ -32,6 +32,11 @@ func ReadableTracker(kind string) bool {
 	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub
 }
 
+// APITracker says whether a kind reads an API without requiring a local checkout.
+func APITracker(kind string) bool {
+	return kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira
+}
+
 // BeadsOwnDatabase is the tracker reference of a Beads project that reads its checkout's own .beads.
 const BeadsOwnDatabase = ".beads"
 
@@ -575,7 +580,7 @@ func (w WorkRead) Validate() error {
 	if _, err := ValidateTracker(w.Kind, w.Ref, w.Config); err != nil {
 		return err
 	}
-	if !path.IsAbs(w.CheckoutPath) || path.Clean(w.CheckoutPath) != w.CheckoutPath {
+	if !(APITracker(w.Kind) && w.CheckoutPath == "") && (!path.IsAbs(w.CheckoutPath) || path.Clean(w.CheckoutPath) != w.CheckoutPath) {
 		return errors.New("a work read names the checkout's absolute path")
 	}
 	return nil

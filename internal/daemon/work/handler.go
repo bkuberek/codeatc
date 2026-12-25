@@ -151,7 +151,7 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 		return
 	}
 	build := func() (Reader, error) {
-		if !h.knownCheckout(item.ProjectID, item.Work.CheckoutPath) {
+		if !(protocol.APITracker(item.Work.Kind) && item.Work.CheckoutPath == "") && !h.knownCheckout(item.ProjectID, item.Work.CheckoutPath) {
 			return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+item.Work.CheckoutPath+" is not one of the project's repositories or folders on this machine")
 		}
 		for _, repo := range item.Work.Repositories {
@@ -161,7 +161,11 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 		}
 		return NewReader(*item.Work, h.env)
 	}
-	Serve(ctx, conn, item.Work.Once, build, Timing{Every: h.cfg.ReadEvery, Now: h.host.Now})
+	interval := h.cfg.ReadEvery
+	if item.Work.Kind == protocol.TrackerGitHub && interval == ReadEvery {
+		interval = time.Minute
+	}
+	Serve(ctx, conn, item.Work.Once, build, Timing{Every: interval, Now: h.host.Now})
 }
 
 // knownCheckout says whether path is the checkout of one of the project's repositories, or the path of one of its

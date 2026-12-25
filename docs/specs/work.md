@@ -109,7 +109,7 @@ The relay item names the read, never a credential:
           "checkout_path": "/home/user/development/example/demo", "once": false}}
 ```
 
-`checkout_path` is the root's path on the tracker machine: the home repository's checkout, as desired state's `projects` gives it, or from release A6 that of the repository or folder `tracker_config.root` names ([folders.md](./folders.md#the-files-tracker)). `atcd` refuses (`checkout_missing`) a relay whose `checkout_path` is not the checkout path of one of that project's repositories, or a path of one of its folders, in its own registry, or not a directory. `once` asks for one read: `atcd` sends the first `work_snapshot` or `error` and then `exit` with reason `detached`. Test connection and the project list's Refresh use it.
+`checkout_path` is the root's path on the tracker machine: the home repository's checkout, as desired state's `projects` gives it, or from release A6 that of the repository or folder `tracker_config.root` names ([folders.md](./folders.md#the-files-tracker)). API trackers may omit `checkout_path`: their tracker machine needs credentials and API access, not a checkout. Optional local Git head reads use only registered checkouts. For a nonempty path, `atcd` refuses (`checkout_missing`) a relay whose `checkout_path` is not the checkout path of one of that project's repositories, or a path of one of its folders, in its own registry, or not a directory. `once` asks for one read: `atcd` sends the first `work_snapshot` or `error` and then `exit` with reason `detached`. Test connection and the project list's Refresh use it.
 
 Frames, besides the relay's common `ack`, `error` and `exit`:
 
@@ -138,6 +138,8 @@ type Reader interface {
 }
 ```
 
+API tracker subpackages return `protocol.WorkSnapshot` through `APIReader`; `AdaptAPIReader` preserves reported truncation and unused state options while enforcing the relay’s common size limits.
+
 A reader is built from the relay’s `work` part and the checkout. Local readers never read credentials or open network connections. The GitHub reader connects only to GitHub, as below. No reader changes tracker items.
 
 ### Limits
@@ -152,7 +154,7 @@ The shared client allows only GET and POST read requests to that bound HTTPS hos
 
 ## GitHub
 
-The daemon reads GitHub only while a work relay is open, every 60 seconds, with the common 30-second read deadline. Queries are compiled GraphQL queries, never caller-provided GraphQL. Each connection pages with 100 nodes and stops at 500 items; repeated or missing cursors fail rather than looping. Repository reads prioritize open issues, then issues closed in the last 14 days, newest closed first. Project reads page Projects v2 items, keeping issue content only (drafts, pull requests, and redacted content are omitted), with the same closed window and 500-item budget. Project membership paging can require scanning older closed items; it remains bounded to 500 project items. The snapshot reports omitted eligible items in `dropped` when the API supplies a total. Bodies are queried only for item detail. Cross-repository items have qualified IDs; home-repository items use `#<number>`.
+The daemon reads GitHub only while a work relay is open, every 60 seconds, with the common 30-second read deadline. Queries are compiled GraphQL queries, never caller-provided GraphQL. Each connection pages with 100 nodes and stops at 500 items; repeated or missing cursors fail rather than looping. Repository reads prioritize open issues, then issues closed in the last 14 days, newest closed first. Project reads page Projects v2 items, keeping issue content only (drafts, pull requests, and redacted content are omitted), with the same closed window and 500-item budget. Project membership paging can require scanning older closed items; it remains bounded to 500 project items. Repository snapshots report omitted eligible issues in `dropped` when the API supplies a total. For projects, `dropped` counts unscanned items (which can include drafts or older closed issues). Bodies are queried only for item detail. Cross-repository items have qualified IDs; home-repository items use `#<number>`.
 
 Without a project, an open issue is `todo`, or `in_progress` with an assignee. With a project, its Status option maps case-insensitively: Todo → `todo`, In Progress → `in_progress`, In Review → `in_review`, Done → `done`; other options default to `todo`. Settings overrides use `state_map`. A closed issue always overrides that mapping: `NOT_PLANNED` or `DUPLICATE` → `canceled`, otherwise `done`. Status options, including unused options, appear in Test connection for mapping. The first assignee, labels, parent, and open `blockedBy` issues are read. Blockers outside the snapshot still prevent readiness. A `todo` item is ready only without open blockers; a truncated blocker connection also prevents readiness. Detail is restricted to the configured repository or membership in the configured project, and includes the issue body.
 

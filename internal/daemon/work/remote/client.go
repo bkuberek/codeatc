@@ -180,7 +180,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	if base, err := url.Parse(endpoint); err == nil && (base.Path == "" || base.Path == "/") {
 		endpoint = strings.TrimRight(endpoint, "/") + "/graphql"
 	}
-	var envelope graphQLEnvelope
+	var envelope json.RawMessage
 	headers, err := c.JSON(ctx, http.MethodPost, endpoint, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables"`
@@ -188,9 +188,20 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	if err != nil {
 		return err
 	}
+
 	now := time.Now()
 	if c.Now != nil {
 		now = c.Now()
+	}
+	return DecodeGraphQL(envelope, headers, now, result)
+}
+
+// DecodeGraphQL shares safe envelope handling with gh's bounded stdout, without
+// introducing another HTTP transport or exposing upstream error messages.
+func DecodeGraphQL(data []byte, headers http.Header, now time.Time, result any) error {
+	var envelope graphQLEnvelope
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return &Error{Code: "invalid_response"}
 	}
 	if failure := graphQLFailure(envelope, headers, now); failure != nil {
 		return failure

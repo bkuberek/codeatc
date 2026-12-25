@@ -15,8 +15,10 @@ const maxSnapshotBytes = protocol.MaxRelayMessageBytes - 64<<10
 // snapshot is one read in progress: the items in the tracker's order and, by ID, what each depends on, whether it
 // declares its own state, and what it waits on that names no item.
 type snapshot struct {
-	items []protocol.WorkItem
-	meta  map[string]itemMeta
+	items   []protocol.WorkItem
+	dropped int
+	states  []protocol.WorkStateSeen
+	meta    map[string]itemMeta
 }
 
 type itemMeta struct {
@@ -111,7 +113,7 @@ func appendLimited(list []string, s string) []string {
 // until the frame fits a relay message, with the count dropped and every state label seen.
 func (s *snapshot) frame(atMs int64) protocol.WorkSnapshot {
 	items := s.items
-	dropped := 0
+	dropped := s.dropped
 	if len(items) > protocol.MaxWorkItems || encodedSize(items) > maxSnapshotBytes {
 		ordered := slices.Clone(items)
 		slices.SortStableFunc(ordered, func(a, b protocol.WorkItem) int {
@@ -131,7 +133,7 @@ func (s *snapshot) frame(atMs int64) protocol.WorkSnapshot {
 		for keep > 0 && encodedSize(ordered[:keep]) > maxSnapshotBytes {
 			keep -= max(1, keep/10)
 		}
-		dropped = len(items) - keep
+		dropped += len(items) - keep
 		items = ordered[:keep]
 	}
 	counts := map[[2]string]int{}
@@ -147,6 +149,14 @@ func (s *snapshot) frame(atMs int64) protocol.WorkSnapshot {
 	for _, key := range order {
 		if len(states) < protocol.MaxWorkStatesSeen {
 			states = append(states, protocol.WorkStateSeen{Label: key[0], State: key[1], Count: counts[key]})
+		}
+	}
+	for _, extra := range s.states {
+		if !slices.ContainsFunc(states, func(state protocol.WorkStateSeen) bool {
+			return state.Label == extra.Label && state.State == extra.State
+		}) && len(states) < protocol.MaxWorkStatesSeen {
+			extra.Count = 0
+			states = append(states, extra)
 		}
 	}
 	return protocol.NewWorkSnapshot(atMs, items, dropped, states)
