@@ -1,0 +1,12 @@
+{{define "tracker.goal"}}Work through the ready GitLab issues, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- GitLab tracker: {{.Tracker.Ref}}; API: {{.Tracker.URL}}{{if .Tracker.Board}}; board {{.Tracker.Board}} supplies label states{{end}} (the console reads it only; agents use their own GitLab tools for changes){{end}}
+{{define "tracker.launch_arg"}}GitLab issue_ref (#123, or the configured project path followed by #123), {{end}}
+{{define "tracker.find"}}1. Read open issues in {{.Tracker.Ref}} using your own GitLab tools on {{.Tracker.URL}}.{{if .Tracker.Board}} Use board {{.Tracker.Board}} label lists and the owner's state mappings to find to-do work. Board filters do not narrow the console's project issue list.{{else}} Unassigned open issues are to do.{{end}} Check dependencies in GitLab before choosing; the console does not read dependency links.
+2. Claim the issue using your own GitLab tools: assign it to the current user, apply the project's in-progress label when used, and comment "Taken by <handle>" with your session handle. The worker adds its handle after approval. Sessions share an account; the comment identifies who took it. The console never changes an issue.
+{{end}}
+{{define "tracker.launch"}}the GitLab issue_ref, a branch named lab/issue-<iid>{{end}}
+{{define "tracker.progress"}}records durable progress in GitLab with its own tools, {{end}}
+{{define "tracker.close"}} After review and the owner's report, close the issue with your own GitLab tools, or use Fixes #123 in the merge request when the project's merge policy closes it. Only the coordinator closes work.{{end}}
+{{define "tracker.rule"}} and GitLab tracker{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the GitLab issue_ref, a state and a one-line note at each milestone, with steps done of a total when known{{end}}
+{{define "tracker.owner"}}{{end}}

@@ -36,7 +36,7 @@ func trackerValidator(kind string) TrackerValidator {
 }
 
 func (c TrackerConfig) validateAPI(kind string) error {
-	api := kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira
+	api := APITracker(kind)
 	if !api && (c.TokenFile != "" || c.Project != "" || c.Team != "" || c.Board != "" || c.URL != "" || c.Deployment != "") {
 		return errors.New("API tracker settings require an API tracker kind")
 	}

@@ -59,6 +59,9 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 	if err := ready(target); err != nil {
 		return err
 	}
+	if err := m.st.InvalidateIdleWorker(ctx, target.LaneID); err != nil {
+		return err
+	}
 	if err := m.term.Type(ctx, target.LaneID, protocol.PaneInput{Command: true, Text: text, Enter: true}, false); err != nil {
 		return err
 	}

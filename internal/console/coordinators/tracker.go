@@ -51,7 +51,7 @@ func (in *projectInput) resolveTracker(p store.Project) error {
 		if ref == "" {
 			ref = protocol.BeadsOwnDatabase
 		}
-	case protocol.TrackerGitHub, protocol.TrackerLinear, protocol.TrackerYouTrack:
+	case protocol.TrackerGitHub, protocol.TrackerLinear, protocol.TrackerYouTrack, protocol.TrackerGitLab:
 	case protocol.TrackerJira:
 		if ref == "" {
 			return protocol.Invalid("tracker_ref: jira needs a project key")

@@ -100,6 +100,10 @@ func (s roleSpec) endedNotice(lane store.Session) string {
 func (s roleSpec) atManual(context.Context, *Module, store.Session) error { return nil }
 
 func (s roleSpec) restart(ctx context.Context, m *Module, current store.Session) error {
+	if s.r.MachineChoice == "choose" {
+		_, err := m.restartChosenRole(ctx, s.p, s.r, current, roleStart{}, store.SystemActor)
+		return err
+	}
 	_, err := m.relaunchRole(ctx, s.p, s.r, current, roleStart{}, store.SystemActor)
 	return err
 }

@@ -105,9 +105,10 @@ type Stats struct {
 // closes. It also reads the subscription windows (limits.go) and runs the backfill (backfill.go). It is the
 // telemetry sink of atcd, and the Metrics of its configuration.
 type Collector struct {
-	opts   Options
-	prices *pricing.Table
-	now    func() time.Time
+	subscriptions *subscriptionDetector
+	opts          Options
+	prices        *pricing.Table
+	now           func() time.Time
 
 	host     atomic.Pointer[Host]
 	dir      *directory
@@ -132,7 +133,7 @@ type Collector struct {
 }
 
 type bucketKey struct {
-	provider, psid, model string
+	provider, psid, model, subscriptionKey string
 }
 
 // heldPoint is a point that waits for the discovery record of its session.
@@ -143,13 +144,14 @@ type heldPoint struct {
 
 // point is one accepted record with what the sums need of it.
 type point struct {
-	rec      otel.Record
-	at       int64
-	value    float64
-	count    int64
-	psid     string
-	model    string
-	received time.Time
+	rec          otel.Record
+	at           int64
+	value        float64
+	count        int64
+	psid         string
+	model        string
+	received     time.Time
+	subscription protocol.UsageSubscription
 }
 
 var _ daemon.Metrics = (*Collector)(nil)
@@ -177,7 +179,7 @@ func New(opts Options) *Collector {
 	}
 	c := &Collector{
 		opts: opts, prices: opts.Prices, now: opts.Now,
-		series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
+		subscriptions: newSubscriptionDetector(), series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
 	}
 	c.projects = NewProjectResolver(c.registry, opts.Home, opts.Now)
 	c.dir = newDirectory(nil, c.projects, opts.Now)
@@ -289,6 +291,7 @@ func (c *Collector) acceptLocked(rec otel.Record, received, now time.Time) {
 		at = received.UnixMilli()
 	}
 	p := point{rec: rec, at: at, value: value, count: count, psid: rec.SessionID(), model: stringAttr(rec, otel.AttrModel, unknownLabel), received: received}
+	p.subscription = c.subscription(rec.Provider())
 	c.placeLocked(p)
 }
 
@@ -348,10 +351,10 @@ func (c *Collector) addLocked(p point, info *SessionInfo) {
 		c.open[minute] = minuteBuckets
 	}
 	provider := p.rec.Provider()
-	key := bucketKey{provider: provider, psid: p.psid, model: p.model}
+	key := bucketKey{provider: provider, psid: p.psid, model: p.model, subscriptionKey: p.subscription.SubscriptionKey}
 	b := minuteBuckets[key]
 	if b == nil {
-		b = &bucket{provider: provider, psid: p.psid, model: p.model, minute: minute, detail: map[string]any{}}
+		b = &bucket{subscription: p.subscription, provider: provider, psid: p.psid, model: p.model, minute: minute, detail: map[string]any{}}
 		minuteBuckets[key] = b
 	}
 	if info != nil && b.info == nil {
@@ -478,7 +481,7 @@ func (c *Collector) closeMinuteLocked(minute int64) []emission {
 				}
 			}
 		}
-		fk := finalKey{provider: b.provider, psid: b.psid, model: b.model}
+		fk := finalKey{provider: b.provider, psid: b.psid, model: b.model, subscriptionKey: b.subscription.SubscriptionKey}
 		if into, ok := final[fk]; ok {
 			into.merge(b)
 			continue
@@ -508,6 +511,7 @@ func (c *Collector) closeMinuteLocked(minute int64) []emission {
 // rollup builds the usage.minute event of a bucket.
 func (c *Collector) rollup(b *bucket) daemon.EventSpec {
 	data := protocol.UsageMinute{
+		SubscriptionKey: b.subscription.SubscriptionKey, PlanType: b.subscription.PlanType,
 		MinuteAt: b.minute, Provider: b.provider, ProviderSessionID: b.psid, Model: b.model,
 		InputTokens: round(b.input), OutputTokens: round(b.output), CacheReadTokens: round(b.cacheRead),
 		CacheCreationTokens: round(b.cacheCreation), ReasoningTokens: round(b.reasoning),
@@ -625,6 +629,7 @@ func (c *Collector) Run(ctx context.Context, host daemon.Host, sessions daemon.S
 	}
 	start(c.forwarder.run)
 	start(c.runLimits)
+	start(c.runSubscriptions)
 	start(c.runBackfill)
 	start(c.watchSettings)
 

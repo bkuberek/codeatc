@@ -61,7 +61,7 @@ The fake agents are never named `claude` or `codex`, which session discovery rec
 | lyra | macOS 15.5 arm64 | 24 | 128 GiB | 8 |
 | atlas | Linux amd64, Fedora 43 | 32 | 128 GiB | 8 |
 | nova | macOS 15.4.1 arm64 | 12 | 36 GiB | 5 |
-| kepler | Linux amd64, Ubuntu 22.04 | 8 | 16 GiB | 4 |
+| kepler | Linux amd64, Ubuntu 22.04 | 8 | 16 GiB | 2 |
 
 orion holds the console and is the default coordinator machine. A machine registers with its invented system and architecture (`daemon.JoinOptions.OS` and `Arch`), and its manifest names its invented host name, system and version (`daemon.Config.Facts`); both default to the host's and only the demo sets them. Each machine's home is `<dir>/<machine>`, its checkouts are under `~/src` and its folders under `~/notes`.
 
@@ -69,7 +69,7 @@ The sampler invents each machine's load and memory from its usual share, a wave 
 
 ### Discovery
 
-Each machine's discovery is a scripted `daemon.SessionSource` that is also the terminal handler's `Discovery`. It knows the sessions the machine's terminal handler launched (`NoteLaunch`), and reports each as a managed row on the machine's tmux server, with the pane's target, the project, title, model, branch and working directory, and the state its director gives it. Every half second it emits `session.updated` for a row that changed, and `session.ended` (`exited`) for a session whose process is gone. A working session's token counters grow at a provider's rate; the source emits `usage.minute` for each minute that closed and `usage.session` at most every 30 seconds while the counters change, so the Usage page and the stats panels move. Its snapshot is always complete.
+Each machine's discovery is a scripted `daemon.SessionSource` that is also the terminal handler's `Discovery`. It knows the sessions the machine's terminal handler launched (`NoteLaunch`), and reports each as a managed row on the machine's tmux server, with the pane's target, the project, title, model, branch and working directory, and the state its director gives it. Every half second it emits `session.updated` for a row that changed, and `session.ended` (`exited`) for a session whose process is gone. A working session's token counters grow at a provider's rate; the source emits `usage.minute` for each minute that closed and `usage.session` at most every 30 seconds while the counters change, so the Usage page and the stats panels move. Its snapshot is always complete. The nested helper fixture is an observed row in a separate pane of the same disposable tmux server.
 
 ### Agent actors
 
@@ -99,7 +99,7 @@ The director runs every session's script. It learns a lane's part from the answe
 
 ### Scenario
 
-Everything in the scenario is invented: the machines, the five projects (Harbor, Lumen, Tidewater, Quill and Meridian, each with a colour, repositories at `example/<name>`, and a tracker of Beads-shaped issues, task files, or none), their folders and roles, the items, the prompts, and every line a pane shows.
+Everything in the scenario is invented: the machines, the five projects (Harbor, Lumen, Tidewater, Quill and Meridian, each with a colour, repositories at `example/<name>`, and a tracker of Beads-shaped issues, task files (including a table ledger), or none), their folders and roles, the items, the prompts, and every line a pane shows.
 
 The demo makes them as the owner would: the projects, repositories, checkouts, folders, roles, worker caps and settings in the store before any session starts, the schedules through `POST /v1/schedules`, the coordinators through `POST /v1/projects/{project}/coordinator`, and the other sessions through `POST /v1/launches` with `override`. Then the sessions' scripts produce the rest through the product itself: messages and threads, `atc_progress` notes, an owner request with an HTML artifact that its coordinator escalates, a supervised coordinator's launch that waits for the owner's approval, a permission prompt that waits for input, and sessions that end.
 
@@ -114,6 +114,33 @@ The Harbor coordinator plays a story in runs of about 150 seconds, with a pause 
 5. At the end of the run every session of the run exits.
 
 Meanwhile the Lumen coordinator's launch waits for the owner's approval and asks again in a run after the owner decided; a Tidewater worker asks the owner which retention window to use, with an HTML table attached, and acts on the answer; a Lumen worker waits on a permission prompt; and other workers, planners and the owner's own sessions work, idle, finish or are stopped. Most workers report steps, which differ by session and grow a step a round, short of done until they finish, so the [sessions radar](./console-api.md#the-radar) shows them at different distances; the coordinators, planners and the owner's sessions report none and are placed by their state.
+
+### Fleet feature fixtures
+
+The initial fleet also demonstrates features added since v0.10 without waiting
+for the owner to approve a launch:
+
+- kepler has a worker cap of two, occupied by the retention and search workers;
+  the autonomous Quill coordinator queues a launch there with a 30-minute TTL.
+- Quill is paused after its sessions and coordinator-requested queued launch are created. Its Work
+  tracker is a table ledger with Search and Publishing lanes. Q-8 records an
+  approved branch head; that local branch then advances, so Work reports the
+  recorded head as stale without editing the ledger.
+- The Harbor payments worker starts at 92 percent context fill, bounded below
+  100 percent as usage grows.
+- An observed nested Codex helper has the Harbor inventory worker as its
+  parent. Scripted discovery reports it separately from the managed parent.
+- A disabled webhook destination named Demo alerts is configured through the
+  owner API with an invented HTTPS endpoint. It displays notification settings
+  without making external requests.
+
+The payments worker also sends periodic notices to the planner, keeping radio
+traffic visible without interrupting the coordinator's review sequence.
+
+Radio traffic and the reviewer team link use the live Harbor story's real
+message delivery and `for_lane` launch. Recorder scenes wait for these facts,
+then capture radio, team links, runway, ground stop, context, nesting, Work
+lanes and stale head, launch queue, and notifications in both themes.
 
 ### History
 
@@ -137,7 +164,8 @@ The output goes to `~/development/lab-console-workspace/codeatc-website/public/m
 ## Tests
 
 - The scenario is consistent: every machine, project, item and script it names exists, and every item ID is a tracker's.
-- The trackers parse: the Beads actor answers `bd`'s queries from the issues, and every task file has a status and a title.
+- The trackers parse: the Beads actor answers `bd`'s queries from the issues, every task file has a status and a title, and the Quill ledger is read through the product's Work reader against real Git refs to verify its lanes and stale head.
+- The running demo exposes a reviewer link, an observed parent link, context near compaction, a queued launch, the paused project, and a disabled notification destination. Observed helpers accept the console's lane assignment before reporting usage; context fill stays below 100 percent.
 - The demo refuses a port below 18000, an address that is not loopback, and a directory that holds someone else's files.
 - The demo starts, with six machines connected and the scenario's sessions running in tmux servers inside its directory, with its usage history; and it stops with no directory, no tmux server and no listener left, and nothing written into the home directory it was started with. The demo reports each step of its start (`Options.Progress`), and a demo that is not ready within three minutes fails the test with the steps it took, how long each took, and the one it was still waiting for; a machine that does not connect is named.
 

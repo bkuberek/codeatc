@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,6 +42,7 @@ func (m *Module) loop(ctx context.Context) {
 			}
 		case <-queueFire:
 			queueFire = nil
+			m.superviseIdleWorkers(ctx)
 			m.runLaunchQueue(ctx)
 		case <-ctx.Done():
 			return
@@ -58,6 +60,7 @@ func (m *Module) loop(ctx context.Context) {
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
+	m.superviseIdleWorkers(ctx)
 	m.runLaunchQueue(ctx)
 	m.typeSelfCommands(ctx)
 	m.loadCommands(ctx)
@@ -150,10 +153,26 @@ func (m *Module) superviseStanding(ctx context.Context, p store.Project, spec st
 		return err
 	}
 	if failure != nil && PermanentLaunchFailure(failure.Code) {
-		m.cannotStart(ctx, spec, *current, *failure)
-		return nil
+		role, chosen := spec.(roleSpec)
+		if !chosen || role.r.MachineChoice != "choose" {
+			m.cannotStart(ctx, spec, *current, *failure)
+			return nil
+		}
+		// A different machine may fix a machine-local permanent launch failure.
+		// Never retry the failed machine merely because its discovery is stale.
+		role.p.AllowedMachineIDs = slices.DeleteFunc(slices.Clone(role.p.AllowedMachineIDs), func(id string) bool { return id == current.MachineID })
+		last := lastOptionsItem(*current)
+		role.r.Model, role.r.Effort = last.Model, last.Effort
+		if _, err := m.chooseRoleMachine(ctx, role.p, role.r, roleStart{Model: last.Model, Effort: last.Effort, AddDirs: last.AddDirs, CodexConfig: last.CodexConfig}, current.Provider, ""); err != nil {
+			m.cannotStart(ctx, spec, *current, *failure)
+			return nil
+		}
+		spec = role
 	}
 	restarts, err := m.st.RelaunchesSince(ctx, current.LaneID, m.nowMs()-time.Hour.Milliseconds())
+	if role, ok := spec.(roleSpec); ok && role.r.MachineChoice == "choose" {
+		restarts, err = m.st.RoleRestartsSince(ctx, p.ID, role.r.Slug, m.nowMs()-time.Hour.Milliseconds())
+	}
 	if err != nil {
 		return err
 	}
@@ -714,4 +733,15 @@ func cmpOr(value, fallback string) string {
 		return fallback
 	}
 	return value
+}
+
+// superviseIdleWorkers is shared by startup, periodic ticks, and debounced changes.
+func (m *Module) superviseIdleWorkers(ctx context.Context) {
+	if changed, err := m.st.SuperviseIdleWorkers(ctx); err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("idle workers could not be checked", "error", err)
+		}
+	} else if changed {
+		m.hub.Poke()
+	}
 }

@@ -513,8 +513,31 @@
     };
   }
 
+  function gitlabTrackerFields(p) {
+    var active = p.tracker_kind === 'gitlab';
+    var config = active ? (p.tracker_config || {}) : {};
+    var project = h('input', { 'aria-label': 'GitLab project', placeholder: 'example/repo', value: active ? (p.tracker_ref || '') : '' });
+    var url = h('input', { 'aria-label': 'GitLab API base', placeholder: 'https://gitlab.com/api/v4', value: config.url || '' });
+    var board = h('input', { 'aria-label': 'GitLab board', placeholder: '1', value: config.board || '' });
+    var tokenFile = h('input', { 'aria-label': 'GitLab token file', placeholder: '/home/user/.config/atcd/trackers/gitlab.toml', value: config.token_file || '' });
+    return {
+      node: h('div', { class: 'tracker-gitlab' },
+        h('label', null, 'Project path (subgroups allowed)', project), h('label', null, 'HTTPS API base', url),
+        h('label', null, 'Optional board ID for label states', board), h('label', null, 'Credential file on the tracker machine', tokenFile),
+        h('p', { class: 'help', text: 'Reads GitLab from the tracker machine while you look, once a minute. Use a private credential file with kind gitlab, the exact API base, and a read_api token. The console holds no token. Board label lists supply states for all project issues; board filters do not narrow the list.' })),
+      ref: function () { return project.value.trim(); },
+      config: function () {
+        var out = {};
+        if (url.value.trim()) out.url = url.value.trim();
+        if (board.value.trim()) out.board = board.value.trim();
+        if (tokenFile.value.trim()) out.token_file = tokenFile.value.trim();
+        return out;
+      },
+    };
+  }
+
   function apiTrackerFields(p) {
-    return { github: githubTrackerFields(p), linear: linearTrackerFields(p), youtrack: youtrackTrackerFields(p), jira: jiraTrackerFields(p) };
+    return { github: githubTrackerFields(p), linear: linearTrackerFields(p), youtrack: youtrackTrackerFields(p), jira: jiraTrackerFields(p), gitlab: gitlabTrackerFields(p) };
   }
 
   function linearTrackerFields(p) {
@@ -569,7 +592,7 @@
     var apiGroups = apiTrackerFields(p);
     var kind = h('select', { 'aria-label': 'Tracker' },
       h('option', { value: 'none', text: 'None' }), h('option', { value: 'beads', text: 'Beads' }), h('option', { value: 'files', text: 'Task files' }),
-      h('option', { value: 'github', text: 'GitHub' }),
+      h('option', { value: 'github', text: 'GitHub' }), h('option', { value: 'gitlab', text: 'GitLab' }),
       h('option', { value: 'linear', text: 'Linear' }),
       h('option', { value: 'youtrack', text: 'YouTrack' }),
       h('option', { value: 'jira', text: 'Jira' }));
@@ -632,7 +655,7 @@
         U.clear(result);
         if (!r.ok) {
           var e = r.error || {};
-          result.appendChild(h('p', { class: 'error', text: (e.message || 'The read failed.') + ' ' + root.LabWork.errorHelp(e.code, r.machine) }));
+          result.appendChild(h('p', { class: 'error', text: (e.message || 'The read failed.') + ' ' + root.LabWork.errorHelp(e.code, r.machine, f.kind) }));
           return;
         }
         var counts = W.STATES.filter(function (x) { return r.counts[x[0]]; }).map(function (x) { return r.counts[x[0]] + ' ' + x[1].toLowerCase(); });
@@ -769,6 +792,7 @@
       reviewPolicyField(p),
       allowedMachinesField(p, machines),
       { name: 'max_workers', label: 'Concurrent workers', type: 'number', min: 0, max: 20, value: p.max_workers },
+      { name: 'stop_idle_workers_after_minutes', label: 'Stop idle workers after', type: 'number', min: 0, max: 10080, value: p.stop_idle_workers_after_minutes, help: 'Minutes idle before warning the coordinator, then stopping the worker after a five-minute grace period. 0: off. Standing roles are excluded.' },
       { name: 'launches_per_hour', label: 'Launches per hour', type: 'number', min: 0, max: 1000, value: p.launches_per_hour, help: 'How many workers the coordinator may launch in an hour. 0: no limit.' },
       { name: 'subscription_ceiling_pct', label: 'Subscription ceiling (%)', type: 'number', min: 1, max: 100, value: p.subscription_ceiling_pct, help: 'No new launches when a provider’s window is above this.' },
       { name: 'coordinator_provider', label: 'New coordinator: provider', type: 'select', value: p.coordinator_provider || '', options: [['', 'Not set'], ['claude', 'Claude Code'], ['codex', 'Codex']],
@@ -816,7 +840,7 @@
       ['repositories', 'Repositories', 'Manage repositories, checkout paths, and the home for new work.', []],
       ['folders', 'Folders', 'Manage the directories and access rules shared with project sessions.', []],
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
-      ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'subscription_ceiling_pct']],
+      ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
@@ -1205,7 +1229,7 @@
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
-          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + p.tracker_ref : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : p.tracker_kind === 'jira' ? 'Jira · ' + p.tracker_ref : 'None'],
+          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + p.tracker_ref : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : p.tracker_kind === 'jira' ? 'Jira · ' + p.tracker_ref : p.tracker_kind === 'gitlab' ? 'GitLab · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
         ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([
@@ -1230,7 +1254,7 @@
   // page's full width. The panel reads the tracker while the page is open.
   function workView(host, params) {
     var id = params.id;
-    var head = h('div', { class: 'page-head' }, h('h1', { text: 'Work' }));
+    var head = h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Work' }));
     var body = h('div', null, UI.loading());
     host.appendChild(head);
     host.appendChild(body);
@@ -1244,6 +1268,7 @@
         h('h1', null, UI.projectDot(p), 'Work · ' + (p.name || p.slug))));
       U.clear(body);
       work = root.LabWork.panel(p);
+      head.appendChild(work.headerControls);
       work.setContext(r[1]);
       body.appendChild(h('section', { class: 'panel work-page' }, work.node));
       work.show();

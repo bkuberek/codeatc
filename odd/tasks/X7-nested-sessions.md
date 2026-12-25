@@ -10,7 +10,7 @@ Attribute an observed agent started by a managed session to its parent lane and 
 
 Only `ATC_LANE_ID`, `ATC_PROJECT`, and `ATC_ROLE` survive environment parsing. Linux checks the environment file's user before reading procfs. macOS checks the process UID with `ps`, reads `ps eww`, and removes the ordinary argument prefix before parsing the environment suffix. Failed reads preserve ordinary discovery; retries are bounded by the process-scan interval. Environment contents are never logged or persisted.
 
-The console validates a parent on the reporting machine and rejects self-links and cycles. The parent's stored project takes precedence over checkout resolution. Missing environment data on a later heartbeat does not erase an established relationship. Parent handles are resolved in one query for session lists.
+The console validates a parent on the reporting machine and rejects self-links and cycles. The parent's stored project takes precedence over checkout resolution when it is set. A parent with no project preserves the child's working-directory project on discovery and subsequent heartbeats. Missing environment data on a later heartbeat does not erase an established relationship. Parent handles are resolved in one query for session lists.
 
 Migration 0030 adds a nullable parent reference and index to both backends. Retention clears references when deleting a parent; database copying restores parent references after inserting all sessions. The migration has its own commit because it changes the schema.
 

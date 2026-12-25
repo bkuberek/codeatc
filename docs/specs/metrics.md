@@ -218,7 +218,22 @@ The percentage is used over window, so the label and the tooltip always agree. W
 
 ## Subscription windows
 
-Subscription limits belong to an account, not a session. All machines share one subscription per provider, as `data-model.md` assumes. The console shows the newest reading per provider and window, and names the machine it came from. A reading is a lower bound on current use, because claude.ai, ChatGPT, and other machines spend from the same windows.
+Subscription limits belong to a subscription, not a session or provider. A provider can have several subscriptions. The console shows the newest reading per subscription and window, with every reporting machine. Old readings and usage without a subscription are explicitly unattributed. A reading is a lower bound on current use, because claude.ai, ChatGPT, and other machines spend from the same windows.
+
+### Subscription detection and assignment
+
+The console sends a random 256-bit per-console `subscription_hmac_secret` in authenticated desired state, never in owner or agent APIs, events, or logs. `atcd` keeps it only in memory. It derives a lowercase hexadecimal HMAC-SHA-256 over the UTF-8 JSON array `["codeatc-subscription-v1", provider, account, organization]`. Plan is metadata, not part of the identity: a plan change keeps the subscription. The console receives only the digest and an allowlisted plan type. Account data never leaves the machine or enters telemetry.
+
+Verified locally on December 25, 2026, without recording values:
+
+- Claude Code exposes `oauthAccount.accountUuid` and `oauthAccount.organizationUuid` in `~/.claude.json`; Linux credentials metadata also exposes `claudeAiOauth.accountUuid`, `organizationUuid`, and `subscriptionType` in `~/.claude/.credentials.json`. Read only these metadata fields, never use or forward access or refresh tokens. Prefer the credentials metadata account, falling back to the config account. A missing organization is the empty string.
+- Codex's stdio app-server `account/rateLimits/read` returns `accountId` and `rateLimits.planType` together. `account/read` exposes `userId`, `account.type`, `account.email`, and `account.planType` in its schema; the rate-limit account ID is preferred because it names the account of that reading. No Codex auth file is read. The proxy did not answer the JSON-line probe; use a bounded stdio app-server read. Missing `accountId`, older CLIs, API-key accounts, and unreadable metadata remain unattributed and support manual assignment.
+
+Detection is sampled once a minute and on receipt of a new secret. The bounded Codex stdio read also supplies fresh windows from the same response. Historical rollout or drop-file readings older than the first detection of the current login by more than one minute are left unattributed; the daemon does not guess which account produced them. `usage.subscription` reports the current digest and plan for each provider, including an empty digest when detection becomes unavailable. `usage.minute`, `usage.session`, and `usage.window` carry the digest at collection time. Buffered events keep their original digest. Detection never retrospectively attributes old rows. A changed login starts a different subscription; missing metadata must clear the previous detection.
+
+The owner can rename a subscription, merge subscriptions of the same provider, and split by creating a subscription and assigning a machine/provider to it. A manual assignment overrides detection when the console ingests subsequent reports until cleared; reports queued on an offline daemon use the override in effect when uploaded. Stored rows do not change on assignment. Merge moves existing attributed usage and detection aliases to the target; split does not rewrite historical rows. Defaults are numbered per provider, such as “Codex subscription 1”; the UI adds plan and machine names. Launch ceilings, role machine ranking, and the current windows in `atc hosts` use only the effective current subscription’s readings on each machine; older subscriptions remain in historical Usage views. With no effective subscription, only unattributed readings apply. Missing matching readings remain unknown. Names are plain text of 1 to 80 characters. The Machines page and `atc hosts` show the effective subscription per provider.
+
+The Usage page shows tokens, API-equivalent estimate, and distinct sessions by subscription over the selected range, stacked by provider. Its window charts are per subscription and include the machines of each reading. Historical rows remain “Unattributed”; no plan-based guessing is allowed. Subscription summaries respect the provider, machine, project, and lane filters. Daily subscription rollups preserve attribution beyond minute retention; pre-migration daily rows are unattributed.
 
 ### Window names
 
@@ -324,16 +339,16 @@ fi
 
 `atcd` reads `rate_limits` from the newest `token_count` event across the rollouts it tails. The fields are `limit_id` (`codex` seen), `plan_type`, and `primary` and `secondary`, each null or `{used_percent, window_minutes, resets_at}`, with `resets_at` in epoch seconds. `observed_at` is the event's `timestamp`. Each non-null window becomes one reading, named by `window_minutes`.
 
-When no Codex session has run recently, no fresh reading exists. The app-server request `account/rateLimits/read` is the official source. `atcd` calls it only when its configuration sets `codex_rate_limit_probe = true` (default false; the environment variable `ATCD_CODEX_RATE_LIMIT_PROBE=1`), at most once per 10 minutes, and only while the Codex daemon already runs.
+The subscription detector calls the official `account/rateLimits/read` source once a minute, even without a recent Codex session. It uses `codex app-server --listen stdio://`, the JSON-line `initialize` / `initialized` handshake, and the read, with a 15-second deadline. The same response supplies the account fingerprint and fresh window readings. No identity, response body, or provider error text is logged. The older optional proxy probe remains available when configuration sets `codex_rate_limit_probe = true` (default false; `ATCD_CODEX_RATE_LIMIT_PROBE=1`), at most once per 10 minutes, and only while the Codex daemon already runs. It supplies window readings only.
 
 - **Response shape (verified).** `codex app-server generate-json-schema` on 0.177.3 gives `GetAccountRateLimitsResponse`: `rateLimits` holds `planType`, `primary` and `secondary`, each null or `{usedPercent, windowDurationMins, resetsAt}` with `resetsAt` in epoch seconds, and `rateLimitsByLimitId` holds the other limit buckets, which `atcd` does not read. A window with no `windowDurationMins` cannot be named and is skipped. Each other window becomes one reading, named by its duration, with the `source` `codex_token_count`, which the console accepts for every reading of the Codex family (the `provider_windows` check lists no other).
-- **Transport (unverified).** `atcd` runs `codex app-server proxy`, which relays its standard input and output to the daemon's control socket, and writes three JSON lines: `initialize` (with `clientInfo`), `initialized`, and `account/rateLimits/read`. It reads lines until the one with the read's `id`. Whether the proxy relays JSON lines and not a framed protocol is not verified; a probe that fails is the normal outcome of a machine with no Codex daemon, is logged at debug level, and is tried again after the interval.
+- **Legacy proxy transport (unverified).** The optional probe runs `codex app-server proxy`, which relays its standard input and output to the daemon's control socket, and writes three JSON lines: `initialize` (with `clientInfo`), `initialized`, and `account/rateLimits/read`. It reads lines until the one with the read's `id`. Whether the proxy relays JSON lines and not a framed protocol is not verified; a probe that fails is the normal outcome of a machine with no Codex daemon, is logged at debug level, and is tried again after the interval.
 
 ## Console dashboard fields
 
 The console's usage view shows these fields.
 
-- **Limit cards**, one per provider and window: used percentage, time until reset, freshness, the machine and time of the reading, and `plan_type` when known.
+- **Limit cards**, one per subscription and window: used percentage, time until reset, freshness, the machine and time of the reading, and `plan_type` when known.
 - **Today**: tokens by type and the API-equivalent estimate, per provider, machine, and project.
 - **Session table**: machine, project, provider, title, state and its age (stalled shown as defined in `session-discovery.md`), model, total tokens with types on hover, context use, API-equivalent estimate, kind, role, Beads issue, and warnings.
 - **Session detail**: every reported field, earlier generations, subagent count, and the session's charts ([Console charts](#console-charts)).
@@ -357,9 +372,9 @@ Panels by page:
 
 | Page | Panels |
 |---|---|
-| Usage overview | Tokens by provider over time; tokens by machine; tokens by project (top 10); API-equivalent estimate by provider, titled as an estimate; sessions by state; current windows per provider |
+| Usage overview | Tokens by provider over time; tokens by machine; tokens by project (top 10); API-equivalent estimate by provider, titled as an estimate; sessions by state; current windows per subscription |
 | Sessions | Lanes with project, machine, provider, model, tokens, estimate, and first and last activity; one lane's tokens by type over time; one lane's state timeline; one lane's events from the `events` table, without content |
-| Subscription windows | Used percentage per provider and window over time, with reset markers; reading age; projected time to 100% at the trailing one-hour rate |
+| Subscription windows | Used percentage per subscription and window over time, with reset markers; reading age; projected time to 100% at the trailing one-hour rate |
 | Claude Code | Estimate by model; active time; lines of code added and removed; commits and pull requests; edit decisions by result; API errors per minute by status; average request duration |
 | Codex | Turn token usage by model; average turn duration and time to first token; tool calls by tool and result; API request errors per minute |
 | History | From `usage_daily`: daily tokens and estimate by provider, model, and machine since the earliest backfilled day; the daily gap between rollup rows and ccusage rows |
@@ -528,7 +543,7 @@ Each store keeps data for a fixed period. The Postgres periods are the ones in `
 | Postgres | `usage_minute` | 30 days, in whole days, rolled up into `usage_daily` first |
 | Postgres | `session_usage` | 30 days |
 | Postgres | `provider_windows` | 400 days |
-| Postgres | `usage_daily`, `usage_daily_project`, `usage_session` | Kept |
+| Postgres | `usage_daily`, `usage_daily_project`, `usage_session`, `usage_subscription_daily` | Kept |
 | Console memory | The [resource ring](#resource-ring) | 24 hours, and until the console stops |
 | `atcd` state | Offset cache; drop files | Entries for files modified in the last 30 days; 7 days |
 | `atcd` state | Journaled rollups | Until uploaded, within the 7 day and 50 MB cap, then 24 hours |
@@ -542,7 +557,7 @@ No prompt, response, tool argument, tool output, or file content reaches any rol
 - **Claude Code:** `OTEL_LOG_USER_PROMPTS`, `OTEL_LOG_ASSISTANT_RESPONSES`, `OTEL_LOG_TOOL_DETAILS`, `OTEL_LOG_TOOL_CONTENT`, and `OTEL_LOG_RAW_API_BODIES` stay unset (all off by default). `claude_code.user_prompt` then carries only the prompt length.
 - **Codex:** `[otel] log_user_prompt = false`, also the default, so `codex.user_prompt` carries `[REDACTED]`. The receiver deletes the tool `arguments` and `output` that Codex logs anyway.
 - **Identity:** the receiver deletes email and account attributes from both providers.
-- **`atcd`:** reads only the fields in `session-discovery.md`; never reads history files, auth files, or `.key` files; and never sends content fields.
+- **`atcd`:** reads only the fields in `session-discovery.md`; never reads history files, Codex auth files, or `.key` files; the subscription reader reads only the Claude metadata fields listed above; and never sends content fields.
 - **Labels:** contain no secrets. A session title can contain words a person typed, so it goes to the console only, never into a label or a forwarded record.
 - **Fixtures:** are redacted by allowlist and checked by a test, as `session-discovery.md` describes.
 
@@ -550,7 +565,6 @@ No prompt, response, tool argument, tool output, or file content reaches any rol
 
 These questions remain open. The owner or the owner of `data-model.md` settles each one.
 
-- Is there really one account per provider? One macOS machine shows Codex readings under two plans (`plus` and `prolite`) within 14 days. Several accounts would need an account key in `provider_windows`, and neither source names the account.
 - Does the coordinator ceiling accept an `aged` reading, or does it require `fresh` before an autonomous launch?
 - Is attributing Codex metrics to the only working Codex session good enough, or must Codex charts show per-session usage from layer 2 only? Codex metrics carry no conversation ID, and sessions in the shared app-server make the rule weaker.
 - How many `usage_minute` rows do the four machines produce per day? The 30-day retention assumes fewer than 50,000 per day; the deployment measures it after one week.

@@ -33,8 +33,12 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			w := newWorld(t, notifications.New())
 			cookie := w.signIn()
 			var deliveries atomic.Int32
-			fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) { deliveries.Add(1); writer.WriteHeader(204) }))
-			defer fake.Close()
+			fake := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, r *http.Request) {
+				deliveries.Add(1)
+				writer.Header().Set("Content-Type", "application/json")
+				_, _ = writer.Write([]byte(`{"event_id":"$example"}`))
+			}))
+			t.Cleanup(fake.Close)
 			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(int(size.width), int(size.height)))
 			alloc, cancelAlloc := chromedp.NewExecAllocator(t.Context(), opts...)
 			defer cancelAlloc()
@@ -91,7 +95,10 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			wait(`document.documentElement.scrollWidth<=innerWidth+1`)
 			shot := func(name, selector string) {
 				t.Helper()
-				dir := os.Getenv("ATC_N2_SHOTS")
+				dir := os.Getenv("ATC_N3_SHOTS")
+				if dir == "" {
+					dir = os.Getenv("ATC_N2_SHOTS")
+				}
 				if dir == "" {
 					return
 				}
@@ -99,7 +106,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 					t.Fatal(err)
 				}
 				eval(`document.querySelector(` + fmt.Sprintf("%q", selector) + `).scrollIntoView({block:'start'})`)
-				wait(`document.getAnimations().every(a=>a.playState!=='running')`)
+				wait(`document.getAnimations().every(a=>a.playState!=='running') && !document.querySelector('.toast')`)
 				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
 				if err != nil {
 					t.Fatal(err)
@@ -110,6 +117,27 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			}
 			shot("settings", ".notifications")
 			shot("devices", ".notification-devices")
+			for _, provider := range []string{"pushover", "gotify", "matrix", "email"} {
+				eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Add destination').click()`)
+				eval(fmt.Sprintf(`(()=>{const f=document.querySelector('.notification-editor'),p=f.querySelector('select'); p.value=%q;p.dispatchEvent(new Event('change'));f.querySelector('[aria-label="Destination label"]').value='Example '+p.value;})()`, provider))
+				wait(`!!document.querySelector('.notification-editor [role="status"]') && document.documentElement.scrollWidth<=innerWidth+1 && Array.from(document.querySelectorAll('.notification-editor [hidden]')).every(e=>getComputedStyle(e).display==='none')`)
+				shot(provider+"-editor", ".notification-editor")
+				eval(fmt.Sprintf(`(()=>{const f=document.querySelector('.notification-editor');f.querySelector('[aria-label="Destination URL"]').value=%q;f.querySelector('[aria-label="Access token"]').value='example-token';const set=(key,value)=>f.querySelector('[aria-label="'+key+'"]').value=value;
+                if(%q==='pushover'){f.querySelector('[aria-label="Destination URL"]').value='';set('Pushover user / group key','example-user')}
+                if(%q==='matrix')set('Matrix room ID','!alpha:example.com');
+                if(%q==='email'){set('SMTP username','example');set('SMTP app password','example-app-password');set('Sender mailbox','alerts@example.com');set('Recipient mailbox','owner@example.com');f.querySelector('[aria-label="Destination URL"]').value='smtp://smtp.example.com:587'}
+                if(['gotify','matrix'].includes(%q)){const input=Array.from(f.querySelectorAll('label')).find(l=>l.textContent.includes('Allow this host')).querySelector('input');input.checked=true;input.dispatchEvent(new Event('change'))}
+                f.requestSubmit()})()`, fake.URL, provider, provider, provider, provider))
+				wait(fmt.Sprintf(`!document.querySelector('.notification-editor') && Array.from(document.querySelectorAll('.notification-destination h3')).some(e=>e.textContent===%q)`, "Example "+provider))
+				if provider == "gotify" || provider == "matrix" {
+					eval(fmt.Sprintf(`(()=>{const article=Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q);article.scrollIntoView({block:'center'});Array.from(article.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Test').click()})()`, "Example "+provider))
+					wait(fmt.Sprintf(`Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q).innerText.includes('Last result: accepted')`, "Example "+provider))
+				}
+				eval(fmt.Sprintf(`(()=>{const article=Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q);Array.from(article.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Edit').click()})()`, "Example "+provider))
+				wait(`Array.from(document.querySelectorAll('.notification-editor input[type="password"]')).every(i=>i.value==='')`)
+				eval(`Array.from(document.querySelectorAll('.notification-editor button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Cancel').click()`)
+			}
+			shot("channels", ".notifications")
 			eval(`Array.from(document.querySelectorAll('.notification-device button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Revoke device').click()`)
 			wait(`document.body.innerText.includes('No devices registered.')`)
 			// Exercise recovery presentation and both confirmation outcomes without touching real services.

@@ -145,6 +145,16 @@ func (h *Handler) Apply(_ context.Context, desired protocol.DesiredState) error 
 	for _, item := range desired.TerminalCloses {
 		h.spawn("terminal_close:"+item.TerminalID, func() { h.closeShell(item.TerminalID) })
 	}
+	for _, item := range desired.Messages {
+		if err := h.invalidateIdle(item.LaneID, item.Generation); err != nil {
+			return err
+		}
+	}
+	for _, item := range desired.Commands {
+		if err := h.invalidateIdle(item.LaneID, item.Generation); err != nil {
+			return err
+		}
+	}
 	for _, item := range desired.Stops {
 		h.spawn(stopKey(item.LaneID, item.Generation), func() { h.stop(item) })
 	}
@@ -262,4 +272,23 @@ func (h *Handler) sleep(ctx context.Context, d time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
+}
+
+func (h *Handler) invalidateIdle(lane string, generation int) error {
+	if guard, ok := h.host.(interface {
+		InvalidateIdleStop(context.Context, string, int) error
+	}); ok {
+		return guard.InvalidateIdleStop(h.ctx, lane, generation)
+	}
+	return nil
+}
+
+func (h *Handler) idleStopAllowed(item protocol.StopItem) bool {
+	if item.IdleStateAt == 0 {
+		return true
+	}
+	guard, ok := h.host.(interface {
+		IdleStopAllowed(context.Context, string, int, int64) bool
+	})
+	return ok && guard.IdleStopAllowed(h.ctx, item.LaneID, item.Generation, item.IdleStateAt)
 }

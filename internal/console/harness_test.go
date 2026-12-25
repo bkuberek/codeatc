@@ -286,10 +286,10 @@ func (h *harness) register(name, token string) *daemon {
 }
 
 // open opens a session, like each start of atcd.
-func (d *daemon) open() protocol.SessionResponse {
+func (d *daemon) open(features ...string) protocol.SessionResponse {
 	d.h.t.Helper()
 	got, err := d.client.OpenSession(d.h.ctx(), protocol.SessionRequest{
-		Protocol: protocol.Version, LabdVersion: "0.1.0",
+		Protocol: protocol.Version, LabdVersion: "0.1.0", Features: features,
 		Manifest: protocol.Manifest{
 			Hostname: d.name, OS: "linux", Arch: "amd64",
 			Tmux:      protocol.TmuxInfo{Present: true, Path: "/usr/bin/tmux", Version: "3.4"},

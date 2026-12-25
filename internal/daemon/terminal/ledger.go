@@ -30,6 +30,7 @@ const (
 // entry is what atcd remembers of one managed launch: enough to find its pane after a restart, to end it when the
 // machine rebooted, and to clean its worktree up. It holds no secret: the environment of a launch is never kept.
 type entry struct {
+	KeepWorktree     bool   `json:"keep_worktree,omitempty"`
 	LaneID           string `json:"lane_id"`
 	LaunchID         string `json:"launch_id"`
 	Generation       int    `json:"generation"`

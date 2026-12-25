@@ -18,7 +18,7 @@ const (
 	launchSchema = `{"type":"object","properties":{
 "queue":{"type":"boolean","description":"Wait for temporary capacity or limits to clear instead of retrying in a loop."},
 "ttl":{"type":"string","description":"With queue: maximum wait, default 30m, from 1m to 24h."},
-"machine":{"type":"string","description":"The machine to launch on, by name (atc_hosts lists them and what blocks each)."},
+"machine":{"type":"string","description":"The machine to launch on, by name. atc_hosts shows capacity, provider sign-in and subscription windows. For a role with Coordinator chooses, omit machine for automatic eligible-machine selection by free cap then subscription headroom."},
 "provider":{"type":"string","enum":["claude","codex"],"description":"The worker's CLI."},
 "repository":{"type":"string","description":"The project's repository to work in, by slug (atc_project lists them); the home repository when absent."},
 "issue_ref":{"type":"string","description":"The issue the worker takes in the project tracker."},

@@ -307,10 +307,10 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				}
 				read(`document.querySelector('.radar-toolbar-toggle').click(), ''`)
 				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=true]')`)
-				if got := read(`String(document.querySelectorAll('.radar-display-controls').length)`); got != "1" {
+				if got := read(`String(document.querySelectorAll('.radar-display-controls[aria-label="Radar display"]').length)`); got != "1" {
 					t.Errorf("display groups = %s", got)
 				}
-				waitFor(`[...document.querySelectorAll('.radar-display-controls button')].every(b => b.getBoundingClientRect().height >= 38)`)
+				waitFor(`[...document.querySelectorAll('.radar-display-controls[aria-label="Radar display"] button')].every(b => b.getBoundingClientRect().height >= 38)`)
 				// Observe four consecutive rendered frames for each state. The click's immediate draw is not
 				// sufficient evidence, and frames without canvas draws must not make an off assertion pass.
 				read(`(() => {
@@ -464,10 +464,10 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 						t.Fatal(err)
 					}
 					read(`document.querySelector('.radar-full').click(), ''`)
-					waitFor(`document.querySelector('.radar-max.radar-drawer')`)
+					waitFor(`document.querySelector('.radar-max.radar-beside')`)
 					read(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); return ''; })()`)
-					waitFor(`getComputedStyle(document.querySelector('.radar-panel')).position === 'absolute' && document.querySelector('.radar-panel').getBoundingClientRect().height > 0`)
-					shoot("-landscape-drawer")
+					waitFor(`getComputedStyle(document.querySelector('.radar-panel')).position === 'static' && document.querySelector('.radar-panel').getBoundingClientRect().height > 0`)
+					shoot("-landscape-panel")
 				}
 				mu.Lock()
 				defer mu.Unlock()

@@ -1,0 +1,1 @@
+ALTER TABLE sessions ADD COLUMN stop_keep_worktree BOOLEAN NOT NULL DEFAULT FALSE;

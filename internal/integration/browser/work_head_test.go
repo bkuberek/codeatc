@@ -138,8 +138,8 @@ func TestWorkHeadAndStaleBadge(t *testing.T) {
 						t.Fatal(err)
 					}
 				}
-				wait(`document.querySelector('.work-head [data-mode="list"]')`)
-				read(`document.querySelector('.work-head [data-mode="list"]').click(), ''`)
+				wait(`document.querySelector('.page-head [data-mode="list"]')`)
+				read(`document.querySelector('.page-head [data-mode="list"]').click(), ''`)
 				wait(`document.querySelectorAll('.work-list .work-head-commit').length === 3 && document.querySelectorAll('.work-list .work-head-commit .badge-warn').length === 2`)
 				if !strings.Contains(read(`document.querySelector('.work-list').innerText`), fallback[:12]) {
 					t.Fatal("session tip missing")
@@ -148,7 +148,7 @@ func TestWorkHeadAndStaleBadge(t *testing.T) {
 					shoot("list")
 					read(`[...document.querySelectorAll('.work-list tbody tr')].find(r => r.querySelector('.work-id').textContent === 'G42').querySelector('td.main').click(), ''`)
 				} else {
-					read(`document.querySelector('.work-head [data-mode="board"]').click(), ''`)
+					read(`document.querySelector('.page-head [data-mode="board"]').click(), ''`)
 					wait(`document.querySelectorAll('.work-card .work-head-commit').length === 3`)
 					shoot("cards")
 					read(`document.querySelector('.work-card[data-item="G42"]').click(), ''`)

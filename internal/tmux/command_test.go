@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
 	"github.com/bkuberek/codeatc/internal/tmuxtest"
@@ -33,24 +34,27 @@ func TestCommandCLIHelper(_ *testing.T) {
 	inlineMode := os.Getenv("ATC_COMMAND_INLINE") == "1"
 	overlay := false
 	if overlayMode {
-		fmt.Print("\x1b[?2004h────\n❯ \n────\n? for shortcuts\n")
+		fmt.Print("\x1b[?2004h────\r\n❯ \n────\n? for shortcuts\n")
 	} else {
-		fmt.Print("\x1b[?2004h❯ ")
+		fmt.Print("\x1b[?2004h────\r\n❯ \r\n────\r\n? for shortcuts\x1b[2;3H")
 	}
 	redraw := func() {
+		if !utf8.Valid(line) {
+			return
+		}
 		fmt.Print("\x1b[2J\x1b[H")
 		if overlay {
 			if inlineMode {
 				// A history hit can look exactly like the attempted command.
-				fmt.Printf("────\n❯ /compact test\n────\nsearch prompts: %s\n", line)
+				fmt.Printf("────\r\n❯ /compact test\r\n────\r\nsearch prompts: %s\r\n", line)
 			} else {
 				fmt.Printf("Search prompts\n⌕ %s\nesc to cancel\n", line)
 			}
 		} else {
 			if overlayMode {
-				fmt.Printf("────\n❯ %s\n────\n? for shortcuts\n", line)
+				fmt.Printf("────\r\n❯ %s\r\n────\r\n? for shortcuts\r\n", line)
 			} else {
-				fmt.Printf("❯ %s", line)
+				fmt.Printf("────\r\n❯ %s\r\n────\r\n? for shortcuts\x1b[2;%dH", line, len(line)+3)
 			}
 		}
 	}
@@ -96,7 +100,7 @@ func TestCommandCLIHelper(_ *testing.T) {
 		}
 		if one[0] == 21 {
 			line = nil
-			fmt.Print("\r\x1b[2K❯ ")
+			redraw()
 			continue
 		}
 		if one[0] == '\r' {
@@ -105,10 +109,18 @@ func TestCommandCLIHelper(_ *testing.T) {
 				os.Exit(4)
 			}
 			line = nil
-			fmt.Print("\r\n❯ ")
+			redraw()
 		} else {
 			line = append(line, one[0])
-			fmt.Printf("%s", one)
+			if !overlayMode && len(line) >= 100 {
+				if len(line) == 100 {
+					fmt.Printf("\x1b[2J\x1b[H❯ %s", line)
+				} else {
+					fmt.Printf("%s", one)
+				}
+			} else {
+				redraw()
+			}
 		}
 	}
 }
@@ -217,7 +229,8 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 			// and places multibyte runes at chunk boundaries.
 			text := "/compact " + strings.Repeat("keep 界; ", 2000) + "done"
 			if err := tmux.SendCommand(ctx, screen, typing, keys, text, 50*time.Millisecond); err != nil {
-				t.Fatal(err)
+				s, _ := screen(ctx)
+				t.Fatalf("%v screen=%q", err, s[:min(len(s), 1200)])
 			}
 			wait(func() bool {
 				data, _ := os.ReadFile(output)

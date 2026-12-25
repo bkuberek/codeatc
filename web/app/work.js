@@ -21,7 +21,7 @@
   var PREFS_KEY = 'lab-ui-project-work';
   var READY_SHOWN = 10;
   var DAY = 86400000;
-  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub', youtrack: 'YouTrack' };
+  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub', youtrack: 'YouTrack', gitlab: 'GitLab' };
   // The Work page's views: the mode stored in the preferences, and its name.
   var MODES = [['list', 'List'], ['board', 'Columns'], ['radar', 'Radar']];
 
@@ -49,8 +49,10 @@
     too_many_relays: '{machine} reads as many trackers as it may: try again shortly.',
   };
 
-  function errorHelp(code, machine) {
+  function errorHelp(code, machine, kind) {
     var text = ERROR_HELP[code];
+    if (kind === 'gitlab' && code === 'credential_missing') text = 'Set a private GitLab credential file with kind gitlab, the exact API base, and a read_api token on {machine}.';
+    if (kind === 'gitlab' && code === 'scope_missing') text = 'Check GitLab project access and read_api permission on {machine}.';
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
@@ -473,6 +475,14 @@
     var body = h('div', { class: 'work-body' }, UI.loading());
     node.appendChild(head);
     node.appendChild(body);
+    var modeButtons = {};
+    var modes = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Show as' }, MODES.map(function (x) {
+      var button = h('button', { type: 'button', class: 'seg-btn', 'data-mode': x[0], text: x[1], onclick: function () { prefs.mode = x[0]; save(); draw(); } });
+      modeButtons[x[0]] = button;
+      return button;
+    }));
+    var refreshControl = UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh });
+    var headerControls = h('div', { class: 'page-head-actions' }, modes, refreshControl);
 
     function save() { savePrefs(root.localStorage, prefs); }
     function mode() { return prefs.mode || (phone() ? 'list' : 'board'); }
@@ -512,14 +522,14 @@
       var parts = [h('strong', { text: TRACKER_NAME[t.kind] || t.kind }), t.ref ? h('code', { class: 'work-ref', text: t.ref }) : null];
       if (m) parts.push(h('span', { class: 'sub', text: 'on ' + m.name + (t.machine_default ? ' (default)' : '') + ' · ' + m.status }));
       if (view && view.at_ms && t.kind !== 'none') parts.push(h('span', { class: 'sub', text: 'as of ' + U.clock(view.at_ms) }));
-      var modes = h('div', { class: 'stats-ranges', role: 'group', 'aria-label': 'Show as' }, MODES.map(function (x) {
-        return h('button', { type: 'button', class: 'tab', 'data-mode': x[0], 'aria-pressed': String(mode() === x[0]), text: x[1], onclick: function () { prefs.mode = x[0]; save(); draw(); } });
-      }));
+      Object.keys(modeButtons).forEach(function (key) {
+        modeButtons[key].setAttribute('aria-pressed', String(mode() === key));
+        modeButtons[key].classList.toggle('active', mode() === key);
+      });
+      refreshControl.hidden = t.kind === 'none';
       head.appendChild(h('div', { class: 'work-tracker' }, parts));
-      head.appendChild(h('div', { class: 'btn-row' }, modes,
-        t.kind !== 'none' ? UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh }) : null));
       if (view && view.error) {
-        var help = errorHelp(view.error.code, m && m.name);
+        var help = errorHelp(view.error.code, m && m.name, t.kind);
         head.appendChild(h('p', { class: 'error work-error', role: 'alert' }, view.error.message, help ? h('span', { class: 'sub', text: ' ' + help }) : null));
       }
       if (status) head.appendChild(h('p', { class: 'note', text: status }));
@@ -842,7 +852,7 @@
           h('li', null, h('span', { class: 'rl-shape rl-ring rl-white', 'aria-hidden': 'true' }), 'A session works on it'),
           h('li', null, h('span', { class: 'rl-shape rl-square', 'aria-hidden': 'true' }), 'An owner item: a decision only you can make'),
           h('li', null, h('span', { class: 'rl-mark rl-claude', 'aria-hidden': 'true' }), h('span', { class: 'rl-mark rl-codex', 'aria-hidden': 'true' }), 'Its sessions: Claude Code, Codex')),
-        h('p', { class: 'note', text: 'Hover or select an item for its card; click or press Enter for its sheet. Arrow keys move between items.' }));
+        h('p', { class: 'note', text: 'Hover over an item for its card; click to pin it, then use Open or Enter for its sheet. Arrow keys move between items.' }));
     }
 
     var itemsHost = h('div');
@@ -1014,6 +1024,7 @@
 
     return {
       node: node,
+      headerControls: headerControls,
       setContext: function (c) { ctx = c; },
       update: function (project) { p = project || p; if (shown && !view) header(); },
       show: function () { shown = true; draw(); open(); },

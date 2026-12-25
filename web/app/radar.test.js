@@ -202,3 +202,34 @@ test('radar quick actions follow live pane, idle, reachability and clear capabil
   }
   assert.deepStrictEqual(R.sessionActions({...idle,state:'ended'},true),{message:false,terminal:false,clear:false});
 });
+
+test('project sectors count filtered sessions in name order and include unassigned sessions', () => {
+  const projects = [{id:'p2',slug:'beta'}, {id:'p1',slug:'alpha'}, {id:'empty',slug:'empty'}];
+  const sessions = [{project_id:'p2'}, {project_id:'p1'}, {project_id:'p2'}, {project_id:null}];
+  const groups = R.projectSectors(projects,sessions);
+  assert.deepStrictEqual(groups, [
+    {key:'p1',name:'alpha',count:1}, {key:'p2',name:'beta',count:2}, {key:'no-project',name:'No project',count:1},
+  ]);
+  assert.deepStrictEqual(R.projectSectors(projects,[]),[]);
+  assert.deepStrictEqual(R.projectSectors([], [{project_id:'unknown'}]),[{key:'unknown',name:'unknown',count:1}]);
+  const sectors = R.sectors(groups.map(g=>g.key));
+  assert.ok(sectors.every(s=>s.width===2*Math.PI/3));
+  assert.strictEqual(R.angleIn(sectors[0],'lane'),R.angleIn(sectors[0],'lane'));
+});
+
+test('role markers distinguish coordinators, planners and reviewers without replacing provider shapes', () => {
+  assert.deepStrictEqual(R.roleInfo('coordinator'), {role:'coordinator',label:'Coordinator',coordinator:true,marker:'double-ring'});
+  assert.strictEqual(R.roleInfo('planner').marker,'P');
+  assert.strictEqual(R.roleInfo('reviewer').marker,'R');
+  assert.strictEqual(R.roleInfo('worker').marker,'');
+  assert.strictEqual(R.roleInfo(null).role,'worker');
+  assert.strictEqual(R.roleInfo('driven').role,'worker');
+  assert.strictEqual(R.roleInfo('folder-manager').label,'Folder manager');
+});
+
+test('team line colour follows the source project, destination project or neutral fallback', () => {
+  assert.strictEqual(R.teamColor({ring:'#2563eb'},{ring:'#a855f7'}),'#2563eb');
+  assert.strictEqual(R.teamColor({}, {ring:'#a855f7'}),'#a855f7');
+  assert.strictEqual(R.teamColor({},{}),'');
+  assert.strictEqual(R.teamColor(null,null),'');
+});

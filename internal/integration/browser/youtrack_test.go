@@ -42,7 +42,7 @@ func TestYouTrackSettings(t *testing.T) {
 			}
 			wait := func(js string) {
 				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
+				if err := waitPredicate(ctx, js, 30*time.Second); err != nil {
 					t.Fatalf("%s: %v", js, err)
 				}
 			}
@@ -71,9 +71,7 @@ func TestYouTrackSettings(t *testing.T) {
 			if saved.TrackerKind != "youtrack" || saved.TrackerRef == nil || *saved.TrackerRef != "PRJ" || config.URL != "https://tracker.example.com/youtrack" || config.TokenFile != "/config/youtrack.toml" {
 				t.Fatal("YouTrack settings did not persist")
 			}
-			if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
-				t.Fatal(err)
-			}
+			reloadPage(ctx, t)
 			wait(`document.querySelector('[aria-label="YouTrack project"]')?.value==='PRJ' && document.querySelector('[aria-label="YouTrack instance URL"]')?.value==='https://tracker.example.com/youtrack' && document.querySelector('[aria-label="YouTrack token file"]')?.value==='/config/youtrack.toml'`)
 			wait(`document.documentElement.scrollWidth<=innerWidth && document.fonts.status==='loaded'`)
 			if dir := os.Getenv(EnvShots); dir != "" {

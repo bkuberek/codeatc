@@ -601,11 +601,13 @@ type Host struct {
 
 // HostCLI is one provider on a machine: the CLI and its subscription windows on the machine's login.
 type HostCLI struct {
-	Provider string       `json:"provider"`
-	Present  bool         `json:"present"`
-	Version  string       `json:"version,omitempty"`
-	SignIn   string       `json:"sign_in"`
-	Windows  []HostWindow `json:"windows"`
+	SubscriptionID   string       `json:"subscription_id,omitempty"`
+	SubscriptionName string       `json:"subscription_name,omitempty"`
+	Provider         string       `json:"provider"`
+	Present          bool         `json:"present"`
+	Version          string       `json:"version,omitempty"`
+	SignIn           string       `json:"sign_in"`
+	Windows          []HostWindow `json:"windows"`
 }
 
 // HostWindow is one subscription window's newest reading.
@@ -672,6 +674,8 @@ type ProjectFolder struct {
 
 // ProjectRole is one role of a project as atc_project shows it.
 type ProjectRole struct {
+	MachineChoice       string               `json:"machine_choice"`
+	Machine             string               `json:"machine"`
 	Slug                string               `json:"slug"`
 	Name                string               `json:"name"`
 	Description         string               `json:"description,omitempty"`
@@ -726,12 +730,13 @@ type ProjectCoordinator struct {
 
 // ProjectLimits are the limits every coordinator launch is checked against (coordinators.md, "Limits").
 type ProjectLimits struct {
-	MaxWorkers             int            `json:"max_workers"`
-	Machines               []string       `json:"machines"`
-	SubscriptionCeilingPct int            `json:"subscription_ceiling_pct"`
-	LaunchesPerHour        int            `json:"launches_per_hour"`
-	MemoryFloorBytes       int64          `json:"memory_floor_bytes"`
-	WorkersPerMachine      map[string]int `json:"workers_per_machine"`
+	MaxWorkers                  int            `json:"max_workers"`
+	Machines                    []string       `json:"machines"`
+	SubscriptionCeilingPct      int            `json:"subscription_ceiling_pct"`
+	StopIdleWorkersAfterMinutes int            `json:"stop_idle_workers_after_minutes"`
+	LaunchesPerHour             int            `json:"launches_per_hour"`
+	MemoryFloorBytes            int64          `json:"memory_floor_bytes"`
+	WorkersPerMachine           map[string]int `json:"workers_per_machine"`
 }
 
 // ResolveIssue accepts the previous release's spelling until v0.3.0.

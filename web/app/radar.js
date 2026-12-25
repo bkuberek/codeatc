@@ -146,6 +146,18 @@
     });
   }
 
+  // Only projects represented by the filtered sessions need a sector.
+  function projectSectors(projects, sessions) {
+    var names = new Map((projects || []).map(function (p) { return [p.id, p.slug]; }));
+    var groups = new Map();
+    (sessions || []).forEach(function (session) {
+      var key = session.project_id || 'no-project';
+      if (!groups.has(key)) groups.set(key, { key: key, name: key === 'no-project' ? 'No project' : names.get(key) || key, count: 0 });
+      groups.get(key).count++;
+    });
+    return Array.from(groups.values()).sort(function (a, b) { return a.name.localeCompare(b.name) || a.key.localeCompare(b.key); });
+  }
+
   function contextFill(session) {
     var pct = session.context_pct;
     if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
@@ -158,6 +170,14 @@
     var pane = live && !!session.tmux_target;
     return { message: live, terminal: pane, clear: !!clearCapability && pane && session.state === 'idle' && !session.unreachable };
   }
+
+  function roleInfo(role) {
+    role = !role || role === 'driven' ? 'worker' : role;
+    return { role: role, label: role.charAt(0).toUpperCase() + role.slice(1).replace(/-/g, ' '),
+      coordinator: role === 'coordinator', marker: role === 'coordinator' ? 'double-ring' : role === 'planner' ? 'P' : role === 'reviewer' ? 'R' : '' };
+  }
+
+  function teamColor(from, to) { return from && from.ring || to && to.ring || ''; }
 
   var RADIO_MS = 4000;
   function radioTransmission(event, now) {
@@ -246,6 +266,7 @@
     var radioLog = h('div', { class: 'sr-only radar-radio-log', 'aria-live': 'polite' });
     var box = h('div', {
       class: 'radar-scope', tabindex: '0', role: 'listbox', 'aria-label': opts.label || 'Radar',
+      'data-focus-key': 'radar-scope-' + hash32(opts.label || 'Radar').toString(36),
       'aria-roledescription': 'radar', 'aria-describedby': null,
     }, canvas, options, sectorText, radioLog);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
@@ -431,7 +452,7 @@
     var blips = [], byId = {}, order = [];
     var state = {};
     var itemRows = Object.create(null), selectedRow = null;
-    var active = '', hover = '', touchMode = false;
+    var active = '', hover = '', pinned = false, touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
     var col = {}, transmissions = [], seenRadio = new Map(), radioTimer = null, handsOff = false;
 
@@ -452,15 +473,21 @@
     function fitLayout() {
       if (!frameEl.isConnected) return;
       var rect = frameEl.getBoundingClientRect();
-      var padding = isFull() ? 24 : 0;
-      var width = Math.max(0, rect.width - padding);
+      var style = root.getComputedStyle(frameEl);
+      var left = isFull() ? parseFloat(style.paddingLeft) || 0 : 0;
+      var right = isFull() ? parseFloat(style.paddingRight) || 0 : 0;
+      var top = isFull() ? parseFloat(style.paddingTop) || 0 : 0;
+      var bottom = isFull() ? parseFloat(style.paddingBottom) || 0 : 0;
+      var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - 24);
+      var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
       var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
-      var row = isFull() ? 12 : 0;
-      frameEl.style.setProperty('--radar-content-top', row + 'px');
-      var portrait = height - row - 16 - 160 >= width;
-      var beside = !portrait && width >= 1100;
+      frameEl.style.setProperty('--radar-content-top', top + 'px');
+      frameEl.style.setProperty('--radar-inset', left + 'px');
+      var portrait = height - 16 - 160 >= width;
+      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
+      var landscapeFull = isFull() && root.innerWidth > root.innerHeight;
+      var beside = !portrait && (landscapeFull ? width - height >= panelWidth : width >= 1100);
       frameEl.classList.toggle('radar-below', portrait);
       frameEl.classList.toggle('radar-beside', beside);
       frameEl.classList.toggle('radar-drawer', !portrait && !beside);
@@ -470,13 +497,12 @@
         display.panel = panelVisible;
         syncPanel();
       }
-      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
-      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height - row, width - (beside && panelVisible ? panelWidth : 0))));
+      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height, width - (beside && panelVisible ? panelWidth : 0))));
       frameEl.style.setProperty('--radar-size', side + 'px');
-      frameEl.style.setProperty('--radar-height', Math.max(height, row + side) + 'px');
-      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - row - side - 16) + 'px');
+      frameEl.style.setProperty('--radar-height', Math.max(height, side) + 'px');
+      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - side - 16) + 'px');
       var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
-      frameEl.style.setProperty('--radar-drawer-top', row + drawerOffset + 'px');
+      frameEl.style.setProperty('--radar-drawer-top', top + drawerOffset + 'px');
       frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
       var scopeRect = box.getBoundingClientRect(), controlsRect = actions.getBoundingClientRect();
       controlBounds = { x: controlsRect.left - scopeRect.left - 4, y: controlsRect.top - scopeRect.top - 4, w: controlsRect.width + 8, h: controlsRect.height + 8 };
@@ -499,7 +525,14 @@
       W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
       [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
       canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
-      C = W / 2; R = C - (W < 420 ? 20 : 26); T = Math.max(10, R * 0.05);
+      C = W / 2; R = C - (W < 420 ? 20 : 26);
+      if (isFull() && root.matchMedia('(pointer: coarse) and (orientation: landscape) and (max-height: 600px)').matches && controlBounds) {
+        // Keep the rim outside the corner controls, including their four-pixel label exclusion margin.
+        var nearestX = Math.max(controlBounds.x, Math.min(C, controlBounds.x + controlBounds.w));
+        var nearestY = Math.max(controlBounds.y, Math.min(C, controlBounds.y + controlBounds.h));
+        R = Math.min(R, Math.hypot(C - nearestX, C - nearestY) - 8);
+      }
+      T = Math.max(10, R * 0.05);
       drawStatic();
       return true;
     }
@@ -548,7 +581,7 @@
       (display.sectors ? secs : []).forEach(function (s) {
         var at = R + (W < 420 ? 10 : 13);
         var name = s.name || String(s.key);
-        var room = Math.min(s.width * at - 16, W * 0.6);
+        var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
         while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '…';
         var angle = s.mid, turn, labelBox;
         var textWidth = g.measureText(name).width, textHeight = W < 420 ? 12 : 14;
@@ -565,6 +598,10 @@
         g.save();
         g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
         g.rotate(turn);
+        if (s.color) {
+          g.fillStyle = s.color; g.beginPath(); g.arc(-textWidth / 2 - 7, 0, 3, 0, TAU); g.fill();
+          g.fillStyle = col.label;
+        }
         g.fillText(name, 0, 0);
         g.restore();
       });
@@ -669,6 +706,16 @@
           }
         }
         ctx.fillStyle = c; shape(b, st.x, st.y, size); ctx.fill();
+        if (b.roleInfo && b.roleInfo.coordinator) {
+          ctx.strokeStyle = c; ctx.lineWidth = 1.5;
+          [size + 6, size + 10].forEach(function (radius) { ctx.beginPath(); ctx.arc(st.x, st.y, radius, 0, TAU); ctx.stroke(); });
+        } else if (b.roleInfo && b.roleInfo.marker) {
+          var badgeX = st.x - size - 7, badgeY = st.y - size - 7;
+          ctx.globalAlpha = 1; ctx.fillStyle = '#10192b'; ctx.beginPath(); ctx.arc(badgeX, badgeY, 7, 0, TAU); ctx.fill();
+          ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.stroke();
+          ctx.fillStyle = '#e8edf7'; ctx.font = '700 10px "JetBrains Mono Variable", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+          ctx.fillText(b.roleInfo.marker, badgeX, badgeY);
+        }
         (b.marks || []).slice(0, 3).forEach(function (m, i) {
           ctx.fillStyle = m; ctx.globalAlpha = st.al;
           ctx.beginPath(); ctx.arc(st.x + size + 3 + i * 5, st.y - size - 2, 2.2, 0, TAU); ctx.fill();
@@ -684,21 +731,21 @@
         }
       });
       ctx.globalAlpha = 1;
-      if (display.titles) drawLabels(lit);
+      if (display.titles || blips.some(function (b) { return b.roleInfo && b.roleInfo.coordinator; })) drawLabels(lit);
     }
 
     function drawConnections(now, selected) {
       function position(id) { return id ? state[id] : { x: C, y: C }; }
-      function line(connection, alpha, dashed) {
+      function line(connection, alpha, dashed, color) {
         var from = position(connection.from), to = position(connection.to);
         if (!from || !to) return null;
-        ctx.globalAlpha = alpha; ctx.strokeStyle = col.info; ctx.lineWidth = dashed ? 1.5 : 1;
+        ctx.globalAlpha = alpha; ctx.strokeStyle = color || col.info; ctx.lineWidth = dashed ? 1.5 : 1;
         ctx.setLineDash(dashed ? [4, 5] : []);
         ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke(); ctx.setLineDash([]);
         return { from: from, to: to };
       }
       var teams = teamLinks(blips, selected, display.teams);
-      teams.forEach(function (connection) { line(connection, 0.22, false); });
+      teams.forEach(function (connection) { line(connection, 0.22, false, teamColor(byId[connection.from], byId[connection.to]) || col.idle); });
       box.dataset.teamLinks = String(teams.length);
       transmissions = transmissions.filter(function (message) { return now - message.at < RADIO_MS; });
       if (display.radio) transmissions.forEach(function (message) {
@@ -739,7 +786,9 @@
     // those that need a person, then the busiest; a label that would cover another is left out.
     function drawLabels(lit) {
       var max = W < 420 ? 5 : W < 720 ? 10 : blips.length > 300 ? 14 : 22;
-      var ranked = blips.filter(function (b) { return b.label && state[b.id]; }).sort(function (a, b) {
+      var ranked = blips.filter(function (b) { return b.label && state[b.id] && (display.titles || b.roleInfo && b.roleInfo.coordinator); }).sort(function (a, b) {
+        var ac = !!(a.roleInfo && a.roleInfo.coordinator), bc = !!(b.roleInfo && b.roleInfo.coordinator);
+        if (ac !== bc) return ac ? -1 : 1;
         if (a.id === lit) return -1;
         if (b.id === lit) return 1;
         return (LABEL_ORDER[a.tone] || 9) - (LABEL_ORDER[b.tone] || 9) || (a.rank || 0) - (b.rank || 0);
@@ -747,20 +796,32 @@
       var boxes = [];
       var big = W < 420 ? 10 : 11;
       ctx.textBaseline = 'middle';
-      for (var i = 0; i < ranked.length && boxes.length < max; i++) {
+      for (var i = 0; i < ranked.length; i++) {
         var b = ranked[i], st = state[b.id];
+        var mandatory = !!(b.roleInfo && b.roleInfo.coordinator);
+        if (boxes.length >= max && !mandatory) continue;
         var sub = display.details && b.sub;
-        if (st.al < 0.3 && b.id !== lit) continue;
+        if (st.al < 0.3 && b.id !== lit && !mandatory) continue;
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
         var tw = ctx.measureText(b.label).width;
         ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
         var sw = sub ? ctx.measureText(sub).width : 0;
         var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
-        var left = st.x + 12 + w > W - 4;
-        var bx = { x: left ? st.x - 12 - w : st.x + 12, y: st.y - hgt / 2, w: w, h: hgt };
+        var gap = mandatory ? 22 : 12;
+        var left = st.x + gap + w > W - 4;
+        var bx = { x: left ? st.x - gap - w : st.x + gap, y: st.y - hgt / 2, w: w, h: hgt };
         if (overlapsControls(bx)) bx.y = controlBounds.y + controlBounds.h + 4;
-        var hits = boxes.some(function (o) { return bx.x < o.x + o.w + 6 && o.x < bx.x + bx.w + 6 && bx.y < o.y + o.h + 2 && o.y < bx.y + bx.h + 2; });
-        if (hits && b.id !== lit) continue;
+        function occupied(rect) { return overlapsControls(rect) || boxes.some(function (o) { return rect.x < o.x + o.w + 6 && o.x < rect.x + rect.w + 6 && rect.y < o.y + o.h + 2 && o.y < rect.y + rect.h + 2; }); }
+        if (mandatory && occupied(bx)) {
+          var found = false;
+          for (var offset = 1; offset < W / (hgt + 4) && !found; offset++) {
+            for (var sign = -1; sign <= 1; sign += 2) {
+              var candidate = { x: Math.max(4, Math.min(W - w - 4, bx.x)), y: st.y - hgt / 2 + sign * offset * (hgt + 4), w: w, h: hgt };
+              if (candidate.y >= 4 && candidate.y + hgt <= W - 4 && !occupied(candidate)) { bx = candidate; found = true; break; }
+            }
+          }
+        }
+        if (occupied(bx) && !mandatory) continue;
         boxes.push(bx);
         ctx.globalAlpha = Math.max(0.75, st.al);
         ctx.textAlign = 'left';
@@ -814,18 +875,19 @@
     function activeId() { return hover || active; }
     function optionId(b) { return 'radar-opt-' + hash32(b.id).toString(36) + '-' + order.indexOf(b); }
 
-    function select(id, fromKeyboard) {
+    function select(id, pin) {
       active = id || '';
+      pinned = !!active && !!pin;
       var b = byId[active];
+      options.querySelectorAll('[aria-selected="true"]').forEach(function (o) { o.setAttribute('aria-selected', 'false'); });
       if (b) {
         box.setAttribute('aria-activedescendant', b.optionId);
-        options.querySelectorAll('[aria-selected="true"]').forEach(function (o) { o.setAttribute('aria-selected', 'false'); });
         var o = root.document.getElementById(b.optionId);
         if (o) o.setAttribute('aria-selected', 'true');
       } else {
         box.removeAttribute('aria-activedescendant');
       }
-      if (fromKeyboard) hover = '';
+      if (pin) hover = '';
       showCard();
       redraw();
     }
@@ -902,7 +964,7 @@
     }
     function selectItem(e) {
       var row = e.target.closest('.radar-item');
-      if (!row || !itemsList.contains(row) || (e.type === 'pointerover' && row.contains(e.relatedTarget))) return;
+      if (!row || !itemsList.contains(row) || (e.type === 'pointerover' && (pinned || row.contains(e.relatedTarget)))) return;
       select(row.getAttribute('data-blip'), true);
     }
     itemsList.addEventListener('pointerover', selectItem);
@@ -928,24 +990,22 @@
     function open(b) { if (b && opts.onOpen) opts.onOpen(b); else if (b && b.href) root.location.hash = b.href.replace(/^#/, ''); }
 
     canvas.addEventListener('pointermove', function (e) {
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || pinned) return;
       var p = local(e), b = nearest(p.x, p.y, 14);
       var id = b ? b.id : '';
       canvas.style.cursor = b ? 'pointer' : '';
-      if (id !== hover) { hover = id; if (id) select(id, false); else { showCard(); redraw(); } }
+      if (id !== hover) { hover = id; select(id, false); }
     });
     canvas.addEventListener('pointerleave', function (e) {
-      if (e.pointerType !== 'mouse' || !hover) return;
-      hover = ''; showCard(); redraw();
+      if (e.pointerType !== 'mouse' || pinned) return;
+      hover = ''; select('', false);
     });
-    // A mouse opens the session it clicks; a touch selects first, and the card's Open opens it.
+    // A click pins the card on mouse and touch alike. Only Open or Enter opens the selected blip.
     canvas.addEventListener('click', function (e) {
       var p = local(e);
       var touch = touchMode;
       var b = nearest(p.x, p.y, touch ? 24 : 14);
-      if (!touch && b) { open(b); return; }
-      if (touch && b && b.id === active) { open(b); return; }
-      select(b ? b.id : '', false);
+      select(b ? b.id : '', true);
     });
     canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; });
 
@@ -964,7 +1024,7 @@
         case 'End': next = order[order.length - 1]; break;
         // Enter opens on its release, so that the rest of the key does not reach what the opening shows (a dialog's
         // first button would take it and close the dialog).
-        case 'Enter': case ' ': if (byId[active]) { e.preventDefault(); pressed = active; } return;
+        case 'Enter': if (byId[active]) { e.preventDefault(); pressed = active; } return;
         case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
         case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
@@ -974,7 +1034,7 @@
     });
     var pressed = '';
     box.addEventListener('keyup', function (e) {
-      if ((e.key === 'Enter' || e.key === ' ') && pressed && pressed === active && byId[pressed]) { e.preventDefault(); var b = byId[pressed]; pressed = ''; open(b); }
+      if (e.key === 'Enter' && pressed && pressed === active && byId[pressed]) { e.preventDefault(); var b = byId[pressed]; pressed = ''; open(b); }
       else pressed = '';
     });
     box.addEventListener('focus', function () { if (!active && order.length && !touchMode) select(order[0].id, true); });
@@ -988,8 +1048,8 @@
       dataNow = Date.now();
       var keyed = {};
       var newSecs = sectors(sectorList.map(function (s) { return s.key; }));
-      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
-      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.runway]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.runway]; }));
+      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.color = sectorList[i].color; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
+      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.runway, s.color]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.runway, s.color]; }));
       secs = newSecs; secByKey = keyed;
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
@@ -1004,10 +1064,11 @@
         b.optionId = optionId(b);
         options.appendChild(h('div', { id: b.optionId, role: 'option', 'aria-selected': b.id === active ? 'true' : 'false', class: 'sr-only', text: b.text || b.label }));
       });
-      if (active && !byId[active]) active = '';
+      if (active && !byId[active]) { active = ''; pinned = false; }
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';
+      sectorText.setAttribute('aria-label', environment && environment.sectorLabel || 'Machine sectors');
       U.clear(sectorText);
       secs.forEach(function (sector) { if (sector.description) sectorText.appendChild(h('li', { text: sector.description })); });
       box.title = secs.map(function (sector) { return sector.description; }).filter(Boolean).join(' · ');
@@ -1061,9 +1122,9 @@
   }
 
   var Radar = {
-    contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
+    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

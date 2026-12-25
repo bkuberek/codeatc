@@ -60,6 +60,11 @@ func seedDisk(ctx context.Context, root string, f *fleet, gitBin string, now tim
 				if err := gitInit(ctx, gitBin, dir, origin, now); err != nil {
 					return fmt.Errorf("the checkout of %s on %s: %w", repo.Slug, name, err)
 				}
+				if p.Slug == "quill" {
+					if err := seedLedger(ctx, gitBin, dir, now); err != nil {
+						return err
+					}
+				}
 			}
 		}
 		for _, folder := range p.Folders {
@@ -152,6 +157,9 @@ func trackerFiles(p Project, now time.Time) map[string]string {
 		raw, _ := json.MarshalIndent(issues, "", "  ")
 		files[actor.IssuesFile] = string(raw) + "\n"
 	case "files":
+		if p.Slug == "quill" {
+			return map[string]string{p.TrackerRef: quillLedger("HEAD")}
+		}
 		dir := strings.TrimSuffix(p.TrackerRef, "/*.md")
 		for _, it := range p.Items {
 			var b strings.Builder
@@ -214,6 +222,9 @@ func seedConfig(ctx context.Context, st *store.Store, f *fleet, d *director, zon
 		}
 		if p.Tracker != "none" {
 			np.TrackerKind, np.TrackerRef = p.Tracker, p.TrackerRef
+		}
+		if p.Slug == "quill" {
+			np.TrackerConfig = json.RawMessage(`{"layout":"table"}`)
 		}
 		for _, r := range p.Repos {
 			np.Repositories = append(np.Repositories, store.NewRepository{Slug: r.Slug, Name: r.Name, RepoURL: r.URL, DefaultBranch: "main"})

@@ -71,3 +71,33 @@ func TestNestedSessionRejectsParentFromAnotherMachine(t *testing.T) {
 		t.Fatal("cross-machine parent was accepted")
 	}
 }
+
+func TestNestedSessionKeepsCWDProjectWhenParentHasNone(t *testing.T) {
+	h := newHarness(t)
+	d := h.joined("alpha")
+	parent, _ := startedClaude(h, d)
+	project, err := h.st.CreateProject(h.ctx(), store.NewProject{Slug: "example", Name: "Example", Repositories: []store.NewRepository{{Slug: "repo", RepoURL: "https://github.com/example/repo.git"}}}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := h.st.RawExec(h.ctx(), "UPDATE sessions SET project_id = NULL WHERE lane_id = $1", parent.LaneID); err != nil {
+		t.Fatal(err)
+	}
+	child := h.row(5000)
+	child.ParentLaneID, child.ProjectID = parent.LaneID, project.ID
+	reply := d.upload(d.event(protocol.EventSessionUpdated, "", 0, child))
+	if len(reply.Rejected) != 0 || len(reply.Lanes) != 1 {
+		t.Fatalf("discovery failed: %+v", reply)
+	}
+	lane := reply.Lanes[0].LaneID
+	check := func() {
+		s, err := h.st.GetSession(h.ctx(), lane)
+		if err != nil || deref(s.ParentLaneID) != parent.LaneID || deref(s.ProjectID) != project.ID {
+			t.Fatalf("lost cwd project or parent: %+v, %v", s, err)
+		}
+	}
+	check()
+	child.LaneID = protocol.NullString(lane)
+	d.mustBeat(nil, []protocol.SessionRow{child})
+	check()
+}

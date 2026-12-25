@@ -28,6 +28,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/files"
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/console/notifications"
 	"github.com/bkuberek/codeatc/internal/console/requests"
 	"github.com/bkuberek/codeatc/internal/console/schedules"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
@@ -138,7 +139,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 		term := terminal.New()
 		msgs := messaging.New()
 		coord := coordinators.New(term)
-		modules := console.WithModules(metrics.New(), term, msgs, coord, requests.New(msgs), schedules.New(msgs, term, coord),
+		modules := console.WithModules(notifications.New(), metrics.New(), term, msgs, coord, requests.New(msgs), schedules.New(msgs, term, coord),
 			work.New(), files.New(), webui.New(), hook)
 		served <- console.Serve(ctx, cfg, console.WithLogger(log.With("part", "console")), modules)
 	}()
@@ -233,6 +234,11 @@ func Run(ctx context.Context, opts Options) (err error) {
 		log.Warn("demo: a schedule was not made", "error", err)
 	}
 	if err := launchSessions(ctx, owner, d, f, step); err != nil {
+		return err
+	}
+
+	step("setting the fleet feature fixtures")
+	if err := seedFeatures(ctx, owner, d, f, t, now); err != nil {
 		return err
 	}
 

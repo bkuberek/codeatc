@@ -12,7 +12,7 @@ import (
 
 // worktreeRig launches a worktree session, and stops it so that its worktree is up for cleanup with the state
 // the test sets up first.
-func worktreeRig(t *testing.T, branch string, prepare func(wt string)) (*rig, repo, protocol.LaunchItem) {
+func worktreeRig(t *testing.T, branch string, prepare func(wt string), stops ...func(*protocol.StopItem)) (*rig, repo, protocol.LaunchItem) {
 	t.Helper()
 	r := newRig(t)
 	rp := r.newRepo("demo")
@@ -22,7 +22,11 @@ func worktreeRig(t *testing.T, branch string, prepare func(wt string)) (*rig, re
 	if prepare != nil {
 		prepare(item.Worktree.Path)
 	}
-	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	stop := stopItem(item, started, protocol.StopGraceful)
+	for _, change := range stops {
+		change(&stop)
+	}
+	r.applyStop(stop)
 	r.waitEvent(protocol.EventSessionStopped, 1)
 	return r, rp, item
 }

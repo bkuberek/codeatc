@@ -75,56 +75,59 @@ const activityEventInterval = time.Minute
 
 // Session is one lane: a managed launch or an observed process.
 type Session struct {
-	LaneID            string          `db:"lane_id"`
-	Handle            string          `db:"handle"`
-	HandleSetAt       int64           `db:"handle_set_at"`
-	MachineID         string          `db:"machine_id"`
-	ProjectID         *string         `db:"project_id"`
-	ParentLaneID      *string         `db:"parent_lane_id"`
-	Provider          string          `db:"provider"`
-	Kind              string          `db:"kind"`
-	Role              string          `db:"role"`
-	State             string          `db:"state"`
-	StateReason       *string         `db:"state_reason"`
-	StateSource       *string         `db:"state_source"`
-	StateAt           int64           `db:"state_at"`
-	Generation        int             `db:"generation"`
-	ProviderSessionID *string         `db:"provider_session_id"`
-	LaunchID          *string         `db:"launch_id"`
-	LaunchSpec        json.RawMessage `db:"launch_spec"`
-	LaunchExpiresAt   *int64          `db:"launch_expires_at"`
-	ApprovalID        *string         `db:"approval_id"`
-	CoordinatorLaneID *string         `db:"coordinator_lane_id"`
-	TerminalKind      *string         `db:"terminal_kind"`
-	TTY               *string         `db:"tty"`
-	TmuxSocket        *string         `db:"tmux_socket"`
-	TmuxConsole       bool            `db:"tmux_console"`
-	TmuxTarget        *string         `db:"tmux_target"`
-	PID               *int            `db:"pid"`
-	ProcessStartedAt  *int64          `db:"process_started_at"`
-	ClientPID         *int            `db:"client_pid"`
-	CWD               *string         `db:"cwd"`
-	WorktreePath      *string         `db:"worktree_path"`
-	WorktreeState     string          `db:"worktree_state"`
-	Branch            *string         `db:"branch"`
-	IssueRef          *string         `db:"issue_ref"`
-	Title             *string         `db:"title"`
-	Model             *string         `db:"model"`
-	Effort            *string         `db:"effort"`
-	CLIVersion        *string         `db:"cli_version"`
-	Entrypoint        *string         `db:"entrypoint"`
-	Subagents         int             `db:"subagents"`
-	Messaging         json.RawMessage `db:"messaging"`
-	Warnings          []string        `db:"warnings"`
-	LastActivityAt    *int64          `db:"last_activity_at"`
-	StopRequestedAt   *int64          `db:"stop_requested_at"`
-	StopRequestedBy   *string         `db:"stop_requested_by"`
-	StopMode          *string         `db:"stop_mode"`
-	StartedAt         *int64          `db:"started_at"`
-	EndedAt           *int64          `db:"ended_at"`
-	EndReason         *string         `db:"end_reason"`
-	CreatedAt         int64           `db:"created_at"`
-	UpdatedAt         int64           `db:"updated_at"`
+	StopKeepWorktree      bool            `db:"stop_keep_worktree"`
+	IdleStopInvalidatedAt *int64          `db:"idle_stop_invalidated_at"`
+	StopIdleStateAt       *int64          `db:"stop_idle_state_at"`
+	LaneID                string          `db:"lane_id"`
+	Handle                string          `db:"handle"`
+	HandleSetAt           int64           `db:"handle_set_at"`
+	MachineID             string          `db:"machine_id"`
+	ProjectID             *string         `db:"project_id"`
+	ParentLaneID          *string         `db:"parent_lane_id"`
+	Provider              string          `db:"provider"`
+	Kind                  string          `db:"kind"`
+	Role                  string          `db:"role"`
+	State                 string          `db:"state"`
+	StateReason           *string         `db:"state_reason"`
+	StateSource           *string         `db:"state_source"`
+	StateAt               int64           `db:"state_at"`
+	Generation            int             `db:"generation"`
+	ProviderSessionID     *string         `db:"provider_session_id"`
+	LaunchID              *string         `db:"launch_id"`
+	LaunchSpec            json.RawMessage `db:"launch_spec"`
+	LaunchExpiresAt       *int64          `db:"launch_expires_at"`
+	ApprovalID            *string         `db:"approval_id"`
+	CoordinatorLaneID     *string         `db:"coordinator_lane_id"`
+	TerminalKind          *string         `db:"terminal_kind"`
+	TTY                   *string         `db:"tty"`
+	TmuxSocket            *string         `db:"tmux_socket"`
+	TmuxConsole           bool            `db:"tmux_console"`
+	TmuxTarget            *string         `db:"tmux_target"`
+	PID                   *int            `db:"pid"`
+	ProcessStartedAt      *int64          `db:"process_started_at"`
+	ClientPID             *int            `db:"client_pid"`
+	CWD                   *string         `db:"cwd"`
+	WorktreePath          *string         `db:"worktree_path"`
+	WorktreeState         string          `db:"worktree_state"`
+	Branch                *string         `db:"branch"`
+	IssueRef              *string         `db:"issue_ref"`
+	Title                 *string         `db:"title"`
+	Model                 *string         `db:"model"`
+	Effort                *string         `db:"effort"`
+	CLIVersion            *string         `db:"cli_version"`
+	Entrypoint            *string         `db:"entrypoint"`
+	Subagents             int             `db:"subagents"`
+	Messaging             json.RawMessage `db:"messaging"`
+	Warnings              []string        `db:"warnings"`
+	LastActivityAt        *int64          `db:"last_activity_at"`
+	StopRequestedAt       *int64          `db:"stop_requested_at"`
+	StopRequestedBy       *string         `db:"stop_requested_by"`
+	StopMode              *string         `db:"stop_mode"`
+	StartedAt             *int64          `db:"started_at"`
+	EndedAt               *int64          `db:"ended_at"`
+	EndReason             *string         `db:"end_reason"`
+	CreatedAt             int64           `db:"created_at"`
+	UpdatedAt             int64           `db:"updated_at"`
 	// ResumedFromLaneID is the ended observed lane a Resume here lane continues (migration 0014).
 	ResumedFromLaneID *string `db:"resumed_from_lane_id"`
 	// WorkState, WorkNote and WorkAt are what the session last said with atc_progress (migration 0018; work.md).
@@ -142,7 +145,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -409,7 +412,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -455,7 +458,8 @@ type LaunchRequest struct {
 	// and the role (HandleSource.Role defaults to Role).
 	Handle HandleSource
 
-	// StartReason is the start reason of generation 1: initial, or resume for a Resume here lane, which also names
+	// StartReason is the start reason of generation 1: initial, relaunch for a role machine failover,
+	// or resume for a Resume here lane, which also names
 	// the observed lane it continues in ResumedFromLaneID (terminal.md, "Resume here").
 	StartReason       string
 	ResumedFromLaneID string
@@ -487,8 +491,8 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 	if r.StartReason == "" {
 		r.StartReason = StartInitial
 	}
-	if r.StartReason != StartInitial && r.StartReason != StartResume {
-		return Session{}, false, invalid("a new lane starts with the reason initial or resume, not %q", r.StartReason)
+	if r.StartReason != StartInitial && r.StartReason != StartResume && (r.StartReason != StartRelaunch || !protocol.ValidRoleSlug(r.Role)) {
+		return Session{}, false, invalid("a new lane starts with the reason initial or resume, or relaunch for a role failover, not %q", r.StartReason)
 	}
 	var out Session
 	var created bool
@@ -672,7 +676,7 @@ func (q *Queries) RelaunchSession(ctx context.Context, r Relaunch) (Session, err
 		out, err = queryOne[Session](ctx, q.db, `
 UPDATE sessions SET state = 'pending', state_reason = NULL, state_source = 'console', state_at = $2,
   generation = $3, provider_session_id = NULL, launch_id = $4, launch_spec = $5, launch_expires_at = $6,
-  pid = NULL, process_started_at = NULL, client_pid = NULL, tmux_target = NULL, stop_requested_at = NULL, stop_requested_by = NULL, stop_mode = NULL,
+  pid = NULL, process_started_at = NULL, client_pid = NULL, tmux_target = NULL, stop_requested_at = NULL, stop_requested_by = NULL, stop_mode = NULL, stop_idle_state_at = NULL, stop_keep_worktree = FALSE, idle_stop_invalidated_at = NULL,
   ended_at = NULL, end_reason = NULL, updated_at = $2, approval_id = COALESCE($7, approval_id)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			r.LaneID, now, gen, r.LaunchID, nullJSON(r.Spec), expires, nullString(r.ApprovalID))
@@ -882,6 +886,17 @@ func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateCha
 		if at == 0 {
 			at = now
 		}
+		if s.StopIdleStateAt != nil {
+			if _, err := q.db.Exec(ctx, "UPDATE sessions SET stop_requested_at=NULL,stop_requested_by=NULL,stop_mode=NULL,stop_idle_state_at=NULL,stop_keep_worktree=FALSE WHERE lane_id=$1", laneID); err != nil {
+				return err
+			}
+			if _, err := q.db.Exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id=$1", laneID); err != nil {
+				return err
+			}
+			if _, err := q.bumpDesiredRev(ctx, s.MachineID); err != nil {
+				return err
+			}
+		}
 		out, err = queryOne[Session](ctx, q.db, `
 UPDATE sessions SET state = $2, state_reason = $3, state_source = $4, state_at = $5, updated_at = $6,
   started_at = CASE WHEN state = 'pending' THEN coalesce(started_at, $5) ELSE started_at END
@@ -1035,6 +1050,12 @@ func (q *Queries) StartGeneration(ctx context.Context, laneID string, g Generati
 		if s.State == StateEnded {
 			return fmt.Errorf("store: session %s is ended: %w", laneID, ErrInvalidTransition)
 		}
+		if s.StopIdleStateAt != nil {
+			if err := q.InvalidateIdleWorker(ctx, laneID); err != nil {
+				return err
+			}
+		}
+
 		now := q.nowMs()
 		at := g.At
 		if at == 0 {
@@ -1195,6 +1216,9 @@ UPDATE sessions SET state = 'ended', state_reason = $2, state_source = $3, state
 
 // StopRequest asks for a session to stop.
 type StopRequest struct {
+	KeepWorktree bool
+	IdleStateAt  int64 // nonzero: conditional automatic idle stop
+
 	Mode              string // StopGraceful or StopKill
 	By                Actor  // the owner or the coordinator session
 	ObservedConfirmed bool   // required for an observed session
@@ -1224,13 +1248,18 @@ func (q *Queries) RequestStop(ctx context.Context, laneID string, r StopRequest)
 		if s.Kind == KindObserved && !r.ObservedConfirmed {
 			return ErrNotConfirmed
 		}
-		if s.StopRequestedAt != nil && (r.Mode == StopGraceful || (s.StopMode != nil && *s.StopMode == StopKill)) {
+		if r.IdleStateAt != 0 {
+			if ok, err := q.idleStopEligible(ctx, s, r.IdleStateAt); err != nil || !ok {
+				return err
+			}
+		}
+		if s.StopRequestedAt != nil && (r.IdleStateAt != 0 || s.StopIdleStateAt == nil) && (r.Mode == StopGraceful || (s.StopMode != nil && *s.StopMode == StopKill)) {
 			return nil
 		}
 		now := q.nowMs()
 		out, err = queryOne[Session](ctx, q.db, `
-UPDATE sessions SET stop_requested_at = $2, stop_requested_by = $3, stop_mode = $4, updated_at = $2
-WHERE lane_id = $1 RETURNING `+sessionCols, laneID, now, r.By.Kind+":"+r.By.ID, r.Mode)
+UPDATE sessions SET stop_requested_at = $2, stop_requested_by = $3, stop_mode = $4, stop_idle_state_at = $5, stop_keep_worktree = $6, updated_at = $2
+WHERE lane_id = $1 RETURNING `+sessionCols, laneID, now, r.By.Kind+":"+r.By.ID, r.Mode, nullableIdleState(r.IdleStateAt), r.KeepWorktree)
 		if err != nil {
 			return fmt.Errorf("store: request stop: %w", err)
 		}

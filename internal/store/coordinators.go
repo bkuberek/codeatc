@@ -77,11 +77,16 @@ func (q *Queries) SetSessionRole(ctx context.Context, laneID, role, projectID st
 // command at its worker's prompt (atc_command). It records the command and the
 // size of its instructions, never their text.
 func (q *Queries) RecordCommandSent(ctx context.Context, laneID string, generation int, command string, instructionsBytes int, by Actor) error {
-	_, err := q.AppendEvent(ctx, NewEvent{
-		Type: "session.command_sent", Actor: by, Subject: Subject{SubjectSession, laneID},
-		Data: map[string]any{"command": command, "generation": generation, "instructions_bytes": instructionsBytes},
+	return q.atomic(ctx, func(q *Queries) error {
+		if err := q.InvalidateIdleWorker(ctx, laneID); err != nil {
+			return err
+		}
+		_, err := q.AppendEvent(ctx, NewEvent{
+			Type: "session.command_sent", Actor: by, Subject: Subject{SubjectSession, laneID},
+			Data: map[string]any{"command": command, "generation": generation, "instructions_bytes": instructionsBytes},
+		})
+		return err
 	})
-	return err
 }
 
 // RecordAnswerSent writes session.answer_sent: a coordinator answered a question or dialog of its worker
@@ -152,4 +157,13 @@ func (q *Queries) LastLaunchFailure(ctx context.Context, laneID string) (f Launc
 	}
 	f, ok = all[laneID]
 	return f, ok, nil
+}
+
+// RoleRestartsSince counts restarts across every lane of a role, including machine failovers.
+func (q *Queries) RoleRestartsSince(ctx context.Context, projectID, role string, since int64) (int, error) {
+	var n int
+	err := q.db.QueryRow(ctx, `SELECT count(*) FROM session_generations g JOIN sessions s ON s.lane_id = g.lane_id
+ WHERE s.project_id = $1 AND s.role = $2 AND s.kind = 'managed'
+ AND g.start_reason IN ('relaunch', 'resume') AND g.started_at >= $3`, projectID, role, since).Scan(&n)
+	return n, mapErr(err)
 }

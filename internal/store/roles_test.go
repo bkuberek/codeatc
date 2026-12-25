@@ -416,3 +416,43 @@ func TestRoleProviderChoiceFields(t *testing.T) {
 		t.Fatal("no-op changed role")
 	}
 }
+
+func TestRoleMachineChoice(t *testing.T) {
+	f := newFixture(t)
+	p := f.project(t, "example")
+	alpha := f.machine(t, "alpha")
+	role := f.role(t, p, "planner", protocol.LifecycleStanding)
+	if role.MachineChoice != "configured" {
+		t.Fatalf("default choice = %q", role.MachineChoice)
+	}
+	choose, configured, empty := "choose", "configured", ""
+	named, err := f.UpdateRole(f.ctx, role.ID, store.RoleUpdate{MachineID: &alpha.ID}, owner)
+	if err != nil || named.MachineID == nil {
+		t.Fatalf("named = %+v, %v", named, err)
+	}
+	if _, err := f.UpdateRole(f.ctx, role.ID, store.RoleUpdate{MachineChoice: &choose}, owner); !protocol.IsCode(err, protocol.CodeInvalid) {
+		t.Fatalf("choose with machine = %v", err)
+	}
+	selected, err := f.UpdateRole(f.ctx, role.ID, store.RoleUpdate{MachineChoice: &choose, MachineID: &empty}, owner)
+	if err != nil || selected.MachineChoice != choose || selected.MachineID != nil {
+		t.Fatalf("choose = %+v, %v", selected, err)
+	}
+	read, err := f.GetRole(f.ctx, role.ID)
+	if err != nil || read.MachineChoice != choose {
+		t.Fatalf("read = %+v, %v", read, err)
+	}
+	reset, err := f.UpdateRole(f.ctx, role.ID, store.RoleUpdate{MachineChoice: &configured}, owner)
+	if err != nil || reset.MachineChoice != configured {
+		t.Fatalf("reset = %+v, %v", reset, err)
+	}
+	if _, _, err := f.CreateLaunch(f.ctx, store.LaunchRequest{LaunchID: f.NewID(), MachineID: alpha.ID, ProjectID: p.ID, Provider: "claude", Role: "planner", StartReason: store.StartRelaunch, RequestedBy: store.SystemActor}); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := f.RoleRestartsSince(f.ctx, p.ID, "planner", 0); err != nil || n != 1 {
+		t.Fatalf("failover restart count = %d, %v", n, err)
+	}
+	invalid := "invalid"
+	if _, err := f.UpdateRole(f.ctx, role.ID, store.RoleUpdate{MachineChoice: &invalid}, owner); !protocol.IsCode(err, protocol.CodeInvalid) {
+		t.Fatalf("invalid choice = %v", err)
+	}
+}

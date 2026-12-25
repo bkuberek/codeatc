@@ -1123,8 +1123,8 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 }
 
 /* Frame geometry is measured, including when the frame is lifted into full screen. */
-.radar-frame, .radar-frame.radar-max { box-sizing: border-box; height: var(--radar-height); padding-top: var(--radar-content-top, 0px); --radar-inset: 0px; --radar-control-row: 52px; grid-template-columns: var(--radar-size) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-content: start; }
-.radar-frame.radar-max { height: auto; padding-top: var(--radar-content-top, 12px); --radar-inset: 12px; overflow: auto; }
+.radar-frame, .radar-frame.radar-max { box-sizing: border-box; height: var(--radar-height); padding-top: 0; --radar-inset: 0px; --radar-control-row: 52px; grid-template-columns: var(--radar-size) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-content: start; }
+.radar-frame.radar-max { height: auto; padding-top: 12px; --radar-inset: 12px; overflow: auto; }
 .radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--radar-size) minmax(0, 1fr); }
 .radar-frame.radar-drawer { grid-template-columns: var(--radar-size); }
 .radar-frame .radar-panel { min-height: 0; height: var(--radar-size); max-height: var(--radar-size); }
@@ -1132,14 +1132,14 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 .radar-frame .radar-panel[hidden] { display: none; }
 .radar-frame .radar-panel > summary { display: none; }
 .radar-frame.radar-drawer .radar-panel { position: absolute; z-index: 5; top: var(--radar-drawer-top, 52px); bottom: auto; right: 12px; width: min(24rem, calc(100% - 24px)); height: var(--radar-drawer-height, var(--radar-size)); max-height: var(--radar-drawer-height, var(--radar-size)); box-shadow: 0 12px 32px #0008; }
-.radar-actions { position: absolute; top: calc(var(--radar-inset) + 4px); right: calc(100% - var(--radar-size) - var(--radar-inset) + 4px); z-index: 6; display: flex; gap: 6px; }
+.radar-actions { position: absolute; top: calc(var(--radar-content-top, 0px) + 4px); right: calc(100% - var(--radar-size) - var(--radar-inset) + 4px); z-index: 6; display: flex; gap: 6px; }
 .radar-frame .radar-actions button { position: relative; inset: auto; display: grid; place-items: center; width: 38px; height: 38px; min-height: 38px; padding: 0; border-radius: 8px; border: 1px solid #26344f; background: rgba(7, 11, 20, .96); color: #c9d3e6; cursor: pointer; }
 .radar-actions button:hover { color: #fff; border-color: #566480; }
 .radar-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .radar-actions svg { width: 18px; height: 18px; }
 .radar-filter-count { position: absolute; top: -3px; right: -3px; font-size: 10px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-frame .radar-toolbar { top: 0; left: 0; right: 0; max-width: 100%; }
-.radar-toolbar-controls { top: calc(var(--radar-inset) + var(--radar-control-row)); left: calc(var(--radar-inset) + 4px); right: auto; width: min(680px, calc(var(--radar-size) - 8px)); max-height: max(40px, calc(var(--radar-size) - var(--radar-control-row) - 88px)); box-sizing: border-box; }
+.radar-toolbar-controls { top: calc(var(--radar-content-top, 0px) + var(--radar-control-row)); left: calc(var(--radar-inset) + 4px); right: auto; width: min(680px, calc(var(--radar-size) - 8px)); max-height: max(40px, calc(var(--radar-size) - var(--radar-control-row) - 88px)); box-sizing: border-box; }
 @media (pointer: coarse) {
   .radar-frame, .radar-frame.radar-max { --radar-control-row: 58px; }
   .radar-frame .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
@@ -1163,9 +1163,10 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .notification-editor { margin-block: 1rem; max-width: 44rem; }
 .notifications input, .notifications select { max-width: 100%; box-sizing: border-box; }
 .notifications .field { display: flex; flex-direction: column; gap: .35rem; margin-bottom: .7rem; }
+.notifications .field[hidden] { display: none; }
 .notifications .field.check { flex-direction: row-reverse; justify-content: flex-end; align-items: center; gap: .7rem; }
 .notifications .field.check input { width: 20px; height: 20px; min-height: 0; flex: none; padding: 0; }
-.notifications, .notification-devices { scroll-margin-top: 90px; }
+.notifications, .notification-devices, .notification-editor { scroll-margin-top: 90px; }
 @media (max-width: 600px) { .notifications .btn-row { flex-wrap: wrap; } .notifications .settings-form { width: 100%; } }
 
 .resource-summary { list-style: none; padding: 0; margin: 0; }
@@ -1201,3 +1202,31 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .work-head-commit { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; max-width: 100%; color: var(--muted); font-size: .8rem; }
 .work-commit-full { overflow-wrap: anywhere; word-break: break-word; }
 .work-list .work-head-commit { display: flex; margin-top: .25rem; }
+
+/* View choices share the page heading instead of reserving a content row. */
+.page-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-head-views .session-view-controls { margin: 0; }
+.page-head-views .view-toggle { flex: none; }
+.page-head-views .seg-btn { min-height: 38px; }
+.page-head-views [hidden] { display: none; }
+@media (max-width: 720px) {
+  .view[data-level="top"] > .page-head-views { justify-content: space-between; }
+  .view[data-level="top"] > .page-head-views > h1 { position: static; width: auto; height: auto; clip-path: none; }
+  .page-head-views { flex-wrap: wrap; gap: 8px; }
+  .page-head-views > h1, .page-head-views > .head-main { flex: 1 1 64px; min-width: 0; }
+  .page-head-views h1 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
+  .page-head-views .page-head-actions { flex: 0 1 auto; max-width: 100%; gap: 6px; }
+  .page-head-views .seg-btn { min-height: 44px; padding: 6px 9px; font-size: 13px; }
+}
+
+/* Full-screen landscape spends the viewport height on the scope, including the window-cover fallback. */
+@media (orientation: landscape) {
+  .radar-frame.radar-max { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
+}
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
+  .radar-panel { font-size: 12px; line-height: 1.4; padding: 10px; }
+  .radar-panel .radar-caption, .radar-panel .radar-card, .radar-panel .rc-name { font-size: 12px; }
+  .radar-panel h2 { font-size: 13px; margin-bottom: 6px; }
+  .radar-panel-body, .radar-panel-wide .radar-panel-overview { gap: 10px; }
+  .radar-panel .radar-card { padding: 8px; }
+}

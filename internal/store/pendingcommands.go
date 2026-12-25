@@ -65,6 +65,9 @@ func (q *Queries) QueueCommand(ctx context.Context, c NewPendingCommand) (Pendin
 		case !errors.Is(err, ErrNotFound):
 			return fmt.Errorf("store: queue command: %w", err)
 		}
+		if err := q.InvalidateIdleWorker(ctx, c.LaneID); err != nil {
+			return err
+		}
 		now := q.nowMs()
 		out, err = queryOne[PendingCommand](ctx, q.db, `
 INSERT INTO pending_commands (`+pendingCommandCols+`) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -121,6 +124,9 @@ func (q *Queries) SettleTypedCommand(ctx context.Context, laneID, commandID stri
 			return fmt.Errorf("store: settle typed command: %w", err)
 		}
 		for _, m := range machines {
+			if err := q.InvalidateIdleWorker(ctx, laneID); err != nil {
+				return err
+			}
 			deleted = true
 			if _, err := q.bumpDesiredRev(ctx, m.ID); err != nil {
 				return err

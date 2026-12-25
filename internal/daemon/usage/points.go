@@ -45,10 +45,11 @@ const (
 // bucket is the sum of the points of one session, model and minute, before it becomes a usage.minute event.
 // The counters are floats because a metric's value may be fractional; they are rounded when the minute closes.
 type bucket struct {
-	provider string
-	psid     string
-	model    string
-	minute   int64
+	subscription protocol.UsageSubscription
+	provider     string
+	psid         string
+	model        string
+	minute       int64
 	// info labels the bucket: the discovery record of its session when one was found for a point.
 	info *SessionInfo
 

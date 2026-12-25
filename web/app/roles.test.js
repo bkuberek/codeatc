@@ -97,3 +97,16 @@ test('reviewer template supports branch review with commit-pinned approval', () 
  assert.ok(reviewer.instructions.includes('pull request or branch and exact commit'));
  assert.ok(reviewer.instructions.includes('[review approve] <branch>@<sha>'));
 });
+
+test('machine choice is independent of provider choice and round trips edits', () => {
+  const v = { slug: 'planner', name: 'Planner', lifecycle: 'standing', home: 'lyra', provider: 'claude', machine: 'choose' };
+  const body = R.roleBody(v, null, project);
+  assert.equal(body.machine_choice, 'choose');
+  assert.equal(body.machine, '');
+  assert.equal(body.coordinator_chooses, false);
+  const stored = { ...body, machine_id: null };
+  assert.deepEqual(R.roleBody(v, stored, project), {});
+  assert.deepEqual(R.roleBody({ ...v, machine: 'alpha' }, stored, project), { machine: 'alpha', machine_choice: 'configured' });
+  assert.deepEqual(R.roleBody({ ...v, machine: '' }, stored, project), { machine_choice: 'configured' });
+  assert.match(R.summary({ ...stored, home_kind: 'repository' }), /coordinator chooses the machine/);
+});

@@ -49,6 +49,10 @@ func (h *Handler) cleanWorktree(ctx context.Context, laneID string) {
 	if !ok || e.WorktreePath == "" || e.Worktree == worktreeNone || e.State == stateLive {
 		return
 	}
+	if e.KeepWorktree {
+		h.retainWorktree(laneID)
+		return
+	}
 	h.removeWorktree(ctx, removal{
 		laneID: e.LaneID, generation: e.Generation, path: e.WorktreePath, branch: e.Branch, checkout: e.Checkout,
 	})
@@ -208,4 +212,16 @@ func (h *Handler) cwdInside(ctx context.Context, dir string) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (h *Handler) retainWorktree(lane string) {
+	h.worktreeMu.Lock()
+	defer h.worktreeMu.Unlock()
+	e, ok := h.ledger.get(lane)
+	if !ok || e.Worktree == worktreeNone || e.Worktree == worktreeKept || e.State == stateLive {
+		return
+	}
+	if h.emit(protocol.EventSessionWorktreeKept, lane, e.Generation, protocol.WorktreeKept{Path: e.WorktreePath, Reason: protocol.KeptRetained, Detail: "Retained after an automatic idle stop; remove explicitly when review is complete."}) {
+		_, _ = h.ledger.update(lane, func(e *entry) { e.Worktree = worktreeKept })
+	}
 }
