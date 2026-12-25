@@ -182,7 +182,7 @@ async function facts(page) {
   const live = (sessions.sessions || []).filter((s) => s.state !== 'ended');
   const lane = (pred) => (live.find(pred) || {}).lane_id;
   return {
-    harbor: project('harbor'), lumen: project('lumen'), tidewater: project('tidewater'),
+    quill: project('quill'), kepler: machine('kepler'), harbor: project('harbor'), lumen: project('lumen'), tidewater: project('tidewater'),
     orion: machine('orion'), atlas: machine('atlas'),
     harborCoordinator: lane((s) => s.role === 'coordinator' && s.project_id === (project('harbor') || {}).id),
     busyWorker: lane((s) => s.role === 'worker' && s.state === 'working' && s.provider === 'claude'),
@@ -205,6 +205,63 @@ async function waitFor(what, check, timeoutMs = 120_000) {
 // for its seconds, with a poster frame taken at its pick moment.
 
 const SCREENSHOTS = [
+  { name: 'runway', wait: false, title: 'A full runway', caption: "The radar shows two workers occupying kepler's cap of two.",
+    go: async (p) => {
+      await sessionsAs(p, 'radar');
+      await p.locator('.radar-sectors li').filter({ hasText: 'kepler: 2/2 workers' }).waitFor({ state: 'attached' });
+      await p.locator('.radar-scope').evaluate(el => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 116));
+    } },
+  { name: 'launch-queue', wait: false, title: 'A queued launch', caption: 'The docs switcher waits for capacity while Quill is paused.',
+    go: async (p, f) => {
+      await p.goto('/#/projects/' + f.quill.id);
+      await p.getByText('Queued launches', { exact: true }).waitFor();
+      await scrollTo(p, 'section:has-text("Queued launches")');
+    } },
+  { name: 'ground-stop', wait: false, title: 'Project ground stop', caption: 'Quill is paused with its queued launch held for the owner.',
+    go: async (p, f) => {
+      await p.goto('/#/projects/' + f.quill.id);
+      await p.getByRole('button', { name: /Resume/ }).first().waitFor();
+    } },
+  { name: 'work-lanes', wait: false, title: 'Work lanes and review heads', caption: 'Search and Publishing lanes, with an approved head that has gone stale.',
+    go: async (p, f) => {
+      await workAs(p, { ...f, harbor: f.quill }, 'board');
+      await p.getByText('Admonition blocks', { exact: true }).first().waitFor();
+      await p.getByText('stale', { exact: true }).first().waitFor();
+    } },
+  { name: 'notifications', wait: false, title: 'Notification destinations', caption: 'A disabled demo webhook destination, configured without external delivery.',
+    go: async (p) => {
+      await p.goto('/#/settings');
+      await p.getByRole('heading', { name: 'Demo alerts', exact: true }).waitFor();
+      await p.locator('.notification-destination').first().evaluate(el => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 116));
+    } },
+  { name: 'context', wait: false, title: 'Near compaction', caption: 'The payments worker is at 92 percent context fill.',
+    go: async (p) => {
+      await p.waitForFunction(async () => (await (await fetch('/v1/sessions')).json()).sessions.some(s => s.context_pct >= 92));
+      const data = await api(p, '/v1/sessions');
+      const session = data.sessions.find(s => s.context_pct >= 92);
+      await p.goto('/#/sessions/' + session.lane_id);
+      await p.locator('.page-head h1').filter({ hasText: session.title }).waitFor();
+    } },
+  { name: 'nested', wait: false, title: 'A nested session', caption: 'An observed inventory helper links back to its managed parent.',
+    go: async (p) => {
+      const data = await api(p, '/v1/sessions');
+      const session = data.sessions.find(s => s.parent_lane_id);
+      if (!session) throw new Error('nested helper missing');
+      await p.goto('/#/sessions/' + session.lane_id);
+      await p.locator('.page-head h1').filter({ hasText: session.title }).waitFor();
+    } },
+  { name: 'teams', wait: false, title: 'Workers and reviewers', caption: 'A reviewer of the other provider is linked to the worker it reviews.',
+    go: async (p) => {
+      await p.waitForFunction(async () => (await (await fetch('/v1/sessions')).json()).sessions.some(s => s.for_lane && s.state !== 'ended'), null, { timeout: 120000 });
+      await sessionsAs(p, 'radar');
+      await p.locator('[data-display=teams]').evaluate(button => {
+        if (button.getAttribute('aria-pressed') !== 'true') button.click();
+      });
+      await p.waitForFunction(() => Number(document.querySelector('.radar-scope')?.dataset.teamLinks) > 0);
+    } },
+  { name: 'radio', wait: false, title: 'Radio traffic', caption: 'Messages between the coordinator, workers and reviewer appear live on the radar.',
+    go: (p) => sessionsAs(p, 'radar'),
+    ready: (p) => p.locator('[data-radio]').first().waitFor({ state: 'attached', timeout: 120000 }) },
   { name: 'sessions', title: 'Every session, live', caption: 'Twenty-odd Claude Code and Codex sessions across six machines, each with its state, project, branch and context use.', go: (p) => sessionsAs(p, 'list') },
   { name: 'radar', title: 'The radar', caption: 'Every session on a radar: a sector per machine, and closer to the centre as its work gets done.', go: (p) => sessionsAs(p, 'radar'), wait: 3000 },
   { name: 'machines', title: 'The fleet', caption: 'Six machines, Linux and macOS, with their load, memory, worker caps and the sessions on each.', go: (p) => p.goto('/#/machines') },
@@ -367,7 +424,8 @@ async function shoot(browser, state, info, scenes, scheme, opts, index, withFfmp
       if (opts.only && !opts.only.has(scene.name)) continue;
       try {
         await scene.go(page, f);
-        await quiet(page, scene.wait || 2000);
+        if (scene.wait !== false) await quiet(page, scene.wait || 2000);
+        if (scene.ready) await scene.ready(page, f);
         const id = `${scene.name}-${size.suffix}${variant(scheme)}`;
         const png = path.join(dir, `${id}.png`);
         await page.screenshot({ path: png });
@@ -469,9 +527,16 @@ async function main() {
   const index = [];
   try {
     const state = await signedInState(browser, demo.info);
-    // The scenario settles: every session started, the request escalated, the approval asked, the short sessions
-    // ended.
-    await sleep(75_000);
+    // Wait for the story's observable facts, rather than a fixed startup delay.
+    const settled = await browser.newContext({ baseURL: demo.info.url, storageState: state });
+    const probe = await settled.newPage();
+    await probe.goto('/#/');
+    await probe.waitForFunction(async () => {
+      const { sessions } = await (await fetch('/v1/sessions')).json();
+      return sessions.some(s => s.parent_lane_id) && sessions.some(s => s.for_lane && s.state !== 'ended') &&
+        sessions.some(s => s.context_pct >= 92) && !sessions.some(s => s.state === 'starting' || s.state === 'pending');
+    }, null, { timeout: 120000 });
+    await settled.close();
     for (const scheme of opts.schemes) {
       if (opts.shots) {
         console.log(`screenshots, ${scheme}`);

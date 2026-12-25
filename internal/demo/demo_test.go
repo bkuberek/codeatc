@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/demo/actor"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
@@ -133,6 +136,9 @@ func TestTheTrackersParse(t *testing.T) {
 				}
 			}
 		case "files":
+			if p.Slug == "quill" {
+				continue
+			} // The ledger is verified against real local Git below.
 			if len(files) != len(p.Items) {
 				t.Errorf("%s: %d task files for %d items", p.Slug, len(files), len(p.Items))
 			}
@@ -204,6 +210,20 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 	defer cancel()
 	ready := make(chan Info, 1)
 	done := make(chan error, 1)
+	stopped := false
+	t.Cleanup(func() {
+		cancel()
+		if !stopped {
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Errorf("demo cleanup: %v", err)
+				}
+			case <-time.After(time.Minute):
+				t.Error("demo cleanup did not finish")
+			}
+		}
+	})
 	steps := newStepLog()
 	go func() {
 		done <- Run(ctx, Options{Dir: dir, Listen: listen, Ready: func(i Info) { ready <- i }, Progress: steps.add})
@@ -212,6 +232,7 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 	select {
 	case info = <-ready:
 	case err := <-done:
+		stopped = true
 		t.Fatalf("the demo stopped before it was ready: %v\n%s", err, steps)
 	case <-time.After(3 * time.Minute):
 		t.Fatalf("the demo was not ready within 3 minutes\n%s", steps)
@@ -268,6 +289,78 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 		}
 		time.Sleep(500 * time.Millisecond)
 	}
+	// The new fleet facts survive the real discovery/upload path.
+	featureDeadline := time.Now().Add(100 * time.Second)
+	for {
+		var list struct {
+			Sessions []struct {
+				Parent  *string  `json:"parent_lane_id"`
+				ForLane string   `json:"for_lane"`
+				Context *float64 `json:"context_pct"`
+			} `json:"sessions"`
+		}
+		if err := owner.call(ctx, http.MethodGet, "/v1/sessions", nil, &list); err != nil {
+			t.Fatal(err)
+		}
+		nested, reviewer, contextFull := false, false, false
+		for _, s := range list.Sessions {
+			nested = nested || (s.Parent != nil && *s.Parent != "")
+			reviewer = reviewer || s.ForLane != ""
+			contextFull = contextFull || (s.Context != nil && *s.Context >= 92 && *s.Context < 100)
+		}
+		if nested && reviewer && contextFull {
+			break
+		}
+		if time.Now().After(featureDeadline) {
+			t.Fatalf("feature facts: nested=%v reviewer=%v context=%v", nested, reviewer, contextFull)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+	queueDeadline := time.Now().Add(10 * time.Second)
+	for {
+		var queue protocol.QueueReply
+		if err := owner.call(ctx, http.MethodGet, "/v1/launch-queue", nil, &queue); err != nil {
+			t.Fatal(err)
+		}
+		if len(queue.Entries) != 1 || queue.Entries[0].Machine != "kepler" || queue.Entries[0].RequestedByKind != "session" {
+			t.Fatalf("queued launch: %+v", queue)
+		}
+		if slices.ContainsFunc(queue.Entries[0].LastReasons, func(block protocol.LaunchBlock) bool { return block.Code == protocol.BlockProjectPolicy }) {
+			break
+		}
+		if time.Now().After(queueDeadline) {
+			t.Fatal("the queued launch has no ground stop reason")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	var projects struct {
+		Projects []struct {
+			Slug   string `json:"slug"`
+			Paused bool   `json:"paused"`
+		} `json:"projects"`
+	}
+	if err := owner.call(ctx, http.MethodGet, "/v1/projects", nil, &projects); err != nil {
+		t.Fatal(err)
+	}
+	paused := false
+	for _, project := range projects.Projects {
+		paused = paused || project.Slug == "quill" && project.Paused
+	}
+	if !paused {
+		t.Error("Quill has no ground stop")
+	}
+	var notifications struct {
+		Destinations []struct {
+			Label   string `json:"label"`
+			Enabled bool   `json:"enabled"`
+		} `json:"destinations"`
+	}
+	if err := owner.call(ctx, http.MethodGet, "/v1/notifications", nil, &notifications); err != nil {
+		t.Fatal(err)
+	}
+	if len(notifications.Destinations) != 1 || notifications.Destinations[0].Label != "Demo alerts" || notifications.Destinations[0].Enabled {
+		t.Fatalf("notification destination: %+v", notifications)
+	}
 	// The history is there: 30 days of usage for the stats.
 	var history json.RawMessage
 	if err := owner.call(ctx, http.MethodGet, "/v1/usage/history", nil, &history); err != nil || len(history) < 100 {
@@ -277,6 +370,7 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 	cancel()
 	select {
 	case err := <-done:
+		stopped = true
 		if err != nil {
 			t.Fatalf("the demo stopped with %v", err)
 		}
@@ -342,4 +436,122 @@ func (l *stepLog) String() string {
 	}
 	fmt.Fprintf(&b, "still waiting for: %s (for %.1fs)", l.steps[len(l.steps)-1], (time.Since(l.start) - l.at[len(l.at)-1]).Seconds())
 	return b.String()
+}
+
+func TestLedgerShowsLanesAndStaleReviewedHead(t *testing.T) {
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 22, 12, 0, 0, 0, time.UTC)
+	git, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writeTree(dir, map[string]string{"tasks/ledger.md": quillLedger("HEAD")}); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"init", "-q", "-b", "main"}, {"add", "-A"}, {"commit", "-q", "-m", "Initial ledger"}} {
+		if err := gitRun(t.Context(), git, dir, now, args...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := seedLedger(t.Context(), git, dir, now); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := work.NewReader(protocol.WorkRead{Kind: "files", Ref: "tasks/ledger.md", Config: []byte(`{"layout":"table"}`), CheckoutPath: dir,
+		DefaultRepository: "quill", Repositories: []protocol.WorkRepository{{Slug: "quill", CheckoutPath: dir, DefaultBranch: "main"}}}, work.Env{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"Q-5", "Q-7", "Q-8", "Q-9"} {
+		item, err := reader.Item(t.Context(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if id == "Q-8" && (item.Head == nil || !item.Head.Stale || item.Head.Branch != "demo/admonitions") {
+			t.Fatalf("reviewed head: %+v", item.Head)
+		}
+		if id == "Q-7" && item.Assignee != "Search" {
+			t.Fatalf("search lane: %+v", item)
+		}
+		if id == "Q-8" && item.Assignee != "Publishing" {
+			t.Fatalf("publishing lane: %+v", item)
+		}
+	}
+}
+
+func TestObservedHelperTakesConsoleAssignment(t *testing.T) {
+	parent, assigned := protocol.NewULID(), protocol.NewULID()
+	helper := &liveRow{row: protocol.SessionRow{Kind: protocol.KindObserved, PID: 42, ProcessStartedAt: 1234, ParentLaneID: parent}}
+	managed := &liveRow{row: protocol.SessionRow{Kind: protocol.KindManaged, PID: 43, ProcessStartedAt: 1234}}
+	s := &source{rows: map[string]*liveRow{"helper": helper, "managed": managed}}
+	if events := s.usageSession(helper, time.Now(), true); len(events) != 0 {
+		t.Fatal("unassigned helper emitted usage")
+	}
+	s.AssignLanes([]protocol.LaneAssignment{{PID: 42, ProcessStartedAt: 1234, LaneID: assigned, Generation: 1}, {PID: 43, ProcessStartedAt: 1234, LaneID: protocol.NewULID(), Generation: 2}})
+	if s.rows[assigned] != helper || s.rows["helper"] != nil || helper.row.ParentLaneID != parent || string(helper.row.LaneID) != assigned {
+		t.Fatal("observed identity or parent lost")
+	}
+	if managed.row.Generation != 0 || s.rows["managed"] != managed {
+		t.Fatal("managed identity changed")
+	}
+}
+
+func TestNearCompactionContextRemainsBounded(t *testing.T) {
+	s := &source{}
+	window := contextWindow(protocol.ProviderClaude)
+	r := &liveRow{row: protocol.SessionRow{LaneID: protocol.NullString(protocol.NewULID()), Provider: protocol.ProviderClaude, Generation: 1}, contextBase: window * 92 / 100, usage: usageCounters{Input: 1}}
+	for _, cache := range []int64{0, window * 100} {
+		r.usage.CacheRead = cache
+		events := s.usageSession(r, time.Now(), true)
+		if len(events) != 1 {
+			t.Fatalf("usage events: %d", len(events))
+		}
+		data := events[0].Data.(protocol.UsageSession)
+		if *data.ContextPct < 92 || *data.ContextPct >= 100 || *data.ContextUsedTokens >= window {
+			t.Fatalf("context escaped bounds: %v", *data.ContextPct)
+		}
+	}
+}
+
+// journalCheck enforces the upload contract before a heartbeat can mask a bad event.
+type journalCheck struct {
+	daemon.Host
+	t      *testing.T
+	events []protocol.Event
+}
+
+func (h *journalCheck) Emit(_ context.Context, spec daemon.EventSpec) (protocol.Event, error) {
+	raw, err := json.Marshal(spec.Data)
+	if err != nil {
+		return protocol.Event{}, err
+	}
+	event := protocol.Event{ID: protocol.NewULID(), Seq: int64(len(h.events) + 1), Type: spec.Type, OccurredAt: spec.At.UnixMilli(), LaneID: protocol.NullString(spec.LaneID), Generation: spec.Generation, Data: raw}
+	if err := event.ValidateUpload(); err != nil {
+		h.t.Error(err)
+		return event, err
+	}
+	h.events = append(h.events, event)
+	return event, nil
+}
+
+func (h *journalCheck) Logger() *slog.Logger { return slog.New(slog.DiscardHandler) }
+
+func TestObservedHelperJournalsBeforeAndAfterAssignment(t *testing.T) {
+	trueBin, err := exec.LookPath("true")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	helper := &liveRow{row: protocol.SessionRow{Kind: protocol.KindObserved, Generation: 1, Provider: protocol.ProviderCodex,
+		PID: os.Getpid(), ProcessStartedAt: now.UnixMilli(), State: protocol.StateIdle, StateAt: now.UnixMilli(),
+		TmuxConsole: true, TmuxTarget: "helper:0.0"}}
+	source := newSource("alpha", trueBin, "unused", nil)
+	source.rows["helper"] = helper
+	host := &journalCheck{t: t}
+	source.cycle(t.Context(), host)
+	assigned := protocol.NewULID()
+	source.AssignLanes([]protocol.LaneAssignment{{PID: helper.row.PID, ProcessStartedAt: helper.row.ProcessStartedAt, LaneID: assigned, Generation: 1}})
+	source.cycle(t.Context(), host)
+	if len(host.events) != 2 || host.events[0].Generation != 0 || host.events[0].LaneID != "" || string(host.events[1].LaneID) != assigned || host.events[1].Generation != 1 {
+		t.Fatalf("unexpected journal envelopes: %+v", host.events)
+	}
 }
