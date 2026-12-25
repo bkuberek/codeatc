@@ -37,7 +37,7 @@ Shared migration 0031 widens the `CHECK` for all four API kinds. Each kind has a
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
-| `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
+| `project` | `github`, `linear` | GitHub: optional Projects v2 reference `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`; without it, read repository issues. Linear: optional project UUID; without it, read the whole team |
 | `url` | API trackers | Exact HTTPS API base, validated per kind; GitHub defaults to `https://api.github.com`, Linear to `https://api.linear.app` |
 | `deployment` | `jira` | Deployment mode: `cloud` or `data_center` |
 | `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
