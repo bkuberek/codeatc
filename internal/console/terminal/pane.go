@@ -600,6 +600,9 @@ func (m *Module) clearInput(w http.ResponseWriter, r *http.Request, _ console.Ow
 
 // ClearInput shares the pane relay and observed-session confirmation with Type.
 func (m *Module) ClearInput(ctx context.Context, laneID string, observedConfirmed bool) (string, error) {
+	if !console.ClearInputEnabled {
+		return "", protocol.NewError(protocol.CodeFeatureDisabled, "Clear input is not available in this release")
+	}
 	s, machine, err := m.viewable(ctx, laneID, "")
 	if err != nil {
 		return "", err

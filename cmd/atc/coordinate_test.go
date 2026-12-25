@@ -133,6 +133,10 @@ func startCoordLabd(t *testing.T) *coordLabd {
 			})
 			return
 		}
+		if in.Clear {
+			protocol.WriteError(w, protocol.NewError(protocol.CodeFeatureDisabled, "Clear input is not available in this release"))
+			return
+		}
 		if in.Command == protocol.CommandClear {
 			protocol.WriteError(w, protocol.NewError(protocol.CodeBusy, "lane:%s is working, not at its prompt: try once the worker is idle", in.LaneID))
 			return
@@ -537,12 +541,16 @@ func TestProjectTextShowsReviewPolicy(t *testing.T) {
 func TestClearWorkerInputCLI(t *testing.T) {
 	f := startCoordLabd(t)
 	status, stdout, stderr := atc("command", "alpha-worker-1", "--clear")
-	if status != 0 || !strings.Contains(stdout, "old draft") {
+	if status != exitFailure || !strings.Contains(stderr, "Clear input is not available in this release") {
 		t.Fatalf("status=%d out=%s err=%s", status, stdout, stderr)
+	}
+	answers := mcpRun(t, `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"atc_command","arguments":{"lane_id":"alpha-worker-1","clear":true}}}`)
+	if text, isError := toolText(t, answers[0]); !isError || !strings.Contains(text, "Clear input is not available in this release") {
+		t.Fatalf("MCP clear refusal: %v %q", isError, text)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.commands) != 1 || !f.commands[0].Clear || f.commands[0].Command != "" {
+	if len(f.commands) != 2 || !f.commands[0].Clear || f.commands[0].Command != "" {
 		t.Fatalf("commands=%+v", f.commands)
 	}
 	for _, args := range [][]string{{"command", "alpha-worker-1", "--clear", "/compact"}, {"command", "alpha-worker-1", "--clear", "--when-idle"}} {

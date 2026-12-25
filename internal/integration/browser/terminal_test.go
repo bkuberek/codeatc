@@ -204,8 +204,18 @@ func TestTheTerminalPageInABrowser(t *testing.T) {
 		for _, scheme := range []string{"light", "dark"} {
 			t.Run(size+"-"+scheme, func(t *testing.T) {
 				p := w.openTerminalPage(t, path, size, scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+				p.navigate(w.base + "/#/sessions/" + w.session.LaneID)
+				p.waitFor(`document.querySelector('.btn-row a[href*="/terminal?lane="]')`)
+				if got := p.read(`String(!!document.querySelector('[aria-label="Clear input"]'))`); got != "false" {
+					t.Fatal("session page shows disabled Clear input")
+				}
+				p.shoot("clear-disabled-session")
 				p.navigate(page)
 				p.waitFor(`document.querySelector('.term-keys') && document.querySelector('.term-title').textContent.includes('beta')`)
+				if got := p.read(`String(!!document.querySelector('[aria-label="Clear input"]'))`); got != "false" {
+					t.Fatal("terminal page shows disabled Clear input")
+				}
+				p.shoot("clear-disabled-terminal")
 				keys := p.read(keyBar)
 				if !strings.Contains(keys, "Enter,Copy,Paste") {
 					t.Errorf("the key bar = %s, want Copy then Paste after Enter", keys)

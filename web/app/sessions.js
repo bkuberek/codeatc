@@ -311,7 +311,7 @@
   }
 
   function radarActions(session) {
-    var allowed = root.LabRadar.sessionActions(session, typeof API.clearInput === 'function'), actions = [];
+    var allowed = root.LabRadar.sessionActions(session, session.clear_input === true && typeof API.clearInput === 'function'), actions = [];
     if (allowed.message) actions.push(UI.action('button', { class: 'btn small', type: 'button', text: 'Message',
       onclick: function () { messageDialog('lane:' + session.lane_id, U.sessionName(session)); } }));
     if (allowed.terminal) actions.push(UI.action('a', { class: 'btn small', text: 'Terminal', href: U.sessionTerminalHref(session) }));
@@ -677,7 +677,7 @@
       if (canAttach(s)) {
         actions.appendChild(UI.action('a', { class: 'btn primary', href: U.sessionTerminalHref(s), text: 'Terminal' }));
         actions.appendChild(UI.action('a', { class: 'btn', href: U.sessionPaneHref(s), text: 'Pane view' }));
-        actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Clear input', onclick: function () {
+        if (s.clear_input === true) actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Clear input', onclick: function () {
           UI.clearInputDialog(s);
         } }));
       }

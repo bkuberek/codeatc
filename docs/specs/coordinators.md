@@ -289,6 +289,8 @@ A newly pending approval creates notification jobs in its transaction. The foreg
 
 ## Clearing a worker's input
 
+Clear input is off in v0.13.0 while X6 review remains open. The console release switch defaults to off: clear requests return HTTP `409` with code `feature_disabled` and message "Clear input is not available in this release", before opening a pane or sending any keys. Session payloads expose `clear_input: false`; the session page, terminal page, and radar card omit Clear input controls. CLI `--clear` and MCP `clear: true` report the refusal. The guarded implementation and direct tmux tests remain for a later release to enable after review.
+
 `atc command <worker> --clear` and `atc_command {lane_id, clear: true}` clear a worker's unsent input, independently of the `/clear` conversation command. They take no command, instructions, `when_idle`, or timeout. The same coordinator, project, worker, autonomy, pause, and hands-off checks as `atc_command` apply. Clearing the coordinator itself is refused. Only an idle worker qualifies. The guarded clear path and its truncated `cleared` reply are defined in [terminal.md](./terminal.md#clear-input); it never sends Enter or changes the generation.
 
 ### GitHub brief fragment (E1)
