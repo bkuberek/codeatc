@@ -158,6 +158,7 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Machine(protocol.PatternLabSwitch, m.postLabSwitch)
 
 	m.term.SetQueueLaunch(m.browserQueueLaunch)
+	m.term.SetLaunchLimits(m.launchLimits)
 	r.Owner("GET /v1/launch-queue", m.listQueue)
 	r.Owner("DELETE /v1/launch-queue/{queue_id}", m.deleteQueue)
 	r.Machine(protocol.PatternLabQueue, m.postLabQueue)

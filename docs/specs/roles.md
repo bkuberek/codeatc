@@ -149,6 +149,8 @@ A role session launches nothing: `atc_launch`, `atc_relaunch` and `atc_stop` are
 
 ## Limits
 
+The final `max_sessions` check reads the role and counts its live sessions inside the serialized launch or relaunch transaction, including owner starts and approval decisions. Concurrent starts cannot both take its last slot.
+
 **Role sessions do not count against `max_workers` (R1);** each role has its own `max_sessions`. A coordinator's `atc_launch {role}` is checked, in this order, each refused `429 limit_reached` with a reason:
 
 1. The machine is one of the project's `allowed_machine_ids`.

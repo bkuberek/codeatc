@@ -49,7 +49,11 @@ func OwnerSafety(override bool) Safety {
 // launches_per_hour, the subscription ceiling) are its policy for coordinators, not a safety of the machine, and are
 // not here either. The settings come from the store's memory.
 func (m *Module) MachineSafeties(ctx context.Context, machine store.Machine, project store.Project, role string) ([]protocol.LaunchBlock, error) {
-	st := m.routes.Store()
+	return m.MachineSafetiesWith(ctx, m.routes.Store().Queries, machine, project, role)
+}
+
+// MachineSafetiesWith reads counts using the caller's transaction.
+func (m *Module) MachineSafetiesWith(ctx context.Context, st *store.Queries, machine store.Machine, project store.Project, role string) ([]protocol.LaunchBlock, error) {
 	settings, err := st.GetSettings(ctx)
 	if err != nil {
 		return nil, err
@@ -125,6 +129,10 @@ func onlyPolicy(blocks []protocol.LaunchBlock) bool {
 // 409 launch_blocked naming each one, unless the request asked to launch over them, which a machine whose atcd does
 // not name the owner_override feature cannot do: an older atcd would leave the launch pending until it expired.
 func (m *Module) guard(ctx context.Context, safety Safety, machine store.Machine, project store.Project, role string) ([]protocol.LaunchBlock, error) {
+	return m.guardWith(ctx, m.routes.Store().Queries, safety, machine, project, role)
+}
+
+func (m *Module) guardWith(ctx context.Context, q *store.Queries, safety Safety, machine store.Machine, project store.Project, role string) ([]protocol.LaunchBlock, error) {
 	if safety == SafetyUnchecked {
 		return nil, nil
 	}
@@ -133,7 +141,7 @@ func (m *Module) guard(ctx context.Context, safety Safety, machine store.Machine
 		err.Detail.Blocks = []protocol.LaunchBlock{{Code: protocol.BlockUnreachable, Message: machine.Name + " is unreachable"}}
 		return nil, err
 	}
-	blocks, err := m.MachineSafeties(ctx, machine, project, role)
+	blocks, err := m.MachineSafetiesWith(ctx, q, machine, project, role)
 	if err != nil || len(blocks) == 0 {
 		return nil, err
 	}
@@ -167,7 +175,7 @@ func formatGiB(n int64) string {
 }
 
 // machineNames is the names of machines by ID, in order, for a message.
-func machineNames(ctx context.Context, st *store.Store, ids []string) (string, error) {
+func machineNames(ctx context.Context, st *store.Queries, ids []string) (string, error) {
 	if len(ids) == 0 {
 		return "no machine", nil
 	}

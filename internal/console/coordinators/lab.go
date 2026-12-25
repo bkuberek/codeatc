@@ -182,13 +182,13 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if err := m.term.CheckOptions(ctx, in.Options(), in.Provider, target, p, true); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := m.checkLimits(ctx, p, target, in.Provider); err != nil {
-		return protocol.LabLaunchReply{}, err
-	}
 	if err := terminal.ValidateIssue(p.TrackerKind, in.IssueRef); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
+		if err := m.checkLimits(ctx, p, target, in.Provider); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}
 	launched, err := m.term.Launch(ctx, workerRequest(p, target, c.session.LaneID, in), c.actor(m.owner))

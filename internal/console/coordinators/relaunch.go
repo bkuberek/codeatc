@@ -110,10 +110,10 @@ func (m *Module) coordinatorRelaunch(ctx context.Context, c caller, in protocol.
 	if err := m.term.CheckOptions(ctx, opts, target.Provider, host, p, true); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := m.checkLimits(ctx, p, host, target.Provider); err != nil {
-		return protocol.LabLaunchReply{}, err
-	}
 	if p.Autonomy == store.AutonomySupervised {
+		if err := m.checkLimits(ctx, p, host, target.Provider); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 		return m.requestRelaunchApproval(ctx, p, host, c.session, target, in, opts)
 	}
 	s, err := m.term.Relaunch(ctx, target.LaneID, terminal.RelaunchRequest{
@@ -270,13 +270,6 @@ func (m *Module) approveRelaunch(ctx context.Context, a store.Approval, by, note
 		decision.Relaunch = &store.Relaunch{LaneID: lane.LaneID}
 		decided, s, err := m.st.DecideApproval(ctx, a.ID, decision)
 		return s, decided, err
-	}
-	target, err := m.machine(ctx, req.MachineID)
-	if err != nil {
-		return nil, a, err
-	}
-	if err := m.checkLimits(ctx, p, target, req.Provider); err != nil {
-		return nil, a, err
 	}
 	prepared, err := m.term.PrepareRelaunch(ctx, lane.LaneID, terminal.RelaunchRequest{
 		Resume: req.Resume, Prompt: req.Prompt, ExpiresInMs: req.ExpiresInMs, LaunchID: a.LaunchID, CoordinatorScope: true,

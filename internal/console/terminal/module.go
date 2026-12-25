@@ -20,8 +20,9 @@ import (
 
 // Module is the terminal feature. Build one with New and list it among the console's modules.
 type Module struct {
-	queueLaunch func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)
-	expiries    chan store.Terminal
+	launchLimits func(context.Context, *store.Queries, store.Project, store.Machine, string, string, bool) error
+	queueLaunch  func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)
+	expiries     chan store.Terminal
 
 	opts options
 
@@ -169,4 +170,9 @@ func clearDeadlines(w http.ResponseWriter) {
 // SetQueueLaunch connects the coordinators queue to the browser launch route during registration.
 func (m *Module) SetQueueLaunch(fn func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)) {
 	m.queueLaunch = fn
+}
+
+// SetLaunchLimits installs the project and role policy checked inside every launch transaction.
+func (m *Module) SetLaunchLimits(fn func(context.Context, *store.Queries, store.Project, store.Machine, string, string, bool) error) {
+	m.launchLimits = fn
 }

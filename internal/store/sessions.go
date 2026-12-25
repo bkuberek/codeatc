@@ -424,6 +424,9 @@ func nonNil(s []string) []string {
 
 // LaunchRequest is a managed launch the console accepts.
 type LaunchRequest struct {
+	// Check runs after idempotency under the write lock, before any launch writes.
+	Check func(context.Context, *Queries, *LaunchRequest) error
+
 	// QueueID permits only the runner to consume a launch ID reserved by this queued entry.
 	QueueID           string
 	LaneID            string // generated when empty
@@ -517,6 +520,11 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 		if err := q.checkSessionRole(ctx, r.Role, r.ProjectID); err != nil {
 			return err
 		}
+		if r.Check != nil {
+			if err := r.Check(ctx, q, &r); err != nil {
+				return err
+			}
+		}
 		src := r.Handle
 		if src.Role == "" {
 			src.Role = r.Role
@@ -601,6 +609,9 @@ func addOverride(data map[string]any, override bool, overridden []protocol.Launc
 // provider's resume flag (StartResume) or without it (StartRelaunch). The lane
 // goes back to pending with a new launch ID.
 type Relaunch struct {
+	// Check runs under the write lock before the next generation is written.
+	Check func(context.Context, *Queries, *Relaunch) error
+
 	LaneID      string
 	LaunchID    string
 	Reason      string // StartResume or StartRelaunch
@@ -649,6 +660,11 @@ func (q *Queries) RelaunchSession(ctx context.Context, r Relaunch) (Session, err
 		}
 		if expires <= now || expires > now+MaxLaunchTTL.Milliseconds() {
 			return invalid("launch expiry must be within the next %s", MaxLaunchTTL)
+		}
+		if r.Check != nil {
+			if err := r.Check(ctx, q, &r); err != nil {
+				return err
+			}
 		}
 		gen := s.Generation + 1
 		out, err = queryOne[Session](ctx, q.db, `
