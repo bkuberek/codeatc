@@ -69,6 +69,7 @@ type hub struct {
 	names     map[string]string
 	pending   map[string]chan protocol.Frame
 	nextReq   int
+	lastHints string
 	last      []byte
 	retry     *time.Timer
 	statusNow string
@@ -191,7 +192,7 @@ func (h *hub) start(ctx context.Context) {
 		h.later()
 		return
 	}
-	h.rel, h.reading = rel, true
+	h.rel, h.reading, h.lastHints = rel, true, ""
 	h.mu.Unlock()
 	h.broadcast()
 	if err := h.m.poke(context.WithoutCancel(ctx), t.machine.ID); err != nil {
@@ -224,6 +225,7 @@ func (h *hub) run(rel *relay, t target) {
 			h.mu.Unlock()
 			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, &f, nil)
 			h.broadcast()
+			h.updateBranches(context.Background())
 		case protocol.ErrorFrame:
 			if f.ReqID != "" {
 				h.answer(f.ReqID, f)
@@ -272,7 +274,12 @@ func (h *hub) refresh(ctx context.Context) bool {
 	h.mu.Lock()
 	rel := h.rel
 	h.mu.Unlock()
-	return rel != nil && rel.isOpen() && rel.send(ctx, protocol.NewRefresh()) == nil
+	if rel == nil || !rel.isOpen() {
+		return false
+	}
+	frame := protocol.NewRefresh()
+	frame.Branches = h.branchHints()
+	return rel.send(ctx, frame) == nil
 }
 
 // item reads one item through the relay.
@@ -358,6 +365,7 @@ func (h *hub) loadSessions(ctx context.Context, force bool) error {
 	}
 	h.sessions, h.requests, h.names, h.statusNow = sessions, requests, names, status
 	h.mu.Unlock()
+	h.updateBranches(ctx)
 	return nil
 }
 
@@ -491,4 +499,66 @@ func machineStatus(m store.Machine) string {
 		return "online"
 	}
 	return "offline"
+}
+
+// branchHints reuses the view's join and session batch; it adds no per-item queries.
+func (h *hub) branchHints() []protocol.WorkBranch {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	hints := []protocol.WorkBranch{}
+	if h.snapshot == nil {
+		return hints
+	}
+	views, _ := join(h.snapshot.Items, h.sessions, h.names)
+	byLane := map[string]store.Session{}
+	for _, s := range h.sessions {
+		byLane[s.LaneID] = s
+	}
+	for _, item := range views {
+		var newest store.Session
+		found := false
+		for _, joined := range item.Sessions {
+			s := byLane[joined.LaneID]
+			if deref(s.Branch) == "" {
+				continue
+			}
+			if !found || deref(s.WorkAt) > deref(newest.WorkAt) || deref(s.WorkAt) == deref(newest.WorkAt) && (s.CreatedAt > newest.CreatedAt || s.CreatedAt == newest.CreatedAt && s.LaneID > newest.LaneID) {
+				newest, found = s, true
+			}
+		}
+		if !found {
+			continue
+		}
+		var launch protocol.LaunchItem
+		_ = json.Unmarshal(newest.LaunchSpec, &launch)
+		hint := protocol.WorkBranch{ItemID: item.ID, Branch: deref(newest.Branch), Repository: launch.Project.Repository}
+		if hint.Validate() == nil {
+			hints = append(hints, hint)
+		}
+		if len(hints) == protocol.MaxWorkItems {
+			break
+		}
+	}
+	return hints
+}
+
+// updateBranches sends only changed hints, avoiding snapshot/refresh feedback loops.
+func (h *hub) updateBranches(ctx context.Context) {
+	hints := h.branchHints()
+	raw, _ := json.Marshal(hints)
+	h.mu.Lock()
+	rel := h.rel
+	if rel == nil || !rel.isOpen() || string(raw) == h.lastHints {
+		h.mu.Unlock()
+		return
+	}
+	h.lastHints = string(raw)
+	h.mu.Unlock()
+	frame := protocol.NewRefresh()
+	frame.Branches = hints
+	if err := rel.send(ctx, frame); err != nil {
+		h.mu.Lock()
+		h.lastHints = ""
+		h.mu.Unlock()
+	}
 }

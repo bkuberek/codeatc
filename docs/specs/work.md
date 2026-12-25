@@ -64,12 +64,23 @@ Every reader returns the same shape. The console never stores it: it lives in `a
 | `outside` | `[{"who", "what"}]`: what the item waits on outside the tracker, from a `the <who>: <what>` entry that names no owner item ("the native reviewer: round 9", "the owner: restart the build machine"); at most 10, `who` at most 64 bytes and `what` at most 200 |
 | `unresolved` | What a task file's item waits on that the reader cannot place: a name no item has, or text in no form it knows; at most 10 of 200 bytes. The view shows them as a note, never as a count |
 | `progress` | `{done, total}` of a task file's checklist |
+| `head` | The optional head object described in [Head commit and stale review](#head-commit-and-stale-review) |
 | `path` | A task file's path relative to the tracker's root (release F2), which the card and the detail link to in the Files view ([files.md](./files.md#links)); absent for Beads |
 | `created_at`, `updated_at`, `closed_at` | Epoch milliseconds, when the tracker says |
 | `body` | Markdown, at most 64 KiB, only in one item's detail, never in a snapshot |
 | `checklist` | `[{"text", "done"}]`, at most 200, only in one item's detail |
 
 A snapshot holds at most 2,000 items, and its frame fits one relay message (1 MiB). A tracker with more keeps every item that is not `done` or `canceled` first, then the most recently closed, and says how many it dropped (`dropped`); the view says so. Beads issues closed more than 14 days ago are not read at all. Task files carry no close time: a done record stays in the snapshot, and the board shows the most recent ones ([The Work view](#the-work-view)).
+
+## Head commit and stale review
+
+A card, list row, radar card, and item sheet show the head commit when known, shortened to 12 characters with the full value in its tooltip. A ledger's `Head` column wins: a hexadecimal commit ID of 7 to 64 characters, optionally `branch@commit`; separate `Branch` and `Base` columns name the branch (when Head does not name one) and base branch. Markdown code and emphasis around these values are ignored. A malformed Head is omitted. Without a recorded head, use the tip of the newest associated session's branch (latest work report, then creation time, then lane ID); the existing session-to-item join rules still decide association. With no associated session, a ledger Branch can supply its tip. An owner item has no head.
+
+The item's `head` is an optional object: `commit`, `source` (`ledger` or `branch`), `branch`, `tip`, `base`, `base_tip`, `stale`, and `reason`. The branch's repository comes from its session's last launch, else the tracker's repository root, else the project's home repository. Only local refs in that repository's checkout on the tracker machine count; no fetch, remote call, checkout, or worktree mutation occurs. A missing branch, non-Git root, unavailable object, old daemon, or failed Git read leaves the unknown fields absent and never claims the head is fresh.
+
+A head is **stale** only while the item's declared state is `ready`, `approved`, or `approved on condition`: its recorded commit is no longer the branch tip, or the current base tip is not an ancestor of that commit. The base is the ledger Base column when supplied, otherwise the repository's configured default branch. The local default branch is preferred, with its locally available `origin` tracking ref as fallback. The badge says **stale** with a tooltip naming the branch-tip or base change; the sheet shows that explanation next to the head. A branch-derived head follows its current tip and can still be stale against its base. Other states show the head without a stale badge. A stale badge is evidence about local refs, not a review decision or a tracker edit.
+
+The console sends item/branch/repository hints in the work relay's `refresh` frame, initially after the first snapshot and again when the associated sessions change. Hints use the existing batched session read, add no database query per item, and contain at most 2,000 entries. A Git-aware reader augments both snapshots and item results. While the relay is open, each tracker read runs at most one bounded `git for-each-ref` per relevant checkout, then at most 128 distinct ancestry comparisons, cached within that read. Commands share the read's 30-second deadline; each command has a 2-second timeout and bounded output. Comparisons past the budget remain unknown. Git results are reread even when the tracker file's parse is cached, and are part of the snapshot hash. The normal 5-second interval, refresh throttling, and 30-second idle close apply. Resolving a relay target reads the repository list and each repository's checkout path once; subsequent head reads reuse those roots and add no database reads. Nobody looking means no background Git scan and no stored item or commit data.
 
 ## Reading
 
@@ -97,7 +108,7 @@ Frames, besides the relay's common `ack`, `error` and `exit`:
 
 | Direction | `type` | Fields |
 |---|---|---|
-| Console to `atcd` | `refresh` | none |
+| Console to `atcd` | `refresh` | optional `branches`: item ID, branch, and repository slug hints |
 | Console to `atcd` | `item` | `req_id`, `id` |
 | `atcd` to console | `work_snapshot` | `at_ms`, `items` (without `body` and `checklist`), `dropped`, `states` (`[{"label", "state", "count"}]`, every state label the read saw with its category, for Settings) |
 | `atcd` to console | `item_result` | `req_id`, `item` (with `body` and `checklist`) |

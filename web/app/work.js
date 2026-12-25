@@ -365,7 +365,16 @@
   // unblocksText is an owner item's count of the items waiting on it.
   function unblocksText(n) { return n === 1 ? 'unblocks 1 item' : 'unblocks ' + n + ' items'; }
 
-  var X = {
+  // headText keeps the full commit in the tooltip and never describes unknown refs as fresh.
+  function headText(item) {
+    var head = item && item.head;
+    if (!head || !/^[a-f0-9]{7,64}$/i.test(head.commit || '')) return null;
+    return { short: head.commit.slice(0, 12), full: head.commit, stale: !!head.stale,
+      reason: head.reason || (head.stale ? 'This head is stale.' : ''), branch: head.branch || '',
+      tip: head.tip || '', base: head.base || '', baseTip: head.base_tip || '' };
+  }
+
+  var X = { headText: headText,
     isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, blockReason: blockReason,
     unblocksText: unblocksText,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
@@ -528,6 +537,15 @@
         onclick: function (e) { e.stopPropagation(); answer(r, inSheet ? e.target : null); } });
     }
 
+    function headNode(item) {
+      var head = headText(item);
+      if (!head) return null;
+      var title = head.full + (head.branch ? ' on ' + head.branch : '') + (head.tip ? '' : ' (branch tip unavailable)');
+      return h('span', { class: 'work-head-commit', 'data-head': head.full },
+        h('code', { title: title, text: head.short }),
+        head.stale ? h('span', { class: 'badge badge-warn', title: head.reason, 'aria-label': 'stale: ' + head.reason, text: 'stale' }) : null);
+    }
+
     function card(item) {
       var note = latestNote(item);
       var owner = isOwnerItem(item);
@@ -541,6 +559,7 @@
         owner ? ownerMark(item) : null,
         reason,
         h('span', { class: 'work-title', text: item.title || item.id }),
+        headNode(item),
         (item.labels || []).length ? h('span', { class: 'work-labels' }, item.labels.map(function (l) { return UI.badge(l, 'dim'); })) : null,
         item.assignee ? h('span', { class: 'sub', text: item.assignee }) : null,
         (item.sessions || []).length ? h('span', { class: 'work-chips' }, item.sessions.map(sessionChip)) : null,
@@ -648,7 +667,7 @@
           var note = latestNote(it);
           var waits = unresolvedNote(it);
           var reason = reasonNode(it, false);
-          return h('div', null, isOwnerItem(it) ? ownerMark(it) : null, reason ? h('div', null, reason) : null, h('span', { text: it.title || it.id }),
+          return h('div', null, isOwnerItem(it) ? ownerMark(it) : null, reason ? h('div', null, reason) : null, h('span', { text: it.title || it.id }), headNode(it),
             answerButton(it, false), note ? h('div', { class: 'work-note', text: note }) : null,
             waits ? h('div', { class: 'work-note work-unresolved', title: it.unresolved.join('\n'), text: waits }) : null, progressBar(itemProgress(it)));
         } },
@@ -706,6 +725,7 @@
         isOwnerItem(it) ? h('div', { class: 'rc-meta' }, ownerMark(it)) : null,
         reasonNode(it, false) ? h('div', { class: 'rc-meta' }, reasonNode(it, false)) : null,
         h('div', { class: 'rc-title', text: it.title || '' }),
+        headNode(it),
         itemProgress(it) ? h('div', { class: 'rc-work' }, progressBar(itemProgress(it))) : null,
         note ? h('div', { class: 'rc-note', text: note }) : null,
         (it.sessions || []).length ? h('div', { class: 'work-chips rc-chips' }, it.sessions.map(sessionChip)) : null,
@@ -873,6 +893,12 @@
       }
       content.appendChild(UI.facts([
         ['State', h('span', null, stateBadge(item), item.state_label && item.state !== 'unknown' ? h('span', { class: 'sub', text: ' ' + item.state_label }) : null, item.ready ? UI.badge('ready', 'ok') : null)],
+        ['Head', headNode(item)],
+        ['Review', item.head && item.head.stale ? item.head.reason : ''],
+        ['Branch', item.head && item.head.branch || ''],
+        ['Branch tip', item.head && item.head.tip ? h('code', { class: 'work-commit-full', text: item.head.tip }) : ''],
+        ['Base', item.head && item.head.base || ''],
+        ['Base tip', item.head && item.head.base_tip ? h('code', { class: 'work-commit-full', text: item.head.base_tip }) : ''],
         ['Priority', item.priority === undefined || item.priority === null ? '' : 'P' + item.priority],
         ['Type', item.type || ''],
         ['Labels', (item.labels || []).join(', ')],

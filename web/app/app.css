@@ -1194,3 +1194,8 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .project-notifications .settings-form > .note, .project-notifications .settings-form > .btn-row { grid-column: 1 / -1; margin: 0; }
 .project-notifications .settings-form > .btn-row { flex-wrap: wrap; }
 @media (max-width: 720px) { .project-notifications .settings-form { grid-template-columns: minmax(0, 1fr); } }
+
+/* Local Git head facts on Work cards and sheets. */
+.work-head-commit { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; max-width: 100%; color: var(--muted); font-size: .8rem; }
+.work-commit-full { overflow-wrap: anywhere; word-break: break-word; }
+.work-list .work-head-commit { display: flex; margin-top: .25rem; }
