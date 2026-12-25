@@ -444,3 +444,30 @@ func TestEffortFeatureGateDoesNotHideForbiddenPaths(t *testing.T) {
 		t.Fatalf("path gate = %d %s", got.StatusCode, got.Body)
 	}
 }
+
+func TestRelaunchKeepsServedLaneMetadata(t *testing.T) {
+	e := newEnv(t)
+	optionsMachine(t, e, "beta")
+	served := protocol.NewULID()
+	launched, err := e.mod.Launch(e.ctx(), terminal.LaunchRequest{Machine: "beta", Project: "demo", Provider: "codex", Mode: "checkout", ServedLaneID: served}, store.OwnerActor(ownerLogin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := launched.Session
+	if _, _, err := e.st.ApplyLaunchStarted(e.ctx(), store.LaunchStarted{LaunchID: *s.LaunchID, PID: 8100, ProcessStartedAt: 1, TmuxSocket: "/tmp/tmux-1000/codeatc", TmuxConsole: true, TmuxTarget: "atc-beta:@1.%1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.st.EndSession(e.ctx(), s.LaneID, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := e.mod.Relaunch(e.ctx(), s.LaneID, terminal.RelaunchRequest{}, store.OwnerActor(ownerLogin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var metadata struct {
+		ForLane string `json:"for_lane"`
+	}
+	if err := json.Unmarshal(next.LaunchSpec, &metadata); err != nil || metadata.ForLane != served {
+		t.Fatalf("served lane after relaunch = %q, %v", metadata.ForLane, err)
+	}
+}

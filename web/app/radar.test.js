@@ -122,7 +122,7 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
@@ -153,4 +153,33 @@ test('panel grouping retains unknown states, handles an empty radar, and restore
   assert.deepStrictEqual(groups.map(g => g.name), ['Unknown', 'custom state']);
   assert.strictEqual(R.displayPrefs({ items: true }, false).items, true);
   assert.strictEqual(R.displayPrefs({ items: 'true' }, false).items, false);
+});
+
+
+test('radio uses only fresh event metadata and maps owner/system endpoints to the tower', () => {
+  const event = {type:'message.changed',data:{id:'message-1',from_kind:'session',from_id:'a',to_lane_id:'b',created_at:NOW,body:'ignored'}};
+  assert.deepStrictEqual(R.radioTransmission(event,NOW),{id:'message-1',from:'a',to:'b',at:NOW});
+  assert.strictEqual(R.radioTransmission(event,NOW+4001),null);
+  assert.strictEqual(R.radioTransmission({...event,type:'session.changed'},NOW),null);
+  assert.deepStrictEqual(R.radioTransmission({...event,data:{...event.data,from_kind:'owner',to_lane_id:null}},NOW),{id:'message-1',from:'',to:'',at:NOW});
+});
+
+test('teams show all relationships or only the selected endpoint, with filtered endpoints omitted', () => {
+  const blips=[{id:'a',team:[]},{id:'b',team:['a']},{id:'c',team:['b','missing','c']}];
+  assert.deepStrictEqual(R.teamLinks(blips,'',false),[]);
+  assert.deepStrictEqual(R.teamLinks(blips,'a',false),[{from:'b',to:'a'}]);
+  assert.strictEqual(R.teamLinks(blips,'b',false).length,2);
+  assert.strictEqual(R.teamLinks(blips,'',true).length,2);
+});
+
+test('runways use unfiltered worker counts, capacity, memory, policy and reachability', () => {
+  const machine={name:'alpha',live_workers:1,effective_worker_cap:3,reachable:true,allow_workers:true,capacity_available:true,
+    report:{machine:{memory_available_bytes:8,memory_pressure:'normal'}}};
+  assert.strictEqual(R.machineRunway(machine,4).fill,1/3);
+  assert.strictEqual(R.machineRunway(machine,4).blocked,false);
+  for(const change of [{live_workers:3},{effective_worker_cap:0},{reachable:false},{allow_workers:false},{capacity_available:false},
+    {report:{machine:{memory_available_bytes:2,memory_pressure:'warn'}}}]) {
+    assert.strictEqual(R.machineRunway({...machine,...change},4).blocked,true);
+  }
+  assert.match(R.machineRunway({...machine,reachable:false},4).description,/1\/3 workers.*unreachable/);
 });

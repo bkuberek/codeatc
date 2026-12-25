@@ -318,6 +318,21 @@ func TestTheCoordinatorLaunchesAnOnDemandRole(t *testing.T) {
 	if err != nil || reviewer.Role != "reviewer" || reviewer.Provider != "codex" || deref(reviewer.CoordinatorLaneID) != coord.LaneID {
 		t.Fatalf("reviewer = %+v, %v", reviewer, err)
 	}
+	var metadata struct {
+		ForLane string `json:"for_lane"`
+	}
+	if err := json.Unmarshal(reviewer.LaunchSpec, &metadata); err != nil || metadata.ForLane != worker.LaneID {
+		t.Fatalf("served lane metadata = %q, %v", metadata.ForLane, err)
+	}
+	var viewed struct {
+		Session struct {
+			ForLane string `json:"for_lane"`
+		} `json:"session"`
+	}
+	r.do(http.MethodGet, "/v1/sessions/"+reviewer.LaneID, nil).json(t, &viewed)
+	if viewed.Session.ForLane != worker.LaneID {
+		t.Fatalf("served lane view = %q", viewed.Session.ForLane)
+	}
 	var item protocol.LaunchItem
 	if err := json.Unmarshal(reviewer.LaunchSpec, &item); err != nil || item.Mode != protocol.ModeWorktree ||
 		!strings.Contains(item.Prompt, "This session serves "+worker.Handle) || !strings.Contains(item.Prompt, "## Your task\n\nReview branch feat/example, range main..feat/example. Run go test ./....") ||

@@ -146,6 +146,42 @@
     });
   }
 
+  var RADIO_MS = 4000;
+  function radioTransmission(event, now) {
+    var data = event && event.data;
+    if (!data || event.type !== 'message.changed' || !data.id || !data.created_at || now - data.created_at > RADIO_MS || data.created_at > now + 1000) return null;
+    return { id: data.id, from: data.from_kind === 'session' ? data.from_id : '', to: data.to_lane_id || '', at: data.created_at };
+  }
+
+  function teamLinks(blips, selected, showAll) {
+    var visible = new Set(blips.map(function (b) { return b.id; })), seen = new Set(), links = [];
+    blips.forEach(function (b) {
+      (b.team || []).forEach(function (id) {
+        if (id === b.id || !visible.has(id) || (!showAll && selected !== b.id && selected !== id)) return;
+        var key = [b.id, id].sort().join(':');
+        if (!seen.has(key)) { seen.add(key); links.push({ from: b.id, to: id }); }
+      });
+    });
+    return links;
+  }
+
+  function machineRunway(machine, floor) {
+    var workers = machine.live_workers || 0, cap = Math.max(0, machine.effective_worker_cap || 0);
+    var report = machine.report || {}, load = report.machine || {}, reasons = [];
+    if (!machine.reachable) reasons.push('unreachable');
+    if (!machine.allow_workers) reasons.push('workers not allowed');
+    if (workers >= cap) reasons.push('worker cap reached');
+    if (!machine.capacity_available) reasons.push('no capacity');
+    if (typeof floor === 'number' && typeof load.memory_available_bytes === 'number' && load.memory_available_bytes < floor) reasons.push('memory low');
+    if (load.memory_pressure === 'warn' || load.memory_pressure === 'critical') reasons.push('memory pressure');
+    (report.capacity && report.capacity.reasons || []).forEach(function (reason) {
+      var text = reason.replace(/_/g, ' ');
+      if (reasons.indexOf(text) < 0) reasons.push(text);
+    });
+    return { workers: workers, cap: cap, fill: cap ? Math.min(1, workers / cap) : 1, blocked: reasons.length > 0,
+      description: machine.name + ': ' + workers + '/' + cap + ' workers' + (reasons.length ? ' — ' + reasons.join(', ') : ' — available') };
+  }
+
   // --- the scope ---
 
   var TONE_VAR = { ok: '--radar-400', warn: '--beacon-400', bad: '--red-400', info: '--sky-400', idle: '--ink-300', done: '--radar-400', ended: '--ink-400', faint: '--ink-400' };
@@ -163,7 +199,7 @@
   // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) portals the page's controls into the overlay.
   // hideControls() restores them when switching views; stop() removes listeners and restores controls.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
@@ -193,10 +229,12 @@
     var canvas = h('canvas', { 'aria-hidden': 'true' });
     var card = h('div', { class: 'radar-card hidden' });
     var options = h('div', { class: 'radar-options' });
+    var sectorText = h('ul', { class: 'sr-only radar-sectors', 'aria-label': 'Machine sectors' });
+    var radioLog = h('div', { class: 'sr-only radar-radio-log', 'aria-live': 'polite' });
     var box = h('div', {
       class: 'radar-scope', tabindex: '0', role: 'listbox', 'aria-label': opts.label || 'Radar',
       'aria-roledescription': 'radar', 'aria-describedby': null,
-    }, canvas, options);
+    }, canvas, options, sectorText, radioLog);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
     var caption = h('figcaption', { class: 'radar-caption' });
     // Full screen: the frame takes the whole screen through the Fullscreen API, or, where a browser offers it only to
@@ -276,10 +314,14 @@
       var mode = isFull() ? 'full' : 'normal';
       display[mode] = !display[mode]; persistDisplay(); syncToolbar();
     }
-    [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']].forEach(function (entry) {
+    var displayEntries = [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']];
+    if (opts.communications) displayEntries.push(['radio', 'Radio'], ['teams', 'Teams']);
+    displayEntries.forEach(function (entry) {
       var key = entry[0];
       var button = h('button', { type: 'button', class: 'chip', text: entry[1], 'data-display': key, 'aria-pressed': String(display[key]), onclick: function () {
-        display[key] = !display[key]; button.setAttribute('aria-pressed', String(display[key]));
+        display[key] = !display[key];
+        if (key === 'radio' && !display.radio) { transmissions = []; U.clear(radioLog); root.clearTimeout(radioTimer); }
+        button.setAttribute('aria-pressed', String(display[key]));
         persistDisplay(); syncToolbar(); drawStatic(); draw(Date.now(), sweepAt(Date.now()));
       } });
       displayControls.appendChild(button);
@@ -377,7 +419,7 @@
     var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
-    var col = {};
+    var col = {}, transmissions = [], seenRadio = new Map(), radioTimer = null, handsOff = false;
 
     function readColours() {
       Object.keys(TONE_VAR).forEach(function (k) { col[k] = cssVar(TONE_VAR[k], '#8d9bb8'); });
@@ -463,6 +505,16 @@
         });
         g.setLineDash([]);
       }
+      secs.forEach(function (sector) {
+        if (!sector.runway) return;
+        var runway = sector.runway, pad = Math.min(0.06, sector.width / 8);
+        var start = sector.start + pad, end = sector.start + sector.width - pad;
+        g.lineWidth = 4; g.strokeStyle = col.ring2;
+        g.beginPath(); g.arc(C, C, R - 10, start, end); g.stroke();
+        g.strokeStyle = runway.blocked ? col.bad : col.ok;
+        g.beginPath(); g.arc(C, C, R - 10, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
+        g.lineWidth = 1;
+      });
       // Each sector's name sits outside the ring at its middle, along the ring as a bearing is, so that a long name
       // takes no more room at the sides than at the top; names in the lower half turn to read left to right.
       g.font = '500 ' + (W < 420 ? 9.5 : 11) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
@@ -489,7 +541,7 @@
       return Math.max(0, Math.min(1, r));
     }
 
-    function baseAlpha(b) { return b.tone === 'ended' ? 0.45 : b.tone === 'faint' ? 0.55 : b.tone === 'done' ? 0.4 : 1; }
+    function baseAlpha(b) { return (b.paused ? 0.35 : 1) * (b.tone === 'ended' ? 0.45 : b.tone === 'faint' ? 0.55 : b.tone === 'done' ? 0.4 : 1); }
 
     // step moves each blip towards its place: a quick ease when it changes, nothing at all with reduced motion.
     function step(dt, now) {
@@ -536,11 +588,11 @@
         var trail = 1.1;
         var g = ctx.createConicGradient(sweep - trail, C, C);
         g.addColorStop(0, 'rgba(77,227,193,0)');
-        g.addColorStop(trail / TAU, 'rgba(77,227,193,.2)');
+        g.addColorStop(trail / TAU, handsOff ? 'rgba(255,107,107,.2)' : 'rgba(77,227,193,.2)');
         g.addColorStop(trail / TAU + 0.0001, 'rgba(77,227,193,0)');
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.moveTo(C, C); ctx.arc(C, C, R, sweep - trail, sweep); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = col.sweep; ctx.globalAlpha = 0.8; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = handsOff ? col.bad : col.sweep; ctx.globalAlpha = 0.8; ctx.lineWidth = 1.5;
         ctx.beginPath(); ctx.moveTo(C, C); ctx.lineTo(C + Math.cos(sweep) * R, C + Math.sin(sweep) * R); ctx.stroke();
         ctx.globalAlpha = 1;
       }
@@ -551,6 +603,7 @@
 
       var many = blips.length > 300;
       var lit = activeId();
+      drawConnections(now, lit);
       blips.forEach(function (b) {
         var st = state[b.id];
         if (!st) return;
@@ -575,6 +628,11 @@
           ctx.fillStyle = m; ctx.globalAlpha = st.al;
           ctx.beginPath(); ctx.arc(st.x + size + 3 + i * 5, st.y - size - 2, 2.2, 0, TAU); ctx.fill();
         });
+        if (b.paused) {
+          ctx.strokeStyle = col.warn; ctx.globalAlpha = 1; ctx.lineWidth = 2;
+          ctx.beginPath(); ctx.moveTo(st.x + size + 6, st.y + 2); ctx.lineTo(st.x + size + 6, st.y + 8);
+          ctx.moveTo(st.x + size + 10, st.y + 2); ctx.lineTo(st.x + size + 10, st.y + 8); ctx.stroke();
+        }
         if (b.id === lit) {
           ctx.globalAlpha = 1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
           ctx.beginPath(); ctx.arc(st.x, st.y, size + 8, 0, TAU); ctx.stroke();
@@ -582,6 +640,54 @@
       });
       ctx.globalAlpha = 1;
       if (display.titles) drawLabels(lit);
+    }
+
+    function drawConnections(now, selected) {
+      function position(id) { return id ? state[id] : { x: C, y: C }; }
+      function line(connection, alpha, dashed) {
+        var from = position(connection.from), to = position(connection.to);
+        if (!from || !to) return null;
+        ctx.globalAlpha = alpha; ctx.strokeStyle = col.info; ctx.lineWidth = dashed ? 1.5 : 1;
+        ctx.setLineDash(dashed ? [4, 5] : []);
+        ctx.beginPath(); ctx.moveTo(from.x, from.y); ctx.lineTo(to.x, to.y); ctx.stroke(); ctx.setLineDash([]);
+        return { from: from, to: to };
+      }
+      var teams = teamLinks(blips, selected, display.teams);
+      teams.forEach(function (connection) { line(connection, 0.22, false); });
+      box.dataset.teamLinks = String(teams.length);
+      transmissions = transmissions.filter(function (message) { return now - message.at < RADIO_MS; });
+      if (display.radio) transmissions.forEach(function (message) {
+        var elapsed = Math.max(0, now - message.at), progress = elapsed / RADIO_MS;
+        var ends = line(message, (1 - progress) * 0.8, true);
+        if (ends && !reduce.matches) {
+          var travel = Math.min(1, elapsed / 1200);
+          ctx.fillStyle = col.info; ctx.beginPath();
+          ctx.arc(ends.from.x + (ends.to.x - ends.from.x) * travel, ends.from.y + (ends.to.y - ends.from.y) * travel, 2.5, 0, TAU); ctx.fill();
+        }
+      });
+      ctx.globalAlpha = 1;
+    }
+
+    function radio(event) {
+      if (!display.radio || root.document.hidden || !box.isConnected) return;
+      var message = radioTransmission(event, Date.now());
+      seenRadio.forEach(function (at, id) { if (Date.now() - at > RADIO_MS * 2) seenRadio.delete(id); });
+      if (!message || seenRadio.has(message.id) || (message.from && !byId[message.from]) || (message.to && !byId[message.to])) return;
+      seenRadio.set(message.id, message.at);
+      while (seenRadio.size > 256) seenRadio.delete(seenRadio.keys().next().value);
+      transmissions.push(message); transmissions = transmissions.slice(-64);
+      function refreshRadio() {
+        var now = Date.now();
+        transmissions = transmissions.filter(function (m) { return now - m.at < RADIO_MS; });
+        U.clear(radioLog);
+        transmissions.forEach(function (m) {
+          radioLog.appendChild(h('span', { 'data-radio': m.id, text: 'Message from ' + (m.from && byId[m.from] ? byId[m.from].label : 'tower') + ' to ' + (m.to && byId[m.to] ? byId[m.to].label : 'tower') + '. ' }));
+        });
+        redraw();
+        root.clearTimeout(radioTimer);
+        if (transmissions.length) radioTimer = root.setTimeout(refreshRadio, Math.max(1, Math.min.apply(null, transmissions.map(function (m) { return m.at + RADIO_MS - now; }))));
+      }
+      refreshRadio();
     }
 
     // drawLabels writes the label and sub-line of as many blips as there is room for, the selected one first, then
@@ -827,12 +933,14 @@
 
     // --- updates ---
 
-    function update(list, sectorList, text) {
+    function update(list, sectorList, text, environment) {
+      handsOff = !!(environment && environment.handsOff);
+      box.dataset.handsOff = String(handsOff);
       dataNow = Date.now();
       var keyed = {};
       var newSecs = sectors(sectorList.map(function (s) { return s.key; }));
-      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.count = sectorList[i].count; keyed[s.key] = s; });
-      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name]; }));
+      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
+      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.runway]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.runway]; }));
       secs = newSecs; secByKey = keyed;
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
@@ -851,6 +959,9 @@
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';
+      U.clear(sectorText);
+      secs.forEach(function (sector) { if (sector.description) sectorText.appendChild(h('li', { text: sector.description })); });
+      box.title = secs.map(function (sector) { return sector.description; }).filter(Boolean).join(' · ');
       empty.classList.toggle('hidden', blips.length > 0);
       box.setAttribute('aria-label', (opts.label || 'Radar') + (blips.length ? '' : ': ' + (opts.empty || 'nothing to show')));
       readColours();
@@ -878,13 +989,14 @@
     return {
       node: node,
       update: update,
+      radio: radio,
       setControls: setControls,
       setFilterCount: function (count) { filterCount = count; syncToolbar(); },
       hideControls: restoreControls,
       // attached tells the radar that its node is in the page again, after a view put it back.
       attached: function () { W = 0; resize(); resume(); },
       stop: function () {
-        stopped = true; pause();
+        stopped = true; pause(); root.clearTimeout(radioTimer);
         if (isFull()) { if (root.document.fullscreenElement === frameEl && root.document.exitFullscreen) root.document.exitFullscreen().catch(function () {}); setFull(false); }
         restoreControls();
         root.removeEventListener('resize', onResize);
@@ -900,7 +1012,7 @@
   }
 
   var Radar = {
-    RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
   };
