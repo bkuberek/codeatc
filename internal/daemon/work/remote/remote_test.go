@@ -208,3 +208,32 @@ func TestGraphQLErrorsAreSafeAndRESTQueryIsEncoded(t *testing.T) {
 		t.Fatal("Jira scheme is not Basic")
 	}
 }
+
+func TestNonSuccessGraphQLRateLimitIsTypedAndBounded(t *testing.T) {
+	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Retry-After", "180")
+		w.WriteHeader(http.StatusBadRequest)
+		if r.URL.Path == "/large" {
+			_, _ = w.Write([]byte(strings.Repeat("x", remote.MaxResponseBytes+1)))
+			return
+		}
+		_, _ = w.Write([]byte(`{"errors":[{"message":"test-placeholder","extensions":{"code":"RATELIMITED"}}]}`))
+	}))
+	t.Cleanup(server.Close)
+	client := &remote.Client{BaseURL: server.URL, Token: "test-placeholder", HTTP: server.Client(), Now: func() time.Time { return now }}
+	var out any
+	for _, call := range []func() error{
+		func() error { return client.GraphQL(t.Context(), "query { viewer { id } }", nil, &out) },
+		func() error { return client.GetJSON(t.Context(), "/issues", nil, &out) },
+	} {
+		err := call()
+		var failure *remote.Error
+		if !errors.As(err, &failure) || failure.Code != "rate_limited" || failure.Status != 400 || !failure.RetryAt.Equal(now.Add(3*time.Minute)) || strings.Contains(err.Error(), "test-placeholder") {
+			t.Fatalf("wrong rate-limit error: %v", err)
+		}
+	}
+	if err := client.GetJSON(t.Context(), "/large", nil, &out); code(t, err) != "response_too_large" {
+		t.Fatal(err)
+	}
+}

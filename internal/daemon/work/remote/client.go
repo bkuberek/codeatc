@@ -118,15 +118,23 @@ func (c *Client) JSON(ctx context.Context, method, target string, payload, resul
 	if c.Now != nil {
 		now = c.Now()
 	}
-	if response.StatusCode < 200 || response.StatusCode >= 300 {
-		return nil, ResponseError(response.StatusCode, response.Header, now)
-	}
 	data, err := io.ReadAll(io.LimitReader(response.Body, MaxResponseBytes+1))
 	if err != nil {
 		return nil, &Error{Code: "unreachable"}
 	}
 	if len(data) > MaxResponseBytes {
 		return nil, &Error{Code: "response_too_large"}
+	}
+	if response.StatusCode < 200 || response.StatusCode >= 300 {
+		failure := ResponseError(response.StatusCode, response.Header, now)
+		var envelope graphQLEnvelope
+		if json.Unmarshal(data, &envelope) == nil {
+			if structured := graphQLFailure(envelope, response.Header, now); structured != nil && structured.Code != "unreachable" {
+				structured.Status = response.StatusCode
+				return nil, structured
+			}
+		}
+		return nil, failure
 	}
 	if err := json.Unmarshal(data, result); err != nil {
 		return nil, &Error{Code: "invalid_response"}
@@ -163,16 +171,7 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	if base, err := url.Parse(endpoint); err == nil && (base.Path == "" || base.Path == "/") {
 		endpoint = strings.TrimRight(endpoint, "/") + "/graphql"
 	}
-	var envelope struct {
-		Data   json.RawMessage `json:"data"`
-		Errors []struct {
-			Type       string `json:"type"`
-			Message    string `json:"message"`
-			Extensions struct {
-				Code string `json:"code"`
-			} `json:"extensions"`
-		} `json:"errors"`
-	}
+	var envelope graphQLEnvelope
 	headers, err := c.JSON(ctx, http.MethodPost, endpoint, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables"`
@@ -180,16 +179,40 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 	if err != nil {
 		return err
 	}
+	now := time.Now()
+	if c.Now != nil {
+		now = c.Now()
+	}
+	if failure := graphQLFailure(envelope, headers, now); failure != nil {
+		return failure
+	}
+	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+		return &Error{Code: "not_found"}
+	}
+	if err := json.Unmarshal(envelope.Data, result); err != nil {
+		return &Error{Code: "invalid_response"}
+	}
+	return nil
+}
+
+type graphQLEnvelope struct {
+	Data   json.RawMessage `json:"data"`
+	Errors []struct {
+		Type       string `json:"type"`
+		Message    string `json:"message"`
+		Extensions struct {
+			Code string `json:"code"`
+		} `json:"extensions"`
+	} `json:"errors"`
+}
+
+func graphQLFailure(envelope graphQLEnvelope, headers http.Header, now time.Time) *Error {
 	if len(envelope.Errors) > 0 {
 		failure := &Error{Code: "unreachable"}
 		for _, upstream := range envelope.Errors {
 			category := strings.ToUpper(upstream.Type + " " + upstream.Extensions.Code)
 			switch {
 			case strings.Contains(category, "RATE_LIMIT"), strings.Contains(category, "RATELIMITED"):
-				now := time.Now()
-				if c.Now != nil {
-					now = c.Now()
-				}
 				failure.Code, failure.RetryAt = "rate_limited", RetryAt(headers, now)
 				return failure
 			case strings.Contains(category, "UNAUTHENTICATED"), strings.Contains(category, "UNAUTHORIZED"):
@@ -201,12 +224,6 @@ func (c *Client) GraphQL(ctx context.Context, query string, variables map[string
 			}
 		}
 		return failure
-	}
-	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
-		return &Error{Code: "not_found"}
-	}
-	if err := json.Unmarshal(envelope.Data, result); err != nil {
-		return &Error{Code: "invalid_response"}
 	}
 	return nil
 }
