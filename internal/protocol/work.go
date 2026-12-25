@@ -29,7 +29,7 @@ var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles, TrackerGitH
 
 // ReadableTracker says whether atcd reads a tracker of the kind: every kind but none.
 func ReadableTracker(kind string) bool {
-	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub
+	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub || kind == TrackerJira
 }
 
 // APITracker says whether a kind reads an API without requiring a local checkout.
@@ -124,6 +124,9 @@ var GitHubIssuePattern = regexp.MustCompile(`^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]
 
 // ValidTrackerItem checks the item shape of the project's tracker.
 func ValidTrackerItem(kind, id string) bool {
+	if kind == TrackerJira {
+		return len(id) <= 64 && JiraIssuePattern.MatchString(id)
+	}
 	if kind == TrackerGitHub {
 		return GitHubIssuePattern.MatchString(id)
 	}

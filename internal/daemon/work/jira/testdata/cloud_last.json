@@ -1,0 +1,8 @@
+{
+  "issues": [
+    {"key":"PRJ-4","fields":{"summary":"Ready example","status":{"name":"Open","statusCategory":{"key":"new"}},"issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EXT-4","fields":{"status":{"name":"Closed","statusCategory":{"key":"done"}}}}},{"type":{"name":"Blocks"},"outwardIssue":{"key":"PRJ-1"}},{"type":{"name":"Relates"},"inwardIssue":{"key":"EXT-6"}}]}},
+    {"key":"PRJ-5","fields":{"summary":"Duplicate example","status":{"name":"Closed","statusCategory":{"key":"done"}},"resolution":{"name":"Duplicate"},"resolutiondate":"2026-01-03T12:00:00.000+0000"}},
+    {"key":"PRJ-6","fields":{"summary":"Future example","status":{"name":"Backlog","statusCategory":{"key":"new"}}}}
+  ],
+  "isLast":true
+}

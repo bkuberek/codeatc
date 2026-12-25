@@ -22,15 +22,16 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 | `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
 | `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
 | `github` | `owner/repo`, or a Projects v2 reference as below | `project`, `url`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
+| `jira` | Project key `^[A-Z][A-Z0-9_]{1,31}$` | `url`, `token_file`, `deployment`, `state_map` | `^[A-Z][A-Z0-9_]+-[1-9][0-9]*$` | `lab/<key in lowercase>` |
 | `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
 
-`linear`, `youtrack` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
+`linear` and `youtrack` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
 
 **`tracker_config`** is JSON, at most 16 KiB, validated in Go per kind (`protocol.ValidateTrackerConfig`), and holds only what the owner set:
 
 | Key | Kinds | Value |
 |---|---|---|
-| `state_map` | `beads`, `files`, `github` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
+| `state_map` | `beads`, `files`, `github`, `jira` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
@@ -433,3 +434,76 @@ Browser tests wait for the requested item and its owner request in the current s
 
 - GitHub, Linear and YouTrack (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.
 - Editing items from the console.
+
+
+## Jira
+
+The `jira` reader runs on the tracker machine, never in the console. It connects
+out only during a Work read. `tracker_ref` is the project key; `tracker_config`
+names the HTTPS API base `url`, an absolute machine-local `token_file`,
+`deployment` (`cloud` or `data_center`), and optional `state_map` overrides.
+The database CHECK widening is integrated with the other phase E trackers.
+
+The owner creates the `token_file`, for example
+`/home/user/.config/atcd/trackers/jira.toml`, on that machine.
+The immediate directory must be mode 0700 and the regular file mode 0600,
+symbolic links are refused. The file is read again on every read, is at most 16 KiB, and contains
+only unique keys with double-quoted string values (one per line):
+
+```toml
+kind = "jira"
+url = "https://api.atlassian.com/ex/jira/example-cloud-id"
+username = "reader@example.com"
+token = "EXAMPLE_READ_TOKEN"
+```
+
+`url` is the credential's fixed HTTPS API base, without user info, query, or
+fragment. Cloud scoped tokens use `https://api.atlassian.com/ex/jira/<cloud-id>`;
+classic tokens may use the site URL. Cloud uses Basic email/token authentication;
+select only the endpoint's documented read scopes (`read:jira-work` classic scope,
+or its granular read scopes). Data Center config sets `deployment = "data_center"`,
+omits credential `username`, uses its instance/context URL and a Bearer personal access token
+for an account with read-only project permissions. PAT permissions inherit the
+account's permissions. The file URL must exactly match the config, so changing the
+console URL cannot redirect a credential. No request follows a redirect. Tokens, responses and
+transport errors never appear in error messages. Unsafe files return
+`credential_refused`; a missing file returns `credential_missing`; 401 returns
+`unauthorized`, 403 returns `scope_missing`, and 429 returns `rate_limited`,
+transport failures return `unreachable`, and other HTTP or malformed-response
+failures return `parse_failed`. A 429
+uses the shared client's bounded `Retry-After` time to suppress subsequent reads
+and refreshes until the backoff expires. Reads have an overall 30-second deadline,
+a 20-second per-request deadline, and the shared 8 MiB response limit.
+
+Cloud uses GET `/rest/api/3/search/jql` and sequential `nextPageToken` paging,
+ending on `isLast: true`, a missing token, or 500 unique items. A repeated token
+or duplicate-only page fails rather than presenting a partial ready queue.
+Data Center uses GET `/rest/api/2/search`, advancing `startAt` by the number
+returned, ending at `total` or an empty page. Both request open issues and issues
+resolved in the last 14 days with a bounded project JQL, and poll every 60 seconds.
+A short Cloud page is not the end when it carries a new cursor.
+
+Mapping uses `status.statusCategory.key`: `new` maps to `todo` (`Backlog` by
+name maps to `backlog`), `indeterminate` to `in_progress` (`review` in the name
+to `in_review`, `block` or `wait` to `blocked`), and `done` to `done` (resolutions
+`Won't Do`, `Duplicate`, or `Cannot Reproduce` to `canceled`). Unknown categories
+remain `unknown`. Owner overrides by normalized status name take precedence.
+No sprint/backlog inference is made without board data. Only inward issue links
+of type `Blocks` are blockers; outward Blocks and other link types are ignored.
+A linked issue whose category is not done blocks readiness even outside the
+project or snapshot; missing linked status is conservatively open. Ready means
+`todo` and no open blocker. Parent keys, labels, type, assignee display name, and
+creation/update/resolution timestamps are retained. Priority is omitted because
+Jira administrators can reorder priority IDs. Detail reads the fixed issue endpoint
+for a validated key in the configured project. Data Center descriptions are text;
+Cloud ADF is reduced to plain text, with no embedded media or HTML rendering.
+
+The Jira brief tells the coordinator to find ready project issues, claim and
+transition them with its own Jira tools, and close after merge. Workers report
+with `atc_progress`; the reader never writes. Branches are `lab/prj-123` for
+`PRJ-123`. Jira search can be eventually consistent after an agent changes an issue.
+
+API facts were checked against Atlassian's [Cloud issue search reference](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-search/),
+[API token documentation](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/),
+[Data Center search reference](https://developer.atlassian.com/server/jira/platform/rest/v10000/api-group-search/),
+and [personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html).

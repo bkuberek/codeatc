@@ -92,6 +92,8 @@ func NewReader(read protocol.WorkRead, env Env) (Reader, error) {
 		return nil, readErr(protocol.WorkErrCheckoutMissing, "the checkout "+read.CheckoutPath+" is not on this machine")
 	}
 	switch read.Kind {
+	case protocol.TrackerJira:
+		return newJiraReader(read, env)
 	case protocol.TrackerGitHub:
 		reader, err := githubreader.New(read.Ref, config, githubreader.Env{Home: env.Rules.Home, Checkout: read.CheckoutPath, Environ: env.Environ, GhPath: env.GhPath, Query: env.GitHubQuery, HTTP: env.HTTP, Now: env.Now})
 		if err != nil {
