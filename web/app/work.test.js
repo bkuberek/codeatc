@@ -299,3 +299,30 @@ test('Show older survives a reload and ignores malformed preferences', () => {
   value = '{"older":"true"}';
   assert.equal(W.loadPrefs(storage).older, false);
 });
+
+
+test('lanes group assignees and ledger headings, with active state counts and Unassigned last', () => {
+  const items = [item('a', {assignee:'Lane 10',state:'in_progress'}), item('b', {assignee:'Lane 2',state:'in_review'}),
+    item('c', {assignee:' Lane 2 ',state:'blocked'}), item('d', {assignee:'__proto__',state:'todo'}), item('e')];
+  const groups = W.lanes(items, items);
+  assert.deepEqual(groups.map(g=>g.name), ['__proto__', 'Lane 2', 'Lane 10', 'Unassigned']);
+  assert.deepEqual(groups[1].items.map(it=>it.id), ['b','c']);
+  assert.deepEqual(groups[1].counts, {in_progress:0,in_review:1,blocked:1});
+  assert.equal(groups[3].items[0].id, 'e');
+  assert.equal(W.laneKey({assignee:'   '}), 'unassigned');
+  assert.equal(W.lanes([],[])[0].name, 'Unassigned');
+});
+
+test('lane filter combines with other filters and retains empty or missing lanes', () => {
+  const items = [item('a',{assignee:'alpha',state:'blocked'}), item('b',{assignee:'beta',state:'in_review'}),item('c')];
+  const prefs = {...W.loadPrefs(null),lane:'assigned:alpha',state:'in_review'};
+  assert.deepEqual(W.filterItems(items,prefs,NOW),[]);
+  assert.equal(W.lanes([],items,prefs.lane)[0].name,'alpha');
+  assert.equal(W.lanes([],items,prefs.lane)[0].items.length,0);
+  assert.equal(W.lanes([],items,'assigned:missing')[0].name,'missing');
+  assert.deepEqual(W.filterItems(items,{lane:'unassigned'},NOW).map(it=>it.id),['c']);
+  let saved;
+  const storage={getItem:()=>saved,setItem:(k,v)=>saved=v};
+  W.savePrefs(storage,prefs);
+  assert.equal(W.loadPrefs(storage).lane,prefs.lane);
+});

@@ -1194,3 +1194,10 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .project-notifications .settings-form > .note, .project-notifications .settings-form > .btn-row { grid-column: 1 / -1; margin: 0; }
 .project-notifications .settings-form > .btn-row { flex-wrap: wrap; }
 @media (max-width: 720px) { .project-notifications .settings-form { grid-template-columns: minmax(0, 1fr); } }
+
+/* Work lanes share the same state columns and keep their names visible above each row. */
+.work-lanes { display: flex; flex-direction: column; gap: 24px; }
+.work-lane { min-width: 0; }
+.work-lane-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; padding: 8px 0; border-bottom: 1px solid var(--line); margin-bottom: 8px; }
+.work-lane-head h2 { margin: 0; font-size: 17px; overflow-wrap: anywhere; }
+.work-lane-counts { color: var(--muted); font-size: 13px; }

@@ -46,7 +46,7 @@
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
-  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
+  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', lane: '', session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
 
   // loadPrefs reads the filters and the mode from localStorage; anything unreadable is the default.
   function loadPrefs(storage) {
@@ -69,6 +69,7 @@
     if (f.state && item.state !== f.state) return false;
     if (f.label && (item.labels || []).indexOf(f.label) < 0) return false;
     if (f.assignee && item.assignee !== f.assignee) return false;
+    if (f.lane && laneKey(item) !== f.lane) return false;
     var n = (item.sessions || []).length;
     if (f.session === 'has' && !n) return false;
     if (f.session === 'none' && n) return false;
@@ -206,6 +207,33 @@
   // showsReady says whether the Work page shows its ready queue with launch buttons: only for a manual project, which
   // has no coordinator to launch its workers (work.md, "The Work page").
   function showsReady(project) { return !!project && project.autonomy === 'manual'; }
+
+  function laneKey(item) {
+    var name = (item.assignee || '').trim();
+    return name ? 'assigned:' + name : 'unassigned';
+  }
+
+  // Keep the snapshot's lanes stable while filters change the rows within them.
+  function lanes(items, all, selected) {
+    var groups = new Map();
+    function add(key, name) {
+      if (!groups.has(key)) groups.set(key, { key: key, name: name, items: [], counts: { in_progress: 0, in_review: 0, blocked: 0 } });
+      return groups.get(key);
+    }
+    add('unassigned', 'Unassigned');
+    (all || items || []).forEach(function (it) { add(laneKey(it), (it.assignee || '').trim() || 'Unassigned'); });
+    if (selected && !groups.has(selected)) add(selected, selected.replace(/^assigned:/, ''));
+    (items || []).forEach(function (it) {
+      var group = add(laneKey(it), (it.assignee || '').trim() || 'Unassigned');
+      group.items.push(it);
+      if (Object.prototype.hasOwnProperty.call(group.counts, it.state)) group.counts[it.state]++;
+    });
+    return Array.from(groups.values()).filter(function (g) { return !selected || g.key === selected; }).sort(function (a, b) {
+      if (a.key === 'unassigned') return b.key === 'unassigned' ? 0 : 1;
+      if (b.key === 'unassigned') return -1;
+      return a.name.localeCompare(b.name, undefined, { numeric: true });
+    });
+  }
 
   // choices lists the distinct labels and assignees of the items, for the filters.
   function choices(items) {
@@ -371,7 +399,7 @@
 
   var X = {
     isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, blockReason: blockReason,
-    unblocksText: unblocksText,
+    unblocksText: unblocksText, laneKey: laneKey, lanes: lanes,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
@@ -470,7 +498,9 @@
     }
 
     function filters(items) {
-      var c = choices(items);
+      var c = choices(items), laneItems = items.slice();
+      if (prefs.lane && prefs.lane !== 'unassigned') laneItems.push({ assignee: prefs.lane.replace(/^assigned:/, '') });
+      var laneOptions = lanes([], laneItems).map(function (g) { return [g.key, g.name]; });
       function sel(key, label, options) {
         var s = h('select', { 'aria-label': label, 'data-focus-key': 'work-' + key }, h('option', { value: '', text: label }),
           options.map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
@@ -485,6 +515,7 @@
       var older = h('input', { type: 'checkbox', id: 'work-show-older', checked: prefs.older });
       older.addEventListener('change', function () { prefs.older = older.checked; save(); draw(); });
       return h('div', { class: 'work-filters' }, text,
+        sel('lane', 'Any lane', laneOptions),
         sel('state', 'Any state', STATES.map(function (s) { return [s[0], s[1]]; })),
         c.labels.length ? sel('label', 'Any label', c.labels.map(function (l) { return [l, l]; })) : null,
         c.assignees.length ? sel('assignee', 'Anyone', c.assignees.map(function (a) { return [a, a]; })) : null,
@@ -624,15 +655,16 @@
     // board is the columns in a frame that scrolls sideways when they do not fit: a thin scrollbar stays visible, and
     // the frame's edge fades on the side where more columns are.
     // A column scrolls inside itself and draws COLUMN_PAGE cards at a time, so a long one does not make the page long.
-    function board(items, now) {
-      var grid = h('div', { class: 'work-board', 'data-scroll-key': 'work-board' }, columns(items, prefs, now).map(function (col) {
-        var page = columnPage(col.items, colLimit[col.state]);
-        var more = page.rest ? h('button', { class: 'btn small work-more', type: 'button', 'data-focus-key': 'work-more-' + col.state,
+    function board(items, now, lane) {
+      var grid = h('div', { class: 'work-board', 'data-scroll-key': 'work-board-' + lane }, columns(items, prefs, now).map(function (col) {
+        var key = lane + ':' + col.state;
+        var page = columnPage(col.items, colLimit[key]);
+        var more = page.rest ? h('button', { class: 'btn small work-more', type: 'button', 'data-focus-key': 'work-more-' + key,
           text: 'Show ' + Math.min(COLUMN_PAGE, page.rest) + ' more (' + page.rest + ' left)',
-          onclick: function () { colLimit[col.state] = page.shown.length + COLUMN_PAGE; drawItems(); } }) : null;
+          onclick: function () { colLimit[key] = page.shown.length + COLUMN_PAGE; drawItems(); } }) : null;
         return h('section', { class: 'work-col', 'aria-label': col.name },
           h('h3', { title: col.meaning }, col.name, h('span', { class: 'sub', text: ' ' + (col.items.length + col.more) })),
-          h('div', { class: 'work-col-body', 'data-scroll-key': 'work-col-' + col.state },
+          h('div', { class: 'work-col-body', 'data-scroll-key': 'work-col-' + key },
             col.items.length ? page.shown.map(card) : h('p', { class: 'note', text: 'Nothing here.' }), more,
             col.more ? h('p', { class: 'note', text: 'and ' + col.more + ' more' }) : null));
       }));
@@ -647,7 +679,7 @@
       return frame;
     }
 
-    function list(items) {
+    function list(items, lane) {
       var rows = sortItems(items, prefs.sort, prefs.dir);
       return UI.table([
         { label: 'ID', sort: 'id', cell: function (it) { return h('code', { class: 'work-id', text: it.id }); } },
@@ -666,7 +698,7 @@
           return (it.sessions || []).length ? h('span', { class: 'work-chips' }, it.sessions.map(sessionChip)) : (it.assignee || '');
         } },
       ], rows, {
-        empty: 'No item matches the filters.', scrollKey: 'work-list', cls: 'work-list', onRow: detail,
+        empty: 'No item matches the filters.', scrollKey: 'work-list-' + lane, cls: 'work-list', onRow: detail,
         sort: { order: prefs.sort, dir: prefs.dir, onSort: function (k) {
           prefs.dir = prefs.sort === k && prefs.dir === 'asc' ? 'desc' : 'asc';
           prefs.sort = k; save(); draw();
@@ -736,7 +768,7 @@
         radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
-      radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
+      radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.lane, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
       var shown = radarShown(items, prefs, Date.now());
       var groups = radarGroups(shown);
       var tones = {};
@@ -785,7 +817,15 @@
       }
       var restore = UI.captureState(itemsHost);
       U.clear(itemsHost);
-      itemsHost.appendChild(mode() === 'board' ? board(items, Date.now()) : list(items));
+      itemsHost.appendChild(h('div', { class: 'work-lanes' }, lanes(items, view.items, prefs.lane).map(function (lane) {
+        var counts = lane.counts;
+        return h('section', { class: 'work-lane', 'data-lane': lane.key, 'aria-label': lane.name },
+          h('div', { class: 'work-lane-head' }, h('h2', { text: lane.name }),
+            h('span', { class: 'work-lane-counts', text: counts.in_progress + ' in progress · ' + counts.in_review + ' in review · ' + counts.blocked + ' blocked' })),
+          lane.items.length ? (mode() === 'board' ? board(lane.items, Date.now(), lane.key) : list(lane.items, lane.key)) :
+            h('p', { class: 'note empty', text: 'No items in this lane match the filters.' }));
+      })));
+
       restore();
     }
 
