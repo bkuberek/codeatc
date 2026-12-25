@@ -450,10 +450,11 @@ Readers, such as the browser's live stream, tail the log by `rev`. With concurre
 
 ## Usage snapshots
 
-Usage comes in three kinds of table: cumulative counters per session generation, per-minute rollups for charts, and subscription window use per provider. Daily history lives in `usage_daily`. The console draws every chart from these tables, and no external system holds usage history.
+Usage comes in three kinds of table: cumulative counters per session generation, per-minute rollups for charts, and subscription window use per subscription. Daily history lives in `usage_daily` and `usage_subscription_daily`. The console draws every chart from these tables, and no external system holds usage history.
 
 ```sql
 CREATE TABLE session_usage (
+  subscription_id TEXT REFERENCES subscriptions(id),
   lane_id               TEXT    NOT NULL REFERENCES sessions (lane_id) ON DELETE CASCADE,
   generation            INT     NOT NULL,
   taken_at              BIGINT  NOT NULL,
@@ -469,6 +470,7 @@ CREATE TABLE session_usage (
 CREATE INDEX session_usage_project ON session_usage (project_id, taken_at);
 
 CREATE TABLE provider_windows (
+  subscription_id TEXT REFERENCES subscriptions(id),
   provider       TEXT          NOT NULL CHECK (provider IN ('claude', 'codex')),
   window_name    TEXT          NOT NULL CHECK (window_name ~ '^[a-z0-9_]{1,32}$'), -- 'five_hour', 'weekly'
   observed_at    BIGINT        NOT NULL,
@@ -481,12 +483,14 @@ CREATE TABLE provider_windows (
 CREATE INDEX provider_windows_latest ON provider_windows (provider, window_name, observed_at DESC);
 ```
 
-Counters are cumulative within a generation. `atcd` uploads a `usage.session` event for a generation at most once every 60 seconds while its counters change, and once when the generation ends; the console writes one `session_usage` row per event. The console writes at most one `provider_windows` row per minute per `(provider, window_name, machine_id)`, as the [metrics spec](./metrics.md) requires, and drops readings that arrive sooner. "Sooner" means within 60 seconds of a stored row of the same key, before or after it. Each machine has its own provider logins, so the current window is the newest row per `(provider, window_name, machine_id)`; the console shows it as stale when `observed_at` is older than 15 minutes.
+Counters are cumulative within a generation. `atcd` uploads a `usage.session` event for a generation at most once every 60 seconds while its counters change, and once when the generation ends; the console writes one `session_usage` row per event. The console writes at most one `provider_windows` row per minute per `(provider, window_name, machine_id, subscription_id)`, as the [metrics spec](./metrics.md) requires, and drops readings that arrive sooner. "Sooner" means within 60 seconds of a stored row of the same key, before or after it. Each machine has its own provider logins, so the current window is the newest row per `(provider, window_name, machine_id, subscription_id)`; the console shows it as stale when `observed_at` is older than 15 minutes.
 
 Per-minute rollups feed the console's charts. `atcd` aggregates the CLIs' telemetry into one `usage.minute` event per session, model and minute ([metrics spec](./metrics.md#rollups)), and the console adds each event to its row without storing the event in `events`.
 
 ```sql
 CREATE TABLE usage_minute (
+  subscription_id TEXT REFERENCES subscriptions(id),
+  subscription_bucket TEXT NOT NULL DEFAULT '',
   machine_id            TEXT    NOT NULL,
   provider              TEXT    NOT NULL CHECK (provider IN ('claude', 'codex')),
   provider_session_id   TEXT    NOT NULL DEFAULT '',     -- '' for points that no session ID could label
@@ -503,7 +507,7 @@ CREATE TABLE usage_minute (
   request_count         INT     NOT NULL DEFAULT 0,
   error_count           INT     NOT NULL DEFAULT 0,
   detail                JSONB   NOT NULL DEFAULT '{}',   -- provider counters: lines, commits, edit decisions, tool calls, duration sums
-  PRIMARY KEY (machine_id, provider, provider_session_id, model, minute_at)
+  PRIMARY KEY (machine_id, provider, provider_session_id, model, minute_at, subscription_bucket)
 );
 CREATE INDEX usage_minute_lane     ON usage_minute (lane_id, minute_at) WHERE lane_id IS NOT NULL;
 CREATE INDEX usage_minute_project  ON usage_minute (project_id, minute_at);
@@ -730,6 +734,14 @@ Rules the store adds:
 - `action` holds the prompt or body as the owner wrote it; events record its size only. `lane_id`, `launch_id` and `message_ids` carry no foreign key, so a run outlives what it made.
 - Archiving a project pauses the schedules whose action names it (a `resume` names the project of its lane), and revoking a machine pauses the `launch` and `resume` schedules on it, in the same transaction; retention deleting a session pauses the `resume` schedules that name it, in the statement's transaction.
 
+## Subscriptions
+
+Migration `0035_usage_subscriptions.sql` is additive on both engines. `subscriptions` stores a ULID `id`, `provider`, owner-editable `name`, optional `plan_type`, and `created_at`. `subscription_keys` maps `(provider, subscription_key)` digests to subscriptions, allowing several detection keys after a merge. `machine_subscriptions` holds `(machine_id, provider)`, nullable detected and override subscription IDs; override wins. `subscription_secrets` holds one random console HMAC secret, generated on first use, preserved by database copy and backups. It is never serialized outside authenticated desired state.
+
+Nullable `subscription_id` columns on `usage_minute`, `session_usage`, and `provider_windows` record attribution going forward. Existing rows remain null. An immutable `subscription_bucket` extends the minute-row key so login or override changes in one minute do not combine subscriptions; merges move the attributed ID while retaining bucket provenance. SQLite copies the minute table and its indexes transactionally to extend the key, preserving all existing rows. `usage_subscription_daily` retains day and its epoch boundaries (`from_ms`, `to_ms`), machine, provider, subscription (empty for unattributed), project and lane (empty when unknown), total tokens, and API-equivalent estimate. Its key is `(machine_id, provider, day, subscription_id, project_id, lane_id)`. Complete daily rows replace old minute rows in summaries without double counting, including while retention deletes a day in batches. Distinct lane IDs count sessions across days. Retained days use daily granularity; pre-migration daily usage remains unattributed and has no known session count. No raw identity is stored. Usage insertion resolves a digest and the current manual override transactionally. A merge validates that providers match, moves rows and aliases to the target, updates machine assignments, and removes the source in one transaction. A split creates a new subscription and overrides one machine/provider for subsequent reports. Clearing an override restores detection. Subscription deletion is available only through merge.
+
+The event `usage.subscription` is a machine fact with console subject and data `provider`, `subscription_key` (empty or 64 lowercase hex characters), and optional `plan_type`. Usage events also accept optional `subscription_key` and `plan_type`; the console never accepts raw identities. No existing usage is attributed merely because a machine is assigned later.
+
 ## Retention
 
 A retention job inside `atc-tower` runs daily at 03:30 in the console's time zone (the `time_zone` setting, [Settings](#settings)), and deletes in statements of at most 5,000 rows until nothing is left to delete.
@@ -738,10 +750,10 @@ A retention job inside `atc-tower` runs daily at 03:30 in the console's time zon
 |---|---|
 | `events` of type `usage.*` | 30 days after `recorded_at` |
 | All other `events` | 180 days after `recorded_at` |
-| `usage_minute` | 30 days, deleted in whole days of the console's time zone after the day is rolled up into `usage_daily` |
+| `usage_minute` | 30 days, deleted in whole days of the console's time zone after the day is rolled up into `usage_daily` and `usage_subscription_daily` |
 | `session_usage` | 30 days after `taken_at` |
 | `provider_windows` | 400 days after `observed_at` |
-| `usage_daily`, `usage_daily_project`, `usage_session` | Kept |
+| `usage_daily`, `usage_daily_project`, `usage_session`, `usage_subscription_daily` | Kept |
 | `messages` in a settled state (`admitted`, `replied`, `refused`, `expired`) | 90 days after `updated_at` |
 | `attachments` and their files | 7 days after `created_at`, or 1 hour for an upload no send named; deleted by the messaging module's sweep every 10 minutes, not by this job |
 | `sessions` in state `ended`, with their generations and remaining messages | 400 days after `ended_at` |
@@ -1059,6 +1071,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `schedule.deleted` | owner | schedule | `name` |
 | `schedule.fired` | system, or owner for a manual run | schedule | `run_id`, `trigger` (`schedule` or `manual`), `due_at`, `late_ms`, `action` (the kind), `outcome`, `reason`, `lane_id`, `launch_id`, `message_ids`, `missed` (the count of missed slots, when any) |
 | `usage.session` (atcd) | machine | session | `generation`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `reasoning_tokens`, `context_tokens`, `context_used_tokens`, `context_window_tokens`, `context_pct`, `cost_usd`, `source` |
+| `usage.subscription` (atcd) | machine | console | `provider`, `subscription_key`, `plan_type` |
 | `usage.window` (atcd) | machine | console | `provider`, `window_name`, `used_pct`, `resets_at`, `window_minutes`, `plan_type`, `source` |
 | `usage.minute` (atcd; applied to `usage_minute`; only a `dropped` marker is stored in `events`) | machine | session, or machine for a `dropped` marker | `minute_at`, `provider`, `provider_session_id`, `generation`, `project_id`, `model`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `reasoning_tokens`, `cost_usd`, `active_ms`, `request_count`, `error_count`, `detail`; or only `dropped` (true) and `minute_at` for a rollup that `atcd` discarded from its buffer. The envelope's `lane_id` is null for an unattributed rollup. |
 
@@ -1072,7 +1085,7 @@ Migration `0028_notifications.sql` adds notification destinations, encrypted dev
 
 These points need a decision or a check before the first migration is final.
 
-- The coordinators spec applies the subscription ceiling to "the target machine's login", so windows are kept per machine. If every machine signs in to the same account, the ceiling could use the newest reading from any machine instead.
+- The coordinators spec applies the subscription ceiling to "the target machine's login", so windows are kept per machine. The Usage view groups readings by effective subscription; machine launch ceilings continue using the target machine reading.
 
 ## Nested session parent
 

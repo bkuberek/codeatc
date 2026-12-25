@@ -228,6 +228,7 @@ func (e *Engine) usageOf(r *record) usageSnap {
 // usagePayload builds the usage.session event data of a generation, with its cost when there is one.
 func (e *Engine) usagePayload(provider, psid string, u usageSnap, generation int) protocol.UsageSession {
 	p := u.payload(generation)
+	p.Provider = provider
 	p.CostUSD = e.costOf(provider, psid, u)
 	return p
 }

@@ -89,9 +89,10 @@ const (
 	EventConsoleHandsOffChanged = "console.hands_off_changed"
 	EventConsoleSettingsChanged = "console.settings_changed"
 
-	EventUsageSession = "usage.session"
-	EventUsageWindow  = "usage.window"
-	EventUsageMinute  = "usage.minute"
+	EventUsageSubscription = "usage.subscription"
+	EventUsageSession      = "usage.session"
+	EventUsageWindow       = "usage.window"
+	EventUsageMinute       = "usage.minute"
 )
 
 // entry makes a catalog entry whose payload is a T.
@@ -193,6 +194,7 @@ var catalog = []EventInfo{
 	entry[HandsOffChanged](EventConsoleHandsOffChanged, WriterConsole, SubjectConsole, ActorOwner),
 	entry[SettingsChanged](EventConsoleSettingsChanged, WriterConsole, SubjectConsole, ActorOwner, ActorSystem),
 
+	entry[UsageSubscription](EventUsageSubscription, WriterFact, SubjectConsole, ActorMachine),
 	entry[UsageSession](EventUsageSession, WriterFact, SubjectSession, ActorMachine),
 	entry[UsageWindow](EventUsageWindow, WriterFact, SubjectConsole, ActorMachine),
 	// usage.minute's subject is a session, or the machine for a dropped marker, so Subject is empty

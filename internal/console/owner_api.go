@@ -144,6 +144,16 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 
 func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings) (MachineView, error) {
 	view := machineView(machine, live, settings)
+	subscriptions, e := c.st.MachineSubscriptions(r.Context())
+	if e != nil {
+		return view, e
+	}
+	view.Subscriptions = []store.MachineSubscription{}
+	for _, sub := range subscriptions {
+		if sub.MachineID == machine.ID {
+			view.Subscriptions = append(view.Subscriptions, sub)
+		}
+	}
 	workers, err := c.st.CountSessions(r.Context(), store.SessionFilter{MachineID: machine.ID, Live: true, Kind: store.KindManaged, CapCounted: true})
 	view.LiveWorkers = workers
 	return view, err

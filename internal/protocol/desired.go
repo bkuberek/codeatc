@@ -511,8 +511,9 @@ func (t TmuxRenameItem) Validate() error {
 // relays and worktree removals, never a lease payload. When the machine already holds the revision it
 // asked for, the answer is {"rev": N, "unchanged": true} and nothing else.
 type DesiredState struct {
-	Terminals      []TerminalItem      `json:"terminals,omitempty"`
-	TerminalCloses []TerminalCloseItem `json:"terminal_closes,omitempty"`
+	SubscriptionHMACSecret string              `json:"subscription_hmac_secret,omitempty"`
+	Terminals              []TerminalItem      `json:"terminals,omitempty"`
+	TerminalCloses         []TerminalCloseItem `json:"terminal_closes,omitempty"`
 
 	Rev       int64 `json:"rev"`
 	Unchanged bool  `json:"unchanged,omitempty"`

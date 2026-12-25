@@ -695,3 +695,7 @@ The console ends the machine's live sessions as `machine_revoked` (the processes
 These decisions are outside this spec or need a test before they are final.
 
 - The `atc` CLI and `atc mcp` reach the console through the local `atcd` socket ([architecture](./architecture.md#connections)), and `atcd` forwards their calls with its machine credential. The forwarding routes of messaging (`atc_send`, `atc_sessions`) are in [Messages](#messages), and those of the coordinator tools in [Coordination](#coordination).
+
+## Subscription detection secret
+
+Full desired state includes `subscription_hmac_secret`, a 32-byte secret encoded as 64 lowercase hexadecimal characters, for the daemon's local subscription reader only. It must never be logged or persisted by the daemon, or exposed through local sockets, agent tools, owner APIs, or telemetry. Older daemons ignore the field; older consoles leave attribution unavailable. `usage.subscription` and optional subscription digest fields of usage events follow [metrics.md](./metrics.md#subscription-detection-and-assignment).

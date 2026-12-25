@@ -16,6 +16,7 @@ import (
 // between backends). A test checks that it names every table.
 var copyOrder = []string{
 	"machines", "join_grants", "projects", "repositories", "repository_checkouts", "console_settings", "owner_sessions",
+	"subscriptions", "subscription_keys", "machine_subscriptions", "subscription_secrets", "usage_subscription_daily",
 	"schedules", "sessions", "session_generations", "session_usage", "approvals", "owner_requests", "messages",
 	"terminals", "file_deliveries", "attachments", "pending_commands", "schedule_runs", "project_roles", "folders", "folder_paths",
 	"project_work", "events", "usage_minute", "usage_session", "usage_daily", "usage_daily_project", "provider_windows",

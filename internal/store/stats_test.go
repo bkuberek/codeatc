@@ -488,6 +488,10 @@ func TestMigrate0017CreatesTheProjectDays(t *testing.T) {
 	if err := s.SetSetting(ctx, store.SettingTimeZone, "UTC", owner); err != nil {
 		t.Fatal(err)
 	}
+	// The current store API requires the complete schema after checking the historical migration.
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.RollupUsageDaily(ctx); err != nil {
 		t.Fatal(err)
 	}

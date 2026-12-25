@@ -9,6 +9,9 @@ import (
 // it at most once every 60 seconds while the counters change, and once when the generation ends. Cost
 // is an API-equivalent estimate, never billing; it is absent when the model's price is unknown.
 type UsageSession struct {
+	Provider            string   `json:"-"`
+	SubscriptionKey     string   `json:"subscription_key,omitempty"`
+	PlanType            string   `json:"plan_type,omitempty"`
 	Generation          int      `json:"generation"`
 	Model               string   `json:"model,omitempty"`
 	InputTokens         int64    `json:"input_tokens"`
@@ -28,6 +31,9 @@ type UsageSession struct {
 
 // Validate requires the generation, non-negative counters and a known source.
 func (u UsageSession) Validate() error {
+	if err := ValidateSubscription(u.SubscriptionKey, u.PlanType); err != nil {
+		return err
+	}
 	switch {
 	case u.Generation < 1:
 		return errors.New("generation is at least 1")
@@ -54,17 +60,21 @@ func (u UsageSession) Validate() error {
 // seconds and RFC 3339 strings its sources carry. A window that is absent from a source is not
 // reported, never reported as 0%.
 type UsageWindow struct {
-	Provider      string  `json:"provider"`
-	WindowName    string  `json:"window_name"`
-	UsedPct       float64 `json:"used_pct"`
-	ResetsAt      int64   `json:"resets_at,omitempty"`
-	WindowMinutes int     `json:"window_minutes,omitempty"`
-	PlanType      string  `json:"plan_type,omitempty"`
-	Source        string  `json:"source"`
+	SubscriptionKey string  `json:"subscription_key,omitempty"`
+	Provider        string  `json:"provider"`
+	WindowName      string  `json:"window_name"`
+	UsedPct         float64 `json:"used_pct"`
+	ResetsAt        int64   `json:"resets_at,omitempty"`
+	WindowMinutes   int     `json:"window_minutes,omitempty"`
+	PlanType        string  `json:"plan_type,omitempty"`
+	Source          string  `json:"source"`
 }
 
 // Validate requires the provider, the window name, a percentage from 0 to 100 and a known source.
 func (u UsageWindow) Validate() error {
+	if err := ValidateSubscription(u.SubscriptionKey, u.PlanType); err != nil {
+		return err
+	}
 	switch {
 	case !ValidProvider(u.Provider):
 		return errors.New("provider is claude or codex")
@@ -116,6 +126,8 @@ const (
 // it is a dropped marker, {"dropped": true, "minute_at": ...}, that replaces a rollup atcd discarded
 // from its journal; the marker keeps the rollup's seq and ID so the sequence stays gapless.
 type UsageMinute struct {
+	SubscriptionKey     string         `json:"subscription_key,omitempty"`
+	PlanType            string         `json:"plan_type,omitempty"`
 	MinuteAt            int64          `json:"minute_at"`
 	Dropped             bool           `json:"dropped,omitempty"`
 	Provider            string         `json:"provider,omitempty"`
@@ -140,6 +152,9 @@ const minuteMs = 60_000
 
 // Validate requires a minute boundary, and for a rollup a provider; a marker holds nothing else.
 func (u UsageMinute) Validate() error {
+	if err := ValidateSubscription(u.SubscriptionKey, u.PlanType); err != nil {
+		return err
+	}
 	if u.MinuteAt < 1 || u.MinuteAt%minuteMs != 0 {
 		return errors.New("minute_at is the start of a UTC minute in epoch milliseconds")
 	}
@@ -166,7 +181,7 @@ func (u UsageMinute) Validate() error {
 
 // onlyMarker says whether every field but the marker's own is empty.
 func (u UsageMinute) onlyMarker() bool {
-	return u.Provider == "" && u.ProviderSessionID == "" && u.Generation == 0 && u.ProjectID == "" && u.Model == "" &&
+	return u.SubscriptionKey == "" && u.PlanType == "" && u.Provider == "" && u.ProviderSessionID == "" && u.Generation == 0 && u.ProjectID == "" && u.Model == "" &&
 		u.InputTokens == 0 && u.OutputTokens == 0 && u.CacheReadTokens == 0 && u.CacheCreationTokens == 0 &&
 		u.ReasoningTokens == 0 && u.CostUSD == nil && u.ActiveMs == 0 && u.RequestCount == 0 && u.ErrorCount == 0 &&
 		len(u.Detail) == 0

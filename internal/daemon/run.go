@@ -468,6 +468,9 @@ type hostOf struct{ d *daemon }
 var _ Host = hostOf{}
 
 func (h hostOf) Emit(ctx context.Context, event EventSpec) (protocol.Event, error) {
+	if tagger, ok := h.d.cfg.Metrics.(interface{ TagUsage(EventSpec) EventSpec }); ok {
+		event = tagger.TagUsage(event)
+	}
 	return h.d.queue.Emit(ctx, event)
 }
 

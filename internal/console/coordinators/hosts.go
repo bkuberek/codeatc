@@ -32,6 +32,10 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 	if err != nil {
 		return out, err
 	}
+	subscriptions, err := m.st.MachineSubscriptions(ctx)
+	if err != nil {
+		return out, err
+	}
 	now := m.nowMs()
 	for _, machine := range machines {
 		h := protocol.Host{
@@ -50,8 +54,19 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 			clis = manifestProviders(machine.Manifest)
 		}
 		for _, cli := range clis {
+			subID, subName := "", "Unattributed"
+			for _, sub := range subscriptions {
+				if sub.MachineID == machine.ID && sub.Provider == cli.Provider {
+					if sub.SubscriptionID != nil {
+						subID = *sub.SubscriptionID
+					}
+					if sub.Name != nil {
+						subName = *sub.Name
+					}
+				}
+			}
 			h.Providers = append(h.Providers, protocol.HostCLI{
-				Provider: cli.Provider, Present: cli.Present, Version: cli.Version, SignIn: cli.SignIn,
+				SubscriptionID: subID, SubscriptionName: subName, Provider: cli.Provider, Present: cli.Present, Version: cli.Version, SignIn: cli.SignIn,
 				Windows: hostWindows(windows, machine.ID, cli.Provider, now),
 			})
 		}
@@ -85,7 +100,15 @@ func manifestProviders(raw json.RawMessage) []protocol.ProviderInfo {
 // use: its used and headroom percentages are null.
 func hostWindows(windows []store.ProviderWindow, machineID, provider string, now int64) []protocol.HostWindow {
 	out := []protocol.HostWindow{}
+	latest := map[string]store.ProviderWindow{}
 	for _, w := range windows {
+		if w.MachineID == machineID && w.Provider == provider {
+			if prev, ok := latest[w.WindowName]; !ok || w.ObservedAt > prev.ObservedAt {
+				latest[w.WindowName] = w
+			}
+		}
+	}
+	for _, w := range latest {
 		if w.MachineID != machineID || w.Provider != provider {
 			continue
 		}

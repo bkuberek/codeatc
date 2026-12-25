@@ -27,16 +27,17 @@ const (
 
 // MachineView is a machine as the owner API shows it. It holds no credential digest.
 type MachineView struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Status       string `json:"status"`
-	Reachable    bool   `json:"reachable"`
-	OS           string `json:"os,omitempty"`
-	Arch         string `json:"arch,omitempty"`
-	LabdVersion  string `json:"labd_version,omitempty"`
-	Protocol     int    `json:"protocol,omitempty"`
-	Epoch        int64  `json:"epoch"`
-	AllowWorkers bool   `json:"allow_workers"`
+	Subscriptions []store.MachineSubscription `json:"subscriptions"`
+	ID            string                      `json:"id"`
+	Name          string                      `json:"name"`
+	Status        string                      `json:"status"`
+	Reachable     bool                        `json:"reachable"`
+	OS            string                      `json:"os,omitempty"`
+	Arch          string                      `json:"arch,omitempty"`
+	LabdVersion   string                      `json:"labd_version,omitempty"`
+	Protocol      int                         `json:"protocol,omitempty"`
+	Epoch         int64                       `json:"epoch"`
+	AllowWorkers  bool                        `json:"allow_workers"`
 	// WorkerCap is the machine's own cap of workers, nil for none; EffectiveWorkerCap is the cap the limits apply.
 	WorkerCap          *int   `json:"worker_cap"`
 	EffectiveWorkerCap int    `json:"effective_worker_cap"`

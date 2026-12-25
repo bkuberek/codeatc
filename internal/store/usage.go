@@ -31,6 +31,7 @@ const (
 // SessionUsage is one cumulative counter snapshot of a session generation (a
 // usage.session event).
 type SessionUsage struct {
+	SubscriptionID      *string  `db:"subscription_id"`
 	LaneID              string   `db:"lane_id"`
 	Generation          int      `db:"generation"`
 	TakenAt             int64    `db:"taken_at"`
@@ -53,18 +54,18 @@ type SessionUsage struct {
 
 const sessionUsageCols = `lane_id, generation, taken_at, provider, machine_id, project_id, model, input_tokens,
   output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, context_tokens, cost_usd, source,
-  context_used_tokens, context_window_tokens, context_pct`
+  context_used_tokens, context_window_tokens, context_pct, subscription_id`
 
 // RecordSessionUsage stores one usage.session snapshot. It is idempotent: a
 // snapshot with the same lane, generation and time is not stored twice.
 func (q *Queries) RecordSessionUsage(ctx context.Context, u SessionUsage) (bool, error) {
 	tag, err := q.db.Exec(ctx, `
 INSERT INTO session_usage (`+sessionUsageCols+`)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (lane_id, generation, taken_at) DO NOTHING`,
 		u.LaneID, u.Generation, u.TakenAt, u.Provider, u.MachineID, u.ProjectID, u.Model, u.InputTokens,
 		u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens, u.ContextTokens, u.CostUSD, u.Source,
-		u.ContextUsedTokens, u.ContextWindowTokens, u.ContextPct)
+		u.ContextUsedTokens, u.ContextWindowTokens, u.ContextPct, u.SubscriptionID)
 	if err != nil {
 		return false, fmt.Errorf("store: record session usage: %w", mapErr(err))
 	}
@@ -111,18 +112,19 @@ SELECT lane_id, context_used_tokens, context_window_tokens, context_pct FROM (
 
 // ProviderWindow is one subscription window reading.
 type ProviderWindow struct {
-	Provider      string  `db:"provider"`
-	WindowName    string  `db:"window_name"`
-	ObservedAt    int64   `db:"observed_at"`
-	MachineID     string  `db:"machine_id"`
-	UsedPct       float64 `db:"used_pct"`
-	ResetsAt      *int64  `db:"resets_at"`
-	WindowMinutes *int    `db:"window_minutes"`
-	PlanType      *string `db:"plan_type"`
-	Source        string  `db:"source"`
+	SubscriptionID *string `db:"subscription_id"`
+	Provider       string  `db:"provider"`
+	WindowName     string  `db:"window_name"`
+	ObservedAt     int64   `db:"observed_at"`
+	MachineID      string  `db:"machine_id"`
+	UsedPct        float64 `db:"used_pct"`
+	ResetsAt       *int64  `db:"resets_at"`
+	WindowMinutes  *int    `db:"window_minutes"`
+	PlanType       *string `db:"plan_type"`
+	Source         string  `db:"source"`
 }
 
-const providerWindowCols = "provider, window_name, observed_at, machine_id, used_pct, resets_at, window_minutes, plan_type, source"
+const providerWindowCols = "provider, window_name, observed_at, machine_id, used_pct, resets_at, window_minutes, plan_type, source, subscription_id"
 
 // Window freshness states from metrics.md.
 const (
@@ -155,14 +157,14 @@ func (q *Queries) RecordProviderWindow(ctx context.Context, w ProviderWindow) (b
 	}
 	tag, err := q.db.Exec(ctx, `
 INSERT INTO provider_windows (`+providerWindowCols+`)
-SELECT $1::text, $2::text, $3::bigint, $4::text, $5::numeric, $6::bigint, $7::int, $8::text, $9::text
+SELECT $1::text, $2::text, $3::bigint, $4::text, $5::numeric, $6::bigint, $7::int, $8::text, $9::text, $11::text
 WHERE NOT EXISTS (
   SELECT 1 FROM provider_windows
   WHERE provider = $1 AND window_name = $2 AND machine_id = $4
-    AND observed_at > $3::bigint - $10::bigint AND observed_at < $3::bigint + $10::bigint)
+    AND observed_at > $3::bigint - $10::bigint AND observed_at < $3::bigint + $10::bigint AND subscription_id IS NOT DISTINCT FROM $11::text)
 ON CONFLICT DO NOTHING`,
 		w.Provider, w.WindowName, w.ObservedAt, w.MachineID, w.UsedPct, w.ResetsAt, w.WindowMinutes, w.PlanType,
-		w.Source, providerWindowMinGap.Milliseconds())
+		w.Source, providerWindowMinGap.Milliseconds(), w.SubscriptionID)
 	if err != nil {
 		return false, fmt.Errorf("store: record provider window: %w", mapErr(err))
 	}
@@ -174,7 +176,7 @@ ON CONFLICT DO NOTHING`,
 func (q *Queries) LatestProviderWindows(ctx context.Context) ([]ProviderWindow, error) {
 	return queryAll[ProviderWindow](ctx, q.db, `
 SELECT `+providerWindowCols+` FROM (
-  SELECT pw.*, row_number() OVER (PARTITION BY provider, window_name, machine_id ORDER BY observed_at DESC) AS rn
+  SELECT pw.*, row_number() OVER (PARTITION BY provider, window_name, machine_id, subscription_id ORDER BY observed_at DESC) AS rn
   FROM provider_windows pw
 ) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
 }
@@ -187,8 +189,24 @@ func (q *Queries) ListProviderWindows(ctx context.Context, provider, windowName 
 		provider, windowName, since, clampLimit(limit))
 }
 
+// ListSubscriptionWindows filters before limiting so other subscriptions cannot consume the result budget.
+func (q *Queries) ListSubscriptionWindows(ctx context.Context, provider, window, subscription string, from, to int64, limit int) ([]ProviderWindow, error) {
+	cond := ""
+	args := []any{provider, window, from, to, limit}
+	if subscription != "" {
+		if subscription == "unattributed" {
+			subscription = ""
+		}
+		cond = " AND coalesce(subscription_id,'')=$6"
+		args = append(args, subscription)
+	}
+	return queryAll[ProviderWindow](ctx, q.db, `SELECT `+providerWindowCols+` FROM provider_windows WHERE provider=$1 AND window_name=$2 AND observed_at >= $3 AND observed_at <= $4`+cond+` ORDER BY observed_at,machine_id LIMIT $5`, args...)
+}
+
 // UsageMinute is one rollup row: a session's use of a model in one UTC minute.
 type UsageMinute struct {
+	SubscriptionBucket  string          `db:"subscription_bucket"`
+	SubscriptionID      *string         `db:"subscription_id"`
 	MachineID           string          `db:"machine_id"`
 	Provider            string          `db:"provider"`
 	ProviderSessionID   string          `db:"provider_session_id"` // empty when no session ID could label the point
@@ -211,7 +229,7 @@ type UsageMinute struct {
 
 const usageMinuteCols = `machine_id, provider, provider_session_id, model, minute_at, lane_id, generation, project_id,
   input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, cost_usd, active_ms,
-  request_count, error_count, detail`
+  request_count, error_count, detail, subscription_id, subscription_bucket`
 
 // AddUsageMinute adds a usage.minute event to its row: every counter is added
 // to the existing row, cost only when either side is not null, and the numbers
@@ -224,6 +242,9 @@ func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
 	if u.Model == "" {
 		u.Model = unknownModel
 	}
+	if u.SubscriptionID != nil {
+		u.SubscriptionBucket = *u.SubscriptionID
+	}
 	detail := jsonArg(u.Detail, "{}")
 	return q.atomic(ctx, func(q *Queries) error {
 		// Postgres tells an insert from an update by the row's xmax. SQLite, whose writes run one at a time, reads
@@ -232,16 +253,16 @@ func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
 		if q.dialect.name == "sqlite" {
 			returning = "true"
 			if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM usage_minute WHERE machine_id = $1 AND provider = $2
-  AND provider_session_id = $3 AND model = $4 AND minute_at = $5)`,
-				u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt).Scan(&existed); err != nil {
+  AND provider_session_id = $3 AND model = $4 AND minute_at = $5 AND subscription_bucket=$6)`,
+				u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.SubscriptionBucket).Scan(&existed); err != nil {
 				return fmt.Errorf("store: add usage minute: %w", mapErr(err))
 			}
 		}
 		var inserted bool
 		err := q.db.QueryRow(ctx, `
 INSERT INTO usage_minute (`+usageMinuteCols+`)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
-ON CONFLICT (machine_id, provider, provider_session_id, model, minute_at) DO UPDATE SET
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
+ON CONFLICT (machine_id, provider, provider_session_id, model, minute_at, subscription_bucket) DO UPDATE SET
   lane_id = coalesce(usage_minute.lane_id, EXCLUDED.lane_id),
   generation = coalesce(usage_minute.generation, EXCLUDED.generation),
   project_id = coalesce(usage_minute.project_id, EXCLUDED.project_id),
@@ -258,7 +279,7 @@ ON CONFLICT (machine_id, provider, provider_session_id, model, minute_at) DO UPD
 RETURNING `+returning,
 			u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.LaneID, u.Generation, u.ProjectID,
 			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens, u.CostUSD,
-			u.ActiveMs, u.RequestCount, u.ErrorCount, detail).Scan(&inserted)
+			u.ActiveMs, u.RequestCount, u.ErrorCount, detail, u.SubscriptionID, u.SubscriptionBucket).Scan(&inserted)
 		if err != nil {
 			return fmt.Errorf("store: add usage minute: %w", mapErr(err))
 		}
@@ -290,8 +311,11 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 			rows = rows[len(batch):]
 			var sql strings.Builder
 			sql.WriteString("INSERT INTO usage_minute (" + usageMinuteCols + ") VALUES ")
-			args := make([]any, 0, 18*len(batch))
+			args := make([]any, 0, 20*len(batch))
 			for i, u := range batch {
+				if u.SubscriptionID != nil {
+					u.SubscriptionBucket = *u.SubscriptionID
+				}
 				if u.Model == "" {
 					u.Model = unknownModel
 				}
@@ -299,7 +323,7 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 					sql.WriteString(", ")
 				}
 				sql.WriteString("(")
-				for c := range 18 {
+				for c := range 20 {
 					if c > 0 {
 						sql.WriteString(", ")
 					}
@@ -308,7 +332,7 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 				sql.WriteString(")")
 				args = append(args, u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.LaneID, u.Generation,
 					u.ProjectID, u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens,
-					u.CostUSD, u.ActiveMs, u.RequestCount, u.ErrorCount, jsonArg(u.Detail, "{}"))
+					u.CostUSD, u.ActiveMs, u.RequestCount, u.ErrorCount, jsonArg(u.Detail, "{}"), u.SubscriptionID, u.SubscriptionBucket)
 			}
 			if _, err := q.db.Exec(ctx, sql.String(), args...); err != nil {
 				return fmt.Errorf("store: seed usage minutes: %w", mapErr(err))
@@ -324,8 +348,8 @@ func (q *Queries) mergeMinuteDetail(ctx context.Context, u UsageMinute, detail [
 	var stored []byte
 	if err := q.db.QueryRow(ctx, `
 SELECT detail FROM usage_minute
-WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5`,
-		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt).Scan(&stored); err != nil {
+WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5 AND subscription_bucket=$6`,
+		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.SubscriptionBucket).Scan(&stored); err != nil {
 		return fmt.Errorf("store: read minute detail: %w", mapErr(err))
 	}
 	merged, err := MergeCounters(stored, detail)
@@ -334,8 +358,8 @@ WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model =
 	}
 	if _, err := q.db.Exec(ctx, `
 UPDATE usage_minute SET detail = $6
-WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5`,
-		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, []byte(merged)); err != nil {
+WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5 AND subscription_bucket=$7`,
+		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, []byte(merged), u.SubscriptionBucket); err != nil {
 		return fmt.Errorf("store: write minute detail: %w", mapErr(err))
 	}
 	return nil
@@ -681,6 +705,9 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 			return fmt.Errorf("store: rollup usage daily: %w", mapErr(err))
 		}
 		rows = tag.RowsAffected()
+		if _, err := q.db.Exec(ctx, days+rollupSubscriptionDaily, args...); err != nil {
+			return fmt.Errorf("store: rollup subscriptions: %w", mapErr(err))
+		}
 		if _, err := q.db.Exec(ctx, days+rollupUsageDailyProject, args...); err != nil {
 			return fmt.Errorf("store: rollup usage daily per project: %w", mapErr(err))
 		}

@@ -149,6 +149,9 @@ func hostsText(h protocol.Hosts) string {
 		var providers []string
 		for _, p := range host.Providers {
 			text := p.Provider + " " + p.SignIn
+			if p.SubscriptionName != "" {
+				text += " [" + p.SubscriptionName + "]"
+			}
 			for _, w := range p.Windows {
 				if w.UsedPct != nil {
 					text += fmt.Sprintf(" %s %.0f%%", w.Window, *w.UsedPct)

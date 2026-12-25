@@ -184,6 +184,8 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 			a.typed = append(a.typed, [2]string{string(ev.LaneID), p.CommandID})
 		}
 		return err
+	case *protocol.UsageSubscription:
+		return tx.DetectSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
 	case *protocol.UsageSession:
 		return a.usageSession(ctx, tx, ev, p)
 	case *protocol.UsageWindow:
@@ -295,8 +297,13 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 	if err != nil {
 		return err
 	}
+	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, s.Provider, p.SubscriptionKey, p.PlanType)
+	if err != nil {
+		return err
+	}
 	_, err = tx.RecordSessionUsage(ctx, store.SessionUsage{
-		LaneID: s.LaneID, Generation: p.Generation, TakenAt: ev.OccurredAt, Provider: s.Provider,
+		SubscriptionID: subscription,
+		LaneID:         s.LaneID, Generation: p.Generation, TakenAt: ev.OccurredAt, Provider: s.Provider,
 		MachineID: a.machine.ID, ProjectID: s.ProjectID, Model: nonEmpty(p.Model),
 		InputTokens: p.InputTokens, OutputTokens: p.OutputTokens, CacheReadTokens: p.CacheReadTokens,
 		CacheCreationTokens: p.CacheCreationTokens, ReasoningTokens: p.ReasoningTokens,
@@ -309,8 +316,13 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 // usageWindow records a subscription window reading. The store drops one that arrives within a minute of a stored
 // reading of the same window, and that is not a refusal.
 func (a *applier) usageWindow(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.UsageWindow) error {
+	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+	if err != nil {
+		return err
+	}
 	w := store.ProviderWindow{
-		Provider: p.Provider, WindowName: p.WindowName, ObservedAt: ev.OccurredAt, MachineID: a.machine.ID,
+		SubscriptionID: subscription,
+		Provider:       p.Provider, WindowName: p.WindowName, ObservedAt: ev.OccurredAt, MachineID: a.machine.ID,
 		UsedPct: p.UsedPct, PlanType: nonEmpty(p.PlanType), Source: p.Source,
 	}
 	if p.ResetsAt > 0 {
@@ -319,7 +331,7 @@ func (a *applier) usageWindow(ctx context.Context, tx *store.Tx, ev protocol.Eve
 	if p.WindowMinutes > 0 {
 		w.WindowMinutes = &p.WindowMinutes
 	}
-	_, err := tx.RecordProviderWindow(ctx, w)
+	_, err = tx.RecordProviderWindow(ctx, w)
 	return err
 }
 
@@ -345,8 +357,13 @@ func (a *applier) applyRollup(ctx context.Context, tx *store.Tx, ev protocol.Eve
 		_, err := a.keep(ctx, tx, ev, ev.Data)
 		return err
 	}
+	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+	if err != nil {
+		return err
+	}
 	minute := store.UsageMinute{
-		MachineID: a.machine.ID, Provider: p.Provider, ProviderSessionID: p.ProviderSessionID, Model: p.Model,
+		SubscriptionID: subscription,
+		MachineID:      a.machine.ID, Provider: p.Provider, ProviderSessionID: p.ProviderSessionID, Model: p.Model,
 		MinuteAt: p.MinuteAt, ProjectID: nonEmpty(p.ProjectID), InputTokens: p.InputTokens,
 		OutputTokens: p.OutputTokens, CacheReadTokens: p.CacheReadTokens, CacheCreationTokens: p.CacheCreationTokens,
 		ReasoningTokens: p.ReasoningTokens, CostUSD: p.CostUSD, ActiveMs: p.ActiveMs, RequestCount: p.RequestCount,
