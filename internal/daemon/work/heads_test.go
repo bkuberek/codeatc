@@ -171,3 +171,14 @@ func TestNonGitCheckoutKeepsLedgerHeadWithoutVerification(t *testing.T) {
 		t.Fatalf("unknown=%+v", head)
 	}
 }
+
+func TestMergedHeadWithDeletedBranchHasSpecificExplanation(t *testing.T) {
+	checkout, commit, reader := headFixture(t)
+	fixtureGit(t, checkout, "merge", "--ff-only", "task")
+	fixtureGit(t, checkout, "commit", "--allow-empty", "-m", "Later base work")
+	fixtureGit(t, checkout, "branch", "-d", "task")
+	head := snapshotHead(t, reader)
+	if !head.Stale || head.Tip != "" || head.Commit != commit[:12] || !strings.Contains(head.Reason, "already merged") || !strings.Contains(head.Reason, "absent locally") {
+		t.Fatalf("head=%+v", head)
+	}
+}
