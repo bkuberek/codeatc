@@ -383,6 +383,8 @@ The console's Postgres is shared with other applications. This feature writes no
 - The view's join of requests: by the item's ID, by an owner item in `waits_on_owner`, ignoring case and spacing; closed requests and other projects' left out; one read per load, none per item.
 - UI: the board, the list, the filters and the detail at 1440 × 1000 and 390 × 844 in a real browser; `markdown.js` against hostile bodies; a blocked card's reason and badge, the strip and its order, and Answer opening the request inline and clearing it once answered, in the light and dark themes.
 
+Browser tests wait for the requested item and its owner request in the current snapshot before opening controls. Their disposable daemon retries failed relay opens and can reopen relays that ended.
+
 ## Deferred
 
 - GitHub, Linear and YouTrack (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.

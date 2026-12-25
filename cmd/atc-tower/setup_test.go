@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -42,6 +43,20 @@ func setupSandbox(t *testing.T) *setuptest.Sandbox {
 	selfPath = func() (string, error) { return filepath.Join(bin, "atc-tower"), nil }
 	t.Cleanup(func() { selfPath = old })
 	return box
+}
+
+// setupListen selects a per-test address without a shared fixed port.
+func setupListen(t *testing.T) string {
+	t.Helper()
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := listener.Addr().String()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return address
 }
 
 // Every flag is checked before anything is written, and a wrong one exits with status 2 and names it, never a value.
@@ -130,7 +145,7 @@ func TestSetupLeavesAUnitItDidNotWrite(t *testing.T) {
 		if err := os.WriteFile(unit, []byte("[Service]\nExecStart=/usr/bin/true\n"), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		status, _, stderr := invoke(t, environ(nil), "setup", "local", "--listen", "127.0.0.1:18741", "--machine", "box")
+		status, _, stderr := invoke(t, environ(nil), "setup", "local", "--listen", setupListen(t), "--machine", "box")
 		if status != 1 || !strings.Contains(stderr, name) || !strings.Contains(stderr, "move it away first") {
 			t.Errorf("%s: exit %d, %s", name, status, stderr)
 		}
@@ -218,7 +233,7 @@ func TestSetupRefusesTheNameOfALiveMachine(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	status, stdout, stderr := invoke(t, environ(nil), "setup", "local", "--listen", "127.0.0.1:18741", "--machine", "box")
+	status, stdout, stderr := invoke(t, environ(nil), "setup", "local", "--listen", setupListen(t), "--machine", "box")
 	if status != 2 || !strings.Contains(stderr, protocol.NameTaken("box")) {
 		t.Fatalf("exit %d\nstdout:\n%s\nstderr:\n%s", status, stdout, stderr)
 	}

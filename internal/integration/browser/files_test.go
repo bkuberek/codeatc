@@ -549,8 +549,23 @@ func TestABrowsedHTMLFileCannotActAsTheOwner(t *testing.T) {
 		t.Fatalf("the Files view's frame: %v", err)
 	}
 	w.check(w.frameResults(ctx), true)
-	if err := chromedp.Do(ctx, chromedp.Sleep(3*time.Second)); err != nil {
-		t.Fatal(err)
+	ticker := time.NewTicker(20 * time.Millisecond)
+	defer ticker.Stop()
+	navigated := false
+	for !navigated {
+		for _, request := range w.rec.since(mark) {
+			if request.Method == http.MethodGet && request.Path == "/v1/sessions" && request.FetchSite == "cross-site" {
+				navigated = true
+				break
+			}
+		}
+		if !navigated {
+			select {
+			case <-ctx.Done():
+				t.Fatal("waiting for sandbox navigation")
+			case <-ticker.C:
+			}
+		}
 	}
 	if got, err := chromedp.Run(ctx, chromedp.Location()); err != nil || !strings.Contains(got, "path=docs/probe.html") {
 		t.Fatalf("the artifact moved the console's page to %s (%v)", got, err)

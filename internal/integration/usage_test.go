@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
 	"testing"
@@ -200,6 +201,18 @@ func telemetryOfDiscoveredSessions(t *testing.T, projectLate bool) {
 		}
 		if len(claudeRows) == 0 || len(codexRows) == 0 {
 			return "rollups of the Claude lane: " + strconv.Itoa(len(claudeRows)) + ", of the Codex lane: " + strconv.Itoa(len(codexRows))
+		}
+		var input, output int64
+		var requests int
+		for _, row := range claudeRows {
+			input += row.InputTokens
+			output += row.OutputTokens
+		}
+		for _, row := range codexRows {
+			requests += row.RequestCount
+		}
+		if input != 1200 || output != 340 || requests != 1 {
+			return fmt.Sprintf("waiting for complete rollups: input=%d output=%d requests=%d", input, output, requests)
 		}
 		return ""
 	})

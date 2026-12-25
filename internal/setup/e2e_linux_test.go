@@ -49,8 +49,7 @@ func TestSetupLocalRunsTheConsoleAndLabdAndTeardownLeavesNothing(t *testing.T) {
 		}
 	}
 
-	port := freePort(t, 18000)
-	otlp := freePort(t, port+1)
+	port, otlp := freePorts(t)
 	listen := "127.0.0.1:" + strconv.Itoa(port)
 	host := "codeatc.localhost:" + strconv.Itoa(port)
 	env := box.Environ("ATCD_OTLP_ADDR=127.0.0.1:" + strconv.Itoa(otlp))
@@ -204,18 +203,19 @@ func build(t *testing.T, out, pkg string) {
 	}
 }
 
-// freePort is a loopback port, from start up, that nothing listens on.
-func freePort(t *testing.T, start int) int {
+// freePorts asks the OS for two distinct ports while holding both listeners.
+func freePorts(t *testing.T) (int, int) {
 	t.Helper()
-	for port := start; port < start+1000; port++ {
-		l, err := net.Listen("tcp", "127.0.0.1:"+strconv.Itoa(port))
-		if err == nil {
-			_ = l.Close()
-			return port
+	ports := make([]int, 0, 2)
+	for range 2 {
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
 		}
+		defer listener.Close()
+		ports = append(ports, listener.Addr().(*net.TCPAddr).Port)
 	}
-	t.Fatalf("no free port from %d", start)
-	return 0
+	return ports[0], ports[1]
 }
 
 // runIn runs a binary in an environment of its own, and returns its exit status and output.

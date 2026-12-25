@@ -437,6 +437,8 @@ Close codes: `1000` normal, `4000` relay failed, `4409` session ended, `4504` ma
 
 The console keeps relays in memory. A machine holds at most 16 and a session at most 4 `attach` relays; past either, the attach is refused with `409 too_many_relays` before the upgrade. `atcd` opens a relay item once: the journal records `relay:<relay_id>`, an item whose time passed is not dialed, and one the console answers `404 not_found` is dropped. A relay socket that dies leaves its viewers to reconnect, and `atcd` ends its PTY client with `SIGTERM` and `SIGKILL` 2 seconds later.
 
+Attach tests wait for tmux to report that the client accepted its prefix key before sending the detach binding; a server client count or initial drawing alone does not prove input readiness.
+
 ## Pane view
 
 The pane view shows a session's screen without a terminal client, for a phone or a dashboard tile. Its routes, shapes and limits are RopeShift's `internal/api/pane.go`, with the lane ID as the path parameter.

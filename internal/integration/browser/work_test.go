@@ -177,8 +177,17 @@ func (w *workWorld) seed(checkout string) {
 // labd serves every work relay desired state names, with the real reader, until the test ends.
 func (w *workWorld) labd(ctx context.Context) {
 	served := map[string]bool{}
+	finished := make(chan string, 64)
 	go func() {
 		for ctx.Err() == nil {
+			for draining := true; draining; {
+				select {
+				case id := <-finished:
+					delete(served, id)
+				default:
+					draining = false
+				}
+			}
 			d, err := w.client.Desired(ctx, w.machine.Epoch, 0)
 			if err != nil && ctx.Err() == nil {
 				w.t.Logf("labd: desired state: %v", err)
@@ -188,13 +197,19 @@ func (w *workWorld) labd(ctx context.Context) {
 					if item.Kind != protocol.RelayWork || served[item.RelayID] {
 						continue
 					}
-					served[item.RelayID] = true
 					conn, err := w.client.DialRelay(ctx, w.machine.Epoch, item.RelayID)
 					if err != nil {
 						w.t.Logf("labd: relay: %v", err)
 						continue
 					}
+					served[item.RelayID] = true
 					go func() {
+						defer func() {
+							select {
+							case finished <- item.RelayID:
+							case <-ctx.Done():
+							}
+						}()
 						defer func() { _ = conn.CloseNow() }()
 						labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
 							return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})

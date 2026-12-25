@@ -28,14 +28,14 @@ func Socket(base, name string) string {
 
 // Own must be called before starting a server. Register daemon shutdown after
 // Own so that producers stop before this cleanup runs.
-func Own(t *testing.T, socket string) {
+func Own(t testing.TB, socket string) {
 	t.Helper()
 	t.Cleanup(func() { Stop(t, socket) })
 }
 
 // Stop kills the exact test socket and any pane descendants that ignore hangup.
 // Re-captured process identities prevent PID reuse from targeting another process.
-func Stop(t *testing.T, socket string) {
+func Stop(t testing.TB, socket string) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

@@ -166,3 +166,5 @@ An SVG sniffs as text and shows as its source. The text viewers fetch `raw`; not
 - The console: the artifact headers equal the attachment artifact's; `404` for other types; the dispositions of `raw`; the resolver's longest prefix and worktrees; every route refused without the owner's cookie and with a machine credential; no store write.
 - The browser test of [console-api.md](./console-api.md#tests-of-the-ui) runs the hostile artifact from a checkout through the Files view's frame and in a tab of its own.
 - `node --test web/app` for the code-span links, the relative markdown links and the viewers' choice; the Files tab at 1440 × 1000 and 390 × 844 in a real browser.
+
+HTML isolation probes retain their results until the browser test reads them, then navigate their own frame only on an explicit test action. Tests wait for the recorded navigation request instead of a delay.

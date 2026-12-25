@@ -86,6 +86,7 @@ type options struct {
 	machineZone func() string
 	signInFirst time.Duration
 	signInMax   time.Duration
+	signInWait  func(context.Context, time.Duration) error
 }
 
 // Option adjusts a Console or the process Serve runs.
@@ -130,11 +131,16 @@ func WithSignInDelays(first, longest time.Duration) Option {
 	return func(o *options) { o.signInFirst, o.signInMax = first, longest }
 }
 
+// WithSignInWait replaces the delay wait, so concurrency tests can release it explicitly.
+func WithSignInWait(wait func(context.Context, time.Duration) error) Option {
+	return func(o *options) { o.signInWait = wait }
+}
+
 func newOptions(opts []Option) options {
 	o := options{
 		watchPoll: watchPoll, keepalive: protocol.WatchKeepalive, sweepEvery: sweepEvery, snapshotGrace: snapshotGrace,
 		startupAttempts: startupAttempts, startupBackoff: startupBackoff, after: time.After, machineZone: MachineZone,
-		signInFirst: signInFirstDelay, signInMax: signInMaxDelay,
+		signInFirst: signInFirstDelay, signInMax: signInMaxDelay, signInWait: waitSignIn,
 	}
 	for _, opt := range opts {
 		opt(&o)
