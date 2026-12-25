@@ -610,6 +610,7 @@
     });
     return {
       node: node,
+      viewControls: modeControls,
       reload: load,
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
@@ -620,10 +621,11 @@
   function sessionsView(host) {
     var ctx = { machines: [], projects: [], projectsById: {} };
     var notices = h('div');
-    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Sessions' }),
-      h('button', { class: 'btn primary', type: 'button', text: 'Launch', onclick: function () { launchDialog(ctx); } })));
-    host.appendChild(notices);
     var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true });
+    host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
+      h('div', { class: 'page-head-actions' }, sessionsList.viewControls,
+        h('button', { class: 'btn primary', type: 'button', text: 'Launch', onclick: function () { launchDialog(ctx); } }))));
+    host.appendChild(notices);
     host.appendChild(sessionsList.node);
     context().then(function (c) { ctx = c; }, function () {});
 

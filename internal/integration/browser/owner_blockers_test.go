@@ -285,11 +285,11 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			shot("sheet", true)
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 			// On the radar the owner items are squares, and the legend says so.
-			eval(`document.querySelector('.work-head [data-mode="radar"]').click()`)
+			eval(`document.querySelector('.page-head [data-mode="radar"]').click()`)
 			eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-reading').open = true`)
 			wait(".radar-legend .rl-square")
 			shot("radar", true)
-			eval(`document.querySelector('.work-head [data-mode="board"]').click()`)
+			eval(`document.querySelector('.page-head [data-mode="board"]').click()`)
 			// Closed by the owner, the strip stays closed after a reload; opened again, it stays open.
 			until := func(cond string) { t.Helper(); waitFor("owner preference", cond) }
 			wait("details.work-owner > summary")

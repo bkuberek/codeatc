@@ -462,6 +462,14 @@
     var body = h('div', { class: 'work-body' }, UI.loading());
     node.appendChild(head);
     node.appendChild(body);
+    var modeButtons = {};
+    var modes = h('div', { class: 'view-toggle', role: 'group', 'aria-label': 'Show as' }, MODES.map(function (x) {
+      var button = h('button', { type: 'button', class: 'seg-btn', 'data-mode': x[0], text: x[1], onclick: function () { prefs.mode = x[0]; save(); draw(); } });
+      modeButtons[x[0]] = button;
+      return button;
+    }));
+    var refreshControl = UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh });
+    var headerControls = h('div', { class: 'page-head-actions' }, modes, refreshControl);
 
     function save() { savePrefs(root.localStorage, prefs); }
     function mode() { return prefs.mode || (phone() ? 'list' : 'board'); }
@@ -501,12 +509,12 @@
       var parts = [h('strong', { text: TRACKER_NAME[t.kind] || t.kind }), t.ref ? h('code', { class: 'work-ref', text: t.ref }) : null];
       if (m) parts.push(h('span', { class: 'sub', text: 'on ' + m.name + (t.machine_default ? ' (default)' : '') + ' · ' + m.status }));
       if (view && view.at_ms && t.kind !== 'none') parts.push(h('span', { class: 'sub', text: 'as of ' + U.clock(view.at_ms) }));
-      var modes = h('div', { class: 'stats-ranges', role: 'group', 'aria-label': 'Show as' }, MODES.map(function (x) {
-        return h('button', { type: 'button', class: 'tab', 'data-mode': x[0], 'aria-pressed': String(mode() === x[0]), text: x[1], onclick: function () { prefs.mode = x[0]; save(); draw(); } });
-      }));
+      Object.keys(modeButtons).forEach(function (key) {
+        modeButtons[key].setAttribute('aria-pressed', String(mode() === key));
+        modeButtons[key].classList.toggle('active', mode() === key);
+      });
+      refreshControl.hidden = t.kind === 'none';
       head.appendChild(h('div', { class: 'work-tracker' }, parts));
-      head.appendChild(h('div', { class: 'btn-row' }, modes,
-        t.kind !== 'none' ? UI.action('button', { class: 'btn small', type: 'button', text: 'Refresh', onclick: refresh }) : null));
       if (view && view.error) {
         var help = errorHelp(view.error.code, m && m.name);
         head.appendChild(h('p', { class: 'error work-error', role: 'alert' }, view.error.message, help ? h('span', { class: 'sub', text: ' ' + help }) : null));
@@ -1003,6 +1011,7 @@
 
     return {
       node: node,
+      headerControls: headerControls,
       setContext: function (c) { ctx = c; },
       update: function (project) { p = project || p; if (shown && !view) header(); },
       show: function () { shown = true; draw(); open(); },

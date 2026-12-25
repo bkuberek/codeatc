@@ -143,8 +143,8 @@ func TestTheWorkSheetRendersMarkdown(t *testing.T) {
 					if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+projectID+"/work")); err != nil {
 						t.Fatal(err)
 					}
-					waitFor(`document.querySelector('.work-head [data-mode="list"]')`)
-					read(`document.querySelector('.work-head [data-mode="list"]').click(), ''`)
+					waitFor(`document.querySelector('.page-head [data-mode="list"]')`)
+					read(`document.querySelector('.page-head [data-mode="list"]').click(), ''`)
 					// The row whose ID is the item: another row may name it, as a blocker it waits on.
 					row := `[...document.querySelectorAll('.work-list tbody tr')].filter((r) => (r.querySelector('.work-id') || {}).textContent === '` + item + `')`
 					waitFor(row + `.length > 0`)

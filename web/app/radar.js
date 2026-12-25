@@ -266,6 +266,7 @@
     var radioLog = h('div', { class: 'sr-only radar-radio-log', 'aria-live': 'polite' });
     var box = h('div', {
       class: 'radar-scope', tabindex: '0', role: 'listbox', 'aria-label': opts.label || 'Radar',
+      'data-focus-key': 'radar-scope-' + hash32(opts.label || 'Radar').toString(36),
       'aria-roledescription': 'radar', 'aria-describedby': null,
     }, canvas, options, sectorText, radioLog);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });

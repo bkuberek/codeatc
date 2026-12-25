@@ -1201,3 +1201,19 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .work-head-commit { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .4rem; max-width: 100%; color: var(--muted); font-size: .8rem; }
 .work-commit-full { overflow-wrap: anywhere; word-break: break-word; }
 .work-list .work-head-commit { display: flex; margin-top: .25rem; }
+
+/* View choices share the page heading instead of reserving a content row. */
+.page-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.page-head-views .session-view-controls { margin: 0; }
+.page-head-views .view-toggle { flex: none; }
+.page-head-views .seg-btn { min-height: 38px; }
+.page-head-views [hidden] { display: none; }
+@media (max-width: 720px) {
+  .view[data-level="top"] > .page-head-views { justify-content: space-between; }
+  .view[data-level="top"] > .page-head-views > h1 { position: static; width: auto; height: auto; clip-path: none; }
+  .page-head-views { flex-wrap: wrap; gap: 8px; }
+  .page-head-views > h1, .page-head-views > .head-main { flex: 1 1 64px; min-width: 0; }
+  .page-head-views h1 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
+  .page-head-views .page-head-actions { flex: 0 1 auto; max-width: 100%; gap: 6px; }
+  .page-head-views .seg-btn { min-height: 44px; padding: 6px 9px; font-size: 13px; }
+}
