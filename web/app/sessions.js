@@ -315,10 +315,7 @@
     if (allowed.terminal) actions.push(UI.action('a', { class: 'btn small', text: 'Terminal', href: U.sessionTerminalHref(session) }));
     if (allowed.clear) actions.push(UI.action('button', { class: 'btn small', type: 'button', text: 'Clear input',
       onclick: function () {
-        UI.form({ title: 'Clear input', submit: 'Clear input', intro: 'Discard unsent text only while this session is idle. Avoid typing until it finishes.',
-          confirmText: session.kind === 'observed' ? { label: 'Type the machine name (' + session.machine_name + ') to confirm', expect: session.machine_name } : null,
-          onSubmit: function () { return API.clearInput(session.lane_id, session.kind === 'observed'); }
-        }).then(function (result) { if (result) UI.toast(result.cleared ? 'Cleared: ' + result.cleared : 'Input is empty.'); });
+        UI.clearInputDialog(session);
       } }));
     return actions;
   }
@@ -676,10 +673,7 @@
         actions.appendChild(UI.action('a', { class: 'btn primary', href: U.sessionTerminalHref(s), text: 'Terminal' }));
         actions.appendChild(UI.action('a', { class: 'btn', href: U.sessionPaneHref(s), text: 'Pane view' }));
         actions.appendChild(UI.action('button', { class: 'btn', type: 'button', text: 'Clear input', onclick: function () {
-          UI.form({ title: 'Clear input', submit: 'Clear input', intro: 'Discard unsent text only while this session is idle. Avoid typing until it finishes.',
-            confirmText: s.kind === 'observed' ? { label: 'Type the machine name (' + s.machine_name + ') to confirm', expect: s.machine_name } : null,
-            onSubmit: function () { return API.clearInput(s.lane_id, s.kind === 'observed'); }
-          }).then(function (r) { if (r) UI.toast(r.cleared ? 'Cleared: ' + r.cleared : 'Input is empty.'); });
+          UI.clearInputDialog(s);
         } }));
       }
       if (s.state !== 'ended') {

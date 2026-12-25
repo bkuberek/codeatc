@@ -59,7 +59,7 @@ func TestRadarContextAndActions(t *testing.T) {
 				p.waitFor(`document.querySelector('[data-view="radar"]')`)
 				p.read(`String(document.querySelector('[data-view="radar"]').click())`)
 				p.waitFor(`document.querySelector('.radar-options')?.textContent.includes('context 80%')`)
-				p.read(`String(delete LabAPI.clearInput)`)
+				p.read(`(()=>{window.clearInputAPI=LabAPI.clearInput;delete LabAPI.clearInput;return 'ok';})()`)
 				selectItem := func(id string) {
 					t.Helper()
 					p.read(`String(document.querySelector('.radar-item[data-blip="` + id + `"]').click())`)
@@ -78,32 +78,73 @@ func TestRadarContextAndActions(t *testing.T) {
 				if err := chromedp.Do(p.ctx, chromedp.Focus(chromedp.CSS(`.radar-card [aria-label="Message"]`)), chromedp.KeyEvent(kb.Enter)); err != nil {
 					t.Fatal(err)
 				}
-				p.waitFor(`document.querySelector('dialog.modal')`)
-				p.read(`String(document.querySelector('dialog.modal').close())`)
-				p.shoot("context-actions")
-				// X6 is supplied by another feature: exercise this card's capability and confirmation boundary without a pane daemon.
-				p.read(`(()=>{window.clearCalls=[];LabAPI.clearInput=(lane,observed)=>{clearCalls.push({lane,observed});return Promise.resolve({cleared:'draft'});};return 'ok';})()`)
-				selectItem(idle.LaneID)
-				p.waitFor(`document.querySelector('.radar-card [aria-label="Clear input"] svg')`)
-				p.read(`String(document.querySelector('.radar-card [aria-label="Clear input"]').click())`)
-				p.waitFor(`document.querySelector('dialog[aria-label="Clear input"]')`)
-				p.read(`String(document.querySelector('dialog.modal form').requestSubmit())`)
-				p.waitFor(`window.clearCalls.length===1 && document.querySelector('.toasts')?.textContent.includes('Cleared: draft')`)
-				selectItem(observed.LaneID)
-				p.read(`String(document.querySelector('.radar-card [aria-label="Clear input"]').click())`)
-				p.waitFor(`document.querySelector('#confirm-text') && document.querySelector('dialog.modal button[type=submit]').disabled`)
-				p.shoot("observed-confirmation")
-				p.read(`(()=>{const input=document.querySelector('#confirm-text');input.value='` + observedMachineName(t, w, observed) + `';input.dispatchEvent(new Event('input'));document.querySelector('dialog.modal form').requestSubmit();return 'ok';})()`)
-				p.waitFor(`window.clearCalls.length===2 && window.clearCalls[1].observed===true`)
+				p.waitFor(`document.querySelector('dialog.modal[open]')`)
+				p.read(`String(document.querySelector('dialog.modal[open]').close())`)
 				p.waitFor(`!document.querySelector('dialog.modal')`)
-				p.read(`(()=>{LabAPI.clearInput=()=>Promise.reject(new Error('Session is not idle'));return 'ok';})()`)
-				selectItem(idle.LaneID)
-				p.read(`String(document.querySelector('.radar-card [aria-label="Clear input"]').click())`)
-				p.waitFor(`document.querySelector('dialog.modal')`)
-				p.read(`String(document.querySelector('dialog.modal form').requestSubmit())`)
-				p.waitFor(`document.querySelector('dialog.modal .form-error')?.textContent.includes('not idle')`)
+				p.shoot("context-actions")
+				// Keep the embedded API intact and intercept only the clear endpoint's HTTP response.
+				p.read(`(()=>{
+                  LabAPI.clearInput=window.clearInputAPI;
+                  window.clearCalls=[];window.clearReply={cleared:'draft'};window.clearStatus=200;
+                  window.nativeFetch=window.fetch;
+                  window.fetch=(input,init)=>{
+                    const url=new URL(input,location.href);
+                    if(url.pathname.startsWith('/v1/panes/') && url.pathname.endsWith('/clear')) {
+                      clearCalls.push({url:url.pathname+url.search,method:init.method,body:init.body,credentials:init.credentials});
+                      return Promise.resolve(new Response(JSON.stringify(clearReply),{status:clearStatus,headers:{'Content-Type':'application/json'}}));
+                    }
+                    return nativeFetch(input,init);
+                  };
+                  return 'ok';
+                })()`)
+				clearDialog := `dialog.modal[open][aria-label="Clear input"]`
+				openClear := func(id string) {
+					t.Helper()
+					p.waitFor(`!document.querySelector('dialog.modal')`)
+					selectItem(id)
+					p.waitFor(`document.querySelector('.radar-card [aria-label="Clear input"] svg')`)
+					p.read(`String(document.querySelector('.radar-card [aria-label="Clear input"]').click())`)
+					p.waitFor(`document.querySelector('` + clearDialog + `')`)
+				}
+				submitClear := func() {
+					t.Helper()
+					p.read(`String(document.querySelector('` + clearDialog + ` form').requestSubmit())`)
+				}
+				openClear(idle.LaneID)
+				submitClear()
+				p.waitFor(`window.clearCalls.length===1 && !document.querySelector('dialog.modal')`)
+				p.waitFor(`document.querySelector('.toasts')?.lastElementChild?.textContent==='Cleared: draft'`)
+				if got := p.read(`clearCalls[0].url+'|'+clearCalls[0].method+'|'+clearCalls[0].body+'|'+clearCalls[0].credentials`); got != "/v1/panes/"+idle.LaneID+"/clear|POST|{}|same-origin" {
+					t.Fatal(got)
+				}
+
+				p.read(`String(window.clearReply={cleared:''})`)
+				openClear(idle.LaneID)
+				submitClear()
+				p.waitFor(`window.clearCalls.length===2 && !document.querySelector('dialog.modal')`)
+				p.waitFor(`document.querySelector('.toasts')?.lastElementChild?.textContent==='Input is empty.'`)
+
+				p.read(`String(window.clearReply={cleared:'draft'})`)
+				openClear(observed.LaneID)
+				p.waitFor(`document.querySelector('` + clearDialog + ` #confirm-text') && document.querySelector('` + clearDialog + ` button[type=submit]').disabled`)
+				p.shoot("observed-confirmation")
+				p.read(`(()=>{const input=document.querySelector('` + clearDialog + ` #confirm-text');input.value='` + observedMachineName(t, w, observed) + `';input.dispatchEvent(new Event('input'));return 'ok';})()`)
+				submitClear()
+				p.waitFor(`window.clearCalls.length===3 && !document.querySelector('dialog.modal')`)
+				if got := p.read(`clearCalls[2].url`); got != "/v1/panes/"+observed.LaneID+"/clear?confirm=observed" {
+					t.Fatal(got)
+				}
+
+				p.read(`(()=>{window.clearReply={error:{code:'busy',message:'Session is not idle'}};window.clearStatus=409;return 'ok';})()`)
+				openClear(idle.LaneID)
+				submitClear()
+				p.waitFor(`window.clearCalls.length===4 && document.querySelector('` + clearDialog + ` .form-error')?.textContent.includes('not idle')`)
 				p.shoot("clear-refused")
-				p.read(`String(document.querySelector('dialog.modal').close())`)
+				p.read(`String(document.querySelector('` + clearDialog + `').close())`)
+				p.waitFor(`!document.querySelector('dialog.modal')`)
+				p.waitFor(`LabAPI.clearInput===window.clearInputAPI`)
+				p.read(`String(window.fetch=window.nativeFetch)`)
+
 				if errs := p.errs(); len(errs) > 0 {
 					t.Fatal(errs)
 				}
