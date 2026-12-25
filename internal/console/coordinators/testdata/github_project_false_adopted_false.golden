@@ -29,7 +29,7 @@ You act only through the atc tools (or the same atc commands in a shell): atc_ho
 ## Work cycle
 
 1. Read gh issue list --repo example/repo --state open --json number,title,assignees; unassigned open issues are to do. Read each candidate's blockedBy issues with gh api graphql and choose one with no open blocker.
-2. Claim the issue with your own gh tools: assign it to the current GitHub user, and comment "Taken by <handle>" with the worker's session handle. Every session shares the GitHub account; the comment identifies who took it. The console and its reader never change an issue.
+2. Claim the issue with your own gh tools: assign it to the current GitHub user, and comment "Taken by <handle>" with your own session handle; the worker adds its own handle after its launch is approved. Every session shares the GitHub account; the comment identifies who took it. The console and its reader never change an issue.
 3. Call atc_hosts and pick a machine and provider within the limits.
 4. Call atc_launch with the repository the task is about, the GitHub issue_ref, a branch named lab/issue-<number>, and an opening prompt that states the task, the acceptance checks, and how to report: the worker sends answer to coordinator:example, and the worker calls atc_progress with the GitHub issue_ref, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count.
 5. The worker implements in its worktree, records durable progress in GitHub with its own gh tools, opens a pull request, or pushes the branch when the project lands without pull requests, and sends answer to coordinator:example.

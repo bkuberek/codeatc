@@ -13,7 +13,7 @@ The owner sees a project's work on its page: what is in progress, which session 
 | The owner's routes and pages | [Owner routes](#owner-routes), [The Work view](#the-work-view), [Settings](#settings) |
 | What it costs and what it refuses | [Database cost](#database-cost), [Security](#security) |
 
-The rule of the whole feature: **the console holds no tracker credential, calls no tracker and stores no item, and nothing in CodeATC changes an item.** Agents change items with their own tools (`bd`, a text editor). The console keeps one small summary per project, written when it changes.
+The rule of the whole feature: **the console holds no tracker credential, calls no tracker and stores no item, and nothing in CodeATC changes an item.** Agents change items with their own tools (`bd`, `gh`, a text editor). The console keeps one small summary per project, written when it changes.
 
 ## Trackers
 
@@ -21,7 +21,7 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 |---|---|---|---|---|
 | `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
 | `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
-| `github` | `owner/repo` | `project`, `url`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
+| `github` | `owner/repo`, or a Projects v2 reference as below | `project`, `url`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
 | `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
 
 `linear`, `youtrack` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
@@ -34,7 +34,6 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
-
 | `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
 | `url` | API trackers | Exact HTTPS API base, validated per kind; GitHub defaults to `https://api.github.com`, Linear to `https://api.linear.app` |
 | `deployment` | `jira` | Deployment mode: `cloud` or `data_center` |
@@ -142,11 +141,11 @@ type Reader interface {
 
 API tracker subpackages return `protocol.WorkSnapshot` through `APIReader`; `AdaptAPIReader` preserves reported truncation and unused state options while enforcing the relay’s common size limits.
 
-A reader is built from the relay’s `work` part and the checkout. Local readers never read credentials or open network connections. The GitHub reader connects only to GitHub, as below. No reader changes tracker items.
+A reader is built from the relay’s `work` part and its optional checkout. Local readers never read credentials or open network connections. The GitHub reader connects only to GitHub, as below. No reader changes tracker items.
 
 ### Limits
 
-At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed`). A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
+At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed` for local trackers, `unreachable` for an API tracker). A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
 
 ## API tracker credentials and transport
 
@@ -156,7 +155,7 @@ The shared client allows only GET and POST read requests to that bound HTTPS hos
 
 ## GitHub
 
-The daemon reads GitHub only while a work relay is open, every 60 seconds, with the common 30-second read deadline. Queries are compiled GraphQL queries, never caller-provided GraphQL. Each connection pages with 100 nodes and stops at 500 items; repeated or missing cursors fail rather than looping. Repository reads prioritize open issues, then issues closed in the last 14 days, newest closed first. Project reads page Projects v2 items, keeping issue content only (drafts, pull requests, and redacted content are omitted), with the same closed window and 500-item budget. Project membership paging can require scanning older closed items; it remains bounded to 500 project items. Repository snapshots report omitted eligible issues in `dropped` when the API supplies a total. For projects, `dropped` counts unscanned items (which can include drafts or older closed issues). Bodies are queried only for item detail. Cross-repository items have qualified IDs; home-repository items use `#<number>`.
+The daemon reads GitHub only while a work relay is open, every 60 seconds, with the common 30-second read deadline. Queries are compiled GraphQL queries, never caller-provided GraphQL. Each connection pages with 100 nodes and stops at 500 items; repeated or missing cursors fail rather than looping. Repository reads prioritize open issues, then issues closed in the last 14 days, newest updated first. Project reads page Projects v2 items, keeping issue content only (drafts, pull requests, and redacted content are omitted), with the same closed window and 500-item budget. Project membership paging can require scanning older closed items; it remains bounded to 500 project items. Repository snapshots report omitted eligible issues in `dropped` when the API supplies a total. For projects, `dropped` counts unscanned items (which can include drafts or older closed issues). Bodies are queried only for item detail. Cross-repository items have qualified IDs; home-repository items use `#<number>`.
 
 Without a project, an open issue is `todo`, or `in_progress` with an assignee. With a project, its Status option maps case-insensitively: Todo → `todo`, In Progress → `in_progress`, In Review → `in_review`, Done → `done`; other options default to `todo`. Settings overrides use `state_map`. A closed issue always overrides that mapping: `NOT_PLANNED` or `DUPLICATE` → `canceled`, otherwise `done`. Status options, including unused options, appear in Test connection for mapping. The first assignee, labels, parent, and open `blockedBy` issues are read. Blockers outside the snapshot still prevent readiness. A `todo` item is ready only without open blockers; a truncated blocker connection also prevents readiness. Detail is restricted to the configured repository or membership in the configured project, and includes the issue body.
 
