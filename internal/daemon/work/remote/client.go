@@ -3,6 +3,7 @@ package remote
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net"
@@ -133,17 +134,94 @@ func (c *Client) JSON(ctx context.Context, method, target string, payload, resul
 	return response.Header, nil
 }
 
-// GraphQL sends a compiled read query and variables; response error interpretation
-// stays with each API reader because GraphQL providers use different error codes.
-func (c *Client) GraphQL(ctx context.Context, query string, variables map[string]any, result any) (http.Header, error) {
+// NewClient binds a client to a parsed credential's exact API base. The caller
+// reloads the credential for each read; tokens remain in daemon memory only.
+func NewClient(credential Credential) (*Client, error) {
+	if _, err := httpsURL(credential.URL); err != nil || credential.Token == "" || strings.ContainsAny(credential.Token+credential.Username, "\r\n") {
+		return nil, &Error{Code: "credential_refused"}
+	}
+	client := &Client{BaseURL: credential.URL, Token: credential.Token, HTTP: NewHTTPClient()}
+	switch credential.Kind {
+	case "github", "youtrack":
+	case "linear":
+		client.AuthScheme = "raw"
+	case "jira":
+		if credential.Username != "" {
+			client.AuthScheme = "Basic"
+			client.Token = base64.StdEncoding.EncodeToString([]byte(credential.Username + ":" + credential.Token))
+		}
+	default:
+		return nil, &Error{Code: "credential_refused"}
+	}
+	return client, nil
+}
+
+// GraphQL sends a compiled query and decodes its data envelope into result. It
+// directly matches an API reader's injectable query callback signature.
+func (c *Client) GraphQL(ctx context.Context, query string, variables map[string]any, result any) error {
 	endpoint := c.BaseURL
 	if base, err := url.Parse(endpoint); err == nil && (base.Path == "" || base.Path == "/") {
 		endpoint = strings.TrimRight(endpoint, "/") + "/graphql"
 	}
-	return c.JSON(ctx, http.MethodPost, endpoint, struct {
+	var envelope struct {
+		Data   json.RawMessage `json:"data"`
+		Errors []struct {
+			Type       string `json:"type"`
+			Message    string `json:"message"`
+			Extensions struct {
+				Code string `json:"code"`
+			} `json:"extensions"`
+		} `json:"errors"`
+	}
+	headers, err := c.JSON(ctx, http.MethodPost, endpoint, struct {
 		Query     string         `json:"query"`
 		Variables map[string]any `json:"variables"`
-	}{query, variables}, result)
+	}{query, variables}, &envelope)
+	if err != nil {
+		return err
+	}
+	if len(envelope.Errors) > 0 {
+		failure := &Error{Code: "unreachable"}
+		for _, upstream := range envelope.Errors {
+			category := strings.ToUpper(upstream.Type + " " + upstream.Extensions.Code)
+			switch {
+			case strings.Contains(category, "RATE_LIMIT"), strings.Contains(category, "RATELIMITED"):
+				now := time.Now()
+				if c.Now != nil {
+					now = c.Now()
+				}
+				failure.Code, failure.RetryAt = "rate_limited", RetryAt(headers, now)
+				return failure
+			case strings.Contains(category, "UNAUTHENTICATED"), strings.Contains(category, "UNAUTHORIZED"):
+				failure.Code = "unauthorized"
+			case strings.Contains(category, "FORBIDDEN"), strings.Contains(category, "SCOPE"), strings.Contains(upstream.Message, "read:project"):
+				failure.Code = "scope_missing"
+			case strings.Contains(category, "NOT_FOUND"):
+				failure.Code = "not_found"
+			}
+		}
+		return failure
+	}
+	if len(envelope.Data) == 0 || string(envelope.Data) == "null" {
+		return &Error{Code: "not_found"}
+	}
+	if err := json.Unmarshal(envelope.Data, result); err != nil {
+		return &Error{Code: "invalid_response"}
+	}
+	return nil
+}
+
+// GetJSON sends a REST read with separately encoded query parameters.
+func (c *Client) GetJSON(ctx context.Context, path string, query url.Values, result any) error {
+	target, err := url.Parse(path)
+	if err != nil {
+		return &Error{Code: "invalid"}
+	}
+	if query != nil {
+		target.RawQuery = query.Encode()
+	}
+	_, err = c.JSON(ctx, http.MethodGet, target.String(), nil, result)
+	return err
 }
 
 // ResponseError maps HTTP status without exposing upstream bodies or headers.

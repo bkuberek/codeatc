@@ -127,5 +127,5 @@ func CredentialClient(filename, host, kind string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{BaseURL: credential.URL, Token: credential.Token, HTTP: NewHTTPClient()}, nil
+	return NewClient(credential)
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -153,7 +154,7 @@ func TestGraphQLAndBoundedErrors(t *testing.T) {
 	now := time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC)
 	client := remote.Client{BaseURL: server.URL + "/graphql", Token: "test-placeholder", HTTP: server.Client(), Now: func() time.Time { return now }}
 	var out map[string]any
-	if _, err := client.GraphQL(t.Context(), "query { viewer { login } }", map[string]any{"owner": "example"}, &out); err != nil || out["data"] == nil {
+	if err := client.GraphQL(t.Context(), "query { viewer { login } }", map[string]any{"owner": "example"}, &out); err != nil || out["viewer"] == nil {
 		t.Fatal(err)
 	}
 	for path, expected := range map[string]string{"/large": "response_too_large", "/bad": "invalid_response", "/rate": "rate_limited", "/denied": "unauthorized"} {
@@ -172,5 +173,38 @@ func TestGraphQLAndBoundedErrors(t *testing.T) {
 	cancel()
 	if _, err := client.JSON(ctx, "GET", "/graphql", nil, &out); code(t, err) != "unreachable" {
 		t.Fatal(err)
+	}
+}
+
+func TestGraphQLErrorsAreSafeAndRESTQueryIsEncoded(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/graphql" {
+			_, _ = w.Write([]byte(`{"data":null,"errors":[{"type":"RATE_LIMITED","message":"test-placeholder"}]}`))
+			return
+		}
+		if r.URL.Query().Get("query") != "project: example repo" {
+			t.Error("query was not encoded")
+		}
+		_, _ = w.Write([]byte(`{"items":[1]}`))
+	}))
+	t.Cleanup(server.Close)
+	client, err := remote.NewClient(remote.Credential{Kind: "linear", URL: server.URL, Token: "test-placeholder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.HTTP = server.Client()
+	var out map[string]any
+	if err := client.GraphQL(t.Context(), "query { viewer { login } }", nil, &out); code(t, err) != "rate_limited" || strings.Contains(err.Error(), "test-placeholder") {
+		t.Fatal(err)
+	}
+	if err := client.GetJSON(t.Context(), "/issues", url.Values{"query": {"project: example repo"}}, &out); err != nil || out["items"] == nil {
+		t.Fatal(err)
+	}
+	if client.AuthScheme != "raw" {
+		t.Fatal("Linear scheme is not raw")
+	}
+	jira, err := remote.NewClient(remote.Credential{Kind: "jira", URL: server.URL, Token: "test-placeholder", Username: "user@example.com"})
+	if err != nil || jira.AuthScheme != "Basic" {
+		t.Fatal("Jira scheme is not Basic")
 	}
 }
