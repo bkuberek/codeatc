@@ -274,6 +274,8 @@ Settings offers **Preview brief**, showing the rendered brief from saved setting
 
 Each switch writes its event with the owner as actor (`project.paused`, `project.resumed`, `project.workers_stopped`, `console.hands_off_changed`), whether flipped in the console or through `atc`. `project.resumed` and `console.hands_off_changed` with `on` false come only from the console's owner routes.
 
+The Sessions radar reflects these switches without changing them: hands-off makes its sweep red; paused projects dim their blips and show a pause mark. Its team links use a worker's launching coordinator and an on-demand role's served lane. The served lane's resolved ID is kept in console-only launch metadata, retained on relaunch, and returned as optional `for_lane` in session views ([console-api.md](./console-api.md#the-radar)). No migration or new daemon capability is needed.
+
 ## Approval notification attention
 
 A newly pending approval creates notification jobs in its transaction. The foreground approval detail acknowledges attention independently of approve/deny state. The associated inbox message is excluded from ordinary message alerts. Seen or finalized approvals never send on a subsequent dispatch or retry; [notifications.md](./notifications.md) defines delivery.

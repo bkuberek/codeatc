@@ -592,6 +592,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		req.Prompt = strings.TrimSpace(req.Prompt + "\n\n## Your task\n\n" + task)
 	}
 	if served != nil {
+		req.ServedLaneID = served.LaneID
 		serves := fmt.Sprintf("This session serves %s (lane:%s), a %s session of %s.", served.Handle, served.LaneID, providerName(served.Provider), p.Slug)
 		req.Prompt = strings.TrimSpace(req.Prompt + "\n\n" + serves)
 	}

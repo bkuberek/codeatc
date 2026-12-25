@@ -49,6 +49,7 @@ type MachineView struct {
 	RevokedAt          *int64 `json:"revoked_at"`
 	// LiveSessions counts the machine's sessions that have not ended.
 	LiveSessions int `json:"live_sessions"`
+	LiveWorkers  int `json:"live_workers"`
 	// Warnings are the machine warnings of the last report (metrics.md, "Console dashboard fields").
 	Warnings []string `json:"warnings"`
 	// Report is the last heartbeat report and Manifest the last session-open manifest, as stored.
@@ -107,6 +108,7 @@ type SessionView struct {
 	ProviderSessionID *string `json:"provider_session_id"`
 	LaunchID          *string `json:"launch_id"`
 	CoordinatorLaneID *string `json:"coordinator_lane_id"`
+	ForLane           string  `json:"for_lane,omitempty"`
 	TerminalKind      *string `json:"terminal_kind"`
 	TTY               *string `json:"tty"`
 	TmuxSocket        *string `json:"tmux_socket"`
@@ -219,6 +221,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 	}
 	if len(s.LaunchSpec) > 0 {
 		var launched struct {
+			ForLane   string `json:"for_lane"`
 			Mode      string `json:"mode"`
 			Directory string `json:"directory"`
 			Project   struct {
@@ -227,6 +230,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 			} `json:"project"`
 		}
 		if json.Unmarshal(s.LaunchSpec, &launched) == nil {
+			v.ForLane = launched.ForLane
 			v.Repository = cmp.Or(launched.Project.Repository, launched.Project.Slug)
 			if launched.Mode == protocol.ModeDirectory && launched.Directory != "" && s.ProjectID != nil {
 				v.placeIn, v.launchRepository = launched.Directory, launched.Project.Repository

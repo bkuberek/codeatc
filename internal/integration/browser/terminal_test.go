@@ -176,7 +176,7 @@ func (p *terminalPage) shoot(name string) {
 	if p.shots == "" {
 		return
 	}
-	buf, err := chromedp.Run(p.ctx, chromedp.FullScreenshot(90))
+	buf, err := chromedp.Run(p.ctx, chromedp.FullScreenshot(100))
 	if err == nil {
 		err = os.WriteFile(filepath.Join(p.shots, p.prefix+"-"+name+".png"), buf, 0o644)
 	}

@@ -103,7 +103,11 @@ func (c *Console) machineViews(r *http.Request, includeRevoked bool) ([]MachineV
 		if err != nil {
 			return nil, err
 		}
-		views = append(views, machineView(m, live, settings))
+		v, err := c.machineWorkerView(r, m, live, settings)
+		if err != nil {
+			return nil, err
+		}
+		views = append(views, v)
 	}
 	return views, nil
 }
@@ -130,8 +134,19 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 	if err != nil {
 		return err
 	}
-	protocol.WriteJSON(w, http.StatusOK, machineView(m, live, settings))
+	view, err := c.machineWorkerView(r, m, live, settings)
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, http.StatusOK, view)
 	return nil
+}
+
+func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings) (MachineView, error) {
+	view := machineView(machine, live, settings)
+	workers, err := c.st.CountSessions(r.Context(), store.SessionFilter{MachineID: machine.ID, Live: true, Kind: store.KindManaged, CapCounted: true})
+	view.LiveWorkers = workers
+	return view, err
 }
 
 // sessionViews lists sessions with the freshness of their machines applied.

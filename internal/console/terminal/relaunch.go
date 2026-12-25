@@ -136,7 +136,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		Repository: cmpOr(req.Repository, last.Project.Repository), Mode: last.Mode, Directory: last.Directory, IssueRef: last.Issue(), Prompt: opening, Model: last.Model, Effort: last.Effort,
 		PermissionMode: last.PermissionMode, CoordinatorLaneID: last.CoordinatorLaneID, ExpiresInMs: req.ExpiresInMs,
 		AddDirs: last.AddDirs, CodexConfig: last.CodexConfig, CoordinatorScope: req.CoordinatorScope,
-		openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
+		ServedLaneID: spec.ForLane, openingPrompt: opening, promptIsNotice: req.PromptIsNotice,
 		repeat: &launchFolders{folder: last.Folder, folders: last.Folders},
 	}
 	if s.Role == store.RoleDriven {

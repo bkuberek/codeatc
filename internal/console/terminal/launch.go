@@ -103,6 +103,8 @@ type LaunchRequest struct {
 	// CoordinatorScope holds the add_dirs to the project's checkouts and worktrees on the machine: the launch is a
 	// coordinator's. No body sets it.
 	CoordinatorScope bool `json:"-"`
+	// ServedLaneID is resolved by the role launcher and stays in console-only metadata.
+	ServedLaneID string `json:"-"`
 	// resumedFrom is the ended observed lane a Resume here launch continues: the new lane is driven, and its
 	// generation 1 starts with the reason resume.
 	resumedFrom string
@@ -122,10 +124,11 @@ type LaunchRequest struct {
 // storedSpec is what the console stores as a session's launch_spec: the launch item atcd reads from desired state,
 // and the opening prompt, the last non-empty prompt a launch or relaunch of the lane brought (terminal.md, "Resuming
 // a conversation"). A resume that sends no prompt keeps it, so a later plain relaunch sends the task again. Desired
-// state decodes the spec into a protocol.LaunchItem, so atcd never reads opening_prompt.
+// state decodes the spec into a protocol.LaunchItem, so atcd never reads opening_prompt or for_lane.
 type storedSpec struct {
 	protocol.LaunchItem
 	OpeningPrompt string `json:"opening_prompt,omitempty"`
+	ForLane       string `json:"for_lane,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -231,7 +234,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	if item.Prompt != "" && !req.promptIsNotice {
 		opening = item.Prompt
 	}
-	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening})
+	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID})
 	if err != nil {
 		return store.LaunchRequest{}, err
 	}

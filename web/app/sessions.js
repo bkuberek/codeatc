@@ -19,14 +19,16 @@
 
   // context reads the machines and projects that names and menus come from. Projects belong to the coordinators
   // feature; when its routes are not there the lists are empty and the dialogs take a typed name.
-  function context() {
+  function context(withRadar) {
     return Promise.all([
       API.machines().then(function (r) { return r.machines || []; }),
       API.projects().then(function (r) { return r.projects || []; }, function () { return []; }),
+      withRadar ? API.handsOff().then(function (r) { return !!r.on; }, function () { return false; }) : false,
+      withRadar ? API.settings().then(function (r) { return r.settings.memory_floor_bytes; }, function () { return null; }) : null,
     ]).then(function (r) {
       var byId = {};
       r[1].forEach(function (p) { byId[p.id] = p; });
-      return { machines: r[0], projects: r[1], projectsById: byId };
+      return { machines: r[0], projects: r[1], projectsById: byId, handsOff: r[2], memoryFloor: r[3] };
     });
   }
 
@@ -291,7 +293,7 @@
     }
     var c = U.contextInfo(s);
     return h('div', { class: 'rc' },
-      h('div', { class: 'rc-head' }, UI.stateBadge(s.state), U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
+      h('div', { class: 'rc-head' }, UI.stateBadge(s.state), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
       h('div', { class: 'rc-name', text: s.handle || U.sessionName(s) }),
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
@@ -306,12 +308,29 @@
         s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { text: U.runningFor(s, now) }) : null));
   }
 
+  function radarActions(session) {
+    var allowed = root.LabRadar.sessionActions(session, typeof API.clearInput === 'function'), actions = [];
+    if (allowed.message) actions.push(UI.action('button', { class: 'btn small', type: 'button', text: 'Message',
+      onclick: function () { messageDialog('lane:' + session.lane_id, U.sessionName(session)); } }));
+    if (allowed.terminal) actions.push(UI.action('a', { class: 'btn small', text: 'Terminal', href: U.sessionTerminalHref(session) }));
+    if (allowed.clear) actions.push(UI.action('button', { class: 'btn small', type: 'button', text: 'Clear input',
+      onclick: function () {
+        UI.form({ title: 'Clear input', submit: 'Clear input', intro: 'Discard unsent text only while this session is idle. Avoid typing until it finishes.',
+          confirmText: session.kind === 'observed' ? { label: 'Type the machine name (' + session.machine_name + ') to confirm', expect: session.machine_name } : null,
+          onSubmit: function () { return API.clearInput(session.lane_id, session.kind === 'observed'); }
+        }).then(function (result) { if (result) UI.toast(result.cleared ? 'Cleared: ' + result.cleared : 'Input is empty.'); });
+      } }));
+    return actions;
+  }
+
   // radarText is what a screen reader hears of a session on the radar.
   function radarText(s, ctx) {
     var st = root.LabRadar.steps(s);
     return [s.handle || U.sessionName(s), String(s.state).replace(/_/g, ' '),
+      ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? 'paused' : '',
       st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
       s.project_id ? 'project ' + projectName(ctx, s.project_id) : '', 'on ' + s.machine_name,
+      root.LabRadar.contextFill(s) ? 'context ' + root.LabRadar.contextFill(s).pct + '%' : '',
       s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, s.work_note || ''].filter(Boolean).join(', ');
   }
 
@@ -327,21 +346,34 @@
         id: s.lane_id, state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: s.machine_id, tone: tone, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         shape: s.provider === 'codex' ? 'diamond' : 'circle',
-        ring: radarRing(ctx, s.project_id), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
+        paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
+        team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
+        context: R.contextFill(s),
+        ring: radarRing(ctx, s.project_id) || (R.contextFill(s) ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
         label: s.handle || U.sessionName(s),
         sub: [projectName(ctx, s.project_id), st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         card: function () { return radarCard(s, ctx); },
+        actions: function () { return radarActions(s); },
       };
     });
-    var sectors = R.machineSectors(ctx.machines, list).map(function (m) { return { key: m.key, name: m.count ? m.name + ' · ' + m.count : m.name }; });
+    var sectors = R.machineSectors(ctx.machines, list).map(function (m) {
+      var machine = ctx.machines.find(function (candidate) { return candidate.id === m.key; });
+      var runway = machine ? R.machineRunway(machine, ctx.memoryFloor) : null;
+      return { key: m.key, name: m.name + (m.count ? ' · ' + m.count : '') + (runway ? ' · ' + runway.workers + '/' + runway.cap : ''),
+        runway: runway, description: runway && runway.description };
+    });
     var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
       .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
     var machines = sectors.length;
     var caption = list.length
       ? list.length + (list.length === 1 ? ' session' : ' sessions') + ' on ' + machines + (machines === 1 ? ' machine' : ' machines') + ': ' + words.join(', ') + '. The closer to the centre, the less work is left.'
       : '';
+        var paused = blips.filter(function (b) { return b.paused; }).length;
+    if (ctx.handsOff) caption += ' Hands off: ground stop.';
+    if (paused) caption += ' ' + paused + ' paused project ' + (paused === 1 ? 'session.' : 'sessions.');
+    caption += ' ' + sectors.map(function (sector) { return sector.description; }).filter(Boolean).join('. ');
     return { blips: blips, sectors: sectors, caption: caption };
   }
 
@@ -513,7 +545,7 @@
     function drawRadar() {
       if (!radar) {
         var legend = radarLegend();
-        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend } });
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
       radar.setControls([controls, summary], [opts.q.trim(), opts.machine, opts.provider, opts.state, opts.ended].filter(Boolean).length);
@@ -524,7 +556,7 @@
         list.appendChild(radarBox);
         radar.attached();
       }
-      radar.update(data.blips, data.sectors, data.caption);
+      radar.update(data.blips, data.sectors, data.caption, { handsOff: ctx.handsOff });
     }
 
     function rowActions(s) {
@@ -546,19 +578,20 @@
         .then(function () { loaded = true; draw(); });
     }
 
-    var stop = null, gone = false;
-    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : context()).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
+    var stop = null, stopRadio = null, gone = false;
+    var ready = (cfg.ctx ? Promise.resolve(cfg.ctx) : context(!!cfg.views)).then(function (c) { ctx = c; buildControls(); return load(); }, function (e) { failure = e; buildControls(); draw(); });
     draw();
     ready.then(function () {
       if (gone) return;
-      stop = Live.watch({ types: ['session.', 'machine.', 'project.'], every: 30000 }, function () { context().then(function (c) { ctx = c; }, function () {}).then(load); });
+      if (cfg.views) stopRadio = Live.subscribe(function (event) { if (view === 'radar' && radar) radar.radio(event); });
+      stop = Live.watch({ types: ['session.', 'machine.', 'project.', 'console.hands_off_changed', 'console.settings_changed'], every: 30000 }, function () { context(!!cfg.views).then(function (c) { ctx = c; }, function () {}).then(load); });
     });
     return {
       node: node,
       reload: load,
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
-      stop: function () { gone = true; if (stop) stop(); if (radar) radar.stop(); },
+      stop: function () { gone = true; if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
   }
 

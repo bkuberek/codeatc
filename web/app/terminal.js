@@ -123,6 +123,7 @@
     var fit = new root.FitAddon.FitAddon();
     term.loadAddon(fit);
     term.open(termEl);
+    root.LabTermLinks.install(term, termEl, function (url, target, features) { return root.open(url, target, features); });
     // The WebGL renderer draws a full-screen redraw (tmux scrolling its history) far faster than the DOM one, which
     // matters most on a phone. Without WebGL, or when the GPU drops the context, the DOM renderer carries on.
     if (root.WebglAddon) {

@@ -63,11 +63,18 @@
     };
   }
 
+  // subscribe delivers each event without debounce; consumers retain only the metadata they need.
+  function subscribe(fn) {
+    listeners.push(fn);
+    start();
+    return function () { listeners = listeners.filter(function (listener) { return listener !== fn; }); };
+  }
+
   function onStatus(fn) {
     statusListeners.push(fn);
     fn(status, status);
     start();
   }
 
-  root.LabLive = { watch: watch, onStatus: onStatus, status: function () { return status; } };
+  root.LabLive = { watch: watch, subscribe: subscribe, onStatus: onStatus, status: function () { return status; } };
 })(window);
