@@ -23,7 +23,7 @@ func TestClearCapturedInput(t *testing.T) {
 		{"captured Claude draft", []string{draft, draft, idle}, []string{"End", "C-u"}, false},
 		{"captured Codex with draft", []string{strings.Replace(codex, "›", "› old draft", 1), strings.Replace(codex, "›", "› old draft", 1), codex}, []string{"End", "C-u"}, false},
 		{"already empty", []string{idle}, nil, false},
-		{"spaces", []string{"❯   ", "❯   ", idle}, []string{"End", "C-u"}, false},
+		{"spaces", []string{clearTestFrame("❯   "), clearTestFrame("❯   "), idle}, []string{"End", "C-u"}, false},
 		{"search", []string{commandPromptFixture(t, "claude-2.1.353-vim-normal-history-search.ansi"), idle}, nil, true},
 		{"inline search", []string{commandPromptFixture(t, "claude-2.1.353-real-g-nd-hist.after.txt"), idle}, []string{"Escape"}, false},
 		{"busy", []string{commandPromptFixture(t, "claude-2.1.353-default-busy-empty.ansi")}, nil, true},
@@ -37,7 +37,7 @@ func TestClearCapturedInput(t *testing.T) {
 			cleared, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) {
 				view := tc.views[min(reads, len(tc.views)-1)]
 				reads++
-				return view, nil
+				return clearTestFrame(view), nil
 			}, func(_ context.Context, keys ...string) error {
 				if len(keys) != 1 || reads == 0 {
 					t.Fatalf("unverified or bundled keys: %v", keys)
@@ -53,10 +53,10 @@ func TestClearCapturedInput(t *testing.T) {
 }
 
 func TestClearPreviewIsBounded(t *testing.T) {
-	view := "❯ " + strings.Repeat("界", 250)
-	preview, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return view, nil }, func(_ context.Context, keys ...string) error {
+	view := clearTestFrame("❯ " + strings.Repeat("界", 250))
+	preview, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return clearTestFrame(view), nil }, func(_ context.Context, keys ...string) error {
 		if keys[0] == "C-u" {
-			view = "❯ "
+			view = clearTestFrame("❯ ")
 		}
 		return nil
 	})
@@ -81,9 +81,9 @@ func TestClearReviewDraftsAndPartialFailure(t *testing.T) {
 	}{
 		{"Claude cursor tail", []string{claude, claude, idle}, "hello draft worldkeep this tail", []string{"End", "C-u"}, false},
 		{"Codex cursor tail", []string{codex, codex, "› "}, "keep codex tail", []string{"End", "C-u"}, false},
-		{"Claude multiline", []string{multi, multi, first, joined, idle}, "first draft linesecond draft line", []string{"End", "C-u", "C-u", "C-u"}, false},
-		{"Codex multiline", []string{fixture("codex-multiline"), fixture("codex-multiline"), "› first codex line\n", "› first codex line", "› "}, "first codex linesecond codex line", []string{"End", "C-u", "C-u", "C-u"}, false},
-		{"partial stalled clear", []string{multi, multi, first, first}, "second draft line", []string{"End", "C-u", "C-u"}, true},
+		{"Claude multiline", []string{multi, multi, first, joined, idle}, "first draft line\nsecond draft line", []string{"End", "C-u", "C-u", "C-u"}, false},
+		{"Codex multiline", []string{fixture("codex-multiline"), fixture("codex-multiline"), "› first codex line\n", "› first codex line", "› "}, "first codex line\nsecond codex line", []string{"End", "C-u", "C-u", "C-u"}, false},
+		{"partial stalled clear", []string{multi, multi, first, first, first, first, first}, "\nsecond draft line", []string{"End", "C-u", "C-u", "Down", "End", "C-u"}, true},
 		{"Claude busy draft", []string{fixture("claude-busy-draft")}, "", nil, true},
 		{"Codex busy draft", []string{fixture("codex-busy-draft")}, "", nil, true},
 		{"search hides idle evidence", []string{fixture("claude-busy-search")}, "", nil, true},
@@ -97,10 +97,10 @@ func TestClearReviewDraftsAndPartialFailure(t *testing.T) {
 				if reads >= len(tc.views) {
 					t.Fatal("unexpected capture")
 				}
-				view := tc.views[reads]
+				view := clearTestFrame(tc.views[reads])
 				reads++
 				captured = true
-				return view, nil
+				return clearTestFrame(view), nil
 			}, func(_ context.Context, keys ...string) error {
 				if !captured || len(keys) != 1 || keys[0] == "Enter" {
 					t.Fatalf("unsafe keys %v", keys)
@@ -119,7 +119,7 @@ func TestClearReviewDraftsAndPartialFailure(t *testing.T) {
 func TestClearIsBoundedAndReturnsTheVerifiedPartialText(t *testing.T) {
 	view := "❯ abcdef"
 	calls := 0
-	removed, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return view, nil }, func(_ context.Context, keys ...string) error {
+	removed, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return clearTestFrame(view), nil }, func(_ context.Context, keys ...string) error {
 		calls++
 		if keys[0] == "C-u" {
 			view = view[:len(view)-1]
@@ -138,6 +138,60 @@ func TestBusyHintsAreNotConversationOrCompletedStatus(t *testing.T) {
 	} {
 		if !tmux.EmptyCommandPrompt(view) {
 			t.Fatalf("refused idle view: %q", view)
+		}
+	}
+}
+
+// Bare synthetic inputs need a known frame for the clear path.
+func clearTestFrame(view string) string {
+	if strings.HasPrefix(view, "❯") {
+		return "────\n" + view + "\n────\n? for shortcuts"
+	}
+	if strings.HasPrefix(view, "›") && !strings.Contains(view, "for shortcuts") {
+		return view + "\n\nexample · example · example\n← for agents · ? for shortcuts"
+	}
+	return view
+}
+
+func TestClearLiveReviewRefusals(t *testing.T) {
+	for _, name := range []string{"live-claude-model.ansi", "live-claude-retry-queued.ansi", "live-codex-trust.ansi", "live-codex-first-line-hidden-footer.ansi"} {
+		t.Run(name, func(t *testing.T) {
+			view := commandPromptFixture(t, name)
+			removed, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return view, nil }, func(context.Context, ...string) error { t.Fatal("refusal sent keys"); return nil })
+			if removed != "" || !errors.Is(err, tmux.ErrCommandInput) {
+				t.Fatalf("removed=%q err=%v", removed, err)
+			}
+		})
+	}
+}
+
+func TestClearCursorOnFirstLine(t *testing.T) {
+	view := commandPromptFixture(t, "live-claude-first-line.ansi")
+	var sent []string
+	step := 0
+	removed, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return view, nil }, func(_ context.Context, keys ...string) error {
+		sent = append(sent, keys...)
+		switch step {
+		case 1:
+			view = strings.Replace(view, "first line one", "", 1)
+		case 5:
+			view = strings.Replace(view, "second line two", "", 1)
+		case 6:
+			view = commandPromptFixture(t, "live-claude-cleared.ansi")
+		}
+		step++
+		return nil
+	})
+	if err != nil || removed != "first line one\n  second line two" || strings.Join(sent, ",") != "End,C-u,C-u,Down,End,C-u,C-u" {
+		t.Fatalf("removed=%q keys=%v err=%v", removed, sent, err)
+	}
+}
+
+func TestClearRequiresComposerFrame(t *testing.T) {
+	for _, view := range []string{"❯ draft", "  ❯ draft", "────\n❯ 1. Default\n────\n? for shortcuts", "────\n❯ draft\n────", "› 1. Trust and continue\n\nexample · example\n← for agents · ? for shortcuts"} {
+		_, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return view, nil }, func(context.Context, ...string) error { t.Fatal("unframed input received keys"); return nil })
+		if !errors.Is(err, tmux.ErrCommandInput) {
+			t.Fatalf("accepted %q", view)
 		}
 	}
 }
