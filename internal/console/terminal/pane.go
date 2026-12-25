@@ -539,7 +539,13 @@ func bottomLines(screen string, lines int) string {
 func paneError(f protocol.ErrorFrame) error {
 	switch f.Code {
 	case "command_input":
-		return protocol.NewError(protocol.CodeBusy, "%s", f.Message)
+		message := f.Message
+		if f.Cleared != "" {
+			message += fmt.Sprintf(" (cleared input: %q)", f.Cleared)
+		}
+		err := protocol.NewError(protocol.CodeBusy, "%s", message)
+		err.Detail.Cleared = f.Cleared
+		return err
 	case "not_found":
 		return protocol.NewError(protocol.CodeNoPane, "the pane is gone")
 	case "invalid":
@@ -623,7 +629,7 @@ func (m *Module) ClearInput(ctx context.Context, laneID string, observedConfirme
 	case protocol.Ack:
 		return f.Cleared, nil
 	case protocol.ErrorFrame:
-		return "", paneError(f)
+		return f.Cleared, paneError(f)
 	}
 	return "", protocol.NewError(protocol.CodeInternal, "unrecognized clear acknowledgement")
 }

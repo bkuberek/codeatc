@@ -155,6 +155,8 @@ type ErrorBody struct {
 // the protocol numbers with protocol, HighWater with seq_gap, RetryAfterMs with a code that asks
 // the caller to wait. A message never repeats a token, credential or join string.
 type ErrorDetail struct {
+	// Cleared is the verified removed-input preview when clearing fails partway.
+	Cleared string `json:"cleared,omitempty"`
 	Code    string `json:"code"`
 	Message string `json:"message"`
 	// WorkerProtocol, OldestProtocol and NewestProtocol say which protocols a refusing console accepts.

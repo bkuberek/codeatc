@@ -272,6 +272,7 @@ func (a Ack) Validate() error {
 
 // ErrorFrame says atcd could not carry out a request, or that the relay itself failed (no ReqID).
 type ErrorFrame struct {
+	Cleared string `json:"cleared,omitempty"`
 	Type    string `json:"type"`
 	ReqID   string `json:"req_id,omitempty"`
 	Code    string `json:"code"`

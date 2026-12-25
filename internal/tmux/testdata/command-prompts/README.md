@@ -2,7 +2,7 @@
 
 The original fixtures derive from real styled `tmux capture-pane -e` output, retaining the input region and footer as `atc screen` would lay them out. The conversation is omitted. User metadata and other words are replaced with `example`; the ANSI styling and structural boundaries are preserved.
 
-- `claude-2.1.353-empty.ansi`: Claude Code 2.1.353 during a busy turn, with a spinner, an empty `❯` input between rules, a session name in the upper rule, and a custom status and permission-mode footer below the lower rule. This fixture tests input recognition only; the session-state checks still control whether a command may be sent during a turn.
+- `claude-2.1.353-empty.ansi`: Claude Code 2.1.353 during a busy turn, with a spinner, an empty `❯` input between rules, a session name in the upper rule, and a custom status and permission-mode footer below the lower rule. The spinner makes this a running turn even without an interrupt footer; guarded command and clear paths refuse it.
 - `codex-0.172.0-empty.ansi`: Codex CLI 0.172.0 at an empty `›` composer, with a dim placeholder, a metadata line and the `← for agents · ? for shortcuts` footer, without a lower rule.
 
 The variants in `TestSyntheticCommandPromptStatusLayouts` are explicitly synthetic. No real background-shell, monitor, or queued-message captures were available for those variants. Those variants verify that text outside a known input boundary is allowed and that unknown or nonempty input remains refused; they do not claim capture-backed support for a mode's actual layout.
@@ -35,3 +35,7 @@ The four `claude-2.1.353-real-*.txt` fixtures are byte-for-byte styled captures 
 - `real-g-nd-hist.after`: inline search still active with a `search prompts:` footer after Ctrl-U cleared the query.
 
 Tests also mutate these captures to put an exact matching command or a stale history entry in the input while search remains active. Those mutations and the delayed redraw sequences are synthetic. They verify that input equality never overrides search state, that Escape alone leaves search, and that conversation text mentioning the interrupt hint is not treated as a running-turn footer.
+
+## Release review reconstructions
+
+The `review-*.ansi` fixtures reconstruct the reviewer's described Claude Code 2.1.353 and Codex 0.179.0 screens. They are synthetic descriptions of observed mid-cursor and multiline drafts, Claude's spinner with queued input and no interrupt hint, Codex's queue-message footer, and a full search overlay that hides idle evidence. They are not byte-for-byte captures. Cursor styling follows the earlier supplied captures. Transition sequences and failure injections in tests are synthetic.
