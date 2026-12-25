@@ -491,9 +491,15 @@
   // trackerField is the Tracker section of Settings (work.md, "Settings"): the kind, its reference and settings, the
   // tracker machine, the owner's state mappings, and Test connection, which reads the dialog's values once on that
   // machine without saving them.
+  // Each API tracker supplies {node, ref(), config()} in its own field group.
+  function apiTrackerFields(p) {
+    return {};
+  }
+
   function trackerField(p, machines) {
     var W = root.LabWork.logic;
     var config = p.tracker_config || {};
+    var apiGroups = apiTrackerFields(p);
     var kind = h('select', { 'aria-label': 'Tracker' },
       h('option', { value: 'none', text: 'None' }), h('option', { value: 'beads', text: 'Beads' }), h('option', { value: 'files', text: 'Task files' }));
     kind.value = p.tracker_kind || 'none';
@@ -542,10 +548,10 @@
       UI.action('button', { class: 'btn small', type: 'button', text: 'Add a state', onclick: function () { addMapping('', 'todo'); } }));
     var result = h('div', { class: 'tracker-test', 'aria-live': 'polite' });
     function form() {
-      return { kind: kind.value, ref: kind.value === 'beads' ? beadsName.value : ref.value, beadsOwn: beadsOwn.checked, layout: layout.value,
+      return { kind: kind.value, ref: apiGroups[kind.value] ? apiGroups[kind.value].ref() : kind.value === 'beads' ? beadsName.value : ref.value, beadsOwn: beadsOwn.checked, layout: layout.value,
         columns: { id: columns.id.value.trim(), state: columns.state.value.trim(), depends_on: columns.depends_on.value.trim(), owner: columns.owner.value.trim(),
           owner_heading: columns.owner_heading.value.trim() },
-        stateMap: stateMap(), machine: machine.value };
+        stateMap: stateMap(), machine: machine.value, apiConfig: apiGroups[kind.value] ? apiGroups[kind.value].config() : {} };
     }
     function test() {
       var f = form();
@@ -570,9 +576,10 @@
       }, function (e) { U.clear(result).appendChild(UI.errorBox(e)); });
     }
     var testBtn = h('button', { class: 'btn small', type: 'button', text: 'Test connection', onclick: test });
-    var details = h('div', { class: 'tracker-details' }, beads, files, h('label', null, 'Tracker machine', machine), states, h('div', { class: 'btn-row' }, testBtn), result);
+    var details = h('div', { class: 'tracker-details' }, beads, files, Object.keys(apiGroups).map(function (k) { return apiGroups[k].node; }), h('label', null, 'Tracker machine', machine), states, h('div', { class: 'btn-row' }, testBtn), result);
     function sync() {
       details.classList.toggle('hidden', kind.value === 'none');
+      Object.keys(apiGroups).forEach(function (k) { apiGroups[k].node.classList.toggle('hidden', kind.value !== k); });
       beads.classList.toggle('hidden', kind.value !== 'beads');
       files.classList.toggle('hidden', kind.value !== 'files');
       colRow.classList.toggle('hidden', layout.value !== 'table');

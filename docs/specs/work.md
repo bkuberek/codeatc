@@ -1,6 +1,6 @@
 # Work
 
-The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; W1 (the API trackers) is deferred to phase E.
+The owner sees a project's work on its page: what is in progress, which session is on it, and what is ready next. `atcd` reads the project's tracker, read-only, on one machine, and only while someone looks; agents say which item they are on with `atc_progress`. This spec is release A5 of [proposal 0003](../proposals/0003-trackers-and-work.md), which the owner accepted with decisions W2 to W5; E1 adds the GitHub API tracker; the other API trackers remain deferred.
 
 | Part | Section |
 |---|---|
@@ -21,23 +21,29 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 |---|---|---|---|---|
 | `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
 | `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
+| `github` | `owner/repo` | `project`, `host`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
 | `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
 
-`github`, `linear` and `youtrack` come in phase E ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a migration that widens the `CHECK`, a reader in `atcd` and a brief fragment; the reader interface below takes them without change.
+`linear`, `youtrack` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
 
 **`tracker_config`** is JSON, at most 16 KiB, validated in Go per kind (`protocol.ValidateTrackerConfig`), and holds only what the owner set:
 
 | Key | Kinds | Value |
 |---|---|---|
-| `state_map` | `beads`, `files` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
+| `state_map` | `beads`, `files`, `github` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
+
+| `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
+| `host` | API trackers | The API host or base URL, validated per kind; GitHub accepts only `https://api.github.com/graphql` |
+| `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
 
 **The tracker machine** (`tracker_machine_id`) is the machine whose `atcd` reads. NULL is the default, resolved whenever a read starts and never written: the project's `coordinator_machine_id`, else the `default_coordinator_machine` setting, else the first machine by name with a checkout path stored for the home repository (for a `files` tracker, the root's path), else the only live machine. A machine that is revoked counts as none. For `beads` and `files` it must hold the checkout; the owner picks another one in Settings.
 
 Validation of a project change (the owner API, `400 invalid` naming the field):
 
+- `github`: a repository matching `^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`; issue IDs match `^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$`.
 - `beads`: a reference of `.beads` or `^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`. An empty one is `.beads`.
 - `files`: a reference of 1 to 256 bytes that is relative, has no `..` element, no backslash and no control character, ends in `.md`, and, for the `table` layout, has no glob character (`*?[`).
 - A `tracker_config` that does not validate for the kind, or names a key of another kind; a `root` that is not a slug, or names neither a repository nor a folder of the project.
@@ -89,7 +95,7 @@ The console sends item/branch/repository hints in the work relay's `refresh` fra
 The console asks for reads with a relay of kind `work` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), as the pane view does:
 
 1. A browser opens a project's Work view (`GET /v1/projects/{project}/work/stream`). The console adds a `work` relay for the project to the tracker machine's desired state, unless one is open, and counts the viewer on it.
-2. `atcd` opens the relay socket, reads at once, then every **5 seconds**. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
+2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
 3. The console keeps the latest snapshot in memory per project, joins sessions onto the items ([Sessions on an item](#sessions-on-an-item)) and sends it to the project's viewers as a server-sent event.
 4. **Refresh** in the view, and an `atc_progress` of a session of the project, send a `refresh` frame; `atcd` reads at once, at most once every 2 seconds per relay (a refresh inside the 2 seconds runs at its end).
 5. The console closes the relay 30 seconds after the last viewer leaves. Nobody looking means no read.
@@ -131,11 +137,21 @@ type Reader interface {
 }
 ```
 
-A reader is built from the relay's `work` part and the checkout; it never reads a credential, opens a network connection or writes. Phase E adds a reader per API tracker behind the same interface, with its own interval (60 seconds).
+A reader is built from the relay’s `work` part and the checkout. Local readers never read credentials or open network connections. The GitHub reader connects only to GitHub, as below. No reader changes tracker items.
 
 ### Limits
 
 At most one read runs per relay at a time; a read that takes longer than 30 seconds is canceled (`bd_failed` or `parse_failed`). A machine holds at most 4 `work` relays besides the terminal's relays: one per viewed project, plus the reads of Test connection and the list's Refresh.
+
+## GitHub
+
+The daemon reads GitHub only while a work relay is open, every 60 seconds, with the common 30-second read deadline. Queries are compiled GraphQL queries, never caller-provided GraphQL. Each connection pages with 100 nodes and stops at 500 items; repeated or missing cursors fail rather than looping. Repository reads prioritize open issues, then issues closed in the last 14 days, newest closed first. Project reads page Projects v2 items, keeping issue content only (drafts, pull requests, and redacted content are omitted), with the same closed window and 500-item budget. Project membership paging can require scanning older closed items; it remains bounded to 500 project items. The snapshot reports omitted eligible items in `dropped` when the API supplies a total. Bodies are queried only for item detail. Cross-repository items have qualified IDs; home-repository items use `#<number>`.
+
+Without a project, an open issue is `todo`, or `in_progress` with an assignee. With a project, its Status option maps case-insensitively: Todo → `todo`, In Progress → `in_progress`, In Review → `in_review`, Done → `done`; other options default to `todo`. Settings overrides use `state_map`. A closed issue always overrides that mapping: `NOT_PLANNED` or `DUPLICATE` → `canceled`, otherwise `done`. Status options, including unused options, appear in Test connection for mapping. The first assignee, labels, parent, and open `blockedBy` issues are read. Blockers outside the snapshot still prevent readiness. A `todo` item is ready only without open blockers; a truncated blocker connection also prevents readiness. Detail is restricted to the configured repository or membership in the configured project, and includes the issue body.
+
+Authentication prefers a successful `gh auth status --hostname github.com`, then runs `gh api graphql --hostname github.com --input -` with a JSON request on standard input, no shell, and prompting disabled. No token reaches command arguments. Otherwise the daemon reads `tracker_config.token_file` (default `~/.config/atcd/trackers/github.toml`), a regular non-symlink file of at most 16 KiB, mode 0600 inside a non-symlink mode 0700 directory. Its fields are `kind = "github"`, `url = "https://api.github.com/graphql"`, and `token = "<read-only token>"`. The owner supplies a token limited to reading issues and projects. The daemon rereads the file for each API call; the console receives only its path. Requests go only to that fixed HTTPS endpoint; redirects are refused. The daemon never returns raw process output, API error text, credentials, or response headers in an error.
+
+Failures use `credential_missing`, `credential_refused`, `unauthorized`, `scope_missing` (project read permission), `rate_limited`, `not_found`, or `unreachable`. Rate limits pause further calls until Retry-After or reset time (at least 60 seconds, default 60 seconds). Refresh and detail obey the same backoff. The last good snapshot remains visible. The Settings help says that GitHub connects out from the tracker machine while viewed and that credentials stay there.
 
 ## Beads
 
@@ -323,7 +339,11 @@ The project's [Settings page](./console-api.md#project-settings-page), `#/projec
 | Beads | Database: "This checkout's `.beads`" or "A database on the server" with its name; the tracker machine |
 | Task files | The layout (one file per item, or a table); the glob or the table file; for a table, the ID, state, depends-on and owner columns and the owner items' heading, each blank for the default; the tracker machine |
 
-- **The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.
+- | `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
+| `host` | API trackers | The API host or base URL, validated per kind; GitHub accepts only `https://api.github.com/graphql` |
+| `token_file` | API trackers | Optional clean absolute path of the host-bound credential file on the tracker machine; never its contents |
+
+**The tracker machine**: a select of the live machines, and "Default (<name>)" for NULL.
 - **States** (Beads and task files): the owner's `state_map`, as rows of a state and a category, with Add and Remove.
 - **Test connection** posts the page's values to `POST /v1/projects/{project}/work/test` and shows what `atcd` found: the count by category, three sample items, and every state it saw with its category, each with "Map" (adds a row to States); or the error and what to do about it ("No file matches `odd/tasks/*.md` in the checkout on alpha", "`bd` is not installed on alpha"). Saving does not need a passing test.
 

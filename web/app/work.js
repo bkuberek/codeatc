@@ -293,7 +293,7 @@
   function trackerPatch(p, form) {
     var patch = {};
     var kind = form.kind || 'none';
-    var config = {};
+    var config = Object.assign({}, form.apiConfig || {});
     if (kind !== 'none') {
       if (form.stateMap && Object.keys(form.stateMap).length) config.state_map = form.stateMap;
       if (kind === 'files' && form.layout === 'table') {
@@ -303,7 +303,7 @@
         if (Object.keys(cols).length) config.columns = cols;
       }
     }
-    var ref = kind === 'beads' ? (form.beadsOwn ? '.beads' : (form.ref || '').trim()) : kind === 'files' ? (form.ref || '').trim() : '';
+    var ref = kind === 'beads' ? (form.beadsOwn ? '.beads' : (form.ref || '').trim()) : kind !== 'none' ? (form.ref || '').trim() : '';
     if (kind !== (p.tracker_kind || 'none')) patch.tracker_kind = kind;
     if (kind !== 'none' && (patch.tracker_kind || ref !== (p.tracker_ref || ''))) patch.tracker_ref = ref;
     if (kind !== 'none' && (patch.tracker_kind || JSON.stringify(sortKeys(config)) !== JSON.stringify(sortKeys(p.tracker_config || {})))) patch.tracker_config = config;

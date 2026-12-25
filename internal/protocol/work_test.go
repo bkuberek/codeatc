@@ -31,7 +31,8 @@ func TestTrackerReferencesByKind(t *testing.T) {
 		{protocol.TrackerFiles, "odd/[.md", false},
 		{protocol.TrackerFiles, "odd/x\n.md", false},
 		{protocol.TrackerFiles, "", false},
-		{"github", "a/b", false},
+		{protocol.TrackerGitHub, "example/repo", true},
+		{protocol.TrackerGitHub, "https://github.com/example/repo", false},
 	}
 	for _, c := range cases {
 		if err := protocol.ValidateTrackerRef(c.kind, c.ref); (err == nil) != c.ok {

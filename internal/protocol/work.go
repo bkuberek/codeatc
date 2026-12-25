@@ -13,18 +13,24 @@ import (
 	"unicode/utf8"
 )
 
-// Tracker kinds (work.md, "Trackers"). Phase E adds github, linear and youtrack behind the same reader interface.
+// Tracker kinds (work.md, "Trackers"). API readers are added individually in phase E.
 const (
-	TrackerNone  = "none"
-	TrackerBeads = "beads"
-	TrackerFiles = "files"
+	TrackerNone     = "none"
+	TrackerBeads    = "beads"
+	TrackerFiles    = "files"
+	TrackerGitHub   = "github"
+	TrackerLinear   = "linear"
+	TrackerYouTrack = "youtrack"
+	TrackerJira     = "jira"
 )
 
 // TrackerKinds are the kinds a project may name, in the order of the spec's table.
-var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles}
+var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles, TrackerGitHub, TrackerLinear, TrackerYouTrack, TrackerJira}
 
 // ReadableTracker says whether atcd reads a tracker of the kind: every kind but none.
-func ReadableTracker(kind string) bool { return kind == TrackerBeads || kind == TrackerFiles }
+func ReadableTracker(kind string) bool {
+	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub
+}
 
 // BeadsOwnDatabase is the tracker reference of a Beads project that reads its checkout's own .beads.
 const BeadsOwnDatabase = ".beads"
@@ -108,6 +114,19 @@ const CodeNotOpen = "not_open"
 // takes for them.
 var ItemPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// GitHubIssuePattern accepts local and repository-qualified issue IDs.
+var GitHubIssuePattern = regexp.MustCompile(`^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$`)
+var githubRepository = regexp.MustCompile(`^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$`)
+var githubProject = regexp.MustCompile(`^(users|orgs)/[A-Za-z0-9-]{1,39}/projects/[1-9][0-9]{0,8}$`)
+
+// ValidTrackerItem checks the item shape of the project's tracker.
+func ValidTrackerItem(kind, id string) bool {
+	if kind == TrackerGitHub {
+		return GitHubIssuePattern.MatchString(id)
+	}
+	return ItemPattern.MatchString(id)
+}
+
 var beadsDatabase = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 // ValidateTrackerRef checks a tracker's reference by kind. None takes none.
@@ -123,6 +142,11 @@ func ValidateTrackerRef(kind, ref string) error {
 			return nil
 		}
 		return errors.New("tracker_ref of beads is .beads (the checkout's own database) or a database name of letters, digits, _ and -")
+	case TrackerGitHub:
+		if githubRepository.MatchString(ref) {
+			return nil
+		}
+		return errors.New("tracker_ref of github is owner/repo")
 	case TrackerFiles:
 		return validateFilesRef(ref)
 	}
@@ -168,7 +192,14 @@ type TrackerConfig struct {
 	Columns  *TrackerColumns   `json:"columns,omitempty"`
 	// Root is the slug of the repository or folder a files tracker's reference is relative to; empty is the home
 	// repository (folders.md, "The files tracker").
-	Root string `json:"root,omitempty"`
+	Root    string `json:"root,omitempty"`
+	Project string `json:"project,omitempty"`
+	// Host is the API host or base URL; each API tracker validates its own allowed shape.
+	Host string `json:"host,omitempty"`
+	// TokenFile names a local credential file on the tracker machine; it never contains a token.
+	TokenFile string `json:"token_file,omitempty"`
+	Team      string `json:"team,omitempty"`
+	Board     string `json:"board,omitempty"`
 }
 
 // ParseTrackerConfig reads and validates a tracker_config for a kind. An empty or null config is the zero config.
@@ -191,6 +222,9 @@ func ParseTrackerConfig(kind string, raw json.RawMessage) (TrackerConfig, error)
 
 // Validate checks the config against its kind.
 func (c TrackerConfig) Validate(kind string) error {
+	if err := c.validateAPI(kind); err != nil {
+		return err
+	}
 	if kind == TrackerNone && (len(c.StateMap) > 0 || c.Layout != "" || c.Columns != nil || c.Root != "") {
 		return errors.New("tracker none takes no tracker_config")
 	}
@@ -524,7 +558,7 @@ func (w WorkRead) Validate() error {
 		return errors.New("invalid default work repository")
 	}
 	if !ReadableTracker(w.Kind) {
-		return errors.New("a work read names a tracker atcd reads: beads or files")
+		return errors.New("a work read names a tracker atcd reads: beads, files or github")
 	}
 	if _, err := ValidateTracker(w.Kind, w.Ref, w.Config); err != nil {
 		return err
