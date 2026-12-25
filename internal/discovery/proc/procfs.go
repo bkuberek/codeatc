@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -230,4 +231,25 @@ func (p Procfs) TestProcess(ctx context.Context, pid int) bool {
 	}
 	data, err := os.ReadFile(filepath.Join(p.Root, strconv.Itoa(pid), "environ"))
 	return err == nil && TestEnvironment(string(data))
+}
+
+// LaneEnvironment reads only processes belonging to the daemon's user.
+func (p Procfs) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
+	if err := ctx.Err(); err != nil {
+		return LaneEnvironment{}, err
+	}
+	path := filepath.Join(p.Root, strconv.Itoa(pid), "environ")
+	info, err := os.Stat(path)
+	if err != nil {
+		return LaneEnvironment{}, goneOr(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok || stat.Uid != uint32(os.Getuid()) {
+		return LaneEnvironment{}, os.ErrPermission
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return LaneEnvironment{}, goneOr(err)
+	}
+	return ParseLaneEnvironment(string(data)), nil
 }

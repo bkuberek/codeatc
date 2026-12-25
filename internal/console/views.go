@@ -92,6 +92,8 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 // none of them is stored (architecture.md, "Sessions and identifiers"). It leaves out the launch spec, which holds
 // the opening prompt.
 type SessionView struct {
+	ParentLaneID      *string `json:"parent_lane_id"`
+	ParentHandle      *string `json:"parent_handle"`
 	LaneID            string  `json:"lane_id"`
 	Handle            string  `json:"handle"`
 	MachineID         string  `json:"machine_id"`
@@ -186,7 +188,8 @@ func (v *SessionView) withContext(use store.ContextUse, ok bool) {
 // sessionView derives the view of a session on its machine at nowMs.
 func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionView {
 	v := SessionView{
-		LaneID: s.LaneID, Handle: s.Handle, MachineID: s.MachineID, MachineName: machine.Name, ProjectID: s.ProjectID,
+		ParentLaneID: s.ParentLaneID,
+		LaneID:       s.LaneID, Handle: s.Handle, MachineID: s.MachineID, MachineName: machine.Name, ProjectID: s.ProjectID,
 		Provider: s.Provider, Kind: s.Kind, Role: s.Role, State: s.State, StateReason: s.StateReason,
 		StateSource: s.StateSource, StateAt: s.StateAt, Generation: s.Generation,
 		ProviderSessionID: s.ProviderSessionID, LaunchID: s.LaunchID, CoordinatorLaneID: s.CoordinatorLaneID,

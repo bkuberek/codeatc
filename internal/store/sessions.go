@@ -80,6 +80,7 @@ type Session struct {
 	HandleSetAt       int64           `db:"handle_set_at"`
 	MachineID         string          `db:"machine_id"`
 	ProjectID         *string         `db:"project_id"`
+	ParentLaneID      *string         `db:"parent_lane_id"`
 	Provider          string          `db:"provider"`
 	Kind              string          `db:"kind"`
 	Role              string          `db:"role"`
@@ -141,7 +142,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total`
+  work_done, work_total, parent_lane_id`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -219,7 +220,7 @@ func (f SessionFilter) where() (string, []any) {
 		add("role = ?", f.Role)
 	}
 	if f.CapCounted {
-		conds = append(conds, "role NOT IN ('coordinator', 'driven')")
+		conds = append(conds, "role NOT IN ('coordinator', 'driven')", "parent_lane_id IS NULL")
 	}
 	if f.Kind != "" {
 		add("kind = ?", f.Kind)
@@ -258,6 +259,7 @@ func (q *Queries) CountSessions(ctx context.Context, f SessionFilter) (int, erro
 
 // Discovered is the first sight of an observed process.
 type Discovered struct {
+	ParentLaneID      string
 	LaneID            string // generated when empty
 	MachineID         string
 	ProjectID         string
@@ -346,9 +348,9 @@ func (q *Queries) DiscoverSession(ctx context.Context, d Discovered) (Session, b
 INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
   state_at, provider_session_id, terminal_kind, tty, tmux_socket, tmux_console, tmux_target, pid,
   process_started_at, client_pid, cwd, branch, title, model, effort, cli_version, entrypoint, subagents,
-  messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at)
+  messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id)
 VALUES ($1, $2, $3, $4, 'observed', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31)
+  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33)
 ON CONFLICT (machine_id, pid, process_started_at) WHERE state <> 'ended' AND pid IS NOT NULL DO NOTHING
 RETURNING `+sessionCols,
 			laneID, d.MachineID, nullString(d.ProjectID), d.Provider, role, d.State, nullString(d.StateReason),
@@ -356,7 +358,7 @@ RETURNING `+sessionCols,
 			nullString(d.TTY), nullString(d.TmuxSocket), d.TmuxConsole, nullString(d.TmuxTarget), d.PID,
 			d.ProcessStartedAt, d.ClientPID, nullString(d.CWD), nullString(d.Branch), nullString(d.Title),
 			nullString(d.Model), nullString(d.Effort), nullString(d.CLIVersion), nullString(d.Entrypoint),
-			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle)
+			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID))
 		if err != nil {
 			return fmt.Errorf("store: discover session: %w", mapErr(err))
 		}
@@ -407,7 +409,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -855,7 +857,7 @@ type StateChange struct {
 // session.state_changed. Only these moves are allowed: from any live state to
 // any other live state except pending. A session never leaves ended
 // (ErrInvalidTransition); EndSession ends one. A move to the current state
-// changes nothing and returns changed false.
+// changes nothing and returns changed false, except a provider state clears no_transcript.
 func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateChange) (Session, bool, error) {
 	var out Session
 	var changed bool
@@ -865,10 +867,11 @@ func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateCha
 			return err
 		}
 		out = s
-		if s.State == c.To {
+		clearingDiagnostic := s.State == StateIdle && c.To == StateIdle && s.StateReason != nil && *s.StateReason == "no_transcript" && c.Reason != "no_transcript" && c.Source != StateSourceProcess
+		if s.State == c.To && !clearingDiagnostic {
 			return nil
 		}
-		if !validStateMove(s.State, c.To) {
+		if !validStateMove(s.State, c.To) && !clearingDiagnostic {
 			return fmt.Errorf("store: session %s %s -> %s: %w", laneID, s.State, c.To, ErrInvalidTransition)
 		}
 		if c.At != 0 && c.At <= s.StateAt && s.State != StatePending {
@@ -907,6 +910,7 @@ func validStateMove(from, to string) bool {
 // SessionUpdate patches the observed fields of a session. A nil field is left
 // as it is.
 type SessionUpdate struct {
+	ParentLaneID     *string
 	PID              *int
 	ProcessStartedAt *int64
 	ProjectID        *string
@@ -959,12 +963,12 @@ UPDATE sessions SET
   entrypoint = coalesce($18, entrypoint), subagents = coalesce($19, subagents),
   messaging = coalesce($20::jsonb, messaging), warnings = coalesce($21::text[], warnings),
   last_activity_at = coalesce($22, last_activity_at), coordinator_lane_id = coalesce($23, coordinator_lane_id),
-  updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at)
+  updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at), parent_lane_id = coalesce($27, parent_lane_id)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			laneID, u.ProjectID, u.IssueRef, u.TerminalKind, u.TTY, u.TmuxSocket, u.TmuxConsole, u.TmuxTarget,
 			u.ClientPID, u.CWD, u.WorktreePath, u.WorktreeState, u.Branch, u.Title, u.Model, u.Effort, u.CLIVersion,
 			u.Entrypoint, u.Subagents, nullJSON(u.Messaging), warningsArg(u.Warnings, warnings), u.LastActivityAt,
-			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt)
+			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt, u.ParentLaneID)
 		if err != nil {
 			return fmt.Errorf("store: update session: %w", err)
 		}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"reflect"
+	"strconv"
 	"testing"
 	"time"
 
@@ -63,5 +64,36 @@ func TestSystemReadsThisProcess(t *testing.T) {
 	}
 	if _, err := src.Flags(ctx, os.Getpid()); err != nil {
 		t.Errorf("flags: %v", err)
+	}
+}
+
+func TestPSLaneEnvironmentChecksUserAndDropsArguments(t *testing.T) {
+	for _, own := range []bool{true, false} {
+		reads := 0
+		src := proc.NewPS(func(_ context.Context, _ []string, name string, args ...string) ([]byte, error) {
+			if name != "ps" {
+				t.Fatal("unexpected command")
+			}
+			if args[1] == "uid=" {
+				uid := os.Getuid()
+				if !own {
+					uid++
+				}
+				return []byte(strconv.Itoa(uid)), nil
+			}
+			reads++
+			if args[1] == "args=" {
+				return []byte("/opt/bin/claude ATC_LANE_ID=argument"), nil
+			}
+			return []byte("/opt/bin/claude ATC_LANE_ID=argument ATC_LANE_ID=01JF4000000000000000000001 ATC_PROJECT=example ATC_ROLE=reviewer IGNORED=placeholder"), nil
+		})
+		got, err := src.(proc.LaneEnvironmentSource).LaneEnvironment(t.Context(), 42)
+		if own {
+			if err != nil || got.Project != "example" || got.LaneID != "01JF4000000000000000000001" {
+				t.Fatal("same-user environment unavailable")
+			}
+		} else if err == nil || reads != 0 {
+			t.Fatal("environment read for another user")
+		}
 	}
 }

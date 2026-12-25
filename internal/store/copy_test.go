@@ -28,6 +28,10 @@ func TestCopyBetweenBackends(t *testing.T) {
 	p := f.project(t, "demo")
 	coord := f.startedAs(t, m.ID, p.ID, store.RoleCoordinator, "", 101)
 	f.startedAs(t, m.ID, p.ID, store.RoleWorker, coord.LaneID, 102)
+	child, _, err := f.DiscoverSession(f.ctx, store.Discovered{MachineID: m.ID, ProjectID: p.ID, ParentLaneID: coord.LaneID, Provider: store.ProviderClaude, State: store.StateIdle})
+	if err != nil {
+		t.Fatal(err)
+	}
 	f.statMinute(t, m.ID, store.ProviderClaude, "demo", f.ms()-f.ms()%60000, 42, nil)
 	if _, err := f.RollupUsageDaily(f.ctx); err != nil {
 		t.Fatal(err)
@@ -62,8 +66,12 @@ func TestCopyBetweenBackends(t *testing.T) {
 			t.Errorf("project on %s = %+v, %v; want %+v", s.Backend(), got, err, p)
 		}
 		worker, err := s.ListSessions(f.ctx, store.SessionFilter{})
-		if err != nil || len(worker) != 2 {
+		if err != nil || len(worker) != 3 {
 			t.Fatalf("sessions on %s: %d, %v", s.Backend(), len(worker), err)
+		}
+		nested, err := s.GetSession(f.ctx, child.LaneID)
+		if err != nil || nested.ParentLaneID == nil || *nested.ParentLaneID != coord.LaneID {
+			t.Fatalf("nested parent on %s was lost: %v", s.Backend(), err)
 		}
 		days, err := s.ListUsageDaily(f.ctx, store.UsageDailyFilter{})
 		want, _ := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{})

@@ -58,6 +58,14 @@ The engine imports nothing of the daemon or the console link. The daemon drives 
 
 `internal/integration` tests the whole path: the console on a real Postgres, `atcd` in the same process, real tmux and fake agents on a disposable socket, and the fixtures of this spec laid out in a home directory of the test's own. It checks that sessions reach the owner's API with their state and a lane, that lanes survive a restart of `atcd`, that no snapshot is sent before discovery has looked at the machine, that a console restart loses and repeats nothing, that a lane the console ended in error comes back with a new one that `atcd` takes, and that OTLP points of discovered sessions are labeled with their lane and project and reach the console's usage API.
 
+## Nested sessions
+
+Discovery reads only `ATC_LANE_ID`, `ATC_PROJECT`, and `ATC_ROLE` from an agent's environment, for processes of the daemon's user. Linux reads `/proc/<pid>/environ`; macOS uses `ps eww` after checking the process UID. Other environment entries are discarded immediately and never logged or persisted. An unreadable environment preserves ordinary discovery behavior.
+
+An observed agent carrying a valid `ATC_LANE_ID` different from its own lane reports it as `parent_lane_id`. A managed owner's own lane is never its parent. The console validates that the parent belongs to the reporting machine and attributes the child to the parent's project, including when its working directory is disposable. Nested sessions remain observed, never count toward worker caps, and cannot replace the parent's process identity. The console retains the parent link across heartbeat updates and restarts.
+
+An observed session still in `starting` without a transcript or rollout after ten minutes from process start becomes `idle` with `state_reason: no_transcript` and source `process`. This is a diagnostic, not an end or evidence of work completion. A later provider state replaces it normally.
+
 ## Sources
 
 `atcd` reads the sources in the following tables and nothing else. It never reads `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, `~/.codex/auth.json`, or any `*.key` file, and it never opens a `*.key` file in `~/.claude/sessions/`, not even to watch it for changes.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -101,4 +102,24 @@ func (s psSource) TestProcess(ctx context.Context, pid int) bool {
 		}
 	}
 	return false
+}
+
+// LaneEnvironment first checks ownership; ps environment output never leaves this method.
+func (s psSource) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
+	uid, err := s.run(ctx, nil, "ps", "-o", "uid=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return LaneEnvironment{}, ErrGone
+	}
+	if strings.TrimSpace(string(uid)) != strconv.Itoa(os.Getuid()) {
+		return LaneEnvironment{}, os.ErrPermission
+	}
+	out, err := s.run(ctx, nil, "ps", "eww", "-o", "command=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return LaneEnvironment{}, ErrGone
+	}
+	args, err := s.run(ctx, nil, "ps", "-o", "args=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return LaneEnvironment{}, ErrGone
+	}
+	return ParsePSLaneEnvironment(string(out), string(args)), nil
 }

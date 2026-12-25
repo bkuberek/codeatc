@@ -1,0 +1,5 @@
+HOME=/home/user
+ATC_LANE_ID=01JF4000000000000000000001
+ATC_PROJECT=example
+IGNORED=placeholder
+ATC_ROLE=reviewer

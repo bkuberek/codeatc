@@ -298,6 +298,8 @@
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
       s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
+      s.parent_lane_id ? h('div', { class: 'sub', text: 'started by ' + (s.parent_handle || U.shortId(s.parent_lane_id)) }) : null,
+      s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
       h('div', { class: 'rc-meta', text: [s.machine_name, projectName(ctx, s.project_id), s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, c ? c.label : ''].filter(Boolean).join(' · ') }),
       h('dl', { class: 'rc-facts' },
         h('dt', { text: 'Machine' }), h('dd', { text: s.machine_name }),
@@ -399,7 +401,7 @@
   function sessionList(cfg) {
     cfg = cfg || {};
     var key = cfg.key || 'lab-ui-sessions';
-    var opts = stored(key, { machine: '', provider: '', state: '', q: '', ended: false });
+    var opts = stored(key, { machine: '', provider: '', state: '', q: '', ended: false, nested: false });
     // The Sessions page shows its sessions as a list or on the radar, the browser's last choice.
     var view = cfg.views && stored(key + '-view', { view: 'list' }).view === 'radar' ? 'radar' : 'list';
     var radar = null, radarBox = null, viewButtons = {};
@@ -475,25 +477,27 @@
         select('machine', 'All machines', ctx.machines.filter(function (m) { return m.status !== 'revoked'; }).map(function (m) { return [m.id, m.name]; })),
         select('provider', 'All providers', [['claude', 'Claude Code'], ['codex', 'Codex']]),
         sortSelect, sortDirection,
-        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: opts.ended, onchange: function (e) { opts.ended = e.target.checked; persist(); load(); } }), ' Show ended')));
+        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: opts.ended, onchange: function (e) { opts.ended = e.target.checked; persist(); load(); } }), ' Show ended'),
+        h('label', { class: 'toggle' }, h('input', { type: 'checkbox', checked: opts.nested, onchange: function (e) { opts.nested = e.target.checked; persist(); draw(); } }), ' Show nested')));
       syncSort();
     }
 
     function visible() {
       var q = opts.q.trim().toLowerCase();
-      return U.orderSessions(sessions.filter(function (s) {
+      return U.nestSessions(U.orderSessions(sessions.filter(function (s) {
+        if (!opts.nested && s.parent_lane_id) return false;
         if (opts.provider && s.provider !== opts.provider) return false;
         if (opts.state && s.state !== opts.state) return false;
         if (!q) return true;
         return U.sessionMatches(s, q, [projectName(ctx, s.project_id)]);
-      }), sort.order, direction(), function (s) { return projectName(ctx, s.project_id); });
+      }), sort.order, direction(), function (s) { return projectName(ctx, s.project_id); }));
     }
 
     function draw() {
       var restore = UI.captureState(node);
       U.clear(summary);
       var counts = {};
-      sessions.forEach(function (s) { counts[s.state] = (counts[s.state] || 0) + 1; });
+      sessions.filter(function (s) { return opts.nested || !s.parent_lane_id; }).forEach(function (s) { counts[s.state] = (counts[s.state] || 0) + 1; });
       STATES.forEach(function (st) {
         if (!counts[st]) return;
         summary.appendChild(h('button', {
@@ -511,11 +515,12 @@
       // On a phone each session is a card: the context bar along its top edge, the project and the state on the
       // first line, the title, then the machine, provider and times, then the actions (app.css, "session cards").
       var columns = [
-        { label: 'State', cls: 'state-cell', cell: function (s) { return h('span', null, UI.stateBadge(s.state), U.sessionFlags(s).map(function (f) { return UI.badge(f, f === 'observed' || f === 'resumed' ? 'dim' : 'bad'); })); } },
+        { label: 'State', cls: 'state-cell', cell: function (s) { return h('span', null, UI.stateBadge(s.state), s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null, U.sessionFlags(s).map(function (f) { return UI.badge(f, f === 'observed' || f === 'resumed' ? 'dim' : 'bad'); })); } },
         { label: 'Session', cls: 'main', sort: 'name', cell: function (s) {
           var role = s.lane_id === coordinator ? 'coordinator' : (s.role !== 'driven' ? s.role : '');
           return h('div', null, UI.link(U.sessionHref(s), U.sessionName(s), 'title-link'),
             s.handle ? h('div', { class: 'handle', text: s.handle }) : null,
+            s.parent_lane_id ? h('div', { class: 'sub' }, 'started by ', UI.link(U.sessionHref({ lane_id: s.parent_lane_id, handle: s.parent_handle }), s.parent_handle || U.shortId(s.parent_lane_id))) : null,
             h('div', { class: 'sub', text: [role, repositoryOf(s), s.branch, s.issue_ref].filter(Boolean).join(' · ') }));
         } },
         { label: 'Machine', cls: 'meta', cell: function (s) { return UI.link('#/machines/' + s.machine_id, s.machine_name); } },
@@ -545,7 +550,7 @@
         radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
-      radar.setControls([controls, summary], [opts.q.trim(), opts.machine, opts.provider, opts.state, opts.ended].filter(Boolean).length);
+      radar.setControls([controls, summary], [opts.q.trim(), opts.machine, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
       var data = radarBlips(visible(), ctx);
       data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
       if (radarBox.parentNode !== list) {

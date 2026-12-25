@@ -171,10 +171,25 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
+	parentIDs := make([]string, 0)
+	for _, s := range sessions {
+		if s.ParentLaneID != nil {
+			parentIDs = append(parentIDs, *s.ParentLaneID)
+		}
+	}
+	parents, err := c.st.SessionHandles(r.Context(), parentIDs)
+	if err != nil {
+		return nil, err
+	}
 	now := c.nowMs()
 	views := make([]SessionView, 0, len(sessions))
 	for _, s := range sessions {
 		v := sessionView(s, byID[s.MachineID], now)
+		if s.ParentLaneID != nil {
+			if handle, ok := parents[*s.ParentLaneID]; ok {
+				v.ParentHandle = &handle
+			}
+		}
 		use, ok := contexts[s.LaneID]
 		v.withContext(use, ok)
 		views = append(views, v)
@@ -235,6 +250,13 @@ func (c *Console) getSessionDetail(w http.ResponseWriter, r *http.Request, _ Own
 		return err
 	}
 	views := []SessionView{sessionView(s, m, c.nowMs())}
+	if s.ParentLaneID != nil {
+		parent, err := c.st.GetSession(r.Context(), *s.ParentLaneID)
+		if err != nil {
+			return err
+		}
+		views[0].ParentHandle = &parent.Handle
+	}
 	use, ok := contexts[s.LaneID]
 	views[0].withContext(use, ok)
 	if err := c.placeDirectoryLaunches(r.Context(), views, map[string]store.Machine{m.ID: m}); err != nil {

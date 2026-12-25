@@ -42,9 +42,12 @@ type record struct {
 	proc     proc.Proc
 	thread   string
 
-	firstSeen time.Time
-	seenAt    time.Time
-	endedAt   time.Time
+	laneEnvironment proc.LaneEnvironment
+	environmentRead bool
+	environmentAt   time.Time
+	firstSeen       time.Time
+	seenAt          time.Time
+	endedAt         time.Time
 
 	laneID     string
 	kind       string
@@ -330,6 +333,14 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 	r.sess, r.seenAt = s, e.now
 	e.followLaunch(r)
 	e.lanes.touch(s.Provider, s.Proc.PID, s.Proc.StartedAt(), r.laneThread(), e.now)
+	if !r.environmentRead && (r.environmentAt.IsZero() || e.now.Sub(r.environmentAt) >= e.iv.Process) {
+		r.environmentAt = e.now
+		if reader, ok := e.cfg.Procs.(proc.LaneEnvironmentSource); ok {
+			if env, err := reader.LaneEnvironment(ctx, s.Proc.PID); err == nil {
+				r.laneEnvironment, r.environmentRead = env, true
+			}
+		}
+	}
 	e.updateBinding(r, s)
 	e.updateState(r, s)
 	e.updateActivity(r, s)
@@ -429,6 +440,8 @@ func (e *Engine) updateState(r *record, s merge.Session) {
 		switch {
 		case r.state == "":
 			r.state, r.reason, r.source, r.stateAt = protocol.StateStarting, "", protocol.SourceProcess, e.now
+		case r.state == protocol.StateStarting && r.kind == protocol.KindObserved && e.now.Sub(s.Proc.Start) >= NoTranscriptAfter && !e.hasTranscript(r, s):
+			r.state, r.reason, r.source, r.stateAt = protocol.StateIdle, "no_transcript", protocol.SourceProcess, e.now
 		case r.derived:
 			r.stateUnknown = true
 		}
@@ -436,6 +449,9 @@ func (e *Engine) updateState(r *record, s merge.Session) {
 	}
 	r.derived = true
 	if r.state == d.State {
+		if r.reason == "no_transcript" {
+			r.stateAt = e.now
+		}
 		r.reason, r.source = d.Reason, d.Source
 		return
 	}
@@ -585,6 +601,9 @@ func (e *Engine) buildRow(r *record, s merge.Session) protocol.SessionRow {
 		StartedAt: s.Proc.StartedAt(), LastActivityAt: r.activity.UnixMilli(), Subagents: s.Subagents,
 		Warnings: e.warnings(r, s), Messaging: s.Messaging,
 	}
+	if parent := r.laneEnvironment.LaneID; r.kind == protocol.KindObserved && protocol.ValidULID(parent) && parent != r.laneID {
+		row.ParentLaneID = parent
+	}
 	if row.Model == "" {
 		row.Model = r.usageNow.model
 	}
@@ -728,4 +747,12 @@ func defaultCodexVersion() func(ctx context.Context, p proc.Proc) string {
 		mu.Unlock()
 		return version
 	}
+}
+
+func (e *Engine) hasTranscript(r *record, s merge.Session) bool {
+	if r.provider == protocol.ProviderClaude {
+		t := e.transcripts[r.psid]
+		return t != nil && t.path != ""
+	}
+	return len(s.Threads) != 0
 }

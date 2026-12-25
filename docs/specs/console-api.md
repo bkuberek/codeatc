@@ -81,6 +81,8 @@ A session is the row of the [data model](./data-model.md#sessions-and-generation
 | `context_used_tokens`, `context_window_tokens`, `context_pct` | How full the context window is, from the session's newest `usage.session` ([metrics.md](./metrics.md#context-use)); all three are null while unknown |
 | `resumed_from_lane_id` | The observed lane a [Resume here](./terminal.md#resume-here) lane continues (a column); null otherwise. `GET /v1/sessions/{lane_id}` adds `resumed_from_handle`, and `resumed_as`: `[{"lane_id", "handle", "created_at"}]`, the lanes resumed from this one, newest first, read on `sessions_resumed_from`; the lists carry neither |
 
+Nested session rows carry nullable `parent_lane_id` and `parent_handle`. The parent is a validated lane on the same machine; its project overrides working-directory attribution for the nested session. The Sessions list and radar hide nested sessions by default, with a shared **Show nested** control. With it enabled, the list places children under their parent and labels them “started by <parent handle>”; radar cards show the same label. Nested sessions never count toward worker caps. A session with `state_reason: no_transcript` shows “No transcript” without a starting spinner.
+
 ## Settings
 
 The runtime settings of [data-model.md](./data-model.md#settings), which the owner changes in the Settings page with no restart. The bootstrap settings of the environment are shown, never changed, here.

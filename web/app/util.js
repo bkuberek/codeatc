@@ -245,6 +245,25 @@
     return rows.map(function (r) { return r.s; });
   }
 
+  // nestSessions places children immediately below a visible parent, preserving sibling order.
+  function nestSessions(list) {
+    var byID = new Map(list.map(function (s) { return [s.lane_id, s]; }));
+    var children = new Map(), seen = new Set(), out = [];
+    list.forEach(function (s) {
+      if (!s.parent_lane_id || !byID.has(s.parent_lane_id)) return;
+      if (!children.has(s.parent_lane_id)) children.set(s.parent_lane_id, []);
+      children.get(s.parent_lane_id).push(s);
+    });
+    function visit(s) {
+      if (seen.has(s.lane_id)) return;
+      seen.add(s.lane_id); out.push(s);
+      (children.get(s.lane_id) || []).forEach(visit);
+    }
+    list.filter(function (s) { return !s.parent_lane_id || !byID.has(s.parent_lane_id); }).forEach(visit);
+    list.forEach(visit);
+    return out;
+  }
+
   // runningFor is how long a live session's process has run, as "3h", or '' when its start is unknown.
   function runningFor(s, now) {
     var at = processStart(s);
@@ -446,7 +465,7 @@
     parseVersion: parseVersion, isReleaseVersion: isReleaseVersion, releaseURL: releaseURL, compareVersions: compareVersions, atcdFlag: atcdFlag, buildLine: buildLine,
     h: h, clear: clear, reportText: reportText, setText: setText, copyTo: copyTo, ago: ago, until: until, clock: clock, bytes: bytes, tokens: tokens, contextInfo: contextInfo,
     shortId: shortId, projectHue: projectHue, PROJECT_COLORS: PROJECT_COLORS, normalizeColor: normalizeColor, oklch: oklch, tail: tail, query: query,
-    ulid: ulid, sortSessions: sortSessions, SORT_ORDERS: SORT_ORDERS, sortChoice: sortChoice, orderSessions: orderSessions, runningFor: runningFor, sessionName: sessionName, sessionFlags: sessionFlags,
+    ulid: ulid, sortSessions: sortSessions, SORT_ORDERS: SORT_ORDERS, sortChoice: sortChoice, orderSessions: orderSessions, nestSessions: nestSessions, runningFor: runningFor, sessionName: sessionName, sessionFlags: sessionFlags,
     sessionRef: sessionRef, sessionHref: sessionHref, sessionPaneHref: sessionPaneHref, sessionTerminalHref: sessionTerminalHref, sessionMatches: sessionMatches,
     renameBody: renameBody, renameErrorField: renameErrorField, renameNotice: renameNotice, ansiSegments: ansiSegments,
   };
