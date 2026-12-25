@@ -91,10 +91,10 @@ func TestClearFrameReturnsPartialTextOnError(t *testing.T) {
 		defer func() { _ = conn.CloseNow() }()
 		ctx, cancel := context.WithCancel(r.Context())
 		defer cancel()
-		view := "────\n❯ first\nsecond\n────"
+		view := "────\n❯ first\nsecond\n────\n? for shortcuts"
 		term := paneTerm{screen: func(context.Context) (string, error) { return view, nil }, keys: func(_ context.Context, keys ...string) error {
 			if keys[0] == "C-u" {
-				view = "────\n❯ first\n\n────"
+				view = "────\n❯ first\n\n────\n? for shortcuts"
 			}
 			return nil
 		}}
@@ -124,7 +124,7 @@ func TestClearFrameReturnsPartialTextOnError(t *testing.T) {
 	if err := json.Unmarshal(data, &frame); err != nil {
 		t.Fatal(err)
 	}
-	if frame.Code != "command_input" || frame.Cleared != "second" || frame.ReqID != "clear" {
+	if frame.Code != "command_input" || frame.Cleared != "\nsecond" || frame.ReqID != "clear" {
 		t.Fatalf("frame=%+v", frame)
 	}
 	finish()

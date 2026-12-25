@@ -59,7 +59,7 @@ func TestRadarContextAndActions(t *testing.T) {
 				p.waitFor(`document.querySelector('[data-view="radar"]')`)
 				p.read(`String(document.querySelector('[data-view="radar"]').click())`)
 				p.waitFor(`document.querySelector('.radar-options')?.textContent.includes('context 80%')`)
-				p.read(`(()=>{window.clearInputAPI=LabAPI.clearInput;return 'ok';})()`)
+				p.read(`(()=>{window.clearInputAPI=LabAPI.clearInput;delete LabAPI.clearInput;return 'ok';})()`)
 				selectItem := func(id string) {
 					t.Helper()
 					p.read(`String(document.querySelector('.radar-item[data-blip="` + id + `"]').click())`)
@@ -82,11 +82,9 @@ func TestRadarContextAndActions(t *testing.T) {
 				p.read(`String(document.querySelector('dialog.modal[open]').close())`)
 				p.waitFor(`!document.querySelector('dialog.modal')`)
 				p.shoot("context-actions")
-				// Exercise retained clear UI with a synthetic enabled capability and HTTP replies.
+				// Keep the embedded API intact and intercept only the clear endpoint's HTTP response.
 				p.read(`(()=>{
                   LabAPI.clearInput=window.clearInputAPI;
-                  const nativeSessions=LabAPI.sessions;
-                  LabAPI.sessions=(...args)=>nativeSessions(...args).then(r=>{r.sessions.forEach(s=>s.clear_input=true);return r;});
                   window.clearCalls=[];window.clearReply={cleared:'draft'};window.clearStatus=200;
                   window.nativeFetch=window.fetch;
                   window.fetch=(input,init)=>{
@@ -99,7 +97,6 @@ func TestRadarContextAndActions(t *testing.T) {
                   };
                   return 'ok';
                 })()`)
-				p.read(`(()=>{const label=[...document.querySelectorAll('label')].find(l=>l.textContent.includes('Show ended'));label.querySelector('input').click();return 'ok';})()`)
 				clearDialog := `dialog.modal[open][aria-label="Clear input"]`
 				openClear := func(id string) {
 					t.Helper()

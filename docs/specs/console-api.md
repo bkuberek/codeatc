@@ -552,4 +552,4 @@ The theme's browser test (`TestTheThemeFollowsTheSystemScheme`) emulates `prefer
 
 ### Clear input release capability
 
-Clear input is off in v0.13.0 while X6 review remains open. The console release switch defaults to off: clear requests return HTTP `409` with code `feature_disabled` and message "Clear input is not available in this release", before opening a pane or sending any keys. Session payloads expose `clear_input: false`; the session page, terminal page, and radar card omit Clear input controls. CLI `--clear` and MCP `clear: true` report the refusal. The guarded implementation and direct tmux tests remain for a later release to enable after review.
+Clear input is enabled in v0.14.0 after the X6 review fixes. The console release switch defaults to on, and session payloads expose `clear_input: true` so the session page, terminal page, and radar can offer the guarded action. CLI `--clear` and MCP `clear: true` use the same guarded path. Disabling the release switch still returns HTTP `409 feature_disabled` before pane lookup and hides the controls through `clear_input: false`.

@@ -89,8 +89,8 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 	return v
 }
 
-// ClearInputEnabled is the release switch; enable only after X6 review completes.
-const ClearInputEnabled = false
+// ClearInputEnabled is the release switch for the reviewed, guarded clear action.
+const ClearInputEnabled = true
 
 // SessionView is a session as the owner API shows it. Unreachable, Stalled and Freshness are derived on read, and
 // none of them is stored (architecture.md, "Sessions and identifiers"). It leaves out the launch spec, which holds

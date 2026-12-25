@@ -22,6 +22,8 @@ func EmptyCommandPrompt(screen string) bool {
 	return ok && input == ""
 }
 
+var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:ms|s|m|h)(?:[[:space:]]|$)`)
+
 var commandNormalMode = regexp.MustCompile(`(?m)(?:^|[[:space:]])(?:-- NORMAL --|\[NORMAL\]|NORMAL)(?:$|[[:space:]])`)
 
 func commandRule(line string) bool {
@@ -37,22 +39,36 @@ type commandDraft struct {
 }
 
 func commandInput(screen string) (string, bool) {
-	draft, ok := commandComposer(screen)
+	draft, ok := commandReadComposer(screen, false)
 	return draft.text, ok
 }
 
 func commandComposer(screen string) (commandDraft, bool) {
+	return commandReadComposer(screen, true)
+}
+
+var commandOption = regexp.MustCompile(`^[0-9]+\. `)
+
+func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 	if commandRunning(screen) || commandHistorySearch(screen) {
 		return commandDraft{}, false
 	}
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
-		line := strings.TrimSpace(commandANSI.ReplaceAllString(lines[i], ""))
+		line := commandANSI.ReplaceAllString(lines[i], "")
 		for _, marker := range []string{"❯", "›"} {
 			if !strings.HasPrefix(line, marker) {
 				continue
 			}
 			end := commandInputEnd(lines, i, marker)
+			if marker == "›" {
+				for j := i + 1; j < end; j++ {
+					if commandRule(lines[j]) {
+						end = j
+						break
+					}
+				}
+			}
 			if marker == "❯" {
 				if commandNormalMode.MatchString(commandANSI.ReplaceAllString(strings.Join(lines[i:], "\n"), "")) {
 					return commandDraft{}, false
@@ -80,15 +96,26 @@ func commandComposer(screen string) (commandDraft, bool) {
 				_, n := utf8.DecodeRuneInString(first)
 				first = first[n:]
 			}
+			if framed {
+				boxed := i > 0 && commandRule(lines[i-1]) && end < len(lines) && commandRule(lines[end])
+				codexFooter := marker == "›" && end < len(lines) && commandInputEnd(lines, i, marker) < len(lines)
+				idleFooter := commandIdleFooter(screen) || codexFooter
+				if (!boxed && !codexFooter) || !idleFooter || commandOption.MatchString(first) {
+					return commandDraft{}, false
+				}
+			}
 			var input strings.Builder
 			input.WriteString(first)
 			for _, following := range lines[i+1 : end] {
 				if commandRule(following) {
 					break
 				}
+				if framed {
+					input.WriteByte('\n')
+				}
 				input.WriteString(commandPromptText(following))
 			}
-			return commandDraft{text: input.String(), rows: end - i}, true
+			return commandDraft{text: strings.TrimRight(input.String(), "\n"), rows: end - i}, true
 		}
 	}
 	return commandDraft{}, false
@@ -111,7 +138,7 @@ func commandInputEnd(lines []string, prompt int, marker string) int {
 	footer := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-1], ""))
 	metadata := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-2], ""))
 	separator := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-3], ""))
-	if footer == "← for agents · ? for shortcuts" && strings.Count(metadata, " · ") >= 2 && separator == "" {
+	if footer == "← for agents · ? for shortcuts" && strings.Count(metadata, " · ") >= 1 && separator == "" {
 		return end - 2
 	}
 	return len(lines)
@@ -199,13 +226,13 @@ func commandRunning(screen string) bool {
 			continue
 		}
 		top--
-		for top >= 0 && strings.TrimSpace(lines[top]) == "" {
+		for top >= 0 && (strings.TrimSpace(lines[top]) == "" || strings.Contains(lines[top], "Update installed · Restart to update")) {
 			top--
 		}
 		if top >= 0 {
 			status := strings.TrimSpace(lines[top])
 			first, _ := utf8.DecodeRuneInString(status)
-			if strings.ContainsRune("✻✽✢✳✶✷✹✺✼✵·", first) && (strings.Contains(status, "…") || strings.Contains(status, "...")) {
+			if strings.ContainsRune("✻✽✢✳✶✷✹✺✼✵·", first) && !commandFinished.MatchString(status) {
 				return true
 			}
 		}
@@ -466,6 +493,7 @@ func ClearInput(ctx context.Context, screen func(context.Context) (string, error
 		return result(errors.New("moving the cursor changed the input; clear it manually"))
 	}
 	limit := min(64, 2*draft.rows+1)
+	recovered := false
 	for range limit {
 		before := draft
 		if err := capture("C-u"); err != nil {
@@ -475,7 +503,20 @@ func ClearInput(ctx context.Context, screen func(context.Context) (string, error
 			return result(nil)
 		}
 		if draft.text == before.text && draft.rows >= before.rows {
-			return result(errors.New("the command input remains nonempty; clearing made no progress"))
+			if recovered || draft.rows <= 1 {
+				return result(errors.New("the command input remains nonempty; clearing made no progress"))
+			}
+			recovered = true
+			for _, key := range []string{"Down", "End"} {
+				if err := capture(key); err != nil {
+					return result(err)
+				}
+				if draft.text != before.text {
+					return result(errors.New("moving the cursor changed the input; clear it manually"))
+				}
+			}
+		} else {
+			recovered = false
 		}
 	}
 	return result(errors.New("the input exceeded the cleanup limit; clear it manually"))
@@ -492,14 +533,17 @@ func commandSubsequence(before, after string) bool {
 }
 
 func commandRemoved(original, remaining string) string {
-	rest := []rune(remaining)
-	var removed strings.Builder
-	for _, r := range original {
-		if len(rest) > 0 && r == rest[0] {
-			rest = rest[1:]
-		} else {
-			removed.WriteRune(r)
-		}
+	if remaining == "" {
+		return original
 	}
-	return removed.String()
+	before, after := []rune(original), []rune(remaining)
+	prefix := 0
+	for prefix < len(before) && prefix < len(after) && before[prefix] == after[prefix] {
+		prefix++
+	}
+	suffix := 0
+	for suffix < len(before)-prefix && suffix < len(after)-prefix && before[len(before)-1-suffix] == after[len(after)-1-suffix] {
+		suffix++
+	}
+	return string(before[prefix : len(before)-suffix])
 }

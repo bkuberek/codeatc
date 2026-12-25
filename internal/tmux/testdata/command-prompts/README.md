@@ -39,3 +39,15 @@ Tests also mutate these captures to put an exact matching command or a stale his
 ## Release review reconstructions
 
 The `review-*.ansi` fixtures reconstruct the reviewer's described Claude Code 2.1.353 and Codex 0.179.0 screens. They are synthetic descriptions of observed mid-cursor and multiline drafts, Claude's spinner with queued input and no interrupt hint, Codex's queue-message footer, and a full search overlay that hides idle evidence. They are not byte-for-byte captures. Cursor styling follows the earlier supplied captures. Transition sequences and failure injections in tests are synthetic.
+
+## Round-three Linux checks
+
+The `live-*.ansi` files are styled `tmux capture-pane -e -p` captures from disposable tmux sessions with temporary provider homes, dummy keys, and a loopback-only Claude endpoint. Temporary paths are replaced with `/tmp/example`. Claude Code was 2.1.353; the installed Codex was 0.172.0, so these captures do not claim verification of 0.179.0.
+
+- `live-claude-model.ansi`: model selection; ClearInput refused without keys and the screen stayed unchanged.
+- `live-claude-first-line.ansi`: two-line draft with the cursor on the first line; ClearInput cleared both lines and retained their newline in its preview. `live-claude-cleared.ansi` is the resulting screen.
+- `live-claude-retry-queued.ansi`: connection retry without an ellipsis or interrupt footer, with a queued draft and an update notice above the input box; ClearInput refused without keys.
+- `live-codex-trust.ansi`: first-run folder trust; ClearInput refused without keys and the screen stayed unchanged.
+- `live-codex-first-line-hidden-footer.ansi`: multiline draft with the cursor on line one; this version hides its known idle footer, so ClearInput refused without keys.
+
+A temporary Go harness called the production `tmux.ClearInput` with capture and key callbacks against the disposable server. The harness and server were removed after verification.
