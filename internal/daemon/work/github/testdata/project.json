@@ -1,0 +1,288 @@
+{
+  "data": {
+    "owner": {
+      "projectV2": {
+        "field": {
+          "options": [
+            {
+              "name": "Todo"
+            },
+            {
+              "name": "In Progress"
+            },
+            {
+              "name": "In Review"
+            },
+            {
+              "name": "Done"
+            },
+            {
+              "name": "Waiting"
+            },
+            {
+              "name": "Unused"
+            }
+          ]
+        },
+        "items": {
+          "nodes": [
+            {
+              "content": {
+                "__typename": "Issue",
+                "number": 1,
+                "title": "Issue 1",
+                "state": "OPEN",
+                "stateReason": null,
+                "repository": {
+                  "nameWithOwner": "example/repo"
+                },
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-24T00:00:00Z",
+                "closedAt": null,
+                "assignees": {
+                  "nodes": []
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "tracker"
+                    }
+                  ]
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              },
+              "fieldValueByName": {
+                "name": "Waiting"
+              }
+            },
+            {
+              "content": {
+                "__typename": "Issue",
+                "number": 2,
+                "title": "Issue 2",
+                "state": "OPEN",
+                "stateReason": null,
+                "repository": {
+                  "nameWithOwner": "example/repo"
+                },
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-24T00:00:00Z",
+                "closedAt": null,
+                "assignees": {
+                  "nodes": [
+                    {
+                      "login": "alpha"
+                    }
+                  ]
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "tracker"
+                    }
+                  ]
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": [
+                    {
+                      "number": 9,
+                      "repository": {
+                        "nameWithOwner": "example/other"
+                      },
+                      "state": "OPEN"
+                    },
+                    {
+                      "number": 7,
+                      "repository": {
+                        "nameWithOwner": "example/repo"
+                      },
+                      "state": "CLOSED"
+                    }
+                  ],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              },
+              "fieldValueByName": {
+                "name": "In Review"
+              }
+            },
+            {
+              "content": {
+                "__typename": "Issue",
+                "number": 4,
+                "title": "Issue 4",
+                "state": "CLOSED",
+                "stateReason": "COMPLETED",
+                "repository": {
+                  "nameWithOwner": "example/repo"
+                },
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-24T00:00:00Z",
+                "closedAt": "2026-12-24T00:00:00Z",
+                "assignees": {
+                  "nodes": []
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "tracker"
+                    }
+                  ]
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              },
+              "fieldValueByName": {
+                "name": "In Progress"
+              }
+            },
+            {
+              "content": {
+                "__typename": "Issue",
+                "number": 5,
+                "title": "Issue 5",
+                "state": "CLOSED",
+                "stateReason": "NOT_PLANNED",
+                "repository": {
+                  "nameWithOwner": "example/repo"
+                },
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-24T00:00:00Z",
+                "closedAt": "2026-12-24T00:00:00Z",
+                "assignees": {
+                  "nodes": []
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "tracker"
+                    }
+                  ]
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              },
+              "fieldValueByName": {
+                "name": "Done"
+              }
+            },
+            {
+              "content": {
+                "__typename": "Issue",
+                "number": 1,
+                "title": "Issue 1",
+                "state": "OPEN",
+                "stateReason": null,
+                "repository": {
+                  "nameWithOwner": "example/other"
+                },
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-24T00:00:00Z",
+                "closedAt": null,
+                "assignees": {
+                  "nodes": []
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "tracker"
+                    }
+                  ]
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              },
+              "fieldValueByName": {
+                "name": "Custom"
+              }
+            },
+            {
+              "content": {
+                "__typename": "Issue",
+                "number": 7,
+                "title": "Issue 7",
+                "state": "CLOSED",
+                "stateReason": "COMPLETED",
+                "repository": {
+                  "nameWithOwner": "example/repo"
+                },
+                "createdAt": "2026-12-01T00:00:00Z",
+                "updatedAt": "2026-12-24T00:00:00Z",
+                "closedAt": "2026-11-01T00:00:00Z",
+                "assignees": {
+                  "nodes": []
+                },
+                "labels": {
+                  "nodes": [
+                    {
+                      "name": "tracker"
+                    }
+                  ]
+                },
+                "parent": null,
+                "blockedBy": {
+                  "nodes": [],
+                  "pageInfo": {
+                    "hasNextPage": false
+                  }
+                }
+              },
+              "fieldValueByName": {
+                "name": "Done"
+              }
+            },
+            {
+              "content": {
+                "__typename": "PullRequest",
+                "number": 11
+              },
+              "fieldValueByName": {
+                "name": "Todo"
+              }
+            },
+            {
+              "content": {
+                "__typename": "DraftIssue",
+                "title": "Draft"
+              },
+              "fieldValueByName": null
+            },
+            {
+              "content": null,
+              "fieldValueByName": null
+            }
+          ],
+          "totalCount": 9,
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          }
+        }
+      }
+    }
+  }
+}

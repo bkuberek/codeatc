@@ -106,6 +106,7 @@ func TestConsoleIconActions(t *testing.T) {
 					t.Fatalf("%s: icon names, drawings, target sizes, or overflow: %v, %v", page.name, ok, err)
 				}
 				if page.name == "project" {
+					wait(`!!document.querySelector('.icon-btn[aria-label="Pause"] svg.icon-pause path[d="M9 5v14M15 5v14"]')`)
 					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
 					clean, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('main .error')`))
 					if err != nil || !clean {

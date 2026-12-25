@@ -4,7 +4,7 @@ Branch `feat/settings-icons`. Spec: console-api.md (Action buttons).
 
 ## Scope
 
-Replace recognizable secondary actions throughout the console with icon buttons and links. Reuse the brand's radio, folder, terminal, holding, play, copy, and panel shapes, and add action shapes in the same 24-unit, rounded 1.75-unit stroke style. Settings uses a cog, editing uses a pencil, removal uses a trash can, and stopping uses a square. The website icon source is read-only; the console owns its compact paths in `ui.js`.
+Replace recognizable secondary actions throughout the console with icon buttons and links. Reuse the brand's radio, folder, terminal, play, copy, and panel shapes, and add action shapes in the same 24-unit, rounded 1.75-unit stroke style. Settings uses a cog, editing uses a pencil, removal uses a trash can, and stopping uses a square. The website icon source is read-only; the console owns its compact paths in `ui.js`.
 
 ## Decisions
 
@@ -30,7 +30,7 @@ The inventory covers `web/app/`, including dynamically generated controls and bu
 | Add repository; Add folder; Add role; Add a state; Add a directory; Add destination | Project Settings, roles, tracker mappings, launch options, notifications | Plus | No |
 | Add photo; Add file | Message attachments, terminal key bar | Camera; paperclip | No; distinguish the two input types |
 | Remove attachment (×) | Message attachment chip | Cross | No; accessible name includes the filename |
-| Pause; Resume | Projects, switches, schedules | Brand holding; brand play | No |
+| Pause; Resume | Projects, switches, schedules | Playback pause; brand play | No |
 | Run now | Schedule detail | Brand play | No |
 | Copy; Copy all | Machine join command, shared copy buttons, terminal key bar and history | Brand copy | No |
 | Paste | Terminal key bar | Clipboard | No |

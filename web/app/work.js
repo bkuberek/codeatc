@@ -21,12 +21,20 @@
   var PREFS_KEY = 'lab-ui-project-work';
   var READY_SHOWN = 10;
   var DAY = 86400000;
-  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files' };
+  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub', youtrack: 'YouTrack' };
   // The Work page's views: the mode stored in the preferences, and its name.
   var MODES = [['list', 'List'], ['board', 'Columns'], ['radar', 'Radar']];
 
   // What a read's error means to the owner, by code (work.md, "The work relay").
   var ERROR_HELP = {
+    credential_missing: 'Log gh in on {machine}, or set a read-only credential file there.',
+    credential_refused: 'Check the credential file’s kind, API URL, mode 0600 and its directory’s mode 0700 on {machine}.',
+    unauthorized: 'The tracker credential on {machine} was refused; renew it there.',
+    scope_missing: 'Check read permissions on {machine}; GitHub Projects needs read:project.',
+    rate_limited: 'The tracker rate limit was reached on {machine}; reads resume after its retry delay.',
+    unreachable: 'The tracker API could not be reached from {machine}.',
+    invalid_response: 'The tracker returned a response this daemon could not read on {machine}.',
+    response_too_large: 'The tracker response exceeded the read limit on {machine}.',
     bd_missing: 'Install bd on {machine}, or choose another tracker machine.',
     bd_failed: 'bd failed on {machine}.',
     database_not_found: 'No Beads database in the checkout on {machine}: run bd init there, or choose another machine.',
@@ -293,7 +301,7 @@
   function trackerPatch(p, form) {
     var patch = {};
     var kind = form.kind || 'none';
-    var config = {};
+    var config = Object.assign({}, form.apiConfig || {});
     if (kind !== 'none') {
       if (form.stateMap && Object.keys(form.stateMap).length) config.state_map = form.stateMap;
       if (kind === 'files' && form.layout === 'table') {
@@ -303,7 +311,7 @@
         if (Object.keys(cols).length) config.columns = cols;
       }
     }
-    var ref = kind === 'beads' ? (form.beadsOwn ? '.beads' : (form.ref || '').trim()) : kind === 'files' ? (form.ref || '').trim() : '';
+    var ref = kind === 'beads' ? (form.beadsOwn ? '.beads' : (form.ref || '').trim()) : kind !== 'none' ? (form.ref || '').trim() : '';
     if (kind !== (p.tracker_kind || 'none')) patch.tracker_kind = kind;
     if (kind !== 'none' && (patch.tracker_kind || ref !== (p.tracker_ref || ''))) patch.tracker_ref = ref;
     if (kind !== 'none' && (patch.tracker_kind || JSON.stringify(sortKeys(config)) !== JSON.stringify(sortKeys(p.tracker_config || {})))) patch.tracker_config = config;
@@ -406,7 +414,18 @@
       tip: head.tip || '', base: head.base || '', baseTip: head.base_tip || '' };
   }
 
-  var X = { headText: headText,
+  function omissionNotice(view) {
+    if (!view || !view.dropped) return '';
+    var count = view.dropped;
+    var kind = view.tracker && view.tracker.kind;
+    var cap = ['github', 'linear', 'youtrack', 'jira'].indexOf(kind) >= 0 ? '500' :
+      ['files', 'beads'].indexOf(kind) >= 0 ? '2,000' : '';
+    return (view.dropped_lower_bound ? 'At least ' : '') + count +
+      (count === 1 ? ' item is' : ' items are') + ' not shown or not scanned.' +
+      (cap ? ' Reader limit: ' + cap + ' items.' : '');
+  }
+
+  var X = { headText: headText, omissionNotice: omissionNotice,
     isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, blockReason: blockReason,
     unblocksText: unblocksText, laneKey: laneKey, lanes: lanes,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
@@ -861,7 +880,7 @@
       } else if (view.reading && !view.items.length) {
         body.appendChild(h('p', { class: 'note', text: 'Reading the tracker…' }));
       }
-      if (view.dropped) body.appendChild(h('p', { class: 'note', text: view.dropped + ' closed items are not shown: the tracker holds more than 2,000.' }));
+      if (view.dropped) body.appendChild(h('p', { class: 'note', text: omissionNotice(view) }));
       index();
       var ready = readyPanel(view.items);
       if (ready && mode() !== 'radar') body.appendChild(ready);

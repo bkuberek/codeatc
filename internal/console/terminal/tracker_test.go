@@ -19,3 +19,19 @@ func TestTrackerIssues(t *testing.T) {
 		}
 	}
 }
+
+func TestGitHubIssueAndBranchPatterns(t *testing.T) {
+	for _, issue := range []string{"#1", "#123", "example/repo#123"} {
+		if err := ValidateIssue("github", issue); err != nil {
+			t.Fatal(err)
+		}
+		if branch := trackers["github"].branch(issue); branch != "lab/issue-"+strings.Split(issue, "#")[1] {
+			t.Fatal("wrong default branch:", branch)
+		}
+	}
+	for _, issue := range []string{"123", "#0", "#01", "#-1", "example/repo#1;exit", "https://github.com/example/repo#1", "#12345678901"} {
+		if err := ValidateIssue("github", issue); err == nil {
+			t.Fatal("accepted invalid GitHub issue:", issue)
+		}
+	}
+}

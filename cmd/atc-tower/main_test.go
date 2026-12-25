@@ -89,7 +89,7 @@ func TestServeExitsTwoOnAWrongEnvironment(t *testing.T) {
 		{"no owner login: serve refuses to start", map[string]string{console.EnvOwnerLogin: ""}, console.EnvOwnerLogin},
 		{"a base URL that atcd cannot reach", map[string]string{console.EnvBaseURL: "http://alpha.example.ts.net"}, console.EnvBaseURL},
 		{"an unknown access provider", map[string]string{console.EnvAccess: "vpn"}, console.EnvAccess},
-		{"proxy-header access", map[string]string{console.EnvAccess: "proxy-header"}, "not in this release"},
+		{"proxy-header access", map[string]string{console.EnvAccess: "proxy-header"}, "ATC_TOWER_PROXY_IDENTITY_HEADER"},
 		{"local access off loopback", map[string]string{console.EnvAccess: "local"}, console.EnvBaseURL},
 		{"an address off loopback", map[string]string{console.EnvListen: "0.0.0.0:8741"}, console.EnvListen},
 		{"a connection string the driver cannot read", map[string]string{console.EnvDatabaseURL: "postgres://u:" + password + "@h:notaport/d"}, console.EnvDatabaseURL},
@@ -118,7 +118,7 @@ func TestServeReadsTheOldNamesWithAWarning(t *testing.T) {
 		t.Errorf("exit %d, stderr %q", code, stderr)
 	}
 	code, _, stderr = invoke(t, environ(map[string]string{"LAB_CONSOLE_ACCESS": "vpn", console.EnvAccess: "proxy-header"}), "serve")
-	if code != 2 || strings.Contains(stderr, "deprecated") || !strings.Contains(stderr, "not in this release") {
+	if code != 2 || strings.Contains(stderr, "deprecated") || !strings.Contains(stderr, "ATC_TOWER_PROXY_IDENTITY_HEADER") {
 		t.Errorf("the new name does not win: exit %d, stderr %q", code, stderr)
 	}
 }

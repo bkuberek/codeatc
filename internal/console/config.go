@@ -25,15 +25,17 @@ import (
 const (
 	EnvDatabaseURL = "ATC_TOWER_DATABASE_URL"
 	// SQLiteFile is the database's file in the data directory when ATC_TOWER_DATABASE_URL is unset.
-	SQLiteFile        = "atc-tower.db"
-	EnvOwnerTokenHash = "ATC_TOWER_OWNER_TOKEN_HASH"
-	EnvOwnerLogin     = "ATC_TOWER_OWNER_LOGIN"
-	EnvBaseURL        = "ATC_TOWER_BASE_URL"
-	EnvListen         = "ATC_TOWER_LISTEN"
-	EnvDataDir        = "ATC_TOWER_DATA_DIR"
-	EnvMode           = "ATC_TOWER_MODE"
-	EnvTimeZone       = "ATC_TOWER_TIME_ZONE"
-	EnvAccess         = "ATC_TOWER_ACCESS"
+	SQLiteFile               = "atc-tower.db"
+	EnvOwnerTokenHash        = "ATC_TOWER_OWNER_TOKEN_HASH"
+	EnvOwnerLogin            = "ATC_TOWER_OWNER_LOGIN"
+	EnvBaseURL               = "ATC_TOWER_BASE_URL"
+	EnvListen                = "ATC_TOWER_LISTEN"
+	EnvDataDir               = "ATC_TOWER_DATA_DIR"
+	EnvMode                  = "ATC_TOWER_MODE"
+	EnvTimeZone              = "ATC_TOWER_TIME_ZONE"
+	EnvAccess                = "ATC_TOWER_ACCESS"
+	EnvProxyIdentityHeader   = "ATC_TOWER_PROXY_IDENTITY_HEADER"
+	EnvProxyTrustedAddresses = "ATC_TOWER_PROXY_TRUSTED_ADDRESSES"
 )
 
 // The modes of ATC_TOWER_MODE. A mode picks defaults and nothing else (deployment.md, "atc-tower serve").
@@ -86,9 +88,12 @@ type Config struct {
 	// OwnerLogin is the owner's login, which events, join tokens and owner sessions record: ATC_TOWER_OWNER_LOGIN
 	// (under tailscale access the owner's Tailscale login name), or under local access the OS user when it is unset.
 	OwnerLogin string
-	// Access is the name of the access provider, ATC_TOWER_ACCESS: tailscale (the default in fleet mode) or local
-	// (the default in local mode).
+	// Access is ATC_TOWER_ACCESS: tailscale (the fleet default), local (the local default), or proxy-header.
 	Access string
+	// ProxyIdentityHeader is the authenticated X- header supplied by the trusted proxy.
+	ProxyIdentityHeader string
+	// ProxyTrustedAddresses lists the literal loopback IPs trusted as transport peers.
+	ProxyTrustedAddresses string
 	// BaseURL is the console's public URL in the one form join strings carry, with its port ("https://host:443").
 	// It is empty under tailscale access when ATC_TOWER_BASE_URL is unset: each request then gives the console's
 	// address, from its Host and X-Forwarded-Proto (BaseURLFor).
@@ -185,8 +190,11 @@ func LoadConfig(getenv func(string) string) (Config, error) {
 		}
 	}
 
+	cfg.ProxyIdentityHeader = value(EnvProxyIdentityHeader)
+	cfg.ProxyTrustedAddresses = value(EnvProxyTrustedAddresses)
 	provider, check := access.New(access.Settings{
 		Name: cfg.Access, OwnerLogin: cfg.OwnerLogin, BaseURL: cfg.BaseURL, ListenPort: listenPort,
+		ProxyIdentityHeader: cfg.ProxyIdentityHeader, ProxyTrustedAddresses: cfg.ProxyTrustedAddresses,
 	})
 	problems = append(problems, check.Problems...)
 	cfg.provider, cfg.Warnings = provider, check.Warnings

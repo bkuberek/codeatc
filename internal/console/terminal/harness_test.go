@@ -510,6 +510,7 @@ func (m *machine) start(timing dterm.Timing) {
 		m.e.t.Fatal(err)
 	}
 	m.socket = "lab-test-" + hex.EncodeToString(random[:])
+	tmuxtest.Own(m.e.t, tmuxtest.Socket("/tmp", m.socket))
 	envFile := filepath.Join(m.home, ".config", "atcd", "env")
 	if err := os.MkdirAll(filepath.Dir(envFile), 0o700); err != nil {
 		m.e.t.Fatal(err)
@@ -797,19 +798,14 @@ func (m *machine) observe(row protocol.SessionRow) string {
 // ownerServer is a tmux server of the owner's, standing in for one they run by hand: the console never starts or
 // stops anything on it.
 type ownerServer struct {
-	t      *testing.T
-	socket string
-	path   string
+	t    *testing.T
+	path string
 }
 
 func newOwnerServer(t *testing.T, script string) *ownerServer {
 	t.Helper()
-	s := &ownerServer{t: t, socket: "lab-test-owner-" + fmt.Sprint(os.Getpid()) + "-" + fmt.Sprint(time.Now().UnixNano()%1_000_000)}
-	s.path = filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), s.socket)
-	t.Cleanup(func() {
-		tmuxtest.Stop(t, s.path)
-		_ = os.Remove(s.path)
-	})
+	s := &ownerServer{t: t}
+	s.path = tmuxtest.NewSocket(t)
 	if out, err := s.tmux("new-session", "-d", "-s", "byhand", "-x", "100", "-y", "30", "/bin/sh", "-c", script).CombinedOutput(); err != nil {
 		t.Fatalf("tmux new-session: %v\n%s", err, out)
 	}
@@ -817,7 +813,7 @@ func newOwnerServer(t *testing.T, script string) *ownerServer {
 }
 
 func (s *ownerServer) tmux(args ...string) *exec.Cmd {
-	cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-L", s.socket}, args...)...)
+	cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-S", s.path}, args...)...)
 	cmd.Env = append(os.Environ(), "TMUX=", "TMUX_PANE=", "TMUX_TMPDIR=")
 	return cmd
 }

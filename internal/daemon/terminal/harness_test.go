@@ -337,6 +337,7 @@ func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 		socket: "lab-test-" + hex.EncodeToString(random[:]), events: &eventLog{}, discovery: &recordingDiscovery{},
 		logs: &syncBuffer{},
 	}
+	tmuxtest.Own(t, tmuxtest.Socket("/tmp", r.socket))
 	for _, dir := range []string{r.home, r.state, r.bin} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)

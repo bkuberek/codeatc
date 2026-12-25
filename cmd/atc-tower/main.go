@@ -55,7 +55,7 @@ const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
        atc-tower demo [--listen ADDR] [--dir DIR] [--seed N] [--zone ZONE] [--keep] [--verbose]
        atc-tower setup local [--listen ADDR] [--data-dir DIR] [--database-url URL] [--time-zone ZONE]
                                [--machine NAME] [--new-token]
-       atc-tower setup console [--base-url URL] [--access tailscale|local] [--owner-login LOGIN] [--listen ADDR]
+       atc-tower setup console [--base-url URL] [--access tailscale|local|proxy-header] [--owner-login LOGIN] [--listen ADDR]
                                [--data-dir DIR] [--database-url URL] [--time-zone ZONE] [--machine NAME]
                                [--new-token]
        atc-tower teardown [--purge]
@@ -82,13 +82,15 @@ serve reads its configuration from the environment:
   ATC_TOWER_DATABASE_URL      a postgres:// URL, or sqlite:///absolute/path (default: SQLite in
                                 atc-tower.db of ATC_TOWER_DATA_DIR)
   ATC_TOWER_OWNER_TOKEN_HASH  SHA-256 of the owner token, in hexadecimal (required)
-  ATC_TOWER_ACCESS            tailscale or local: who may use the console (default tailscale in
+  ATC_TOWER_ACCESS            tailscale, local, or proxy-header: who may use the console (default tailscale in
                                 fleet mode, local in local mode)
-  ATC_TOWER_OWNER_LOGIN       the owner's login: the Tailscale login name, required with tailscale
+  ATC_TOWER_PROXY_IDENTITY_HEADER    proxy-header: authenticated X- header name
+  ATC_TOWER_PROXY_TRUSTED_ADDRESSES  proxy-header: comma-separated trusted loopback IPs
+  ATC_TOWER_OWNER_LOGIN       the owner's login: required with tailscale and proxy-header
                                 access; the OS user by default with local access
   ATC_TOWER_BASE_URL          the console's public URL (optional): unset with tailscale access, each
                                 request's Host and X-Forwarded-Proto give it; with local access
-                                http://` + console.DefaultLocalHost + `: and the listen port
+                                http://` + console.DefaultLocalHost + `: and the listen port; proxy-header needs explicit HTTPS
   ATC_TOWER_LISTEN            loopback address to listen on (default ` + console.DefaultListen + `)
   ATC_TOWER_DATA_DIR          the directory of the console's files (default ~/.local/share/atc-tower)
   ATC_TOWER_TIME_ZONE         an IANA zone stored on the first start only (optional; default: the

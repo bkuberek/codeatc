@@ -480,8 +480,8 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 }
 
 // The radar stays quick with a thousand blips, the size of a large Work ledger: a full update, which rebuilds the
-// options and draws one frame, takes well under a tenth of a second, and while the sweep turns the page still gets
-// most of its frames.
+// options and draws one frame, stays within 100 ms or twice an independent browser baseline under load.
+// The sweep retains at least half the baseline frame rate, capped at the original 30 FPS requirement.
 func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
@@ -491,6 +491,8 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	defer cancelAlloc()
 	ctx, cancel := chromedp.NewContext(alloc)
 	defer cancel()
+	ctx, timeout := context.WithTimeout(ctx, time.Minute)
+	defer timeout()
 	httpOnly := true
 	media := func(motion string) chromedp.Action[chromedp.Void] {
 		return chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
@@ -506,35 +508,87 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	}), chromedp.Navigate(w.base+"/#/machines")); err != nil {
 		t.Fatal(err)
 	}
-	type timing struct{ Update, Options float64 }
-	var got timing
-	deadline := time.Now().Add(20 * time.Second)
-	for {
-		var err error
-		got, err = chromedp.Run(ctx, chromedp.Evaluate[timing](`(function(){
-			if (!window.LabRadar || !document.querySelector('main')) return { Update: -1, Options: 0 };
-			var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
-			var blips = [];
-			for (var i = 0; i < 1000; i++) blips.push({ id: 'item-' + i, sector: 's' + (i % 8), r: (i % 97) / 97, tone: tones[i % tones.length],
-				shape: 'circle', size: 2.6, label: 'item-' + i, sub: 'An item of the ledger', text: 'item ' + i, marks: i % 9 ? [] : ['#d97757'] });
-			var sectors = []; for (var s = 0; s < 8; s++) sectors.push({ key: 's' + s, name: 'label ' + s });
-			var r = LabRadar.scope({ label: 'Load' });
-			document.querySelector('main').appendChild(r.node);
-			r.update(blips, sectors, '');
-			var t0 = performance.now();
-			for (var n = 0; n < 10; n++) r.update(blips, sectors, '');
-			window.__radar = r;
-			return { Update: (performance.now() - t0) / 10, Options: document.querySelectorAll('.radar-scope [role=option]').length };
-		})()`))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got.Update >= 0 || time.Now().After(deadline) {
-			break
-		}
-		time.Sleep(200 * time.Millisecond)
+	if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`window.LabRadar && document.querySelector('main') && document.fonts.status === 'loaded'`, chromedp.WithPollingTimeout(20*time.Second))); err != nil {
+		t.Fatal(err)
 	}
-	t.Logf("a full update of 1,000 blips: %.1f milliseconds", got.Update)
+	const sampleCount = 21
+	type timing struct {
+		Options, ReferenceOptions, ReferenceRows int
+		Samples, Reference                       []float64
+	}
+	got, err := chromedp.Run(ctx, chromedp.Evaluate[timing](`(async function(){
+        var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
+        var blips = [];
+        for (var i = 0; i < 1000; i++) blips.push({ id: 'item-' + i, sector: 's' + (i % 8), r: (i % 97) / 97, tone: tones[i % tones.length],
+            shape: 'circle', size: 2.6, label: 'item-' + i, sub: 'An item of the ledger', text: 'item ' + i, marks: i % 9 ? [] : ['#d97757'] });
+        var sectors = []; for (var s = 0; s < 8; s++) sectors.push({ key: 's' + s, name: 'label ' + s });
+        var r = LabRadar.scope({ label: 'Load' });
+        document.querySelector('main').appendChild(r.node);
+        window.__radar = r;
+        // No radar code or UI helpers: an algorithm regression cannot slow its own reference.
+        var ref = document.createElement('div');
+        ref.style.cssText = 'position:fixed;left:0;top:0;visibility:hidden;width:600px;height:600px';
+        ref.setAttribute('aria-hidden', 'true');
+        document.querySelector('main').appendChild(ref);
+        var canvas = document.createElement('canvas'); canvas.width = canvas.height = 600;
+        ref.appendChild(canvas); var pen = canvas.getContext('2d');
+        var rows = document.createElement('div'); ref.appendChild(rows);
+        function reference() {
+            rows.replaceChildren();
+            for (var i = 0; i < 1000; i++) {
+                var option = document.createElement('div');
+                option.className = 'sr-only'; option.setAttribute('role', 'option'); option.textContent = 'item ' + i;
+                rows.appendChild(option);
+                var row = document.createElement('button'); row.type = 'button'; row.setAttribute('aria-pressed', 'false');
+                for (var part = 0; part < 3; part++) {
+                    var text = document.createElement('span'); text.textContent = 'item ' + i; row.appendChild(text);
+                }
+                rows.appendChild(row);
+            }
+            pen.clearRect(0, 0, 600, 600);
+            for (var i = 0; i < 1000; i++) {
+                pen.beginPath(); pen.arc(i % 600, (i * 7) % 600, 2.6, 0, Math.PI * 2); pen.fill();
+            }
+            rows.getBoundingClientRect();
+        }
+        function frame() { return new Promise(resolve => requestAnimationFrame(resolve)); }
+        function radar() { r.update(blips, sectors, ''); }
+        function measure(update) { var start = performance.now(); update(); return performance.now() - start; }
+        for (var warm = 0; warm < 3; warm++) { await frame(); radar(); reference(); }
+        var samples = [], references = [];
+        for (var n = 0; n < `+strconv.Itoa(sampleCount)+`; n++) {
+            await frame();
+            // Alternate ordering to avoid consistently charging GC to either workload.
+            if (n % 2) { references.push(measure(reference)); samples.push(measure(radar)); }
+            else { samples.push(measure(radar)); references.push(measure(reference)); }
+        }
+        var result = { Samples: samples, Reference: references,
+            Options: r.node.querySelectorAll('[role=option]').length,
+            ReferenceOptions: rows.querySelectorAll('[role=option]').length,
+            ReferenceRows: rows.querySelectorAll('button').length };
+        ref.remove();
+        return result;
+    })()`, chromedp.EvalAwaitPromise))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
+		t.Fatalf("incomplete performance samples: %+v", got)
+	}
+	median := func(values []float64) float64 {
+		sorted := slices.Clone(values)
+		slices.Sort(sorted)
+		return sorted[len(sorted)/2]
+	}
+	for i, sample := range got.Samples {
+		if sample <= 0 || got.Reference[i] <= 0 {
+			t.Fatalf("invalid timing pair: %v / %v", sample, got.Reference[i])
+		}
+	}
+	// Aggregate before division: a fast/noisy reference sample must not dominate the ratio.
+	budget := max(100.0, 2*median(got.Reference))
+	ratio := median(got.Samples) / budget
+	t.Logf("1,000-blip update: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Samples), slices.Max(got.Samples), got.Samples, got.Reference, budget, ratio)
 	bounded, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => {
 	  var panel = document.querySelector('.radar-panel');
 	  panel.open = true; document.querySelector('.radar-items').open = true;
@@ -544,24 +598,38 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		t.Errorf("a thousand Items stay inside the scrolling panel: %v, %v", bounded, err)
 	}
 
-	if got.Options != 1000 || got.Update < 0 || got.Update > 100 {
-		t.Errorf("1,000 blips: %+v", got)
+	if got.Options != 1000 || ratio > 1 {
+		t.Errorf("1,000 blips: %d options, budget ratio %.3f, want 1000 options and ratio at most 1", got.Options, ratio)
 	}
-	// With motion, the sweep turns: a probe counts the frames the page gets in a second.
-	if err := chromedp.Do(ctx, media("no-preference")); err != nil {
-		t.Fatal(err)
+	frameRate := func() float64 {
+		rate, err := chromedp.Run(ctx, chromedp.Evaluate[float64](`(async function () {
+            function frame() { return new Promise(resolve => requestAnimationFrame(resolve)); }
+            for (var warm = 0; warm < 3; warm++) await frame();
+            var start = await frame(), last;
+            for (var n = 0; n < 30; n++) last = await frame();
+            return 30000 / (last - start);
+        })()`, chromedp.EvalAwaitPromise))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rate
 	}
-	frames, err := chromedp.Run(ctx, chromedp.Evaluate[int](`new Promise(function (done) {
-		window.__radar.attached();
-		var n = 0, t0 = performance.now();
-		function tick(t) { n++; if (t - t0 < 1000) requestAnimationFrame(tick); else done(n); }
-		requestAnimationFrame(tick);
-	})`, chromedp.EvalAwaitPromise))
-	if err != nil {
-		t.Fatal(err)
+	var baseline, sweep []float64
+	for range 3 {
+		if err := chromedp.Do(ctx, media("reduce")); err != nil {
+			t.Fatal(err)
+		}
+		baseline = append(baseline, frameRate())
+		if err := chromedp.Do(ctx, media("no-preference")); err != nil {
+			t.Fatal(err)
+		}
+		sweep = append(sweep, frameRate())
 	}
-	t.Logf("frames in a second with 1,000 blips and the sweep: %d", frames)
-	if frames < 30 {
-		t.Errorf("only %d frames in a second", frames)
+	baselineMedian, sweepMedian := median(baseline), median(sweep)
+	minimum := min(30.0, baselineMedian/2)
+	t.Logf("frames per second: baseline %v (median %.1f), sweep %v (median %.1f), minimum %.1f", baseline, baselineMedian, sweep, sweepMedian, minimum)
+	if baselineMedian <= 0 || sweepMedian < minimum {
+		t.Errorf("sweep %.1f frames/s, want at least %.1f (baseline %.1f)", sweepMedian, minimum, baselineMedian)
 	}
+
 }

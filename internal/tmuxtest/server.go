@@ -26,10 +26,32 @@ func Socket(base, name string) string {
 	return filepath.Join(base, fmt.Sprintf("tmux-%d", os.Getuid()), name)
 }
 
+// NewSocket returns an owned socket below the test's temporary directory. Short
+// fallback paths also fit Unix socket limits on platforms with long temp roots.
+func NewSocket(t testing.TB) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "server")
+	if len(path) >= 100 {
+		dir, err := os.MkdirTemp("", "tmux-test-")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := os.RemoveAll(dir); err != nil {
+				t.Errorf("remove test tmux directory: %v", err)
+			}
+		})
+		path = filepath.Join(dir, "server")
+	}
+	Own(t, path)
+	return path
+}
+
 // Own must be called before starting a server. Register daemon shutdown after
 // Own so that producers stop before this cleanup runs.
 func Own(t testing.TB, socket string) {
 	t.Helper()
+	CheckRemoved(t, socket)
 	t.Cleanup(func() { Stop(t, socket) })
 }
 
@@ -37,10 +59,37 @@ func Own(t testing.TB, socket string) {
 // Re-captured process identities prevent PID reuse from targeting another process.
 func Stop(t testing.TB, socket string) {
 	t.Helper()
+	stop(t, socket, proc.System())
+}
+
+// CheckRemoved registers the final assertion before a helper registers shutdown.
+func CheckRemoved(t testing.TB, socket string) {
+	t.Helper()
+	t.Cleanup(func() { checkRemoved(t, socket) })
+}
+
+func checkRemoved(t testing.TB, socket string) {
+	t.Helper()
+	if _, err := os.Lstat(socket); !os.IsNotExist(err) {
+		t.Errorf("test tmux socket survived cleanup on %s: %v", socket, err)
+	}
+}
+
+func stop(t testing.TB, socket string, source proc.Source) {
+	t.Helper()
+	// Use a fresh deadline: process inspection may already have exhausted its own.
+	defer func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = exec.CommandContext(ctx, "tmux", "-S", socket, "kill-server").Run()
+		if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {
+			t.Errorf("remove test tmux socket %s: %v", socket, err)
+		}
+		checkRemoved(t, socket)
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, "tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_pid}").Output()
-	source := proc.System()
 	table, err := source.Table(ctx)
 	if err != nil {
 		t.Errorf("read test process table: %v", err)
@@ -84,7 +133,6 @@ func Stop(t testing.TB, socket string) {
 		}
 		server := exec.CommandContext(ctx, "tmux", "-S", socket, "list-sessions").Run() == nil
 		if !alive && !server {
-			_ = os.Remove(socket)
 			return
 		}
 		select {

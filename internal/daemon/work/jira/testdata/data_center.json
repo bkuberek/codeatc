@@ -1,0 +1,4 @@
+{"startAt":0,"maxResults":100,"total":2,"issues":[
+ {"key":"PRJ-1","fields":{"summary":"Build example","status":{"name":"Open","statusCategory":{"key":"new"}},"description":"Example description\nSecond line","issuelinks":[{"type":{"name":"Blocks"},"inwardIssue":{"key":"EXT-2","fields":{"status":{"name":"Open","statusCategory":{"key":"new"}}}}}]}},
+ {"key":"PRJ-2","fields":{"summary":"Finished example","status":{"name":"Closed","statusCategory":{"key":"done"}},"resolution":{"name":"Fixed"}}}
+]}

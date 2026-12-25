@@ -220,11 +220,15 @@ func (m *machine) startLabd(prepare ...func(*recordingLink)) *atcd {
 	for _, f := range prepare {
 		f(l.link)
 	}
+	sampler := wellSampler{}
+	if m.launchWorkers {
+		sampler.home = m.home.root
+	}
 	cfg := daemon.Config{
 		Paths: m.paths, OTLPAddr: "off", Version: "0.0.0-test", Source: source,
 		Logger:  debugLogger(m.logs),
 		Timing:  daemon.Timing{Scale: labdScale},
-		Sampler: wellSampler{}, Prober: tools(m.t), Wake: make(chan struct{}), Delivery: m.newDelivery(),
+		Sampler: sampler, Prober: tools(m.t), Wake: make(chan struct{}), Delivery: m.newDelivery(),
 		Dial: func(id daemon.Identity, credential string) (link.Link, error) {
 			client, err := link.New(link.ServerLink{URL: id.ConsoleURL, CASHA256: id.CASHA256})
 			if err != nil {
@@ -266,15 +270,19 @@ func (m *machine) status() (localapi.Status, error) {
 }
 
 // wellSampler measures a machine that is well, without running anything.
-type wellSampler struct{}
+type wellSampler struct{ home string }
 
-func (wellSampler) Sample(context.Context) (daemon.Sample, error) {
+func (s wellSampler) Sample(context.Context) (daemon.Sample, error) {
+	home := s.home
+	if home == "" {
+		home = "/home/user"
+	}
 	return daemon.Sample{
 		Cores: 8,
 		Load: protocol.MachineLoad{
 			Load1: 1, Load5: 1, Load15: 1, MemoryTotalBytes: 32 << 30, MemoryAvailableBytes: 16 << 30, MemoryPressure: protocol.PressureNormal,
 		},
-		Volumes: []protocol.Volume{{Path: "/home/user", Roles: []string{"home", "worktrees"}, FreeBytes: 500 << 30, TotalBytes: 1000 << 30}},
+		Volumes: []protocol.Volume{{Path: home, Roles: []string{"home", "worktrees"}, FreeBytes: 500 << 30, TotalBytes: 1000 << 30}},
 	}, nil
 }
 

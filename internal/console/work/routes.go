@@ -143,14 +143,15 @@ type testBody struct {
 
 // TestResult is what Test connection answers.
 type TestResult struct {
-	OK      bool                     `json:"ok"`
-	Counts  map[string]int           `json:"counts,omitempty"`
-	Total   int                      `json:"total"`
-	Dropped int                      `json:"dropped"`
-	Samples []protocol.WorkItem      `json:"samples,omitempty"`
-	States  []protocol.WorkStateSeen `json:"states,omitempty"`
-	Machine string                   `json:"machine,omitempty"`
-	Error   *ViewError               `json:"error,omitempty"`
+	OK                bool                     `json:"ok"`
+	Counts            map[string]int           `json:"counts,omitempty"`
+	Total             int                      `json:"total"`
+	Dropped           int                      `json:"dropped"`
+	DroppedLowerBound bool                     `json:"dropped_lower_bound,omitempty"`
+	Samples           []protocol.WorkItem      `json:"samples,omitempty"`
+	States            []protocol.WorkStateSeen `json:"states,omitempty"`
+	Machine           string                   `json:"machine,omitempty"`
+	Error             *ViewError               `json:"error,omitempty"`
 }
 
 // test is `POST /v1/projects/{project}/work/test`: one read of the settings the dialog holds, on their machine.
@@ -202,6 +203,7 @@ func (m *Module) test(w http.ResponseWriter, r *http.Request, _ console.Owner) e
 	default:
 		s := summarize(snap)
 		out.OK, out.Counts, out.Total, out.Dropped, out.States = true, s.Counts, s.Total, s.Dropped, snap.States
+		out.DroppedLowerBound = snap.DroppedLowerBound
 		out.Samples = snap.Items[:min(3, len(snap.Items))]
 	}
 	protocol.WriteJSON(w, http.StatusOK, out)

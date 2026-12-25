@@ -13,18 +13,29 @@ import (
 	"unicode/utf8"
 )
 
-// Tracker kinds (work.md, "Trackers"). Phase E adds github, linear and youtrack behind the same reader interface.
+// Tracker kinds (work.md, "Trackers"). API readers are added individually in phase E.
 const (
-	TrackerNone  = "none"
-	TrackerBeads = "beads"
-	TrackerFiles = "files"
+	TrackerNone     = "none"
+	TrackerBeads    = "beads"
+	TrackerFiles    = "files"
+	TrackerGitHub   = "github"
+	TrackerLinear   = "linear"
+	TrackerYouTrack = "youtrack"
+	TrackerJira     = "jira"
 )
 
 // TrackerKinds are the kinds a project may name, in the order of the spec's table.
-var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles}
+var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles, TrackerGitHub, TrackerLinear, TrackerYouTrack, TrackerJira}
 
 // ReadableTracker says whether atcd reads a tracker of the kind: every kind but none.
-func ReadableTracker(kind string) bool { return kind == TrackerBeads || kind == TrackerFiles }
+func ReadableTracker(kind string) bool {
+	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira
+}
+
+// APITracker says whether a kind reads an API without requiring a local checkout.
+func APITracker(kind string) bool {
+	return kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack || kind == TrackerJira
+}
 
 // BeadsOwnDatabase is the tracker reference of a Beads project that reads its checkout's own .beads.
 const BeadsOwnDatabase = ".beads"
@@ -108,6 +119,26 @@ const CodeNotOpen = "not_open"
 // takes for them.
 var ItemPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// GitHubIssuePattern accepts local and repository-qualified issue IDs.
+var GitHubIssuePattern = regexp.MustCompile(`^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$`)
+
+// ValidTrackerItem checks the item shape of the project's tracker.
+func ValidTrackerItem(kind, id string) bool {
+	if kind == TrackerYouTrack {
+		return YouTrackIssuePattern.MatchString(id)
+	}
+	if kind == TrackerJira {
+		return len(id) <= 64 && JiraIssuePattern.MatchString(id)
+	}
+	if kind == TrackerGitHub {
+		return GitHubIssuePattern.MatchString(id)
+	}
+	if kind == TrackerLinear {
+		return LinearIssuePattern.MatchString(id)
+	}
+	return ItemPattern.MatchString(id)
+}
+
 var beadsDatabase = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$`)
 
 // ValidateTrackerRef checks a tracker's reference by kind. None takes none.
@@ -123,8 +154,15 @@ func ValidateTrackerRef(kind, ref string) error {
 			return nil
 		}
 		return errors.New("tracker_ref of beads is .beads (the checkout's own database) or a database name of letters, digits, _ and -")
+
 	case TrackerFiles:
 		return validateFilesRef(ref)
+	}
+	if validator := trackerValidator(kind); validator != nil {
+		if ref == "" {
+			return errors.New("tracker_ref is required for an API tracker")
+		}
+		return validator(kind, ref, nil)
 	}
 	return fmt.Errorf("tracker_kind is one of %s", strings.Join(TrackerKinds, ", "))
 }
@@ -168,7 +206,15 @@ type TrackerConfig struct {
 	Columns  *TrackerColumns   `json:"columns,omitempty"`
 	// Root is the slug of the repository or folder a files tracker's reference is relative to; empty is the home
 	// repository (folders.md, "The files tracker").
-	Root string `json:"root,omitempty"`
+	Root    string `json:"root,omitempty"`
+	Project string `json:"project,omitempty"`
+	// URL is the exact HTTPS API base, validated by each kind.
+	URL        string `json:"url,omitempty"`
+	Deployment string `json:"deployment,omitempty"`
+	// TokenFile names a local credential file on the tracker machine; it never contains a token.
+	TokenFile string `json:"token_file,omitempty"`
+	Team      string `json:"team,omitempty"`
+	Board     string `json:"board,omitempty"`
 }
 
 // ParseTrackerConfig reads and validates a tracker_config for a kind. An empty or null config is the zero config.
@@ -186,11 +232,20 @@ func ParseTrackerConfig(kind string, raw json.RawMessage) (TrackerConfig, error)
 	if err := dec.Decode(&c); err != nil {
 		return c, fmt.Errorf("tracker_config: %s", strings.TrimPrefix(err.Error(), "json: "))
 	}
-	return c, c.Validate(kind)
+	if err := c.Validate(kind); err != nil {
+		return c, err
+	}
+	if validator := trackerValidator(kind); validator != nil {
+		return c, validator(kind, "", raw)
+	}
+	return c, nil
 }
 
 // Validate checks the config against its kind.
 func (c TrackerConfig) Validate(kind string) error {
+	if err := c.validateAPI(kind); err != nil {
+		return err
+	}
 	if kind == TrackerNone && (len(c.StateMap) > 0 || c.Layout != "" || c.Columns != nil || c.Root != "") {
 		return errors.New("tracker none takes no tracker_config")
 	}
@@ -233,6 +288,14 @@ func (c TrackerConfig) TableLayout() bool { return c.Layout == LayoutTable }
 // ValidateTracker checks a kind, its reference and its config together, as a project change and a relay item must
 // hold them. The table layout names one file, never a glob.
 func ValidateTracker(kind, ref string, raw json.RawMessage) (TrackerConfig, error) {
+	if kind == TrackerYouTrack && len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
+	if validator := trackerValidator(kind); validator != nil {
+		if err := validator(kind, ref, raw); err != nil {
+			return TrackerConfig{}, err
+		}
+	}
 	if err := ValidateTrackerRef(kind, ref); err != nil {
 		return TrackerConfig{}, err
 	}
@@ -429,11 +492,12 @@ func (r ItemRequest) Validate() error {
 
 // WorkSnapshot is one read of a tracker, without bodies.
 type WorkSnapshot struct {
-	Type    string          `json:"type"`
-	AtMs    int64           `json:"at_ms"`
-	Items   []WorkItem      `json:"items"`
-	Dropped int             `json:"dropped"`
-	States  []WorkStateSeen `json:"states"`
+	Type              string          `json:"type"`
+	AtMs              int64           `json:"at_ms"`
+	Items             []WorkItem      `json:"items"`
+	Dropped           int             `json:"dropped"`
+	DroppedLowerBound bool            `json:"dropped_lower_bound,omitempty"`
+	States            []WorkStateSeen `json:"states"`
 }
 
 // NewWorkSnapshot returns a work_snapshot frame.
@@ -524,12 +588,12 @@ func (w WorkRead) Validate() error {
 		return errors.New("invalid default work repository")
 	}
 	if !ReadableTracker(w.Kind) {
-		return errors.New("a work read names a tracker atcd reads: beads or files")
+		return errors.New("a work read names a tracker atcd reads: beads, files or github")
 	}
 	if _, err := ValidateTracker(w.Kind, w.Ref, w.Config); err != nil {
 		return err
 	}
-	if !path.IsAbs(w.CheckoutPath) || path.Clean(w.CheckoutPath) != w.CheckoutPath {
+	if (!APITracker(w.Kind) || w.CheckoutPath != "") && (!path.IsAbs(w.CheckoutPath) || path.Clean(w.CheckoutPath) != w.CheckoutPath) {
 		return errors.New("a work read names the checkout's absolute path")
 	}
 	return nil

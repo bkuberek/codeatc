@@ -19,7 +19,7 @@ import (
 const (
 	NameTailscale = "tailscale"
 	NameLocal     = "local"
-	// NameProxyHeader is named so the interface has room for it; this release refuses it.
+	// NameProxyHeader trusts an explicitly configured authenticating proxy.
 	NameProxyHeader = "proxy-header"
 )
 
@@ -48,6 +48,9 @@ type Provider interface {
 type Settings struct {
 	// Name is ATC_TOWER_ACCESS, already defaulted by the mode.
 	Name string
+	// ProxyIdentityHeader and ProxyTrustedAddresses are required only for proxy-header access.
+	ProxyIdentityHeader   string
+	ProxyTrustedAddresses string
 	// OwnerLogin is ATC_TOWER_OWNER_LOGIN, or, under local access, the OS user when it is unset. Empty under
 	// tailscale access when the variable is unset, which the check refuses.
 	OwnerLogin string
@@ -81,11 +84,9 @@ func New(s Settings) (Provider, Check) {
 	case NameLocal:
 		return newLocal(s)
 	case NameProxyHeader:
-		// The message never repeats a value (deployment.md, "atc-tower serve"), so it names the provider in words.
-		check.Problems = append(check.Problems, fmt.Sprintf(
-			"%s names the proxy header provider, which is not in this release: use %s or %s", envAccess, NameTailscale, NameLocal))
+		return newProxyHeader(s)
 	default:
-		check.Problems = append(check.Problems, fmt.Sprintf("%s is neither %s nor %s", envAccess, NameTailscale, NameLocal))
+		check.Problems = append(check.Problems, fmt.Sprintf("%s must name %s, %s, or %s", envAccess, NameTailscale, NameLocal, NameProxyHeader))
 	}
 	return nil, check
 }

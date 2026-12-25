@@ -1169,7 +1169,7 @@ func TestProjectTrackerThroughTheOwnerAPI(t *testing.T) {
 		"a glob out of the checkout": {"tracker_ref": "../*.md"},
 		"a table with a glob":        {"tracker_config": map[string]any{"layout": "table"}},
 		"an unknown machine":         {"tracker_machine": "nowhere"},
-		"an unknown kind":            {"tracker_kind": "github", "tracker_ref": "a/b"},
+		"an unknown kind":            {"tracker_kind": "unsupported", "tracker_ref": "a/b"},
 	} {
 		if got := r.do(http.MethodPatch, "/v1/projects/tasks", body); got.status != http.StatusBadRequest {
 			t.Errorf("%s = %d %s", name, got.status, got.body)

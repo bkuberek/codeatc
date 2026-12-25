@@ -1,0 +1,37 @@
+{
+  "data": {
+    "repository": {
+      "issue": {
+        "__typename": "Issue",
+        "number": 1,
+        "title": "Issue 1",
+        "state": "OPEN",
+        "stateReason": null,
+        "repository": {
+          "nameWithOwner": "example/repo"
+        },
+        "createdAt": "2026-12-01T00:00:00Z",
+        "updatedAt": "2026-12-24T00:00:00Z",
+        "closedAt": null,
+        "assignees": {
+          "nodes": []
+        },
+        "labels": {
+          "nodes": [
+            {
+              "name": "tracker"
+            }
+          ]
+        },
+        "parent": null,
+        "blockedBy": {
+          "nodes": [],
+          "pageInfo": {
+            "hasNextPage": false
+          }
+        },
+        "body": "# Detail\n\nUntrusted **body**.\n\n- [ ] Read the issue\n"
+      }
+    }
+  }
+}

@@ -44,8 +44,8 @@ Each connection has one owner and one direction:
 
 | From | To | Transport | Purpose |
 |---|---|---|---|
-| Browser | `atc-tower` | HTTPS through `tailscale serve` with `tailscale` access, or HTTP on loopback with `local` access; WebSocket for terminals; server-sent events for live updates | UI, API, terminals |
-| `atcd` | `atc-tower` | HTTPS on the tailnet, Bearer credential; WebSockets opened on demand | Registration, heartbeats, events including usage rollups, terminal relay ([worker protocol](./worker-protocol.md)) |
+| Browser | `atc-tower` | HTTPS through `tailscale serve` or an authenticating reverse proxy, or HTTP on loopback with `local` access; WebSocket for terminals; server-sent events for live updates | UI, API, terminals |
+| `atcd` | `atc-tower` | HTTPS on the private network, Bearer credential; WebSockets opened on demand | Registration, heartbeats, events including usage rollups, terminal relay ([worker protocol](./worker-protocol.md)) |
 | `atc` and `atc mcp` | Local `atcd` | Unix socket `~/.local/state/atcd/atcd.sock`, mode 0600 | Agent and owner requests, forwarded to the console |
 | `atc-tower` | Its database | A SQLite file it opens, or TCP to a Postgres server | State |
 | Claude Code and Codex | Local `atcd` | OTLP/HTTP with JSON to `127.0.0.1:7319`, loopback only | Telemetry ([metrics](./metrics.md#local-otlp-receiver)) |
@@ -61,7 +61,7 @@ The console has two kinds of setting, kept apart ([proposal 0001](../proposals/0
 - **Bootstrap settings** are what the console needs before it can read its database: environment variables (`ATC_TOWER_MODE`, `ATC_TOWER_DATABASE_URL`, `ATC_TOWER_ACCESS`, `ATC_TOWER_LISTEN`, `ATC_TOWER_BASE_URL`, `ATC_TOWER_OWNER_LOGIN`, `ATC_TOWER_OWNER_TOKEN_HASH`, `ATC_TOWER_DATA_DIR`, and `ATC_TOWER_TIME_ZONE` once), listed in [deployment.md](./deployment.md#atc-tower-serve).
 - **Runtime settings** are the owner's: rows of `console_settings` and the `machines.worker_cap` column ([data-model.md](./data-model.md#settings)), changed in the Settings page and `PATCH /v1/settings` ([console-api.md](./console-api.md#settings)), with no restart.
 
-The **mode** (`fleet` or `local`) only picks defaults; no build flag and no other behavior depends on it. The **access provider** (`tailscale` or `local`; `proxy-header` later) decides who may use the console ([security.md](./security.md#access-to-the-console)).
+The **mode** (`fleet` or `local`) only picks defaults; no build flag and no other behavior depends on it. The **access provider** (`tailscale`, `local`, or `proxy-header`) decides who may use the console ([security.md](./security.md#access-to-the-console)).
 
 These constants leave the code in phase A, and their values come from here:
 

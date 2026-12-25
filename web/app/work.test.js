@@ -335,3 +335,34 @@ test('lane filter combines with other filters and retains empty or missing lanes
   W.savePrefs(storage,prefs);
   assert.equal(W.loadPrefs(storage).lane,prefs.lane);
 });
+
+
+test('GitHub Settings keeps API configuration and only writes changes', function () {
+  const project = { tracker_kind: 'github', tracker_ref: 'example/repo', tracker_config: { project: 'orgs/example/projects/1', token_file: '/home/user/.config/atcd/trackers/github.toml' } };
+  const form = { kind: 'github', ref: 'example/repo', apiConfig: project.tracker_config, stateMap: {}, machine: '' };
+  assert.deepEqual(W.trackerPatch(project, form), {});
+  assert.deepEqual(W.trackerPatch(project, Object.assign({}, form, { stateMap: { waiting: 'blocked' } })), { tracker_config: Object.assign({}, project.tracker_config, { state_map: { waiting: 'blocked' } }) });
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'github', tracker_ref: 'example/repo', tracker_config: project.tracker_config });
+  assert.match(W.errorHelp('scope_missing', 'alpha'), /read:project/);
+});
+
+test('Linear settings preserve the machine-local key path and optional project', () => {
+  const config = { token_file: '/srv/credentials/linear.toml', project: '00000000-0000-4000-8000-000000000001' };
+  const project = { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config };
+  const form = { kind: 'linear', ref: 'ENG', apiConfig: config };
+  assert.deepEqual(W.trackerPatch(project, form), {});
+  assert.deepEqual(W.trackerPatch({ tracker_kind: 'none' }, form), { tracker_kind: 'linear', tracker_ref: 'ENG', tracker_config: config });
+  assert.deepEqual(W.trackerPatch(project, Object.assign({}, form, { apiConfig: { token_file: config.token_file } })), { tracker_config: { token_file: config.token_file } });
+});
+
+
+test('omission notices distinguish exact and lower-bound counts without guessing item states', () => {
+  assert.equal(W.omissionNotice({ dropped: 1, tracker: { kind: 'github' } }), '1 item is not shown or not scanned. Reader limit: 500 items.');
+  assert.equal(W.omissionNotice({ dropped: 2, dropped_lower_bound: true, tracker: { kind: 'jira' } }), 'At least 2 items are not shown or not scanned. Reader limit: 500 items.');
+  for (const kind of ['linear', 'youtrack']) {
+    assert.equal(W.omissionNotice({ dropped: 1, dropped_lower_bound: true, tracker: { kind } }), 'At least 1 item is not shown or not scanned. Reader limit: 500 items.');
+  }
+  assert.equal(W.omissionNotice({ dropped: 3, tracker: { kind: 'files' } }), '3 items are not shown or not scanned. Reader limit: 2,000 items.');
+  assert.equal(W.omissionNotice({ dropped: 1 }), '1 item is not shown or not scanned.');
+  assert.equal(W.omissionNotice({ dropped: 0 }), '');
+});

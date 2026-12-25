@@ -1,0 +1,12 @@
+{{define "tracker.goal"}}Work through the ready issues in YouTrack project {{.Tracker.Ref}}, and ask the owner (atc_send to owner) when it is unclear what matters most.{{end}}
+{{define "tracker.project"}}- YouTrack project: {{.Tracker.Ref}} (use your own configured YouTrack tools; the daemon's read-only credential is for the Work view){{end}}
+{{define "tracker.launch_arg"}}YouTrack issue ID, {{end}}
+{{define "tracker.find"}}1. Use your YouTrack tools to search unresolved issues in project {{.Tracker.Ref}}. An issue is ready when its State maps to to do and every depends on link is resolved.
+2. Choose an issue and claim it with your own YouTrack tools: set its State to In Progress and add a comment naming the worker's handle. You claim and close; workers report with atc_progress. If your tools lack write access, ask the owner.
+{{end}}
+{{define "tracker.launch"}}the YouTrack issue ID (for example PRJ-12), a branch named lab/<issue-id-in-lowercase> (for example lab/prj-12){{end}}
+{{define "tracker.progress"}}{{end}}
+{{define "tracker.close"}} Then use your YouTrack tools to set the issue to a resolved State after the merge.{{end}}
+{{define "tracker.rule"}} and YouTrack project{{end}}
+{{define "tracker.report"}}the worker calls atc_progress with the YouTrack issue ID, a state and a one-line note at each milestone, with the steps done of a total when it knows its step count{{end}}
+{{define "tracker.owner"}}{{end}}

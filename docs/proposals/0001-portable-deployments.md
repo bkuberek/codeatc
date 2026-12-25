@@ -112,11 +112,11 @@ Access becomes a small interface chosen by `LAB_CONSOLE_ACCESS`. Every provider 
 |---|---|---|
 | `tailscale` | The single `Tailscale-User-Login` header equals `LAB_CONSOLE_OWNER_LOGIN` (today's behavior) | the listen address is loopback |
 | `local` | The owner, by the owner token alone | the listen address and the base URL host are both loopback |
-| `proxy-header` (later) | A configured header set by an authenticating reverse proxy (oauth2-proxy, Cloudflare Access, Authelia) | the listen address is loopback, and the header name is configured |
+| `proxy-header` | A configured header set by an authenticating reverse proxy (oauth2-proxy, Cloudflare Access, Authelia) | the listener is loopback, explicit trusted loopback proxy IPs and an identity header are configured, and the owner login and HTTPS base URL are pinned |
 
 `local` adds a **Host check**: every request's `Host` must match the base URL's host and port (`127.0.0.1:8741` or `localhost:8741`). It stops DNS rebinding, which the tailnet header ruled out before. The WebSocket routes, which skip the library's own Origin check (`terminal/attach.go`), rely on it too.
 
-`proxy-header` is what lets a fleet run on another private network (WireGuard, a LAN behind a proxy) without Tailscale. It is in the interface from the start and ships after publishing.
+`proxy-header` is what lets a fleet run on another private network (WireGuard, a LAN behind a proxy) without Tailscale. Phase F implements it; [security.md](../specs/security.md#the-proxy-header-provider) defines peer-address trust, header validation, and fail-closed refusals.
 
 ### Threat model
 

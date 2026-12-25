@@ -71,6 +71,9 @@ func (m *Module) resolve(ctx context.Context, p store.Project, choice store.Proj
 		return t, nil
 	}
 	path, failed, err := m.rootPath(ctx, p, root, folder, machine)
+	if protocol.APITracker(t.kind) && failed != nil && protocol.IsCode(failed, protocol.WorkErrCheckoutMissing) {
+		path, failed = "", nil
+	}
 	if err != nil || failed != nil {
 		t.err = failed
 		return t, err
