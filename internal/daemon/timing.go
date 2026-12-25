@@ -9,9 +9,10 @@ type Timing struct {
 	// Scale multiplies every duration. Zero means 1.
 	Scale float64
 	// Settle replaces the wait before an upload that follows a new event (publishSettle, 1 second of the spec) when it
-	// is not zero. A test that checks that a burst of events is one upload needs a window that a slow disk cannot
-	// outlast, which the scaled second is not.
+	// is not zero.
 	Settle time.Duration
+	// makeSettleTimer lets upload-loop tests control expiry independently of journal or scheduler speed.
+	makeSettleTimer func(time.Duration) (<-chan time.Time, func())
 }
 
 // settle returns how long atcd waits after the first new event before it uploads.
@@ -28,4 +29,13 @@ func (t Timing) D(d time.Duration) time.Duration {
 		return d
 	}
 	return time.Duration(float64(d) * t.Scale)
+}
+
+// newSettleTimer supplies a cancellable timer; production keeps the spec's duration.
+func (t Timing) newSettleTimer() (<-chan time.Time, func()) {
+	if t.makeSettleTimer != nil {
+		return t.makeSettleTimer(t.settle())
+	}
+	timer := time.NewTimer(t.settle())
+	return timer.C, func() { timer.Stop() }
 }

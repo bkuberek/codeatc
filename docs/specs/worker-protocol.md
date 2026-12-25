@@ -446,6 +446,8 @@ A rejected event is answered, so it counts toward `high_water`, as in RopeShift.
 
 When to upload: after each heartbeat, and 1 second after the first new event since the last upload (RopeShift's `publishSettle`), so a state change reaches the console within about 1 second. Discovery deltas are limited to one per row per second, as the session discovery spec sets.
 
+The burst test runs the upload loop with a real disposable journal and a controlled settle timer, without heartbeat triggers. It waits until the timer is armed, journals the complete burst, verifies no upload before expiry, then releases expiry and requires exactly one ordered batch. A timeout only bounds a failed test; the speed of the disk never defines the burst. Heartbeat-triggered uploads and end-to-end event ordering have separate integration coverage.
+
 How `atcd` keeps the sequence gapless and the upload moving, where the spec leaves the details open:
 
 - **Order and size.** `atcd` uploads from the console's high-water mark on, in batches of at most 500 events and 512 KiB of payload together, until the journal has nothing newer. A batch that the console or the client finds too large is halved, and the size grows back after each upload that works.
