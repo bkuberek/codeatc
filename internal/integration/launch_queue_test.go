@@ -2,7 +2,6 @@ package integration
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"os"
 	"os/exec"
@@ -18,6 +17,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // The real atc CLI calls the daemon from a fake Claude CLI's real tmux pane; the queued worker starts
@@ -140,6 +140,7 @@ func (m *machine) launchHandler() daemon.DesiredHandler {
 		}
 	}
 	const socket = "queue-launch"
+	tmuxtest.Own(t, tmuxtest.Socket(m.tmux.base, socket))
 	handler := dterm.New(dterm.Config{SocketName: socket, TmuxTmpDir: m.tmux.base, Home: m.home.root,
 		Prober: &daemon.Prober{Dirs: []string{dir}, Timeout: 10 * time.Second},
 		Environ: func() []string {
@@ -149,8 +150,7 @@ func (m *machine) launchHandler() daemon.DesiredHandler {
 	})
 	t.Cleanup(func() {
 		handler.Wait()
-		path := filepath.Join(m.tmux.base, fmt.Sprintf("tmux-%d", os.Getuid()), socket)
-		_ = exec.Command("tmux", "-S", path, "kill-server").Run()
+
 	})
 	return handler
 }

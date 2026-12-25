@@ -16,6 +16,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // fakeAgentEnv makes the test binary act as a fake agent: when it is started with this variable set, it
@@ -71,7 +72,7 @@ func newTmuxEnv(t *testing.T) *tmuxEnv {
 	env := &tmuxEnv{t: t, base: base, uid: os.Getuid()}
 	t.Cleanup(func() {
 		for _, name := range []string{"labtest", "codeatc"} {
-			env.tmux(name, "kill-server")
+			tmuxtest.Stop(t, tmuxtest.Socket(base, name))
 		}
 		_ = os.RemoveAll(base)
 	})

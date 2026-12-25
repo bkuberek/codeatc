@@ -15,6 +15,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/discovery/tmux"
 	labtmux "github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 func TestParseCaptured(t *testing.T) {
@@ -102,10 +103,11 @@ func startServer(t *testing.T) (dir, socket string) {
 			t.Fatalf("tmux %s: %v\n%s", strings.Join(args, " "), err, out)
 		}
 	}
+	tmuxtest.Own(t, socket)
 	run("new-session", "-d", "-s", "disc", "sleep", "300")
 	run("set-option", "-t", "=disc:", "@lab_lane", "01JF2AAAAAAAAAAAAAAAAAAAAA")
 	run("new-window", "-t", "=disc:", "sleep", "300")
-	t.Cleanup(func() { _ = exec.Command("tmux", "-S", socket, "kill-server").Run() })
+
 	return dir, socket
 }
 

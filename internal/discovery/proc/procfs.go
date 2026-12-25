@@ -222,3 +222,12 @@ func TTYName(ttyNr int) string {
 	}
 	return ""
 }
+
+// TestProcess reduces the local environment to a test-only decision.
+func (p Procfs) TestProcess(ctx context.Context, pid int) bool {
+	if ctx.Err() != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(p.Root, strconv.Itoa(pid), "environ"))
+	return err == nil && TestEnvironment(string(data))
+}

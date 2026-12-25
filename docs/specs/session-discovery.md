@@ -327,3 +327,9 @@ These questions remain open. Spike S2, the owner, or the owner of `data-model.md
 - Can `atcd` bind a daemon-mode Codex TUI to its thread through the app-server, for example with a loaded-threads request on `~/.codex/app-server-control/app-server-control.sock`, instead of by working directory? Unverified: that such a request exists.
 - Does the way Codex and Claude Code are installed on a Linux machine (mise, npm, a package manager) change what discovery sees, and are `pidDomain` and the tmux socket directory the same on Linux distributions other than the one checked?
 - A daemon thread that runs with no client is keyed by the daemon's process key and the thread ID, but `data-model.md` makes `(machine_id, pid, process_started_at)` unique among live sessions, so a daemon can hold one such session at a time, and a lane assignment (which names a process key) cannot tell its threads apart. The engine gives the assignment to the first such session without a lane.
+
+## Test process isolation
+
+The production process source excludes provider processes carrying `ATC_FAKE_AGENT` (even with an empty value), and providers whose `TMUX` environment names a known test socket (`labtest`, `lab-test-*`, or `queue-launch`). Descendants of excluded providers are excluded too. Environment contents are read locally, reduced to this decision, and never logged or retained. Explicit process sources supplied by fixture and integration tests remain under the test's control.
+
+Every test-owned tmux server registers cleanup before it starts. The shared test helper stops only the named disposable socket, kills remaining pane descendants by their original process identity, and waits until both the server and its processes are gone. Failure to remove a live server or fake process fails the test, including cleanup after an assertion failure. Daemon test loops stop and join before server cleanup; temporary directories are removed afterward.

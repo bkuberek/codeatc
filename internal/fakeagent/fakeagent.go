@@ -28,7 +28,7 @@ func Install(fake, dir, name string) (string, error) {
 		return "", fmt.Errorf("the fake CLI's path %q is not absolute", fake)
 	}
 	path := filepath.Join(dir, name)
-	script := "#!/bin/bash\nexport " + EnvDir + "=" + quote(dir) + "\nexec -a " + quote(name) + " " + quote(fake) + " \"$@\"\n"
+	script := "#!/bin/bash\nexport ATC_FAKE_AGENT=1\nexport " + EnvDir + "=" + quote(dir) + "\nexec -a " + quote(name) + " " + quote(fake) + " \"$@\"\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		return "", err
 	}

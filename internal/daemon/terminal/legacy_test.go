@@ -3,15 +3,13 @@ package terminal_test
 import (
 	"context"
 	"errors"
-	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // After the upgrade atcd manages the sessions that labd launched on the old console server, lab-console, which is
@@ -31,12 +29,7 @@ func TestAtcdManagesTheSessionsALabdLaunchedOnTheOldServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = own.KillServer(ctx)
-		_ = os.Remove(filepath.Join("/tmp", fmt.Sprintf("tmux-%d", os.Getuid()), r.cfg.SocketName))
-	})
+	tmuxtest.Own(t, tmuxtest.Socket("/tmp", r.cfg.SocketName))
 
 	r.applyRenames(5, renameItem(item, "atc-demo-worker-4"))
 	waitFor(t, "the session on the old server to take its atc- name", func() bool { return r.named(item.LaneID, "atc-demo-worker-4") })
@@ -76,15 +69,11 @@ func TestAnAttachRelayReachesASessionOnTheOldServer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	tmuxtest.Own(t, tmuxtest.Socket("/tmp", r.cfg.SocketName))
 	// atcd's own server runs a session of its own, as it does after its first launch.
 	if _, err := own.Open(context.Background(), tmux.PaneSpec{Name: "atc-other", Dir: labd.home, Command: []string{"sleep", "300"}}); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_ = own.KillServer(ctx)
-	})
 
 	relay := r.relayItem(protocol.RelayAttach, item, started)
 	r.applyRelay(relay)

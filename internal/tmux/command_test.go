@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // The helper enables bracketed paste, records bytes until a real carriage return arrives,
@@ -111,8 +112,9 @@ func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {
 				}
 				return string(out)
 			}
+			tmuxtest.Own(t, tmuxtest.Socket("", socketName))
 			run("-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "120", "-y", "200", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_OUTPUT="+output, binary, "-test.run=^TestCommandCLIHelper$")
-			t.Cleanup(func() { _ = exec.Command("tmux", "-L", socketName, "kill-server").Run() })
+
 			console, err := tmux.NewConsole(tmux.Options{SocketName: socketName})
 			if err != nil {
 				t.Fatal(err)

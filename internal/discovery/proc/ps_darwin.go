@@ -85,3 +85,20 @@ func exitedWithStatus(err error) bool {
 	var exit *exec.ExitError
 	return errors.As(err, &exit)
 }
+
+// TestProcess keeps ps environment output local and returns only the marker decision.
+func (s psSource) TestProcess(ctx context.Context, pid int) bool {
+	out, err := s.run(ctx, nil, "ps", "eww", "-o", "command=", "-p", strconv.Itoa(pid))
+	if err != nil {
+		return false
+	}
+	// ps prints command arguments before the environment. Only the environment
+	// suffix after its first assignment is inspected.
+	fields := strings.Fields(string(out))
+	for i, field := range fields {
+		if strings.HasPrefix(field, "PATH=") || strings.HasPrefix(field, "HOME=") || strings.HasPrefix(field, "ATC_FAKE_AGENT=") || strings.HasPrefix(field, "TMUX=") {
+			return TestEnvironment(strings.Join(fields[i:], " "))
+		}
+	}
+	return false
+}

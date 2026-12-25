@@ -35,7 +35,7 @@ func TestTheFakeRunsUnderTheProvidersArgvButNotItsName(t *testing.T) {
 	if err != nil || path != filepath.Join(dir, "claude") {
 		t.Fatalf("Install = %q, %v", path, err)
 	}
-	cmd := exec.Command(path, "-c", "sleep 5; true")
+	cmd := exec.Command(path, "-c", "while :; do :; done")
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

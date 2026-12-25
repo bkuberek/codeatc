@@ -14,6 +14,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/delivery"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
+	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
 // command makes the desired-state item of a coordinator's pending command for a lane.
@@ -134,10 +135,11 @@ func TestACommandIsTypedIntoARealTmuxPane(t *testing.T) {
 	}
 	e := newEnv(t)
 	socket := filepath.Join(e.dir, "tmux.sock")
+	tmuxtest.Own(t, socket)
 	if out, err := exec.Command(tmuxBinary, "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "120", "-y", "20", "sh", "-c", "stty echoke -echoctl; printf '❯ '; exec cat").CombinedOutput(); err != nil {
 		t.Fatalf("start tmux: %v %s", err, out)
 	}
-	t.Cleanup(func() { _ = exec.Command(tmuxBinary, "-S", socket, "kill-server").Run() })
+
 	probe := newCommandProbe(t, socket)
 	e.d = delivery.New(delivery.Config{
 		Home: e.home, Logger: e.host.log, Timing: daemon.Timing{Scale: scale}, Queue: e.queue.run,
