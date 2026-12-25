@@ -56,11 +56,12 @@ var livenessWindow = protocol.MachineStaleAfter + 2*consoleSweep
 
 // setupOptions are the flags of `atc-tower setup`.
 type setupOptions struct {
-	kind                                   string
-	listen, dataDir, databaseURL, timeZone string
-	baseURL, accessName, ownerLogin        string
-	machine                                string
-	newToken                               bool
+	kind                                       string
+	listen, dataDir, databaseURL, timeZone     string
+	baseURL, accessName, ownerLogin            string
+	proxyIdentityHeader, proxyTrustedAddresses string
+	machine                                    string
+	newToken                                   bool
 	// given are the flags on the command line, by name.
 	given map[string]bool
 }
@@ -94,7 +95,9 @@ func parseSetup(args []string, stdout, stderr io.Writer) (setupOptions, error) {
 	fs.BoolVar(&o.newToken, "new-token", false, "make a new owner token")
 	if o.kind == setupConsole {
 		fs.StringVar(&o.baseURL, "base-url", "", "the console's public address (default: taken from each request)")
-		fs.StringVar(&o.accessName, "access", access.NameTailscale, "tailscale or local")
+		fs.StringVar(&o.accessName, "access", access.NameTailscale, "tailscale, local, or proxy-header")
+		fs.StringVar(&o.proxyIdentityHeader, "proxy-identity-header", "", "the authenticated identity header")
+		fs.StringVar(&o.proxyTrustedAddresses, "proxy-trusted-addresses", "", "comma-separated trusted loopback proxy IPs")
 		fs.StringVar(&o.ownerLogin, "owner-login", "", "the owner's login")
 	}
 	if code, done := setup.ParseFlags(fs, "atc-tower setup "+o.kind+" [flags]", args[1:], stdout, stderr); done {
@@ -260,6 +263,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 var managedKeys = []string{
 	console.EnvMode, console.EnvListen, console.EnvDataDir, console.EnvOwnerTokenHash,
 	console.EnvDatabaseURL, console.EnvBaseURL, console.EnvAccess, console.EnvOwnerLogin,
+	console.EnvProxyIdentityHeader, console.EnvProxyTrustedAddresses,
 }
 
 // composeEnv is step 3 without the write: it reads the env file, puts the flags over its values, fills in the
@@ -288,6 +292,8 @@ func (in *installer) composeEnv() error {
 		pick(console.EnvBaseURL, "base-url", in.o.baseURL, "")
 		pick(console.EnvAccess, "access", in.o.accessName, access.NameTailscale)
 		pick(console.EnvOwnerLogin, "owner-login", in.o.ownerLogin, "")
+		pick(console.EnvProxyIdentityHeader, "proxy-identity-header", in.o.proxyIdentityHeader, "")
+		pick(console.EnvProxyTrustedAddresses, "proxy-trusted-addresses", in.o.proxyTrustedAddresses, "")
 	}
 	pick(console.EnvListen, "listen", in.o.listen, console.DefaultListen)
 	pick(console.EnvDataDir, "data-dir", in.o.dataDir, filepath.Join(in.host.Home, ".local", "share", "atc-tower"))
@@ -613,7 +619,7 @@ func (in *installer) waitReady(ctx context.Context) error {
 	}
 	client := &http.Client{
 		Timeout:   2 * time.Second,
-		Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: time.Second}).DialContext},
+		Transport: &http.Transport{Proxy: nil, DialContext: (&net.Dialer{Timeout: time.Second, LocalAddr: proxyProbeSource(in.cfg)}).DialContext},
 	}
 	defer client.CloseIdleConnections()
 	for deadline := time.Now().Add(readyWithin); ; {

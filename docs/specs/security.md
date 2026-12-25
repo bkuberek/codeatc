@@ -16,7 +16,7 @@ The design keeps the console and its credentials as hard to reach as an SSH key 
 
 The console is private to the owner, in every mode:
 
-- `atc-tower` listens on a loopback address only (`ATC_TOWER_LISTEN`, `127.0.0.1:8741` by default) and refuses any other. Nothing exposes it to the internet: no Cloudflare Tunnel, Funnel, router port or reverse proxy route.
+- `atc-tower` listens on a loopback address only (`ATC_TOWER_LISTEN`, `127.0.0.1:8741` by default) and refuses any other. Publish it only on an owner-controlled private network through an authenticating proxy; never expose an unauthenticated route or the backend listener.
 - Who may use it is decided by an **access provider**, chosen by `ATC_TOWER_ACCESS` ([deployment.md](./deployment.md#atc-tower-serve)). The provider is a small interface in `internal/console` (`access.Provider`): its name, its startup check, and the identity of a request (the owner's login, or a refusal). The console builds one provider at start and every owner route asks it; nothing else in the console knows which provider runs.
 - Every provider keeps the parts that do not depend on the network, as [Sign-in and sessions](#sign-in-and-sessions) defines them: the owner token sign-in, compared as a SHA-256 digest in constant time; the 12-hour `HttpOnly`, `SameSite=Strict` session cookie, `Secure` whenever the base URL is `https://`; the Origin check on every state-changing request and WebSocket upgrade; and the sign-in rate limit, a growing delay on wrong tokens that never refuses the right one.
 
@@ -24,7 +24,7 @@ The console is private to the owner, in every mode:
 |---|---|---|
 | `tailscale` | The owner, when the single `Tailscale-User-Login` header equals `ATC_TOWER_OWNER_LOGIN` | `ATC_TOWER_OWNER_LOGIN` is set, and the listen address is loopback |
 | `local` | The owner, by the owner token alone; the login is `ATC_TOWER_OWNER_LOGIN`, or the OS user when it is unset. Every request must also pass the Host check | The listen address is loopback, the base URL's host is a loopback host (a loopback address, `localhost`, or a name that ends in `.localhost`), and the base URL's port is the listen address's port |
-| `proxy-header` (later) | A configured header that an authenticating reverse proxy sets | Not in this release: `ATC_TOWER_ACCESS=proxy-header` is a configuration error that says so. Phase F of [proposal 0001](../proposals/0001-portable-deployments.md#plan) adds it |
+| `proxy-header` | A single configured identity header equals the owner login, from a configured proxy peer | Loopback listener, explicit loopback proxy IP addresses, a valid identity header name, owner login, and a pinned HTTPS base URL |
 
 ### What refuses startup
 
@@ -38,7 +38,7 @@ Each of these stops `atc-tower serve` at its first step with exit status 2 and a
 | `ATC_TOWER_BASE_URL` unset | allowed: each request gives the console's address ([deployment.md](./deployment.md#the-address-of-each-request)) | the default is `http://codeatc.localhost:` and the listen port |
 | The base URL's host not a loopback host | allowed: `tailscale serve` publishes the console under its tailnet name | refused |
 | The base URL's port not the listen port | allowed | refused, except when the listen port is 0 (tests), where the Host check takes the base URL as given |
-| `ATC_TOWER_ACCESS` neither `tailscale` nor `local` | refused | refused |
+| `ATC_TOWER_ACCESS` not a supported provider | refused | refused |
 
 A mode only picks defaults, so `local` access in `fleet` mode, or `tailscale` access in `local` mode, starts when its checks pass.
 
@@ -70,13 +70,20 @@ The console and one `atcd` run on one machine, and the owner's browser on that m
 
 ### The `proxy-header` provider
 
-Later work, named here so the interface has room for it: the identity comes from a configured header that an authenticating reverse proxy sets (oauth2-proxy, Cloudflare Access, Authelia), so a fleet can run on another private network without Tailscale. It will need a loopback listen address and the header's name. It is not built in this release ([proposal 0001](../proposals/0001-portable-deployments.md#access), P6).
+`ATC_TOWER_PROXY_TRUSTED_ADDRESSES` is a nonempty comma-separated list of literal loopback IP addresses, without ports, zones, CIDRs, host names, or empty entries. IPv4-mapped IPv6 addresses normalize to IPv4. There is no implicit trusted address. The listener remains loopback, so the authenticating proxy runs on the console machine; a remote proxy must use a local authenticated relay.
+
+`ATC_TOWER_PROXY_IDENTITY_HEADER` must be an HTTP token beginning with `X-` (case-insensitive), excluding `X-Forwarded-*` and `X-Real-IP`. This keeps identity separate from routing, Origin, cookies, and Bearer credentials. The proxy must remove client-supplied copies and set exactly one value from its authenticated identity. Empty, duplicate, comma-joined, and non-owner values are refused with `403 forbidden`; comparison trims whitespace and ignores case, and records use the configured owner spelling.
+
+Every route first checks the actual TCP peer (`RemoteAddr`) against the configured addresses. A missing, malformed, or untrusted peer is refused before headers, credentials, or bodies are used, including health and daemon routes. `Forwarded`, `X-Forwarded-For`, and `X-Real-IP` never establish trust. Browser routes then require identity, followed by the existing Origin and owner-session checks. Daemon routes keep their scoped Bearer credentials and need no identity header; the proxy must allow these routes through without an interactive login. The header never creates an owner session.
+
+`ATC_TOWER_OWNER_LOGIN` must be nonempty and contain no comma (a comma would be indistinguishable from a joined header). It and an explicit HTTPS `ATC_TOWER_BASE_URL` are required. Origin and Secure cookies use that pinned URL, regardless of forwarding headers. Missing or invalid settings fail startup with variable names and no echoed values. The trusted IP authenticates a connection source, not a process: another process on the console machine able to connect from that IP can forge the header. The existing same-user trust model and owner token still apply. See the [fleet proxy example](../deployments/fleet-proxy-header.md).
 
 ### Threat model of each provider
 
-Both trust one person, the owner, and the machines that person enrolls.
+All providers trust one person, the owner, and the machines that person enrolls.
 
 - **`tailscale` (a fleet).** The tailnet decides which devices reach the console, `tailscale serve` vouches for the login, and the owner token proves it is the owner. `atcd` holds a per-machine credential that can report and relay only for its own machine.
+- **`proxy-header` (a fleet).** The private network limits reachability, the configured proxy peer and its authenticated header vouch for the owner login, and the owner token creates the browser session. A same-machine process can imitate a trusted source IP; proxy trust does not isolate processes. Daemons retain scoped credentials.
 - **`local`.** The agents run on the same machine as the console and share its loopback, so a Claude Code or Codex session that was tricked by what it read can send requests to the console. Therefore:
   - The owner token exists in plain text only once, when it is made: `setup` prints it on its standard output and writes it nowhere ([deployment.md](./deployment.md#setup-and-teardown)); the console's env file holds its SHA-256 only.
   - Nothing the agents can call creates an owner session or hands out the token or a cookie: not `atc`, not the MCP tools, not `atcd`'s local socket, and not a daemon route. A test calls every route of the local socket and every daemon route of the console and checks that none answers with a `lab_session` cookie or creates an `owner_sessions` row.
