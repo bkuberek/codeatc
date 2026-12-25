@@ -26,19 +26,21 @@ type WindowReadingView struct {
 // ChatGPT and other machines spend from the same windows, so an aged reading says "at least". The percentage of
 // an expired reading is unknown, and is null; a consumer such as the coordinator ceiling must treat it so.
 type WindowCard struct {
-	Provider      string   `json:"provider"`
-	WindowName    string   `json:"window_name"`
-	UsedPct       *float64 `json:"used_pct"`
-	Freshness     string   `json:"freshness"`
-	AtLeast       bool     `json:"at_least"`
-	ObservedAt    int64    `json:"observed_at"`
-	AgeMs         int64    `json:"age_ms"`
-	ResetsAt      *int64   `json:"resets_at"`
-	ResetsInMs    *int64   `json:"resets_in_ms"`
-	WindowMinutes *int     `json:"window_minutes"`
-	PlanType      *string  `json:"plan_type"`
-	Machine       string   `json:"machine"`
-	Source        string   `json:"source"`
+	SubscriptionID   string   `json:"subscription_id"`
+	SubscriptionName string   `json:"subscription_name"`
+	Provider         string   `json:"provider"`
+	WindowName       string   `json:"window_name"`
+	UsedPct          *float64 `json:"used_pct"`
+	Freshness        string   `json:"freshness"`
+	AtLeast          bool     `json:"at_least"`
+	ObservedAt       int64    `json:"observed_at"`
+	AgeMs            int64    `json:"age_ms"`
+	ResetsAt         *int64   `json:"resets_at"`
+	ResetsInMs       *int64   `json:"resets_in_ms"`
+	WindowMinutes    *int     `json:"window_minutes"`
+	PlanType         *string  `json:"plan_type"`
+	Machine          string   `json:"machine"`
+	Source           string   `json:"source"`
 	// Readings holds the newest reading of every machine for the window, the card's own included.
 	Readings []WindowReadingView `json:"readings"`
 }
@@ -49,11 +51,27 @@ func windowCards(ctx context.Context, st *store.Store, names map[string]string, 
 	if err != nil {
 		return nil, err
 	}
-	type key struct{ provider, window string }
+	subscriptions, err := st.ListSubscriptions(ctx)
+	if err != nil {
+		return nil, err
+	}
+	subNames := map[string]string{}
+	for _, sub := range subscriptions {
+		subNames[sub.ID] = sub.Name
+	}
+	type key struct{ provider, window, subscription string }
 	best := map[key]*WindowCard{}
 	var order []key
 	for _, w := range readings {
-		k := key{w.Provider, w.WindowName}
+		subID := ""
+		if w.SubscriptionID != nil {
+			subID = *w.SubscriptionID
+		}
+		subName := subNames[subID]
+		if subName == "" {
+			subName = "Unattributed"
+		}
+		k := key{w.Provider, w.WindowName, subID}
 		freshness := w.Freshness(now)
 		view := WindowReadingView{Machine: nameOr(names, w.MachineID), Freshness: freshness, ObservedAt: w.ObservedAt, ResetsAt: w.ResetsAt}
 		if freshness != store.WindowExpired {
@@ -62,7 +80,7 @@ func windowCards(ctx context.Context, st *store.Store, names map[string]string, 
 		}
 		card := best[k]
 		if card == nil {
-			card = &WindowCard{Provider: w.Provider, WindowName: w.WindowName, Readings: []WindowReadingView{}}
+			card = &WindowCard{SubscriptionID: subID, SubscriptionName: subName, Provider: w.Provider, WindowName: w.WindowName, Readings: []WindowReadingView{}}
 			best[k] = card
 			order = append(order, k)
 		}
@@ -84,6 +102,9 @@ func windowCards(ctx context.Context, st *store.Store, names map[string]string, 
 	sort.Slice(order, func(i, j int) bool {
 		if order[i].provider != order[j].provider {
 			return order[i].provider < order[j].provider
+		}
+		if order[i].subscription != order[j].subscription {
+			return order[i].subscription < order[j].subscription
 		}
 		return windowOrder(order[i].window) < windowOrder(order[j].window)
 	})
@@ -203,7 +224,7 @@ func (m *Module) getWindowHistory(st *store.Store) func(http.ResponseWriter, *ht
 			return err
 		}
 		names := machineNames(machines)
-		readings, err := st.ListProviderWindows(ctx, provider, name, win.from, 1000)
+		readings, err := st.ListSubscriptionWindows(ctx, provider, name, q.Get("subscription"), win.from, win.to, 10000)
 		if err != nil {
 			return err
 		}

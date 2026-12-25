@@ -601,11 +601,13 @@ type Host struct {
 
 // HostCLI is one provider on a machine: the CLI and its subscription windows on the machine's login.
 type HostCLI struct {
-	Provider string       `json:"provider"`
-	Present  bool         `json:"present"`
-	Version  string       `json:"version,omitempty"`
-	SignIn   string       `json:"sign_in"`
-	Windows  []HostWindow `json:"windows"`
+	SubscriptionID   string       `json:"subscription_id,omitempty"`
+	SubscriptionName string       `json:"subscription_name,omitempty"`
+	Provider         string       `json:"provider"`
+	Present          bool         `json:"present"`
+	Version          string       `json:"version,omitempty"`
+	SignIn           string       `json:"sign_in"`
+	Windows          []HostWindow `json:"windows"`
 }
 
 // HostWindow is one subscription window's newest reading.

@@ -124,3 +124,27 @@ tr.clickable:hover { background: color-mix(in srgb, var(--accent) 10%, transpare
 .seg-starting { background: var(--dim); }
 .seg-ended { background: var(--line-strong); }
 @media (min-width: 800px) { .lab-usage .panel > .chart { max-width: 100%; } }
+
+.subscription-chart { margin: 1.25rem 0; }
+.subscription-chart figcaption { font-weight: 600; margin-bottom: .6rem; }
+.subscription-stack-row { display: grid; grid-template-columns: 5rem minmax(0, 1fr) 6rem; gap: .6rem; align-items: center; margin: .5rem 0; }
+.subscription-stack { display: flex; min-height: 1.4rem; background: var(--border, #8883); border-radius: .25rem; overflow: hidden; }
+.subscription-segment { display: block; min-height: 1.4rem; border-right: 2px solid var(--paper, #fff); }
+.subscription-segment.provider-claude, .subscription-key.provider-claude { background: var(--claude); }
+.subscription-segment.provider-codex, .subscription-key.provider-codex { background: var(--codex); }
+.subscription-segment.shade-1, .subscription-key.shade-1 { opacity: .8; }
+.subscription-segment.shade-2, .subscription-key.shade-2 { opacity: .6; }
+.subscription-segment.shade-3, .subscription-key.shade-3 { opacity: .4; }
+.subscription-total { text-align: right; font-variant-numeric: tabular-nums; }
+.subscription-editor { border-top: 1px solid var(--border, #8883); padding: 1rem 0; }
+.subscription-form { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
+.subscription-form h3, .subscription-form .note { flex-basis: 100%; margin: .25rem 0; }
+.subscription-form .error:empty { display: none; }
+.subscription-form input, .subscription-form select { max-width: 100%; min-height: 2.5rem; }
+@media (max-width: 600px) {
+ .subscription-form { display: grid; grid-template-columns: minmax(0, 1fr); }
+ .subscription-editor h3 { overflow-wrap: anywhere; }
+ .subscription-stack-row { grid-template-columns: 4rem minmax(0, 1fr) 4.5rem; gap: .3rem; }
+}
+
+.subscription-key { display: inline-block; width: .65rem; height: .65rem; margin-right: .4rem; border-radius: .15rem; }

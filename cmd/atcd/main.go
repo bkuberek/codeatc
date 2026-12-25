@@ -178,6 +178,9 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer, adj
 		home, _ := os.UserHomeDir()
 		cfg.Handler = daemon.Handlers{terminalHandler(logger, launches), work.New(work.Config{Logger: logger, Home: home}), browse.New(browse.Config{Logger: logger, Home: home})}
 	}
+	if detector, ok := cfg.Metrics.(daemon.DesiredHandler); ok {
+		cfg.Handler = daemon.Handlers{cfg.Handler, detector}
+	}
 	if err := daemon.Run(ctx, cfg); err != nil {
 		return fail(stderr, err)
 	}

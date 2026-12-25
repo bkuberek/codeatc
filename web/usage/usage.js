@@ -7,7 +7,7 @@
   var D = root.LabUsageData, C = root.LabCharts;
   var ESTIMATE = 'API-equivalent (estimate)';
   var RANGES = [['1h', '1 hour'], ['6h', '6 hours'], ['24h', '24 hours'], ['7d', '7 days'], ['30d', '30 days'], ['90d', '90 days (daily)']];
-  var TABS = [['overview', 'Usage'], ['sessions', 'Sessions'], ['windows', 'Subscription windows'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['history', 'History'], ['fleet', 'Fleet']];
+  var TABS = [['overview', 'Usage'], ['subscriptions', 'Subscriptions'], ['sessions', 'Sessions'], ['windows', 'Subscription windows'], ['claude', 'Claude Code'], ['codex', 'Codex'], ['history', 'History'], ['fleet', 'Fleet']];
 
   function el(tag, cls, text) {
     var e = document.createElement(tag);
@@ -161,7 +161,7 @@
       var card = el('div', 'limit ' + w.freshness);
       var name = el('div', 'limit-name');
       name.appendChild(providerLabel(w.provider, w.provider === 'claude' ? 'Claude' : 'Codex'));
-      name.appendChild(document.createTextNode(' · ' + w.window_name.replace('_', ' ')));
+      name.appendChild(document.createTextNode(' · ' + (w.subscription_name || 'Unattributed') + ' · ' + w.window_name.replace('_', ' ')));
       card.appendChild(name);
       var pct;
       if (w.freshness === 'expired') pct = 'unknown';
@@ -181,8 +181,120 @@
       parent.appendChild(card);
     }
 
+    function mutate(path, method, body) {
+      return root.fetch(base + path, { method: method, credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify(body) }).then(function (r) {
+        if (!r.ok) return r.json().catch(function () { return {}; }).then(function (b) { throw new Error((b.error && b.error.message) || ('HTTP ' + r.status)); });
+        return r.json();
+      });
+    }
+
+    function subscriptionUsage() {
+      var panel = section('Usage by subscription');
+      var mine = generation;
+      note(panel, 'Tokens, API-equivalent estimate, and distinct sessions over the selected range. Older usage without a subscription is unattributed.');
+      get('/v1/usage/subscriptions', scope()).then(function (r) {
+        if (mine !== generation) return;
+        var names = {};
+        (r.subscriptions || []).forEach(function (s) { names[s.id] = s.name; });
+        var rows = r.usage || [];
+        if (!rows.length) { note(panel, 'No usage in this range.'); return; }
+        [['tokens', 'Tokens', 'tokens'], ['cost_usd', ESTIMATE, 'usd'], ['sessions', 'Sessions', 'count']].forEach(function (metric) {
+          var fig = el('figure', 'subscription-chart');
+          fig.appendChild(el('figcaption', null, metric[1] + ' by subscription, stacked by provider'));
+          var maximum = Math.max.apply(null, ['claude', 'codex'].map(function (p) { return rows.filter(function (u) { return u.provider === p; }).reduce(function (n, u) { return n + (u[metric[0]] || 0); }, 0); }));
+          ['claude', 'codex'].forEach(function (provider) {
+            var values = rows.filter(function (u) { return u.provider === provider; });
+            var total = values.reduce(function (n, u) { return n + (u[metric[0]] || 0); }, 0);
+            var line = el('div', 'subscription-stack-row');
+            line.appendChild(providerLabel(provider));
+            var bar = el('div', 'subscription-stack');
+            values.forEach(function (u, index) {
+              var value = u[metric[0]], name = names[u.subscription_id] || 'Unattributed';
+              var segment = el('span', 'subscription-segment provider-' + provider + ' shade-' + (index % 4));
+              segment.style.width = (maximum ? (value || 0) / maximum * 100 : 0) + '%';
+              segment.title = name + ': ' + (value === null ? 'unknown' : D.formatValue(value, metric[2]));
+              segment.setAttribute('aria-label', segment.title);
+              bar.appendChild(segment);
+            });
+            line.appendChild(bar);
+            line.appendChild(el('span', 'subscription-total', metric[0] === 'cost_usd' && values.some(function (u) { return u.cost_usd === null; }) ? 'unknown' : D.formatValue(total, metric[2])));
+            fig.appendChild(line);
+          });
+          panel.appendChild(fig);
+        });
+        panel.appendChild(table('Subscription totals', ['Subscription', 'Provider', 'Tokens', ESTIMATE, 'Sessions'], rows.map(function (u) {
+          var label = el('span', 'subscription-legend'), index = rows.filter(function (x) { return x.provider === u.provider; }).indexOf(u);
+          label.appendChild(el('span', 'subscription-key provider-' + u.provider + ' shade-' + (index % 4)));
+          label.appendChild(document.createTextNode(names[u.subscription_id] || 'Unattributed'));
+          return [label, providerLabel(u.provider), D.formatNumber(u.tokens), u.cost_usd === null ? 'unknown' : D.formatValue(u.cost_usd, 'usd'), D.formatNumber(u.sessions)];
+        })));
+        var manage = el('button', 'tab', 'Manage subscriptions'); manage.type = 'button';
+        manage.addEventListener('click', function () { state.tab = 'subscriptions'; save(); render(); }); panel.appendChild(manage);
+      }).catch(function (e) { panel.appendChild(el('p', 'error', e.message)); });
+    }
+
+    function subscriptionManager() {
+      var panel = section('Subscriptions');
+      var mine = generation;
+      note(panel, 'Rename detected subscriptions, merge matching subscriptions, or split future usage by assigning a machine to a new subscription. Account identities are never sent to the console.');
+      get('/v1/usage/subscriptions').then(function (r) {
+        if (mine !== generation) return;
+        var subs = r.subscriptions || [], assignments = r.assignments || [];
+        function machineName(id) { var m = machines.find(function (m) { return m.id === id; }); return m ? m.name : id; }
+        function formAction(form, label, action) {
+          var button = el('button', 'tab', label); button.type = 'submit'; form.appendChild(button);
+          var error = el('p', 'error'); error.setAttribute('role', 'alert'); form.appendChild(error);
+          form.addEventListener('submit', function (e) { e.preventDefault(); button.disabled = true; error.textContent = ''; Promise.resolve().then(action).then(function () { render(); }).catch(function (e) { error.textContent = e.message; button.disabled = false; }); });
+        }
+        function field(form, label, value) {
+          var wrap = el('label', 'filter', label), input = el('input'); input.value = value || ''; input.required = true; input.maxLength = 80;
+          wrap.appendChild(input); form.appendChild(wrap); return input;
+        }
+        function picker(form, label, options) {
+          var wrap = el('label', 'filter', label), input = el('select');
+          options.forEach(function (o) { var opt = el('option', null, o[1]); opt.value = o[0]; input.appendChild(opt); });
+          wrap.appendChild(input); form.appendChild(wrap); return input;
+        }
+        if (!subs.length) note(panel, 'No subscription detected yet. You can create one and assign a machine manually.');
+        subs.forEach(function (sub) {
+          var card = el('section', 'subscription-editor'); card.dataset.subscriptionId = sub.id;
+          var memberNames = assignments.filter(function (a) { return a.subscription_id === sub.id; }).map(function (a) { return machineName(a.machine_id) + (a.manual ? ' (manual)' : ''); });
+          card.appendChild(el('h3', null, sub.name + (sub.plan_type ? ' · ' + sub.plan_type : '') + (memberNames.length ? ' · ' + memberNames.join(', ') : '')));
+          var rename = el('form', 'subscription-form'), name = field(rename, 'Subscription name', sub.name);
+          formAction(rename, 'Rename', function () { return mutate('/v1/usage/subscriptions/' + sub.id, 'PATCH', { name: name.value.trim() }); }); card.appendChild(rename);
+          var targets = subs.filter(function (s) { return s.provider === sub.provider && s.id !== sub.id; });
+          if (targets.length) {
+            var merge = el('form', 'subscription-form');
+            var target = picker(merge, 'Merge into', targets.map(function (s) { return [s.id, s.name]; }));
+            note(merge, 'Moves all attributed history and machine assignments into the target.');
+            formAction(merge, 'Merge', function () { return mutate('/v1/usage/subscriptions/' + sub.id + '/merge', 'POST', { target_id: target.value }); }); card.appendChild(merge);
+          }
+          panel.appendChild(card);
+        });
+        var create = el('form', 'subscription-form'); create.appendChild(el('h3', null, 'Create a subscription'));
+        var provider = picker(create, 'Provider', [['claude', 'Claude Code'], ['codex', 'Codex']]), name = field(create, 'New subscription name');
+        formAction(create, 'Create', function () { return mutate('/v1/usage/subscriptions', 'POST', { provider: provider.value, name: name.value.trim() }); }); panel.appendChild(create);
+        var assign = el('form', 'subscription-form'); assign.appendChild(el('h3', null, 'Assign a machine'));
+        note(assign, 'Assignment overrides detection for future usage. Create a subscription above to split a machine from its detected group. Choose Automatic detection to clear an override.');
+        var machine = picker(assign, 'Machine', machines.map(function (m) { return [m.id, m.name]; }));
+        var agent = picker(assign, 'Provider', [['claude', 'Claude Code'], ['codex', 'Codex']]);
+        var target = picker(assign, 'Subscription', []);
+        function options() {
+          target.textContent = '';
+          [['', 'Automatic detection']].concat(subs.filter(function (s) { return s.provider === agent.value; }).map(function (s) { return [s.id, s.name]; })).forEach(function (o) {
+            var option = el('option', null, o[1]); option.value = o[0]; target.appendChild(option);
+          });
+          var a = assignments.find(function (a) { return a.machine_id === machine.value && a.provider === agent.value; });
+          if (a && a.manual) target.value = a.subscription_id;
+        }
+        agent.addEventListener('change', options); machine.addEventListener('change', options); options();
+        formAction(assign, 'Assign', function () { return mutate('/v1/usage/subscriptions/assignment', 'PUT', { machine: machine.value, provider: agent.value, subscription_id: target.value }); }); panel.appendChild(assign);
+      }).catch(function (e) { panel.appendChild(el('p', 'error', e.message)); });
+    }
+
     // --- tabs ---
     function overview() {
+ subscriptionUsage();
       get('/v1/usage/overview').then(function (o) {
         var top = section();
         var tiles = el('div', 'stats');
@@ -302,8 +414,8 @@
         if (!r.windows.length) note(s, 'No subscription reading yet.');
         r.windows.forEach(function (w) {
           windowCard(row, w);
-          var box = section(w.provider + ' ' + w.window_name.replace('_', ' '));
-          get('/v1/usage/windows/history', { provider: w.provider, window: w.window_name, range: state.range === '90d' ? '30d' : state.range }).then(function (h) {
+          var box = section((w.subscription_name || 'Unattributed') + ' · ' + w.window_name.replace('_', ' '));
+          get('/v1/usage/windows/history', { provider: w.provider, subscription: w.subscription_id || 'unattributed', window: w.window_name, range: state.range === '90d' ? '30d' : state.range }).then(function (h) {
             var xs = h.readings.map(function (p) { return p.t; });
             var machinesSeen = {};
             h.readings.forEach(function (p) { machinesSeen[p.machine] = true; });
@@ -388,7 +500,7 @@
       content.textContent = '';
       renderTabs();
       renderFilters();
-      ({ overview: overview, sessions: sessions, windows: windows, claude: claude, codex: codex, history: history, fleet: fleet })[state.tab]();
+      ({ overview: overview, subscriptions: subscriptionManager, sessions: sessions, windows: windows, claude: claude, codex: codex, history: history, fleet: fleet })[state.tab]();
     }
 
     get('/v1/machines').then(function (r) { machines = (r.machines || []).filter(function (m) { return m.status !== 'revoked'; }); }).catch(function () { /* filters still work with no list */ }).then(render);

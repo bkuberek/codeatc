@@ -74,7 +74,7 @@ func (r *limitsReader) due(readings []Reading, now time.Time) []Reading {
 	defer r.mu.Unlock()
 	var out []Reading
 	for _, reading := range readings {
-		key := reading.Window.Provider + "/" + reading.Window.WindowName
+		key := reading.Window.Provider + "/" + reading.Window.WindowName + "/" + reading.Window.SubscriptionKey
 		prev := r.state[key]
 		switch {
 		case prev == nil:

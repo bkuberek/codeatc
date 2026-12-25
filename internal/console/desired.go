@@ -38,6 +38,9 @@ func (c *Console) handleDesired(w http.ResponseWriter, r *http.Request, m store.
 func (c *Console) buildDesired(ctx context.Context, m store.Machine) (protocol.DesiredState, error) {
 	state := protocol.DesiredState{Rev: m.DesiredRev, AcceptLaunches: m.CapacityAvailable}
 	var err error
+	if state.SubscriptionHMACSecret, err = c.st.SubscriptionSecret(ctx); err != nil {
+		return state, err
+	}
 	if state.Projects, err = c.desiredProjects(ctx, m); err != nil {
 		return state, err
 	}

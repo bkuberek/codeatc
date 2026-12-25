@@ -4,7 +4,7 @@
 // "Backfill with ccusage"). It is a console.Module: cmd/atc-tower lists it, and the console core imports nothing of it.
 //
 // The endpoints are the owner's (the identity, the session cookie, and for a change the origin check) and are
-// all reads, except the daemon's backfill route. Every dollar figure in an answer is an API-equivalent estimate,
+// reads plus owner-only subscription naming and assignment writes, and the daemon's backfill route. Every dollar figure in an answer is an API-equivalent estimate,
 // and says so.
 package metrics
 
@@ -74,6 +74,11 @@ func (m *Module) Register(r *console.Routes) error {
 	}
 	m.cache = newStatsCache(m.now)
 	m.started = m.now().UnixMilli()
+	r.Owner("GET "+pathSubscriptions, wrap(m.getSubscriptions(st)))
+	r.Owner("POST "+pathSubscriptions, wrap(m.createSubscription(st)))
+	r.Owner("PATCH "+pathSubscriptions+"/{id}", wrap(m.renameSubscription(st)))
+	r.Owner("POST "+pathSubscriptions+"/{id}/merge", wrap(m.mergeSubscription(st)))
+	r.Owner("PUT "+pathSubscriptions+"/assignment", wrap(m.assignSubscription(st)))
 	r.Owner("GET "+PathOverview, wrap(m.getOverview(st)))
 	r.Owner("GET "+PathSeries, wrap(m.getSeries(st)))
 	r.Owner("GET "+PathWindows, wrap(m.getWindows(st)))
