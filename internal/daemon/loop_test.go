@@ -78,6 +78,7 @@ func TestOpensASessionAndHeartbeats(t *testing.T) {
 		protocol.FeatureLaunchOptions,
 		protocol.FeatureTerminals,
 		protocol.FeatureTmuxRename,
+		protocol.FeatureIdleWorkerStops,
 		protocol.FeatureOwnerOverride,
 		protocol.FeatureWork,
 		protocol.FeatureFolders,

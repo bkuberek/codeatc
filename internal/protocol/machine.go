@@ -154,6 +154,8 @@ const (
 	FeatureTerminals = "terminals"
 	// FeatureTmuxRename: the tmux_renames item.
 	FeatureTmuxRename = "tmux_rename"
+	// FeatureIdleWorkerStops promises conditional stop validation and persistent retention.
+	FeatureIdleWorkerStops = "idle_worker_stops"
 	// FeatureOwnerOverride: a launch item with owner_override is taken while the machine reports no capacity
 	// (terminal.md, "Owner override").
 	FeatureOwnerOverride = "owner_override"
@@ -169,7 +171,7 @@ const (
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort}
+var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32

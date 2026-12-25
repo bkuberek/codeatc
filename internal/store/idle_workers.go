@@ -148,7 +148,7 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 	if q.nowMs()-*w.GraceSince < IdleWorkerGrace.Milliseconds() {
 		return false, nil
 	}
-	_, changed, err := q.RequestStop(ctx, s.LaneID, StopRequest{Mode: StopGraceful, By: SystemActor, IdleStateAt: s.StateAt})
+	_, changed, err := q.RequestStop(ctx, s.LaneID, StopRequest{Mode: StopGraceful, By: SystemActor, IdleStateAt: s.StateAt, KeepWorktree: true})
 	if err != nil {
 		return false, err
 	}
@@ -201,6 +201,7 @@ func (q *Queries) InvalidateIdleWorker(ctx context.Context, lane string) error {
    stop_requested_at = CASE WHEN stop_idle_state_at IS NOT NULL THEN NULL ELSE stop_requested_at END,
    stop_requested_by = CASE WHEN stop_idle_state_at IS NOT NULL THEN NULL ELSE stop_requested_by END,
    stop_mode = CASE WHEN stop_idle_state_at IS NOT NULL THEN NULL ELSE stop_mode END,
+   stop_keep_worktree = CASE WHEN stop_idle_state_at IS NOT NULL THEN FALSE ELSE stop_keep_worktree END,
    stop_idle_state_at = NULL WHERE lane_id = $1`, lane, q.nowMs())
 		if err != nil {
 			return err

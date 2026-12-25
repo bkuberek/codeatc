@@ -1,9 +1,10 @@
 package store_test
 
 import (
-	"github.com/bkuberek/codeatc/internal/store"
 	"testing"
 	"time"
+
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestReviewAdmittedWorkResetsIdleStopGrace(t *testing.T) {
@@ -93,5 +94,22 @@ func TestReviewNewWorkCancelsOnlyAutomaticStops(t *testing.T) {
 			}
 			r.stopped(t, !automatic)
 		})
+	}
+}
+
+func TestReviewIdleStopPersistsWorktreeRetention(t *testing.T) {
+	r := newIdleRig(t)
+	r.tick(t)
+	r.clock.Advance(30 * time.Minute)
+	r.tick(t)
+	r.admit(t, r.warning(t))
+	r.clock.Advance(store.IdleWorkerGrace)
+	r.tick(t)
+	s, err := r.GetSession(r.ctx, r.worker.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !s.StopKeepWorktree || s.StopIdleStateAt == nil {
+		t.Fatalf("idle stop did not persist retention: keep=%v evidence=%v", s.StopKeepWorktree, s.StopIdleStateAt)
 	}
 }

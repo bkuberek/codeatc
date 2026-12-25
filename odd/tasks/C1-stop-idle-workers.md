@@ -34,3 +34,7 @@ Provider turn-state detection is a separate change. Migrations 0032–0035 belon
 The review reproduced a new instruction being queued and admitted between supervisor checks while discovery still reported the preceding idle state. Work messages and commands now invalidate tracking transactionally, cancel only automatic stops, and require a later idle transition before rearming. Migration 0037 persists the invalidation and authorizing stop evidence. Automatic desired-state stops carry that evidence; the daemon checks current complete discovery and durable local work barriers immediately before signalling. Explicit owner stops keep their behavior.
 
 The supplied admitted-work regression fails before this fix and passes afterward. Additional cases cover commands, fresh idle evidence, cancellation of pending automatic requests, and daemon rejection of active or locally invalidated turns.
+
+## Review: retained worktrees
+
+The real-tmux regression confirmed that an ordinary graceful stop removed a clean, pushed worktree. Idle stops now explicitly persist and propagate `keep_worktree` (migration 0038). The daemon records retention before signalling and honours it during immediate cleanup, startup sweeps, and daily sweeps, reporting reason `retained`. Explicit owner removal still works. The regression now verifies retention after stop and daemon restart, then verifies explicit removal. A capability gate prevents older daemons from receiving automatic stops whose guard or retention options they would ignore.

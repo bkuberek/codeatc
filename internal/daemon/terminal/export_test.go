@@ -15,3 +15,6 @@ func (h *Handler) Rename(item protocol.TmuxRenameItem) { h.rename(item) }
 
 // CodexNotice exposes codexNotice to the tests of package terminal_test.
 func CodexNotice(atc, codexVersion string) []string { return codexNotice(atc, codexVersion) }
+
+// SweepWorktrees runs the startup/daily cleanup synchronously for regression tests.
+func SweepWorktrees(h *Handler) { h.sweepWorktrees(h.ctx) }

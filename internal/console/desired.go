@@ -212,10 +212,13 @@ func (c *Console) desiredStops(ctx context.Context, m store.Machine) ([]protocol
 	}
 	items := make([]protocol.StopItem, 0, len(sessions))
 	for _, s := range sessions {
+		if s.StopIdleStateAt != nil && !protocol.HasFeature(machineFeatures(m), protocol.FeatureIdleWorkerStops) {
+			continue
+		}
 		item := protocol.StopItem{
 			LaneID: s.LaneID, Generation: s.Generation, Kind: s.Kind, TmuxTarget: deref(s.TmuxTarget),
 			PID: deref(s.PID), ProcessStartedAt: deref(s.ProcessStartedAt), Mode: deref(s.StopMode),
-			IdleStateAt: deref(s.StopIdleStateAt), ObservedConfirmed: s.Kind == store.KindObserved, RequestedAt: deref(s.StopRequestedAt),
+			KeepWorktree: s.StopKeepWorktree, IdleStateAt: deref(s.StopIdleStateAt), ObservedConfirmed: s.Kind == store.KindObserved, RequestedAt: deref(s.StopRequestedAt),
 		}
 		if err := item.Validate(); err != nil {
 			c.log.Warn("stop item left out of desired state", "machine", m.Name, "lane", s.LaneID, "reason", err.Error())

@@ -315,3 +315,9 @@ The GitHub supervised-cycle integration test uses a disposable local Git reposit
 Queuing or admitting any message to a worker, queuing or typing a pending command, and sending an immediate command invalidate its idle watch transactionally and cancel an outstanding automatic idle stop. An invalidation records the console timestamp on the session. The worker cannot rearm until discovery supplies an idle transition strictly after that timestamp; repeating the preceding idle snapshot is insufficient. Automatic requests carry the exact idle state timestamp, and the store rechecks that evidence and pending work when requesting the stop. Explicit owner stops remain unconditional.
 
 The daemon revalidates an automatic stop immediately before signalling: discovery must have a complete snapshot with the same generation and idle timestamp. A persistent local journal barrier, updated before incoming messages, command input, and delivery reports, requires newer idle evidence after local work. Unknown, active, or changed state refuses the automatic stop without marking it applied. Ordinary owner stops retain their existing behavior.
+
+### Retention of idle-stopped worktrees
+
+Automatic idle stops set `keep_worktree` in the stop request and desired-state item. The console persists this choice, and the daemon persists it in `launches.json` before signalling. Immediate cleanup, startup cleanup, and daily sweeps keep the worktree and branch, even when clean and pushed, reporting `session.worktree_kept` with reason `retained`. An explicit owner worktree removal still runs the normal checks (or confirmed force removal). Relaunching the lane starts a new retention decision. Ordinary stops keep their existing cleanup policy.
+
+Conditional idle stops are sent only to daemons advertising `idle_worker_stops`, which promises both fresh-state guarding and persistent retention. Older daemons receive no automatic idle-stop item; explicit owner stops are unaffected.

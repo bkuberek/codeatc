@@ -307,8 +307,8 @@ func (w WorktreeKept) Validate() error {
 	switch {
 	case len(w.Path) == 0 || w.Path[0] != '/':
 		return errors.New("path is absolute")
-	case !oneOf(w.Reason, KeptUncommitted, KeptUnpushed, KeptInUse, KeptRemoveFailed):
-		return errors.New("reason is uncommitted, unpushed, in_use or remove_failed")
+	case !oneOf(w.Reason, KeptRetained, KeptUncommitted, KeptUnpushed, KeptInUse, KeptRemoveFailed):
+		return errors.New("reason is retained, uncommitted, unpushed, in_use or remove_failed")
 	}
 	return nil
 }

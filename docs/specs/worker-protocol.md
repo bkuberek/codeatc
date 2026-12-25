@@ -703,3 +703,9 @@ Full desired state includes `subscription_hmac_secret`, a 32-byte secret encoded
 ## Conditional idle stops
 
 A stop may carry `idle_state_at`, the exact idle transition authorizing an automatic idle-worker stop. It is absent for explicit stops. The daemon fails closed unless current complete discovery still reports that generation idle at exactly that timestamp, with no local work barrier at or after it, and checks again immediately before signalling. Local message and command activity persists an invalidation barrier in the journal before delivery, including delivery reports. The console invalidates pending automatic stops when work arrives. See [coordinators.md](./coordinators.md#new-work-race-protection).
+
+### Retention of idle-stopped worktrees
+
+Automatic idle stops set `keep_worktree` in the stop request and desired-state item. The console persists this choice, and the daemon persists it in `launches.json` before signalling. Immediate cleanup, startup cleanup, and daily sweeps keep the worktree and branch, even when clean and pushed, reporting `session.worktree_kept` with reason `retained`. An explicit owner worktree removal still runs the normal checks (or confirmed force removal). Relaunching the lane starts a new retention decision. Ordinary stops keep their existing cleanup policy.
+
+Conditional idle stops are sent only to daemons advertising `idle_worker_stops`, which promises both fresh-state guarding and persistent retention. Older daemons receive no automatic idle-stop item; explicit owner stops are unaffected.

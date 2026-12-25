@@ -75,6 +75,7 @@ const activityEventInterval = time.Minute
 
 // Session is one lane: a managed launch or an observed process.
 type Session struct {
+	StopKeepWorktree      bool            `db:"stop_keep_worktree"`
 	IdleStopInvalidatedAt *int64          `db:"idle_stop_invalidated_at"`
 	StopIdleStateAt       *int64          `db:"stop_idle_state_at"`
 	LaneID                string          `db:"lane_id"`
@@ -144,7 +145,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -411,7 +412,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -675,7 +676,7 @@ func (q *Queries) RelaunchSession(ctx context.Context, r Relaunch) (Session, err
 		out, err = queryOne[Session](ctx, q.db, `
 UPDATE sessions SET state = 'pending', state_reason = NULL, state_source = 'console', state_at = $2,
   generation = $3, provider_session_id = NULL, launch_id = $4, launch_spec = $5, launch_expires_at = $6,
-  pid = NULL, process_started_at = NULL, client_pid = NULL, tmux_target = NULL, stop_requested_at = NULL, stop_requested_by = NULL, stop_mode = NULL, stop_idle_state_at = NULL, idle_stop_invalidated_at = NULL,
+  pid = NULL, process_started_at = NULL, client_pid = NULL, tmux_target = NULL, stop_requested_at = NULL, stop_requested_by = NULL, stop_mode = NULL, stop_idle_state_at = NULL, stop_keep_worktree = FALSE, idle_stop_invalidated_at = NULL,
   ended_at = NULL, end_reason = NULL, updated_at = $2, approval_id = COALESCE($7, approval_id)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			r.LaneID, now, gen, r.LaunchID, nullJSON(r.Spec), expires, nullString(r.ApprovalID))
@@ -886,7 +887,7 @@ func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateCha
 			at = now
 		}
 		if s.StopIdleStateAt != nil {
-			if _, err := q.db.Exec(ctx, "UPDATE sessions SET stop_requested_at=NULL,stop_requested_by=NULL,stop_mode=NULL,stop_idle_state_at=NULL WHERE lane_id=$1", laneID); err != nil {
+			if _, err := q.db.Exec(ctx, "UPDATE sessions SET stop_requested_at=NULL,stop_requested_by=NULL,stop_mode=NULL,stop_idle_state_at=NULL,stop_keep_worktree=FALSE WHERE lane_id=$1", laneID); err != nil {
 				return err
 			}
 			if _, err := q.db.Exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id=$1", laneID); err != nil {
@@ -1215,7 +1216,8 @@ UPDATE sessions SET state = 'ended', state_reason = $2, state_source = $3, state
 
 // StopRequest asks for a session to stop.
 type StopRequest struct {
-	IdleStateAt int64 // nonzero: conditional automatic idle stop
+	KeepWorktree bool
+	IdleStateAt  int64 // nonzero: conditional automatic idle stop
 
 	Mode              string // StopGraceful or StopKill
 	By                Actor  // the owner or the coordinator session
@@ -1256,8 +1258,8 @@ func (q *Queries) RequestStop(ctx context.Context, laneID string, r StopRequest)
 		}
 		now := q.nowMs()
 		out, err = queryOne[Session](ctx, q.db, `
-UPDATE sessions SET stop_requested_at = $2, stop_requested_by = $3, stop_mode = $4, stop_idle_state_at = $5, updated_at = $2
-WHERE lane_id = $1 RETURNING `+sessionCols, laneID, now, r.By.Kind+":"+r.By.ID, r.Mode, nullableIdleState(r.IdleStateAt))
+UPDATE sessions SET stop_requested_at = $2, stop_requested_by = $3, stop_mode = $4, stop_idle_state_at = $5, stop_keep_worktree = $6, updated_at = $2
+WHERE lane_id = $1 RETURNING `+sessionCols, laneID, now, r.By.Kind+":"+r.By.ID, r.Mode, nullableIdleState(r.IdleStateAt), r.KeepWorktree)
 		if err != nil {
 			return fmt.Errorf("store: request stop: %w", err)
 		}

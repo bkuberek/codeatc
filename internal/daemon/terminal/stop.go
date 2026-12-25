@@ -36,6 +36,12 @@ func (h *Handler) stop(item protocol.StopItem) {
 	if !h.idleStopAllowed(item) {
 		return
 	}
+	if item.KeepWorktree {
+		if _, err := h.ledger.update(item.LaneID, func(e *entry) { e.KeepWorktree = true }); err != nil {
+			h.cfg.Logger.Error("idle-stop retention could not be persisted", "lane", item.LaneID, "error", err)
+			return
+		}
+	}
 	var result stopResult
 	var err error
 	if item.Kind == protocol.KindManaged {

@@ -164,6 +164,7 @@ const (
 
 // Why a worktree was kept (data-model.md, session.worktree_kept).
 const (
+	KeptRetained     = "retained"
 	KeptUncommitted  = "uncommitted"
 	KeptUnpushed     = "unpushed"
 	KeptInUse        = "in_use"
