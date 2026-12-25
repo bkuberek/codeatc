@@ -183,12 +183,15 @@ const (
 	KindRequest
 	KindResolution
 	KindTokenCount
+	KindWork
+	KindReasoning
 )
 
 // Line is one decoded rollout line.
 type Line struct {
 	Kind      Kind
 	Timestamp time.Time
+	TurnID    string
 	Meta      *Meta
 	Turn      *TurnContext
 	// Request is the state reason of a request event: awaiting_permission or awaiting_input.
@@ -245,22 +248,49 @@ func ParseLine(data []byte) (Line, error) {
 		line.Kind, line.Turn = KindTurnContext, &turn
 	case "event_msg":
 		return parseEvent(line, raw.Payload)
+	case "response_item":
+		return parseResponseItem(line, raw.Payload)
 	}
 	return line, nil
 }
 
 func parseEvent(line Line, payload json.RawMessage) (Line, error) {
 	var head struct {
-		Type string `json:"type"`
+		Type   string `json:"type"`
+		TurnID string `json:"turn_id"`
+		Item   struct {
+			Type  string `json:"type"`
+			Phase string `json:"phase"`
+		} `json:"item"`
 	}
 	if err := json.Unmarshal(payload, &head); err != nil {
 		return Line{}, &Rejection{RejectBadType, "event_msg payload"}
 	}
+	line.TurnID = head.TurnID
 	switch head.Type {
 	case taskStarted:
 		line.Kind = KindTaskStarted
-	case taskComplete:
+	case taskComplete, "turn_aborted":
 		line.Kind = KindTaskComplete
+	case "agent_reasoning":
+		line.Kind = KindReasoning
+	case "item_started", "item_completed":
+		line.Kind = KindResolution
+		// A completion without a turn identity may be a detached tool's
+		// late result, so it cannot establish a new running turn.
+		if head.Type == "item_completed" && head.TurnID == "" {
+			break
+		}
+		switch head.Item.Type {
+		case "CommandExecution", "McpToolCall":
+			line.Kind = KindWork
+		case "Reasoning":
+			line.Kind = KindReasoning
+		case "AgentMessage":
+			if head.Item.Phase == "commentary" {
+				line.Kind = KindWork
+			}
+		}
 	case tokenCount:
 		var tc struct {
 			Info       *TokenInfo  `json:"info"`
@@ -280,6 +310,29 @@ func parseEvent(line Line, payload json.RawMessage) (Line, error) {
 	return line, nil
 }
 
+// parseResponseItem reads structural activity only, never content, arguments, or output.
+func parseResponseItem(line Line, payload json.RawMessage) (Line, error) {
+	var item struct {
+		Type  string `json:"type"`
+		Role  string `json:"role"`
+		Phase string `json:"phase"`
+	}
+	if err := json.Unmarshal(payload, &item); err != nil {
+		return Line{}, &Rejection{RejectBadType, "response_item payload"}
+	}
+	switch item.Type {
+	case "function_call", "custom_tool_call":
+		line.Kind = KindWork
+	case "reasoning":
+		line.Kind = KindReasoning
+	case "message":
+		if item.Role == "assistant" && item.Phase == "commentary" {
+			line.Kind = KindWork
+		}
+	}
+	return line, nil
+}
+
 // TailState is what the lines of a rollout show, folded in file order.
 type TailState struct {
 	Meta *Meta
@@ -287,9 +340,12 @@ type TailState struct {
 	Model  string
 	Effort string
 	CWD    string
-	// LastTask is KindTaskStarted or KindTaskComplete, whichever came last, and zero before any.
+	// LastTask is the effective turn state: started by task or work evidence,
+	// completed by an explicit completion, and zero before either.
 	LastTask   Kind
 	LastTaskAt time.Time
+	// TurnID identifies the current turn when the rollout supplies it.
+	TurnID string
 	// Request is the reason of an open request, empty when none is open after the last task_started.
 	Request string
 	// Tokens is the newest non-null token info, TokenAt its time. Limits is the newest non-null reading,
@@ -315,6 +371,10 @@ func (t *TailState) Apply(l Line) {
 	case KindMeta:
 		t.Meta = l.Meta
 	case KindTurnContext:
+		if l.Turn.TurnID != "" && l.Turn.TurnID != t.TurnID {
+			t.TurnID = l.Turn.TurnID
+			t.LastTask, t.LastTaskAt, t.Request = KindTaskStarted, l.Timestamp, ""
+		}
 		if l.Turn.Model != "" {
 			t.Model = l.Turn.Model
 		}
@@ -324,13 +384,42 @@ func (t *TailState) Apply(l Line) {
 		if l.Turn.CWD != "" {
 			t.CWD = l.Turn.CWD
 		}
+	case KindWork, KindReasoning:
+		// Usage and tool output are deliberately not work evidence: detached
+		// commands can report after the main turn has finished.
+		if t.LastTask == KindTaskComplete && l.TurnID != "" && l.TurnID == t.TurnID {
+			return // a completed item from the finished turn can arrive late
+		}
+		if l.Kind == KindWork && t.Request != "" {
+			t.Request, t.LastTaskAt = "", l.Timestamp
+		}
+		if t.LastTask != KindTaskStarted {
+			t.LastTask, t.LastTaskAt, t.Request = KindTaskStarted, l.Timestamp, ""
+		}
+		if l.TurnID != "" {
+			t.TurnID = l.TurnID
+		}
+		// Reasoning can be written while an approval is open.
 	case KindTaskStarted:
+		t.TurnID = l.TurnID
 		t.LastTask, t.LastTaskAt, t.Request = KindTaskStarted, l.Timestamp, ""
 	case KindTaskComplete:
+		if l.TurnID != "" && t.TurnID != "" && l.TurnID != t.TurnID {
+			return
+		}
+		if l.TurnID != "" {
+			t.TurnID = l.TurnID
+		}
 		t.LastTask, t.LastTaskAt, t.Request = KindTaskComplete, l.Timestamp, ""
 	case KindRequest:
 		t.Request = l.Request
+		if t.LastTask == KindTaskStarted {
+			t.LastTaskAt = l.Timestamp
+		}
 	case KindResolution:
+		if t.Request != "" && t.LastTask == KindTaskStarted {
+			t.LastTaskAt = l.Timestamp
+		}
 		t.Request = ""
 	case KindTokenCount:
 		if l.Tokens != nil {
@@ -360,17 +449,18 @@ const (
 	StateIdle    = "idle"
 )
 
-// State derives the state of the thread (session-discovery.md, "Codex derivation", rules 2 to 4): an open
-// request after the last task_started is waiting_for_input; a last task event of task_started is working;
-// anything else is idle. The reason is the awaiting reason of a request.
+// State derives the thread state from explicit completion and positive work
+// evidence. No evidence yields no state, so discovery retains starting.
 func (t *TailState) State() (state, reason string) {
 	switch {
 	case t.LastTask == KindTaskStarted && t.Request != "":
 		return StateWaiting, t.Request
 	case t.LastTask == KindTaskStarted:
 		return StateWorking, "turn_started"
+	case t.LastTask == KindTaskComplete:
+		return StateIdle, "turn_finished"
 	}
-	return StateIdle, "turn_finished"
+	return "", ""
 }
 
 // Usage totals of a thread in the token types of metrics.md, "Rollups": input is input_tokens minus the
