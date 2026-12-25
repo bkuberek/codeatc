@@ -146,6 +146,19 @@
     });
   }
 
+  function contextFill(session) {
+    var pct = session.context_pct;
+    if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
+    pct = Math.max(0, Math.min(100, pct));
+    return { fraction: pct / 100, pct: Math.round(pct), hot: pct >= 80 };
+  }
+
+  function sessionActions(session, clearCapability) {
+    var live = session.state !== 'ended' && session.state !== 'failed';
+    var pane = live && !!session.tmux_target;
+    return { message: live, terminal: pane, clear: !!clearCapability && pane && session.state === 'idle' && !session.unreachable };
+  }
+
   var RADIO_MS = 4000;
   function radioTransmission(event, now) {
     var data = event && event.data;
@@ -621,7 +634,16 @@
         }
         if (b.ring) {
           ctx.strokeStyle = b.ring; ctx.lineWidth = many ? 1.5 : 2;
-          ctx.beginPath(); ctx.arc(st.x, st.y, size + (b.shape === 'diamond' ? 4 : 3), 0, TAU); ctx.stroke();
+          var ringRadius = size + (b.shape === 'diamond' ? 4 : 3);
+          if (b.context) {
+            ctx.globalAlpha = st.al * 0.25;
+            ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, 0, TAU); ctx.stroke();
+            ctx.globalAlpha = st.al * glow;
+            ctx.strokeStyle = b.context.hot ? col.warn : b.ring;
+            ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, -Math.PI / 2, -Math.PI / 2 + TAU * b.context.fraction); ctx.stroke();
+          } else {
+            ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, 0, TAU); ctx.stroke();
+          }
         }
         ctx.fillStyle = c; shape(b, st.x, st.y, size); ctx.fill();
         (b.marks || []).slice(0, 3).forEach(function (m, i) {
@@ -791,7 +813,10 @@
       prompt.hidden = !!b;
       if (!b || !b.card) { card.classList.add('hidden'); return; }
       card.appendChild(b.card());
-      card.appendChild(h('button', { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } }));
+      var actions = h('div', { class: 'btn-row radar-card-actions' },
+        h('button', { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } }));
+      if (b.actions) b.actions().forEach(function (action) { actions.appendChild(action); });
+      card.appendChild(actions);
       card.classList.remove('hidden');
     }
 
@@ -1012,7 +1037,7 @@
   }
 
   var Radar = {
-    RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
   };

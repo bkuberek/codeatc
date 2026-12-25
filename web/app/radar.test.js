@@ -183,3 +183,22 @@ test('runways use unfiltered worker counts, capacity, memory, policy and reachab
   }
   assert.match(R.machineRunway({...machine,reachable:false},4).description,/1\/3 workers.*unreachable/);
 });
+
+test('context fills clockwise from zero through full and warns at exactly eighty percent', () => {
+  assert.deepStrictEqual(R.contextFill({context_pct:0}),{fraction:0,pct:0,hot:false});
+  assert.strictEqual(R.contextFill({context_pct:79.9}).hot,false);
+  assert.deepStrictEqual(R.contextFill({context_pct:80}),{fraction:0.8,pct:80,hot:true});
+  assert.strictEqual(R.contextFill({context_pct:150}).fraction,1);
+  assert.strictEqual(R.contextFill({context_pct:-5}).fraction,0);
+  for(const context_pct of [null,undefined,NaN,Infinity,'80']) assert.strictEqual(R.contextFill({context_pct}),null);
+});
+
+test('radar quick actions follow live pane, idle, reachability and clear capability', () => {
+  const idle={state:'idle',tmux_target:'atc-alpha:@1.%1'};
+  assert.deepStrictEqual(R.sessionActions(idle,true),{message:true,terminal:true,clear:true});
+  assert.strictEqual(R.sessionActions(idle,false).clear,false);
+  for(const over of [{state:'working'},{state:'waiting_for_input'},{state:'starting'},{unreachable:true},{tmux_target:null}]) {
+    assert.strictEqual(R.sessionActions({...idle,...over},true).clear,false);
+  }
+  assert.deepStrictEqual(R.sessionActions({...idle,state:'ended'},true),{message:false,terminal:false,clear:false});
+});

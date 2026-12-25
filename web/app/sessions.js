@@ -308,6 +308,21 @@
         s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { text: U.runningFor(s, now) }) : null));
   }
 
+  function radarActions(session) {
+    var allowed = root.LabRadar.sessionActions(session, typeof API.clearInput === 'function'), actions = [];
+    if (allowed.message) actions.push(UI.action('button', { class: 'btn small', type: 'button', text: 'Message',
+      onclick: function () { messageDialog('lane:' + session.lane_id, U.sessionName(session)); } }));
+    if (allowed.terminal) actions.push(UI.action('a', { class: 'btn small', text: 'Terminal', href: U.sessionTerminalHref(session) }));
+    if (allowed.clear) actions.push(UI.action('button', { class: 'btn small', type: 'button', text: 'Clear input',
+      onclick: function () {
+        UI.form({ title: 'Clear input', submit: 'Clear input', intro: 'Discard unsent text only while this session is idle. Avoid typing until it finishes.',
+          confirmText: session.kind === 'observed' ? { label: 'Type the machine name (' + session.machine_name + ') to confirm', expect: session.machine_name } : null,
+          onSubmit: function () { return API.clearInput(session.lane_id, session.kind === 'observed'); }
+        }).then(function (result) { if (result) UI.toast(result.cleared ? 'Cleared: ' + result.cleared : 'Input is empty.'); });
+      } }));
+    return actions;
+  }
+
   // radarText is what a screen reader hears of a session on the radar.
   function radarText(s, ctx) {
     var st = root.LabRadar.steps(s);
@@ -315,6 +330,7 @@
       ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? 'paused' : '',
       st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
       s.project_id ? 'project ' + projectName(ctx, s.project_id) : '', 'on ' + s.machine_name,
+      root.LabRadar.contextFill(s) ? 'context ' + root.LabRadar.contextFill(s).pct + '%' : '',
       s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, s.work_note || ''].filter(Boolean).join(', ');
   }
 
@@ -332,12 +348,14 @@
         shape: s.provider === 'codex' ? 'diamond' : 'circle',
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
         team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
-        ring: radarRing(ctx, s.project_id), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
+        context: R.contextFill(s),
+        ring: radarRing(ctx, s.project_id) || (R.contextFill(s) ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
         label: s.handle || U.sessionName(s),
         sub: [projectName(ctx, s.project_id), st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         card: function () { return radarCard(s, ctx); },
+        actions: function () { return radarActions(s); },
       };
     });
     var sectors = R.machineSectors(ctx.machines, list).map(function (m) {

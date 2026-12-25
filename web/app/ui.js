@@ -345,7 +345,7 @@
 
   var ACTION_ICONS = {
     Settings: 'settings', Edit: 'edit', Rename: 'edit', 'Rename handle': 'edit', Delete: 'trash', Remove: 'trash',
-    'Remove worktree': 'trash', Stop: 'stop', 'Stop workers': 'stop', Refresh: 'refresh', 'Refresh work': 'refresh',
+    'Remove worktree': 'trash', 'Clear input': 'trash', Stop: 'stop', 'Stop workers': 'stop', Refresh: 'refresh', 'Refresh work': 'refresh',
     Message: 'inbox', 'Message this session': 'inbox', Terminal: 'terminal', Pane: 'panel', 'Pane view': 'panel',
     Files: 'files', Browse: 'files', 'Open in Files': 'files', '← Files': 'back', Close: 'close', Back: 'back',
     'Add repository': 'add', 'Add folder': 'add', 'Add role': 'add', 'Add a state': 'add', 'Add a directory': 'add',
