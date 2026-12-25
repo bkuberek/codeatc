@@ -33,11 +33,12 @@ var trackers = map[string]struct {
 	pattern *regexp.Regexp
 	branch  func(string) string
 }{
-	protocol.TrackerNone:   {protocol.ItemPattern, labBranch},
-	protocol.TrackerBeads:  {protocol.ItemPattern, labBranch},
-	protocol.TrackerFiles:  {protocol.ItemPattern, labBranch},
-	protocol.TrackerLinear: {protocol.LinearIssuePattern, func(id string) string { return "lab/" + strings.ToLower(id) }},
-	protocol.TrackerGitHub: {protocol.GitHubIssuePattern, githubBranch},
+	protocol.TrackerNone:     {protocol.ItemPattern, labBranch},
+	protocol.TrackerBeads:    {protocol.ItemPattern, labBranch},
+	protocol.TrackerFiles:    {protocol.ItemPattern, labBranch},
+	protocol.TrackerLinear:   {protocol.LinearIssuePattern, func(id string) string { return "lab/" + strings.ToLower(id) }},
+	protocol.TrackerGitHub:   {protocol.GitHubIssuePattern, githubBranch},
+	protocol.TrackerYouTrack: {protocol.YouTrackIssuePattern, func(issue string) string { return "lab/" + strings.ToLower(issue) }},
 }
 
 func githubBranch(issue string) string {

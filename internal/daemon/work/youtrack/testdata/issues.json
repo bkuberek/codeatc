@@ -1,0 +1,20 @@
+[
+  {
+    "idReadable": "PRJ-12", "summary": "Add project view", "description": "Only detail should carry this body.",
+    "created": 1800000000000, "updated": 1800000001000, "resolved": null, "project": {"shortName": "PRJ"},
+    "customFields": [
+      {"name": "State", "value": {"name": "Open", "isResolved": false}},
+      {"name": "Type", "value": {"name": "Feature"}},
+      {"name": "Priority", "value": {"name": "Critical"}},
+      {"name": "Assignee", "value": {"login": "worker-alpha", "name": "Worker"}}
+    ],
+    "tags": [{"name": "console"}],
+    "links": [
+      {"direction": "INWARD", "linkType": {"directed": true, "sourceToTarget": "is required for", "targetToSource": "depends on"}, "issues": [{"idReadable": "OTHER-9", "resolved": null}, {"idReadable": "PRJ-7", "resolved": 1800000000000}]},
+      {"direction": "OUTWARD", "linkType": {"directed": true, "sourceToTarget": "is required for", "targetToSource": "depends on"}, "issues": [{"idReadable": "PRJ-20", "resolved": null}]},
+      {"direction": "INWARD", "linkType": {"directed": true, "sourceToTarget": "parent for", "targetToSource": "subtask of"}, "issues": [{"idReadable": "PRJ-1", "resolved": null}]}
+    ]
+  },
+  {"idReadable": "PRJ-13", "summary": "Ready work", "resolved": null, "project": {"shortName": "PRJ"}, "customFields": [{"name": "State", "value": {"name": "Submitted", "isResolved": false}}]},
+  {"idReadable": "PRJ-14", "summary": "Retired work", "resolved": 1800000000000, "project": {"shortName": "PRJ"}, "customFields": [{"name": "State", "value": {"name": "Won't fix", "isResolved": true}}]}
+]

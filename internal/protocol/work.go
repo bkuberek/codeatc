@@ -29,7 +29,7 @@ var TrackerKinds = []string{TrackerNone, TrackerBeads, TrackerFiles, TrackerGitH
 
 // ReadableTracker says whether atcd reads a tracker of the kind: every kind but none.
 func ReadableTracker(kind string) bool {
-	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub || kind == TrackerLinear
+	return kind == TrackerBeads || kind == TrackerFiles || kind == TrackerGitHub || kind == TrackerLinear || kind == TrackerYouTrack
 }
 
 // APITracker says whether a kind reads an API without requiring a local checkout.
@@ -124,6 +124,9 @@ var GitHubIssuePattern = regexp.MustCompile(`^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]
 
 // ValidTrackerItem checks the item shape of the project's tracker.
 func ValidTrackerItem(kind, id string) bool {
+	if kind == TrackerYouTrack {
+		return YouTrackIssuePattern.MatchString(id)
+	}
 	if kind == TrackerGitHub {
 		return GitHubIssuePattern.MatchString(id)
 	}
@@ -282,6 +285,9 @@ func (c TrackerConfig) TableLayout() bool { return c.Layout == LayoutTable }
 // ValidateTracker checks a kind, its reference and its config together, as a project change and a relay item must
 // hold them. The table layout names one file, never a glob.
 func ValidateTracker(kind, ref string, raw json.RawMessage) (TrackerConfig, error) {
+	if kind == TrackerYouTrack && len(raw) == 0 {
+		raw = json.RawMessage(`{}`)
+	}
 	if validator := trackerValidator(kind); validator != nil {
 		if err := validator(kind, ref, raw); err != nil {
 			return TrackerConfig{}, err

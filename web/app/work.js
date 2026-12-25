@@ -21,7 +21,7 @@
   var PREFS_KEY = 'lab-ui-project-work';
   var READY_SHOWN = 10;
   var DAY = 86400000;
-  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub' };
+  var TRACKER_NAME = { none: 'No tracker', beads: 'Beads', files: 'Task files', github: 'GitHub', youtrack: 'YouTrack' };
   // The Work page's views: the mode stored in the preferences, and its name.
   var MODES = [['list', 'List'], ['board', 'Columns'], ['radar', 'Radar']];
 

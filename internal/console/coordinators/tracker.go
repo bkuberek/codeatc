@@ -51,13 +51,13 @@ func (in *projectInput) resolveTracker(p store.Project) error {
 		if ref == "" {
 			ref = protocol.BeadsOwnDatabase
 		}
-	case protocol.TrackerGitHub, protocol.TrackerLinear:
+	case protocol.TrackerGitHub, protocol.TrackerLinear, protocol.TrackerYouTrack:
 	case protocol.TrackerFiles:
 		if ref == "" {
 			return protocol.Invalid("tracker_ref: files needs a glob of task files, such as odd/tasks/*.md, or a table file")
 		}
 	default:
-		return protocol.Invalid("tracker_kind is none, beads, files or github")
+		return protocol.Invalid("tracker_kind is none, beads, files, github or youtrack")
 	}
 	if _, err := protocol.ValidateTracker(kind, ref, config); err != nil {
 		return protocol.Invalid("%s", err)
