@@ -22,15 +22,16 @@ The rule of the whole feature: **the console holds no tracker credential, calls 
 | `none` | NULL | `{}` | `^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$` | `lab/<issue>` |
 | `beads` | A database name on the Dolt server that the checkout's `.beads` names, or `.beads` for the checkout's own database | `state_map` | Beads IDs, as before | `lab/<issue>` |
 | `github` | `owner/repo` | `project`, `url`, `token_file`, `state_map` | `#123`, or `owner/repo#123` for another repository | `lab/issue-123` |
+| `youtrack` | Project short name, such as `PRJ` | `url`, `token_file`, `state_map` | `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,9}$` | `lab/prj-12` (lowercase ID) |
 | `files` | A glob relative to the home repository's checkout (`odd/tasks/*.md`), or one file in the table layout (`docs/development/ledger.md`) | `layout`, `columns`, `state_map` | The same pattern as `none` | `lab/<issue>` |
 
-`linear`, `youtrack` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
+`linear` and `jira` come in later phase E tasks ([proposal 0003](../proposals/0003-trackers-and-work.md#phasing)), each with a reader in `atcd` and a brief fragment. Shared migration 0031 widens the `CHECK` for all four API kinds; each reader enables and validates its kind in its own change; the reader interface below takes them without change.
 
 **`tracker_config`** is JSON, at most 16 KiB, validated in Go per kind (`protocol.ValidateTrackerConfig`), and holds only what the owner set:
 
 | Key | Kinds | Value |
 |---|---|---|
-| `state_map` | `beads`, `files`, `github` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
+| `state_map` | `beads`, `files`, `github`, `youtrack` | `{"<state as the tracker names it, in lowercase>": "<category>"}`, at most 64 entries, each key 1 to 64 bytes; a category is one of the seven of [The work item](#the-work-item). The owner's additions and overrides of the default mapping |
 | `layout` | `files` | `files` (one file per item, the default) or `table` (one file of tables) |
 | `root` | `files` | The slug of the repository or folder the reference is relative to, from release A6 ([folders.md](./folders.md#the-files-tracker)); absent: the home repository |
 | `columns` | `files`, `table` layout | `{"id", "state", "depends_on", "owner", "owner_heading"}`, each a column's header text (1 to 64 bytes), only when it differs from the default ([Task files](#task-files)); `owner_heading` is the heading of the [owner items'](#owner-items) table, `Waiting on the owner` by default |
@@ -50,6 +51,57 @@ Validation of a project change (the owner API, `400 invalid` naming the field):
 - A `tracker_config` that does not validate for the kind, or names a key of another kind; a `root` that is not a slug, or names neither a repository nor a folder of the project.
 - A `tracker_machine_id` that names no machine or a revoked one.
 - Changing the kind clears `tracker_config` unless the request names one.
+
+## YouTrack
+
+The `youtrack` reader implements proposal 0003's API tracker path. Settings takes the
+project short name, an instance URL, a token file path, the tracker machine, and state
+overrides. The instance URL must match the credential file on that machine; the
+console cannot redirect a token to a different destination. Selecting this tracker permits
+outbound HTTPS while the Work view is open. No database stores its credentials.
+
+`tracker_config.url` is an HTTPS instance URL. `tracker_config.token_file` names
+its credential file on the tracker machine. The file uses the shared API tracker
+credential format and HTTPS transport, is bound to the configured instance, and
+has mode 0600. The reader reloads the credential for each API request. Redirects are
+refused and credentials never appear in errors, logs, events, or console data.
+A permanent token acts as its account: use an account with read-only project
+permissions. The URL may include an instance context path, but no user
+information, query, fragment, or traversal.
+
+The reader uses GET `/api/issues` with explicit `fields`, `$top=100`, `$skip`, and
+`query=project: {PRJ} (#Unresolved or resolved date: <14 days ago> .. *) sort by: updated desc`.
+It advances by the actual page length until an empty page, rejecting repeated IDs,
+and reads at most 500 issues. Detail uses GET `/api/issues/<ID>` with description,
+validates the ID and project before requesting, and checks the returned project.
+Responses are bounded to 8 MiB per page; each read has the relay's 30-second deadline.
+Normal polling and refreshes are limited to once per 60 seconds for this kind.
+The reader uses the shared API snapshot adapter and needs no local checkout; an
+optional registered checkout still supplies local Git head information.
+A 429 returns `rate_limited`; later reads honor `Retry-After` (seconds or HTTP date,
+with a 60-second default). Other failures use `credential_refused`, `api_failed`,
+or `parse_failed`, keeping the last good snapshot through the existing relay.
+
+The `State` custom field supplies `state_label`. A normalized `state_map` override
+wins. Otherwise resolved bundle values map to `done`, except Won't fix, Duplicate,
+Obsolete, Canceled, and Cancelled map to `canceled`. Unresolved Submitted and Open
+map to `todo`, In Progress to `in_progress`, names containing review or verif to
+`in_review`, and names containing block or wait to `blocked`; others are `unknown`.
+Type and Assignee come from their custom fields, tags become labels, and named
+priorities map Show-stopper/Critical/Major/Normal/Minor to 0/1/2/3/4.
+
+Directed links use `sourceToTarget` for OUTWARD and `targetToSource` for INWARD.
+A `depends on` link contributes each unresolved target as a blocker, even outside
+the fetched project or page; a resolved target never blocks. A `subtask of` link
+supplies the parent. Inverse and unrelated links never block. Missing resolution
+information is conservatively unresolved. Ready means `todo` with no open blockers.
+List results omit descriptions; detail bodies and all metadata obey work item limits.
+
+The `tracker_youtrack.tmpl` brief tells the coordinator to find unresolved issues
+with no open dependencies, claim with its own YouTrack tools (In Progress and a
+comment naming the worker), launch with the issue ID and lowercase `lab/<id>`
+branch, and resolve only after merge. Workers report milestones with `atc_progress`.
+The read-only daemon credential is never a writer credential for agents.
 
 ## The work item
 
@@ -98,7 +150,7 @@ The console sends item/branch/repository hints in the work relay's `refresh` fra
 The console asks for reads with a relay of kind `work` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), as the pane view does:
 
 1. A browser opens a project's Work view (`GET /v1/projects/{project}/work/stream`). The console adds a `work` relay for the project to the tracker machine's desired state, unless one is open, and counts the viewer on it.
-2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
+2. `atcd` opens the relay socket, reads at once, then every **5 seconds** for local trackers or **60 seconds** for GitHub and YouTrack. It hashes each snapshot (SHA-256 of its JSON) and sends a `work_snapshot` frame only when the hash differs from the last one sent, so an unchanged tracker costs no traffic.
 3. The console keeps the latest snapshot in memory per project, joins sessions onto the items ([Sessions on an item](#sessions-on-an-item)) and sends it to the project's viewers as a server-sent event.
 4. **Refresh** in the view, and an `atc_progress` of a session of the project, send a `refresh` frame; `atcd` reads at once, at most once every 2 seconds per relay (a refresh inside the 2 seconds runs at its end).
 5. The console closes the relay 30 seconds after the last viewer leaves. Nobody looking means no read.
@@ -348,6 +400,7 @@ The project's [Settings page](./console-api.md#project-settings-page), `#/projec
 |---|---|
 | None | — |
 | Beads | Database: "This checkout's `.beads`" or "A database on the server" with its name; the tracker machine |
+| YouTrack | Instance URL; project short name; absolute token file path on the tracker machine; tracker machine; state overrides. Explain that this makes outbound HTTPS requests while viewed and requires a read-only account |
 | Task files | The layout (one file per item, or a table); the glob or the table file; for a table, the ID, state, depends-on and owner columns and the owner items' heading, each blank for the default; the tracker machine |
 
 - | `project` | `github` | Optional Projects v2 reference: `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>`. Without it, read the repository’s issues |
@@ -409,7 +462,7 @@ The console's Postgres is shared with other applications. This feature writes no
 
 | Concern | Rule |
 |---|---|
-| Credentials | None: Beads and task files need none. The console sends no credential and names no host |
+| Credentials | Beads and task files need none. YouTrack uses the shared host-bound token file on its tracker machine; the console receives no token |
 | What `atcd` runs | `bd` with the fixed vectors of [Beads](#beads), never `sql`, `serve` or a write, with `--readonly`; no shell. The reference and an item ID are validated against the patterns above before they reach a command line, and an ID never starts with `-` |
 | What `atcd` reads | Only files below the checkout that pass [the file reader](#the-file-reader)'s checks |
 | Untrusted text | Titles, labels, notes and bodies are attacker-influenced. Titles and labels render as text; bodies through `markdown.js`, without images or raw HTML |
@@ -432,5 +485,5 @@ Browser tests wait for the requested item and its owner request in the current s
 
 ## Deferred
 
-- GitHub, Linear and YouTrack (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.
+- Linear and Jira (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.
 - Editing items from the console.

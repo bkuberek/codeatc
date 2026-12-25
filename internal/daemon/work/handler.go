@@ -162,7 +162,7 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 		return NewReader(*item.Work, h.env)
 	}
 	interval := h.cfg.ReadEvery
-	if item.Work.Kind == protocol.TrackerGitHub && interval == ReadEvery {
+	if protocol.APITracker(item.Work.Kind) && interval == ReadEvery {
 		interval = time.Minute
 	}
 	Serve(ctx, conn, item.Work.Once, build, Timing{Every: interval, Now: h.host.Now})

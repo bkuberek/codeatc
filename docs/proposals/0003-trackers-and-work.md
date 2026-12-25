@@ -66,6 +66,9 @@ Read with `bd` 1.3.4 on this machine, against a disposable embedded database in 
 
 ### YouTrack
 
+Phase E3 specifies the implemented credential format, State mapping, dependency
+direction, paging, and brief in [work.md, YouTrack](../specs/work.md#youtrack).
+
 - **REST:** `GET /api/issues?query=project: <short name>&fields=idReadable,summary,updated,resolved,customFields(name,value(name,isResolved)),links(...)`. Fields are returned only when named in `fields`; `$top` pages (without it, the instance's export limit applies). The state is the `State` custom field, whose bundle values carry `isResolved`. Authentication is `Authorization: Bearer <permanent token>` ([issues with all values](https://www.jetbrains.com/help/youtrack/devportal/api-howto-get-issues-with-all-values.html), [custom fields](https://www.jetbrains.com/help/youtrack/devportal/api-concept-custom-fields.html)).
 - **MCP:** a remote server built into YouTrack since 2025.3, at `<instance>/mcp` over Streamable HTTP. OAuth per user (client registration by CIMD, which an administrator allows, or a manual client; no dynamic registration), or a permanent token with the YouTrack scope as a Bearer header. Read tools include `search_issues` (YouTrack query syntax), `get_issue`, `get_issue_comments` and `get_issue_fields_schema`; write tools include `update_issue`, `change_issue_assignee`, `add_issue_comment` and `link_issues`; `readOnlyTools=true` on the URL keeps only the read tools ([remote MCP server](https://www.jetbrains.com/help/youtrack/server/model-context-protocol-server.html), [2025.3 announcement](https://blog.jetbrains.com/youtrack/2025/10/youtrack-introduces-a-remote-mcp-server-and-new-apps/), [permanent tokens](https://www.jetbrains.com/help/youtrack/server/manage-permanent-token.html)).
 - A permanent token has one scope, YouTrack, never expires, and acts as its account, so a read-only reader needs an account whose permissions are read-only.
@@ -112,7 +115,7 @@ Added on 2026-12-23. The facts below are from Atlassian's documentation and deve
 | `files` | a glob relative to the home repository's checkout, such as `odd/tasks/*.md`, or one file in table form, such as `docs/development/ledger.md` | the file's stem, or the table's ID cell, with the same pattern as `none` | `lab/<issue>` |
 | `github` | `owner/repo`, optionally with a project: `owner/repo` plus `users/<login>/projects/<n>` or `orgs/<org>/projects/<n>` | `#123`, or `owner/repo#123` for another repository: `^([A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100})?#[1-9][0-9]{0,9}$` | `lab/issue-123` |
 | `linear` | the team key, such as `ENG`, optionally with a project | `ENG-123`: `^[A-Z][A-Z0-9]{0,9}-[1-9][0-9]{0,9}$` | `lab/eng-123` (Linear links a branch that holds the identifier) |
-| `youtrack` | the instance URL and the project's short name, such as `https://tracker.example.com` and `PRJ` | `PRJ-12`, the same pattern as Linear | `lab/prj-12` |
+| `youtrack` | the project's short name, such as `PRJ`; `tracker_config` holds the HTTPS instance URL and `token_file` | `PRJ-12`, the same pattern as Linear | `lab/prj-12` |
 | `jira` | the site URL and the project key, such as `https://example.atlassian.net` and `PRJ` | `PRJ-123`, the same pattern as Linear | `lab/prj-123` (Jira's development panel links a branch that holds the key) |
 
 `tracker_kind` keeps its column, and its `CHECK` widens in a migration. `tracker_ref` stays the one reference the brief names. What else a kind needs goes in a new `tracker_config` column, JSON validated in Go per kind ([Settings](#settings)), and `tracker_machine_id` names the machine whose `labd` reads ([Where the data comes from](#where-the-data-comes-from)).

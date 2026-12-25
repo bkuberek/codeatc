@@ -17,6 +17,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/work/files"
 	githubreader "github.com/bkuberek/codeatc/internal/daemon/work/github"
 	"github.com/bkuberek/codeatc/internal/daemon/work/remote"
+	"github.com/bkuberek/codeatc/internal/daemon/work/youtrack"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -96,6 +97,16 @@ func NewReader(read protocol.WorkRead, env Env) (Reader, error) {
 		reader, err := githubreader.New(read.Ref, config, githubreader.Env{Home: env.Rules.Home, Checkout: read.CheckoutPath, Environ: env.Environ, GhPath: env.GhPath, Query: env.GitHubQuery, HTTP: env.HTTP, Now: env.Now})
 		if err != nil {
 			return nil, err
+		}
+		return withHeads(AdaptAPIReader(reader), read), nil
+	case protocol.TrackerYouTrack:
+		transport := http.RoundTripper(nil)
+		if env.HTTP != nil {
+			transport = env.HTTP.Transport
+		}
+		reader, err := youtrack.New(read.Ref, youtrack.Config{URL: config.URL, TokenFile: config.TokenFile, StateMap: config.StateMap}, transport, nil, env.Now)
+		if err != nil {
+			return nil, readErr(protocol.CodeInvalid, "invalid YouTrack tracker settings")
 		}
 		return withHeads(AdaptAPIReader(reader), read), nil
 	case protocol.TrackerBeads:

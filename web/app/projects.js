@@ -514,7 +514,20 @@
   }
 
   function apiTrackerFields(p) {
-    return { github: githubTrackerFields(p) };
+    return { github: githubTrackerFields(p), youtrack: youtrackTrackerFields(p) };
+  }
+
+  function youtrackTrackerFields(p) {
+    var config = p.tracker_kind === 'youtrack' ? (p.tracker_config || {}) : {};
+    var project = h('input', { 'aria-label': 'YouTrack project', placeholder: 'PRJ', value: p.tracker_kind === 'youtrack' ? (p.tracker_ref || '') : '' });
+    var url = h('input', { 'aria-label': 'YouTrack instance URL', type: 'url', placeholder: 'https://tracker.example.com', value: config.url || '' });
+    var tokenFile = h('input', { 'aria-label': 'YouTrack token file', class: 'mono', placeholder: '/home/user/.config/atcd/trackers/youtrack.toml', value: config.token_file || '' });
+    return {
+      node: h('div', { class: 'tracker-youtrack' }, h('label', null, 'Project short name', project), h('label', null, 'Instance URL', url), h('label', null, 'Token file on the tracker machine', tokenFile),
+        h('p', { class: 'help', text: 'Connects to YouTrack over HTTPS while you view work. Use a permanent token of a read-only account in a host-bound 0600 credential file. The console never receives the token.' })),
+      ref: function () { return project.value.trim(); },
+      config: function () { return { url: url.value.trim(), token_file: tokenFile.value.trim() }; },
+    };
   }
 
   function trackerField(p, machines) {
@@ -523,7 +536,8 @@
     var apiGroups = apiTrackerFields(p);
     var kind = h('select', { 'aria-label': 'Tracker' },
       h('option', { value: 'none', text: 'None' }), h('option', { value: 'beads', text: 'Beads' }), h('option', { value: 'files', text: 'Task files' }),
-      h('option', { value: 'github', text: 'GitHub' }));
+      h('option', { value: 'github', text: 'GitHub' }),
+      h('option', { value: 'youtrack', text: 'YouTrack' }));
     kind.value = p.tracker_kind || 'none';
     var own = p.tracker_kind !== 'beads' || !p.tracker_ref || p.tracker_ref === '.beads';
     var beadsOwn = h('input', { type: 'radio', name: 'beads-db', id: 'beads-own', checked: own });
@@ -1156,7 +1170,7 @@
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
-          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : 'None'],
+          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
         ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([
