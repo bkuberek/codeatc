@@ -24,7 +24,7 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 	if err != nil {
 		return out, err
 	}
-	windows, err := m.st.LatestProviderWindows(ctx)
+	windows, err := m.st.CurrentProviderWindows(ctx)
 	if err != nil {
 		return out, err
 	}

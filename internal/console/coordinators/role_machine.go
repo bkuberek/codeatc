@@ -22,7 +22,7 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 	if err != nil {
 		return store.Machine{}, err
 	}
-	windows, err := m.st.LatestProviderWindows(ctx)
+	windows, err := m.st.CurrentProviderWindows(ctx)
 	if err != nil {
 		return store.Machine{}, err
 	}

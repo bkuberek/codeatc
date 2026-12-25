@@ -190,7 +190,7 @@ func (m *Module) launchesLastHour(ctx context.Context, projectID string) (int, e
 // checkCeiling refuses a launch when a subscription window of the provider on the machine's login is above the
 // project's ceiling. A reading past its reset is unknown, and does not refuse; no reading does not either.
 func (m *Module) checkCeiling(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, provider string) error {
-	windows, err := q.LatestProviderWindows(ctx)
+	windows, err := q.CurrentProviderWindows(ctx)
 	if err != nil {
 		return err
 	}

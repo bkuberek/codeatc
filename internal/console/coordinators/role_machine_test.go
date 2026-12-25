@@ -27,7 +27,7 @@ func (m *machine) roleProviderSignIn(provider, signIn string) {
 }
 
 func TestRoleChoosesEligibleMachine(t *testing.T) {
-	for _, tc := range []string{"headroom", "count roles", "subscription", "expired subscription", "tie", "signed out", "missing home feature", "memory", "allowed", "explicit", "other provider", "no eligible", "coordinator policy"} {
+	for _, tc := range []string{"headroom", "count roles", "subscription", "expired subscription", "tie", "signed out", "missing home feature", "memory", "allowed", "explicit", "other provider", "no eligible", "coordinator policy", "old subscription ceiling", "old subscription ranking", "manual subscription", "current subscription ceiling", "lost subscription", "unknown current subscription"} {
 		t.Run(tc, func(t *testing.T) {
 			r := newRig(t)
 			alpha, beta := r.machine("alpha", protocol.FeatureRoles), r.machine("beta", protocol.FeatureRoles)
@@ -61,6 +61,54 @@ func TestRoleChoosesEligibleMachine(t *testing.T) {
 				}
 				if tc == "subscription" {
 					want = beta.id
+				}
+			case "old subscription ceiling", "old subscription ranking", "manual subscription", "current subscription ceiling", "lost subscription", "unknown current subscription":
+				old, err := r.st.CreateSubscription(t.Context(), "claude", "Earlier login")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := r.st.DetectSubscription(t.Context(), alpha.id, "claude", strings.Repeat("ab", 32), "pro"); err != nil {
+					t.Fatal(err)
+				}
+				current, err := r.st.ResolveSubscription(t.Context(), alpha.id, "claude", strings.Repeat("ab", 32), "pro")
+				if err != nil {
+					t.Fatal(err)
+				}
+				oldPct, currentPct := 99.0, 10.0
+				if tc == "old subscription ranking" {
+					oldPct = 70
+				}
+				if tc == "manual subscription" {
+					if err := r.st.AssignSubscription(t.Context(), alpha.id, "claude", old.ID); err != nil {
+						t.Fatal(err)
+					}
+					oldPct, currentPct = 10, 99
+				}
+				if tc == "current subscription ceiling" {
+					oldPct, currentPct, want = 10, 99, beta.id
+				}
+				if tc == "lost subscription" {
+					if err := r.st.DetectSubscription(t.Context(), alpha.id, "claude", "", ""); err != nil {
+						t.Fatal(err)
+					}
+					want = beta.id
+				}
+				reset := r.clock.Now().UnixMilli() + 3600000
+				readings := []store.ProviderWindow{
+					{MachineID: alpha.id, SubscriptionID: &old.ID, UsedPct: oldPct},
+					{MachineID: alpha.id, SubscriptionID: current, UsedPct: currentPct},
+					{MachineID: beta.id, UsedPct: 20},
+				}
+				if tc == "unknown current subscription" {
+					readings = append(readings[:1], readings[2:]...)
+					want = beta.id
+				}
+				for i, reading := range readings {
+					reading.Provider, reading.WindowName, reading.Source = "claude", "weekly", store.SourceStatusline
+					reading.ObservedAt, reading.ResetsAt = r.clock.Now().UnixMilli()-60000+int64(i)*1000, &reset
+					if stored, err := r.st.RecordProviderWindow(t.Context(), reading); err != nil || !stored {
+						t.Fatalf("store reading: %t, %v", stored, err)
+					}
 				}
 			case "signed out":
 				alpha.roleProviderSignIn("claude", protocol.SignedOut)

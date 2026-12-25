@@ -158,3 +158,70 @@ func TestMissingSubscriptionSecretDoesNotReplaceExistingFingerprints(t *testing.
 		t.Fatal("missing secret was silently replaced")
 	}
 }
+
+func TestCurrentProviderWindowsFollowDetectionAndManualAssignment(t *testing.T) {
+	for _, provider := range []string{"claude", "codex"} {
+		t.Run(provider, func(t *testing.T) {
+			f := newFixture(t)
+			alpha := f.machine(t, "alpha")
+			beta := f.machine(t, "beta")
+			first, err := f.CreateSubscription(f.ctx, provider, "Earlier login")
+			if err != nil {
+				t.Fatal(err)
+			}
+			key := strings.Repeat("ab", 32)
+			if err := f.DetectSubscription(f.ctx, alpha.ID, provider, key, "pro"); err != nil {
+				t.Fatal(err)
+			}
+			current, err := f.ResolveSubscription(f.ctx, alpha.ID, provider, key, "pro")
+			if err != nil || current == nil {
+				t.Fatal("missing current subscription", err)
+			}
+			source := store.SourceStatusline
+			if provider == "codex" {
+				source = store.SourceCodexTokenCount
+			}
+			for i, reading := range []store.ProviderWindow{
+				{MachineID: alpha.ID, SubscriptionID: &first.ID, UsedPct: 99},
+				{MachineID: alpha.ID, SubscriptionID: current, UsedPct: 10},
+				{MachineID: alpha.ID, UsedPct: 90},
+				{MachineID: beta.ID, UsedPct: 20},
+			} {
+				reading.Provider, reading.WindowName, reading.Source = provider, "weekly", source
+				reading.ObservedAt = f.ms() + int64(i)*60000
+				if stored, err := f.RecordProviderWindow(f.ctx, reading); err != nil || !stored {
+					t.Fatalf("store reading: %t, %v", stored, err)
+				}
+			}
+			check := func(want float64) {
+				t.Helper()
+				rows, err := f.CurrentProviderWindows(f.ctx)
+				if err != nil || len(rows) != 2 {
+					t.Fatalf("current windows: %+v, %v", rows, err)
+				}
+				for _, row := range rows {
+					if row.MachineID == alpha.ID && row.UsedPct != want || row.MachineID == beta.ID && row.UsedPct != 20 {
+						t.Fatalf("wrong current window: %+v", row)
+					}
+				}
+			}
+			check(10)
+			if err := f.AssignSubscription(f.ctx, alpha.ID, provider, first.ID); err != nil {
+				t.Fatal(err)
+			}
+			check(99)
+			if err := f.AssignSubscription(f.ctx, alpha.ID, provider, ""); err != nil {
+				t.Fatal(err)
+			}
+			check(10)
+			if err := f.DetectSubscription(f.ctx, alpha.ID, provider, "", ""); err != nil {
+				t.Fatal(err)
+			}
+			check(90)
+			history, err := f.LatestProviderWindows(f.ctx)
+			if err != nil || len(history) != 4 {
+				t.Fatalf("historical windows changed: %+v, %v", history, err)
+			}
+		})
+	}
+}

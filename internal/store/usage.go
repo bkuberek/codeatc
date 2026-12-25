@@ -171,13 +171,26 @@ ON CONFLICT DO NOTHING`,
 	return tag.RowsAffected() == 1, nil
 }
 
-// LatestProviderWindows returns the newest reading per provider, window and
-// machine.
+// LatestProviderWindows returns the newest reading per provider, window, machine,
+// and historical subscription, for Usage views.
 func (q *Queries) LatestProviderWindows(ctx context.Context) ([]ProviderWindow, error) {
 	return queryAll[ProviderWindow](ctx, q.db, `
 SELECT `+providerWindowCols+` FROM (
   SELECT pw.*, row_number() OVER (PARTITION BY provider, window_name, machine_id, subscription_id ORDER BY observed_at DESC) AS rn
   FROM provider_windows pw
+) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
+}
+
+// CurrentProviderWindows returns readings only for each machine's effective current
+// subscription. A missing detection or assignment matches only unattributed rows.
+// Historical readings stay available through LatestProviderWindows.
+func (q *Queries) CurrentProviderWindows(ctx context.Context) ([]ProviderWindow, error) {
+	return queryAll[ProviderWindow](ctx, q.db, `
+SELECT `+providerWindowCols+` FROM (
+  SELECT pw.*, row_number() OVER (PARTITION BY pw.provider, pw.window_name, pw.machine_id ORDER BY pw.observed_at DESC) AS rn
+  FROM provider_windows pw
+  LEFT JOIN machine_subscriptions ms ON ms.machine_id = pw.machine_id AND ms.provider = pw.provider
+  WHERE pw.subscription_id IS NOT DISTINCT FROM coalesce(ms.override_id, ms.detected_id)
 ) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
 }
 
