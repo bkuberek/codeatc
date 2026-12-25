@@ -156,7 +156,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		},
 		Limits: protocol.ProjectLimits{
 			MaxWorkers: p.MaxWorkers, Machines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
-			LaunchesPerHour: p.LaunchesPerHour, MemoryFloorBytes: consoleSettings.MemoryFloorBytes, WorkersPerMachine: map[string]int{},
+			LaunchesPerHour: p.LaunchesPerHour, StopIdleWorkersAfterMinutes: p.StopIdleWorkersAfterMinutes, MemoryFloorBytes: consoleSettings.MemoryFloorBytes, WorkersPerMachine: map[string]int{},
 		},
 	}
 	if p.CoordinatorMachineID != nil {

@@ -85,6 +85,8 @@ Nested session rows carry nullable `parent_lane_id` and `parent_handle`. The par
 
 ## Settings
 
+The project Settings page includes **Stop idle workers after**, in minutes, under Limits and machines. The project create, read, and PATCH field `stop_idle_workers_after_minutes` is an integer from 0 to 10080, defaults to 30, and uses 0 for off. Help explains that the console warns the coordinator before stopping an idle worker, and excludes standing roles. See [Idle-worker safeguard](./coordinators.md#idle-worker-safeguard).
+
 The runtime settings of [data-model.md](./data-model.md#settings), which the owner changes in the Settings page with no restart. The bootstrap settings of the environment are shown, never changed, here.
 
 | Route | Does |
