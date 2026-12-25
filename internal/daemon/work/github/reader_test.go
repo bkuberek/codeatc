@@ -96,6 +96,31 @@ func TestRepositoryRecordedGraphQL(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+func TestRepositoryStateOverridesControlReadiness(t *testing.T) {
+	for _, state := range []string{protocol.WorkBacklog, protocol.WorkBlocked, protocol.WorkTodo} {
+		t.Run(state, func(t *testing.T) {
+			r := reader(t, "example/repo", protocol.TrackerConfig{StateMap: map[string]string{"open": state, "closed": protocol.WorkTodo}}, func(_ context.Context, q string, v map[string]any, out any) error {
+				return replay(t, q, v, out)
+			})
+			snap, err := r.Snapshot(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range snap.Items {
+				if item.StateLabel == "open" && item.State != state {
+					t.Fatalf("%s: state=%s, want %s", item.ID, item.State, state)
+				}
+				if item.ID == "#1" && item.Ready != (state == protocol.WorkTodo) {
+					t.Fatalf("%s: ready=%v for state %s", item.ID, item.Ready, state)
+				}
+				if item.StateLabel == "closed" && !protocol.Closed(item.State) {
+					t.Fatalf("closed issue reopened by override: %s", item.ID)
+				}
+			}
+		})
+	}
+}
+
 func TestProjectsMappingOptionsAndQualifiedIDs(t *testing.T) {
 	for _, ref := range []string{"example/repo", "orgs/example/projects/1", "users/example/projects/1"} {
 		config := protocol.TrackerConfig{StateMap: map[string]string{"waiting": "blocked", "done": "todo"}}

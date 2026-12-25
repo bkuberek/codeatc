@@ -334,6 +334,9 @@ func (r *Reader) item(node issue, label string) (protocol.WorkItem, bool) {
 		if len(node.Assignees.Nodes) > 0 {
 			item.State = protocol.WorkInProgress
 		}
+		if state := r.config.StateMap[item.StateLabel]; state != "" {
+			item.State = state
+		}
 	}
 	if node.State == "CLOSED" {
 		item.State, item.StateLabel = protocol.WorkDone, "closed"
