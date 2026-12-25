@@ -241,7 +241,7 @@ func TestLoadConfigRefusesWhatCannotRunAndNeverEchoesAValue(t *testing.T) {
 		{"nothing set", func(v map[string]string) { clear(v) }, []string{console.EnvDatabaseURL, console.EnvOwnerTokenHash, console.EnvOwnerLogin}},
 		{"an unknown mode", func(v map[string]string) { v[console.EnvMode] = "cluster" }, []string{console.EnvMode}},
 		{"an unknown access provider", func(v map[string]string) { v[console.EnvAccess] = "vpn" }, []string{console.EnvAccess}},
-		{"proxy-header access, which is not in this release", func(v map[string]string) { v[console.EnvAccess] = "proxy-header" }, []string{console.EnvAccess, "proxy header provider, which is not in this release"}},
+		{"proxy-header access without configuration", func(v map[string]string) { v[console.EnvAccess] = "proxy-header" }, []string{console.EnvProxyIdentityHeader, console.EnvProxyTrustedAddresses}},
 		{"local access on a tailnet name", func(v map[string]string) { v[console.EnvAccess] = "local" }, []string{console.EnvBaseURL, "loopback"}},
 		{"local access on another port", func(v map[string]string) {
 			v[console.EnvAccess], v[console.EnvBaseURL] = "local", "http://codeatc.localhost:9000"
