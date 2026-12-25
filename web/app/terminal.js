@@ -93,7 +93,7 @@
     var paneLink = UI.action('a', { class: 'btn small', href: '/#/sessions/' + encodeURIComponent(lane) + '/pane', text: 'Pane' });
     host.appendChild(h('div', { class: 'term-bar' },
       backLink, title, h('span', { class: 'grow' }), status,
-      selectButton, clearButton, modeButton, reconnectButton,
+      selectButton, modeButton, reconnectButton,
       paneLink));
     host.appendChild(termEl);
     host.appendChild(keysEl);
@@ -777,6 +777,7 @@
 
     API.sessionDetail(lane).then(function (r) {
       session = r.session;
+      if (session.clear_input === true) modeButton.before(clearButton);
       loadMachine(session.machine_id);
       backLink.setAttribute('href', '/' + U.sessionHref(session));
       paneLink.setAttribute('href', '/' + U.sessionPaneHref(session));

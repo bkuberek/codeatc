@@ -88,10 +88,14 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 	return v
 }
 
+// ClearInputEnabled is the release switch; enable only after X6 review completes.
+const ClearInputEnabled = false
+
 // SessionView is a session as the owner API shows it. Unreachable, Stalled and Freshness are derived on read, and
 // none of them is stored (architecture.md, "Sessions and identifiers"). It leaves out the launch spec, which holds
 // the opening prompt.
 type SessionView struct {
+	ClearInput        bool    `json:"clear_input"`
 	ParentLaneID      *string `json:"parent_lane_id"`
 	ParentHandle      *string `json:"parent_handle"`
 	LaneID            string  `json:"lane_id"`
@@ -188,6 +192,7 @@ func (v *SessionView) withContext(use store.ContextUse, ok bool) {
 // sessionView derives the view of a session on its machine at nowMs.
 func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionView {
 	v := SessionView{
+		ClearInput:   ClearInputEnabled,
 		ParentLaneID: s.ParentLaneID,
 		LaneID:       s.LaneID, Handle: s.Handle, MachineID: s.MachineID, MachineName: machine.Name, ProjectID: s.ProjectID,
 		Provider: s.Provider, Kind: s.Kind, Role: s.Role, State: s.State, StateReason: s.StateReason,
