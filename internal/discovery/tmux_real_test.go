@@ -32,7 +32,7 @@ func TestMain(m *testing.M) {
 		}
 		return
 	}
-	if os.Getenv(fakeAgentEnv) == "codex-child" {
+	if os.Getenv(fakeAgentEnv) == "codex-child" || os.Getenv(fakeAgentEnv) == "codex-rollout" {
 		lock, err := os.OpenFile(os.Getenv("ATC_FAKE_CODEX_LOCK"), os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
 			os.Exit(1)
@@ -41,6 +41,7 @@ func TestMain(m *testing.M) {
 		if err := os.WriteFile(os.Getenv("ATC_FAKE_CODEX_PID"), []byte(strconv.Itoa(os.Getpid())), 0o600); err != nil {
 			os.Exit(1)
 		}
+		_, _ = os.Stdout.WriteString("• Working (esc to interrupt)\n")
 		time.Sleep(10 * time.Minute)
 		return
 	}

@@ -178,7 +178,7 @@ func TestDerivationRules(t *testing.T) {
 		reason     string
 		hasRequest bool
 	}{
-		{"no task events yet", nil, codex.StateIdle, "turn_finished", false},
+		{"no task events yet", nil, "", "", false},
 		{"turn running", []string{ev("01", "task_started")}, codex.StateWorking, "turn_started", false},
 		{"turn finished", []string{ev("01", "task_started"), ev("02", "task_complete")}, codex.StateIdle, "turn_finished", false},
 		{"second turn running", []string{ev("01", "task_started"), ev("02", "task_complete"), ev("03", "task_started")}, codex.StateWorking, "turn_started", false},

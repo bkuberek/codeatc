@@ -1,0 +1,16 @@
+{"timestamp":"2025-11-08T16:00:00Z","type":"session_meta","payload":{"id":"11111111-2222-4333-8444-555555555555","cwd":"/home/user/example/repo","cli_version":"0.172.0","source":"cli"}}
+{"timestamp":"2025-11-08T16:01:00Z","type":"event_msg","payload":{"type":"task_started","turn_id":"turn-a"}}
+{"timestamp":"2025-11-08T16:02:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-a"}}
+{"timestamp":"2025-11-08T16:03:00Z","type":"turn_context","payload":{"turn_id":"turn-b","model":"example-model","effort":"high"}}
+{"timestamp":"2025-11-08T16:04:00Z","type":"response_item","payload":{"type":"custom_tool_call","call_id":"call-a"}}
+{"timestamp":"2025-11-08T16:05:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-a"}}
+{"timestamp":"2025-11-08T16:06:00Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-a"}}
+{"timestamp":"2025-11-08T16:07:00Z","type":"event_msg","payload":{"type":"token_count","info":null}}
+{"timestamp":"2025-11-08T16:08:00Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"turn-b"}}
+{"timestamp":"2025-11-08T16:09:00Z","type":"response_item","payload":{"type":"custom_tool_call_output","call_id":"call-a"}}
+{"timestamp":"2025-11-08T16:10:00Z","type":"event_msg","payload":{"type":"item_completed","turn_id":"turn-b","item":{"type":"UserMessage"}}}
+{"timestamp":"2025-11-08T16:11:00Z","type":"turn_context","payload":{"turn_id":"turn-b","model":"example-model"}}
+{"timestamp":"2025-11-08T16:12:00Z","type":"response_item","payload":{"type":"function_call","call_id":"call-b"}}
+{"timestamp":"2025-11-08T16:13:00Z","type":"event_msg","payload":{"type":"task_complete"}}
+{"timestamp":"2025-11-08T16:14:00Z","type":"event_msg","payload":{"type":"agent_reasoning"}}
+{"timestamp":"2025-11-08T16:15:00Z","type":"event_msg","payload":{"type":"turn_aborted"}}
