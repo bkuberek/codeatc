@@ -189,8 +189,8 @@ func (q *Queries) CurrentProviderWindows(ctx context.Context) ([]ProviderWindow,
 SELECT `+providerWindowCols+` FROM (
   SELECT pw.*, row_number() OVER (PARTITION BY pw.provider, pw.window_name, pw.machine_id ORDER BY pw.observed_at DESC) AS rn
   FROM provider_windows pw
-  LEFT JOIN machine_subscriptions ms ON ms.machine_id = pw.machine_id AND ms.provider = pw.provider
-  WHERE pw.subscription_id IS NOT DISTINCT FROM coalesce(ms.override_id, ms.detected_id)
+  LEFT JOIN machine_subscriptions msub ON msub.machine_id = pw.machine_id AND msub.provider = pw.provider
+  WHERE pw.subscription_id IS NOT DISTINCT FROM coalesce(msub.override_id, msub.detected_id)
 ) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
 }
 

@@ -22,7 +22,7 @@ func EmptyCommandPrompt(screen string) bool {
 	return ok && input == ""
 }
 
-var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:ms|s|m|h)(?:[[:space:]]|$)`)
+var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:[m]s|s|m|h)(?:[[:space:]]|$)`)
 
 var commandNormalMode = regexp.MustCompile(`(?m)(?:^|[[:space:]])(?:-- NORMAL --|\[NORMAL\]|NORMAL)(?:$|[[:space:]])`)
 
