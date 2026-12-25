@@ -443,7 +443,7 @@
     var blips = [], byId = {}, order = [];
     var state = {};
     var itemRows = Object.create(null), selectedRow = null;
-    var active = '', hover = '', touchMode = false;
+    var active = '', hover = '', pinned = false, touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
     var col = {}, transmissions = [], seenRadio = new Map(), radioTimer = null, handsOff = false;
 
@@ -830,18 +830,19 @@
     function activeId() { return hover || active; }
     function optionId(b) { return 'radar-opt-' + hash32(b.id).toString(36) + '-' + order.indexOf(b); }
 
-    function select(id, fromKeyboard) {
+    function select(id, pin) {
       active = id || '';
+      pinned = !!active && !!pin;
       var b = byId[active];
+      options.querySelectorAll('[aria-selected="true"]').forEach(function (o) { o.setAttribute('aria-selected', 'false'); });
       if (b) {
         box.setAttribute('aria-activedescendant', b.optionId);
-        options.querySelectorAll('[aria-selected="true"]').forEach(function (o) { o.setAttribute('aria-selected', 'false'); });
         var o = root.document.getElementById(b.optionId);
         if (o) o.setAttribute('aria-selected', 'true');
       } else {
         box.removeAttribute('aria-activedescendant');
       }
-      if (fromKeyboard) hover = '';
+      if (pin) hover = '';
       showCard();
       redraw();
     }
@@ -918,7 +919,7 @@
     }
     function selectItem(e) {
       var row = e.target.closest('.radar-item');
-      if (!row || !itemsList.contains(row) || (e.type === 'pointerover' && row.contains(e.relatedTarget))) return;
+      if (!row || !itemsList.contains(row) || (e.type === 'pointerover' && (pinned || row.contains(e.relatedTarget)))) return;
       select(row.getAttribute('data-blip'), true);
     }
     itemsList.addEventListener('pointerover', selectItem);
@@ -944,24 +945,22 @@
     function open(b) { if (b && opts.onOpen) opts.onOpen(b); else if (b && b.href) root.location.hash = b.href.replace(/^#/, ''); }
 
     canvas.addEventListener('pointermove', function (e) {
-      if (e.pointerType !== 'mouse') return;
+      if (e.pointerType !== 'mouse' || pinned) return;
       var p = local(e), b = nearest(p.x, p.y, 14);
       var id = b ? b.id : '';
       canvas.style.cursor = b ? 'pointer' : '';
-      if (id !== hover) { hover = id; if (id) select(id, false); else { showCard(); redraw(); } }
+      if (id !== hover) { hover = id; select(id, false); }
     });
     canvas.addEventListener('pointerleave', function (e) {
-      if (e.pointerType !== 'mouse' || !hover) return;
-      hover = ''; showCard(); redraw();
+      if (e.pointerType !== 'mouse' || pinned) return;
+      hover = ''; select('', false);
     });
-    // A mouse opens the session it clicks; a touch selects first, and the card's Open opens it.
+    // A click pins the card on mouse and touch alike. Only Open or Enter opens the selected blip.
     canvas.addEventListener('click', function (e) {
       var p = local(e);
       var touch = touchMode;
       var b = nearest(p.x, p.y, touch ? 24 : 14);
-      if (!touch && b) { open(b); return; }
-      if (touch && b && b.id === active) { open(b); return; }
-      select(b ? b.id : '', false);
+      select(b ? b.id : '', true);
     });
     canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; });
 
@@ -980,7 +979,7 @@
         case 'End': next = order[order.length - 1]; break;
         // Enter opens on its release, so that the rest of the key does not reach what the opening shows (a dialog's
         // first button would take it and close the dialog).
-        case 'Enter': case ' ': if (byId[active]) { e.preventDefault(); pressed = active; } return;
+        case 'Enter': if (byId[active]) { e.preventDefault(); pressed = active; } return;
         case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
         case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
@@ -990,7 +989,7 @@
     });
     var pressed = '';
     box.addEventListener('keyup', function (e) {
-      if ((e.key === 'Enter' || e.key === ' ') && pressed && pressed === active && byId[pressed]) { e.preventDefault(); var b = byId[pressed]; pressed = ''; open(b); }
+      if (e.key === 'Enter' && pressed && pressed === active && byId[pressed]) { e.preventDefault(); var b = byId[pressed]; pressed = ''; open(b); }
       else pressed = '';
     });
     box.addEventListener('focus', function () { if (!active && order.length && !touchMode) select(order[0].id, true); });
@@ -1020,7 +1019,7 @@
         b.optionId = optionId(b);
         options.appendChild(h('div', { id: b.optionId, role: 'option', 'aria-selected': b.id === active ? 'true' : 'false', class: 'sr-only', text: b.text || b.label }));
       });
-      if (active && !byId[active]) active = '';
+      if (active && !byId[active]) { active = ''; pinned = false; }
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';

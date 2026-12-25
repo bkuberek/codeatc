@@ -390,7 +390,7 @@
         h('li', null, h('span', { class: 'rl-shape rl-circle', 'aria-hidden': 'true' }), 'Claude Code'),
         h('li', null, h('span', { class: 'rl-shape rl-diamond', 'aria-hidden': 'true' }), 'Codex'),
         h('li', null, h('span', { class: 'rl-shape rl-ring', 'aria-hidden': 'true' }), 'Ring: the project\u2019s colour')),
-      h('p', { class: 'note', text: 'Hover or select a blip for its card; click or press Enter to open it. Arrow keys move between sessions.' }));
+      h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions.' }));
   }
 
   // --- the table ---

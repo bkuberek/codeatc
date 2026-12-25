@@ -831,7 +831,7 @@
           h('li', null, h('span', { class: 'rl-shape rl-ring rl-white', 'aria-hidden': 'true' }), 'A session works on it'),
           h('li', null, h('span', { class: 'rl-shape rl-square', 'aria-hidden': 'true' }), 'An owner item: a decision only you can make'),
           h('li', null, h('span', { class: 'rl-mark rl-claude', 'aria-hidden': 'true' }), h('span', { class: 'rl-mark rl-codex', 'aria-hidden': 'true' }), 'Its sessions: Claude Code, Codex')),
-        h('p', { class: 'note', text: 'Hover or select an item for its card; click or press Enter for its sheet. Arrow keys move between items.' }));
+        h('p', { class: 'note', text: 'Hover over an item for its card; click to pin it, then use Open or Enter for its sheet. Arrow keys move between items.' }));
     }
 
     var itemsHost = h('div');
