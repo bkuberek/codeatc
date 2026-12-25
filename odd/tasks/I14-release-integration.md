@@ -12,7 +12,11 @@ Repository-mode GitHub state overrides apply to both assigned and unassigned ope
 
 GitHub uses `gh auth token` only for local credential retrieval. All API traffic uses the shared transport so redirects, environment proxies, request deadlines, and response limits are identical for both credential sources. Credential output uses a writer without promoted buffer interfaces and cancels on overflow.
 
+Linear combines its reset headers before applying the common 5-second minimum and 1-hour maximum backoff.
+
 ## Tests
+
+Linear regression cases reproduce unbounded one-second and one-day delays before the fix; the reader tests pass with the final delay bounded for Retry-After and millisecond reset headers.
 
 The repository-state regression fails before the fix for backlog, blocked, and todo overrides. The GitHub reader tests pass after the fix. GitHub and shared transport tests with the race detector cover fixed credential lookup arguments, immediate output-overflow cancellation, redirect refusal, response cutoff, and request deadlines.
 

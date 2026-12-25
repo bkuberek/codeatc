@@ -120,5 +120,11 @@ func retryTime(h http.Header, now time.Time) time.Time {
 	if !retry.After(now) {
 		retry = now.Add(time.Minute)
 	}
+	if minimum := now.Add(5 * time.Second); retry.Before(minimum) {
+		return minimum
+	}
+	if maximum := now.Add(time.Hour); retry.After(maximum) {
+		return maximum
+	}
 	return retry
 }

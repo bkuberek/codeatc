@@ -105,6 +105,10 @@ func TestResetHeadersAndFallback(t *testing.T) {
 		seconds int
 	}{
 		{nil, 60}, {http.Header{"Retry-After": []string{"-1"}}, 60},
+		{http.Header{"Retry-After": []string{"1"}}, 5},
+		{http.Header{"Retry-After": []string{"86400"}}, 3600},
+		{http.Header{"X-Ratelimit-Requests-Reset": []string{fmt.Sprint(clock.Add(24 * time.Hour).UnixMilli())}}, 3600},
+		{http.Header{"X-Ratelimit-Requests-Reset": []string{fmt.Sprint(clock.Add(time.Second).UnixMilli())}}, 5},
 		{http.Header{"Retry-After": []string{clock.Add(30 * time.Second).Format(http.TimeFormat)}}, 30},
 		{http.Header{"X-Ratelimit-Requests-Reset": []string{fmt.Sprint(clock.Add(90 * time.Second).UnixMilli())}, "Retry-After": []string{"10"}}, 90},
 	} {
