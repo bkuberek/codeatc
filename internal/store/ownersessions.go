@@ -53,9 +53,20 @@ SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expi
 	if now-s.LastSeenAt < OwnerSeenEvery.Milliseconds() {
 		return s, nil
 	}
-	s, err = queryOne[OwnerSession](ctx, q.db, `
+	err = q.atomic(ctx, func(q *Queries) error {
+		// Authentication is usually a read. When a stamp is due, join SQLite's
+		// writer queue instead of competing with successive daemon uploads.
+		now := q.nowMs()
+		s, err = queryOne[OwnerSession](ctx, q.db, `
+SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expires_at > $2 FOR UPDATE`, tokenDigest, now)
+		if err != nil || now-s.LastSeenAt < OwnerSeenEvery.Milliseconds() {
+			return err
+		}
+		s, err = queryOne[OwnerSession](ctx, q.db, `
 UPDATE owner_sessions SET last_seen_at = $2 WHERE token_digest = $1 AND expires_at > $2
 RETURNING `+ownerSessionCols, tokenDigest, now)
+		return err
+	})
 	if err != nil {
 		return OwnerSession{}, fmt.Errorf("store: owner session: %w", err)
 	}

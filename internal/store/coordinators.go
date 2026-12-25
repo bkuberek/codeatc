@@ -10,7 +10,9 @@ import (
 // desired state, and a kill switch changes which messages and launches each
 // machine is offered.
 func (q *Queries) BumpAllDesiredRevs(ctx context.Context) error {
-	return q.bumpAllDesiredRevs(ctx)
+	return q.atomic(ctx, func(q *Queries) error {
+		return q.bumpAllDesiredRevs(ctx)
+	})
 }
 
 func (q *Queries) bumpAllDesiredRevs(ctx context.Context) error {
