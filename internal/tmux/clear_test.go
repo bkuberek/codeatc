@@ -195,3 +195,22 @@ func TestClearRequiresComposerFrame(t *testing.T) {
 		}
 	}
 }
+
+func TestClearPartialFirstLineKeepsExactWords(t *testing.T) {
+	view := commandPromptFixture(t, "live-claude-first-line.ansi")
+	stopped := errors.New("key delivery stopped")
+	clears := 0
+	removed, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return view, nil }, func(_ context.Context, keys ...string) error {
+		if keys[0] == "C-u" {
+			clears++
+			if clears == 2 {
+				return stopped
+			}
+			view = strings.Replace(view, "first line one", "", 1)
+		}
+		return nil
+	})
+	if removed != "first line one" || !errors.Is(err, stopped) || !errors.Is(err, tmux.ErrCommandInput) {
+		t.Fatalf("removed=%q err=%v", removed, err)
+	}
+}

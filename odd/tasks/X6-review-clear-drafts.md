@@ -1,6 +1,6 @@
 # X6 Clear cursor tails and multiline drafts
 
-Branch `fix/v13-review`. Spec: [terminal.md](../../docs/specs/terminal.md#clear-input).
+Branches `fix/v13-review` and `fix/v13-review2`. Spec: [terminal.md](../../docs/specs/terminal.md#clear-input).
 
 ## Scope
 
@@ -21,3 +21,7 @@ Affected tmux, protocol, daemon terminal, console terminal, and CLI suites pass 
 A temporary Go harness called the production ClearInput against a disposable tmux server with temporary homes and dummy credentials. Claude Code 2.1.353 cleared a two-line draft with the cursor on line one and returned both lines with a newline. Its model dialog and queued connection-retry turn received no keys. The retry capture includes an update notice between the active spinner and input box. Codex 0.172.0 was installed, rather than the reviewer's 0.179.0: its folder-trust dialog received no keys, and its multiline draft hid the idle footer and was safely refused without keys. Styled captures with placeholder paths are in `internal/tmux/testdata/command-prompts/live-*.ansi`. All live agents and their tmux server were stopped.
 
 The targeted tmux and nested-session regression tests pass with race detection. All 289 JavaScript tests pass, and golangci-lint 2.15.0 reports no issues.
+
+## Release validation
+
+The complete affected race suites pass on SQLite and PostgreSQL 16 in tmpfs. The full PostgreSQL Go suite passes. The final enabled CLI/MCP, console, coordinator, tmux and desktop/phone browser checks pass. A partial first-line failure returns exactly `first line one`, preserving its spaces. All 289 JavaScript tests and golangci-lint pass. The existing release switch is enabled for v0.14.0 in a separate commit; the main X6 record documents the unrelated full-browser failures and their focused retries.
