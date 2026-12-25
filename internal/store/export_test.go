@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -368,3 +369,32 @@ func tidy(lines []string) []string {
 
 // CopyOrder is the order db copy writes the tables in.
 var CopyOrder = copyOrder
+
+// OwnerRefreshAdmission observes transaction admission after the initial session
+// read. Only that read uses the underlying context, so database/sql's own Done
+// calls cannot signal admission early. Production query and queue code is unchanged.
+func (s *Store) OwnerRefreshAdmission(ctx context.Context) (context.Context, <-chan struct{}) {
+	c := &ownerAdmissionContext{Context: ctx, entered: make(chan struct{})}
+	s.db = ownerAdmissionDB{dbtx: s.db}
+	return c, c.entered
+}
+
+type ownerAdmissionContext struct {
+	context.Context
+	once    sync.Once
+	entered chan struct{}
+}
+
+func (c *ownerAdmissionContext) Done() <-chan struct{} {
+	c.once.Do(func() { close(c.entered) })
+	return c.Context.Done()
+}
+
+type ownerAdmissionDB struct{ dbtx }
+
+func (d ownerAdmissionDB) Query(ctx context.Context, query string, args ...any) (*rows, error) {
+	if c, ok := ctx.(*ownerAdmissionContext); ok {
+		ctx = c.Context
+	}
+	return d.dbtx.Query(ctx, query, args...)
+}

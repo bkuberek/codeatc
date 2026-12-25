@@ -1,7 +1,12 @@
 package store_test
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -67,6 +72,148 @@ func TestPauseWritesWaitForSQLiteWriter(t *testing.T) {
 				}
 			case <-time.After(5 * time.Second):
 				t.Fatal("pause write did not complete after the writer committed")
+			}
+		})
+	}
+}
+
+// The admission context signals after the initial read, when the refresh reaches
+// the writer queue (SQLite) or begins its lock-taking transaction (Postgres).
+func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
+	for _, name := range []string{"expiry", "deletion", "competing refresh", "cancellation"} {
+		t.Run(name, func(t *testing.T) {
+			clock := storetest.NewClock(t0)
+			var updates atomic.Int32
+			st := storetest.New(t, store.WithClock(clock.Now), store.WithMaxConns(3),
+				store.WithQueryHook(func(_ context.Context, query string, _ []any) {
+					if strings.Contains(query, "UPDATE owner_sessions SET last_seen_at") {
+						updates.Add(1)
+					}
+				}))
+			ctx := t.Context()
+			created, err := st.CreateOwnerSession(ctx, "digest", owner, time.Hour)
+			if err != nil {
+				t.Fatal(err)
+			}
+			clock.Advance(store.OwnerSeenEvery)
+			base, cancel := context.WithCancel(ctx)
+			defer cancel()
+			refreshCtx, admitted := st.OwnerRefreshAdmission(base)
+			held := make(chan struct{})
+			mutate := make(chan struct{})
+			changed := make(chan error, 1)
+			release := make(chan struct{})
+			writer := make(chan error, 1)
+			var once sync.Once
+			releaseWriter := func() { once.Do(func() { close(release) }) }
+			go func() {
+				writer <- st.InTx(ctx, func(tx *store.Tx) error {
+					close(held)
+					select {
+					case <-mutate:
+					case <-release:
+						return nil
+					}
+					var err error
+					switch name {
+					case "expiry":
+						clock.Advance(time.Hour - store.OwnerSeenEvery)
+					case "deletion":
+						err = tx.DeleteOwnerSession(ctx, "digest")
+					case "competing refresh":
+						clock.Advance(time.Second)
+						_, err = tx.TouchOwnerSession(ctx, "digest")
+						// The waiter must return the competing stamp rather than either its
+						// stale pre-queue time or its newer post-queue time.
+						clock.Advance(time.Second)
+					}
+					changed <- err
+					<-release
+					return err
+				})
+			}()
+			<-held
+			defer func() {
+				releaseWriter()
+				if err := <-writer; err != nil {
+					t.Error(err)
+				}
+			}()
+			type outcome struct {
+				session store.OwnerSession
+				err     error
+			}
+			result := make(chan outcome, 1)
+			go func() {
+				session, err := st.TouchOwnerSession(refreshCtx, "digest")
+				result <- outcome{session, err}
+			}()
+			select {
+			case <-admitted:
+			case got := <-result:
+				t.Fatalf("refresh returned before admission: %v", got.err)
+			case <-time.After(5 * time.Second):
+				t.Fatal("refresh did not reach writer admission")
+			}
+			close(mutate)
+			if err := <-changed; err != nil {
+				t.Fatal(err)
+			}
+			if name == "cancellation" {
+				cancel()
+				// Keep the other writer active until the cancellation has returned.
+				select {
+				case got := <-result:
+					if !errors.Is(got.err, context.Canceled) {
+						t.Fatalf("refresh = %v, want context.Canceled", got.err)
+					}
+				case <-time.After(5 * time.Second):
+					t.Fatal("cancellation waited for the active writer")
+				}
+				releaseWriter()
+				// A subsequent transaction is a barrier before inspecting persisted state.
+				if err := st.InTx(ctx, func(tx *store.Tx) error {
+					n, err := tx.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at <> %d", created.LastSeenAt))
+					if err != nil {
+						return err
+					}
+					if n != 0 {
+						return fmt.Errorf("canceled refresh changed %d stamps", n)
+					}
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if got := updates.Load(); got != 0 {
+					t.Fatalf("canceled refresh issued %d updates", got)
+				}
+				return
+			}
+			releaseWriter()
+			var got outcome
+			select {
+			case got = <-result:
+			case <-time.After(5 * time.Second):
+				t.Fatal("refresh did not finish after writer release")
+			}
+			if name == "competing refresh" {
+				want := t0.Add(store.OwnerSeenEvery + time.Second).UnixMilli()
+				if got.err != nil || got.session.LastSeenAt != want {
+					t.Fatalf("refresh = %+v, %v; want stamp %d", got.session, got.err, want)
+				}
+				if n := updates.Load(); n != 1 {
+					t.Fatalf("refreshes issued %d updates, want only the competing update", n)
+				}
+				if n, err := st.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at = %d", want)); err != nil || n != 1 {
+					t.Fatalf("persisted competing stamps = %d, %v; want 1", n, err)
+				}
+			} else {
+				if !errors.Is(got.err, store.ErrNotFound) {
+					t.Fatalf("refresh = %v, want ErrNotFound", got.err)
+				}
+				if n := updates.Load(); n != 0 {
+					t.Fatalf("invalid session issued %d updates", n)
+				}
 			}
 		})
 	}

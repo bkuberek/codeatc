@@ -22,8 +22,19 @@ Use the existing atomic write mechanism for both mutations. Once a timestamp ref
 
 The contention regressions use a real SQLite file and two pooled connections: one holds a write transaction, and the other has no busy wait. Before the fix, both mutations return `SQLITE_BUSY`; after the fix, they wait until the transaction commits and succeed.
 
+## Queued refresh regression coverage
+
+Add focused regressions for the owner-session rechecks introduced by this fix, on both SQLite and Postgres. An active write transaction remains open while the refresh completes its initial session read and reaches writer admission. Channels then order expiry at the lifetime boundary, deletion, a competing timestamp refresh, or cancellation before releasing that writer. A test-only observer gives the initial query its ordinary cancellation context and signals when the subsequent transaction checks cancellation, so admission cannot be signaled before the initial read completes. No sleeps synchronize these cases; timeouts only bound failures.
+
+Expiry and deletion must return `ErrNotFound` without an update. The competing refresh advances the clock before and after its stamp; the waiter must return and retain that stamp, with exactly one update across both refreshes. Cancellation must return `context.Canceled` while the active writer is still held, issue no timestamp update, and leave the persisted stamp unchanged after a subsequent transaction. Query hooks count updates so an unnecessary duplicate update fails even if it stores the same value.
+
+The security spec now requires this backend coverage. No production code changed: the regressions exercise the existing implementation without exposing a production bug.
+
 ## Tests
 
+- The queued refresh follow-up passes `go test -count=3 -race ./internal/store` on SQLite and on disposable Postgres 16 in tmpfs, with Go running under a temporary home directory.
+- The follow-up passes `mise x golangci-lint@2.15.0 -- make lint` with zero issues and `node --test web/app/*.test.js` with 296 passing tests.
+- Pre-commit and post-commit `make hygiene` pass for the follow-up.
 - The original loaded demo reproduced the pause 503 failure.
 - The fixed demo passed under the race detector with `GOMAXPROCS=2`, one-CPU affinity inherited by its child processes, and one competing CPU-bound process. It became ready in about 123 seconds and completed cleanly in about 141 seconds. One pause attempt still exceeded the request deadline under this artificial CPU restriction; the existing idempotent retry then succeeded, rather than exhausting its retry window on writer-lock failures.
 - An additional run with two overlapping CPU load processes exhausted the existing three-minute readiness budget. The controlled single-loader rerun above passed; the readiness budget was not extended.
