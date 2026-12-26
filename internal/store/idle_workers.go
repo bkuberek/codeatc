@@ -41,7 +41,7 @@ func (q *Queries) SuperviseIdleWorkers(ctx context.Context) (bool, error) {
    JOIN sessions c ON c.lane_id = p.coordinator_lane_id
    WHERE NOT $1 AND NOT p.paused AND p.archived_at IS NULL AND p.autonomy <> 'manual'
    AND p.stop_idle_workers_after_minutes > 0
-   AND s.kind = 'managed' AND s.role NOT IN ('coordinator', 'driven')
+   AND `+launchedSQL("s")+` AND s.role NOT IN ('coordinator', 'driven')
    AND s.lane_id <> c.lane_id AND s.coordinator_lane_id = c.lane_id
    AND c.state NOT IN ('pending', 'ended') AND c.stop_requested_at IS NULL
    AND s.state = 'idle' AND s.stop_requested_at IS NULL
@@ -148,7 +148,9 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 	if q.nowMs()-*w.GraceSince < IdleWorkerGrace.Milliseconds() {
 		return false, nil
 	}
-	_, changed, err := q.RequestStop(ctx, s.LaneID, StopRequest{Mode: StopGraceful, By: SystemActor, IdleStateAt: s.StateAt, KeepWorktree: true})
+	_, changed, err := q.RequestStop(ctx, s.LaneID, StopRequest{
+		Mode: StopGraceful, By: SystemActor, IdleStateAt: s.StateAt, KeepWorktree: true, ObservedConfirmed: s.Kind == KindObserved,
+	})
 	if err != nil {
 		return false, err
 	}

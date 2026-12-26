@@ -583,15 +583,21 @@ func (q *Queries) StopProjectWorkers(ctx context.Context, projectID, by string) 
 		}
 		// The project's on-demand role sessions stop with its workers; its standing roles run on, as its coordinator
 		// does (roles.md, "Autonomy and kill switches").
-		workers, err := queryAll[laneRef](ctx, q.db, `SELECT lane_id FROM sessions
-			WHERE project_id = $1 AND kind = 'managed' AND state <> 'ended'
-			  AND (role = 'worker' OR role IN (SELECT slug FROM project_roles WHERE project_id = $1 AND lifecycle = 'on_demand'))
-			ORDER BY created_at`, projectID)
+		// A worker the console adopted after it ended its managed lane while the process ran is one of them
+		// (launchedSQL): a switch that missed it would leave a worker running.
+		workers, err := queryAll[struct {
+			LaneID string `db:"lane_id"`
+			Kind   string `db:"kind"`
+		}](ctx, q.db, `SELECT s.lane_id, s.kind FROM sessions s
+			WHERE s.project_id = $1 AND `+launchedSQL("s")+` AND s.state <> 'ended'
+			  AND (s.role = 'worker' OR s.role IN (SELECT slug FROM project_roles WHERE project_id = $1 AND lifecycle = 'on_demand'))
+			ORDER BY s.created_at`, projectID)
 		if err != nil {
 			return fmt.Errorf("store: stop project workers: %w", err)
 		}
 		for _, w := range workers {
-			if _, _, err := q.RequestStop(ctx, w.LaneID, StopRequest{Mode: StopGraceful, By: OwnerActor(by)}); err != nil {
+			stop := StopRequest{Mode: StopGraceful, By: OwnerActor(by), ObservedConfirmed: w.Kind == KindObserved}
+			if _, _, err := q.RequestStop(ctx, w.LaneID, stop); err != nil {
 				return err
 			}
 			lanes = append(lanes, w.LaneID)

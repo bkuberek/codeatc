@@ -35,6 +35,11 @@ type testFiltered struct {
 	decisions map[testProcessIdentity]environmentObservation
 }
 
+// TestProcessEnv marks the processes of a test run. tmuxtest sets it in the environment of every test binary that
+// owns a tmux server, so the servers it starts, their panes and every agent in them inherit it, whatever their
+// executable or socket (session-discovery.md, "Test process isolation").
+const TestProcessEnv = "ATC_TEST_PROCESS"
+
 func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 	table, err := s.Source.Table(ctx)
 	if err != nil {
@@ -50,6 +55,12 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 	defer s.mu.Unlock()
 	next := map[testProcessIdentity]environmentObservation{}
 	excluded := map[int]bool{}
+	exclude := func(pid int) {
+		excluded[pid] = true
+		for _, child := range table.Descendants(pid) {
+			excluded[child] = true
+		}
+	}
 	for _, p := range table.All() {
 		if p.Comm != "claude" && p.Comm != "codex" && p.Comm != "node" {
 			continue
@@ -69,10 +80,7 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 		}
 		next[key] = observation
 		if observation.test {
-			excluded[p.PID] = true
-			for _, pid := range table.Descendants(p.PID) {
-				excluded[pid] = true
-			}
+			exclude(p.PID)
 		}
 	}
 	s.decisions = next
@@ -90,7 +98,7 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 // KERN_PROCARGS2 provide them; spaces and newlines belong to values.
 func TestEnvironment(environment string) bool {
 	for _, entry := range strings.Split(environment, "\x00") {
-		if strings.HasPrefix(entry, "ATC_FAKE_AGENT=") {
+		if strings.HasPrefix(entry, "ATC_FAKE_AGENT=") || entry == TestProcessEnv+"=1" {
 			return true
 		}
 		if tmux, ok := strings.CutPrefix(entry, "TMUX="); ok {

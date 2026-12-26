@@ -38,7 +38,8 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 		return err
 	}
 	if req.Clear {
-		cleared, err := m.term.ClearInput(ctx, target.LaneID, false)
+		// commandTarget let the caller clear it: an adopted worker's launch stands for the owner's confirmation.
+		cleared, err := m.term.ClearInput(ctx, target.LaneID, target.Kind == store.KindObserved)
 		if err != nil {
 			return err
 		}
@@ -62,7 +63,7 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 	if err := m.st.InvalidateIdleWorker(ctx, target.LaneID); err != nil {
 		return err
 	}
-	if err := m.term.Type(ctx, target.LaneID, protocol.PaneInput{Command: true, Text: text, Enter: true}, false); err != nil {
+	if err := m.term.Type(ctx, target.LaneID, protocol.PaneInput{Command: true, Text: text, Enter: true}, target.Kind == store.KindObserved); err != nil {
 		return err
 	}
 	if command == protocol.CommandRename {
@@ -153,7 +154,7 @@ func (m *Module) typingTarget(ctx context.Context, machine store.Machine, epoch 
 }
 
 // commandTarget is the session a coordinator's command goes to, when it may: a live worker the console launched for
-// a coordinator of the same project. The coordinator itself, the owner's sessions (observed ones, and those the
+// a coordinator of the same project, or the observed session its process became when the console ended its lane. The coordinator itself, the owner's sessions (observed ones, and those the
 // owner launched) and other projects' sessions are refused.
 func (m *Module) commandTarget(ctx context.Context, coordinator store.Session, p store.Project, laneID string) (store.Session, error) {
 	target, err := m.st.GetSession(ctx, laneID)
@@ -165,12 +166,18 @@ func (m *Module) commandTarget(ctx context.Context, coordinator store.Session, p
 	case target.LaneID == coordinator.LaneID:
 		return target, protocol.NewError(protocol.CodeForbidden, "a coordinator sends commands to its workers, not to itself")
 	}
-	launchedRole, err := m.launchedRoleSession(ctx, coordinator, p, target)
+	// A worker the console adopted after it ended the worker's managed lane while the process ran is still the
+	// launch's: the rule reads the launch (launchOf).
+	launch, err := m.launchOf(ctx, target)
 	if err != nil {
 		return target, err
 	}
-	if deref(target.ProjectID) != p.ID || target.Kind != store.KindManaged || target.CoordinatorLaneID == nil ||
-		target.Role != store.RoleWorker && !launchedRole {
+	launchedRole, err := m.launchedRoleSession(ctx, coordinator, p, launch)
+	if err != nil {
+		return target, err
+	}
+	if deref(target.ProjectID) != p.ID || deref(launch.ProjectID) != p.ID || launch.Kind != store.KindManaged ||
+		launch.CoordinatorLaneID == nil || launch.Role != store.RoleWorker && !launchedRole {
 		return target, protocol.NewError(protocol.CodeForbidden,
 			"a coordinator sends commands only to the workers coordinators launched for its project, %s, and the on-demand role sessions it launched", p.Slug)
 	}
