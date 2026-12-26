@@ -21,6 +21,7 @@ import (
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 
+	"github.com/bkuberek/codeatc/internal/console/logins"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -31,7 +32,8 @@ const gib = 1 << 30
 func gibibytes(n float64) int64 { return int64(n * gib) }
 
 // healthReport is a healthy Linux machine's report, as atcd sends it: 16 cores, 64 GiB with 38.4 GiB available, swap
-// a little used, pressures, 12 days up, a home volume 81% free and three agent sessions. tweak changes it.
+// a little used, pressures, 12 days up, a home volume 81% free, both provider CLIs signed in (their cards on the
+// Subscriptions panel) and three agent sessions. tweak changes it.
 func healthReport(tweak func(*protocol.ResourceReport)) protocol.ResourceReport {
 	r := protocol.ResourceReport{
 		IntervalMs: 10000,
@@ -48,6 +50,10 @@ func healthReport(tweak func(*protocol.ResourceReport)) protocol.ResourceReport 
 			},
 			Volumes: []protocol.Volume{{Path: "/home/user", Roles: []string{protocol.VolumeRoleHome, protocol.VolumeRoleWorktrees},
 				FreeBytes: 812_000_000_000, TotalBytes: 1_000_000_000_000}},
+		},
+		Providers: []protocol.ProviderInfo{
+			{Provider: protocol.ProviderClaude, Present: true, Version: "2.1.353", SignIn: protocol.SignedIn, CheckedAgeMs: new(int64(90_000))},
+			{Provider: protocol.ProviderCodex, Present: true, Version: "0.172.0", SignIn: protocol.SignedIn, CheckedAgeMs: new(int64(90_000))},
 		},
 		SessionsRunning: 3,
 		Capacity:        protocol.Capacity{Available: true, Reasons: []string{}},
@@ -129,11 +135,14 @@ func (w *statsWorld) machineRequests(mark int, id string) int {
 }
 
 // TestTheMachineHealthInABrowser proves the Health panel and the Machines list's health (console-api.md, "Health in
-// the UI") at a desk's and a phone's size in both schemes. With ATC_BROWSER_SHOTS set it keeps a screenshot of each.
+// the UI") at a desk's and a phone's size in both schemes, and that beta's page keeps the Health panel first, then
+// Details, then the Subscriptions panel (console-api.md, "Subscriptions in the UI"). With ATC_BROWSER_SHOTS set it
+// keeps a screenshot of each, the machine's whole page among them.
 func TestTheMachineHealthInABrowser(t *testing.T) {
 	path := chromium(t)
-	w := newMetricsWorld(t)
+	w := newMetricsWorld(t, logins.New())
 	alpha, beta, gamma := w.machineNamed("alpha"), w.machineNamed("beta"), w.machineNamed("gamma")
+	w.seedAccounts(beta)
 	w.seedHealth(map[string]store.Machine{"alpha": alpha, "beta": beta, "gamma": gamma}, map[string]protocol.ResourceReport{
 		"alpha": healthReport(nil),
 		"beta": healthReport(func(r *protocol.ResourceReport) {
@@ -207,7 +216,15 @@ func TestTheMachineHealthInABrowser(t *testing.T) {
 					}
 					read(`window.scrollTo(0, 0), 'ok'`)
 					waitFor(`window.scrollY === 0`)
+					// The tab bar is fixed to the bottom of the viewport, so a capture of the whole page would draw it over
+					// the middle of the page: it is hidden for the shot, once its fade has ended.
+					tabbar := func(v string) {
+						read(`document.querySelectorAll('.tabbar').forEach(function (e) { e.style.visibility = '` + v + `'; }), 'ok'`)
+					}
+					tabbar("hidden")
+					waitFor(`[].every.call(document.querySelectorAll('.tabbar'), function (e) { return getComputedStyle(e).visibility === 'hidden'; })`)
 					png, err := chromedp.Run(ctx, chromedp.FullScreenshot(90))
+					tabbar("")
 					if err == nil {
 						err = os.WriteFile(filepath.Join(shots, fmt.Sprintf("health-%s-%s-%s.png", name, size.name, scheme)), png, 0o644)
 					}
@@ -281,8 +298,14 @@ func TestTheMachineHealthInABrowser(t *testing.T) {
 				}
 				waitFor(`document.querySelector('.health-panel .health-charts .chart canvas, .health-panel .health-charts .chart .uplot')`)
 				waitFor(`document.querySelector('.stats-panel .stat-value') && !/^…$/.test(document.querySelector('.stats-panel .stat-value').textContent)`)
+				waitFor(`document.querySelectorAll('.accounts-panel .account-card[data-provider]').length === 2`)
 				if read(`String(document.querySelector('.panel') === document.querySelector('.health-panel'))`) != "true" {
 					t.Error("the Health panel is not the first panel of the page")
+				}
+				const pageOrder = `[].filter.call(document.querySelectorAll('section.panel'), function (p) { return !p.parentElement.closest('.panel'); })
+					.slice(0, 3).map(function (p) { return p.classList.contains('health-panel') ? 'Health' : p.querySelector('h2').textContent; }).join('|')`
+				if got := read(pageOrder); got != "Health|Details|Subscriptions" {
+					t.Errorf("the page opens with %q, want Health|Details|Subscriptions", got)
 				}
 				if got := read(`document.querySelector('.health-head .badge').textContent`); got != "warning" {
 					t.Errorf("the panel's badge = %q", got)
@@ -326,6 +349,10 @@ func TestTheMachineHealthInABrowser(t *testing.T) {
 					time.Sleep(100 * time.Millisecond)
 				}
 				waitFor(`document.querySelector('.health-panel') === window.__panel && document.querySelector('.health-charts .chart') === window.__chart`)
+				waitFor(`document.querySelectorAll('.accounts-panel .account-card[data-provider]').length === 2`)
+				if got := read(pageOrder); got != "Health|Details|Subscriptions" {
+					t.Errorf("after a refresh the page opens with %q, want Health|Details|Subscriptions", got)
+				}
 				if got := w.ringRequests(mark, beta.ID); got != 1 {
 					t.Errorf("%d ring requests after a refresh, want 1", got)
 				}

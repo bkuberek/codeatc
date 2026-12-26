@@ -57,7 +57,8 @@ func newStatsWorld(t *testing.T) *statsWorld {
 }
 
 // newMetricsWorld is a console in local access with the metrics, web UI and the other modules, and nothing seeded.
-func newMetricsWorld(t *testing.T) *statsWorld {
+// extra are modules added to those, as newWorld takes them.
+func newMetricsWorld(t *testing.T, extra ...console.Module) *statsWorld {
 	t.Helper()
 	url := storetest.DatabaseURL(t)
 	st, err := store.Open(t.Context(), url, store.WithMaxConns(4))
@@ -86,7 +87,7 @@ func newMetricsWorld(t *testing.T) *statsWorld {
 	term := terminal.New()
 	msgs := messaging.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), webui.New()))
+		console.WithModules(append([]console.Module{metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), webui.New()}, extra...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
