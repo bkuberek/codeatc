@@ -9,6 +9,12 @@ import (
 	"time"
 )
 
+// ErrEnvironmentPending is the read of an environment that is not in place yet: a process in the middle of execve.
+// Linux names the new program in comm before the new environment exists, and /proc/<pid>/environ reads empty until it
+// does. It decides nothing: the filter holds the provider out of the scan and reads it again on the next one, so a
+// test agent caught in that window is never taken for a real one (session-discovery.md, "Test process isolation").
+var ErrEnvironmentPending = errors.New("the process's environment is not in place yet")
+
 // Production excludes test providers without changing the process source used by
 // launch management or explicitly supplied integration fixtures.
 func Production() Source { return &testFiltered{Source: System()} }
@@ -74,6 +80,10 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 				observation, err = combined.environment(ctx, p.PID)
 			} else {
 				observation.test, err = reader.TestProcess(ctx, p.PID)
+			}
+			if errors.Is(err, ErrEnvironmentPending) {
+				exclude(p.PID)
+				continue
 			}
 			if err != nil {
 				continue
