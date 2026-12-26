@@ -56,11 +56,7 @@ func readMemory(ctx context.Context) (memoryReading, error) {
 // readCPU reads the CPU ticks of the Mach host and answers the busy share since the previous call; absent on the first
 // call.
 func readCPU(_ context.Context, st *cpuState) (*float64, error) {
-	ticks, err := hostCPUTicks()
-	if err != nil {
-		return nil, err
-	}
-	return st.stepMod32(ticks.times()), nil
+	return st.stepMach(hostCPUTicks)
 }
 
 // readPressures answers none: macOS has only the memory level.

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 )
@@ -74,5 +75,44 @@ func TestReadCPUIsCheap(t *testing.T) {
 	// loaded machine and the race detector.
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("10 calls took %v", elapsed)
+	}
+}
+
+func TestHostStatisticsWritesIntoHeapMemory(t *testing.T) {
+	// host_statistics gets the addresses of the ticks and of their count as integers. Both live on the heap, which
+	// never moves, so the addresses stay good however the goroutine's stack grows during the call.
+	allocs := testing.AllocsPerRun(20, func() {
+		if _, err := hostCPUTicks(); err != nil {
+			t.Fatalf("host_statistics: %v", err)
+		}
+	})
+	if allocs != 2 {
+		t.Fatalf("hostCPUTicks makes %v allocations, want 2: the ticks and their count on the heap", allocs)
+	}
+}
+
+func TestConcurrentReadsOfTheCPUStayInRange(t *testing.T) {
+	const workers, perWorker = 16, 50
+	var st cpuState
+	errs := make(chan error, workers)
+	for range workers {
+		go func() {
+			for range perWorker {
+				share, err := readCPU(context.Background(), &st)
+				if err == nil && share != nil && (*share < 0 || *share > 100) {
+					err = fmt.Errorf("share %v is outside 0 to 100", *share)
+				}
+				if err != nil {
+					errs <- err
+					return
+				}
+			}
+			errs <- nil
+		}()
+	}
+	for range workers {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
 	}
 }

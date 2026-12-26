@@ -21,9 +21,11 @@ var (
 	hostStatisticsTrampolineAddr uintptr
 )
 
-// syscall6 calls a libSystem function with up to six arguments; the runtime implements it.
+// syscall6 calls a libSystem function with up to six arguments; the runtime implements it. With uintptrescapes, what
+// a pointer argument points to lives on the heap, which never moves, so the address stays good for the whole call.
 //
 //go:linkname syscall6 syscall.syscall6
+//go:uintptrescapes
 func syscall6(fn, a1, a2, a3, a4, a5, a6 uintptr) (r1, r2 uintptr, err syscall.Errno)
 
 const (

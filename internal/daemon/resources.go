@@ -149,17 +149,24 @@ func (c *cpuState) step(next cpuTimes) *float64 {
 	return c.stepLocked(next)
 }
 
-// stepMod32 stores a reading of counters that wrap at 2^32, as Mach's do, and answers as step does. Each counter is
-// carried on from the previous reading, so a wrap between two readings counts as the ticks it took; two readings
-// less than 2^32 ticks apart, which a heartbeat interval always is, give the right share.
-func (c *cpuState) stepMod32(busy, total uint32) *float64 {
+// stepMach takes a reading of Mach's CPU ticks with read and answers as step does; an error of read stores nothing.
+// read runs under the state's lock, so concurrent callers store their readings in the order they took them: an older
+// reading stored after a newer one would look like a wrap of every counter. The counters wrap at 2^32, and each is
+// carried on from the previous reading, so a wrap between two readings counts as the ticks it took; two readings less
+// than 2^32 ticks apart, which a heartbeat interval always is, give the right share.
+func (c *cpuState) stepMach(read func() (machCPUTicks, error)) (*float64, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	ticks, err := read()
+	if err != nil {
+		return nil, err
+	}
+	busy, total := ticks.times()
 	next := cpuTimes{busy: uint64(busy), total: uint64(total)}
 	if c.prev != nil {
 		next = cpuTimes{busy: carry32(c.prev.busy, busy), total: carry32(c.prev.total, total)}
 	}
-	return c.stepLocked(next)
+	return c.stepLocked(next), nil
 }
 
 // carry32 is the 64-bit value of a counter that wraps at 2^32: prev is its previous 64-bit value and next its new
