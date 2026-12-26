@@ -151,10 +151,13 @@ func (s markedSource) TestProcess(_ context.Context, pid int) (bool, error) {
 
 func TestTheTestRunMarkerIsTestProvenance(t *testing.T) {
 	for environment, want := range map[string]bool{
-		TestProcessEnv + "=1\x00":                        true,
-		"HOME=/home/user\x00" + TestProcessEnv + "=\x00": true,
-		"OTHER_" + TestProcessEnv + "=1\x00":             false,
-		"PROMPT=" + TestProcessEnv + "=1\x00":            false,
+		TestProcessEnv + "=1\x00":                         true,
+		"HOME=/home/user\x00" + TestProcessEnv + "=1\x00": true,
+		TestProcessEnv + "=\x00":                          false,
+		TestProcessEnv + "=0\x00":                         false,
+		TestProcessEnv + "=10\x00":                        false,
+		"OTHER_" + TestProcessEnv + "=1\x00":              false,
+		"PROMPT=" + TestProcessEnv + "=1\x00":             false,
 	} {
 		if got := TestEnvironment(environment); got != want {
 			t.Errorf("TestEnvironment(%q) = %v, want %v", environment, got, want)

@@ -98,7 +98,7 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 // KERN_PROCARGS2 provide them; spaces and newlines belong to values.
 func TestEnvironment(environment string) bool {
 	for _, entry := range strings.Split(environment, "\x00") {
-		if strings.HasPrefix(entry, "ATC_FAKE_AGENT=") || strings.HasPrefix(entry, TestProcessEnv+"=") {
+		if strings.HasPrefix(entry, "ATC_FAKE_AGENT=") || entry == TestProcessEnv+"=1" {
 			return true
 		}
 		if tmux, ok := strings.CutPrefix(entry, "TMUX="); ok {

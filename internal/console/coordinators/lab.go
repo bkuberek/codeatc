@@ -317,7 +317,9 @@ func (m *Module) postLabStop(w http.ResponseWriter, r *http.Request, machine sto
 
 // launchOf is the launch a session descends from: the session itself, or, for an observed session, the managed lane
 // that the console ended as gone while its process ran and whose process it adopted (worker-protocol.md,
-// "Heartbeat"). A session with no launch is returned as it is, and the rules that read the launch refuse it.
+// "Heartbeat"), while the session still holds that lane's role and coordinator: one the owner gave another role, or
+// released, is the owner's now. A session with no launch is returned as it is, and the rules that read the launch
+// refuse it.
 func (m *Module) launchOf(ctx context.Context, s store.Session) (store.Session, error) {
 	if s.Kind != store.KindObserved {
 		return s, nil
@@ -328,6 +330,8 @@ func (m *Module) launchOf(ctx context.Context, s store.Session) (store.Session, 
 		return s, nil
 	case err != nil:
 		return s, err
+	case s.Role != launch.Role || deref(s.CoordinatorLaneID) != deref(launch.CoordinatorLaneID):
+		return s, nil
 	}
 	return launch, nil
 }

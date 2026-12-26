@@ -279,7 +279,7 @@ func (a *applier) launchedOwnership(ctx context.Context, tx *store.Tx, ended sto
 // discover starts the observed session of a row no lane owns. The process of a managed lane the console ended
 // keeps that lane's project, which a managed row does not carry, and its name when the row has none; its handle
 // derives from the lane's, which the ended lane keeps, so it takes the first free suffix. It keeps the launch's
-// ownership too (launchedOwnership).
+// ownership too (launchedOwnership), and so does a process discovered again whose launch the lineage names.
 func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.SessionRow, ended *store.Session) (store.Session, error) {
 	project, err := a.knownProject(ctx, tx, row.ProjectID)
 	if err != nil {
@@ -293,6 +293,17 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		project = *parent.ProjectID
 	}
 
+	if (ended == nil || ended.LaneID == "") && row.PID > 0 {
+		// A process with a launch's lineage (an adopted worker whose observed lane the absence rule ended, seen
+		// again) keeps the launch's ownership as the first adoption did.
+		launch, err := tx.FindLaunchOfProcess(ctx, a.machine.ID, row.Provider, row.PID, row.ProcessStartedAt)
+		switch {
+		case err == nil:
+			ended = &launch
+		case !errors.Is(err, store.ErrNotFound):
+			return store.Session{}, err
+		}
+	}
 	var handle, role, coordinator string
 	if ended != nil && ended.LaneID != "" {
 		if role, coordinator, err = a.launchedOwnership(ctx, tx, *ended); err != nil {

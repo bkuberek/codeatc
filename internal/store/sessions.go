@@ -187,18 +187,25 @@ func (q *Queries) FindLiveSessionByProcess(ctx context.Context, machineID string
 // while the process ran, and the adopted session stays the launch's (worker-protocol.md, "Heartbeat"). Retention
 // keeps an ended lane 400 days, longer than any process lives.
 func lineageOf(l, s string) string {
-	return l + ".machine_id = " + s + ".machine_id AND " + l + ".pid = " + s + ".pid AND " +
-		l + ".process_started_at = " + s + ".process_started_at AND " + l + ".provider = " + s + ".provider AND " +
+	return lineageMatch(l, s+".machine_id", s+".pid", s+".process_started_at", s+".provider", s+".created_at", s+".lane_id")
+}
+
+// lineageMatch is lineageOf with each part of the descendant given as an SQL expression: a column or a parameter.
+func lineageMatch(l, machine, pid, start, provider, created, lane string) string {
+	return l + ".machine_id = " + machine + " AND " + l + ".pid = " + pid + " AND " +
+		l + ".process_started_at = " + start + " AND " + l + ".provider = " + provider + " AND " +
 		l + ".kind = 'managed' AND " + l + ".state = 'ended' AND " + l + ".end_reason IN ('process_gone', 'exited') AND " +
-		l + ".stop_requested_at IS NULL AND " + l + ".created_at <= " + s + ".created_at AND " + l + ".lane_id <> " + s + ".lane_id"
+		l + ".stop_requested_at IS NULL AND " + l + ".created_at <= " + created + " AND " + l + ".lane_id <> " + lane
 }
 
 // launchedSQL is the condition that the session aliased s is a launch's: managed, or the observed session the
-// console adopted from a managed lane it ended while the process ran. The kill switches, the idle-worker stop and
-// a coordinator's commands select their workers with it (coordinators.md, "How the console applies this").
+// console adopted from a managed lane it ended while the process ran, while it still holds that lane's role and
+// coordinator (the owner can give it another role, or release it). The kill switches and the idle-worker stop select
+// their workers with it (coordinators.md, "How the console applies this").
 func launchedSQL(s string) string {
 	return "(" + s + ".kind = 'managed' OR (" + s + ".kind = 'observed' AND EXISTS (SELECT 1 FROM sessions lineage WHERE " +
-		lineageOf("lineage", s) + ")))"
+		lineageOf("lineage", s) + " AND lineage.role = " + s + ".role" +
+		" AND coalesce(lineage.coordinator_lane_id, '') = coalesce(" + s + ".coordinator_lane_id, ''))))"
 }
 
 // FindLaunchLineage returns the managed lane an observed session descends from (lineageOf), the newest when there
@@ -210,6 +217,15 @@ func (q *Queries) FindLaunchLineage(ctx context.Context, s Session) (Session, er
 	return queryOne[Session](ctx, q.db, `SELECT `+prefixed("lineage", sessionCols)+` FROM sessions lineage JOIN sessions s ON s.lane_id = $1
 		WHERE `+lineageOf("lineage", "s")+`
 		ORDER BY lineage.ended_at DESC, lineage.lane_id DESC LIMIT 1`, s.LaneID)
+}
+
+// FindLaunchOfProcess returns the managed lane a process about to be discovered descends from, as FindLaunchLineage
+// does for a session: the console discovers an adopted worker again with its launch's ownership after the absence
+// rule ended its observed lane (worker-protocol.md, "Heartbeat"). ErrNotFound when there is none.
+func (q *Queries) FindLaunchOfProcess(ctx context.Context, machineID, provider string, pid int, startedAt int64) (Session, error) {
+	return queryOne[Session](ctx, q.db, `SELECT `+prefixed("lineage", sessionCols)+` FROM sessions lineage
+		WHERE `+lineageMatch("lineage", "$1", "$2", "$3", "$4", "$5", "''")+`
+		ORDER BY lineage.ended_at DESC, lineage.lane_id DESC LIMIT 1`, machineID, pid, startedAt, provider, q.nowMs())
 }
 
 // ListGenerations returns a lane's generations, oldest first.

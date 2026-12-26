@@ -177,3 +177,53 @@ func TestAReportOfAStepTheMessagePassedIsNoRefusal(t *testing.T) {
 		t.Errorf("a refusal after the reply was taken: %+v", reply.Rejected)
 	}
 }
+
+// An adopted worker whose observed lane the absence rule ended while its process ran comes back, as any process no
+// lane owns does, under a new lane, and that lane keeps the launch's role and coordinator: the kill switches and the
+// idle-worker safeguard, which select by role, would miss a driven one.
+func TestAnAdoptedWorkerSeenAgainKeepsTheLaunchsOwnership(t *testing.T) {
+	h := newHarness(t)
+	d := h.joined("alpha")
+	worker, row := startedClaude(h, d)
+	if _, _, err := h.st.EndSession(h.ctx(), worker.LaneID, store.EndParams{Reason: store.EndProcessGone}); err != nil {
+		t.Fatal(err)
+	}
+	row.StateAt = h.nowMs() + 5
+	adopted := d.upload(d.event(protocol.EventSessionUpdated, worker.LaneID, 1, row)).Lanes[0].LaneID
+
+	// A snapshot that lacked it ended the adopted lane; the process runs on and its next row names no lane.
+	if _, _, err := h.st.EndSession(h.ctx(), adopted, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	again := row
+	again.Kind, again.LaneID, again.StateAt = protocol.KindObserved, "", h.nowMs()+10
+	reply := d.upload(d.event(protocol.EventSessionUpdated, "", 0, again))
+	if len(reply.Rejected) != 0 || len(reply.Lanes) != 1 || reply.Lanes[0].LaneID == adopted {
+		t.Fatalf("rejected %+v, assignments %+v", reply.Rejected, reply.Lanes)
+	}
+	back, err := h.st.GetSession(h.ctx(), reply.Lanes[0].LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Kind != store.KindObserved || back.Role != worker.Role || back.Role != store.RoleWorker ||
+		deref(back.CoordinatorLaneID) != deref(worker.CoordinatorLaneID) || deref(back.ProjectID) != deref(worker.ProjectID) {
+		t.Errorf("seen again = %s role %s coordinator %v project %v, want the launch's %s %v %v", back.Kind, back.Role,
+			back.CoordinatorLaneID, back.ProjectID, worker.Role, worker.CoordinatorLaneID, worker.ProjectID)
+	}
+	if lineage, err := h.st.FindLaunchLineage(h.ctx(), back); err != nil || lineage.LaneID != worker.LaneID {
+		t.Errorf("lineage = %s, %v, want %s", lineage.LaneID, err, worker.LaneID)
+	}
+
+	// A process with no launch is discovered driven, as ever.
+	other := h.row(5100)
+	other.StateAt = h.nowMs() + 20
+	lane := ""
+	for _, a := range d.upload(d.event(protocol.EventSessionUpdated, "", 0, other)).Lanes {
+		if a.PID == 5100 {
+			lane = a.LaneID
+		}
+	}
+	if s, err := h.st.GetSession(h.ctx(), lane); err != nil || s.Role != store.RoleDriven || s.CoordinatorLaneID != nil {
+		t.Errorf("a process with no launch = role %s coordinator %v, %v", s.Role, s.CoordinatorLaneID, err)
+	}
+}

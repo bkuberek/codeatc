@@ -1,7 +1,10 @@
 package coordinators_test
 
 import (
+	"fmt"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -23,6 +26,8 @@ func (r *rig) outlive(m *machine, worker store.Session) store.Session {
 	}
 	live := ended
 	live.State, live.StateReason, live.StateSource, live.StateAt = protocol.StateIdle, "turn_finished", store.StateSourceRollout, ended.StateAt+1
+	// A Codex row names its thread, which messages, and so a role's work, need.
+	live.ProviderSessionID = "019b0000-0000-7000-8000-" + fmt.Sprintf("%012d", *worker.PID)
 	end, err := protocol.NewEvent(1, protocol.NewULID(), protocol.EventSessionEnded, ended.StateAt, worker.LaneID, worker.Generation,
 		protocol.SessionEnded{SessionRow: ended, SessionEndInfo: protocol.SessionEndInfo{EndReason: protocol.EndProcessGone}})
 	if err != nil {
@@ -97,8 +102,9 @@ func TestACoordinatorStopsTheWorkerItLaunchedAfterTheConsoleAdoptedItsProcess(t 
 	}
 }
 
-// A session that an older console adopted is driven, with no coordinator: its lineage is still proved by the process
-// key that both rows keep, so the coordinator stops it too, after any restart. A lane a stop ended is no lineage.
+// A session that an older console adopted is driven, with no coordinator. Its lineage is proved by the process key that
+// both rows keep, and migration 0039 gives it the launch's role and coordinator, after which the coordinator stops it.
+// A lane a stop ended is no lineage.
 func TestTheLaunchLineageOfAnOlderAdoptionIsProvedByTheProcessKey(t *testing.T) {
 	r := newRig(t)
 	alpha := r.machine("alpha")
@@ -136,8 +142,17 @@ func TestTheLaunchLineageOfAnOlderAdoptionIsProvedByTheProcessKey(t *testing.T) 
 	if err != nil || lineage.Kind != store.KindManaged || deref(lineage.CoordinatorLaneID) != coord.LaneID {
 		t.Fatalf("lineage = %+v, %v", lineage, err)
 	}
+	// Driven, it is not the launch's worker: the owner may have released it. Migration 0039 gives it the launch's
+	// role and coordinator, and then it is.
+	if _, err := alpha.stop(coord.LaneID, old.Handle); codeOf(err) != protocol.CodeForbidden {
+		t.Fatalf("the coordinator's stop of a driven older adoption = %v, want forbidden", err)
+	}
+	backfill(t, r.st)
+	if s, _ := r.st.GetSession(t.Context(), old.LaneID); s.Role != store.RoleWorker || deref(s.CoordinatorLaneID) != coord.LaneID {
+		t.Fatalf("after 0039 the older adoption = role %s coordinator %v", s.Role, s.CoordinatorLaneID)
+	}
 	if _, err := alpha.stop(coord.LaneID, old.Handle); err != nil {
-		t.Fatalf("the coordinator's stop of a worker an older console adopted = %v", err)
+		t.Fatalf("the coordinator's stop of a worker an older console adopted, after 0039 = %v", err)
 	}
 
 	// A lane ended by a stop proves nothing: a row of its process may be older than the stop.
@@ -281,6 +296,32 @@ func TestTheLaunchRulesHoldTheProcessIdentityAndTheProject(t *testing.T) {
 		t.Errorf("the coordinator's answer to its adopted worker = %v", err)
 	}
 
+	// The owner makes the adopted worker a standing role's session, then releases it: it is the owner's from then on,
+	// and the coordinator's stop, command, screen and answer refuse it, though its lineage still names the launch.
+	r.role("lyra", map[string]any{"slug": "planner", "name": "Planner", "lifecycle": "standing", "home": "lyra"})
+	if got := r.do(http.MethodPut, "/v1/projects/lyra/roles/planner/session", map[string]string{"lane_id": adopted.LaneID, "brief": "You plan."}); got.status != http.StatusOK {
+		t.Fatalf("adopt into the planner role = %d %s", got.status, got.body)
+	}
+	for _, step := range []string{"adopted into a standing role", "released"} {
+		if step == "released" {
+			if got := r.do(http.MethodDelete, "/v1/projects/lyra/roles/planner/session", nil); got.status != http.StatusOK {
+				t.Fatalf("release the planner = %d %s", got.status, got.body)
+			}
+		}
+		s, err := r.st.GetSession(ctx, adopted.LaneID)
+		if err != nil || s.State == store.StateEnded || s.Role == store.RoleWorker {
+			t.Fatalf("%s: the session = role %s state %s, %v", step, s.Role, s.State, err)
+		}
+		for tool, err := range tools(coord.LaneID, adopted.LaneID) {
+			if codeOf(err) != protocol.CodeForbidden {
+				t.Errorf("%s: %s = %v, want forbidden", step, tool, err)
+			}
+		}
+		if lanes, err := r.st.StopProjectWorkers(ctx, p.ID, ownerLogin); err != nil || len(lanes) != 0 {
+			t.Errorf("%s: stop-workers stopped %v, %v", step, lanes, err)
+		}
+	}
+
 	// Sessions that differ from an ended lane in one part of its identity, each found in the coordinator's project,
 	// one at a time.
 	second, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Name: "example-other", Prompt: "fix it"})
@@ -339,3 +380,15 @@ func TestTheLaunchRulesHoldTheProcessIdentityAndTheProject(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// backfill runs the statement of migration 0039 again, as an upgrade over sessions an older console adopted does.
+func backfill(t *testing.T, st *store.Store) {
+	t.Helper()
+	sql, err := os.ReadFile(filepath.Join("..", "..", "store", "migrations", st.Backend(), "0039_adopted_launch_ownership.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), string(sql)); err != nil {
+		t.Fatal(err)
+	}
+}
