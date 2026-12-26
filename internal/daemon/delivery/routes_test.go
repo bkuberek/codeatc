@@ -344,3 +344,75 @@ func (r *recordingTyper) Keys(_ context.Context, target string, keys ...string) 
 func (r *recordingTyper) Screen(context.Context, string) (string, error) { return "❯ ", nil }
 
 func (r *recordingTyper) ListPanes(context.Context) ([]tmux.PaneInfo, error) { return nil, nil }
+
+// Route 3 against real tmux: unsent text in a recognized input is never joined by a message. The fake program
+// reads lines after a ❯ prompt, so typed text sits in its terminal's line until Enter; a message typed after a
+// draft would be read as one line with it.
+func TestViaTmuxWaitsForUnsentInputInRealTmux(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux is not installed: this test runs against real tmux")
+	}
+	dir := shortDir(t)
+	socket, out, script := filepath.Join(dir, "tmux.sock"), filepath.Join(dir, "typed"), filepath.Join(dir, "prompt.sh")
+	const program = "#!/bin/sh\nprintf '❯ '\nwhile IFS= read -r line; do printf '%s\\n' \"$line\" >> \"$1\"; printf '❯ '; done\n"
+	if err := os.WriteFile(script, []byte(program), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		cmd := exec.Command("tmux", append([]string{"-u", "-f", "/dev/null", "-S", socket}, args...)...)
+		cmd.Env = append(os.Environ(), "TMUX=", "TMUX_PANE=")
+		got, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("tmux %s: %v\n%s", strings.Join(args, " "), err, got)
+		}
+		return strings.TrimSpace(string(got))
+	}
+	tmuxtest.Own(t, socket)
+	run("new-session", "-d", "-s", "idle", "-x", "120", "-y", "20", "sh "+script+" "+out)
+	target := run("list-panes", "-t", "idle:", "-F", "#{session_name}:#{window_id}.#{pane_id}")
+	typer, err := observerFor("")(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	screenHas := func(want string) func() bool {
+		return func() bool {
+			screen, err := typer.Screen(t.Context(), target)
+			return err == nil && strings.Contains(screen, want)
+		}
+	}
+	waitFor := func(what string, condition func() bool) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for !condition() {
+			if time.Now().After(deadline) {
+				t.Fatalf("timed out waiting for %s", what)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+	}
+	waitFor("the prompt", screenHas("❯"))
+	if err := typer.Type(t.Context(), target, "owner draft"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the draft", screenHas("❯ owner draft"))
+	if err := viaTmux(t.Context(), typer, target, "hello from alpha", true); !errors.Is(err, errInputNotEmpty) || !errors.Is(err, errBusy) {
+		t.Fatalf("a draft in the input: %v", err)
+	}
+	if screen, _ := typer.Screen(t.Context(), target); strings.Contains(screen, "hello") {
+		t.Fatalf("the message was typed after the draft:\n%s", screen)
+	}
+	// The owner sends the draft; the message then goes in on its own line.
+	if err := typer.Keys(t.Context(), target, "Enter"); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the draft to be read", func() bool { got, _ := os.ReadFile(out); return string(got) == "owner draft\n" })
+	waitFor("an empty prompt", func() bool {
+		screen, err := typer.Screen(t.Context(), target)
+		return err == nil && tmux.EmptyCommandPrompt(screen)
+	})
+	if err := viaTmux(t.Context(), typer, target, "hello from alpha", true); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the message", func() bool { got, _ := os.ReadFile(out); return string(got) == "owner draft\nhello from alpha\n" })
+}

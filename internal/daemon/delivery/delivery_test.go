@@ -1010,3 +1010,63 @@ func TestTheDefaultLookupFindsCodexOnThePath(t *testing.T) {
 	}
 	deliverToCodex(t, delivery.Config{}, args)
 }
+
+// waitings lists the message.waiting events atcd journaled for a message.
+func (e *env) waitings(id string) []protocol.MessageWaiting {
+	e.t.Helper()
+	events, err := e.journal.Pending(context.Background(), 0, 1000, 1<<24)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var out []protocol.MessageWaiting
+	for _, ev := range events {
+		if ev.Type != protocol.EventMessageWaiting {
+			continue
+		}
+		var w protocol.MessageWaiting
+		if err := json.Unmarshal(ev.Data, &w); err != nil {
+			e.t.Fatal(err)
+		}
+		if w.MessageID == id {
+			out = append(out, w)
+		}
+	}
+	return out
+}
+
+// The pane route never types a message after unsent text in the input, which Enter would submit with it: the
+// message waits, the console is told why once, and it goes in alone once the input is empty.
+func TestPaneNeverJoinsAMessageToUnsentInput(t *testing.T) {
+	e := newEnv(t)
+	s := e.claude("worker", func(r *protocol.SessionRow) {
+		r.TmuxSocket, r.TmuxTarget = "/tmp/tmux-1000/default", "work:@1.%1"
+	})
+	_ = s.socket.ln.Close() // the socket does not answer
+	e.panes.mu.Lock()
+	e.panes.input = map[string]string{"work:@1.%1": "owner draft"}
+	e.panes.mu.Unlock()
+	msg := message(s.lane, "when you are free")
+	e.start()
+	e.apply(msg)
+
+	eventually(t, "message.waiting", func() bool { return len(e.waitings(msg.ID)) > 0 })
+	// Several retries pass: the message is tried again and again, and reported once.
+	time.Sleep(200 * time.Millisecond)
+	if calls := e.panes.all(); len(calls) != 0 {
+		t.Fatalf("text was typed after unsent input: %q", calls)
+	}
+	if w := e.waitings(msg.ID); len(w) != 1 || w[0].Reason != protocol.WaitingInputNotEmpty {
+		t.Fatalf("message.waiting = %+v, want one input_not_empty", w)
+	}
+	if _, ok := e.report(msg.ID, "refused"); ok {
+		t.Fatal("a message that waits for an empty input was refused")
+	}
+	e.panes.mu.Lock()
+	delete(e.panes.input, "work:@1.%1")
+	e.panes.mu.Unlock()
+	eventually(t, "handed_off", func() bool { _, ok := e.report(msg.ID, "handed_off"); return ok })
+	calls := e.panes.all()
+	if len(calls) != 2 || calls[0] != "type work:@1.%1 "+delivery.Wrap(msg) || calls[1] != "keys work:@1.%1 Enter" {
+		t.Fatalf("the pane was given %q", calls)
+	}
+}

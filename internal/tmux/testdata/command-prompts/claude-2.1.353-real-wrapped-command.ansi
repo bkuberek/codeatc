@@ -1,0 +1,10 @@
+
+
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [38;5;153m/compact [39mKeep the "X21" task state, the branch name (fix/own-lane-compact), the test plan, and ~/notes paths; drop tool output, logs, and old diffs. Summarize decisions (why, not how), open
+  questions, and the next step "run the suite" for review. End.
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  [38;5;248mexample[39m
+  [38;5;248mexample[39m
+[38;5;248m  [38;5;211m⏵⏵ bypass permissions on [38;5;248m(shift+tab to cycle)[39m

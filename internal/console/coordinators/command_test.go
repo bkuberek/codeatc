@@ -701,6 +701,22 @@ func TestQueuedCommandSubmissionFailureNotifiesRequester(t *testing.T) {
 	if !found {
 		t.Fatal("requester received no failure notice")
 	}
+	ref := worker.Handle
+	if ref == "" {
+		ref = "lane:" + worker.LaneID
+	}
+	for _, want := range []string{"atc screen " + ref, "atc answer " + ref + " -key Enter", "atc command " + ref + " --clear"} {
+		found = false
+		for _, message := range messages {
+			found = found || strings.Contains(message.Body, want)
+		}
+		if !found {
+			t.Fatalf("the requester's notice does not say %q", want)
+		}
+	}
+	if r.noticesWith("submission was not confirmed") != 1 || r.noticesWith("may still be in the input of "+ref) != 1 {
+		t.Fatal("the owner received no failure notice")
+	}
 	for _, typ := range []string{protocol.EventSessionCommandTyped, protocol.EventSessionCommandSent} {
 		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
 		if err != nil || len(events) != 0 {
@@ -739,6 +755,9 @@ func TestCommandSubmissionFailureReachesImmediateAndOwnLaneRequesters(t *testing
 		}
 		return false
 	})
+	eventually(t, "own-lane failure notice to the owner", func() bool {
+		return r.noticesWith("asked for itself may have been typed") == 1 && r.noticesWith("use Clear input") == 1
+	})
 	for _, typ := range []string{protocol.EventSessionCommandTyped, protocol.EventSessionCommandSent} {
 		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
 		if err != nil || len(events) != 0 {
@@ -763,7 +782,7 @@ func TestOwnLaneCommandWithLostReplyIsNeverDispatchedAgain(t *testing.T) {
 	r.state(coord.LaneID, store.StateIdle, "")
 	eventually(t, "lost reply notice", func() bool {
 		for _, message := range alpha.desiredMessages() {
-			if message.LaneID == coord.LaneID && strings.Contains(message.Body, "may not have been submitted") {
+			if message.LaneID == coord.LaneID && strings.Contains(message.Body, "may have been typed at your prompt") {
 				return true
 			}
 		}
@@ -833,5 +852,62 @@ func TestImmediateCommandLostReplyPreservesWarningOverHTTP(t *testing.T) {
 	events, err := r.st.EventsOfType(t.Context(), protocol.EventSessionCommandSent, 0, 10)
 	if err != nil || len(events) != 0 {
 		t.Fatalf("lost reply recorded success: %+v %v", events, err)
+	}
+}
+
+// A message its machine cannot type because the session's input holds unsent text is not lost silently: the
+// owner, and the session that sent it, are told why it waits, once per report and without its text.
+func TestWaitingMessageNotifiesTheOwnerAndTheSender(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/zeta"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launched, store.StateIdle, "")
+	var msg store.Message
+	err = r.st.InTx(t.Context(), func(tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(t.Context(), store.FromSession, coord.LaneID)
+		if err != nil {
+			return err
+		}
+		generation := worker.Generation
+		msg, _, err = tx.CreateMessage(t.Context(), store.NewMessage{
+			Address: protocol.AddressLane + worker.LaneID, ToLaneID: worker.LaneID, ToGeneration: &generation,
+			FromKind: store.FromSession, FromID: coord.LaneID, SenderSeq: seq, Kind: store.MsgInstruction, Body: "secret plan",
+		})
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	waiting, err := protocol.NewEvent(1, protocol.NewULID(), protocol.EventMessageWaiting, r.clock.Now().UnixMilli(), worker.LaneID, worker.Generation,
+		protocol.MessageWaiting{MessageID: msg.ID, Reason: protocol.WaitingInputNotEmpty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := alpha.client.Upload(t.Context(), protocol.UploadRequest{Epoch: alpha.epoch, Events: []protocol.Event{waiting}}); err != nil || len(reply.Rejected) != 0 {
+		t.Fatalf("upload failed: %+v %v", reply, err)
+	}
+	if r.noticesWith("A message ("+msg.ID+")") != 1 || r.noticesWith("input holds unsent text") != 1 || r.noticesWith("secret plan") != 0 {
+		t.Fatal("the owner was not told why the message waits")
+	}
+	open, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := 0
+	for _, m := range open {
+		if strings.Contains(m.Body, "Your message "+msg.ID) && strings.Contains(m.Body, "unsent text") && !strings.Contains(m.Body, "secret plan") {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Fatalf("the sender was told %d times", told)
+	}
+	if got, err := r.st.GetMessage(t.Context(), msg.ID); err != nil || got.State != msg.State {
+		t.Fatalf("the waiting message moved: %+v %v", got, err)
 	}
 }

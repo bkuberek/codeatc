@@ -1,0 +1,47 @@
+# X21 Wrapped command input and unconfirmed-command notices
+
+Branch `fix/own-lane-compact`. Specs: terminal.md ("Slash-command input"), coordinators.md ("Commands"), messaging.md ("Delivery by provider"), data-model.md (event catalog).
+
+## Scope
+
+A coordinator queued `/compact` for itself with about 250 characters of instructions. The console typed it once the coordinator was idle, but never pressed Enter, left roughly the first 200 characters in the input, and the coordinator was never told. The text sat there until the owner submitted it by hand.
+
+## Cause
+
+Reproduced with Claude Code 2.1.353, signed in, in a disposable tmux server at the launcher's 200 columns, with a fresh empty session:
+
+- Claude Code word-wraps a long input. The continuation row starts with a two-space indent, and the space at the break is dropped. With 242 characters of instructions the command takes two rows: the first ends `…(why, not how), open` and the second reads `  questions, …`.
+- The input reader joined the rows as they were captured, giving `open  questions`, which never equals the command typed. The settle loop therefore refused it as a mismatch, without Enter, as X16 requires.
+- Cleanup then sent a single Ctrl-U. In Claude Code, Ctrl-U removes only the last wrapped row, so the first 189 characters stayed in the input. That is the "cut near 200 characters" text the owner saw.
+- The own-lane queue dropped the command and sent the coordinator a notice. A notice is a message, and a message cannot usefully reach a session whose input holds text. The tmux route would have typed the notice after the leftover text and pressed Enter, submitting both.
+
+Typing itself was not truncated. 1000 characters, sent in 256-byte chunks, arrived whole at both 200 and 60 columns, and nothing was collapsed into a paste.
+
+## Decisions
+
+The reader keeps each input row. The comparison first accepts rows that the terminal wrapped at its width, which continue the previous row character for character, as before. Otherwise each continuation row must start with the two-space indent. After it, every character and every space inside a row must match; only the spaces at a row boundary are not compared, since the wrap drops them and the capture trims trailing blanks. An empty row inside the input is a line break, which a command never has. One Enter, only after the exact text is confirmed twice, as in X16.
+
+Claude Code shows a composer taller than its frame from its last rows, under a `↑ N more` rule. That composer is never read as input, and no prompt above it counts, so the command fails closed. The reader stops at such a rule while it scans up from the bottom.
+
+Pre-Enter capture of a screen that cannot be read, other than a running turn or a history search, is retried until the existing two-second bound, sending nothing. A real test caught a fake mid-redraw with no lower rule. `capture-pane` reads tmux's grid, so synchronized output does not prevent this.
+
+Cleanup removes the whole command. It first waits up to a second for the input to measure the same twice, since a mismatch can appear while the CLI is still drawing. Then it sends one Ctrl-U per key call, and each must make the input smaller within 500 milliseconds: fewer rows (scrolled-out rows included), or as many rows with fewer characters. Real Claude Code at 60 columns sometimes leaves an emptied row for the next Ctrl-U. Cleanup sends at most two keys per row and at most 256 keys. Running turns, search and unknown layouts are handled as before. A scrolled frame is recognized for cleanup only when it has the `↑ N more` upper rule, indented rows, and a plain lower rule above an idle footer.
+
+Unconfirmed queued commands notify both the requester and the owner. `console.UnconfirmedCommandNotices` writes both notices. They say the command may have been typed and that its text, whole or cut short, may still be in the input. For another lane, the requester is told `atc screen <worker>`, then `atc answer <worker> -key Enter` for a whole command, or `atc command <worker> --clear` and ask again. A coordinator cannot read or clear its own input, so for its own lane the owner is told to open the terminal and press Enter or use Clear input. Notices name the command, the command ID and the session, never the instructions.
+
+The tmux message route never types after unsent text. It captures the pane first. A recognized Claude Code or Codex input that holds text makes the message wait as for a busy session, retried every 3 seconds until it expires. Unknown layouts are typed into as before, and the socket and `codex queue` routes are unchanged. The coordinator approved this scope. Recognized input holding text includes an owner's draft, which a message used to join and submit.
+
+The new fact `message.waiting` (`message_id`, `reason: input_not_empty`) makes the wait visible. `atcd` reports it once per message. The console sends the owner a notice. When a session sent the message to another session, it also notifies that sender. The message's state does not change, and neither the event nor the notices hold any text. No migration is needed: the stored reasons of `messages` are unchanged. A restarted `atcd` may report a waiting message again.
+
+## Tests
+
+- Real Claude Code 2.1.353, through a temporary harness that called the production `SendCommand` and cleanup on the disposable server: the 242-character `/compact` at 200 columns was confirmed and submitted once ("Not enough messages to compact"). About 1000 characters at 60 columns was confirmed and submitted once. Cleanup emptied a two-row input, a 19-row input, and a scrolled `↑ 1 more` input. The harness, the tmux server and the scratch directory were removed.
+- Three sanitized captures from that run are new fixtures. `TestRealWrappedClaudeComposer` replays them: the wrapped rows confirm; an unconfirmed wrapped command needs and gets two Ctrl-U; the scrolled composer fails closed and is cleared.
+- A new real-tmux fake composer wraps like Claude Code: `❯` and a nonbreaking space, two-space continuation, word wrap dropping the break's spaces, an inverse cursor cell, row-wise Ctrl-U and an optional `↑ N more` frame. With it, `SendCommand` confirms 50, 250 and 1000 characters of instructions with quotes, a tilde, `é` and a double-width `界`, at 40 and 200 columns, with exactly one Enter. A swallowed character at both widths, and a scrolled frame, get no Enter and leave the input empty using Ctrl-U alone. On the v0.15.2 code every one of these fails except the single-row 50 characters at 200 columns.
+- The X16 sequence tests now include the settle capture and the per-key progress captures.
+- Delivery: a fake pane with an owner draft gets no keys over many retries and one `message.waiting`; the message goes in alone once the draft is gone. Against real tmux, a draft sitting in a terminal's line makes the route wait; after the owner submits the draft, the message arrives as its own line.
+- Console: queued and own-lane failures notify the requester and the owner, including the `atc screen`, `atc answer -key Enter` and `atc command --clear` instructions; `message.waiting` notifies the owner and the sending coordinator without the body and leaves the message as it was; the catalog example and spec table include the event.
+
+## Not done
+
+Codex was not driven live: its first run asks to trust the folder and saves that in its configuration, and its `/compact` takes no instructions, so only very narrow panes wrap a Codex command. The comparison applies to Codex's indented rows as well. The fake covers the layout; existing Codex fixtures keep passing.

@@ -43,6 +43,7 @@ const (
 
 	EventMessageChanged        = "message.changed"
 	EventMessageReport         = "message.report"
+	EventMessageWaiting        = "message.waiting"
 	EventMessageMarkedAnswered = "message.marked_answered"
 	EventMessageDismissed      = "message.dismissed"
 
@@ -145,6 +146,7 @@ var catalog = []EventInfo{
 
 	entry[MessageChanged](EventMessageChanged, WriterConsole, SubjectMessage, ActorOwner, ActorMachine, ActorSession, ActorSystem),
 	entry[MessageReport](EventMessageReport, WriterFact, SubjectMessage, ActorMachine),
+	entry[MessageWaiting](EventMessageWaiting, WriterFact, SubjectMessage, ActorMachine),
 	entry[MessageClosed](EventMessageMarkedAnswered, WriterConsole, SubjectMessage, ActorOwner),
 	entry[MessageClosed](EventMessageDismissed, WriterConsole, SubjectMessage, ActorOwner),
 
