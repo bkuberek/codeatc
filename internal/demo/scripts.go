@@ -246,8 +246,8 @@ func workerAsksOwner(p *play) {
 		q := questions[round%len(questions)]
 		options := []string{"30 days", "90 days", "1 year"}
 		var files []string
-		if round%2 == 0 && p.l.hello != nil {
-			path := filepath.Join(p.l.hello.CWD, "docs", "retention.html")
+		if cwd := p.cwd(); round%2 == 0 && cwd != "" {
+			path := filepath.Join(cwd, "docs", "retention.html")
 			_ = os.MkdirAll(filepath.Dir(path), 0o755)
 			if os.WriteFile(path, []byte(retentionArtifact), 0o644) == nil {
 				files = append(files, path)
