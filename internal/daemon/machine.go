@@ -158,7 +158,7 @@ func (m *Machine) Measure(ctx context.Context, interval time.Duration, sessionsR
 	capacity := Capacity(sample, m.tmux.Present)
 	report := protocol.ResourceReport{
 		IntervalMs:      interval.Milliseconds(),
-		Machine:         protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, Volumes: nonNilVolumes(sample.Volumes)},
+		Machine:         protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, MachineReadings: sample.Readings, Volumes: nonNilVolumes(sample.Volumes)},
 		Providers:       m.providersChecked(m.now()),
 		SessionsRunning: sessionsRunning,
 		Capacity:        capacity,

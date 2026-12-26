@@ -19,7 +19,7 @@ These specs define how CodeATC meets the [product requirements](../PRD.md). Star
 | [files.md](./files.md) | The owner's read-only view of a project's checkouts, worktrees and folders: the `files` relay, confinement, the routes, links, the Files tab |
 | [work.md](./work.md) | Trackers, the Work view, `atc_progress`, and how `atcd` reads Beads and task files |
 | [owner-requests.md](./owner-requests.md) | Questions sessions ask, routed through the coordinator to the owner's Approvals page, with files and sandboxed HTML artifacts |
-| [metrics.md](./metrics.md) | The OTLP receiver in `atcd`, usage rollups, subscription windows, console charts |
+| [metrics.md](./metrics.md) | The OTLP receiver in `atcd`, usage rollups, subscription windows, console charts, machine health |
 | [security.md](./security.md) | Access, credentials, and guardrails |
 | [demo.md](./demo.md) | `atc-tower demo`: a synthetic console, six invented machines running real `atcd`s, scripted agents in tmux, and the recorder of the website's media |
 | [versioning.md](./versioning.md) | How a merge to `main` becomes a tagged release, its GitHub release and the Homebrew formula: version rules, the workflow, the tap's token, and releasing by hand |

@@ -242,6 +242,11 @@ func Run(ctx context.Context, cfg Config) error {
 		state: d.state, wake: wake,
 	}
 
+	// The default sampler looks at the volumes of the project registry, which the loop keeps.
+	if sampler, ok := cfg.Sampler.(*SystemSampler); ok && sampler.Roots == nil {
+		sampler.Roots = func() []string { return projectRoots(hostOf{d}.Projects()) }
+	}
+
 	// A handler that needs the daemon's host (launches, stops and relays) gets it before the link opens.
 	if binder, ok := cfg.Handler.(Binder); ok {
 		if err := binder.Bind(ctx, handlerHost{hostOf{d}}); err != nil {

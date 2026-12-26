@@ -1,6 +1,6 @@
 # Metrics
 
-**Specification · December 13, 2026.** This spec meets PRD requirements R20 to R22 within the scope of the agent command center proposal. The console builds its own metrics and deploys no observability stack. Usage reaches people through three layers. First, Claude Code and Codex export OpenTelemetry (OTLP over HTTP, JSON encoding) to a receiver inside the `atcd` on their own machine, which labels each data point, redacts it, rolls it up per minute, and uploads the rollups to the console. Second, `atcd` reads transcripts, rollouts, and the Claude status line to report exact per-session counters and subscription limits. Third, ccusage backfills history from before telemetry was on. The console stores everything in Postgres and draws its own charts. Every dollar figure is an API-equivalent estimate, never billing. No prompt, response, or tool text enters any rollup, stored event, or forwarded record.
+**Specification · December 13, 2026.** This spec meets PRD requirements R20 to R22 within the scope of the agent command center proposal, and R38 in [Machine health](#machine-health). The console builds its own metrics and deploys no observability stack. Usage reaches people through three layers. First, Claude Code and Codex export OpenTelemetry (OTLP over HTTP, JSON encoding) to a receiver inside the `atcd` on their own machine, which labels each data point, redacts it, rolls it up per minute, and uploads the rollups to the console. Second, `atcd` reads transcripts, rollouts, and the Claude status line to report exact per-session counters and subscription limits. Third, ccusage backfills history from before telemetry was on. The console stores everything in Postgres and draws its own charts. Every dollar figure is an API-equivalent estimate, never billing. No prompt, response, or tool text enters any rollup, stored event, or forwarded record.
 
 ## Layers
 
@@ -417,8 +417,6 @@ Tokens are input, output, cache read and cache creation, as the Usage page count
 |---|---|---|
 | Live sessions, by state | The machine page's own read of `GET /v1/sessions?machine=<id>&live=1`. No query of its own | Not ended |
 | Workers of the cap | The same list, against `effective_worker_cap` of the machine view, with "takes no workers" when `allow_workers` is false | `kind` `managed`, `role` `worker`, not ended (pending launches count): the count the limits apply ([coordinators.md](./coordinators.md#how-the-console-applies-this), step 2) |
-| Load, memory and pressure now | `report.machine` of the machine view, the newest heartbeat report in memory | — |
-| Load, memory and sessions running over the last 24 hours | The [resource ring](#resource-ring), whatever the range | — |
 | Tokens and the estimate, by provider over time; totals | The daily part (`usage_daily`) and the minute part (`usage_minute`), as above | `machine_id` |
 | Sessions ended in the range, by end reason; the latest 20 | `sessions` | `state` `ended`, `ended_at` in the range, `machine_id` |
 | Launches, by role and start reason; failed launches | `session_generations` joined to `sessions` by key | A generation that a launch or relaunch started (`start_reason` `initial`, `resume` or `relaunch`) in the range, of a `managed` session of the machine. Failed: the generation ended `launch_failed` or `launch_expired` (ending a lane gives its generation the lane's `end_reason`) |
@@ -426,7 +424,9 @@ Tokens are input, output, cache read and cache creation, as the Usage page count
 | Reachable share and unreachable spans | `machine.unreachable` and `machine.reachable` events (`store.MachineBreaks`, as the Fleet panel) | The machine |
 | Connected since | The newest `machine.session_opened` event: when `atcd` opened its current epoch | The machine |
 
-The reachable share is `1 - unreachable / span`, where `span` is the range (as clipped above) and `unreachable` the time of the unreachable spans inside it. It is the console's view: time the heartbeat was missing, whether the machine was off, asleep, or off the network. The host's boot time is not reported.
+The reachable share is `1 - unreachable / span`, where `span` is the range (as clipped above) and `unreachable` the time of the unreachable spans inside it. It is the console's view: time the heartbeat was missing, whether the machine was off, asleep, or off the network. The host's uptime, which `atcd` reports, does not enter it.
+
+The machine's load, memory and the rest of its heartbeat readings, now and over the last 24 hours, are the [Health panel](#machine-health)'s, at the top of the same page; the Stats panel does not repeat them.
 
 ### Project panel
 
@@ -469,24 +469,24 @@ A machine answer runs U1 (once for `24h`, or U2 and U1 for a minute part), S1, S
 
 ### When the panels read
 
-- **Live numbers** (sessions, workers, load, memory and pressure now) come from what the page reads already, on the page's own refresh: the machine page on a `machine.`, `session.` or `terminal.` event and every 30 seconds; the project page on a `project.`, `approval.` or `session.` event and every 30 seconds ([console-api.md](./console-api.md#web-ui)). The panel is built once and updated in place, so a refresh of the page neither redraws its charts nor reads the range again.
+- **Live numbers** (sessions and workers) come from what the page reads already, on the page's own refresh: the machine page on a `machine.`, `session.` or `terminal.` event and every 30 seconds; the project page on a `project.`, `approval.` or `session.` event and every 30 seconds ([console-api.md](./console-api.md#web-ui)). The panel is built once and updated in place, so a refresh of the page neither redraws its charts nor reads the range again.
 - **Range numbers** are one request, `GET /v1/stats/machines/{id}` or `GET /v1/stats/projects/{project}`. The panel sends it when it first comes into view (an `IntersectionObserver`; at once in a browser without one), when the owner picks another range, on a trigger event, and every 5 minutes. A trigger on the machine page is `session.launch_requested`, `session.launch_started`, `session.launch_failed`, `session.ended`, `machine.reachable`, `machine.unreachable` or `machine.session_opened`; on the project page `session.launch_requested`, `session.launch_started`, `session.launch_failed`, `session.ended`, `approval.`, `request.` or `schedule.fired`. A trigger within 60 seconds of the last request waits for the 60 seconds to pass, and several triggers then make one request. While the document is hidden the panel sends nothing; when it shows again it sends one request if a trigger or the 5 minutes fell due meanwhile. `usage.minute` rollups are not events of the live feed, so tokens move only with the 5-minute refresh or a trigger.
-- **The resource ring** is `GET /v1/stats/machines/{id}/resources`, read from memory, sent with each range request of the machine page.
+- **The resource ring** is the Health panel's to read ([When the Health panel reads](#when-the-health-panel-reads)); the Stats panel does not request it.
 - **The console's cache.** The module keeps each answer of a stats route for 60 seconds, keyed by the route, its scope as the request names it and its range (and the ring's step), at most 64 answers, dropping the oldest. A request for an answer being computed waits for that computation, and a refusal (`400`, `404`, an error) is not kept. Any number of tabs and devices therefore costs at most one run of the queries per scope and range a minute. An answer carries `computed_at`, which the panel shows as "as of 14:05".
 
 At most, an open machine page costs one run of the machine queries when it scrolls into view and one every 5 minutes, and none while hidden; the faster of the two existing fallbacks (20 to 60 seconds) stays the page's own, which reads nothing new.
 
 ### Resource ring
 
-The heartbeat report's `machine` section ([worker-protocol.md](./worker-protocol.md#heartbeat)) is the only source of load and memory. Since v0.2.26 the console keeps the newest report per machine in memory and checkpoints it into `machines.last_report` at most every 5 minutes ([data-model.md](./data-model.md#machines-and-credentials)), so the database holds one report per machine and no history; release A4 stores none either.
+The heartbeat report's `machine` section ([worker-protocol.md](./worker-protocol.md#heartbeat)) is the only source of load, CPU, memory, swap and pressure. Since v0.2.26 the console keeps the newest report per machine in memory and checkpoints it into `machines.last_report` at most every 5 minutes ([data-model.md](./data-model.md#machines-and-credentials)), so the database holds one report per machine and no history; release A4 stores none either.
 
 The console keeps a ring in memory instead: one sample per minute per machine, for the last 24 hours (1,440 samples), in `internal/store` beside the heartbeat memory (`Queries.beats`), as `store.ResourceRing`.
 
 - **Fed by** every report the heartbeat accepts that has a `machine` section, at the report's time (the console's clock minus `age_ms`), in the sample of that UTC minute. A report dated before the newest sample's minute changes nothing.
-- **A sample** holds the minute's last `load_1`, `load_5`, `load_15`, `cores`, `memory_total_bytes` and `memory_available_bytes`; `load_1_max` (the largest `load_1`); `memory_available_min_bytes` (the smallest); `memory_pressure` (the worst: `normal`, then `warn`, then `critical`); `memory_pressure_some_avg10_max` (the largest); and `sessions_running_max` (the largest `sessions_running`). About 100 bytes, so about 150 KB per machine.
+- **A sample** holds the minute's last `load_1`, `load_5`, `load_15`, `cores`, `memory_total_bytes` and `memory_available_bytes`; `load_1_max` (the largest `load_1`); `memory_available_min_bytes` (the smallest); `memory_pressure` (the worst: `normal`, then `warn`, then `critical`); `memory_pressure_some_avg10_max` (the largest); `sessions_running_max` (the largest `sessions_running`); the last `cpu_used_pct` and `cpu_used_pct_max` (the largest); the last `swap_total_bytes` and `swap_used_bytes`; and `cpu_pressure_some_avg60_max`, `memory_pressure_some_avg60_max` and `io_pressure_some_avg60_max` (the largest of each). A reading that no report of the minute had is absent from the sample, and "the last" is the last report that had it. About 200 bytes, so about 300 KB per machine.
 - **Gaps.** A minute in which the machine sent no report has no sample, and its charts draw a gap.
 - **Lifetime.** The ring starts empty when the console starts and is not seeded from the checkpoint. Only the demo puts samples into it otherwise, a day of its invented machines' measures (`store.SeedResourceSample`, [demo.md](./demo.md#history)). Revoking a machine drops its ring. Nothing reads or writes the database for it.
-- **Reading.** `ResourceSamples(machineID, stepMs)` answers the samples, oldest first, at a step of 1 minute or 5 minutes; a 5-minute sample takes the last of the lasts, the largest of the largests, the smallest of the smallests and the worst pressure of its minutes.
+- **Reading.** `ResourceSamples(machineID, stepMs)` answers the samples, oldest first, at a step of 1 minute or 5 minutes; a 5-minute sample takes the last of the lasts, the largest of the largests, the smallest of the smallests and the worst pressure of its minutes. `LatestResourceSamples(machineID, minutes)` answers the one-minute samples of the newest `minutes` minutes up to the console's clock, oldest first, for [machine health](#machine-health).
 
 Why a ring and not more: 24 hours answer what a machine was doing when a worker stalled or a launch failed, which the panel exists for; anything longer needs a write per machine on the heartbeat path, which v0.2.26 removed on purpose. Why a minute and not each 10-second beat: six times the memory for detail a phone's chart cannot draw.
 
@@ -508,9 +508,93 @@ Why a ring and not more: 24 hours answer what a machine was doing when a worker 
 ### Tests of the stats panels
 
 - **Store, against Postgres** (seeded rows, a fixed clock, a zone with daylight saving time): each query of [Queries](#queries) answers what its filter says and nothing of another machine or project; the split at `RolledThrough` (a day rolled up is read from the daily table only, today and the hours after the last run from `usage_minute` only, and the sum over the range equals the sum of the minute rows when both still exist); `RolledThrough` from the stored rows after a restart, set after a run, and 0 with no rollup row; `preferRollup` on a machine with ccusage days before its rollup days; the 23-hour and 25-hour days; the rollup writing `usage_daily_project` with `usage_daily` in one transaction, leaving out minute rows with no project, and rewriting a day on the next run; the launches query counting a relaunch and a Resume here, not a `/clear`, and a `launch_expired` and a `launch_failed` as failed; the last-hour worker count equal to the limits' `launchesLastHour`; the schedules of a project by the archive's predicate. Migration `0017` applied to a database at `0016`.
-- **Resource ring:** with a fake clock, six reports in a minute make one sample with the last values, the largest load, the smallest memory and the worst pressure; a minute with no report is absent; a sample older than 24 hours is gone; an old report sent again changes nothing; revoking drops the ring; the 5-minute steps; and a counting store sees no query.
+- **Resource ring:** with a fake clock, six reports in a minute make one sample with the last values, the largest load, the smallest memory, the worst pressure, the largest CPU use and pressures, and the last swap; a reading no report of the minute had stays absent, and one that only the earlier reports had is their last; a minute with no report is absent; a sample older than 24 hours is gone; an old report sent again changes nothing; revoking drops the ring; the 5-minute steps; and a counting store sees no query.
 - **Console:** each route's answer shape, `400 invalid` for another range or step, `404` for an unknown machine or project, a machine by name and a project by slug; the 60-second cache (a second request within a minute runs no query, with a counting store; another range runs its own; the 65th answer drops the oldest).
 - **UI,** with `node --test web/app`: the throttle (a trigger within 60 seconds waits, several make one request, none while hidden and one when shown), the tiles' texts, the constant series, the `bytes` unit, the empty states, and that a page refresh calls `update` without a request.
+
+## Machine health
+
+Each machine's page and the Machines list show how the machine is doing: a state, the reasons for it, and the readings behind them. `atcd` measures the readings and sends them in the heartbeat report's `machine` section ([worker-protocol.md](./worker-protocol.md#heartbeat)). The console evaluates them when it builds a machine view, in memory: health stores nothing, writes no event and sends no notification. Health is for the owner to read and changes nothing else: capacity, the launch limits and the safeties keep their own rules ([coordinators.md](./coordinators.md#how-the-console-applies-this), [terminal.md](./terminal.md#owner-override)).
+
+### Readings
+
+| Reading | Report fields | Linux | macOS |
+|---|---|---|---|
+| CPU use | `cpu_used_pct`, the share of time the cores were busy since the previous measurement, 0 to 100, for all cores together | `/proc/stat`, its `cpu` line: busy is `user + nice + system + irq + softirq + steal`, the total adds `idle + iowait`, and the share is the busy difference over the total difference between this measurement and the previous one | `/usr/bin/top -l 2 -n 0 -s 1`: 100 less the idle share of the second `CPU usage:` line, the use over its one second. Unverified: the first sample of `top -l` counts since boot, which is why `atcd` takes the second |
+| Load | `load_1`, `load_5`, `load_15`, `cores` | `/proc/loadavg` | `sysctl vm.loadavg` |
+| Memory | `memory_total_bytes`, `memory_available_bytes`, `memory_pressure` | `MemTotal` and `MemAvailable` of `/proc/meminfo`; the level from `/proc/pressure/memory` | `hw.memsize`; the free, inactive and speculative pages of `vm_stat`; `kern.memorystatus_vm_pressure_level` |
+| Swap | `swap_total_bytes`, `swap_used_bytes` | `SwapTotal`, and `SwapTotal - SwapFree`, of `/proc/meminfo` | `sysctl vm.swapusage`: `xsu_total` and `xsu_used` |
+| Pressure | `cpu_pressure_some_avg10`, `cpu_pressure_some_avg60`, `memory_pressure_some_avg10`, `memory_pressure_some_avg60`, `io_pressure_some_avg10`, `io_pressure_some_avg60`: the share of time at least one task stalled on the resource, 0 to 100, over 10 and 60 seconds | The `some` line of `/proc/pressure/cpu`, `/proc/pressure/memory` and `/proc/pressure/io` | Absent: macOS has only the memory level |
+| Disks | `volumes`: path, roles, `free_bytes`, `total_bytes` | `statfs` | `statfs` |
+| Uptime | `uptime_ms` | The first number of `/proc/uptime` | The time since `sysctl kern.boottime` |
+| Agent sessions | `sessions_running` | The live rows of session discovery's snapshot | The same |
+
+Which directories the disks are, and the rules of each field, are in [worker-protocol.md](./worker-protocol.md#heartbeat). The report keeps no per-process list and no per-core CPU. The console derives the rest: memory used (`memory_total_bytes - memory_available_bytes`), load per core (`load_5 / cores`), the share of swap used, and each disk's share free (`free_bytes / total_bytes`). A reading the report lacks (an older `atcd`, macOS, a kernel without pressure files) is unknown: it is never read as zero, and the rule that needs it is not evaluated.
+
+### States
+
+A machine's health is one of four states:
+
+- **`unknown`** when the console cannot tell: the machine is revoked; it is `unreachable` (no heartbeat for 30 seconds, `protocol.MachineStaleAfter`, the rule of [worker-protocol.md](./worker-protocol.md#heartbeat)); it has no report at all (a report that lacks some readings is a report: each rule that needs an absent reading is left out); or its report is older than those 30 seconds by the console's clock (`reported_at`). The state then has one reason, which says which, and no rule is evaluated.
+- **`critical`** when at least one reason is critical.
+- **`warning`** when at least one reason is a warning and none is critical.
+- **`ok`** when no rule finds a reason.
+
+### Thresholds
+
+The thresholds are constants of `internal/health`, the same for every machine; they are not settings. "Below" and "above" are strict.
+
+| Code | Metric | Measure | Warning | Critical | Evaluated when |
+|---|---|---|---|---|---|
+| `cpu_busy` | `cpu` | `cpu_used_pct` of the ring's one-minute samples | 90 or more in each of the 10 minutes that end with the newest sample's minute | Never: a busy CPU alone is a warning | The [resource ring](#resource-ring) holds a sample with `cpu_used_pct` for each of those 10 minutes |
+| `load_high` | `load` | `load_5 / cores` | Above 1.5 | Above 3 | `cores` is above 0 |
+| `memory_available_low` | `memory` | `memory_available_bytes / memory_total_bytes` | Below 10% | Below 5% | `memory_total_bytes` is above 0 |
+| `memory_pressure_high` | `pressure` | `memory_pressure_some_avg60` | Above 10 | Above 25 | The report has it (Linux with pressure files) |
+| `memory_pressure_high` | `pressure` | `memory_pressure` | `warn` | `critical` | The report has no `memory_pressure_some_avg60` (macOS, an older `atcd`) |
+| `swap_used_high` | `swap` | `swap_used_bytes / swap_total_bytes` | Above 50% while memory available is below 20% | Above 80% while memory available is below 10% | `swap_total_bytes` is above 0 and the machine's `os` is not `darwin` |
+| `disk_free_low` | `disk` | `free_bytes / total_bytes`, of each volume | Below 15% | Below 5% | The volume's `total_bytes` is above 0 |
+
+The CPU, load and pressure rules read smoothed measures (10 minutes of samples, the 5-minute load, the 60-second pressure), so a short burst changes no state; no rule has hysteresis besides. Swap on macOS grows in files as it is needed, so its share used says little and only shows; swap on Linux counts only while memory is short, because a machine that pushed idle pages out long ago and has memory to spare is healthy. The CPU and IO pressures show and are not evaluated.
+
+### Reasons
+
+A reason is `{"code", "state", "metric", "text"}`, and a `disk_free_low` reason also has `path`, the volume's. `state` is `warning` or `critical` (`unknown` for the reasons of an unknown state), `metric` names the tile it marks (`cpu`, `load`, `memory`, `pressure`, `swap`, `disk`, or `heartbeat` for an unknown state's), and `text` is one English sentence for the owner, with the measure, what it is out of, and the threshold it crossed. A rule gives at most one reason, the more severe one, except `disk_free_low`, which gives one per volume. Critical reasons come first, then warnings; within a state, by the metric's order above, and disks in the order of `volumes`.
+
+| Code | State | Text |
+|---|---|---|
+| `cpu_busy` | warning | `CPU at 90% or more for the last 10 minutes (now 96.0%).` |
+| `load_high` | warning, critical | `Load 1.82 per core over 5 minutes (21.8 on 12 cores), above 1.5.` |
+| `memory_available_low` | warning, critical | `Memory available 7.9% (2.8 GiB of 36.0 GiB), below 10%.` |
+| `memory_pressure_high` | warning, critical | `Memory pressure 14.2% over the last minute, above 10%.`, or from the level, `The system reports memory pressure warn.` |
+| `swap_used_high` | warning, critical | `Swap 62.0% used (5.0 GiB of 8.0 GiB) while memory available is 15.1%, above 50%.` |
+| `disk_free_low` | warning, critical | `Disk 4.0% free at /home/user (18.6 GiB of 465.0 GiB), below 5%.` |
+| `unreachable` | unknown | `No heartbeat for 30 seconds.` |
+| `revoked` | unknown | `The machine is revoked.` |
+| `no_report` | unknown | `No report from atcd yet.` |
+| `report_stale` | unknown | `The newest report is more than 30 seconds old.` |
+
+Shares have one decimal, load per core two and the load one, and sizes are GiB with one decimal (MiB below 1 GiB), as the UI's `bytes` unit writes them.
+
+### Where health is computed
+
+`health.Evaluate` (package `internal/health`, which imports `internal/protocol` only) takes the machine's status, its `os`, its newest report and that report's time, the console's clock, and the ring's one-minute samples of the last 10 minutes (`store.LatestResourceSamples`), and answers the state, the reasons and a few derived readings. The console core calls it each time it builds a machine view, so `GET /v1/machines` and `GET /v1/machines/{id}` carry `health` ([console-api.md](./console-api.md#machines)), and the Machines list needs no request per machine. It reads the heartbeat memory and the ring, which the view reads already or which live in memory beside it, and runs no query.
+
+### When the Health panel reads
+
+- **The state, the reasons and the tiles** come from the machine view that the machine page reads already, on its own refresh: on a `machine.`, `session.`, `terminal.` or `launch.` event and every 30 seconds ([console-api.md](./console-api.md#web-ui)). A heartbeat writes no event, so the readings move with the 30-second refresh.
+- **The charts** are the resource ring, `GET /v1/stats/machines/{id}/resources`, read from memory. The panel sends it when it first comes into view (an `IntersectionObserver`; at once without one) and every 5 minutes, never while the document is hidden, and once when it shows again if the 5 minutes fell due meanwhile: the scheduler of the stats panels with no trigger event. The console keeps the answer 60 seconds ([When the panels read](#when-the-panels-read)). A revoked machine's panel sends nothing.
+- **The Machines list** reads `GET /v1/machines` as it does already: on a `machine.` or `join_grant.` event and every 20 seconds.
+
+### Tests of machine health
+
+- **`atcd`, parsing,** against fixtures in `internal/daemon/testdata/resources/`: `/proc/stat` twice (the CPU share between them, none from the first alone, none when the total did not move), `/proc/meminfo` with and without swap, each `/proc/pressure` file (the `some` line's `avg10` and `avg60`, never the `full` line), `/proc/uptime`, and macOS's `top` output (the second `CPU usage:` line), and `vm.loadavg` and `vm.swapusage` as the bytes `sysctl` gives. `kern.boottime` is read as a `timeval` by the system call and has no parser of its own, so it has no fixture. A missing pressure file leaves that resource's pressures absent and the others present.
+- **`atcd`, disks,** against real directories in the test's temporary directory and a fake filesystem probe: a home that holds the worktree root and every checkout is one volume with three roles; a probe that gives another device makes another volume, in order; a missing path is skipped; the ninth device is left out; a probe that blocks makes the report carry the last finished volumes, and no second disk part starts while it blocks.
+- **Protocol:** the heartbeat example of worker-protocol.md, with every reading, round-trips; a report without them validates and decodes with each one absent; a `cpu_used_pct` of 100.1 or a pressure of -1 does not validate.
+- **Ring:** as [Tests of the stats panels](#tests-of-the-stats-panels) says; `LatestResourceSamples` answers only the minutes asked for.
+- **Health,** a table test of `health.Evaluate`: each rule just inside and just outside each threshold; each unknown reason; a reading that is absent leaves its rule out and does not make the state unknown; swap ignored on `darwin` and counted on `linux` only while memory is short; the memory level used only without `memory_pressure_some_avg60`; `cpu_busy` with 10 full minutes at 90 or more, and not with 9 or with a gap; one reason per volume; the order of the reasons; the texts of the table above.
+- **Console:** `GET /v1/machines` and `GET /v1/machines/{id}` carry `health` for each machine, `unknown` with `unreachable` once the heartbeat is 30 seconds old and with `report_stale` for an old report; a counting store sees no more queries than without health; the resources route answers the new columns, with `null` where a sample lacks a reading.
+- **UI,** with `node --test web/app`: the badge of each state, the tiles' texts and marks from the reasons (a disk tile by its path), "—" for a reading that is absent, the Machines list's key numbers, which charts draw (no CPU or pressure chart while the ring holds none of them), and that an update reads nothing. A browser test (`TestTheMachineHealthInABrowser`) shows the panel and the list in both themes at a desk's and a phone's size ([console-api.md](./console-api.md#tests-of-the-ui)).
+- **Demo:** the running demo's machines have the states [demo.md](./demo.md#machines) gives them.
 
 ## Backfill with ccusage
 
@@ -568,4 +652,4 @@ These questions remain open. The owner or the owner of `data-model.md` settles e
 - Does the coordinator ceiling accept an `aged` reading, or does it require `fresh` before an autonomous launch?
 - Is attributing Codex metrics to the only working Codex session good enough, or must Codex charts show per-session usage from layer 2 only? Codex metrics carry no conversation ID, and sessions in the shared app-server make the rule weaker.
 - How many `usage_minute` rows do the four machines produce per day? The 30-day retention assumes fewer than 50,000 per day; the deployment measures it after one week.
-- The Fleet chart's parse-reject counts and the machine warnings travel in the heartbeat report (`parse_rejects_1h` and `warnings`, [worker-protocol.md](./worker-protocol.md#heartbeat)). The console keeps the last report of each machine as `machines.last_report`, which `GET /v1/usage/fleet` reads, so the Fleet panel shows the latest values; their history is not stored, so the chart of parse rejects over time is not drawn. Release A4's [resource ring](#resource-ring) keeps 24 hours of load, memory and sessions running in memory, and could carry `parse_rejects_1h` the same way if the owner wants that chart.
+- The Fleet chart's parse-reject counts and the machine warnings travel in the heartbeat report (`parse_rejects_1h` and `warnings`, [worker-protocol.md](./worker-protocol.md#heartbeat)). The console keeps the last report of each machine as `machines.last_report`, which `GET /v1/usage/fleet` reads, so the Fleet panel shows the latest values; their history is not stored, so the chart of parse rejects over time is not drawn. Release A4's [resource ring](#resource-ring) keeps 24 hours of load, CPU, memory, swap, pressure and sessions running in memory, and could carry `parse_rejects_1h` the same way if the owner wants that chart.

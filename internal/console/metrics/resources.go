@@ -30,6 +30,13 @@ type ResourcesAnswer struct {
 	MemoryPressure             []string   `json:"memory_pressure"`
 	MemoryPressureSomeAvg10Max []*float64 `json:"memory_pressure_some_avg10_max"`
 	SessionsRunningMax         []int      `json:"sessions_running_max"`
+	CPUUsedPct                 []*float64 `json:"cpu_used_pct"`
+	CPUUsedPctMax              []*float64 `json:"cpu_used_pct_max"`
+	SwapTotalBytes             []*int64   `json:"swap_total_bytes"`
+	SwapUsedBytes              []*int64   `json:"swap_used_bytes"`
+	CPUPressureSomeAvg60Max    []*float64 `json:"cpu_pressure_some_avg60_max"`
+	MemoryPressureSomeAvg60Max []*float64 `json:"memory_pressure_some_avg60_max"`
+	IOPressureSomeAvg60Max     []*float64 `json:"io_pressure_some_avg60_max"`
 }
 
 // getMachineResources answers GET /v1/stats/machines/{id}/resources?step=5m|1m from memory. A machine ID whose ring
@@ -79,6 +86,8 @@ func (m *Module) machineResources(ctx context.Context, st *store.Store, ref, ste
 		T: []int64{}, Cores: []int{}, MemoryTotalBytes: []int64{}, Load1: []float64{}, Load5: []float64{}, Load15: []float64{},
 		Load1Max: []float64{}, MemoryAvailableBytes: []int64{}, MemoryAvailableMinBytes: []int64{}, MemoryPressure: []string{},
 		MemoryPressureSomeAvg10Max: []*float64{}, SessionsRunningMax: []int{},
+		CPUUsedPct: []*float64{}, CPUUsedPctMax: []*float64{}, SwapTotalBytes: []*int64{}, SwapUsedBytes: []*int64{},
+		CPUPressureSomeAvg60Max: []*float64{}, MemoryPressureSomeAvg60Max: []*float64{}, IOPressureSomeAvg60Max: []*float64{},
 	}
 	if len(samples) > 0 {
 		out.Since = new(samples[0].T)
@@ -96,6 +105,13 @@ func (m *Module) machineResources(ctx context.Context, st *store.Store, ref, ste
 		out.MemoryPressure = append(out.MemoryPressure, s.MemoryPressure)
 		out.MemoryPressureSomeAvg10Max = append(out.MemoryPressureSomeAvg10Max, s.MemoryPressureSomeAvg10Max)
 		out.SessionsRunningMax = append(out.SessionsRunningMax, s.SessionsRunningMax)
+		out.CPUUsedPct = append(out.CPUUsedPct, s.CPUUsedPct)
+		out.CPUUsedPctMax = append(out.CPUUsedPctMax, s.CPUUsedPctMax)
+		out.SwapTotalBytes = append(out.SwapTotalBytes, s.SwapTotalBytes)
+		out.SwapUsedBytes = append(out.SwapUsedBytes, s.SwapUsedBytes)
+		out.CPUPressureSomeAvg60Max = append(out.CPUPressureSomeAvg60Max, s.CPUPressureSomeAvg60Max)
+		out.MemoryPressureSomeAvg60Max = append(out.MemoryPressureSomeAvg60Max, s.MemoryPressureSomeAvg60Max)
+		out.IOPressureSomeAvg60Max = append(out.IOPressureSomeAvg60Max, s.IOPressureSomeAvg60Max)
 	}
 	return out, nil
 }

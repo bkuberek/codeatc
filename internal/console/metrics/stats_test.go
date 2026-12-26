@@ -314,6 +314,9 @@ func TestTheResourcesRouteAnswersFromTheRing(t *testing.T) {
 		rep := report()
 		rep.Machine.Load1 = float64(i + 1)
 		rep.Machine.MemoryAvailableBytes = int64(40-i) << 30
+		cpu, swapTotal, swapUsed, cpuPressure := float64(10*(i+1)), int64(8<<30), int64(1<<30), float64(i)+0.5
+		rep.Machine.CPUUsedPct, rep.Machine.SwapTotalBytes, rep.Machine.SwapUsedBytes = &cpu, &swapTotal, &swapUsed
+		rep.Machine.CPUPressureSomeAvg60 = &cpuPressure
 		r.beat(rep)
 		r.clock.Advance(20 * time.Second)
 	}
@@ -329,6 +332,25 @@ func TestTheResourcesRouteAnswersFromTheRing(t *testing.T) {
 		got.MemoryAvailableMinBytes[0] != 38<<30 || got.Cores[0] != 8 || got.SessionsRunningMax[0] != 1 ||
 		got.MemoryFloorBytes == 0 || got.KeptMs != store.RingKeptMs || got.StepMs != store.StepMinute || got.ConsoleStartedAt != t0.UnixMilli() {
 		t.Fatalf("resources = %+v", got)
+	}
+	// The seven columns of machine health are as long as t, and null where a sample lacks the reading: the first
+	// minute had them, the second (a report without readings) did not.
+	var columns map[string]any
+	r.owner.getJSON(metrics.PathStatsMachines+r.machine.ID+"/resources?step=1m", &columns)
+	for _, name := range []string{"cpu_used_pct", "cpu_used_pct_max", "swap_total_bytes", "swap_used_bytes",
+		"cpu_pressure_some_avg60_max", "memory_pressure_some_avg60_max", "io_pressure_some_avg60_max"} {
+		column, ok := columns[name].([]any)
+		if !ok || len(column) != len(got.T) {
+			t.Fatalf("column %s = %v, want %d elements", name, column, len(got.T))
+		}
+		wantFirst := name != "memory_pressure_some_avg60_max" && name != "io_pressure_some_avg60_max"
+		if (column[0] != nil) != wantFirst || column[1] != nil {
+			t.Errorf("column %s = %v: the first minute has it only when the reports did, the second never", name, column)
+		}
+	}
+	if got.CPUUsedPct[0] == nil || *got.CPUUsedPct[0] != 30 || *got.CPUUsedPctMax[0] != 30 || *got.SwapUsedBytes[0] != 1<<30 ||
+		*got.CPUPressureSomeAvg60Max[0] != 2.5 {
+		t.Errorf("readings = cpu %v swap %v pressure %v", got.CPUUsedPct[0], got.SwapUsedBytes[0], got.CPUPressureSomeAvg60Max[0])
 	}
 	var five metrics.ResourcesAnswer
 	r.owner.getJSON(metrics.PathStatsMachines+"beta/resources", &five)
@@ -346,5 +368,40 @@ func TestTheResourcesRouteAnswersFromTheRing(t *testing.T) {
 	r.owner.getJSON(metrics.PathStatsMachines+r.machine.ID+"/resources", &revoked)
 	if len(revoked.T) != 0 || revoked.Since != nil {
 		t.Fatalf("a revoked machine's resources = %+v", revoked)
+	}
+}
+
+// A machine's health is evaluated from memory: the machine list runs the same statements whether the machine has a
+// report and a ring or not.
+func TestTheMachineListRunsNoQueryForHealth(t *testing.T) {
+	r, c := newCountedRig(t)
+	r.join("beta")
+	listed := func() int {
+		t.Helper()
+		c.reset()
+		var list struct {
+			Machines []struct {
+				Health struct {
+					State string `json:"state"`
+				} `json:"health"`
+			} `json:"machines"`
+		}
+		r.owner.getJSON("/v1/machines", &list)
+		if len(list.Machines) != 1 || list.Machines[0].Health.State == "" {
+			t.Fatalf("machines = %+v", list)
+		}
+		return c.count()
+	}
+	before := listed()
+	for range 3 {
+		rep := report()
+		cpu := 20.0
+		rep.Machine.CPUUsedPct = &cpu
+		r.beat(rep)
+		r.clock.Advance(time.Minute)
+	}
+	r.beat(report())
+	if after := listed(); after != before {
+		t.Errorf("the machine list ran %d statements with a ring and %d without", after, before)
 	}
 }

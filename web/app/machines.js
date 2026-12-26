@@ -66,6 +66,8 @@
         body.appendChild(UI.table([
           { label: 'Name', cls: 'main', cell: function (m) { return UI.link('#/machines/' + m.id, m.name); } },
           { label: 'Status', cell: function (m) { return h('span', null, statusBadge(m), (m.warnings || []).length ? UI.badge((m.warnings || []).length + ' warning' + (m.warnings.length > 1 ? 's' : ''), 'warn') : null); } },
+          { label: 'Health', cell: function (m) { return root.LabHealth.healthCell(m); } },
+          { label: 'Resources', cell: function (m) { return root.LabHealth.resourcesCell(m); } },
           { label: 'Sessions', cell: function (m) { return m.live_sessions; } },
           { label: 'Subscriptions', cell: function (m) { return (m.subscriptions || []).map(function (s) { return s.provider + ': ' + (s.name || 'Unattributed') + (s.manual ? ' (manual)' : ''); }).join(' · ') || 'Unattributed'; } },
           { label: 'System', cell: function (m) { return [m.os, m.arch].filter(Boolean).join('/'); } },
@@ -138,6 +140,10 @@
     // the page updates its live tiles in place.
     var statsHost = h('div');
     var stats = null;
+    // The Health panel is built once, from the first read, at the top of the page (console-api.md, "Health in the UI").
+    var healthHost = h('div');
+    var health = null;
+    body.appendChild(healthHost);
     // The Subscriptions panel is built once, after Details, and reads its own data on each refresh of the page.
     var accounts = null;
     var accountsHost = h('div');
@@ -190,6 +196,8 @@
           actions.appendChild(h('button', { class: 'btn danger-text', type: 'button', text: 'Revoke', onclick: function () { revokeDialog(m).then(function (res) { if (res) load(); }); } }));
         }
         head.appendChild(actions);
+        if (!health) { health = root.LabHealth.machinePanel(m); healthHost.appendChild(health.node); }
+        health.update({ machine: m });
 
         U.clear(rows);
         rows.appendChild(UI.panel('Details', UI.facts([
@@ -232,7 +240,7 @@
     }
     load();
     var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.', 'launch.', 'provider.'], every: 30000 }, load);
-    return function () { stop(); if (stats) stats.stop(); };
+    return function () { stop(); if (stats) stats.stop(); if (health) health.stop(); };
   }
 
   root.LabMachines = { terminalPanel: terminalPanel, machinesView: machinesView, machineView: machineView };

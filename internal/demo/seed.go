@@ -385,16 +385,37 @@ func seedHistory(ctx context.Context, st *store.Store, f *fleet, seed uint64, no
 		// A day of the machine's measures, a minute apart.
 		for at := now.Add(-24 * time.Hour); at.Before(now.Add(-time.Minute)); at = at.Add(time.Minute) {
 			working := int(math.Round(3 * hourActivity(at, nil)))
-			s := sampleAt(h.m, h.home, at, working)
+			s := sampleAt(h.m, h.home, at, h.boot, working)
+			r := s.Readings
 			st.SeedResourceSample(h.id, at.UnixMilli(), store.ResourceSample{
 				Cores: s.Cores, MemoryTotalBytes: s.Load.MemoryTotalBytes, Load1: s.Load.Load1, Load5: s.Load.Load5,
 				Load15: s.Load.Load15, Load1Max: s.Load.Load1 * 1.1, MemoryAvailableBytes: s.Load.MemoryAvailableBytes,
 				MemoryAvailableMinBytes: s.Load.MemoryAvailableBytes * 95 / 100, MemoryPressure: s.Load.MemoryPressure,
 				SessionsRunningMax: working + 1,
+				CPUUsedPct:         copied(r.CPUUsedPct), CPUUsedPctMax: scaled(r.CPUUsedPct, 1.15, 100),
+				SwapTotalBytes: copied(r.SwapTotalBytes), SwapUsedBytes: copied(r.SwapUsedBytes),
+				CPUPressureSomeAvg60Max: copied(r.CPUPressureSomeAvg60), MemoryPressureSomeAvg60Max: copied(r.MemoryPressureSomeAvg60),
+				IOPressureSomeAvg60Max: copied(r.IOPressureSomeAvg60),
 			})
 		}
 	}
 	return nil
+}
+
+// copied is a fresh pointer to the same value, nil for nil.
+func copied[T any](p *T) *T {
+	if p == nil {
+		return nil
+	}
+	return new(*p)
+}
+
+// scaled is a fresh pointer to a value times a factor, at most limit.
+func scaled(p *float64, factor, limit float64) *float64 {
+	if p == nil {
+		return nil
+	}
+	return new(min(limit, *p*factor))
 }
 
 // hourActivity is how busy the fleet is at a time, from 0 to about 1: weekdays more than weekends, the working day

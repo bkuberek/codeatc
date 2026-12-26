@@ -14,7 +14,16 @@
       "memory_available_bytes": 41231686041,
       "memory_pressure": "normal",
       "memory_pressure_some_avg10": 0.0,
-      "volumes": [{"path": "/home/user", "roles": ["home", "worktrees"], "free_bytes": 812000000000, "total_bytes": 1000000000000}]
+      "memory_pressure_some_avg60": 0.1,
+      "cpu_used_pct": 18.4,
+      "swap_total_bytes": 8589934592, "swap_used_bytes": 268435456,
+      "cpu_pressure_some_avg10": 2.1, "cpu_pressure_some_avg60": 1.8,
+      "io_pressure_some_avg10": 0.4, "io_pressure_some_avg60": 0.6,
+      "uptime_ms": 1036800000,
+      "volumes": [
+        {"path": "/home/user", "roles": ["home", "worktrees"], "free_bytes": 812000000000, "total_bytes": 1000000000000},
+        {"path": "/srv/src/example-repo", "roles": ["projects"], "free_bytes": 1200000000000, "total_bytes": 4000000000000}
+      ]
     },
     "providers": [
       {"provider": "claude", "present": true, "version": "2.1.300", "sign_in": "signed_in"},

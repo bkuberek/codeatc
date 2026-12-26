@@ -24,7 +24,7 @@ A machine is one `atcd` installation. Its credential digest lives on the machine
 
 The console keeps each machine's latest heartbeat time, report, report time, and capacity in memory. The row checkpoints `last_beat_at`, `last_report`, and `reported_at` on the first heartbeat more than 5 minutes after the previous write of `last_beat_at`. A change in reachability or capacity also writes immediately. A heartbeat that changes capacity advances `desired_rev` in the same update. An uploaded availability change can supersede the heartbeat's capacity, so the row remains authoritative for that value.
 
-Beside the newest report, the console keeps a ring of one sample per minute of each machine's load and memory for the last 24 hours, in memory only, for the machine page's stats panel ([metrics.md](./metrics.md#resource-ring), release A4). It is fed by the reports the heartbeat accepts, starts empty at every start, and reads and writes nothing in the database.
+Beside the newest report, the console keeps a ring of one sample per minute of each machine's load, CPU, memory, swap and pressure for the last 24 hours, in memory only, for the machine page's Health panel ([metrics.md](./metrics.md#resource-ring), release A4). A machine's [health](./metrics.md#machine-health) is evaluated from the newest report and the ring when a machine view is built, and is never stored. It is fed by the reports the heartbeat accepts, starts empty at every start, and reads and writes nothing in the database.
 
 At a 10-second interval, heartbeat traffic used to cost 6 machine UPDATEs per minute per machine. It now costs about one every 5 minutes per machine plus one per state change. A console restart loses at most 5 minutes of heartbeat timestamps and the latest uncheckpointed report with its timestamp. Reachability, capacity, revisions, and events remain durable.
 
@@ -845,6 +845,7 @@ Release A4's [stats panels](./metrics.md#stats-panels) only read, except for one
 | The machine page's panel | Nothing while it is out of view. Then one run of 7 or 8 index-bound queries when it comes into view, on a trigger event (at most one a minute) and every 5 minutes, never while the tab is hidden, and at most one run a minute per machine and range whatever the number of tabs (the console's 60-second cache) | None |
 | The project page's panel | The same, with 9 or 10 queries, three of them sequential scans of `approvals`, `owner_requests` and `schedules`, which retention keeps to a few thousand rows | None |
 | Live numbers, load and memory | Nothing new: the pages' own reads, the heartbeat memory and the resource ring | None |
+| Machine health | Nothing: evaluated in memory from the heartbeat memory and the resource ring when a machine view is built ([metrics.md](./metrics.md#machine-health)) | None |
 | `RolledThrough` | `SELECT max(updated_at) FROM usage_daily WHERE source = 'rollup'` once per console start, at the first stats request | None |
 | The nightly rollup | One more scan of `usage_minute` (the 30 days it holds), in the transaction that already scans it once | One upsert of `usage_daily_project`: about one row per project, machine, provider and day of the last 30 days, a few thousand a night, and its primary key, the table's only index (a few MB a year) |
 

@@ -144,6 +144,7 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 
 func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings) (MachineView, error) {
 	view := machineView(machine, live, settings)
+	view.Health = c.machineHealth(machine, view)
 	subscriptions, e := c.st.MachineSubscriptions(r.Context())
 	if e != nil {
 		return view, e

@@ -6,11 +6,16 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
+	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
@@ -26,11 +31,19 @@ const (
 	pressureCriticalAvg10 = 40.0
 )
 
+const (
+	// diskDeadline is how long the disk part of a measurement may take (worker-protocol.md, "Heartbeat").
+	diskDeadline = 2 * time.Second
+	// maxRootPaths is how many distinct registry paths atcd looks at for volumes.
+	maxRootPaths = 64
+)
+
 // Sample is one measurement of the machine, which atcd turns into the resource report.
 type Sample struct {
-	Cores   int
-	Load    protocol.MachineLoad
-	Volumes []protocol.Volume
+	Cores    int
+	Load     protocol.MachineLoad
+	Readings protocol.MachineReadings
+	Volumes  []protocol.Volume
 }
 
 // Sampler measures the machine.
@@ -38,23 +51,29 @@ type Sampler interface {
 	Sample(ctx context.Context) (Sample, error)
 }
 
-// SystemSampler measures this machine: load and memory from the kernel, and the free space of the volumes
-// that hold the home directory and the worktrees.
+// SystemSampler measures this machine: load, CPU, memory, swap, pressure and uptime from the system, and the free
+// space of the volumes that hold the home directory, the worktrees and the checkouts.
 type SystemSampler struct {
 	// Home is the home directory, whose volume is the one that capacity looks at.
 	Home string
-	// Worktrees is where worktrees live; its volume is listed apart when it is not the home volume.
+	// Worktrees is the worktree root, <home>/development/.worktrees (terminal.md, "Worktrees").
 	Worktrees string
+	// Roots returns the checkout and folder paths of the project registry; nil reads none.
+	Roots func() []string
+
+	probe fsProbe // nil means systemProbe{}
+	cpu   cpuState
+	disk  diskStep
 }
 
 // NewSystemSampler returns the sampler of this machine.
 func NewSystemSampler(home string) *SystemSampler {
-	return &SystemSampler{Home: home, Worktrees: filepath.Join(home, "development")}
+	return &SystemSampler{Home: home, Worktrees: filepath.Join(home, "development", ".worktrees")}
 }
 
-// Sample reads load, memory and disks. A measure that cannot be read leaves its field at zero, and a memory
-// that cannot be read says its pressure is unknown; the error names what failed, and the sample is still
-// worth sending.
+// Sample reads load, CPU, memory, swap, pressure, uptime and disks. A measure that cannot be read is absent from
+// the sample (load, memory and disks stay at zero), and a memory that cannot be read says its pressure is unknown;
+// the error names what failed, and the sample is still worth sending.
 func (s *SystemSampler) Sample(ctx context.Context) (Sample, error) {
 	sample := Sample{Cores: runtime.NumCPU()}
 	var errs []error
@@ -70,7 +89,32 @@ func (s *SystemSampler) Sample(ctx context.Context) (Sample, error) {
 	}
 	sample.Load.MemoryTotalBytes, sample.Load.MemoryAvailableBytes = memory.Total, memory.Available
 	sample.Load.MemoryPressure, sample.Load.MemoryPressureSomeAvg10 = memory.Pressure, memory.SomeAvg10
-	volumes, err := volumesOf(s.Home, s.Worktrees)
+	readings := &sample.Readings
+	readings.SwapTotalBytes, readings.SwapUsedBytes, readings.MemoryPressureSomeAvg60 = memory.SwapTotal, memory.SwapUsed, memory.SomeAvg60
+	if readings.CPUUsedPct, err = readCPU(ctx, &s.cpu); err != nil {
+		errs = append(errs, fmt.Errorf("cpu: %w", err))
+	}
+	cpu, io := readPressures(ctx)
+	if cpu != nil {
+		readings.CPUPressureSomeAvg10, readings.CPUPressureSomeAvg60 = &cpu.Avg10, &cpu.Avg60
+	}
+	if io != nil {
+		readings.IOPressureSomeAvg10, readings.IOPressureSomeAvg60 = &io.Avg10, &io.Avg60
+	}
+	if readings.UptimeMs, err = readUptime(ctx); err != nil {
+		errs = append(errs, fmt.Errorf("uptime: %w", err))
+	}
+	volumes, err := s.disk.measure(diskDeadline, func() ([]protocol.Volume, error) {
+		var roots []string
+		if s.Roots != nil {
+			roots = s.Roots()
+		}
+		probe := s.probe
+		if probe == nil {
+			probe = systemProbe{}
+		}
+		return volumesOf(volumeCandidates(s.Home, s.Worktrees, roots), probe)
+	})
 	if err != nil {
 		errs = append(errs, fmt.Errorf("disk: %w", err))
 	}
@@ -78,49 +122,382 @@ func (s *SystemSampler) Sample(ctx context.Context) (Sample, error) {
 	return sample, errors.Join(errs...)
 }
 
-// memoryReading is what the kernel says of memory.
+// memoryReading is what the system says of memory.
 type memoryReading struct {
 	Total, Available int64
 	Pressure         string
-	// SomeAvg10 is absent on macOS, where only the level exists.
-	SomeAvg10 *float64
+	// SomeAvg10 and SomeAvg60 are absent on macOS, where only the level exists.
+	SomeAvg10, SomeAvg60 *float64
+	// SwapTotal and SwapUsed are absent when the system does not say.
+	SwapTotal, SwapUsed *int64
 }
 
-// volumesOf returns the volume of the home directory, with the roles home and worktrees when the worktrees
-// are on it too, and the volume of the worktrees apart when they are not.
-func volumesOf(home, worktrees string) ([]protocol.Volume, error) {
-	homeVolume, homeDev, err := volumeOf(home)
-	if err != nil {
-		return nil, err
-	}
-	homeVolume.Roles = []string{"home"}
-	wt, wtDev, err := volumeOf(worktrees)
-	if err != nil || wtDev == homeDev {
-		// Worktrees under the home directory, or a directory that is not there yet, live on the home volume.
-		homeVolume.Roles = append(homeVolume.Roles, "worktrees")
-		return []protocol.Volume{homeVolume}, nil
-	}
-	wt.Roles = []string{"worktrees"}
-	return []protocol.Volume{homeVolume, wt}, nil
+// cpuTimes are the cumulative CPU times of /proc/stat's cpu line, in clock ticks.
+type cpuTimes struct{ busy, total uint64 }
+
+// cpuState keeps the previous CPU reading between two measurements.
+type cpuState struct {
+	mu   sync.Mutex
+	prev *cpuTimes
 }
 
-// volumeOf returns the free and total bytes of the volume that holds a path, and the device that names it.
-func volumeOf(path string) (protocol.Volume, int64, error) {
-	var fs syscall.Statfs_t
-	if err := syscall.Statfs(path, &fs); err != nil {
-		return protocol.Volume{}, 0, fmt.Errorf("statfs %s: %w", path, err)
+// step stores a reading and answers the busy share since the previous one; nil on the first reading and when the
+// counters did not move forward.
+func (c *cpuState) step(next cpuTimes) *float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	prev := c.prev
+	c.prev = &next
+	if prev == nil {
+		return nil
 	}
+	if share, ok := cpuShare(*prev, next); ok {
+		return &share
+	}
+	return nil
+}
+
+// parseProcStat reads the cpu line of /proc/stat: busy is user+nice+system+irq+softirq+steal, total adds idle+iowait
+// (fields 1-8; guest and guest_nice are already in user and nice).
+func parseProcStat(text string) (cpuTimes, error) {
+	for _, line := range strings.Split(text, "\n") {
+		rest, ok := strings.CutPrefix(line, "cpu ")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) < 4 {
+			return cpuTimes{}, errors.New("the cpu line of stat has fewer than four numbers")
+		}
+		var v [8]uint64
+		for i := 0; i < len(v) && i < len(fields); i++ {
+			n, err := strconv.ParseUint(fields[i], 10, 64)
+			if err != nil {
+				return cpuTimes{}, fmt.Errorf("stat: %w", err)
+			}
+			v[i] = n
+		}
+		user, nice, system, idle, iowait, irq, softirq, steal := v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7]
+		busy := user + nice + system + irq + softirq + steal
+		return cpuTimes{busy: busy, total: busy + idle + iowait}, nil
+	}
+	return cpuTimes{}, errors.New("stat has no cpu line")
+}
+
+// cpuShare is the busy share between two readings, 0 to 100, rounded to one decimal; false when total did not grow
+// or a counter went backwards.
+func cpuShare(prev, next cpuTimes) (float64, bool) {
+	if next.total <= prev.total || next.busy < prev.busy {
+		return 0, false
+	}
+	share := 100 * float64(next.busy-prev.busy) / float64(next.total-prev.total)
+	return min(100, round1(share)), true
+}
+
+func round1(v float64) float64 { return math.Round(v*10) / 10 }
+
+// meminfo is what /proc/meminfo says of memory and swap, in bytes.
+type meminfo struct {
+	Total, Available    int64
+	SwapTotal, SwapFree int64
+	// HasSwap is true when SwapTotal and SwapFree were both present.
+	HasSwap bool
+}
+
+// parseMeminfo reads MemTotal, MemAvailable, SwapTotal and SwapFree of /proc/meminfo.
+func parseMeminfo(text string) (meminfo, error) {
+	var out meminfo
+	var haveTotal, haveAvailable, haveSwapTotal, haveSwapFree bool
+	scanner := bufio.NewScanner(strings.NewReader(text))
+	for scanner.Scan() {
+		name, rest, ok := strings.Cut(scanner.Text(), ":")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(rest)
+		if len(fields) == 0 {
+			continue
+		}
+		kb, parseErr := strconv.ParseInt(fields[0], 10, 64)
+		if parseErr != nil {
+			continue
+		}
+		switch name {
+		case "MemTotal":
+			out.Total, haveTotal = kb*1024, true
+		case "MemAvailable":
+			out.Available, haveAvailable = kb*1024, true
+		case "SwapTotal":
+			out.SwapTotal, haveSwapTotal = kb*1024, true
+		case "SwapFree":
+			out.SwapFree, haveSwapFree = kb*1024, true
+		}
+	}
+	if !haveTotal || !haveAvailable {
+		return meminfo{}, errors.New("meminfo has no MemTotal or MemAvailable")
+	}
+	out.HasSwap = haveSwapTotal && haveSwapFree
+	return out, nil
+}
+
+// pressureSome is the "some" line of a /proc/pressure file: the share of time at least one task stalled, over 10 and
+// 60 seconds.
+type pressureSome struct{ Avg10, Avg60 float64 }
+
+// parsePressure reads the "some" line of a /proc/pressure file.
+func parsePressure(text string) (pressureSome, error) {
+	for _, line := range strings.Split(text, "\n") {
+		rest, ok := strings.CutPrefix(line, "some ")
+		if !ok {
+			continue
+		}
+		var out pressureSome
+		var have10, have60 bool
+		for _, field := range strings.Fields(rest) {
+			if value, ok := strings.CutPrefix(field, "avg10="); ok {
+				v, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					return pressureSome{}, err
+				}
+				out.Avg10, have10 = v, true
+			}
+			if value, ok := strings.CutPrefix(field, "avg60="); ok {
+				v, err := strconv.ParseFloat(value, 64)
+				if err != nil {
+					return pressureSome{}, err
+				}
+				out.Avg60, have60 = v, true
+			}
+		}
+		if have10 && have60 {
+			return out, nil
+		}
+	}
+	return pressureSome{}, errors.New("the pressure file has no some avg10 and avg60")
+}
+
+// parseUptime reads the first number of /proc/uptime, in milliseconds.
+func parseUptime(text string) (int64, error) {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return 0, errors.New("uptime is empty")
+	}
+	seconds, err := strconv.ParseFloat(fields[0], 64)
+	if err != nil || math.IsNaN(seconds) || math.IsInf(seconds, 0) || seconds < 0 {
+		return 0, fmt.Errorf("uptime %q is not a duration", fields[0])
+	}
+	return int64(math.Round(seconds * 1000)), nil
+}
+
+// parseTopCPU reads macOS top -l 2 output: 100 less the idle share of the last "CPU usage:" line. It needs at least
+// two such lines (the first counts since boot) and fails otherwise.
+func parseTopCPU(text string) (float64, error) {
+	var lines []string
+	for _, line := range strings.Split(text, "\n") {
+		if strings.Contains(line, "CPU usage:") {
+			lines = append(lines, line)
+		}
+	}
+	if len(lines) < 2 {
+		return 0, errors.New("top gave fewer than two CPU usage lines")
+	}
+	_, rest, _ := strings.Cut(lines[len(lines)-1], "CPU usage:")
+	for _, part := range strings.Split(rest, ",") {
+		value, ok := strings.CutSuffix(strings.TrimSpace(part), "% idle")
+		if !ok {
+			continue
+		}
+		idle, err := strconv.ParseFloat(value, 64)
+		if err != nil || idle < 0 || idle > 100 {
+			return 0, fmt.Errorf("top gave an idle share of %q", value)
+		}
+		return round1(100 - idle), nil
+	}
+	return 0, errors.New("the last CPU usage line of top has no idle share")
+}
+
+// decodeSwapUsage decodes struct xsw_usage { u_int64_t xsu_total, xsu_avail, xsu_used; u_int32_t xsu_pagesize;
+// boolean_t xsu_encrypted; } as sysctl vm.swapusage gives it (native endian, at least 24 bytes).
+func decodeSwapUsage(raw []byte) (total, used int64, err error) {
+	const want = 3 * 8
+	if len(raw) < want {
+		return 0, 0, fmt.Errorf("vm.swapusage is %d bytes, want at least %d", len(raw), want)
+	}
+	t, u := binary.NativeEndian.Uint64(raw[0:8]), binary.NativeEndian.Uint64(raw[16:24])
+	if t > math.MaxInt64 || u > math.MaxInt64 {
+		return 0, 0, errors.New("vm.swapusage is out of range")
+	}
+	return int64(t), int64(u), nil
+}
+
+// volumeCandidate is a path to look at for a volume, and the role the path gives it.
+type volumeCandidate struct{ path, role string }
+
+// fsProbe answers what volumes need of a path; tests fake it.
+type fsProbe interface {
+	// Device is the device that holds the path (st_dev).
+	Device(path string) (uint64, error)
+	// Space is the free bytes an unprivileged user can still write (f_bavail) and the filesystem's size (f_blocks),
+	// each times f_bsize.
+	Space(path string) (free, total int64, err error)
+}
+
+// systemProbe asks the operating system.
+type systemProbe struct{}
+
+func (systemProbe) Device(path string) (uint64, error) {
 	var st syscall.Stat_t
 	if err := syscall.Stat(path, &st); err != nil {
-		return protocol.Volume{}, 0, fmt.Errorf("stat %s: %w", path, err)
+		return 0, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return uint64(st.Dev), nil //nolint:unconvert // int32 on macOS, uint64 on Linux
+}
+
+func (systemProbe) Space(path string) (free, total int64, err error) {
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(path, &fs); err != nil {
+		return 0, 0, fmt.Errorf("statfs %s: %w", path, err)
 	}
 	// Bsize is int64 on Linux and uint32 on macOS, and Bavail and Blocks are uint64 on both.
-	block := uint64(fs.Bsize)
-	return protocol.Volume{
-		Path:       path,
-		FreeBytes:  int64(fs.Bavail * block),
-		TotalBytes: int64(fs.Blocks * block),
-	}, int64(st.Dev), nil
+	block := uint64(fs.Bsize) //nolint:gosec // a block size is positive
+	return int64(fs.Bavail * block), int64(fs.Blocks * block), nil
+}
+
+// volumeCandidates is home, the worktree root (or its nearest existing parent up to home), then the registry paths,
+// absolute only, deduplicated by string, at most maxRootPaths of them.
+func volumeCandidates(home, worktrees string, roots []string) []volumeCandidate {
+	cands := []volumeCandidate{{home, protocol.VolumeRoleHome}}
+	if worktrees != "" {
+		path := worktrees
+		for path != home {
+			if _, err := os.Stat(path); err == nil {
+				break
+			}
+			parent := filepath.Dir(path)
+			if parent == path {
+				path = home
+				break
+			}
+			path = parent
+		}
+		cands = append(cands, volumeCandidate{path, protocol.VolumeRoleWorktrees})
+	}
+	seen := map[string]bool{}
+	for _, root := range roots {
+		if !filepath.IsAbs(root) || seen[root] {
+			continue
+		}
+		if len(seen) == maxRootPaths {
+			break
+		}
+		seen[root] = true
+		cands = append(cands, volumeCandidate{root, protocol.VolumeRoleProjects})
+	}
+	return cands
+}
+
+// projectRoots lists the checkout and folder paths of the registry in its order: per project, CheckoutPath, then each
+// Repositories[].CheckoutPath, then each Folders[].Path; empty strings skipped.
+func projectRoots(projects []protocol.ProjectRef) []string {
+	var roots []string
+	add := func(path string) {
+		if path != "" {
+			roots = append(roots, path)
+		}
+	}
+	for _, p := range projects {
+		add(p.CheckoutPath)
+		for _, r := range p.Repositories {
+			add(r.CheckoutPath)
+		}
+		for _, f := range p.Folders {
+			add(f.Path)
+		}
+	}
+	return roots
+}
+
+// volumesOf turns candidates into volumes: a path that does not exist is skipped (the home's absence is an error);
+// one volume per device, with the first path and each role once; at most protocol.MaxVolumes.
+func volumesOf(cands []volumeCandidate, probe fsProbe) ([]protocol.Volume, error) {
+	var volumes []protocol.Volume
+	index := map[uint64]int{}
+	for i, cand := range cands {
+		dev, err := probe.Device(cand.path)
+		if err != nil {
+			if i == 0 {
+				return nil, err
+			}
+			continue
+		}
+		at, known := index[dev]
+		if !known {
+			if len(volumes) == protocol.MaxVolumes {
+				continue
+			}
+			free, total, err := probe.Space(cand.path)
+			if err != nil {
+				if i == 0 {
+					return nil, err
+				}
+				continue
+			}
+			at = len(volumes)
+			index[dev] = at
+			volumes = append(volumes, protocol.Volume{Path: cand.path, Roles: []string{}, FreeBytes: free, TotalBytes: total})
+		}
+		if !slices.Contains(volumes[at].Roles, cand.role) {
+			volumes[at].Roles = append(volumes[at].Roles, cand.role)
+		}
+	}
+	if len(volumes) == 0 {
+		return nil, errors.New("the home directory is not on any volume")
+	}
+	return volumes, nil
+}
+
+// diskStep runs the disk part of a measurement at most once at a time, with a deadline.
+type diskStep struct {
+	mu      sync.Mutex
+	running bool
+	last    []protocol.Volume
+}
+
+// measure runs fn unless a run is still going; it waits up to deadline. On time it stores and returns fn's
+// volumes (and its error). Late, or while an earlier run goes on, it returns the last stored volumes and no error;
+// the late run stores its volumes when it returns.
+func (d *diskStep) measure(deadline time.Duration, fn func() ([]protocol.Volume, error)) ([]protocol.Volume, error) {
+	d.mu.Lock()
+	if d.running {
+		last := d.last
+		d.mu.Unlock()
+		return last, nil
+	}
+	d.running = true
+	d.mu.Unlock()
+
+	type result struct {
+		volumes []protocol.Volume
+		err     error
+	}
+	done := make(chan result, 1)
+	go func() {
+		volumes, err := fn()
+		d.mu.Lock()
+		d.last, d.running = volumes, false
+		d.mu.Unlock()
+		done <- result{volumes, err}
+	}()
+	timer := time.NewTimer(deadline)
+	defer timer.Stop()
+	select {
+	case r := <-done:
+		return r.volumes, r.err
+	case <-timer.C:
+		d.mu.Lock()
+		defer d.mu.Unlock()
+		return d.last, nil
+	}
 }
 
 // Capacity says whether the machine can take workers, with the reasons it cannot (worker-protocol.md,
@@ -163,52 +540,6 @@ func pressureLevel(avg10 float64) string {
 		return protocol.PressureWarn
 	}
 	return protocol.PressureNormal
-}
-
-// parseMeminfo reads MemTotal and MemAvailable of /proc/meminfo, in bytes.
-func parseMeminfo(text string) (total, available int64, err error) {
-	var haveTotal, haveAvailable bool
-	scanner := bufio.NewScanner(strings.NewReader(text))
-	for scanner.Scan() {
-		name, rest, ok := strings.Cut(scanner.Text(), ":")
-		if !ok {
-			continue
-		}
-		fields := strings.Fields(rest)
-		if len(fields) == 0 {
-			continue
-		}
-		kb, parseErr := strconv.ParseInt(fields[0], 10, 64)
-		if parseErr != nil {
-			continue
-		}
-		switch name {
-		case "MemTotal":
-			total, haveTotal = kb*1024, true
-		case "MemAvailable":
-			available, haveAvailable = kb*1024, true
-		}
-	}
-	if !haveTotal || !haveAvailable {
-		return 0, 0, errors.New("meminfo has no MemTotal or MemAvailable")
-	}
-	return total, available, nil
-}
-
-// parsePressure reads "some avg10=" of /proc/pressure/memory.
-func parsePressure(text string) (float64, error) {
-	for _, line := range strings.Split(text, "\n") {
-		rest, ok := strings.CutPrefix(line, "some ")
-		if !ok {
-			continue
-		}
-		for _, field := range strings.Fields(rest) {
-			if value, ok := strings.CutPrefix(field, "avg10="); ok {
-				return strconv.ParseFloat(value, 64)
-			}
-		}
-	}
-	return 0, errors.New("the pressure file has no some avg10")
 }
 
 // parseLoadavg reads the three load averages of /proc/loadavg.

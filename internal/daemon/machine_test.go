@@ -31,6 +31,24 @@ func newTestMachine(t *testing.T, sampler Sampler, clock *time.Time) *Machine {
 	return NewMachine(&Prober{Dirs: []string{dir}}, sampler, func() time.Time { return *clock }, slog.New(slog.DiscardHandler))
 }
 
+func TestTheReportCarriesTheSamplesReadings(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	cpu, swapTotal, swapUsed, uptime, pressure := 18.4, int64(8<<30), int64(1<<28), int64(1036800000), 1.8
+	sample := healthySample()
+	sample.Readings = protocol.MachineReadings{
+		CPUUsedPct: &cpu, SwapTotalBytes: &swapTotal, SwapUsedBytes: &swapUsed, UptimeMs: &uptime, CPUPressureSomeAvg60: &pressure,
+	}
+	m := newTestMachine(t, &staticSampler{sample}, &now)
+	m.Measure(context.Background(), 10*time.Second, 1)
+	report, _ := m.PendingReport()
+	if report == nil || report.Machine.MachineReadings != sample.Readings {
+		t.Fatalf("report = %+v, want the sample's readings %+v", report, sample.Readings)
+	}
+	if err := report.Validate(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestReportIsPendingUntilTheConsoleKeepsIt(t *testing.T) {
 	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
 	m := newTestMachine(t, &staticSampler{healthySample()}, &now)
