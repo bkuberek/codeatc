@@ -33,6 +33,10 @@ The tmux message route never types after unsent text. It captures the pane first
 
 The new fact `message.waiting` (`message_id`, `reason: input_not_empty`) makes the wait visible. `atcd` reports it once per message. The console sends the owner a notice. When a session sent the message to another session, it also notifies that sender. The message's state does not change, and neither the event nor the notices hold any text. No migration is needed: the stored reasons of `messages` are unchanged. A restarted `atcd` may report a waiting message again.
 
+### Codex slash popup
+
+A second report came from Codex 0.172.0. On an idle pane whose composer showed only the placeholder `Ask Codex to do anything`, `atc command <lane> /compact` was refused with `command_unconfirmed` and left nothing typed, and so did a later attempt after `--clear`. The styled capture `atcd` reads already treats that dim placeholder as empty. Captures from a throwaway Codex session located the failure after typing. When `/` is typed, Codex draws its command popup above the composer, with the highlighted row starting with `›` in inverse video, and drops the `← for agents · ? for shortcuts` footer that the reader used to find the end of the input. The metadata line was then read as input, the command never matched, and cleanup cleared it. The reader now ends the input at the metadata line when the popup is present, and popup rows are not input. In Codex, Enter runs the highlighted command, not the composer's text, so Enter is sent only when the highlighted command is the one typed.
+
 ## Tests
 
 - Real Claude Code 2.1.353, through a temporary harness that called the production `SendCommand` and cleanup on the disposable server: the 242-character `/compact` at 200 columns was confirmed and submitted once ("Not enough messages to compact"). About 1000 characters at 60 columns was confirmed and submitted once. Cleanup emptied a two-row input, a 19-row input, and a scrolled `↑ 1 more` input. The harness, the tmux server and the scratch directory were removed.
@@ -42,6 +46,8 @@ The new fact `message.waiting` (`message_id`, `reason: input_not_empty`) makes t
 - Delivery: a fake pane with an owner draft gets no keys over many retries and one `message.waiting`; the message goes in alone once the draft is gone. Against real tmux, a draft sitting in a terminal's line makes the route wait; after the owner submits the draft, the message arrives as its own line.
 - Console: queued and own-lane failures notify the requester and the owner, including the `atc screen`, `atc answer -key Enter` and `atc command --clear` instructions; `message.waiting` notifies the owner and the sending coordinator without the body and leaves the message as it was; the catalog example and spec table include the event.
 
+- Codex: fixtures from a real idle placeholder capture and a real `/` popup capture, and a `/compact` popup derived from the `/` popup capture. The placeholder reads as empty and is cleared without keys; `/compact` in the popup gets one Enter; a different highlighted command gets no Enter and is cleaned up. On the previous commit the popup case is refused with one Ctrl-U, as reported.
+
 ## Not done
 
-Codex was not driven live: its first run asks to trust the folder and saves that in its configuration, and its `/compact` takes no instructions, so only very narrow panes wrap a Codex command. The comparison applies to Codex's indented rows as well. The fake covers the layout; existing Codex fixtures keep passing.
+Codex was not driven here. With a temporary `CODEX_HOME` and no credentials it stops at sign-in, and no key was used. The Codex captures come from a session the coordinator started. Codex's `/compact` takes no instructions, so only very narrow panes wrap a Codex command; the row comparison applies to Codex's indented rows as well.

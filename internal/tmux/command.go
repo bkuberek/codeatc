@@ -169,6 +169,15 @@ func commandInputEnd(lines []string, prompt int, marker string) int {
 	for end > prompt+1 && strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-1], "")) == "" {
 		end--
 	}
+	// While a slash command is typed, Codex 0.172.0 lists matching commands above the composer and drops the
+	// footer: the metadata line, after its blank separator, ends the input.
+	if end >= prompt+3 {
+		last := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-1], ""))
+		above := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-2], ""))
+		if _, popup := codexSlashChoice(lines, prompt); popup && strings.Count(last, " · ") >= 1 && above == "" {
+			return end - 1
+		}
+	}
 	if end < prompt+4 {
 		return len(lines)
 	}
@@ -179,6 +188,49 @@ func commandInputEnd(lines []string, prompt int, marker string) int {
 		return end - 2
 	}
 	return len(lines)
+}
+
+// commandPromptRow is the row of the lowest Codex prompt marker, where the composer is, or -1.
+func commandPromptRow(screen string) int {
+	lines := strings.Split(screen, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(commandANSI.ReplaceAllString(lines[i], ""), "›") {
+			return i
+		}
+	}
+	return -1
+}
+
+// codexSlashChoice reads the slash-command popup Codex draws above its composer while a slash command is typed:
+// rows of `/name  description` above a blank line, the highlighted one starting with `›` in inverse video.
+// Enter runs the highlighted command, not the composer's text, so it returns that command's name.
+func codexSlashChoice(lines []string, prompt int) (string, bool) {
+	if prompt < 1 {
+		return "", false
+	}
+	row := prompt - 1
+	for row >= 0 && strings.TrimSpace(commandANSI.ReplaceAllString(lines[row], "")) == "" {
+		row--
+	}
+	choice, rows := "", 0
+	for ; row >= 0; row-- {
+		plain := commandANSI.ReplaceAllString(lines[row], "")
+		if strings.TrimSpace(plain) == "" {
+			break
+		}
+		switch {
+		case strings.HasPrefix(plain, "› /") && strings.Contains(lines[row], "7m"):
+			if choice != "" {
+				return "", false
+			}
+			choice, _, _ = strings.Cut(strings.TrimPrefix(plain, "› "), " ")
+		case strings.HasPrefix(plain, "  /"):
+		default:
+			return "", false
+		}
+		rows++
+	}
+	return choice, choice != "" && rows > 0
 }
 
 // SendCommand checks the live input and sends literal bounded chunks followed by a separate Enter.
@@ -251,6 +303,10 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 			return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
 		}
 		if typed == commandExact && matched {
+			// Enter runs the command a Codex popup highlights, which must be the one typed.
+			if choice, popup := codexSlashChoice(strings.Split(view, "\n"), commandPromptRow(view)); popup && choice != name {
+				return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
+			}
 			break
 		}
 		matched = typed == commandExact

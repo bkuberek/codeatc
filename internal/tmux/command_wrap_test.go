@@ -368,3 +368,46 @@ func TestRealWrappedClaudeComposer(t *testing.T) {
 		}
 	})
 }
+
+// Codex 0.172.0 draws its input placeholder dim, which is no input, and while a slash command is typed it lists the
+// matching commands above the composer and drops the `← for agents` footer; Enter then runs the highlighted one.
+func TestRealCodexPlaceholderAndSlashPopup(t *testing.T) {
+	idle := commandPromptFixture(t, "codex-0.172.0-real-idle-placeholder.ansi")
+	slash := commandPromptFixture(t, "codex-0.172.0-real-slash-popup.ansi")
+	compact := commandPromptFixture(t, "codex-0.172.0-derived-compact-popup.ansi")
+	if !tmux.EmptyCommandPrompt(idle) {
+		t.Fatal("the dim placeholder reads as input")
+	}
+	if tmux.EmptyCommandPrompt(slash) || !tmux.InputHasText(slash) {
+		t.Fatal("the typed slash is not read as input")
+	}
+	if cleared, err := tmux.ClearInput(t.Context(), func(context.Context) (string, error) { return idle, nil },
+		func(context.Context, ...string) error { t.Fatal("keys for an empty input"); return nil }); err != nil || cleared != "" {
+		t.Fatalf("clear of the placeholder: %q %v", cleared, err)
+	}
+
+	t.Run("the popup's command is submitted", func(t *testing.T) {
+		sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
+			if captures == 1 || len(keys) > 0 {
+				return idle
+			}
+			return compact
+		})
+		if err != nil || strings.Join(sent, ",") != "Enter" {
+			t.Fatalf("keys %v err %v", sent, err)
+		}
+	})
+
+	t.Run("another highlighted command gets no Enter", func(t *testing.T) {
+		other := strings.Replace(compact, "› /compact      ", "› /compress     ", 1)
+		sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
+			if captures == 1 || len(keys) > 0 {
+				return idle
+			}
+			return other
+		})
+		if !errors.Is(err, tmux.ErrCommandInput) || strings.Join(sent, ",") != "C-u" {
+			t.Fatalf("keys %v err %v", sent, err)
+		}
+	})
+}
