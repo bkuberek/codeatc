@@ -114,7 +114,7 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
 		t.Fatal(err)
 	}
-	// The fixtures below are written by this release's store, which reads the column of a later migration (0040):
+	// The fixtures below are written by this release's store, which reads the column of a later migration (0041):
 	// it is added for them and dropped again before the migrations run.
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
 		t.Fatal(err)

@@ -109,8 +109,10 @@ labd_pid=$(main_pid atcd.service)
 listening=$(ss -Hltnp | grep -E "pid=($console_pid|$labd_pid)," || true)
 printf '%s\n' "$listening"
 [ -n "$listening" ] || fail "ss shows no socket of the console or atcd"
-printf '%s\n' "$listening" | grep -q ":$port " || fail "the console does not listen on $port"
-printf '%s\n' "$listening" | grep -q ":$otlp " || fail "atcd's receiver does not listen on $otlp"
+# grep -q reads a here-string, not a pipe: under pipefail, a grep that quits at its first match can fail the printf
+# that feeds it, and the check with it.
+grep -q ":$port " <<<"$listening" || fail "the console does not listen on $port"
+grep -q ":$otlp " <<<"$listening" || fail "atcd's receiver does not listen on $otlp"
 if printf '%s\n' "$listening" | awk '{ print $4 }' | grep -vE '^(127\.[0-9.]+|\[::1\]):[0-9]+$'; then
 	fail "the console or atcd listens off loopback"
 fi
@@ -136,9 +138,9 @@ files=("$HOME/.config/atc-tower/env" "$HOME/.config/atcd/service.env"
 stamps=$(stat -c '%n %Y.%y' "${files[@]}")
 out=$("$bin/atc-tower" setup local --listen "127.0.0.1:$port" --machine "$machine")
 printf '%s\n' "$out" | mask
-printf '%s\n' "$out" | grep -qE '[0-9a-f]{64}' && fail "a second setup printed a token"
-printf '%s\n' "$out" | grep -q 'the console runs' || fail "a second setup does not say the console runs"
-printf '%s\n' "$out" | grep -q 'atcd runs' || fail "a second setup does not say atcd runs"
+grep -qE '[0-9a-f]{64}' <<<"$out" && fail "a second setup printed a token"
+grep -q 'the console runs' <<<"$out" || fail "a second setup does not say the console runs"
+grep -q 'atcd runs' <<<"$out" || fail "a second setup does not say atcd runs"
 [ "$(stat -c '%n %Y.%y' "${files[@]}")" = "$stamps" ] || fail "a second setup wrote a file"
 [ "$(main_pid atc-tower.service)" = "$console_pid" ] || fail "a second setup restarted the console"
 [ "$(main_pid atcd.service)" = "$labd_pid" ] || fail "a second setup restarted atcd"

@@ -120,7 +120,7 @@ func (w *world) seedAccounts(beta store.Machine) store.Session {
 		t.Fatal(err)
 	}
 	key := strings.Repeat("ef", 32)
-	if err := w.st.DetectSubscription(ctx, beta.ID, protocol.ProviderCodex, key, "pro"); err != nil {
+	if err := w.st.DetectSubscription(ctx, beta.ID, protocol.ProviderCodex, key, "pro", "alice@example.com"); err != nil {
 		t.Fatal(err)
 	}
 	id, err := w.st.ResolveSubscription(ctx, beta.ID, protocol.ProviderCodex, key, "pro")
@@ -229,9 +229,13 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 					!strings.Contains(got, "checked") || !strings.Contains(got, session.Handle) {
 					t.Errorf("claude card = %q", got)
 				}
-				if got := read(`document.querySelector('` + codex + `').innerText`); !strings.Contains(got, "signed in") || !strings.Contains(got, "Codex subscription 1 · pro") ||
+				if got := read(`document.querySelector('` + codex + `').innerText`); !strings.Contains(got, "signed in") || !strings.Contains(got, "alice@example.com · pro") ||
 					!strings.Contains(got, "Five hours 34%") || !strings.Contains(got, "Weekly 86%") {
 					t.Errorf("codex card = %q", got)
+				}
+				// The Details panel names the same subscription by the same email.
+				if got := read(`(dt => dt ? dt.nextElementSibling.textContent : 'none')([...document.querySelectorAll('dl.facts dt')].find(dt => dt.textContent === 'Subscriptions'))`); !strings.Contains(got, "codex: alice@example.com") {
+					t.Errorf("the Details row = %q", got)
 				}
 				if got := read(`document.querySelector('` + codex + ` .meter-warn') ? 'warn' : 'none'`); got != "warn" {
 					t.Errorf("the weekly window at 86%% has no warning bar")
@@ -242,7 +246,12 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 				if got := read(`String(document.documentElement.scrollWidth <= window.innerWidth)`); got != "true" {
 					t.Error("the page scrolls sideways")
 				}
+				// The shots show what the checks read: the Details row, then the Codex card.
+				read(`(() => { [...document.querySelectorAll('dl.facts dt')].find(dt => dt.textContent === 'Subscriptions').scrollIntoView({block: 'center'}); return 'ok' })()`)
+				shot("details")
+				read(`(() => { document.querySelector('` + codex + `').scrollIntoView({block: 'center'}); return 'ok' })()`)
 				shot("panel")
+				read(`(() => { window.scrollTo(0, 0); return 'ok' })()`)
 
 				// Confirm: the warning names the session that uses Claude Code on beta.
 				if err := chromedp.Do(ctx, chromedp.Click(claude+` button[data-provider]`)); err != nil {

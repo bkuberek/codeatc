@@ -286,11 +286,11 @@ func TestAHomeChangeMovesEveryMachine(t *testing.T) {
 	}
 }
 
-// Migration 0040 adds the owner's path with no value, keeps every machine's own row, and pins the path of every pair
+// Migration 0041 adds the owner's path with no value, keeps every machine's own row, and pins the path of every pair
 // of a machine and a repository that was used: a launch item, a session's working directory or a projects volume of
 // the report shows the repository's URL default below the machine's home. A pair never used follows the coordinator's
 // layout after it.
-func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
+func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	clock := storetest.NewClock(t0)
 	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
 	migrations, err := store.EmbeddedMigrations()
@@ -302,17 +302,17 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 	}
 	split := -1
 	for i, m := range migrations {
-		if m.Version() == 40 {
+		if m.Version() == 41 {
 			split = i
 		}
 	}
 	if split < 0 {
-		t.Fatal("migration 0040 missing")
+		t.Fatal("migration 0041 missing")
 	}
 	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
 		t.Fatal(err)
 	}
-	// The fixtures are written by this release's store, which reads the column 0040 adds: it is added for them and
+	// The fixtures are written by this release's store, which reads the column 0041 adds: it is added for them and
 	// dropped again before the migration runs.
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
 		t.Fatal(err)
@@ -426,14 +426,14 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 	}
 	if got := rows(alpha.ID); len(got) != len(want) || got["acme"] != want["acme"] || got["docs"] != want["docs"] ||
 		got["vol"] != want["vol"] || got["pinned"] != want["pinned"] {
-		t.Fatalf("alpha's rows after 0040 = %v, want %v", got, want)
+		t.Fatalf("alpha's rows after 0041 = %v, want %v", got, want)
 	}
 	if got := rows(beta.ID); len(got) != 0 {
 		t.Fatalf("beta, with no home reported, got rows %v", got)
 	}
 	r, err := st.GetRepository(t.Context(), repo("acme").ID)
 	if err != nil || r.CheckoutPath != nil {
-		t.Fatalf("checkout_path after 0040 = %v, %v", r.CheckoutPath, err)
+		t.Fatalf("checkout_path after 0041 = %v, %v", r.CheckoutPath, err)
 	}
 	// Used pairs keep their path; a pair never used follows the coordinator's layout.
 	for slug, path := range map[string]string{
@@ -442,7 +442,7 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 	} {
 		got, ok, err := st.RepositoryCheckoutPath(t.Context(), repo(slug), alpha.ID, "/home/user")
 		if err != nil || !ok || got != path {
-			t.Errorf("%s on alpha after 0040 = %q, %v, %v; want %q", slug, got, ok, err, path)
+			t.Errorf("%s on alpha after 0041 = %q, %v, %v; want %q", slug, got, ok, err, path)
 		}
 	}
 	// The table refuses a path that is neither home-relative nor absolute.
@@ -618,9 +618,9 @@ func TestTheFirstUseOfACheckoutPinsIt(t *testing.T) {
 	}
 }
 
-// before0040 is a store migrated up to the migration before 0040, with the columns 0040 adds made for a moment so
-// this release's store can write the fixtures; after0040 drops them and runs the rest.
-func before0040(t *testing.T) *fixture {
+// before0041 is a store migrated up to the migration before 0041, with the columns 0041 adds made for a moment so
+// this release's store can write the fixtures; after0041 drops them and runs the rest.
+func before0041(t *testing.T) *fixture {
 	t.Helper()
 	clock := storetest.NewClock(t0)
 	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
@@ -633,12 +633,12 @@ func before0040(t *testing.T) *fixture {
 	}
 	split := -1
 	for i, m := range migrations {
-		if m.Version() == 40 {
+		if m.Version() == 41 {
 			split = i
 		}
 	}
 	if split < 0 {
-		t.Fatal("migration 0040 missing")
+		t.Fatal("migration 0041 missing")
 	}
 	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
 		t.Fatal(err)
@@ -651,7 +651,7 @@ func before0040(t *testing.T) *fixture {
 	return &fixture{Store: st, clock: clock, ctx: t.Context()}
 }
 
-func (f *fixture) after0040(t *testing.T) {
+func (f *fixture) after0041(t *testing.T) {
 	t.Helper()
 	// An older console pinned nothing at launch and had no home column: this release's store did, so both go.
 	for _, q := range []string{"DELETE FROM repository_checkouts", "ALTER TABLE repositories DROP COLUMN checkout_path", "ALTER TABLE machines DROP COLUMN home"} {
@@ -664,9 +664,9 @@ func (f *fixture) after0040(t *testing.T) {
 	}
 }
 
-// Migration 0040 on a macOS home, with one repository in two projects, a revoked machine and a session in a worktree.
-func TestMigration0040AcrossHomesProjectsAndWorktrees(t *testing.T) {
-	f := before0040(t)
+// Migration 0041 on a macOS home, with one repository in two projects, a revoked machine and a session in a worktree.
+func TestMigration0041AcrossHomesProjectsAndWorktrees(t *testing.T) {
+	f := before0041(t)
 	report := func(m store.Machine, volumes ...map[string]any) {
 		t.Helper()
 		open, err := f.OpenMachineSession(f.ctx, m.ID, store.SessionOpen{Protocol: 1, LabdVersion: "0.1.0"})
@@ -718,7 +718,7 @@ func TestMigration0040AcrossHomesProjectsAndWorktrees(t *testing.T) {
 		State: store.StateIdle, PID: &pid, ProcessStartedAt: &started, CWD: "/var/home/user/development/.worktrees/first/acme/01JTEST"}); err != nil {
 		t.Fatal(err)
 	}
-	f.after0040(t)
+	f.after0041(t)
 
 	rows := map[string]map[string]string{}
 	for _, m := range []store.Machine{alpha, mac, gone, delta} {
@@ -743,6 +743,6 @@ func TestMigration0040AcrossHomesProjectsAndWorktrees(t *testing.T) {
 	// The home column is filled from each machine's report.
 	m, err := f.GetMachine(t.Context(), mac.ID)
 	if err != nil || m.HomeDir == nil || *m.HomeDir != "/Users/user" {
-		t.Errorf("beta's home after 0040 = %v, %v", m.HomeDir, err)
+		t.Errorf("beta's home after 0041 = %v, %v", m.HomeDir, err)
 	}
 }

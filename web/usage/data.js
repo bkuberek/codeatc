@@ -138,7 +138,20 @@
     return Math.round(h / 24) + ' d';
   }
 
-  var api = { align: align, merge: merge, topN: topN, providerOf: providerOf, formatNumber: formatNumber, formatValue: formatValue, formatBytes: formatBytes, formatDuration: formatDuration, formatAge: formatAge };
+  // subscriptionEmailNote is the line under a subscription's heading in the Subscriptions tab: the account's email
+  // when the subscription shows another name (the owner renamed it), else ''.
+  function subscriptionEmailNote(sub) {
+    return sub.email && sub.email !== sub.name ? 'Signed in as ' + sub.email : '';
+  }
+
+  // subscriptionResetLabel is the label of the action that clears the owner's name, or '' when the subscription
+  // has none to clear: it goes back to the account's email, or to a generated name when there is no email.
+  function subscriptionResetLabel(sub) {
+    if (!sub.owner_named) return '';
+    return sub.email ? 'Use the email' : 'Use the generated name';
+  }
+
+  var api = { align: align, merge: merge, topN: topN, providerOf: providerOf, formatNumber: formatNumber, formatValue: formatValue, formatBytes: formatBytes, formatDuration: formatDuration, formatAge: formatAge, subscriptionEmailNote: subscriptionEmailNote, subscriptionResetLabel: subscriptionResetLabel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LabUsageData = api;
 })(typeof window !== 'undefined' ? window : globalThis);

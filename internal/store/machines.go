@@ -44,7 +44,7 @@ type Machine struct {
 	CreatedAt          int64           `db:"created_at"`
 	UpdatedAt          int64           `db:"updated_at"`
 	RevokedAt          *int64          `db:"revoked_at"`
-	// HomeDir is the last home directory a report named (migration 0040): a report that names none keeps it.
+	// HomeDir is the last home directory a report named (migration 0041): a report that names none keeps it.
 	HomeDir *string `db:"home"`
 }
 

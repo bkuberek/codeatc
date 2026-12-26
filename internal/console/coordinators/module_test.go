@@ -537,6 +537,51 @@ func TestAutonomousLaunchesAndLimits(t *testing.T) {
 	}
 }
 
+// atc_hosts names a machine's subscription by its account's email, unmasked, unless the owner named it.
+func TestHostsNameTheSubscriptionByItsEmail(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	r.machine("beta")
+	if err := r.st.DetectSubscription(t.Context(), alpha.id, protocol.ProviderClaude, strings.Repeat("ab", 32), "max", "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	subscriptionOf := func(machine string) string {
+		t.Helper()
+		hosts, err := alpha.client.Hosts(t.Context(), alpha.epoch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, h := range hosts.Hosts {
+			if h.Name != machine {
+				continue
+			}
+			for _, cli := range h.Providers {
+				if cli.Provider == protocol.ProviderClaude {
+					return cli.SubscriptionName
+				}
+			}
+		}
+		t.Fatalf("no claude provider on %s in %+v", machine, hosts.Hosts)
+		return ""
+	}
+	if got := subscriptionOf("alpha"); got != "alice@example.com" {
+		t.Errorf("alpha's subscription = %q", got)
+	}
+	if got := subscriptionOf("beta"); got != "Unattributed" {
+		t.Errorf("beta's subscription = %q", got)
+	}
+	subs, err := r.st.ListSubscriptions(t.Context())
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("subscriptions = %+v, %v", subs, err)
+	}
+	if err := r.st.RenameSubscription(t.Context(), subs[0].ID, "Personal"); err != nil {
+		t.Fatal(err)
+	}
+	if got := subscriptionOf("alpha"); got != "Personal" {
+		t.Errorf("alpha's subscription after a rename = %q", got)
+	}
+}
+
 // atc_project lists each repository's checkout paths, by machine, as the owner's API does; a repository with none
 // lists an empty array, never null.
 func TestTheProjectViewListsTheCheckouts(t *testing.T) {

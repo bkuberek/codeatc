@@ -66,4 +66,10 @@ Styled captures of Codex CLI 0.172.0 panes, supplied from live sessions; the wor
 
 - `codex-0.172.0-real-idle-placeholder.ansi`: an idle session with a background terminal running: the `›` composer shows only the dim `Ask Codex to do anything` placeholder above the metadata line and the `← for agents · ? for shortcuts` footer. It reads as an empty prompt.
 - `codex-0.172.0-real-slash-popup.ansi`: the same layout after typing `/`: the slash-command popup above the composer, its highlighted `› /model` row in inverse video, the composer row `› /`, and no footer.
-- `codex-0.172.0-derived-compact-popup.ansi`: **derived** from the previous capture: the popup reduced to one highlighted `› /compact` row and the composer row reading `› /compact`, as described for `/compact` typed in full. The capture taken for that state showed the command already submitted, so it is not byte-for-byte real.
+
+## X23 Codex popup captures
+
+Styled `tmux capture-pane -p -e` captures of a live Codex CLI 0.172.0 session in a 200x50 pane, taken step by step after `atc command --when-idle` refused `/compact` there: idle, after `/`, after `/compact`, and after a manual Enter, which showed `Compacting context`. They replace the earlier derived `/compact` popup, which assumed a blank row above the popup. The working directory and the session title are replaced with `~/example/repo` and `example`, the conversation rows kept above the popup are reworded to neutral text with their styling unchanged, and only the bottom rows are kept.
+
+- `codex-0.172.0-real-compact-popup-under-output.ansi`: after `/compact` was typed: the highlighted `› /compact` row (SGR `0;1;7`) sits directly under the dim `Worked for …` line that ended the last turn, with no blank row between, then one blank row, the composer `› /compact`, a blank row and the metadata line, and no footer.
+- `codex-0.172.0-real-slash-popup-under-output.ansi`: after `/` alone: eight popup rows with `› /model` highlighted, the top one directly under a dim line of command output, then one blank row, the composer `› /`, a blank row and the metadata line.

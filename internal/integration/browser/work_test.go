@@ -53,9 +53,9 @@ type workWorld struct {
 	client  *link.Client
 }
 
-func newWorkWorld(t *testing.T) *workWorld {
+func newWorkWorld(t *testing.T, opts ...store.Option) *workWorld {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.New(t, opts...)
 	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -653,6 +653,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 
 			// A project with a coordinator has no ready strip: the coordinator launches, and ready items keep their badge.
+			// The page counts the project events it receives: Settings, opened below, must not get these two late and
+			// rebuild its form under a Test connection that is under way.
+			eval(`window.projectEvents = 0; LabLive.subscribe(function (ev) { if (ev.type === 'project.autonomy_changed') window.projectEvents++; })`)
 			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
 				t.Fatal(err)
 			}
@@ -669,6 +672,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
 				t.Fatal(err)
 			}
+			waitFor(`window.projectEvents === 2`)
 
 			// The project list: the summary the views stored.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {
@@ -737,7 +741,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			poll(`window.guardAsked && location.hash.includes('/settings')`)
 			// A section link retains the draft.
 			eval(`document.querySelector('.settings-nav a[data-section="limits"]').click()`)
-			poll(`document.querySelector('[name="max_workers"]').value === String(Number(window.settingsOriginal) + 1)`)
+			poll(`document.querySelector('[name="max_workers"]').value === String(Number(window.settingsOriginal) + 1) && document.querySelector('.settings-nav a[data-section="limits"][aria-current]') !== null`)
 			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
 			poll(`document.querySelector('[name="max_workers"]').value === window.settingsOriginal && document.querySelector('.settings-save button[type="submit"]').disabled`)
 			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
@@ -770,6 +774,14 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// A refresh keeps the owner's scroll: only opening a deep link or a section link positions the page. Inside
+			// a panel, not at its top, a refresh that went back to the linked section would move the page. The page has
+			// settled from the last rebuild when a section of its navigation is current.
+			poll(`document.querySelector('.settings-nav a[aria-current]') !== null`)
+			eval(`window.scrollTo(0, document.querySelector('#settings-workers').getBoundingClientRect().top + scrollY + 60);
+			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form'); window.settingsRefresh()`)
+			poll(`document.querySelector('.project-settings-form') !== window.formBefore && document.querySelector('.settings-nav a[aria-current]') !== null`)
+			poll(`Math.abs(scrollY - window.keptScroll) <= 1`)
 			eval(`window.scrollTo(0, 0)`)
 			poll(`scrollY === 0`)
 			settingsShot("")

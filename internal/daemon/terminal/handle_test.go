@@ -577,11 +577,12 @@ func TestAPaneRelayFindsTheSessionAfterARenameAndSurvivesOne(t *testing.T) {
 	// Another rename while the relay is open: the screen keeps coming and the input still reaches the pane.
 	r.tmuxOut("rename-session", "-t", "=lab-demo-worker-4", "lab-by-hand")
 	tm.sendFrame(protocol.NewInput("req-2", "after", "Enter"))
-	if _, ok := await(frames, 10*time.Second, func(a protocol.Ack) bool { return a.ReqID == "req-2" }); !ok {
-		t.Fatal("no ack for the input after the rename")
-	}
-	if _, ok := await(frames, 10*time.Second, func(s protocol.Screen) bool { return strings.Contains(s.Screen, "echo: after") }); !ok {
-		t.Fatal("the screen after the rename is not sent")
+	// The ack and the screen the input changes come in either order.
+	if missing := awaitEach(frames, 10*time.Second, map[string]func(protocol.Frame) bool{
+		"the ack of the input":  frameOf(func(a protocol.Ack) bool { return a.ReqID == "req-2" }),
+		"the screen it changed": frameOf(func(s protocol.Screen) bool { return strings.Contains(s.Screen, "echo: after") }),
+	}); len(missing) > 0 {
+		t.Fatalf("after the rename, no frame came for %s", strings.Join(missing, " and "))
 	}
 	tm.sendFrame(protocol.NewScrollback("req-s", 10))
 	if _, ok := await(frames, 10*time.Second, func(s protocol.ScrollbackResult) bool { return s.ReqID == "req-s" }); !ok {

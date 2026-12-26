@@ -689,6 +689,48 @@ func TestTheViewShowsSubscriptionWindowsAndSessions(t *testing.T) {
 	}
 }
 
+// A detected subscription is named by its account's email in the machine's view, and the owner's name wins.
+func TestTheViewNamesTheSubscriptionByItsEmail(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha", protocol.FeatureProviderLogin)
+	m.beat(signedOut(protocol.ProviderClaude), signedOut(protocol.ProviderCodex))
+	ctx := t.Context()
+	if err := r.st.DetectSubscription(ctx, m.id, protocol.ProviderCodex, strings.Repeat("ab", 32), "pro", "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	name := func() string {
+		t.Helper()
+		status, body := r.do(http.MethodGet, "/v1/machines/"+m.id+"/subscriptions", nil)
+		if status != http.StatusOK {
+			t.Fatalf("view = %d %s", status, body)
+		}
+		var view struct {
+			Providers []logins.Account `json:"providers"`
+		}
+		if err := json.Unmarshal([]byte(body), &view); err != nil {
+			t.Fatal(err)
+		}
+		codex := view.Providers[1]
+		if codex.Provider != protocol.ProviderCodex || codex.Subscription == nil || codex.Subscription.Manual {
+			t.Fatalf("codex = %+v", codex)
+		}
+		return codex.Subscription.Name
+	}
+	if got := name(); got != "alice@example.com" {
+		t.Fatalf("subscription.name = %q", got)
+	}
+	subs, err := r.st.ListSubscriptions(ctx)
+	if err != nil || len(subs) != 1 {
+		t.Fatalf("subscriptions = %+v, %v", subs, err)
+	}
+	if err := r.st.RenameSubscription(ctx, subs[0].ID, "Personal"); err != nil {
+		t.Fatal(err)
+	}
+	if got := name(); got != "Personal" {
+		t.Fatalf("subscription.name after a rename = %q", got)
+	}
+}
+
 // The machine's env_refused warning reaches the Subscriptions view as a flag, and goes when atcd clears it.
 func TestTheViewSaysWhenAtcdRefusesItsEnvFile(t *testing.T) {
 	r := newRig(t)

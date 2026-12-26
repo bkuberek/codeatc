@@ -859,6 +859,10 @@
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
     var positioning = true, positionFrame = null;
+    // pendingSection is the section the owner asked for, by opening a deep link or a section link, until the page is
+    // positioned there. A rebuild before that positions it; a later one (a live event, the fallback poll, Save, Discard)
+    // keeps the owner's scroll and highlighted section.
+    var pendingSection = new URLSearchParams(root.location.hash.split('?')[1] || '').get('section');
     function patch() {
       var values = {};
       groups.forEach(function (g) { Object.assign(values, g.values()); });
@@ -894,6 +898,7 @@
     function positionSection(id) {
       if (!sections.some(function (section) { return section[0] === id; })) id = 'general';
       positioning = true;
+      pendingSection = id;
       var version = ++sectionScrollVersion;
       root.cancelAnimationFrame(positionFrame);
       currentHash = base + '?section=' + id;
@@ -921,6 +926,7 @@
             }
             selectSection(id, false);
             positioning = false;
+            pendingSection = null;
           });
         }
         if (current()) positionFrame = root.requestAnimationFrame(settle);
@@ -972,6 +978,7 @@
         if (gone || dirty && !force) return;
         var p = r[0].project || r[0];
         positioning = true;
+        var keptScroll = root.scrollY;
         sectionScrollVersion += 1;
         root.cancelAnimationFrame(positionFrame);
         if (observer) observer.disconnect();
@@ -1042,7 +1049,11 @@
         dirty = false; changed();
         var renderedForm = form;
         Promise.all(ready).then(function () {
-          if (!gone && form === renderedForm && root.location.hash.split('?')[0] === base) positionSection(new URLSearchParams(root.location.hash.split('?')[1] || '').get('section'));
+          if (gone || form !== renderedForm || root.location.hash.split('?')[0] !== base) return;
+          if (pendingSection !== null) { positionSection(pendingSection); return; }
+          root.scrollTo(0, keptScroll);
+          selectSection(activeSection, false);
+          positioning = false;
         });
         observer = new root.IntersectionObserver(function () {
           if (gone || form !== renderedForm || positioning || root.location.hash !== currentHash) return;
