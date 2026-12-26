@@ -72,7 +72,12 @@ func (p *codexProbe) maybe(ctx context.Context) {
 			p.c.log().Debug("the Codex rate limit probe has no codex command to run")
 			return
 		}
-		call = func(ctx context.Context) ([]byte, error) { return callAppServer(ctx, command) }
+		env, err := p.c.opts.Env()
+		if err != nil {
+			p.c.log().Debug("the Codex rate limit probe waits for the env file")
+			return
+		}
+		call = func(ctx context.Context) ([]byte, error) { return callAppServer(ctx, command, env) }
 	}
 	ctx, cancel := context.WithTimeout(ctx, codexProbeTimeout)
 	defer cancel()
@@ -143,8 +148,9 @@ func ParseCodexRateLimits(raw []byte) ([]protocol.UsageWindow, error) {
 // handshake (initialize and initialized) and the read, one JSON object per line, and returns the result of the
 // read. Unverified: that the proxy relays JSON lines and not a framed protocol, and that the daemon
 // answers without further setup; a failure is the probe's normal outcome and is tried again later.
-func callAppServer(ctx context.Context, command string) ([]byte, error) {
+func callAppServer(ctx context.Context, command string, env []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, command, "app-server", "proxy")
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

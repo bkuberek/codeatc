@@ -299,12 +299,14 @@ func (c *Console) Screen(ctx context.Context, name string) (string, error) {
 // Tail returns the last lines of text of a session's pane: the screen with the scrollback above it, without
 // its trailing blank lines. It is what a failed launch reports as `screen_tail`. A dead pane needs it, because
 // tmux 3.8 prints "Pane is dead" over the pane when its process ends, which scrolls the process's last output
-// into the history, where the visible screen no longer shows it.
+// into the history, where the visible screen no longer shows it. -J joins the lines tmux wrapped at the pane's
+// width, so a token that wrapped is one string for redaction (security.md, "Secrets in data"); lines the program
+// itself broke stay broken.
 func (c *Console) Tail(ctx context.Context, name string, lines int) (string, error) {
 	if lines < 1 {
 		return "", fmt.Errorf("a tail asks for at least one line, not %d", lines)
 	}
-	out, err := c.run(ctx, "capture-pane", "-p", "-S", strconv.Itoa(-lines), "-t", target(name))
+	out, err := c.run(ctx, "capture-pane", "-p", "-J", "-S", strconv.Itoa(-lines), "-t", target(name))
 	if err != nil {
 		return "", err
 	}

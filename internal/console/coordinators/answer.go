@@ -33,7 +33,8 @@ func (m *Module) postLabAnswer(w http.ResponseWriter, r *http.Request, machine s
 	if err := waitingOnInput(target); err != nil {
 		return err
 	}
-	if err := m.term.Type(ctx, target.LaneID, req.Input(), false); err != nil {
+	// commandTarget let the caller type here: an adopted worker's launch stands for the owner's confirmation.
+	if err := m.term.Type(ctx, target.LaneID, req.Input(), target.Kind == store.KindObserved); err != nil {
 		return err
 	}
 	if err := m.st.RecordAnswerSent(ctx, target.LaneID, target.Generation, req.Key, len(req.Text), req.Enter, c.actor(m.owner)); err != nil {

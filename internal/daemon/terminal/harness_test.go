@@ -136,6 +136,8 @@ type fakeHost struct {
 	mu      sync.Mutex
 	applied map[string]string
 	seq     int64
+	// failing makes Emit of these event types fail, as a journal that cannot be written does.
+	failing map[string]bool
 	relayTo string // the URL relay sockets are dialed at, with no path
 	dials   []string
 	// served are the files the console would answer GET /v1/machines/{id}/attachments/{id} with, and fetches
@@ -184,6 +186,10 @@ func (h *fakeHost) Emit(_ context.Context, spec daemon.EventSpec) (protocol.Even
 		return protocol.Event{}, err
 	}
 	h.mu.Lock()
+	if h.failing[spec.Type] {
+		h.mu.Unlock()
+		return protocol.Event{}, errors.New("the journal cannot be written")
+	}
 	h.seq++
 	seq := h.seq
 	h.mu.Unlock()
@@ -191,8 +197,12 @@ func (h *fakeHost) Emit(_ context.Context, spec daemon.EventSpec) (protocol.Even
 	if at.IsZero() {
 		at = time.Now()
 	}
+	id := spec.ID
+	if id == "" {
+		id = protocol.NewULID()
+	}
 	event := protocol.Event{
-		Seq: seq, ID: protocol.NewULID(), Type: spec.Type, OccurredAt: at.UnixMilli(),
+		Seq: seq, ID: id, Type: spec.Type, OccurredAt: at.UnixMilli(),
 		LaneID: protocol.NullString(spec.LaneID), Generation: spec.Generation, Data: data,
 	}
 	if err := event.ValidateUpload(); err != nil {
@@ -200,6 +210,16 @@ func (h *fakeHost) Emit(_ context.Context, spec daemon.EventSpec) (protocol.Even
 	}
 	h.events.add(event)
 	return event, nil
+}
+
+// fail makes Emit of an event type fail, or succeed again.
+func (h *fakeHost) fail(eventType string, failing bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.failing == nil {
+		h.failing = map[string]bool{}
+	}
+	h.failing[eventType] = failing
 }
 
 func (h *fakeHost) Projects() []protocol.ProjectRef { return nil }
