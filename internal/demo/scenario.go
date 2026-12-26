@@ -19,16 +19,30 @@ type Machine struct {
 	Cap     int
 	// Created is how many days ago the machine joined, which the stats panels start their ranges at.
 	Created int
+	// SwapGiB is the size of its swap and SwapUsed the share in use, 0 to 1.
+	SwapGiB  float64
+	SwapUsed float64
+	// MemoryBand is a fixed band of memory in use (low, high) that the wave moves through; zero means the share
+	// formula.
+	MemoryBand [2]float64
+	// DiskFree is the share of the home disk free; 0 means 0.58.
+	DiskFree float64
+	// SrcDiskGiB is a disk of its own for ~/src, which holds the checkouts (role projects); 0 means none. SrcDiskFree
+	// is its share free.
+	SrcDiskGiB  int
+	SrcDiskFree float64
+	// UptimeDays is how long the machine has been up when the demo starts.
+	UptimeDays int
 }
 
 // Fleet is the demo's machines. orion holds the console.
 var Fleet = []Machine{
-	{Name: "orion", OS: "linux", OSVersion: "Ubuntu 24.04.3 LTS", Arch: "amd64", Cores: 16, MemoryGiB: 64, DiskGiB: 1863, Load: 0.32, Memory: 0.41, Workers: true, Cap: 6, Created: 61},
-	{Name: "vega", OS: "linux", OSVersion: "Debian 13", Arch: "arm64", Cores: 12, MemoryGiB: 32, DiskGiB: 931, Load: 0.46, Memory: 0.52, Workers: true, Cap: 6, Created: 54},
-	{Name: "lyra", OS: "darwin", OSVersion: "15.5", Arch: "arm64", Cores: 24, MemoryGiB: 128, DiskGiB: 3726, Load: 0.21, Memory: 0.38, Workers: true, Cap: 8, Created: 47},
-	{Name: "atlas", OS: "linux", OSVersion: "Fedora 43", Arch: "amd64", Cores: 32, MemoryGiB: 128, DiskGiB: 3726, Load: 0.38, Memory: 0.33, Workers: true, Cap: 8, Created: 40},
-	{Name: "nova", OS: "darwin", OSVersion: "15.4.1", Arch: "arm64", Cores: 12, MemoryGiB: 36, DiskGiB: 931, Load: 0.55, Memory: 0.78, Workers: true, Cap: 5, Created: 33},
-	{Name: "kepler", OS: "linux", OSVersion: "Ubuntu 22.04.5 LTS", Arch: "amd64", Cores: 8, MemoryGiB: 16, DiskGiB: 465, Load: 0.62, Memory: 0.64, Workers: true, Cap: 2, Created: 19},
+	{Name: "orion", OS: "linux", OSVersion: "Ubuntu 24.04.3 LTS", Arch: "amd64", Cores: 16, MemoryGiB: 64, DiskGiB: 1863, Load: 0.32, Memory: 0.41, Workers: true, Cap: 6, Created: 61, SwapGiB: 8, SwapUsed: 0.025, UptimeDays: 41},
+	{Name: "vega", OS: "linux", OSVersion: "Debian 13", Arch: "arm64", Cores: 12, MemoryGiB: 32, DiskGiB: 931, Load: 0.46, Memory: 0.52, Workers: true, Cap: 6, Created: 54, SwapGiB: 4, SwapUsed: 0.60, MemoryBand: [2]float64{0.81, 0.83}, UptimeDays: 17},
+	{Name: "lyra", OS: "darwin", OSVersion: "15.5", Arch: "arm64", Cores: 24, MemoryGiB: 128, DiskGiB: 3726, Load: 0.21, Memory: 0.38, Workers: true, Cap: 8, Created: 47, SwapGiB: 2, SwapUsed: 0.40, UptimeDays: 9},
+	{Name: "atlas", OS: "linux", OSVersion: "Fedora 43", Arch: "amd64", Cores: 32, MemoryGiB: 128, DiskGiB: 3726, Load: 0.38, Memory: 0.33, Workers: true, Cap: 8, Created: 40, SwapGiB: 16, SwapUsed: 0.00625, SrcDiskGiB: 7452, SrcDiskFree: 0.63, UptimeDays: 63},
+	{Name: "nova", OS: "darwin", OSVersion: "15.4.1", Arch: "arm64", Cores: 12, MemoryGiB: 36, DiskGiB: 931, Load: 0.55, Memory: 0.78, Workers: true, Cap: 5, Created: 33, SwapGiB: 4, SwapUsed: 0.75, UptimeDays: 6},
+	{Name: "kepler", OS: "linux", OSVersion: "Ubuntu 22.04.5 LTS", Arch: "amd64", Cores: 8, MemoryGiB: 16, DiskGiB: 465, Load: 0.62, Memory: 0.64, Workers: true, Cap: 2, Created: 19, SwapGiB: 2, SwapUsed: 0.30, DiskFree: 0.04, UptimeDays: 23},
 }
 
 // ConsoleMachine is the machine the console runs on, and the default coordinator machine.

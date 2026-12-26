@@ -310,11 +310,11 @@ func (q *Queries) NotificationSource(ctx context.Context, j NotificationJob) (te
 			text, sender, active = "A launch is waiting for approval", "coordinator", a.State == ApprovalPending && a.ExpiresAt > q.nowMs()
 		}
 	case "notice":
-		if j.Transition == "restart_exhausted" {
+		if fixed, ok := messageNotices[j.Transition]; ok {
 			var m Message
 			m, err = q.GetMessage(ctx, j.SourceID)
 			if err == nil {
-				text, sender, active = "A standing role exhausted its restart budget", "console", m.ReadAt == nil && m.State == MsgAdmitted
+				text, sender, active = fixed, "console", m.ReadAt == nil && m.State == MsgAdmitted
 			}
 		} else {
 			var exists bool
@@ -487,6 +487,13 @@ func (q *Queries) ReplaceNotificationCiphertext(ctx context.Context, table, id, 
 	}
 	_, err := q.db.Exec(ctx, `UPDATE `+table+` SET secret=$2 WHERE id=$1`, id, secret)
 	return err
+}
+
+// messageNotices are the operational notices whose source is the console's inbox message to the owner, with the fixed
+// text a notification shows for each: a notice's own text names lanes and machines, and never leaves the console.
+var messageNotices = map[string]string{
+	"restart_exhausted": "A standing role exhausted its restart budget",
+	"worker_ended":      "A worker ended without a stop request",
 }
 
 // OperationalNotification puts only explicitly selected system notices in the project alert stream.

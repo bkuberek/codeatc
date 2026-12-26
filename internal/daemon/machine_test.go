@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"slices"
 	"testing"
@@ -28,6 +29,24 @@ func newTestMachine(t *testing.T, sampler Sampler, clock *time.Time) *Machine {
 	dir := t.TempDir()
 	script(t, dir, "tmux", `echo "tmux 3.8"`)
 	return NewMachine(&Prober{Dirs: []string{dir}}, sampler, func() time.Time { return *clock }, slog.New(slog.DiscardHandler))
+}
+
+func TestTheReportCarriesTheSamplesReadings(t *testing.T) {
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	cpu, swapTotal, swapUsed, uptime, pressure := 18.4, int64(8<<30), int64(1<<28), int64(1036800000), 1.8
+	sample := healthySample()
+	sample.Readings = protocol.MachineReadings{
+		CPUUsedPct: &cpu, SwapTotalBytes: &swapTotal, SwapUsedBytes: &swapUsed, UptimeMs: &uptime, CPUPressureSomeAvg60: &pressure,
+	}
+	m := newTestMachine(t, &staticSampler{sample}, &now)
+	m.Measure(context.Background(), 10*time.Second, 1)
+	report, _ := m.PendingReport()
+	if report == nil || report.Machine.MachineReadings != sample.Readings {
+		t.Fatalf("report = %+v, want the sample's readings %+v", report, sample.Readings)
+	}
+	if err := report.Validate(); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestReportIsPendingUntilTheConsoleKeepsIt(t *testing.T) {
@@ -215,5 +234,35 @@ func TestFactsReplaceWhatTheManifestSaysOfTheHost(t *testing.T) {
 	got := m.Manifest(context.Background())
 	if got.Hostname != "alpha" || got.OS != "darwin" || got.OSVersion != "15.2" || got.Arch != "arm64" || !got.Tmux.Present {
 		t.Fatalf("manifest = %+v", got)
+	}
+}
+
+// A refused env file is the machine's env_refused warning, raised by the provider probe and by a recheck, and cleared
+// once the file is fixed: the sign-in checks and subscription detection stop, and the owner sees why.
+func TestARefusedEnvFileIsAMachineWarning(t *testing.T) {
+	refused := true
+	p := &Prober{Dirs: []string{t.TempDir()}, Env: func() ([]string, error) {
+		if refused {
+			return nil, errors.New("the env file can be read by its group or by others")
+		}
+		return nil, nil
+	}}
+	now := time.Now()
+	m := NewMachine(p, &staticSampler{healthySample()}, func() time.Time { return now }, slog.New(slog.DiscardHandler))
+	m.Manifest(t.Context())
+	if !slices.Contains(m.Warnings(), protocol.WarnEnvRefused) {
+		t.Fatalf("warnings after the probe = %v", m.Warnings())
+	}
+	refused = false
+	m.Recheck(t.Context())
+	if slices.Contains(m.Warnings(), protocol.WarnEnvRefused) {
+		t.Fatalf("warnings after the fix = %v", m.Warnings())
+	}
+	refused = true
+	m.Recheck(t.Context())
+	m.Measure(t.Context(), 10*time.Second, 0)
+	report, _ := m.PendingReport()
+	if report == nil || !slices.Contains(report.Warnings, protocol.WarnEnvRefused) {
+		t.Fatalf("the report does not carry the warning: %+v", report)
 	}
 }

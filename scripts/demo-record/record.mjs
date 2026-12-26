@@ -183,7 +183,7 @@ async function facts(page) {
   const lane = (pred) => (live.find(pred) || {}).lane_id;
   return {
     quill: project('quill'), kepler: machine('kepler'), harbor: project('harbor'), lumen: project('lumen'), tidewater: project('tidewater'),
-    orion: machine('orion'), atlas: machine('atlas'),
+    orion: machine('orion'), atlas: machine('atlas'), vega: machine('vega'),
     harborCoordinator: lane((s) => s.role === 'coordinator' && s.project_id === (project('harbor') || {}).id),
     busyWorker: lane((s) => s.role === 'worker' && s.state === 'working' && s.provider === 'claude'),
     codexWorker: lane((s) => s.role === 'worker' && s.state === 'working' && s.provider === 'codex'),
@@ -264,8 +264,9 @@ const SCREENSHOTS = [
     ready: (p) => p.locator('[data-radio]').first().waitFor({ state: 'attached', timeout: 120000 }) },
   { name: 'sessions', title: 'Every session, live', caption: 'Twenty-odd Claude Code and Codex sessions across six machines, each with its state, project, branch and context use.', go: (p) => sessionsAs(p, 'list') },
   { name: 'radar', title: 'The radar', caption: 'Every session on a radar: a sector per machine, and closer to the centre as its work gets done.', go: (p) => sessionsAs(p, 'radar'), wait: 3000 },
-  { name: 'machines', title: 'The fleet', caption: 'Six machines, Linux and macOS, with their load, memory, worker caps and the sessions on each.', go: (p) => p.goto('/#/machines') },
-  { name: 'machine', title: 'One machine', caption: 'A machine page: its tools, capacity, the last day of load and memory, and what ran there.', go: (p, f) => p.goto('/#/machines/' + f.orion.id) },
+  { name: 'machines', title: 'The fleet', caption: 'Six machines, Linux and macOS, with their health, load, memory, worker caps and the sessions on each.', go: (p) => p.goto('/#/machines') },
+  { name: 'machine', title: 'One machine', caption: 'A machine page: its health, tools, capacity, the last day of CPU, load and memory, and what ran there.', go: (p, f) => p.goto('/#/machines/' + f.orion.id) },
+  { name: 'machine-health', title: 'Machine health', caption: 'A machine at a warning: CPU, load, memory, swap, pressure and disks now, and the last day of each.', go: (p, f) => p.goto('/#/machines/' + f.vega.id) },
   { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its coordinator, repositories, folders, roles and the sessions working on it.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id) },
   { name: 'work', title: 'The Work board', caption: 'The tracker read live from the checkout: Beads issues by state, with the sessions on each.', go: (p, f) => workAs(p, f, 'board') },
   { name: 'work-radar', title: 'The work radar', caption: 'Every item of the tracker on a radar: from the backlog at the edge to done at the centre, with the sessions on each.', go: (p, f) => workAs(p, f, 'radar'), wait: 3000 },
@@ -281,7 +282,7 @@ const SCREENSHOTS = [
 ];
 
 const CLIPS = [
-  { name: 'fleet-overview', seconds: 16, title: 'Fleet overview', caption: 'The machines page, then one machine: load, memory and what runs there.',
+  { name: 'fleet-overview', seconds: 16, title: 'Fleet overview', caption: 'The machines page with each machine\'s health, then one machine: CPU, load, memory and what runs there.',
     run: async (p, f) => { await p.goto('/#/machines'); await quiet(p); await p.waitForTimeout(5000); await p.goto('/#/machines/' + f.orion.id); await quiet(p); await slowScroll(p, 900, 6000); } },
   { name: 'live-sessions', seconds: 20, featured: true, title: 'Live sessions', caption: 'States, context and activity change as the agents work, with no refresh.',
     run: async (p) => { await sessionsAs(p, 'list'); await quiet(p); await p.waitForTimeout(8000); await slowScroll(p, 700, 6000); } },

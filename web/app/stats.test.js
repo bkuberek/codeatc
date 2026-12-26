@@ -159,14 +159,6 @@ test('the tiles say what the spec says', () => {
   ];
   assert.equal(X.statesLine(sessions), '2 working · 1 waiting · 1 pending');
   assert.deepEqual(X.machineWorkersTile(sessions, { effective_worker_cap: 3, allow_workers: false }), { label: 'Workers', value: '3 of 3', sub: 'takes no workers' });
-  const report = { machine: { cores: 16, load_1: 2.43, load_5: 1.9, load_15: 1.5, memory_total_bytes: 64 * 2 ** 30, memory_available_bytes: 3 * 2 ** 30, memory_pressure: 'normal' } };
-  assert.equal(X.loadTile(report).value, '2.4 of 16 cores');
-  assert.equal(X.loadTile(report).sub, '1.9 · 1.5');
-  const mem = X.memoryTile(report, 4 * 2 ** 30);
-  assert.equal(mem.value, '3.0 GiB of 64.0 GiB');
-  assert.equal(mem.marked, true, 'under the floor');
-  assert.equal(X.memoryTile({ machine: Object.assign({}, report.machine, { memory_available_bytes: 40 * 2 ** 30, memory_pressure: 'warn' }) }, 0).marked, true);
-  assert.equal(X.memoryTile({ machine: Object.assign({}, report.machine, { memory_available_bytes: 40 * 2 ** 30 }) }, 4 * 2 ** 30).marked, false);
   assert.equal(X.launchesHourTile({ last_hour_worker_launches: 3, launches_per_hour: 12 }).value, '3 of 12');
   assert.equal(X.launchesHourTile({ last_hour_worker_launches: 3, launches_per_hour: 0 }).value, '3, no limit');
   const reach = X.reachableTile({ reachable_pct: 99.31, reachable: true, spans: [], connected_since: Date.UTC(2026, 11, 13, 9, 5) });

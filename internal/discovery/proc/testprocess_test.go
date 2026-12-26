@@ -3,6 +3,8 @@ package proc
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -103,5 +105,130 @@ func TestEnvironmentDecisionCacheUsesProcessIdentityAndPrunes(t *testing.T) {
 	read()
 	if source.calls[20] != 5 {
 		t.Fatal("failed reads were cached")
+	}
+}
+
+// A location proves nothing: a real provider unpacked under /tmp, /var/tmp or a macOS temporary directory, or a
+// real agent under a portable tmux there, is discovered. Only explicit test provenance excludes a process: the fake
+// agent marker, a test socket in TMUX, or the test-run marker that tmuxtest gives every test binary and so every
+// tmux server, pane and agent it starts (session-discovery.md, "Test process isolation").
+func TestProductionFilterKeepsRealProvidersInTemporaryDirectories(t *testing.T) {
+	marked := map[int]bool{60: true, 61: true}
+	source := markedSource{Static: &Static{Procs: NewTable([]Proc{
+		{PID: 1, Comm: "systemd", Exe: "/usr/lib/systemd/systemd"},
+		{PID: 10, PPID: 1, Comm: "claude", Exe: "/tmp/claude-unpacked/claude"},
+		{PID: 11, PPID: 1, Comm: "codex", Exe: "/var/tmp/codex/bin/codex (deleted)"},
+		{PID: 12, PPID: 1, Comm: "claude", Exe: "/var/folders/ab/xyz/T/claude/claude"},
+		{PID: 20, PPID: 1, Comm: "tmux: server", Exe: "/tmp/portable/tmux"},
+		{PID: 21, PPID: 20, Comm: "codex", Exe: "/home/user/.local/share/mise/installs/codex/0.172.0/bin/codex"},
+		// A test's tmux server and the agent in its pane carry the test-run marker.
+		{PID: 60, PPID: 1, Comm: "claude", Exe: "/home/user/.local/share/claude/versions/2.1.353"},
+		{PID: 61, PPID: 20, Comm: "codex", Exe: "/tmp/lt-1/bin/codex"},
+		{PID: 62, PPID: 61, Comm: "node", Exe: "/usr/bin/node"},
+	})}, marked: marked}
+	table, err := (&testFiltered{Source: source}).Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, pid := range []int{10, 11, 12, 21} {
+		if _, ok := table.Get(pid); !ok {
+			t.Errorf("excluded the real provider %d", pid)
+		}
+	}
+	for _, pid := range []int{60, 61, 62} {
+		if _, ok := table.Get(pid); ok {
+			t.Errorf("kept the test process %d", pid)
+		}
+	}
+}
+
+type markedSource struct {
+	*Static
+	marked map[int]bool
+}
+
+func (s markedSource) TestProcess(_ context.Context, pid int) (bool, error) {
+	return s.marked[pid], nil
+}
+
+func TestTheTestRunMarkerIsTestProvenance(t *testing.T) {
+	for environment, want := range map[string]bool{
+		TestProcessEnv + "=1\x00":                         true,
+		"HOME=/home/user\x00" + TestProcessEnv + "=1\x00": true,
+		TestProcessEnv + "=\x00":                          false,
+		TestProcessEnv + "=0\x00":                         false,
+		TestProcessEnv + "=10\x00":                        false,
+		"OTHER_" + TestProcessEnv + "=1\x00":              false,
+		"PROMPT=" + TestProcessEnv + "=1\x00":             false,
+	} {
+		if got := TestEnvironment(environment); got != want {
+			t.Errorf("TestEnvironment(%q) = %v, want %v", environment, got, want)
+		}
+	}
+}
+
+// pendingSource reads the environment of a process in the middle of execve on its first reads: empty, so pending.
+type pendingSource struct {
+	*Static
+	pending map[int]int
+	reads   map[int]int
+}
+
+func (s *pendingSource) TestProcess(_ context.Context, pid int) (bool, error) {
+	s.reads[pid]++
+	if s.reads[pid] <= s.pending[pid] {
+		return false, ErrEnvironmentPending
+	}
+	return true, nil
+}
+
+// Observed on Linux on December 26, 2026, under load: /proc/<pid>/environ read empty while comm already named the new
+// program, because execve sets comm before the new environment is in place. An empty read decides nothing: the
+// provider and its descendants are held out of that scan, nothing is cached, and the next scan reads it again, so a
+// test agent caught mid-exec is never taken for a real provider.
+func TestAnEnvironmentNotInPlaceDecidesNothing(t *testing.T) {
+	source := &pendingSource{Static: &Static{Procs: NewTable([]Proc{
+		{PID: 10, Comm: "codex", Exe: "/home/user/.local/bin/codex"},
+		{PID: 11, PPID: 10, Comm: "sleep", Exe: "/usr/bin/sleep"},
+	})}, pending: map[int]int{10: 1}, reads: map[int]int{}}
+	filtered := &testFiltered{Source: source}
+	first, err := filtered.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.Len() != 0 {
+		t.Fatalf("a provider whose environment is not in place was kept: %v", first.All())
+	}
+	if len(filtered.decisions) != 0 {
+		t.Fatalf("a pending read was cached: %+v", filtered.decisions)
+	}
+	second, err := filtered.Table(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second.Len() != 0 || source.reads[10] != 2 {
+		t.Fatalf("the second scan kept %d processes after %d reads, want the test provider excluded on a fresh read", second.Len(), source.reads[10])
+	}
+}
+
+func TestProcfsReadsAnEmptyEnvironmentAsPending(t *testing.T) {
+	root := t.TempDir()
+	for pid, environment := range map[string]string{"20": "", "21": TestProcessEnv + "=1\x00HOME=/home/user\x00", "22": "HOME=/home/user\x00"} {
+		if err := os.MkdirAll(filepath.Join(root, pid), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, pid, "environ"), []byte(environment), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	source := Procfs{Root: root}
+	if _, err := source.TestProcess(t.Context(), 20); !errors.Is(err, ErrEnvironmentPending) {
+		t.Errorf("an empty environment = %v, want ErrEnvironmentPending", err)
+	}
+	if test, err := source.TestProcess(t.Context(), 21); err != nil || !test {
+		t.Errorf("a marked environment = %v, %v", test, err)
+	}
+	if test, err := source.TestProcess(t.Context(), 22); err != nil || test {
+		t.Errorf("an unmarked environment = %v, %v", test, err)
 	}
 }

@@ -26,7 +26,7 @@ Every failed job of the CI workflow from its first run (2026-12-23) to 2026-12-2
 | `TestSendToEachAddress` (schedules) | 1 | feat/demo (51236005306) | Timing flake | The rig's timer loop fired the schedule the test was about to fire | D3 (`b84a3e53`) |
 | `TestADeadPaneIsClosedAfterItsTimeAndItsWorktreeCleaned` (daemon/terminal) | 1 | main (51401365001) | Real bug | The reaper and the start watch both clean the worktree of a launch that dies at start: two `worktree_removed` events, and the test waits for one | X20, on release/v0.16.0 (the reaper leaves a launch in its start watch alone) |
 | `TestAPaneRelayFindsTheSessionAfterARenameAndSurvivesOne` (daemon/terminal) | 1 | chore/funding (51387963155) | Timing flake | See [Fixes](#fixes) | This task |
-| `TestRadarClickPinsSelection/phone-sessions` (browser) | 1 | ci/reliability (51976994697) | Timing flake (random data) | See [Fixes](#fixes) | This task |
+| `TestRadarClickPinsSelection/phone-sessions` (browser) | 2 | ci/reliability (51976994697), main after v0.17.1 (51996700016) | Timing flake (random data) | See [Fixes](#fixes) | This task |
 | `TestAZombieSessionEnds` (discovery) | 1 | release/v0.16.0 (51972312802) | Timing flake | `waitZombie` checks only the leader's state; the fake agent is a multi-threaded Go binary, and after SIGKILL a thread can still run while the leader is a zombie, which discovery rightly reads as running. Measured: right after the wait, the probe said "alive" 7 times in 50 on four loaded CPUs | The X20 task, on release/v0.16.0 |
 | `TestATestServersPanesCarryTheTestRunMarker` (tmuxtest) | 1 | release/v0.16.0 (51979622440) | Timing flake | Not investigated here | The X17 task, on release/v0.16.0 |
 | `TestACLIThatDiesInItsStartWatchIsReportedOnlyAsALaunchFailure` (daemon/terminal) | 0 | release/v0.16.0, reported outside CI | Timing flake | Not investigated here | The X20 task |
@@ -53,14 +53,14 @@ The `test (sqlite)` and `test (postgres)` jobs ran the whole suite, then the bro
 
 | Job | Packages |
 |---|---|
-| `unit (no database)` | 40: `cmd/atc`, `deploy`, `internal/compat`, `internal/console/access`, `internal/daemon`, `internal/daemon/{attachpath,browse,discover,fakeconsole,journal,localsock,usage,work,work/files,work/github,work/gitlab,work/jira,work/linear,work/remote,work/youtrack}`, `internal/demo/actor`, `internal/discovery/{claude,codex,merge,proc,watch}`, `internal/fixtures/capture`, `internal/localapi`, `internal/mcpserver`, `internal/otel`, `internal/pricing`, `internal/protocol`, `internal/protocol/link`, `internal/toolpath`, `internal/version`, `scripts`, `scripts/changedtests`, `web`, `web/app`, `web/usage` |
+| `unit (no database)` | 43: `cmd/atc`, `deploy`, `internal/compat`, `internal/console/access`, `internal/daemon`, `internal/daemon/{agentenv,attachpath,browse,discover,fakeconsole,journal,localsock,usage,work,work/files,work/github,work/gitlab,work/jira,work/linear,work/remote,work/youtrack}`, `internal/demo/actor`, `internal/discovery/{claude,codex,merge,proc,watch}`, `internal/fixtures/capture`, `internal/health`, `internal/localapi`, `internal/mcpserver`, `internal/otel`, `internal/pricing`, `internal/protocol`, `internal/protocol/link`, `internal/redact`, `internal/toolpath`, `internal/version`, `scripts`, `scripts/changedtests`, `web`, `web/app`, `web/usage` |
 | `unit (sqlite)`, `unit (postgres)` | 12: `internal/console`, `internal/console/{coordinators,files,messaging,metrics,notifications,requests,schedules,webui,work}`, `internal/store`, `internal/store/storetest` |
-| `system (no database)` | 11: `cmd/atcd`, `internal/daemon/delivery`, `internal/daemon/terminal`, `internal/demo`, `internal/discovery`, `internal/discovery/tmux`, `internal/fakeagent`, `internal/setup`, `internal/setup/setuptest`, `internal/tmux`, `internal/tmuxtest` |
-| `system (sqlite)`, `system (postgres)` | 3: `cmd/atc-tower`, `internal/console/terminal`, `internal/integration` |
+| `system (no database)` | 14: `cmd/atcd`, `internal/daemon/delivery`, `internal/daemon/login`, `internal/daemon/login/{loginhost,logintest}`, `internal/daemon/terminal`, `internal/demo`, `internal/discovery`, `internal/discovery/tmux`, `internal/fakeagent`, `internal/setup`, `internal/setup/setuptest`, `internal/tmux`, `internal/tmuxtest` |
+| `system (sqlite)`, `system (postgres)` | 4: `cmd/atc-tower`, `internal/console/logins`, `internal/console/terminal`, `internal/integration` |
 | `browser (sqlite)`, `browser (postgres)` | `internal/integration/browser`, build tag `browser` |
 | `tests` | None: passes when every job above passed |
 
-The 66 packages of `go list ./...` are each in one group; the packages that use the store run on both backends, as before, and the others now once instead of twice. `scripts/test-packages.sh check`, in the lint job, prints this list and fails if a package is in no group or a listed system package does not exist.
+The 73 packages of `go list ./...` (after merging v0.17.0) are each in one group; the packages that use the store run on both backends, as before, and the others now once instead of twice. `scripts/test-packages.sh check`, in the lint job, prints this list and fails if a package is in no group or a listed system package does not exist.
 
 ## Decisions
 

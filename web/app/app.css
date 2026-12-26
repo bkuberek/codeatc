@@ -651,7 +651,6 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .stats-panel .chart-title, .stats-block h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
 .stats-block .chart { margin: 0; }
 .stats-block .table { margin: 0; }
-.stats-resources { margin-top: 22px; }
 .stats-section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .stats-subtitle { font-size: 13px; font-weight: 650; margin: 0; }
 .stats-section-head .note { margin: 0; }
@@ -673,6 +672,39 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
   .stats-grid { grid-template-columns: minmax(0, 1fr); }
   .stats-collapsed table.rows tbody tr:nth-child(n+6) { display: none; }
   .stats-collapsed .stats-show-all { display: inline-block; }
+}
+
+/* The Health panel (console-api.md, "Health in the UI"): the stats panels' tiles and charts, marked by a reason's state,
+   and the Health and Resources cells of the Machines list. */
+.health-head { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 6px 10px; }
+.health-asof { white-space: nowrap; }
+.health-reasons { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.health-reasons:empty { display: none; }
+.health-reason { display: flex; gap: 8px; align-items: baseline; }
+.health-panel .stats { margin: 10px 0 4px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.health-panel .stat-value { font-variant-numeric: tabular-nums; }
+.health-panel .stat.marked-warning { border-color: var(--warn); box-shadow: inset 3px 0 0 var(--warn); }
+.health-panel .stat.marked-critical { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
+.health-panel .stat.muted .stat-value { color: var(--muted); }
+.health-charts { margin-top: 18px; }
+.health-panel .stats-grid > .chart { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.health-panel .chart-title { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
+.health-loading { margin: 10px 0 0; }
+.machine-health { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.machine-health-note { max-width: 36ch; white-space: normal; }
+.machine-resources .part { white-space: nowrap; }
+.machine-resources { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.machine-resources .mark-warning { color: var(--warn-ink); }
+.machine-resources .mark-critical { color: var(--bad-ink); }
+.machine-resources.muted { color: var(--muted); }
+.machine-resources.muted .part { color: inherit; }
+@media (max-width: 720px) {
+  .health-panel .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .health-panel .stat-value { font-size: 18px; }
+  .health-panel .stats-grid > .chart { padding: 10px; }
+  .machine-health { align-items: flex-end; }
+  .machine-health-note { max-width: none; text-align: right; }
+  .machine-resources { white-space: normal; }
 }
 
 /* The Work view (work.md, "The Work view"): a project's Sessions and Files tabs with the Work page's link, the tracker's header, the ready queue,
@@ -818,6 +850,50 @@ dialog.modal.work-sheet { width: min(40rem, calc(100vw - 24px)); margin: 0 0 0 a
   .folder-card .btn-row .btn { flex: 1 1 auto; }
 }
 @media (pointer: coarse) { .folder-option { min-height: 44px; } }
+
+/* a machine's provider accounts (accounts.js, console-api.md "Subscriptions in the UI"): a card per provider, its
+   windows as bars, and the sign-in dialog's steps */
+.account-warning { margin: 0 0 12px; font-size: 14px; color: var(--ink); overflow-wrap: anywhere; }
+.account-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.account-card { display: flex; flex-direction: column; gap: 10px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; min-width: 0; }
+.account-card > * { margin: 0; }
+.account-head { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; justify-content: space-between; }
+.account-title { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.account-sub { overflow-wrap: anywhere; }
+.account-windows, .account-sessions { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px; }
+.account-windows li { display: grid; gap: 4px; }
+.account-sessions li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; overflow-wrap: anywhere; }
+.account-card .btn-row { margin-top: auto; }
+.meter { display: block; height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; }
+.meter > span { display: block; height: 100%; border-radius: 3px; background: var(--ok); }
+.meter-warn > span { background: var(--warn); }
+.meter-bad > span { background: var(--bad); }
+.meter-unknown > span { width: 0; }
+dialog.modal.login-dialog { width: min(36rem, calc(100vw - 24px)); }
+.login-step > * + * { margin-top: 10px; }
+.login-steps { margin: 0; padding-left: 1.4em; display: flex; flex-direction: column; gap: 14px; }
+.login-steps li > p { margin: 0 0 8px; }
+.login-link-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.login-link { text-decoration: none; }
+.login-code-form label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 4px; }
+.login-code-row { display: flex; gap: 8px; }
+.login-code-row input { flex: 1 1 auto; min-width: 0; }
+.login-code-form .note { margin: 6px 0 0; }
+.device-code-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.device-code { font: 600 26px/1.2 var(--font-mono); letter-spacing: .08em; padding: 6px 12px; border: 1px dashed var(--line-strong); border-radius: 8px; background: var(--panel-2); color: var(--ink); }
+.login-result { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0; }
+.login-message { margin: 8px 0 0; padding: 8px 10px; border-radius: 8px; background: var(--panel-2); color: var(--ink-2); font-size: 13px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.login-dialog .actions { flex-wrap: wrap; align-items: center; }
+.login-leave { flex: 1 1 100%; margin: 0; }
+@media (max-width: 720px) {
+  .account-cards { grid-template-columns: 1fr; }
+  .account-card .btn-row .btn { flex: 1 1 auto; }
+  dialog.modal.login-dialog { width: 100%; }
+  .login-link-row .login-link { flex: 1 1 100%; min-height: 48px; justify-content: center; }
+  .login-code-row { flex-direction: column; }
+  .login-code-row .btn { min-height: 48px; }
+  .device-code { font-size: 24px; }
+}
 
 /* a project's roles (roles.js, roles.md "UI"): the coordinator's card, then a card per role with its live sessions */
 .role-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }

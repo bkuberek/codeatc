@@ -46,6 +46,9 @@ type Handler struct {
 
 	mu       sync.Mutex
 	inflight map[string]bool
+	// starting holds, for each lane whose launch is still in its start watch, that launch's ID: the start watch alone
+	// reports a CLI that dies then, as exited_at_start, and the upkeep leaves the lane alone until it is over.
+	starting map[string]string
 	cwdLocks map[string]chan struct{}
 	bound    bool
 	// renameWanted is the tmux name each lane has in the newest snapshot's tmux_renames, and renameMu serializes the
@@ -56,6 +59,9 @@ type Handler struct {
 	// worktreeMu serializes worktree removals: the end of a session, the daily sweep and the owner's request can
 	// ask for the same one.
 	worktreeMu sync.Mutex
+	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.
+	// Only the upkeep's goroutine touches it.
+	exitFailing map[string]bool
 
 	slots chan struct{}
 }
@@ -66,7 +72,7 @@ var _ daemon.Binder = (*Handler)(nil)
 func New(cfg Config) *Handler {
 	cfg = cfg.withDefaults()
 	return &Handler{
-		cfg: cfg, inflight: map[string]bool{}, cwdLocks: map[string]chan struct{}{},
+		cfg: cfg, inflight: map[string]bool{}, starting: map[string]string{}, cwdLocks: map[string]chan struct{}{},
 		slots: make(chan struct{}, maxLaunches),
 	}
 }
@@ -210,11 +216,40 @@ func (h *Handler) spawn(key string, work func()) {
 	}()
 }
 
-// stopping says whether a stop of the lane's generation is being carried out, so that upkeep leaves its pane alone.
-func (h *Handler) stopping(laneID string, generation int) bool {
+// stopping says whether a stop of the lane is being carried out, whatever generation it names, so that upkeep leaves
+// its pane alone. A stop item carries the lane's current generation, which a /clear raises, while the upkeep knows the
+// generation of the launch.
+func (h *Handler) stopping(laneID string) bool {
+	prefix := "stop:" + laneID + ":"
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	return h.inflight[stopKey(laneID, generation)]
+	for key, running := range h.inflight {
+		if running && strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}
+
+// startWatching records that a launch is in its start watch, and returns the function that ends that.
+func (h *Handler) startWatching(laneID, launchID string) func() {
+	h.mu.Lock()
+	h.starting[laneID] = launchID
+	h.mu.Unlock()
+	return func() {
+		h.mu.Lock()
+		if h.starting[laneID] == launchID {
+			delete(h.starting, laneID)
+		}
+		h.mu.Unlock()
+	}
+}
+
+// inStartWatch says whether the launch is still in its start watch.
+func (h *Handler) inStartWatch(laneID, launchID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return launchID != "" && h.starting[laneID] == launchID
 }
 
 func (h *Handler) release(key string) {

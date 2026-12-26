@@ -10,6 +10,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // The states of a ledger entry: a session whose process runs, one whose process ended and whose pane is kept for
@@ -28,7 +30,8 @@ const (
 )
 
 // entry is what atcd remembers of one managed launch: enough to find its pane after a restart, to end it when the
-// machine rebooted, and to clean its worktree up. It holds no secret: the environment of a launch is never kept.
+// machine rebooted, to clean its worktree up, and to report an end nobody asked for. It holds no secret: the
+// environment of a launch is never kept, and the pane's lines of an exit report are redacted before they are written.
 type entry struct {
 	KeepWorktree     bool   `json:"keep_worktree,omitempty"`
 	LaneID           string `json:"lane_id"`
@@ -53,6 +56,19 @@ type entry struct {
 	WorktreePath string `json:"worktree_path,omitempty"`
 	Branch       string `json:"branch,omitempty"`
 	Worktree     string `json:"worktree,omitempty"`
+	// PendingExit is the exit report of a process that ended without a stop, kept until it is journaled (terminal.md,
+	// "Exit reports"). An entry that holds one is never forgotten.
+	PendingExit *pendingExit `json:"pending_exit,omitempty"`
+}
+
+// pendingExit is an exit report waiting to be journaled. ID is the event's ID, chosen once when the exit was seen,
+// so that a report journaled before atcd stopped is not journaled again as another event. WorktreeDone says the
+// worktree cleanup ran and Report carries its outcome.
+type pendingExit struct {
+	ID           string                 `json:"id"`
+	At           int64                  `json:"at"`
+	Report       protocol.ProcessExited `json:"report"`
+	WorktreeDone bool                   `json:"worktree_done,omitempty"`
 }
 
 // ledgerVersion is the format of launches.json.
@@ -145,6 +161,11 @@ func (l *ledger) save() error {
 func (l *ledger) put(e entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if old, ok := l.entries[e.LaneID]; ok && old.PendingExit != nil && e.PendingExit == nil {
+		// An exit report not yet journaled, of this lane's earlier launch, is kept until it is: a new entry of the
+		// lane never drops it.
+		e.PendingExit = old.PendingExit
+	}
 	l.entries[e.LaneID] = &e
 	return l.save()
 }
@@ -157,7 +178,17 @@ func (l *ledger) get(laneID string) (entry, bool) {
 	if !ok {
 		return entry{}, false
 	}
-	return *e, true
+	return e.clone(), true
+}
+
+// clone copies an entry with the exit report it holds, so a copy shares nothing with the ledger.
+func (e *entry) clone() entry {
+	out := *e
+	if e.PendingExit != nil {
+		pending := *e.PendingExit
+		out.PendingExit = &pending
+	}
+	return out
 }
 
 // update changes a lane's entry. It reports whether there is one.
@@ -166,6 +197,21 @@ func (l *ledger) update(laneID string, change func(*entry)) (bool, error) {
 	defer l.mu.Unlock()
 	e, ok := l.entries[laneID]
 	if !ok {
+		return false, nil
+	}
+	change(e)
+	return true, l.save()
+}
+
+// retire changes a lane's entry only while it is the live entry of the launch: it reports false, and changes nothing,
+// when the entry is gone, belongs to another launch or is no longer live. The upkeep decides on a copy read before it
+// listed the panes, and meanwhile the start watch may have reported the launch dead, or a stop closed it; this is
+// where the two decisions meet, under the ledger's lock, so a launch is retired once.
+func (l *ledger) retire(laneID, launchID string, change func(*entry)) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[laneID]
+	if !ok || e.LaunchID != launchID || e.State != stateLive {
 		return false, nil
 	}
 	change(e)
@@ -189,7 +235,7 @@ func (l *ledger) all() []entry {
 	defer l.mu.Unlock()
 	out := make([]entry, 0, len(l.entries))
 	for _, e := range l.entries {
-		out = append(out, *e)
+		out = append(out, e.clone())
 	}
 	slices.SortFunc(out, func(a, b entry) int {
 		if a.StartedAt != b.StartedAt {

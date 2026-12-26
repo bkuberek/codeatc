@@ -42,7 +42,7 @@ index.json                                                       every item
 
 ## Storyboard
 
-Screenshots, each at the three sizes: runway and its queued launch, project ground stop, Work lanes and stale review head, notification destination, context near compaction, nested helper, reviewer team links, radio traffic, the sessions list, the sessions radar, the machines, one machine, a project, its Work board, its work radar, its file browser, its stats, its roles, the inbox, the approvals with an owner request and its HTML artifact, usage, schedules, a coordinator's pane, and a session's terminal.
+Screenshots, each at the three sizes: runway and its queued launch, project ground stop, Work lanes and stale review head, notification destination, context near compaction, nested helper, reviewer team links, radio traffic, the sessions list, the sessions radar, the machines, one machine, machine health, a project, its Work board, its work radar, its file browser, its stats, its roles, the inbox, the approvals with an owner request and its HTML artifact, usage, schedules, a coordinator's pane, and a session's terminal.
 
 Clips, in this order:
 

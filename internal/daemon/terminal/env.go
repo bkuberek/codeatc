@@ -1,45 +1,30 @@
 package terminal
 
 import (
-	"bufio"
 	"context"
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
-	"regexp"
 	"runtime"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/bkuberek/codeatc/internal/compat"
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
-// baseVariables are copied from atcd's own environment when set (terminal.md, "Environment", step 1).
-var baseVariables = []string{"HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "XDG_RUNTIME_DIR", "LC_ALL"}
+// baseVariables are copied from atcd's own environment when set (terminal.md, "Environment", step 1). The policy is
+// agentenv's, which provider sign-in and the sign-in checks share.
+var baseVariables = agentenv.BaseVariables
 
 // defaultLang is the LANG of a session when atcd's own environment has none.
-const defaultLang = "en_US.UTF-8"
-
-// envName is a variable name an env file may set.
-var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
-
-// errLooseEnvFile says the env file is readable by its group or by others, so atcd does not trust it.
-var errLooseEnvFile = errors.New("the env file can be read by its group or by others")
+const defaultLang = agentenv.DefaultLang
 
 // pathList is the PATH of a launched session (terminal.md, "Environment", step 3).
-func (h *Handler) pathList() string {
-	dirs := []string{filepath.Join(h.cfg.Home, ".local", "share", "mise", "shims"), filepath.Join(h.cfg.Home, ".local", "bin")}
-	if runtime.GOOS == "darwin" {
-		dirs = append(dirs, "/opt/homebrew/bin", "/opt/homebrew/sbin")
-	}
-	dirs = append(dirs, "/usr/local/bin", "/usr/bin", "/bin", "/usr/sbin", "/sbin")
-	return strings.Join(dirs, string(os.PathListSeparator))
-}
+func (h *Handler) pathList() string { return agentenv.PathList(h.cfg.Home, runtime.GOOS) }
 
 // variables is an ordered set of variables where a later assignment overrides an earlier one.
 type variables struct {
@@ -120,46 +105,9 @@ func (h *Handler) sshAuthSock(ctx context.Context, own map[string]string) string
 	return strings.TrimSpace(string(out))
 }
 
-// readEnvFile reads ~/.config/atcd/env: one KEY=VALUE per line, `#` comments and blank lines allowed, the value
-// being everything after the first `=`. A file that is not there is no variables. One that its group or others
-// can read is refused (errLooseEnvFile), because it holds secrets. The values are never logged.
-func (h *Handler) readEnvFile() ([][2]string, error) {
-	file, err := os.Open(h.cfg.EnvFile)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("open the env file: %w", err)
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("check the env file: %w", err)
-	}
-	if info.Mode().Perm()&0o077 != 0 {
-		return nil, fmt.Errorf("%w (mode %04o): make it mode 0600", errLooseEnvFile, info.Mode().Perm())
-	}
-	var pairs [][2]string
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
-	for line := 1; scanner.Scan(); line++ {
-		text := strings.TrimSpace(scanner.Text())
-		if text == "" || strings.HasPrefix(text, "#") {
-			continue
-		}
-		name, value, ok := strings.Cut(text, "=")
-		name = strings.TrimSpace(name)
-		if !ok || !envName.MatchString(name) {
-			// The line is not echoed: it may be a secret that lost its name.
-			return nil, fmt.Errorf("the env file line %d is not KEY=VALUE", line)
-		}
-		pairs = append(pairs, [2]string{name, value})
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, fmt.Errorf("read the env file: %w", err)
-	}
-	return pairs, nil
-}
+// readEnvFile reads ~/.config/atcd/env with agentenv.ReadFile: a file its group or others can read is refused
+// (agentenv.ErrLooseFile), and no value is ever logged.
+func (h *Handler) readEnvFile() ([][2]string, error) { return agentenv.ReadFile(h.cfg.EnvFile) }
 
 // launchEnvironment is the whole environment of one launch: the base, the env file, and the launch's own
 // variables, each step overriding the one before (terminal.md, "Environment").

@@ -86,6 +86,14 @@
     machines: function (includeRevoked) { return get('/v1/machines', { include_revoked: includeRevoked ? '1' : '' }); },
     machine: function (id) { return get('/v1/machines/' + enc(id)); },
     revokeMachine: function (id) { return post('/v1/machines/' + enc(id) + '/revoke'); },
+    // A machine's provider accounts and sign-in (console-api.md, "Subscriptions and provider sign-in"). The code is
+    // sent once in its request's body and nowhere else.
+    machineSubscriptions: function (id) { return get('/v1/machines/' + enc(id) + '/subscriptions'); },
+    refreshSubscriptions: function (id) { return post('/v1/machines/' + enc(id) + '/subscriptions/refresh'); },
+    startLogin: function (id, body) { return post('/v1/machines/' + enc(id) + '/logins', body); },
+    login: function (id, login) { return get('/v1/machines/' + enc(id) + '/logins/' + enc(login)); },
+    sendLoginCode: function (id, login, code) { return post('/v1/machines/' + enc(id) + '/logins/' + enc(login) + '/code', { code: code }); },
+    cancelLogin: function (id, login) { return post('/v1/machines/' + enc(id) + '/logins/' + enc(login) + '/cancel'); },
     // body is {name}, {handle} or both: only what changed. The answer is {lane_id, name, handle}; lane takes a handle too.
     renameSession: function (lane, body) { return post('/v1/sessions/' + enc(lane) + '/rename', body); },
     allowWorkers: function (id, on) { return post('/v1/machines/' + enc(id) + '/allow-workers', { allow_workers: !!on }); },

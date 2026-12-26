@@ -15,6 +15,9 @@ const (
 	EventMachineWorkersAllowedChanged = "machine.workers_allowed_changed"
 	EventMachineWorkerCapChanged      = "machine.worker_cap_changed"
 
+	EventProviderLoginStarted  = "provider.login_started"
+	EventProviderLoginFinished = "provider.login_finished"
+
 	EventSessionLaunchRequested      = "session.launch_requested"
 	EventSessionLaunchStarted        = "session.launch_started"
 	EventSessionLaunchFailed         = "session.launch_failed"
@@ -40,6 +43,7 @@ const (
 	EventSessionUpdated              = "session.updated"
 	EventSessionWorktreeRemoved      = "session.worktree_removed"
 	EventSessionWorktreeKept         = "session.worktree_kept"
+	EventSessionProcessExited        = "session.process_exited"
 
 	EventMessageChanged        = "message.changed"
 	EventMessageReport         = "message.report"
@@ -117,6 +121,8 @@ var catalog = []EventInfo{
 	entry[NoData](EventMachineRevoked, WriterConsole, SubjectMachine, ActorOwner),
 	entry[MachineWorkersAllowedChanged](EventMachineWorkersAllowedChanged, WriterConsole, SubjectMachine, ActorOwner),
 	entry[MachineWorkerCapChanged](EventMachineWorkerCapChanged, WriterConsole, SubjectMachine, ActorOwner),
+	entry[ProviderLogin](EventProviderLoginStarted, WriterConsole, SubjectMachine, ActorOwner),
+	entry[ProviderLoginFinished](EventProviderLoginFinished, WriterConsole, SubjectMachine, ActorOwner, ActorSystem),
 
 	entry[SessionLaunchRequested](EventSessionLaunchRequested, WriterConsole, SubjectSession, ActorOwner, ActorSession, ActorSystem),
 	entry[LaunchStarted](EventSessionLaunchStarted, WriterFact, SubjectSession, ActorMachine),
@@ -143,6 +149,7 @@ var catalog = []EventInfo{
 	entry[SessionRow](EventSessionUpdated, WriterRow, SubjectSession, ActorMachine),
 	entry[WorktreeRemoved](EventSessionWorktreeRemoved, WriterFact, SubjectSession, ActorMachine),
 	entry[WorktreeKept](EventSessionWorktreeKept, WriterFact, SubjectSession, ActorMachine),
+	entry[ProcessExited](EventSessionProcessExited, WriterFact, SubjectSession, ActorMachine),
 
 	entry[MessageChanged](EventMessageChanged, WriterConsole, SubjectMessage, ActorOwner, ActorMachine, ActorSession, ActorSystem),
 	entry[MessageReport](EventMessageReport, WriterFact, SubjectMessage, ActorMachine),

@@ -50,7 +50,7 @@ On SQLite, the few tests about Postgres itself are skipped. On Postgres, a test 
 
 ### CI jobs
 
-CI splits the suite into jobs that fail, and are rerun, on their own: `unit` and `system` (the packages whose tests start tmux, the fake agent CLIs, `atcd`, the console or the demo), each on SQLite and on Postgres for the packages that use the store and once for the others, and `browser` on each backend. [deployment.md, "Continuous integration"](docs/specs/deployment.md#continuous-integration) lists them. To run one job's tests:
+CI splits the suite into jobs that fail, and are rerun, on their own: `unit` and `system` (the packages whose tests start tmux, the fake agent or sign-in CLIs, `atcd`, the console or the demo), each on SQLite and on Postgres for the packages that use the store and once for the others, and `browser` on each backend. [deployment.md, "Continuous integration"](docs/specs/deployment.md#continuous-integration) lists them. To run one job's tests:
 
 ```bash
 make test-group GROUP=unit DATABASE=db       # the unit packages that use the store, on SQLite

@@ -91,6 +91,9 @@ type Entry struct {
 	Data       json.RawMessage
 	// Epoch is the session epoch the event was journaled under. It stays in the journal.
 	Epoch int64
+	// ID is the event's ID when its producer chose it, so that journaling the same event again is no second event:
+	// a report kept on disk until it is journaled (terminal.md, "Exit reports"). Empty means a new ID.
+	ID string
 }
 
 // Stats says what the journal holds.
@@ -224,8 +227,23 @@ func (j *Journal) Append(ctx context.Context, e Entry) (protocol.Event, error) {
 		ID: protocol.NewULIDAt(j.now()), Type: e.Type, OccurredAt: e.OccurredAt,
 		LaneID: protocol.NullString(e.LaneID), Generation: e.Generation, Data: e.Data,
 	}
+	if e.ID != "" {
+		event.ID = e.ID
+	}
 	rollup := isRollup(e.Type, e.Data)
 	err := j.tx(ctx, func(tx *sql.Tx) error {
+		if e.ID != "" {
+			// An event journaled before under this ID is the same event: it keeps its number.
+			var seq int64
+			err := tx.QueryRowContext(ctx, `SELECT seq FROM events WHERE id = ?`, e.ID).Scan(&seq)
+			if err == nil {
+				event.Seq = seq
+				return nil
+			}
+			if !errors.Is(err, sql.ErrNoRows) {
+				return err
+			}
+		}
 		var last int64
 		if err := tx.QueryRowContext(ctx, `SELECT value FROM meta WHERE key = ?`, keyLastSeq).Scan(&last); err != nil {
 			return err

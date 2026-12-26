@@ -13,8 +13,8 @@ permissions:
 
 jobs:
   # The Go suite, in jobs that fail and are rerun on their own (CONTRIBUTING.md, "CI jobs"). scripts/test-packages.sh
-  # puts each package in one group: unit, or system for the packages that start tmux, the fake agent CLIs, atcd, the
-  # console or the demo. A package whose tests use the store runs on SQLite and on Postgres (data-model.md, Tests);
+  # puts each package in one group: unit, or system for the packages that start tmux, the fake agent or sign-in CLIs,
+  # atcd, the console or the demo. A package whose tests use the store runs on SQLite and on Postgres (data-model.md, Tests);
   # every other package runs once, with no database. Every job has the race detector.
   go:
     strategy:

@@ -111,6 +111,15 @@ func (a *applier) owned(ctx context.Context, tx *store.Tx, laneID string) (store
 // was new; both happen in the savepoint of the event, so a fact that cannot be applied is not stored either.
 func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event, payload any) error {
 	var data any = ev.Data
+	switch p := payload.(type) {
+	case *protocol.ProcessExited:
+		// The pane's lines are redacted before the event is stored or a notice quotes them.
+		p.ScreenTail = redactTail(p.ScreenTail)
+		data = *p
+	case *protocol.LaunchFailed:
+		p.ScreenTail = redactTail(p.ScreenTail)
+		data = *p
+	}
 	if report, ok := payload.(*protocol.MessageReport); ok {
 		// message.changed drops the reply so that message retention decides how long text lives, and so does
 		// the stored report: the reply goes to the message row alone.
@@ -173,6 +182,8 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		return a.worktree(ctx, tx, ev, true)
 	case *protocol.WorktreeKept:
 		return a.worktree(ctx, tx, ev, false)
+	case *protocol.ProcessExited:
+		return a.processExited(ctx, tx, ev, p)
 	case *protocol.MessageReport:
 		return a.messageReport(ctx, tx, p)
 	case *protocol.MessageWaiting:

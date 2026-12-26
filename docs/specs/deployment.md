@@ -517,7 +517,7 @@ Changes a release makes to what the owner sees, with no step to take unless the 
 | Job | What it runs |
 |---|---|
 | `unit (no database)`, `unit (sqlite)`, `unit (postgres)` | The unit packages |
-| `system (no database)`, `system (sqlite)`, `system (postgres)` | The system packages: those whose tests start tmux, the fake agent CLIs, `atcd`, the console or the demo |
+| `system (no database)`, `system (sqlite)`, `system (postgres)` | The system packages: those whose tests start tmux, the fake agent or sign-in CLIs, `atcd`, the console or the demo |
 | `browser (sqlite)`, `browser (postgres)` | The browser tests, behind the build tag `browser` ([console-api.md](./console-api.md#tests-of-the-ui)) |
 | `tests` | Nothing: it passes when every job above passed |
 | `setup-local` | `scripts/ci-setup-local.sh` ([Tests](#tests)) |

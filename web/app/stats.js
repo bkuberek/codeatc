@@ -1,9 +1,9 @@
 // The Stats panels of a machine's page and a project's page (metrics.md, "Stats panels"; console-api.md, "Stats in the
 // UI"). The first half is the logic that node tests: the scheduler that decides when the panel reads its range (lazily,
-// throttled to once a minute, every 5 minutes, never while the tab is hidden), the tiles' texts, the constant series of
-// the cap and the floor, and the 5-minute steps of the resource ring. The second half draws the panels with the usage
-// page's parts (LabCharts.line, LabUsageData, the .stats tiles and .chart boxes of usage.css). Text from the data goes
-// into the page as text, never as markup.
+// throttled to once a minute, every 5 minutes, never while the tab is hidden), the tiles' texts, and the helpers of the
+// resource ring that the Health panel (health.js) uses too: a flat series and the 5-minute steps. The second half draws
+// the panels with the usage page's parts (LabCharts.line, LabUsageData, the .stats tiles and .chart boxes of usage.css).
+// Text from the data goes into the page as text, never as markup.
 (function (root) {
   'use strict';
 
@@ -113,27 +113,6 @@
     return { label: 'Workers', value: n + ' of ' + (m.effective_worker_cap === undefined ? '?' : m.effective_worker_cap), sub: m.allow_workers === false ? 'takes no workers' : '' };
   }
 
-  // loadTile is the machine's load now: load_1 against the cores, load_5 and load_15 under it.
-  function loadTile(report) {
-    var mc = report && report.machine;
-    if (!mc || mc.load_1 === undefined) return { label: 'Load', value: '—', sub: 'no report' };
-    return { label: 'Load', value: trimNum(mc.load_1) + ' of ' + plural(mc.cores, 'core'), sub: trimNum(mc.load_5) + ' · ' + trimNum(mc.load_15), marked: mc.cores > 0 && mc.load_1 > mc.cores };
-  }
-
-  function trimNum(v) { return v === null || v === undefined ? '' : (Math.round(v * 10) / 10).toString(); }
-
-  // memoryTile is the memory available now, marked when the pressure is warn or critical or the memory is under the floor.
-  function memoryTile(report, floor) {
-    var mc = report && report.machine;
-    if (!mc || !mc.memory_total_bytes) return { label: 'Memory available', value: '—', sub: 'no report' };
-    var pressure = mc.memory_pressure || 'unknown';
-    var low = floor > 0 && mc.memory_available_bytes < floor;
-    return {
-      label: 'Memory available', value: D.formatValue(mc.memory_available_bytes, 'bytes') + ' of ' + D.formatValue(mc.memory_total_bytes, 'bytes'),
-      sub: 'pressure ' + pressure + (low ? ' · under the floor' : ''), marked: pressure === 'warn' || pressure === 'critical' || low,
-    };
-  }
-
   // reachableTile is the share of the range the machine was reachable, with since when it is connected or not.
   function reachableTile(r, m) {
     if (!r) return { label: 'Reachable', value: '…' };
@@ -182,7 +161,7 @@
 
   function medianText(ms, what) { return ms === null || ms === undefined ? '' : 'median ' + D.formatDuration(ms) + ' ' + what; }
 
-  // constantSeries is a flat line at v over xs: the cores on the load chart, the floor on the memory chart.
+  // constantSeries is a flat line at v over xs: the cores on the load chart, the floor on the memory chart (health.js).
   function constantSeries(xs, v) { return xs.map(function () { return v === undefined ? null : v; }); }
 
   // ringColumns turns the resources answer into aligned arrays on a grid of its steps: a time with no sample is a gap.
@@ -230,9 +209,9 @@
   var X = {
     RANGES: RANGES, RANGE_KEY: RANGE_KEY, THROTTLE_MS: THROTTLE_MS, REFRESH_MS: REFRESH_MS, MACHINE_TRIGGERS: MACHINE_TRIGGERS, PROJECT_TRIGGERS: PROJECT_TRIGGERS,
     createScheduler: createScheduler, createPanelCore: createPanelCore, savedRange: savedRange, statesLine: statesLine, workers: workers, machineWorkersTile: machineWorkersTile,
-    loadTile: loadTile, memoryTile: memoryTile, reachableTile: reachableTile, launchesHourTile: launchesHourTile, rangeTiles: rangeTiles,
+    reachableTile: reachableTile, launchesHourTile: launchesHourTile, rangeTiles: rangeTiles,
     constantSeries: constantSeries, ringColumns: ringColumns, resourcesNote: resourcesNote, usageEmpty: usageEmpty, approvalsEmpty: approvalsEmpty,
-    usageHref: usageHref,
+    usageHref: usageHref, timeText: timeText,
   };
 
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
@@ -427,7 +406,7 @@
 
   // machinePanel is the machine page's panel. update({machine, sessions}) is the page's own refresh.
   function machinePanel(machine) {
-    var m = machine, sessions = [], floor = 0, ctx = null;
+    var m = machine, sessions = [], ctx = null;
     var shell = panelShell({
       usageHref: usageHref('machine', machine.name),
       triggers: MACHINE_TRIGGERS,
@@ -436,15 +415,13 @@
       read: function (range) {
         return Promise.all([
           API.machineStats(machine.id, range),
-          m.revoked_at ? Promise.resolve(null) : API.machineResources(machine.id).catch(function () { return null; }),
           ctx ? Promise.resolve(ctx) : root.LabSessions.context().then(function (c) { ctx = c; return c; }, function () { return { projectsById: {} }; }),
         ]).then(function (r) {
-          if (r[1]) { floor = r[1].memory_floor_bytes; liveTiles(); }
-          return { answer: r[0], resources: r[1] };
+          return { answer: r[0] };
         });
       },
       draw: function (part, data, charts) {
-        var a = data.answer, res = data.resources;
+        var a = data.answer;
         var grid = h('div', { class: 'stats-grid' });
         part.appendChild(grid);
         if (!a.usage.totals.total_tokens) {
@@ -456,27 +433,6 @@
           charts.push(tok.chart, cost.chart);
           grid.appendChild(tok.node);
           grid.appendChild(cost.node);
-        }
-        if (res) {
-          var note = resourcesNote(res);
-          var cols = ringColumns(res, ['load_1', 'load_1_max', 'memory_available_min_bytes', 'sessions_running_max', 'cores']);
-          var resGrid = h('div', { class: 'stats-grid stats-grid-3' });
-          var section = h('section', { class: 'stats-resources' },
-            h('div', { class: 'stats-section-head' }, h('h3', { class: 'stats-subtitle', text: 'Last 24 hours, from heartbeats' }),
-              note ? h('span', { class: 'note', text: note }) : null), resGrid);
-          if (res.t.length) {
-            var load = h('div', { class: 'chart' });
-            charts.push(C.line(load, { title: 'Load', xs: cols.xs, ys: [cols.ys[0], cols.ys[1], cols.ys[4]], labels: ['load_1', 'highest of the step', 'cores'],
-              format: function (v) { return D.formatNumber(v); }, height: 180 }));
-            var mem = h('div', { class: 'chart' });
-            charts.push(C.line(mem, { title: 'Memory available', xs: cols.xs, ys: [cols.ys[2], constantSeries(cols.xs, res.memory_floor_bytes)], labels: ['lowest of the step', 'memory floor'],
-              format: function (v) { return D.formatValue(v, 'bytes'); }, height: 180 }));
-            var run = h('div', { class: 'chart' });
-            charts.push(C.line(run, { title: 'Sessions running', xs: cols.xs, ys: [cols.ys[3]], labels: ['most of the step'],
-              format: function (v) { return D.formatNumber(v); }, height: 180 }));
-            resGrid.appendChild(load); resGrid.appendChild(mem); resGrid.appendChild(run);
-          }
-          part.appendChild(section);
         }
         var tables = h('div', { class: 'stats-grid stats-grid-3' });
         part.appendChild(tables);
@@ -494,7 +450,7 @@
     function liveTiles() {
       shell.setLive([
         { label: 'Live sessions', value: String(sessions.length), sub: statesLine(sessions) },
-        machineWorkersTile(sessions, m), loadTile(m.report), memoryTile(m.report, floor),
+        machineWorkersTile(sessions, m),
       ]);
     }
     liveTiles();

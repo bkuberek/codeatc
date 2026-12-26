@@ -4,8 +4,8 @@
 #   scripts/test-packages.sh GROUP DATABASE   the packages of one job, one per line
 #   scripts/test-packages.sh check            every package with its job; fails unless each is in exactly one job
 #
-# GROUP is unit or system. System packages start real processes: tmux servers, the fake agent CLIs, atcd and the
-# console, the demo. They are listed below. Every other package is a unit package.
+# GROUP is unit or system. System packages start real processes: tmux servers, the fake agent CLIs and the fake
+# sign-in CLIs, atcd and the console, the demo. They are listed below. Every other package is a unit package.
 #
 # DATABASE is db or none. A package whose test binary imports internal/store/storetest runs on the database the
 # environment names (ATC_TEST_DATABASE_URL), so CI runs it once on SQLite and once on Postgres: it is db. Every other
@@ -14,13 +14,17 @@ set -euo pipefail
 
 module=github.com/bkuberek/codeatc
 
-# The system packages, by import path below the module. A package that starts tmux, a fake agent, atcd, the console
-# or the demo for its tests belongs here.
+# The system packages, by import path below the module. A package that starts tmux, a fake agent or sign-in CLI, atcd,
+# the console or the demo for its tests belongs here.
 system=(
 	cmd/atc-tower
 	cmd/atcd
+	internal/console/logins
 	internal/console/terminal
 	internal/daemon/delivery
+	internal/daemon/login
+	internal/daemon/login/loginhost
+	internal/daemon/login/logintest
 	internal/daemon/terminal
 	internal/demo
 	internal/discovery

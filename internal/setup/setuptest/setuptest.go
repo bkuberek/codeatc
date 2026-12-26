@@ -59,6 +59,8 @@ func New(t testing.TB) *Sandbox {
 			t.Fatal(err)
 		}
 	}
+	// A killed test binary runs no cleanup: the watchdog stops the sandbox's tmux servers when the test process exits.
+	tmuxtest.WatchDir(t, s.TmuxDir)
 	t.Cleanup(func() {
 		s.StopAll()
 		_ = os.RemoveAll(dir)
