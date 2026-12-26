@@ -34,6 +34,9 @@ var (
 
 	// codePrompt is Claude Code's prompt for the code.
 	codePrompt = regexp.MustCompile(`(?i)paste code here`)
+	// refusal is a line in which the CLI says something went wrong with the code: the evidence a new, empty code
+	// prompt needs before it counts as asking for the code again.
+	refusal = regexp.MustCompile(`(?i)wasn'?t accepted|not accepted|doesn'?t look like|invalid|incorrect|expired|couldn'?t log in|try again|failed|error`)
 	// refused says the CLI did not accept a code.
 	refused = regexp.MustCompile(`(?i)wasn'?t accepted|not accepted|doesn'?t look like|invalid (authorization )?code|incorrect code`)
 )

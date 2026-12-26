@@ -75,3 +75,10 @@ test('a pasted code is checked before it is sent, without repeating it', () => {
   assert.match(A.codeProblem('x'.repeat(2049)), /longer/);
   assert.ok(!A.codeProblem('two secretwords').includes('secretwords'));
 });
+
+test('a refused env file is said, without its contents', () => {
+  assert.equal(A.envNote({ name: 'alpha', env_refused: false }), '');
+  const note = A.envNote({ name: 'alpha', env_refused: true });
+  assert.match(note, /atcd on alpha refuses ~\/\.config\/atcd\/env/);
+  assert.match(note, /sign-in checks are unknown, subscription detection waits/);
+});

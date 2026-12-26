@@ -49,9 +49,12 @@ type cli struct {
 	cmd  *exec.Cmd
 	ptmx *os.File
 
-	mu     sync.Mutex
-	out    []byte
-	notify chan struct{}
+	mu  sync.Mutex
+	out []byte
+	// trimmed counts the bytes dropped from the front of out, so an offset into the whole output stays an offset
+	// after the buffer is trimmed.
+	trimmed int
+	notify  chan struct{}
 
 	exited   chan struct{}
 	exitCode int
@@ -99,6 +102,7 @@ func (c *cli) read() {
 			c.mu.Lock()
 			c.out = append(c.out, buf[:n]...)
 			if len(c.out) > outputLimit {
+				c.trimmed += len(c.out) - outputLimit
 				c.out = append([]byte(nil), c.out[len(c.out)-outputLimit:]...)
 			}
 			c.mu.Unlock()
@@ -121,21 +125,26 @@ func (c *cli) output() string {
 	return clean(string(c.out))
 }
 
-// outputSince returns the plain text of what the CLI printed after its first n raw bytes.
+// outputSince returns the plain text of what the CLI printed after its first n raw bytes, n an offset into its whole
+// output (size). Bytes trimmed from the buffer since are gone; what is left after n is never text from before it.
 func (c *cli) outputSince(n int) string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if n > len(c.out) {
-		n = 0
+	i := n - c.trimmed
+	switch {
+	case i < 0:
+		i = 0
+	case i > len(c.out):
+		i = len(c.out)
 	}
-	return clean(string(c.out[n:]))
+	return clean(string(c.out[i:]))
 }
 
-// size returns how many raw bytes the CLI printed so far (within the limit).
+// size returns how many raw bytes the CLI printed so far, trimmed ones included: an offset for outputSince.
 func (c *cli) size() int {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.out)
+	return c.trimmed + len(c.out)
 }
 
 // typeCode types the code as text, waits so the CLI reads it as typing, then sends one carriage return. It never

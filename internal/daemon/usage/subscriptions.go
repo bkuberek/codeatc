@@ -165,7 +165,8 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	if err != nil {
 		// A refused env file detects nothing rather than reading another credential root than the agents'. The error
 		// names the file's mode, never a value.
-		c.log().Warn("subscription detection waits for the env file", "error", err)
+		// The machine's env_refused warning says so in the heartbeat; the log line is for whoever reads atcd's log.
+		c.log().Debug("subscription detection waits for the env file", "error", err)
 		return
 	}
 	readings := []protocol.UsageSubscription{readClaudeSubscription(c.opts.Home, env, secret)}

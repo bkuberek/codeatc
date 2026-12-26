@@ -107,6 +107,14 @@
     return REASONS[login.reason] || 'The sign-in did not finish' + (login.reason ? ' (' + login.reason + ').' : '.');
   }
 
+  // envNote is what the panel says while the machine's atcd refuses its env file, or '' when it does not. It names the
+  // file and what stops, never its contents.
+  function envNote(machine) {
+    if (!machine.env_refused) return '';
+    return 'atcd on ' + machine.name + ' refuses ~/.config/atcd/env: its group or others can read it, or a line is not KEY=VALUE. ' +
+      'Until it is mode 0600 with one KEY=VALUE per line, sign-in checks are unknown, subscription detection waits, and Sign in refuses to start.';
+  }
+
   // safeLink answers an https link with no credentials, or '' for anything else.
   function safeLink(url) {
     try {
@@ -129,7 +137,7 @@
     PROVIDERS: PROVIDERS, METHODS: METHODS, REASONS: REASONS, providerName: providerName, signInBadge: signInBadge, running: running,
     buttonState: buttonState, refreshReason: refreshReason, windowName: windowName, windowText: windowText, meterKind: meterKind,
     subscriptionText: subscriptionText, sessionsSentence: sessionsSentence, stateSentence: stateSentence, safeLink: safeLink,
-    codeProblem: codeProblem,
+    codeProblem: codeProblem, envNote: envNote,
   };
 
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
@@ -378,6 +386,8 @@
       refresh.disabled = !!reason;
       refresh.title = reason || 'Check the providers on this machine now';
       U.clear(body);
+      var note = envNote(ref);
+      if (note) body.appendChild(h('p', { class: 'account-warning', role: 'status' }, UI.badge('env_refused', 'warn'), ' ', note));
       body.appendChild(h('div', { class: 'account-cards' }, view.providers.map(function (a) { return card(ref, a, read); })));
     }
 

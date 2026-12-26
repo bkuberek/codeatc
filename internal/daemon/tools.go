@@ -60,6 +60,16 @@ type Prober struct {
 	found toolpath.Cache
 }
 
+// EnvRefused says the agents' environment cannot be built: atcd refuses the env file. A prober with no Env of its
+// own has nothing to refuse.
+func (p *Prober) EnvRefused() bool {
+	if p.Env == nil {
+		return false
+	}
+	_, err := p.Env()
+	return err != nil
+}
+
 // NewProber returns a prober of this machine's tools, which runs them in the agents' environment.
 func NewProber(home string) *Prober {
 	return &Prober{Dirs: ToolDirs(home), Timeout: toolTimeout, Env: agentenv.New(home).Environment}

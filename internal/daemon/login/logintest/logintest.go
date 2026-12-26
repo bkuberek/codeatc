@@ -19,7 +19,9 @@ const (
 // GoodCode, refuses a well-shaped other code, and asks again for one without a #. Like the real CLI it keeps its
 // sign-in under CLAUDE_CONFIG_DIR, else ~/.claude: `auth status` exits 0 when the file signed-in is there. It writes
 // its environment to the file environ beside it, so a test can check what reached it. Before its link it waits the seconds the file slow holds, and the file mode makes
-// it exit at once (early), never print a link (nolink), or hang after the code (hang). It writes its PID and a
+// it exit at once (early), never print a link (nolink), hang after the code (hang), print its first prompt late
+// (lateprompt), or behave as a terminal UI that draws its prompt again after Enter, label and input on lines of their
+// own (tui), and that then refuses the code and asks again (tuireject). It writes its PID and a
 // child's PID to the files pid and child, so a test can check that the whole process group was killed.
 const FakeClaude = `#!/bin/sh
 dir=$(dirname "$0")
@@ -39,6 +41,23 @@ echo $! > "$dir/child"
 mode=$(cat "$dir/mode" 2>/dev/null)
 [ -f "$dir/slow" ] && sleep "$(cat "$dir/slow")"
 case "$mode" in
+tui|tuireject)
+  # A terminal UI: the label and the input on lines of their own, and the prompt drawn again, empty, after Enter.
+  printf '\033]8;;https://claude.ai/oauth/authorize?code=true&state=example\007https://claude.ai/oauth/authorize?code=true&state=example\033]8;;\007\r\n'
+  printf 'Paste code here if prompted >\r\n'
+  read code
+  printf '\033[2J\033[HPaste code here if prompted >\r\n\r\n'
+  if [ "$mode" = tuireject ]; then
+    printf "That code wasn't accepted. Try again.\r\n"
+    printf 'Paste code here if prompted >\r\n'
+    read again
+    exit 1
+  fi
+  printf 'Finishing sign-in\342\200\246\r\n'
+  sleep 0.3
+  printf '\033[2J\033[HPaste code here if prompted >\r\n\r\n'
+  case "$code" in GOODCODE*) mkdir -p "$root"; touch "$root/signed-in"; printf 'Login successful.\r\n'; exit 0 ;; esac
+  exit 1 ;;
 lateprompt)
   printf '\033]8;;https://claude.ai/oauth/authorize?code=true&state=example\007https://claude.ai/oauth/authorize?code=true&state=example\033]8;;\007\r\n'
   sleep 0.5

@@ -50,7 +50,7 @@ func (b *lockedBuffer) String() string {
 // enrollLoginMachine enrolls beta through a join token and a session open that names provider_login, reports
 // Claude Code signed out and Codex signed in, and serves its sign-in relays with atcd's real handler over the fake
 // CLIs of logintest.
-func (w *world) enrollLoginMachine(cookie *http.Cookie, log *lockedBuffer) (store.Machine, *loginhost.Host) {
+func (w *world) enrollLoginMachine(cookie *http.Cookie, log *lockedBuffer) (store.Machine, *loginhost.Host, func(warnings []string)) {
 	t := w.t
 	t.Helper()
 	status, body := w.ownerCall(cookie, http.MethodPost, protocol.PathJoinTokens, protocol.CreateJoinToken{MachineName: "beta"})
@@ -92,15 +92,20 @@ func (w *world) enrollLoginMachine(cookie *http.Cookie, log *lockedBuffer) (stor
 		},
 		Capacity: protocol.Capacity{Available: true, Reasons: []string{}},
 	}
-	if _, err := client.Heartbeat(t.Context(), protocol.HeartbeatRequest{Epoch: opened.Epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
-		t.Fatal(err)
+	beat := func(warnings []string) {
+		t.Helper()
+		report.Warnings = warnings
+		if _, err := client.Heartbeat(t.Context(), protocol.HeartbeatRequest{Epoch: opened.Epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
+			t.Fatal(err)
+		}
 	}
+	beat(nil)
 	host := loginhost.Serve(t, client, opened.Epoch, "beta", t.TempDir(), login.Timing{TypePause: 20 * time.Millisecond}, log)
 	m, err := w.st.GetMachine(t.Context(), got.MachineID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return m, host
+	return m, host, beat
 }
 
 // seedAccounts gives beta a Claude Code session and a Codex subscription with its windows.
@@ -153,7 +158,7 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 				w := newWorld(t, logins.New())
 				cookie := w.signIn()
 				atcdLog := &lockedBuffer{}
-				beta, host := w.enrollLoginMachine(cookie, atcdLog)
+				beta, host, beat := w.enrollLoginMachine(cookie, atcdLog)
 				session := w.seedAccounts(beta)
 
 				opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox)
@@ -323,6 +328,17 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 				waitFor(`(document.querySelector('dialog.login-dialog .login-result') || {}).textContent === 'canceled The sign-in was canceled.'`)
 				click(`dialog.login-dialog .actions .btn`)
 				waitFor(`!document.querySelector('dialog.login-dialog')`)
+
+				// A refused env file is said on the panel, with the file and what stops, never its contents.
+				if got := read(`String(!!document.querySelector('.account-warning'))`); got != "false" {
+					t.Error("the panel warns of an env file atcd accepts")
+				}
+				beat([]string{protocol.WarnEnvRefused})
+				if err := chromedp.Do(ctx, chromedp.Reload()); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`(document.querySelector('.accounts-panel .account-warning') || {}).textContent && document.querySelector('.accounts-panel .account-warning').textContent.includes('refuses ~/.config/atcd/env')`)
+				shot("env-refused")
 
 				// Nothing kept the code.
 				events, err := w.st.EventsAfter(t.Context(), 0, 1000)

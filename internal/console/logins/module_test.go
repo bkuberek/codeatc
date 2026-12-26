@@ -143,6 +143,8 @@ type machine struct {
 	host   *loginhost.Host
 	// credential is the machine's own, for the tests that prove it opens no owner route.
 	credential string
+	// warnings go in the next heartbeat's report.
+	warnings []string
 }
 
 func (r *rig) machine(name string, features ...string) *machine {
@@ -192,6 +194,7 @@ func (m *machine) beat(providers ...protocol.ProviderInfo) {
 			MemoryTotalBytes: 8 << 30, MemoryAvailableBytes: 6 << 30, MemoryPressure: "normal"}, Volumes: []protocol.Volume{}},
 		Providers: providers,
 		Capacity:  protocol.Capacity{Available: true, Reasons: []string{}},
+		Warnings:  m.warnings,
 	}
 	if _, err := m.client.Heartbeat(m.r.t.Context(), protocol.HeartbeatRequest{Epoch: m.epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
 		m.r.t.Fatal(err)
@@ -683,5 +686,32 @@ func TestTheViewShowsSubscriptionWindowsAndSessions(t *testing.T) {
 	}
 	if codex := view.Providers[1]; codex.SignIn != protocol.SignedOut || codex.Subscription != nil || len(codex.Windows) != 0 {
 		t.Errorf("codex = %+v", codex)
+	}
+}
+
+// The machine's env_refused warning reaches the Subscriptions view as a flag, and goes when atcd clears it.
+func TestTheViewSaysWhenAtcdRefusesItsEnvFile(t *testing.T) {
+	r := newRig(t)
+	m := r.machine("alpha", protocol.FeatureProviderLogin)
+	read := func() logins.MachineRef {
+		t.Helper()
+		status, body := r.do(http.MethodGet, "/v1/machines/alpha/subscriptions", nil)
+		var view struct {
+			Machine logins.MachineRef `json:"machine"`
+		}
+		if status != http.StatusOK || json.Unmarshal([]byte(body), &view) != nil {
+			t.Fatalf("view = %d %s", status, body)
+		}
+		return view.Machine
+	}
+	m.warnings = []string{protocol.WarnEnvRefused}
+	m.beat(signedOut(protocol.ProviderClaude))
+	if !read().EnvRefused {
+		t.Fatal("the warning did not reach the view")
+	}
+	m.warnings = nil
+	m.beat(signedOut(protocol.ProviderClaude))
+	if read().EnvRefused {
+		t.Fatal("the cleared warning stayed")
 	}
 }

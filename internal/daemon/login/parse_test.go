@@ -91,6 +91,21 @@ func TestAPromptWithNothingInItIsARepromptAndOneWithTheCodeIsNot(t *testing.T) {
 	if reprompted(clean("Paste code here if prompted > >\r\n")) {
 		t.Error("the echo of the code > read as a new prompt")
 	}
+	// A redraw is no new prompt: without a refusal before it, an empty prompt after the code (label and input on lines
+	// of their own, or the prompt drawn again after Enter) lets the sign-in go on.
+	if reprompted(clean("\x1b[2J\x1b[HPaste code here if prompted >\r\n\r\nFinishing sign-in\u2026\r\n")) {
+		t.Error("a redrawn empty prompt read as a new prompt")
+	}
+	if reprompted(clean("Paste code here if prompted >\r\n" + code + "\r\n")) {
+		t.Error("a label on its own line read as a new prompt")
+	}
+	// The refusal must come before the prompt: a prompt then an error is not asking again.
+	if reprompted(clean("Paste code here if prompted >\r\nCouldn't log in: That code wasn't accepted.\r\n")) {
+		t.Error("a refusal after an empty prompt read as a new prompt")
+	}
+	if !reprompted(clean("Paste code here if prompted >\r\nThat code wasn't accepted. Try again.\r\nPaste code here if prompted >\r\n")) {
+		t.Error("a refusal then a new prompt was missed")
+	}
 	if !hasPrompt(clean(claudeOutput)) || hasPrompt(clean(codexOutput)) {
 		t.Error("the first prompt is not recognized")
 	}

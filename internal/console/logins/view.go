@@ -2,6 +2,7 @@ package logins
 
 import (
 	"net/http"
+	"slices"
 	"sort"
 
 	"github.com/bkuberek/codeatc/internal/console"
@@ -58,6 +59,9 @@ type MachineRef struct {
 	Status         string `json:"status"`
 	Reachable      bool   `json:"reachable"`
 	LoginSupported bool   `json:"login_supported"`
+	// EnvRefused is the machine's env_refused warning: atcd refuses its env file, so the sign-in checks are unknown
+	// and subscription detection waits. It never carries the file's contents.
+	EnvRefused bool `json:"env_refused"`
 }
 
 // subscriptions is GET /v1/machines/{id}/subscriptions.
@@ -145,7 +149,8 @@ func (m *Module) subscriptions(w http.ResponseWriter, r *http.Request, _ console
 		status = "reachable"
 	}
 	protocol.WriteJSON(w, http.StatusOK, map[string]any{
-		"machine":   MachineRef{ID: machine.ID, Name: machine.Name, Status: status, Reachable: machine.Reachable, LoginSupported: supported(machine)},
+		"machine": MachineRef{ID: machine.ID, Name: machine.Name, Status: status, Reachable: machine.Reachable, LoginSupported: supported(machine),
+			EnvRefused: slices.Contains(reportWarnings(machine), protocol.WarnEnvRefused)},
 		"as_of":     now,
 		"providers": accounts,
 	})

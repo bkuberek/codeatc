@@ -39,8 +39,9 @@ type Config struct {
 	Logger *slog.Logger
 	// Home is the directory the CLI runs in, the user's home directory.
 	Home string
-	// Prober finds the provider CLIs and checks their sign-in. The default looks where atcd's prober does. A prober
-	// with no Env of its own is given Env's, so its sign-in check reads the credential root the sign-in writes.
+	// Prober finds the provider CLIs and checks their sign-in. The default looks where atcd's prober does. For a
+	// prober with no Env of its own the handler uses a copy with Env's, so its sign-in check reads the credential
+	// root the sign-in writes; the prober passed in is not changed.
 	Prober *daemon.Prober
 	// Env is the agents' environment policy, which the CLI runs in. The default is that of Home.
 	Env agentenv.Policy
@@ -75,7 +76,10 @@ func New(cfg Config) *Handler {
 		cfg.Prober = daemon.NewProber(cfg.Home)
 	}
 	if cfg.Prober.Env == nil {
-		cfg.Prober.Env = cfg.Env.Environment
+		// A prober of the handler's own, with the caller's settings and the policy's environment: the caller's (the
+		// demo shares one) is not changed.
+		p := cfg.Prober
+		cfg.Prober = &daemon.Prober{Dirs: p.Dirs, Timeout: p.Timeout, Run: p.Run, Names: p.Names, Env: cfg.Env.Environment}
 	}
 	if cfg.Timing.PromptWait <= 0 {
 		cfg.Timing.PromptWait = time.Minute
@@ -453,14 +457,21 @@ func hasPrompt(text string) bool {
 	return false
 }
 
-// reprompted says the CLI asked for the code again after it was typed: text, printed after the code, holds a code
-// prompt whose input is empty. The prompt's input is compared, never the whole line, so a code such as ">" cannot
-// pass for an empty prompt or hide one. The code is typed only after the first prompt showed, so that one is never
-// in text.
+// reprompted says the CLI asked for the code again after it was typed: text, printed after the code, holds a line in
+// which the CLI refuses the code (refusal) and, after it, a code prompt whose input is empty. Without that evidence an
+// empty prompt is a redraw (a terminal UI that draws its prompt again after Enter, or puts the label and the input on
+// lines of their own) and the sign-in goes on: the CLI's exit or the limit decides. The prompt's input is compared,
+// never the whole line, so a code such as ">" cannot pass for an empty prompt or hide one. The code is typed only
+// after the first prompt showed, so that one is never in text.
 func reprompted(text string) bool {
+	evidence := false
 	for _, line := range strings.Split(text, "\n") {
-		if input, ok := promptInput(line); ok && input == "" {
+		input, isPrompt := promptInput(line)
+		switch {
+		case isPrompt && input == "" && evidence:
 			return true
+		case !isPrompt && refusal.MatchString(line):
+			evidence = true
 		}
 	}
 	return false

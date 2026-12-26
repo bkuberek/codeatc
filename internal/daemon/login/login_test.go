@@ -532,3 +532,65 @@ func TestACodeSentBeforeALatePromptIsTypedIntoIt(t *testing.T) {
 		t.Fatalf("result = %+v", res)
 	}
 }
+
+// A terminal UI that draws its prompt again, empty, after Enter, with the label and the input on lines of their own,
+// is not asking again: a good code signs in. One that refuses the code and then asks again is still rejected.
+func TestARedrawnPromptIsNotARefusal(t *testing.T) {
+	r := newRig(t, Timing{})
+	r.write("mode", "tui")
+	s := r.start(t.Context(), claudeAI)
+	s.prompt(t)
+	s.frames <- protocol.NewLoginCode(logintest.GoodCode)
+	if res := s.end(t); res.Outcome != protocol.LoginSignedIn {
+		t.Fatalf("redraw = %+v", res)
+	}
+
+	r = newRig(t, Timing{})
+	r.write("mode", "tuireject")
+	s = r.start(t.Context(), claudeAI)
+	s.prompt(t)
+	s.frames <- protocol.NewLoginCode(logintest.BadCode)
+	res := s.end(t)
+	if res.Outcome != protocol.LoginFailed || res.Reason != protocol.LoginReasonRejected || !strings.HasPrefix(res.Message, "That code wasn't accepted.") {
+		t.Fatalf("refusal = %+v", res)
+	}
+	r.requireGone("pid", "child")
+}
+
+// An offset taken before the buffer is trimmed still names the same point of the output: text printed before it,
+// the first prompt included, never comes back as text after it.
+func TestTheOutputOffsetSurvivesATrim(t *testing.T) {
+	c := &cli{}
+	c.out = []byte("Paste code here if prompted > ")
+	at := c.size()
+	push := func(b []byte) {
+		c.out = append(c.out, b...)
+		if len(c.out) > outputLimit {
+			c.trimmed += len(c.out) - outputLimit
+			c.out = append([]byte(nil), c.out[len(c.out)-outputLimit:]...)
+		}
+	}
+	push([]byte("after\r\n"))
+	if got := c.outputSince(at); got != "after\n" {
+		t.Fatalf("before a trim = %q", got)
+	}
+	push([]byte(strings.Repeat("x", outputLimit)))
+	if got := c.outputSince(at); strings.Contains(got, "Paste code") || len(got) != outputLimit {
+		t.Fatalf("after a trim the offset moved (%d bytes)", len(got))
+	}
+	if c.size() != len("Paste code here if prompted > ")+len("after\r\n")+outputLimit {
+		t.Fatalf("size = %d", c.size())
+	}
+}
+
+// The handler never changes a prober it is given: the demo shares one with its daemon.
+func TestTheCallersProberIsNotChanged(t *testing.T) {
+	shared := &daemon.Prober{Dirs: []string{t.TempDir()}}
+	h := New(Config{Home: t.TempDir(), Prober: shared})
+	if shared.Env != nil {
+		t.Fatal("the caller's prober was given an Env")
+	}
+	if h.cfg.Prober == shared || h.cfg.Prober.Env == nil {
+		t.Fatal("the handler's prober has no environment of its own")
+	}
+}

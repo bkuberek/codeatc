@@ -222,6 +222,17 @@ func report(machine store.Machine) []protocol.ProviderInfo {
 	return rep.Providers
 }
 
+// reportWarnings reads the warnings of a machine's last report.
+func reportWarnings(machine store.Machine) []string {
+	var rep struct {
+		Warnings []string `json:"warnings"`
+	}
+	if len(machine.LastReport) == 0 || json.Unmarshal(machine.LastReport, &rep) != nil {
+		return nil
+	}
+	return rep.Warnings
+}
+
 // reportedProvider is one provider of the last report.
 func reportedProvider(machine store.Machine, provider string) (protocol.ProviderInfo, bool) {
 	for _, p := range report(machine) {
