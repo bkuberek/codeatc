@@ -53,23 +53,14 @@ func readMemory(ctx context.Context) (memoryReading, error) {
 	return reading, nil
 }
 
-// topCommand gives the CPU use of macOS.
-const topCommand = "/usr/bin/top"
-
-// readCPU runs top for two samples one second apart and reads the idle share of the second. Unverified: the first
-// sample of top -l counts since boot, which is why the second is read.
-func readCPU(ctx context.Context, _ *cpuState) (*float64, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, topCommand, "-l", "2", "-n", "0", "-s", "1").Output()
-	if err != nil {
-		return nil, fmt.Errorf("top: %w", err)
-	}
-	pct, err := parseTopCPU(string(out))
+// readCPU reads the CPU ticks of the Mach host and answers the busy share since the previous call; absent on the first
+// call.
+func readCPU(_ context.Context, st *cpuState) (*float64, error) {
+	ticks, err := hostCPUTicks()
 	if err != nil {
 		return nil, err
 	}
-	return &pct, nil
+	return st.stepMod32(ticks.times()), nil
 }
 
 // readPressures answers none: macOS has only the memory level.

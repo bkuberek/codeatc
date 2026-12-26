@@ -227,16 +227,43 @@ func TestParseUptime(t *testing.T) {
 	}
 }
 
-func TestParseTopCPU(t *testing.T) {
-	pct, err := parseTopCPU(fixture(t, "darwin/top.txt"))
-	if err != nil || pct != 18.8 {
-		t.Fatalf("parseTopCPU = %v %v, want 18.8 from the second block", pct, err)
+func TestMachCPUTicksAndTheShare(t *testing.T) {
+	// user, system, idle, nice.
+	first := machCPUTicks{1000, 500, 8000, 100}
+	if busy, total := first.times(); busy != 1600 || total != 9600 {
+		t.Fatalf("times = %d %d, want 1600 9600", busy, total)
 	}
-	if _, err := parseTopCPU(fixture(t, "darwin/top-one.txt")); err == nil {
-		t.Fatal("one CPU usage block (since boot) parsed")
+	// 300 busy ticks (200 user, 50 system, 50 nice) and 300 idle.
+	second := machCPUTicks{1200, 550, 8300, 150}
+	var state cpuState
+	if got := state.stepMod32(first.times()); got != nil {
+		t.Errorf("the first reading gave a share: %v", *got)
 	}
-	if _, err := parseTopCPU("CPU usage: 1% user\nCPU usage: 2% user\n"); err == nil {
-		t.Fatal("a block with no idle share parsed")
+	if got := state.stepMod32(second.times()); got == nil || *got != 50.0 {
+		t.Errorf("the second reading gave %v, want 50.0", got)
+	}
+	if got := state.stepMod32(second.times()); got != nil {
+		t.Errorf("a reading that did not move gave %v", *got)
+	}
+
+	// Each counter is a natural_t and wraps at 2^32: user and idle wrap between these two readings.
+	const wrap = 1 << 32
+	before := machCPUTicks{wrap - 100, 50, wrap - 10, 0}
+	after := machCPUTicks{50, 100, 290, 0} // 150 user, 50 system, 300 idle
+	state = cpuState{}
+	state.stepMod32(before.times())
+	if got := state.stepMod32(after.times()); got == nil || *got != 40.0 {
+		t.Errorf("across a wrap the share is %v, want 40.0", got)
+	}
+	// The sums wrap too: busy and total near 2^32 before, small after.
+	before, after = machCPUTicks{wrap / 2, wrap/2 - 10, wrap - 1, 0}, machCPUTicks{wrap / 2, wrap/2 + 90, 99, 0}
+	state = cpuState{}
+	state.stepMod32(before.times())
+	if got := state.stepMod32(after.times()); got == nil || *got != 50.0 {
+		t.Errorf("across a wrap of the sums the share is %v, want 50.0", got)
+	}
+	if carry32(wrap-1, 4) != wrap+4 || carry32(7, 9) != 9 || carry32(3*wrap+5, 5) != 3*wrap+5 {
+		t.Error("carry32 does not carry a 32-bit counter on")
 	}
 }
 
@@ -455,16 +482,27 @@ func TestSystemSamplerReadsThisMachine(t *testing.T) {
 		if sample.Readings.SwapTotalBytes == nil || sample.Readings.SwapUsedBytes == nil {
 			t.Errorf("swap = %v of %v", sample.Readings.SwapUsedBytes, sample.Readings.SwapTotalBytes)
 		}
+	}
+	if runtime.GOOS == "linux" || runtime.GOOS == "darwin" {
 		if sample.Readings.CPUUsedPct != nil {
 			t.Error("the first sample has no earlier measurement to compare with")
 		}
-		time.Sleep(20 * time.Millisecond)
-		next, err := sampler.Sample(context.Background())
-		if err != nil {
-			t.Fatalf("second sample: %v", err)
-		}
-		if next.Readings.CPUUsedPct == nil || *next.Readings.CPUUsedPct < 0 || *next.Readings.CPUUsedPct > 100 {
-			t.Errorf("cpu = %v", next.Readings.CPUUsedPct)
+		// macOS counts the ticks of an idle core when the core wakes, so the total can stand still for a second.
+		for deadline := time.Now().Add(5 * time.Second); ; {
+			time.Sleep(20 * time.Millisecond)
+			next, err := sampler.Sample(context.Background())
+			if err != nil {
+				t.Fatalf("next sample: %v", err)
+			}
+			if cpu := next.Readings.CPUUsedPct; cpu != nil {
+				if *cpu < 0 || *cpu > 100 {
+					t.Errorf("cpu = %v", *cpu)
+				}
+				break
+			}
+			if time.Now().After(deadline) {
+				t.Fatal("no CPU share in 5 seconds")
+			}
 		}
 	}
 	if len(sample.Volumes) == 0 {

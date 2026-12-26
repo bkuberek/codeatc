@@ -132,7 +132,7 @@ type memoryReading struct {
 	SwapTotal, SwapUsed *int64
 }
 
-// cpuTimes are the cumulative CPU times of /proc/stat's cpu line, in clock ticks.
+// cpuTimes are cumulative CPU times in clock ticks: those of /proc/stat's cpu line, or Mach's carried on to 64 bits.
 type cpuTimes struct{ busy, total uint64 }
 
 // cpuState keeps the previous CPU reading between two measurements.
@@ -146,6 +146,28 @@ type cpuState struct {
 func (c *cpuState) step(next cpuTimes) *float64 {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	return c.stepLocked(next)
+}
+
+// stepMod32 stores a reading of counters that wrap at 2^32, as Mach's do, and answers as step does. Each counter is
+// carried on from the previous reading, so a wrap between two readings counts as the ticks it took; two readings
+// less than 2^32 ticks apart, which a heartbeat interval always is, give the right share.
+func (c *cpuState) stepMod32(busy, total uint32) *float64 {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	next := cpuTimes{busy: uint64(busy), total: uint64(total)}
+	if c.prev != nil {
+		next = cpuTimes{busy: carry32(c.prev.busy, busy), total: carry32(c.prev.total, total)}
+	}
+	return c.stepLocked(next)
+}
+
+// carry32 is the 64-bit value of a counter that wraps at 2^32: prev is its previous 64-bit value and next its new
+// 32-bit one.
+func carry32(prev uint64, next uint32) uint64 { return prev + uint64(next-uint32(prev)) }
+
+// stepLocked is step with c.mu held.
+func (c *cpuState) stepLocked(next cpuTimes) *float64 {
 	prev := c.prev
 	c.prev = &next
 	if prev == nil {
@@ -289,31 +311,15 @@ func parseUptime(text string) (int64, error) {
 	return int64(math.Round(seconds * 1000)), nil
 }
 
-// parseTopCPU reads macOS top -l 2 output: 100 less the idle share of the last "CPU usage:" line. It needs at least
-// two such lines (the first counts since boot) and fails otherwise.
-func parseTopCPU(text string) (float64, error) {
-	var lines []string
-	for _, line := range strings.Split(text, "\n") {
-		if strings.Contains(line, "CPU usage:") {
-			lines = append(lines, line)
-		}
-	}
-	if len(lines) < 2 {
-		return 0, errors.New("top gave fewer than two CPU usage lines")
-	}
-	_, rest, _ := strings.Cut(lines[len(lines)-1], "CPU usage:")
-	for _, part := range strings.Split(rest, ",") {
-		value, ok := strings.CutSuffix(strings.TrimSpace(part), "% idle")
-		if !ok {
-			continue
-		}
-		idle, err := strconv.ParseFloat(value, 64)
-		if err != nil || idle < 0 || idle > 100 {
-			return 0, fmt.Errorf("top gave an idle share of %q", value)
-		}
-		return round1(100 - idle), nil
-	}
-	return 0, errors.New("the last CPU usage line of top has no idle share")
+// machCPUTicks is Mach's host_cpu_load_info, which host_statistics gives for HOST_CPU_LOAD_INFO: the ticks the cores
+// spent in each state since boot, summed over the cores, in the order CPU_STATE_USER, CPU_STATE_SYSTEM,
+// CPU_STATE_IDLE, CPU_STATE_NICE. Each is a natural_t, 32 bits, and wraps.
+type machCPUTicks [4]uint32
+
+// times are busy (user + system + nice) and total (busy + idle), modulo 2^32 like the counters.
+func (t machCPUTicks) times() (busy, total uint32) {
+	busy = t[0] + t[1] + t[3]
+	return busy, busy + t[2]
 }
 
 // decodeSwapUsage decodes struct xsw_usage { u_int64_t xsu_total, xsu_avail, xsu_used; u_int32_t xsu_pagesize;
