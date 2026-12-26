@@ -64,10 +64,15 @@ WHERE token_digest = $1 AND expires_at > $2 AND last_seen_at <= $3
 RETURNING `+ownerSessionCols, tokenDigest, now, now-OwnerSeenEvery.Milliseconds())
 		if errors.Is(err, ErrNotFound) {
 			s, err = queryOne[OwnerSession](ctx, q.db, `
-SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expires_at > $2`, tokenDigest, now)
+SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expires_at > $2`, tokenDigest, q.nowMs())
 		}
 		return err
 	})
+	if err == nil && s.ExpiresAt <= q.nowMs() {
+		// The guarded update may have waited for the row lock past the session's
+		// expiry; its bound was taken before the wait.
+		err = ErrNotFound
+	}
 	if err != nil {
 		return OwnerSession{}, fmt.Errorf("store: owner session: %w", err)
 	}

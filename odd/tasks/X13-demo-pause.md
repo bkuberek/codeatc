@@ -57,6 +57,12 @@ Earlier X13 validation:
 - `node --test web/app/*.test.js` passed.
 - Pre-commit `make hygiene` passed.
 
+## Review fix: expiry after a row-lock wait
+
+The v0.15.1 review found that on Postgres the guarded update rechecks a blocked row against the bound it took before waiting, so a session that expired during the wait could authenticate (the code before X13 had the same window). The refresh now checks the returned session against the clock after the statements, and the fallback read takes a fresh time. A new `elapsed expiry` case advances the clock while the refresh waits on the held row; it failed 3/3 on Postgres without the check and passes with it. On Postgres the cases now wait until the refresh is blocked on the row lock (`pg_stat_activity`) before the writer changes it. A canceled refresh on Postgres may still land its stamp once the row frees; the test accepts that, since the stamp grants nothing.
+
+`go test -race -count=10 -run 'TestOwnerSession|TestPauseWrites' ./internal/store` passed on SQLite and Postgres 16.
+
 ## Not done
 
 No schema, demo timing, or UI changes. No screenshots are needed for this storage fix.

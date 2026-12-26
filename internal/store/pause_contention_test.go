@@ -78,7 +78,7 @@ func TestPauseWritesWaitForSQLiteWriter(t *testing.T) {
 // The admission context signals after the initial read, when the refresh reaches
 // the writer queue (SQLite) or issues its guarded update (Postgres).
 func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
-	for _, name := range []string{"expiry", "deletion", "competing refresh", "cancellation"} {
+	for _, name := range []string{"expiry", "elapsed expiry", "deletion", "competing refresh", "cancellation"} {
 		t.Run(name, func(t *testing.T) {
 			clock := storetest.NewClock(t0)
 			st := storetest.New(t, store.WithClock(clock.Now), store.WithMaxConns(3))
@@ -114,6 +114,9 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 					switch name {
 					case "expiry":
 						err = tx.RawExec(ctx, "UPDATE owner_sessions SET expires_at = $2 WHERE token_digest = $1", "digest", clock.Now().UnixMilli())
+					case "elapsed expiry":
+						// The row is unchanged; the session expires while the refresh waits.
+						clock.Advance(time.Hour - store.OwnerSeenEvery)
 					case "deletion":
 						err = tx.DeleteOwnerSession(ctx, "digest")
 					case "competing refresh":
@@ -151,6 +154,9 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 			case <-time.After(5 * time.Second):
 				t.Fatal("refresh did not reach writer admission")
 			}
+			if storetest.Backend() != "sqlite" {
+				waitForOwnerRefreshLockWait(t, st)
+			}
 			close(mutate)
 			if err := <-changed; err != nil {
 				t.Fatal(err)
@@ -167,6 +173,11 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 					t.Fatal("cancellation waited for the active writer")
 				}
 				releaseWriter()
+				if storetest.Backend() != "sqlite" {
+					// Postgres may still finish the statement that was already waiting on the
+					// row; a late last_seen_at stamp grants nothing.
+					return
+				}
 				// A subsequent transaction is a barrier before inspecting persisted state.
 				if err := st.InTx(ctx, func(tx *store.Tx) error {
 					n, err := tx.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at <> %d", created.LastSeenAt))
@@ -201,10 +212,35 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 				if !errors.Is(got.err, store.ErrNotFound) {
 					t.Fatalf("refresh = %v, want ErrNotFound", got.err)
 				}
-				if n, err := st.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at <> %d", created.LastSeenAt)); err != nil || n != 0 {
-					t.Fatalf("invalid session changed %d stamps, %v", n, err)
+				// After elapsed expiry Postgres may stamp the expired row with its pre-wait
+				// bound; the session is refused all the same.
+				if name != "elapsed expiry" {
+					if n, err := st.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at <> %d", created.LastSeenAt)); err != nil || n != 0 {
+						t.Fatalf("invalid session changed %d stamps, %v", n, err)
+					}
 				}
 			}
 		})
+	}
+}
+
+// waitForOwnerRefreshLockWait waits until the refresh's guarded update is blocked
+// on the held session row, so the writer's change commits while it waits.
+func waitForOwnerRefreshLockWait(t *testing.T, st *store.Store) {
+	t.Helper()
+	where := "datname = current_database() AND wait_event_type = 'Lock' AND query LIKE '%UPDATE owner_sessions SET last_seen_at = $2%'"
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n, err := st.RawCount(t.Context(), "pg_stat_activity", where)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n > 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the refresh never waited on the session row lock")
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 }
