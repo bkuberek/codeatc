@@ -4,17 +4,26 @@ package browser
 
 import (
 	"context"
+	"encoding/binary"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestRadarClickPinsSelection(t *testing.T) {
 	path := chromium(t)
-	w := newWorkWorld(t)
+	// The radar places a blip at an angle the hash of its ID fixes. With random lane IDs, the sessions radar drew its
+	// three blips within 45 px of each other in about one run in a hundred on a phone, and the test had no two blips
+	// to tell apart. The same IDs in every run draw the same radar.
+	w := newWorkWorld(t, store.WithIDGenerator(fixedIDs()))
 	w.seed(t.TempDir())
 	w.labd(t.Context())
 	cookie := w.signIn()
@@ -40,15 +49,18 @@ func TestRadarClickPinsSelection(t *testing.T) {
 				p.read(`(()=>{const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;scope.update=function(blips){window.__radarBlips=blips;return update.apply(scope,arguments);};return scope;};return 'ok';})()`)
 				p.read(`String(document.querySelector('` + toggle + `').click())`)
 				p.waitFor(`window.__radarBlips && document.querySelectorAll('.radar-scope [role=option]').length>1`)
-				p.read(`(()=>{
+				if got := p.read(`(()=>{
       const canvas=document.querySelector('.radar-scope canvas'),w=Math.round(canvas.getBoundingClientRect().width),c=w/2,r=c-(w<420?20:26),t=Math.max(10,r*.05);
       const points=__radarBlips.map(b=>{const distance=t+(typeof b.r==='function'?b.r(Date.now()):b.r)*(r-t);return {id:b.id,x:c+Math.cos(b.angle)*distance,y:c+Math.sin(b.angle)*distance};});
-      const a=points.find(p=>Math.hypot(p.x-c,p.y-c)>40),b=points.find(p=>Math.hypot(p.x-a.x,p.y-a.y)>45);window.__points=[a,b];window.__initialHash=location.hash;
+      const a=points.find(p=>Math.hypot(p.x-c,p.y-c)>40),b=a&&points.find(p=>Math.hypot(p.x-a.x,p.y-a.y)>45);window.__points=[a,b];window.__initialHash=location.hash;
+      if(!b)return 'no two blips 45 px apart: '+JSON.stringify(points);
       window.__fire=function(index,type,pointer='mouse'){const rect=canvas.getBoundingClientRect(),p=index<0?{x:2,y:2}:__points[index],init={bubbles:true,clientX:rect.left+p.x,clientY:rect.top+p.y,pointerType:pointer};canvas.dispatchEvent(type==='click'?new MouseEvent(type,init):new PointerEvent(type,init));};
       // Session options say handles rather than lane IDs; use the adapter's option ID instead.
       window.__selected=function(index){return document.querySelector('.radar-scope').getAttribute('aria-activedescendant')===__radarBlips.find(b=>b.id===__points[index].id).optionId;};
       return 'ok';
-    })()`)
+    })()`); got != "ok" {
+					t.Fatal(got)
+				}
 				p.read(`__fire(0,'pointermove'); 'ok'`)
 				p.waitFor(`__selected(0) && !document.querySelector('.radar-card').classList.contains('hidden')`)
 				p.read(`__fire(-1,'pointerleave'); 'ok'`)
@@ -86,5 +98,26 @@ func TestRadarClickPinsSelection(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// fixedIDs returns a store's ID generator that gives the same ULIDs in every run, in the order they are made: the nth
+// is stamped n milliseconds after a fixed time, with entropy mixed from n (splitmix64), so that the hashes of
+// consecutive IDs, and the angles of their blips, are not neighbours.
+func fixedIDs() func() string {
+	var mu sync.Mutex
+	var n uint64
+	at := time.Date(2026, time.December, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
+	return func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		n++
+		z := n * 0x9e3779b97f4a7c15
+		z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9
+		z = (z ^ (z >> 27)) * 0x94d049bb133111eb
+		z ^= z >> 31
+		var entropy [protocol.ULIDEntropy]byte
+		binary.BigEndian.PutUint64(entropy[protocol.ULIDEntropy-8:], z)
+		return protocol.EncodeULID(at+int64(n), entropy)
 	}
 }

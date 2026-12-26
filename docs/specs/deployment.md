@@ -424,7 +424,7 @@ One test for each rule, each with a throwaway `HOME`, `XDG_*` directories and tm
 
 `atc-tower` embeds its SQL migrations, one directory per backend, and applies them at startup, each file in its own transaction, recording the version and checksum in `schema_migrations`. A newer schema than the binary knows, or an applied file that differs from the embedded one, stops the console with an error ([data-model.md](./data-model.md#migrations)).
 
-Tests run against a real database on either backend ([data-model.md](./data-model.md#tests)): SQLite in a temporary directory when `ATC_TEST_DATABASE_URL` is unset, and Postgres when it is set. CI runs the suite twice: once on SQLite, and once on a PostgreSQL 16 service container (`postgres:16-alpine`, the oldest major version the store supports) through `ATC_TEST_DATABASE_URL`. `ATC_TEST_BACKEND=postgres` without a URL starts a disposable cluster with `initdb`.
+Tests run against a real database on either backend ([data-model.md](./data-model.md#tests)): SQLite in a temporary directory when `ATC_TEST_DATABASE_URL` is unset, and Postgres when it is set. CI runs every test that uses the store twice: once on SQLite, and once on a PostgreSQL 16 service container (`postgres:16-alpine`, the oldest major version the store supports) through `ATC_TEST_DATABASE_URL` ([Continuous integration](#continuous-integration)). `ATC_TEST_BACKEND=postgres` without a URL starts a disposable cluster with `initdb`.
 
 Backups: on SQLite, the nightly copies in `backups/` of the data directory ([data-model.md](./data-model.md#sqlite-file)). On Postgres they are the owner's, with `pg_dump` or the server's own backups.
 
@@ -509,6 +509,26 @@ Phase B of proposal 0001 changes the store, not the database server. An install 
 Changes a release makes to what the owner sees, with no step to take unless the owner wants the old behaviour back:
 
 - **Release G1: Backlog is what is pending, To do what is next.** The task files reader's state table maps `queued`, `proposed`, `planned`, `not started`, `new` and `pending` to `backlog`, and `next` and `up next` to `todo`; `open` stays `todo`. A task file whose state comes from a checklist with nothing checked, or a ledger row with an empty State cell, is `todo` only when it is ready, else `backlog` (a ledger row with an empty State cell was `unknown`). So items move from To do to Backlog on the Work board, and the project list's summary counts them there ([work.md](./work.md#the-state-table)). Beads is unchanged. A project that wants a word back in To do maps it in its tracker's States (`state_map`), such as `queued` → `todo`.
+
+## Continuous integration
+
+`.github/workflows/ci.yml` runs on each pull request, on each push to `main`, and by hand on any branch (`gh workflow run ci.yml --ref <branch>`). Its test jobs are independent: one that fails does not stop or hide another, and "Re-run failed jobs" reruns only the jobs that failed. Each Go job runs with the race detector, on `ubuntu-latest`, within 30 minutes.
+
+| Job | What it runs |
+|---|---|
+| `unit (no database)`, `unit (sqlite)`, `unit (postgres)` | The unit packages |
+| `system (no database)`, `system (sqlite)`, `system (postgres)` | The system packages: those whose tests start tmux, the fake agent or sign-in CLIs, `atcd`, the console or the demo |
+| `browser (sqlite)`, `browser (postgres)` | The browser tests, behind the build tag `browser` ([console-api.md](./console-api.md#tests-of-the-ui)) |
+| `tests` | Nothing: it passes when every job above passed |
+| `setup-local` | `scripts/ci-setup-local.sh` ([Tests](#tests)) |
+| `hygiene` | `make hygiene` ([Hygiene check](#hygiene-check)) |
+| `lint` | golangci-lint, and `scripts/test-packages.sh check` |
+
+`scripts/test-packages.sh` puts each package of the module in one group. The system packages are listed in the script; every other package is a unit package. A package whose test binary links `internal/store/storetest` runs on the database `ATC_TEST_DATABASE_URL` names, so it runs in the `sqlite` job of its group and again in the `postgres` one, against a `postgres:16-alpine` service container ([data-model.md](./data-model.md#tests)). Every other package runs once, in the `no database` job. `scripts/test-packages.sh check` lists every package with its group and fails when one is in none or a listed system package does not exist, so a new package is always tested. `make test-group GROUP=<unit|system> DATABASE=<db|none>` and `make test-browser` run one job's tests locally; `make test` still runs the whole suite.
+
+Branch protection on `main` requires `tests`, `setup-local`, `hygiene` and `lint`. `tests` stands for the test jobs, so adding or renaming one needs no change to branch protection.
+
+**Reliable tests.** A test that waits waits on a condition it can observe, never on a fixed sleep, and a longer sleep or a larger timeout never fixes a flaky test. Before a pull request, `make stress` runs the Go tests the branch added or changed 20 times in a row, with the race detector, on two CPUs that busy loops keep loaded (`scripts/stress.sh`, [CONTRIBUTING.md, "Stress gate"](../../CONTRIBUTING.md#stress-gate)). A test counts as changed when a line of its function changed, or of a helper in its package's test files that it reaches.
 
 ## Hygiene check
 
