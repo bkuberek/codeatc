@@ -322,6 +322,38 @@ func TestTheLaunchRulesHoldTheProcessIdentityAndTheProject(t *testing.T) {
 		}
 	}
 
+	// The released session's lane is ended as absent while its process runs, and the process is seen again: the new
+	// lane stays the owner's, driven with no coordinator, and the coordinator's tools and stop-workers refuse it.
+	if _, _, err := r.st.EndSession(ctx, adopted.LaneID, store.EndParams{Reason: store.EndExited, Actor: store.SystemActor}); err != nil {
+		t.Fatal(err)
+	}
+	again := protocol.SessionRow{
+		Generation: 1, Provider: worker.Provider, Kind: protocol.KindObserved, PID: *worker.PID, ProcessStartedAt: *worker.ProcessStartedAt,
+		State: protocol.StateWaitingForInput, StateReason: protocol.StateReasonAwaitingInput, StateSource: store.StateSourceRollout,
+		StateAt: r.clock.Now().UnixMilli() + 100, TmuxSocket: deref(worker.TmuxSocket), TmuxConsole: worker.TmuxConsole,
+		TmuxTarget: deref(worker.TmuxTarget), TerminalKind: protocol.TerminalTmux,
+	}
+	seen, err := protocol.NewEvent(3, protocol.NewULID(), protocol.EventSessionUpdated, again.StateAt, "", 0, again)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reply, err := alpha.client.Upload(ctx, protocol.UploadRequest{Epoch: alpha.epoch, Events: []protocol.Event{seen}})
+	if err != nil || len(reply.Rejected) != 0 {
+		t.Fatalf("upload = %+v, %v", reply, err)
+	}
+	back, err := r.st.FindLiveSessionByProcess(ctx, alpha.id, *worker.PID, *worker.ProcessStartedAt)
+	if err != nil || back.LaneID == adopted.LaneID || back.Role != store.RoleDriven || back.CoordinatorLaneID != nil {
+		t.Fatalf("released and seen again = %s role %s coordinator %v, %v; want a new driven lane", back.LaneID, back.Role, back.CoordinatorLaneID, err)
+	}
+	for tool, err := range tools(coord.LaneID, back.LaneID) {
+		if codeOf(err) != protocol.CodeForbidden {
+			t.Errorf("released and seen again: %s = %v, want forbidden", tool, err)
+		}
+	}
+	if lanes, err := r.st.StopProjectWorkers(ctx, p.ID, ownerLogin); err != nil || len(lanes) != 0 {
+		t.Errorf("released and seen again: stop-workers stopped %v, %v", lanes, err)
+	}
+
 	// Sessions that differ from an ended lane in one part of its identity, each found in the coordinator's project,
 	// one at a time.
 	second, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Name: "example-other", Prompt: "fix it"})

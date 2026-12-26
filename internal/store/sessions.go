@@ -202,10 +202,14 @@ func lineageMatch(l, machine, pid, start, provider, created, lane string) string
 // console adopted from a managed lane it ended while the process ran, while it still holds that lane's role and
 // coordinator (the owner can give it another role, or release it). The kill switches and the idle-worker stop select
 // their workers with it (coordinators.md, "How the console applies this").
+//
+// Like FindLaunchLineage, it reads the newest lineage only (by ended_at, then lane_id): no newer one may exist.
 func launchedSQL(s string) string {
 	return "(" + s + ".kind = 'managed' OR (" + s + ".kind = 'observed' AND EXISTS (SELECT 1 FROM sessions lineage WHERE " +
 		lineageOf("lineage", s) + " AND lineage.role = " + s + ".role" +
-		" AND coalesce(lineage.coordinator_lane_id, '') = coalesce(" + s + ".coordinator_lane_id, ''))))"
+		" AND coalesce(lineage.coordinator_lane_id, '') = coalesce(" + s + ".coordinator_lane_id, '')" +
+		" AND NOT EXISTS (SELECT 1 FROM sessions newer WHERE " + lineageOf("newer", s) +
+		" AND (newer.ended_at > lineage.ended_at OR (newer.ended_at = lineage.ended_at AND newer.lane_id > lineage.lane_id))))))"
 }
 
 // FindLaunchLineage returns the managed lane an observed session descends from (lineageOf), the newest when there
@@ -226,6 +230,17 @@ func (q *Queries) FindLaunchOfProcess(ctx context.Context, machineID, provider s
 	return queryOne[Session](ctx, q.db, `SELECT `+prefixed("lineage", sessionCols)+` FROM sessions lineage
 		WHERE `+lineageMatch("lineage", "$1", "$2", "$3", "$4", "$5", "''")+`
 		ORDER BY lineage.ended_at DESC, lineage.lane_id DESC LIMIT 1`, machineID, pid, startedAt, provider, q.nowMs())
+}
+
+// FindPredecessorOfProcess returns the newest ended observed session of a process key created at or after since:
+// the session a process had before the console discovers it again. Its role and coordinator say whether the owner
+// still left it to its launch, which a new lane must not undo (worker-protocol.md, "Heartbeat"). ErrNotFound when
+// there is none.
+func (q *Queries) FindPredecessorOfProcess(ctx context.Context, machineID, provider string, pid int, startedAt, since int64) (Session, error) {
+	return queryOne[Session](ctx, q.db, `SELECT `+sessionCols+` FROM sessions
+		WHERE machine_id = $1 AND pid = $2 AND process_started_at = $3 AND provider = $4 AND kind = 'observed'
+		  AND state = 'ended' AND created_at >= $5
+		ORDER BY ended_at DESC, created_at DESC, lane_id DESC LIMIT 1`, machineID, pid, startedAt, provider, since)
 }
 
 // ListGenerations returns a lane's generations, oldest first.

@@ -227,3 +227,32 @@ func TestAnAdoptedWorkerSeenAgainKeepsTheLaunchsOwnership(t *testing.T) {
 		t.Errorf("a process with no launch = role %s coordinator %v, %v", s.Role, s.CoordinatorLaneID, err)
 	}
 }
+
+// The owner's release of an adopted worker survives the absence rule: when its observed lane is ended while the
+// process runs and the process is seen again, the new lane is driven with no coordinator, because the session before
+// it no longer held the launch's role; the launch's lineage does not give the worker back to its coordinator.
+func TestAReleasedAdoptedWorkerSeenAgainStaysTheOwners(t *testing.T) {
+	h := newHarness(t)
+	d := h.joined("alpha")
+	worker, row := startedClaude(h, d)
+	if _, _, err := h.st.EndSession(h.ctx(), worker.LaneID, store.EndParams{Reason: store.EndProcessGone}); err != nil {
+		t.Fatal(err)
+	}
+	row.StateAt = h.nowMs() + 5
+	adopted := d.upload(d.event(protocol.EventSessionUpdated, worker.LaneID, 1, row)).Lanes[0].LaneID
+	if _, err := h.st.SetSessionRole(h.ctx(), adopted, store.RoleDriven, deref(worker.ProjectID), store.OwnerActor(ownerLogin)); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := h.st.EndSession(h.ctx(), adopted, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	again := row
+	again.Kind, again.LaneID, again.StateAt = protocol.KindObserved, "", h.nowMs()+10
+	if reply := d.upload(d.event(protocol.EventSessionUpdated, "", 0, again)); len(reply.Rejected) != 0 {
+		t.Fatalf("rejected %+v", reply.Rejected)
+	}
+	back, err := h.st.FindLiveSessionByProcess(h.ctx(), d.machineID, row.PID, row.ProcessStartedAt)
+	if err != nil || back.LaneID == adopted || back.Role != store.RoleDriven || back.CoordinatorLaneID != nil {
+		t.Fatalf("released and seen again = %s role %s coordinator %v, %v; want a new driven lane", back.LaneID, back.Role, back.CoordinatorLaneID, err)
+	}
+}

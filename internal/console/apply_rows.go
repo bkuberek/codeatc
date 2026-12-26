@@ -276,6 +276,35 @@ func (a *applier) launchedOwnership(ctx context.Context, tx *store.Tx, ended sto
 	return ended.Role, coordinator, nil
 }
 
+// heldLaunch is the launch whose ownership a process seen again keeps: an adopted worker whose observed lane the
+// absence rule ended is discovered with the launch's role and coordinator, as the first adoption did, but only when
+// its newest observed session since the launch still held them. One the owner gave another role or released stays
+// the owner's, and is discovered driven (worker-protocol.md, "Heartbeat"). nil when the process has no such launch.
+func (a *applier) heldLaunch(ctx context.Context, tx *store.Tx, row protocol.SessionRow) (*store.Session, error) {
+	launch, err := tx.FindLaunchOfProcess(ctx, a.machine.ID, row.Provider, row.PID, row.ProcessStartedAt)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, nil
+	case err != nil:
+		return nil, err
+	}
+	previous, err := tx.FindPredecessorOfProcess(ctx, a.machine.ID, row.Provider, row.PID, row.ProcessStartedAt, launch.CreatedAt)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return &launch, nil
+	case err != nil:
+		return nil, err
+	}
+	role, coordinator, err := a.launchedOwnership(ctx, tx, launch)
+	if err != nil {
+		return nil, err
+	}
+	if previous.Role != role || deref(previous.CoordinatorLaneID) != coordinator {
+		return nil, nil
+	}
+	return &launch, nil
+}
+
 // discover starts the observed session of a row no lane owns. The process of a managed lane the console ended
 // keeps that lane's project, which a managed row does not carry, and its name when the row has none; its handle
 // derives from the lane's, which the ended lane keeps, so it takes the first free suffix. It keeps the launch's
@@ -294,14 +323,12 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 	}
 
 	if (ended == nil || ended.LaneID == "") && row.PID > 0 {
-		// A process with a launch's lineage (an adopted worker whose observed lane the absence rule ended, seen
-		// again) keeps the launch's ownership as the first adoption did.
-		launch, err := tx.FindLaunchOfProcess(ctx, a.machine.ID, row.Provider, row.PID, row.ProcessStartedAt)
-		switch {
-		case err == nil:
-			ended = &launch
-		case !errors.Is(err, store.ErrNotFound):
+		launch, err := a.heldLaunch(ctx, tx, row)
+		if err != nil {
 			return store.Session{}, err
+		}
+		if launch != nil {
+			ended = launch
 		}
 	}
 	var handle, role, coordinator string

@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -191,4 +192,40 @@ func migrationDir(st *store.Store) string {
 		return "sqlite"
 	}
 	return "postgres"
+}
+
+// launchedSQL, which the kill switches and the idle stop select with, reads the newest lineage of a process as
+// FindLaunchLineage does: a session that matches an older launch's ownership but not the newest's is no launch's.
+func TestTheSwitchesReadTheNewestLineage(t *testing.T) {
+	r := newIdleRig(t)
+	m := r.worker.MachineID
+	worker, err := r.GetSession(r.ctx, r.worker.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.EndSession(r.ctx, worker.LaneID, store.EndParams{Reason: store.EndProcessGone, Actor: store.SystemActor}); err != nil {
+		t.Fatal(err)
+	}
+	// A later launch of the same process key, by the owner (no coordinator), also ended as gone.
+	later, _, err := r.CreateLaunch(r.ctx, store.LaunchRequest{LaunchID: r.NewID(), MachineID: m, ProjectID: r.project.ID,
+		Provider: store.ProviderCodex, Role: store.RoleWorker, Spec: json.RawMessage(`{"prompt":"work"}`), RequestedBy: store.OwnerActor(owner)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := r.ApplyLaunchStarted(r.ctx, store.LaunchStarted{LaunchID: *later.LaunchID, PID: *worker.PID, ProcessStartedAt: *worker.ProcessStartedAt}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(time.Second)
+	if _, _, err := r.EndSession(r.ctx, later.LaneID, store.EndParams{Reason: store.EndProcessGone, Actor: store.SystemActor}); err != nil {
+		t.Fatal(err)
+	}
+	r.clock.Advance(time.Second)
+	// The session holds the first launch's ownership (the coordinator's worker), not the newest's.
+	s := adopt(t, r.Store, worker, true)
+	if lineage, err := r.FindLaunchLineage(r.ctx, s); err != nil || lineage.LaneID != later.LaneID {
+		t.Fatalf("newest lineage = %s, %v, want %s", lineage.LaneID, err, later.LaneID)
+	}
+	if lanes, err := r.StopProjectWorkers(r.ctx, r.project.ID, owner); err != nil || len(lanes) != 0 {
+		t.Errorf("stop-workers stopped %v, %v: an older launch's ownership counted", lanes, err)
+	}
 }
