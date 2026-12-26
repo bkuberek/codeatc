@@ -42,6 +42,7 @@ test('a window reads as its name, its use and its reset', () => {
 test('the subscription and the sessions are named', () => {
   assert.equal(A.subscriptionText({ subscription: null }), 'Unattributed');
   assert.equal(A.subscriptionText({ subscription: { name: 'Team plan', plan_type: 'max', manual: true } }), 'Team plan · max · manual');
+  assert.equal(A.subscriptionText({ subscription: { name: 'alice@example.com', plan_type: 'pro', manual: false } }), 'alice@example.com · pro');
   assert.equal(A.sessionsSentence([]), 'No session uses it there now.');
   assert.equal(A.sessionsSentence([{ handle: 'beta-worker-3' }]), '1 session uses it: beta-worker-3. It keeps its current sign-in until it restarts.');
   assert.equal(A.sessionsSentence([{ handle: 'a' }, { handle: 'b' }]), '2 sessions use it: a, b. They keep their current sign-in until they restart.');

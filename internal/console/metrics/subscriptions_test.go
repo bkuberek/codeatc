@@ -89,3 +89,77 @@ func TestSubscriptionEventsAttributeNewUsageWithoutRelabelingOldRows(t *testing.
 		t.Fatal("uploaded usage was not attributed", err)
 	}
 }
+
+// A machine that reports the account's email names the subscription by it, on the owner's routes and on the limit
+// cards, until the owner names it; an empty name gives it back.
+func TestASubscriptionEventNamesTheSubscriptionByItsEmail(t *testing.T) {
+	r := newRig(t)
+	r.join("alpha")
+	key := strings.Repeat("ab", 32)
+	if _, err := r.queue.Emit(r.ctx(), daemon.EventSpec{Type: protocol.EventUsageSubscription, At: t0,
+		Data: protocol.UsageSubscription{Provider: "codex", SubscriptionKey: key, PlanType: "pro", Email: "alice@example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	r.upload()
+	list := func() store.Subscription {
+		t.Helper()
+		var body struct {
+			Subscriptions []store.Subscription `json:"subscriptions"`
+		}
+		r.owner.getJSON("/v1/usage/subscriptions", &body)
+		if len(body.Subscriptions) != 1 {
+			t.Fatalf("subscriptions = %+v", body.Subscriptions)
+		}
+		return body.Subscriptions[0]
+	}
+	cardName := func(id string) string {
+		t.Helper()
+		var body struct {
+			Windows []metrics.WindowCard `json:"windows"`
+		}
+		r.owner.getJSON("/v1/usage/windows", &body)
+		if len(body.Windows) != 1 || body.Windows[0].SubscriptionID != id {
+			t.Fatalf("windows = %+v", body.Windows)
+		}
+		return body.Windows[0].SubscriptionName
+	}
+
+	sub := list()
+	if sub.Name != "alice@example.com" || sub.Email == nil || *sub.Email != "alice@example.com" || sub.OwnerNamed {
+		t.Fatalf("subscription = %+v", sub)
+	}
+	if _, err := r.st.RecordProviderWindow(r.ctx(), store.ProviderWindow{MachineID: r.machine.ID, Provider: "codex", WindowName: "weekly",
+		ObservedAt: t0.UnixMilli(), UsedPct: 10, Source: store.SourceCodexTokenCount, SubscriptionID: &sub.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := cardName(sub.ID); got != "alice@example.com" {
+		t.Fatalf("limit card subscription_name = %q", got)
+	}
+
+	if res := r.owner.send(http.MethodPatch, "/v1/usage/subscriptions/"+sub.ID, map[string]string{"name": "Personal"}); res.StatusCode != http.StatusOK {
+		t.Fatal(res.StatusCode, string(res.Body))
+	}
+	if sub = list(); sub.Name != "Personal" || !sub.OwnerNamed || sub.Email == nil || *sub.Email != "alice@example.com" {
+		t.Fatalf("after a rename = %+v", sub)
+	}
+	if got := cardName(sub.ID); got != "Personal" {
+		t.Fatalf("limit card after a rename = %q", got)
+	}
+
+	// An empty name gives the subscription back to detection, and a bad one is refused.
+	if res := r.owner.send(http.MethodPatch, "/v1/usage/subscriptions/"+sub.ID, map[string]string{"name": "two\nlines"}); res.StatusCode != http.StatusBadRequest {
+		t.Fatalf("a name with a line break: %d %s", res.StatusCode, res.Body)
+	}
+	if res := r.owner.send(http.MethodPatch, "/v1/usage/subscriptions/"+sub.ID, map[string]string{"name": "  "}); res.StatusCode != http.StatusOK {
+		t.Fatal(res.StatusCode, string(res.Body))
+	}
+	if sub = list(); sub.Name != "alice@example.com" || sub.OwnerNamed {
+		t.Fatalf("after clearing the name = %+v", sub)
+	}
+	if got := cardName(sub.ID); got != "alice@example.com" {
+		t.Fatalf("limit card after clearing = %q", got)
+	}
+	if res := r.owner.send(http.MethodPatch, "/v1/usage/subscriptions/no-such-subscription", map[string]string{"name": ""}); res.StatusCode != http.StatusNotFound {
+		t.Fatalf("clearing an unknown subscription: %d %s", res.StatusCode, res.Body)
+	}
+}

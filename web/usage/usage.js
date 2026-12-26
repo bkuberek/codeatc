@@ -161,7 +161,9 @@
       var card = el('div', 'limit ' + w.freshness);
       var name = el('div', 'limit-name');
       name.appendChild(providerLabel(w.provider, w.provider === 'claude' ? 'Claude' : 'Codex'));
-      name.appendChild(document.createTextNode(' · ' + (w.subscription_name || 'Unattributed') + ' · ' + w.window_name.replace('_', ' ')));
+      name.appendChild(document.createTextNode(' · '));
+      name.appendChild(el('span', 'limit-subscription', w.subscription_name || 'Unattributed'));
+      name.appendChild(document.createTextNode(' · ' + w.window_name.replace('_', ' ')));
       card.appendChild(name);
       var pct;
       if (w.freshness === 'expired') pct = 'unknown';
@@ -236,7 +238,7 @@
     function subscriptionManager() {
       var panel = section('Subscriptions');
       var mine = generation;
-      note(panel, 'Rename detected subscriptions, merge matching subscriptions, or split future usage by assigning a machine to a new subscription. Account identities are never sent to the console.');
+      note(panel, 'Rename detected subscriptions, merge matching subscriptions, or split future usage by assigning a machine to a new subscription. A detected subscription shows its account\'s email until you rename it.');
       get('/v1/usage/subscriptions').then(function (r) {
         if (mine !== generation) return;
         var subs = r.subscriptions || [], assignments = r.assignments || [];
@@ -260,8 +262,16 @@
           var card = el('section', 'subscription-editor'); card.dataset.subscriptionId = sub.id;
           var memberNames = assignments.filter(function (a) { return a.subscription_id === sub.id; }).map(function (a) { return machineName(a.machine_id) + (a.manual ? ' (manual)' : ''); });
           card.appendChild(el('h3', null, sub.name + (sub.plan_type ? ' · ' + sub.plan_type : '') + (memberNames.length ? ' · ' + memberNames.join(', ') : '')));
+          var emailNote = D.subscriptionEmailNote(sub);
+          if (emailNote) card.appendChild(el('p', 'note subscription-email', emailNote));
           var rename = el('form', 'subscription-form'), name = field(rename, 'Subscription name', sub.name);
           formAction(rename, 'Rename', function () { return mutate('/v1/usage/subscriptions/' + sub.id, 'PATCH', { name: name.value.trim() }); }); card.appendChild(rename);
+          var resetLabel = D.subscriptionResetLabel(sub);
+          if (resetLabel) {
+            // An empty name clears the owner's name.
+            var reset = el('form', 'subscription-form subscription-reset');
+            formAction(reset, resetLabel, function () { return mutate('/v1/usage/subscriptions/' + sub.id, 'PATCH', { name: '' }); }); card.appendChild(reset);
+          }
           var targets = subs.filter(function (s) { return s.provider === sub.provider && s.id !== sub.id; });
           if (targets.length) {
             var merge = el('form', 'subscription-form');
