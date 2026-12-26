@@ -198,11 +198,13 @@ func (e Event) SubjectOf(machineID string) (Ref, error) {
 		if err != nil {
 			return Ref{}, err
 		}
-		report, ok := payload.(*MessageReport)
-		if !ok {
-			return Ref{}, errors.New("an event about a message names it")
+		switch p := payload.(type) {
+		case *MessageReport:
+			return Ref{Kind: SubjectMessage, ID: p.MessageID}, nil
+		case *MessageWaiting:
+			return Ref{Kind: SubjectMessage, ID: p.MessageID}, nil
 		}
-		return Ref{Kind: SubjectMessage, ID: report.MessageID}, nil
+		return Ref{}, errors.New("an event about a message names it")
 	case SubjectMachine:
 		return Ref{Kind: SubjectMachine, ID: machineID}, nil
 	case SubjectConsole:

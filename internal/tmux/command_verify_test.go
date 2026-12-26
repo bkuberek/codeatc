@@ -25,10 +25,10 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 		{"captured cursor", []string{fixture("default-idle-cursor"), fixture("default-typed-cursor"), fixture("default-typed-cursor"), idle}, []string{"Enter"}, false, ""},
 		{"captured insert", []string{fixture("vim-insert-empty"), typed, typed, idle}, []string{"Enter"}, false, ""},
 		{"cursor inside input", []string{idle, "❯ /com\x1b[7m \x1b[0mpact test", "❯ /com\x1b[7m \x1b[0mpact test", idle}, []string{"Enter"}, false, ""},
-		{"concurrent input", []string{idle, "❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
+		{"concurrent input", []string{idle, "❯ /compact test owner", "❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
 		{"captured normal search", []string{normal, overlay, normal}, []string{"Escape"}, true, ""},
 		{"overlay then draft", []string{normal, overlay, typed}, []string{"Escape"}, true, "remains nonempty"},
-		{"quoted overlay above prompt", []string{idle, "Search prompts\n⌕ old\nesc to cancel\n❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
+		{"quoted overlay above prompt", []string{idle, "Search prompts\n⌕ old\nesc to cancel\n❯ /compact test owner", "Search prompts\n⌕ old\nesc to cancel\n❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
 		{"delayed overlay redraw", []string{normal, overlay, "redrawing", overlay, normal}, []string{"Escape"}, true, ""},
 		{"overlay stays open", []string{normal, overlay, overlay}, []string{"Escape"}, true, "clear it manually"},
 		{"cleanup ignored", []string{idle, "❯ unexpected", "❯ unexpected"}, []string{"C-u"}, true, "remains nonempty"},
@@ -39,6 +39,8 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 		{"space draft", []string{"❯   "}, nil, true, ""},
 		{"synthetic normal indicator", []string{"❯ \n────\n-- NORMAL --"}, nil, true, ""},
 	} {
+		// These screens stay as they are: cleanup or verification looks again until its bound.
+		repeatLast := map[string]bool{"overlay stays open": true, "cleanup ignored": true, "unknown after typing": true}
 		t.Run(tc.name, func(t *testing.T) {
 			captures := 0
 			var sent []string
@@ -46,7 +48,7 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 			captureSinceKey := true
 			err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
 				if captures >= len(tc.views) {
-					if tc.name == "overlay stays open" {
+					if repeatLast[tc.name] {
 						captures++
 						captureSinceKey = true
 						return tc.views[len(tc.views)-1], nil
@@ -74,7 +76,7 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 			if tc.wantError != "" && (err == nil || !strings.Contains(err.Error(), tc.wantError)) {
 				t.Fatalf("missing failure detail: %v", err)
 			}
-			if captures != len(tc.views) && tc.name != "overlay stays open" {
+			if captures != len(tc.views) && !repeatLast[tc.name] {
 				t.Fatalf("captures=%d want=%d", captures, len(tc.views))
 			}
 			if captures == 1 && written != "" {

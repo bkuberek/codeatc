@@ -349,6 +349,20 @@ type MessageReport struct {
 	DeliveredVia string `json:"delivered_via,omitempty"`
 }
 
+// MessageWaiting is the data of message.waiting, uploaded by atcd once for a message it cannot type yet for a reason
+// the sender and the owner should know (messaging.md, "Delivery by provider"). It holds no text of the message.
+type MessageWaiting struct {
+	MessageID string `json:"message_id"`
+	Reason    string `json:"reason"`
+	// NewDraft marks the first message to wait for this unsent input: no other message to the session was already
+	// waiting for it. The owner is told once per such input; each sender is told of its own message.
+	NewDraft bool `json:"new_draft,omitempty"`
+}
+
+// WaitingInputNotEmpty is why a message waits when the tmux route finds unsent text in the session's input: typing
+// the message after it and pressing Enter would submit both.
+const WaitingInputNotEmpty = "input_not_empty"
+
 // MessageClosed is the data of message.marked_answered and message.dismissed: the owner closed a message of the
 // inbox without a reply, because it was answered elsewhere or needs no answer. The message moved to replied, which
 // its message.changed says.
