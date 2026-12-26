@@ -57,9 +57,23 @@ type MachineView struct {
 	// Health is the machine's health (metrics.md, "Machine health"), evaluated when the view is built and never
 	// stored.
 	Health health.Health `json:"health"`
+	// Checkouts is the repositories of the registry on the machine as its last report gives them (console-api.md,
+	// "Machines"); empty when its atcd reports none.
+	Checkouts []MachineCheckout `json:"checkouts"`
 	// Report is the last heartbeat report and Manifest the last session-open manifest, as stored.
 	Report   json.RawMessage `json:"report,omitempty"`
 	Manifest json.RawMessage `json:"manifest,omitempty"`
+}
+
+// MachineCheckout is one repository's checkout on a machine, as its last report gives it.
+type MachineCheckout struct {
+	ProjectID    string `json:"project_id"`
+	Project      string `json:"project"`
+	RepositoryID string `json:"repository_id"`
+	Repository   string `json:"repository"`
+	Path         string `json:"path"`
+	State        string `json:"state"`
+	CheckedAt    *int64 `json:"checked_at"`
 }
 
 func machineView(m store.Machine, live int, s store.Settings) MachineView {
@@ -68,7 +82,7 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 		WorkerCap: m.WorkerCap, EffectiveWorkerCap: store.EffectiveWorkerCap(m, s),
 		CapacityAvailable: m.CapacityAvailable, DesiredRev: m.DesiredRev, EventsHighWater: m.EventsHighWater,
 		LastBeatAt: m.LastBeatAt, ReportedAt: m.ReportedAt, CreatedAt: m.CreatedAt, RevokedAt: m.RevokedAt,
-		LiveSessions: live, Warnings: []string{}, Report: m.LastReport, Manifest: m.Manifest,
+		LiveSessions: live, Warnings: []string{}, Checkouts: []MachineCheckout{}, Report: m.LastReport, Manifest: m.Manifest,
 	}
 	v.OS, v.Arch, v.LabdVersion = deref(m.OS), deref(m.Arch), deref(m.LabdVersion)
 	if m.Protocol != nil {
@@ -311,10 +325,10 @@ func (c *Console) placeDirectoryLaunches(ctx context.Context, views []SessionVie
 type checkoutPath struct{ slug, path string }
 
 // checkoutsOn is the slug of a project's home repository and the checkout paths of its repositories on a machine:
-// the explicit path, or the default below the machine's home directory (store.DefaultCheckoutPath). A repository
-// with neither is left out.
+// the machine's own path, or the repository's project path below the machine's home directory (data-model.md,
+// "Checkout paths"). A repository with neither is left out.
 func checkoutsOn(places []store.RepositoryPlace, projectID, machineID, machineHome string) (string, []checkoutPath) {
-	type repository struct{ url, explicit string }
+	type repository struct{ projectPath, explicit string }
 	var home string
 	var slugs []string
 	repositories := map[string]*repository{}
@@ -324,7 +338,7 @@ func checkoutsOn(places []store.RepositoryPlace, projectID, machineID, machineHo
 		}
 		r, ok := repositories[p.Slug]
 		if !ok {
-			r = &repository{url: p.RepoURL}
+			r = &repository{projectPath: p.ProjectPath}
 			repositories[p.Slug] = r
 			slugs = append(slugs, p.Slug)
 		}
@@ -340,8 +354,8 @@ func checkoutsOn(places []store.RepositoryPlace, projectID, machineID, machineHo
 		r := repositories[slug]
 		if r.explicit != "" {
 			out = append(out, checkoutPath{slug, r.explicit})
-		} else if relative, err := store.DefaultCheckoutPath(r.url); err == nil && machineHome != "" {
-			out = append(out, checkoutPath{slug, path.Join(machineHome, relative)})
+		} else if p, ok := store.ExpandCheckoutPath(r.projectPath, machineHome); ok {
+			out = append(out, checkoutPath{slug, p})
 		}
 	}
 	return home, out

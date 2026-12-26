@@ -446,6 +446,10 @@ func DecodeDaemonFrame(data []byte) (Frame, error) {
 		return decodeInto[LoginPrompt](data)
 	case FrameLoginResult:
 		return decodeInto[LoginResult](data)
+	case FrameCloneProgress:
+		return decodeInto[CloneProgress](data)
+	case FrameCloneResult:
+		return decodeInto[CloneResult](data)
 	}
 	return nil, fmt.Errorf("atcd sends no frame of type %q", kind)
 }

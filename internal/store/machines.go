@@ -491,8 +491,17 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 		return HeartbeatResult{}, err
 	}
 	now := s.nowMs()
+	// A report that names another home than the one the machine has moves every machine's checkout paths, which
+	// the registry holds (data-model.md, "Checkout paths"), so it is written at once.
+	homeMoved := func(m Machine) bool {
+		if len(h.Report) == 0 {
+			return false
+		}
+		next := Machine{LastReport: h.Report}.Home()
+		return next != "" && next != m.Home()
+	}
 	needsWrite := func(m Machine) bool {
-		return !m.Reachable || m.LastBeatAt == nil || now-*m.LastBeatAt > heartbeatCheckpoint.Milliseconds() ||
+		return homeMoved(m) || !m.Reachable || m.LastBeatAt == nil || now-*m.LastBeatAt > heartbeatCheckpoint.Milliseconds() ||
 			(h.CapacityAvailable != nil && *h.CapacityAvailable != m.CapacityAvailable)
 	}
 	var res HeartbeatResult
@@ -518,6 +527,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 				return err
 			}
 			res.BecameReachable = !locked.Reachable
+			moved := homeMoved(locked)
 			m := prepare(locked)
 			if !needsWrite(locked) {
 				res.Machine = m
@@ -530,6 +540,14 @@ UPDATE machines SET last_beat_at = $2, reachable = true, updated_at = $2,
 WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m.ReportedAt, m.CapacityAvailable)
 			if err != nil {
 				return fmt.Errorf("store: record heartbeat: %w", err)
+			}
+			if moved {
+				if err := q.bumpAllDesiredRevs(ctx); err != nil {
+					return err
+				}
+				if err := q.db.QueryRow(ctx, "SELECT desired_rev FROM machines WHERE id = $1", machineID).Scan(&res.Machine.DesiredRev); err != nil {
+					return fmt.Errorf("store: record heartbeat: %w", mapErr(err))
+				}
 			}
 			if res.BecameReachable {
 				return q.emit(ctx, SystemActor, "machine.reachable", Subject{SubjectMachine, machineID}, map[string]any{"last_beat_at": now})
@@ -696,6 +714,10 @@ UPDATE machines SET credential_digest = NULL, revoked_at = $2, reachable = false
 			return err
 		}
 		if err := q.pauseSchedulesOfMachine(ctx, machineID); err != nil {
+			return err
+		}
+		// A revoked machine no longer gives a project's checkout layout (data-model.md, "Checkout paths").
+		if err := q.bumpAllDesiredRevs(ctx); err != nil {
 			return err
 		}
 		return q.emit(ctx, OwnerActor(by), "machine.revoked", Subject{SubjectMachine, machineID}, nil)

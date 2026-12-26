@@ -360,6 +360,9 @@ type RelayItem struct {
 	Folder    *FolderProbe `json:"folder,omitempty"`
 	// Login names a login relay's provider and method (terminal.md, "Provider sign-in").
 	Login *LoginRequest `json:"login,omitempty"`
+	// RepositoryID names, with ProjectID, the repository a clone relay clones (worker-protocol.md, "On-demand relay
+	// WebSocket"): atcd takes its URL and path from its registry.
+	RepositoryID string `json:"repository_id,omitempty"`
 }
 
 // Validate checks the item by kind.
@@ -373,8 +376,11 @@ func (r RelayItem) Validate() error {
 	if r.Kind != RelayWork && r.Work != nil || r.Kind != RelayFolder && r.Folder != nil {
 		return errors.New("only a work relay names a read, and only a folder relay a folder")
 	}
-	if r.Kind != RelayWork && r.Kind != RelayFolder && r.Kind != RelayFiles && r.ProjectID != "" {
-		return errors.New("only a work, folder or files relay names a project")
+	if r.Kind != RelayWork && r.Kind != RelayFolder && r.Kind != RelayFiles && r.Kind != RelayClone && r.ProjectID != "" {
+		return errors.New("only a work, folder, files or clone relay names a project")
+	}
+	if r.Kind != RelayClone && r.RepositoryID != "" {
+		return errors.New("only a clone relay names a repository")
 	}
 	if r.Kind != RelayLogin && r.Login != nil {
 		return errors.New("only a login relay names a login")
@@ -391,6 +397,14 @@ func (r RelayItem) Validate() error {
 			return errors.New("a login relay names its provider and method")
 		}
 		return r.Login.Validate()
+	case RelayClone:
+		if r.TerminalID != "" || r.LaneID != "" || r.Generation != 0 || r.TmuxSocket != "" || r.TmuxTarget != "" {
+			return errors.New("a clone relay names no lane, terminal or pane")
+		}
+		if !ValidULID(r.ProjectID) || !ValidULID(r.RepositoryID) {
+			return errors.New("a clone relay names its project and repository")
+		}
+		return nil
 	case RelayFiles:
 		if r.TerminalID != "" || r.LaneID != "" || r.Generation != 0 || r.TmuxSocket != "" || r.TmuxTarget != "" {
 			return errors.New("a files relay names no lane, terminal or pane")

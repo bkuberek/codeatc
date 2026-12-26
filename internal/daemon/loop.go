@@ -61,6 +61,8 @@ type linkLoop struct {
 	wake <-chan struct{}
 
 	projects atomic.Pointer[[]protocol.ProjectRef]
+	// registry carries a token when a desired state changed the project registry, for the checkouts watcher.
+	registry chan struct{}
 	// cursor is the console's high-water mark as atcd knows it: every event up to it is confirmed.
 	cursor atomic.Int64
 	// heldRev is the desired-state revision atcd has applied.
@@ -136,6 +138,7 @@ func features() []string {
 		protocol.FeatureTerminalFiles,
 		protocol.FeatureLaunchEffort,
 		protocol.FeatureProviderLogin,
+		protocol.FeatureCheckouts,
 	}
 }
 
@@ -486,6 +489,10 @@ func (e *epochRun) syncOnce() {
 	if !clean.Unchanged {
 		projects := clean.Projects
 		e.projects.Store(&projects)
+		select {
+		case e.registry <- struct{}{}:
+		default:
+		}
 		if err := e.handler.Apply(e.ctx, clean); err != nil {
 			if e.ctx.Err() == nil {
 				e.log.Error("desired state was not applied; it is read again at the next heartbeat", "rev", clean.Rev, "error", err)

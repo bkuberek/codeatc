@@ -348,7 +348,7 @@ Every Git command below runs with `GIT_TERMINAL_PROMPT=0`, and failures report t
 
 Creation:
 
-1. If the repository's checkout path does not exist, run `git clone <repo_url> <checkout_path>` with a 10-minute limit; failure is `checkout_missing`. A launch in the checkout (`mode: "checkout"`) clones a missing checkout the same way.
+1. If the repository's checkout path does not exist, or is an empty directory (`missing` in the report's `checkouts`, which a clone fills as Clone here does), run `git clone <repo_url> <checkout_path>` with a 10-minute limit; failure is `checkout_missing`, with a detail that names the path and Git's reason. A launch in the checkout (`mode: "checkout"`) clones a missing checkout the same way. The path is the one [data-model.md](./data-model.md#checkout-paths) resolves for the machine: its own, else the project's, so a new machine follows the coordinator's layout with no setup. While this clone runs, a Clone here of the same path is refused `busy` ([worker-protocol.md](./worker-protocol.md#on-demand-relay-websocket)), and the other way round the launch waits for a running Clone here of its path and then uses what it left.
 2. Run `git -C <checkout> fetch origin <default_branch>` with a 60-second limit. On failure, use the local `<default_branch>` as the base and add a warning to the launch event.
 3. If the worktree path already exists and is a worktree on the same branch, reuse it (a retried launch).
 4. If the branch exists, run `git -C <checkout> worktree add <path> <branch>`; otherwise run `git -C <checkout> worktree add -b <branch> <path> <base>`. Failure is `worktree_failed`.

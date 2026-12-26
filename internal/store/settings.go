@@ -309,6 +309,13 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 		if len(changed) == 0 {
 			return nil
 		}
+		// The default coordinator machine's own checkout paths give the projects' layout, which every machine's
+		// registry holds (data-model.md, "Checkout paths").
+		if slices.Contains(changed, SettingDefaultCoordinatorMachine) {
+			if err := tx.bumpAllDesiredRevs(ctx); err != nil {
+				return err
+			}
+		}
 		if hook != nil {
 			if err := hook(ctx, tx, old, next, changed); err != nil {
 				return err

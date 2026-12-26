@@ -207,7 +207,7 @@ func TestLaunchFailuresAreReportedWithTheirCodes(t *testing.T) {
 		{name: "checkout missing and not cloneable", mutate: func(r *rig, _ repo, l *protocol.LaunchItem) {
 			l.Project.CheckoutPath = filepath.Join(r.home, "nowhere", "checkout")
 			l.Project.RepoURL = filepath.Join(r.home, "no-such-repo.git")
-		}, code: protocol.LaunchCheckoutMissing},
+		}, code: protocol.LaunchCheckoutMissing, detail: "nowhere/checkout could not be cloned: git clone:"},
 		{name: "invalid branch", mutate: func(r *rig, _ repo, l *protocol.LaunchItem) { r.worktreeOf(l, "bad..branch") }, code: protocol.LaunchWorktreeFailed},
 	}
 	for _, tc := range cases {
@@ -264,6 +264,27 @@ func TestACloneIsMadeWhenTheCheckoutIsMissing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(item.Project.CheckoutPath, "README.md")); err != nil {
 		t.Errorf("the checkout was not cloned: %v", err)
+	}
+}
+
+// An empty directory at the checkout path is missing too: the launch clones into it, as Clone here does, so a
+// checkout reported missing is there after the next launch (terminal.md, "Worktrees").
+func TestACloneFillsAnEmptyCheckoutDirectory(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) {
+		l.Project.CheckoutPath = filepath.Join(r.home, "development", "owner", "empty")
+	})
+	if err := os.MkdirAll(item.Project.CheckoutPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.applyLaunch(item)
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 1))
+	if started.CWD != item.Project.CheckoutPath {
+		t.Errorf("cwd = %q", started.CWD)
+	}
+	if _, err := os.Stat(filepath.Join(item.Project.CheckoutPath, "README.md")); err != nil {
+		t.Errorf("the empty directory was not cloned into: %v", err)
 	}
 }
 

@@ -28,6 +28,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/compat"
 
 	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/checkouts"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/files"
 	"github.com/bkuberek/codeatc/internal/console/logins"
@@ -192,8 +193,9 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, op
 	// through the terminal, messaging and coordinators modules.
 	term := terminal.New()
 	msgs := messaging.New()
-	coord := coordinators.New(term)
-	modules := console.WithModules(notifications.New(), metrics.New(), term, msgs, coord, requests.New(msgs), schedules.New(msgs, term, coord), work.New(), files.New(), logins.New(), webui.New())
+	clones := checkouts.New()
+	coord := coordinators.New(term, coordinators.WithClones(clones))
+	modules := console.WithModules(notifications.New(), metrics.New(), term, msgs, coord, requests.New(msgs), schedules.New(msgs, term, coord), work.New(), files.New(), logins.New(), clones, webui.New())
 	err = console.Serve(ctx, cfg, append([]console.Option{console.WithLogger(logger), modules}, opts...)...)
 	switch {
 	case err == nil, ctx.Err() != nil && errors.Is(err, ctx.Err()):

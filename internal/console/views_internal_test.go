@@ -43,16 +43,22 @@ func TestDeepestCheckoutHoldsTheDirectory(t *testing.T) {
 func TestCheckoutsOnAMachine(t *testing.T) {
 	str := func(s string) *string { return &s }
 	places := []store.RepositoryPlace{
-		{ProjectID: "p", Slug: "app", RepoURL: "git@github.com:me/app.git", MachineID: str("m1"), Path: str("/srv/app")},
-		{ProjectID: "p", Slug: "app", RepoURL: "git@github.com:me/app.git", MachineID: str("m2"), Path: str("/opt/app")},
+		{ProjectID: "p", Slug: "app", RepoURL: "git@github.com:me/app.git", MachineID: str("m1"), Path: str("/srv/app"), ProjectPath: "~/development/me/app"},
+		{ProjectID: "p", Slug: "app", RepoURL: "git@github.com:me/app.git", MachineID: str("m2"), Path: str("/opt/app"), ProjectPath: "~/development/me/app"},
 		{ProjectID: "p", Slug: "odd", RepoURL: "not a url"},
-		{ProjectID: "p", Slug: "workspace", RepoURL: "https://github.com/me/workspace", Home: true},
-		{ProjectID: "q", Slug: "other", RepoURL: "git@github.com:me/other.git", MachineID: str("m1"), Path: str("/srv/other")},
+		{ProjectID: "p", Slug: "workspace", RepoURL: "https://github.com/me/workspace", Home: true, ProjectPath: "~/development/me/workspace"},
+		{ProjectID: "q", Slug: "other", RepoURL: "git@github.com:me/other.git", MachineID: str("m1"), Path: str("/srv/other"), ProjectPath: "~/development/me/other"},
 	}
 	home, got := checkoutsOn(places, "p", "m1", "/home/user")
 	want := []checkoutPath{{"app", "/srv/app"}, {"workspace", "/home/user/development/me/workspace"}}
 	if home != "workspace" || len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("checkoutsOn(m1) = %q, %v; want workspace, %v", home, got, want)
+	}
+	// An absolute project path is the same on every machine, with or without a home.
+	abs := append([]store.RepositoryPlace(nil), places...)
+	abs[3].ProjectPath = "/srv/workspace"
+	if _, got := checkoutsOn(abs, "p", "gamma", ""); len(got) != 1 || got[0] != (checkoutPath{"workspace", "/srv/workspace"}) {
+		t.Errorf("checkoutsOn(gamma) with an absolute project path = %v", got)
 	}
 	// With no known home directory, only the explicit paths count.
 	if _, got := checkoutsOn(places, "p", "gamma", ""); len(got) != 0 {
