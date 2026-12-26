@@ -1,6 +1,6 @@
 # X22 CI reliability
 
-Branch `ci/reliability`. Specs: deployment.md ("Continuous integration", new; "Database migrations"), data-model.md ("Tests"), architecture.md (the `scripts/` line), files.md ("Limits": when a request stops being in flight).
+Branch `ci/reliability`. Specs: deployment.md ("Continuous integration", new; "Database migrations"), data-model.md ("Tests"), architecture.md (the `scripts/` line), files.md ("Limits": when a request stops being in flight), console-api.md (project Settings: what positions the page).
 
 ## Scope
 
@@ -19,6 +19,7 @@ Every failed job of the CI workflow from its first run (2026-12-23) to 2026-12-2
 | `TestABrowsedHTMLFileCannotActAsTheOwner` (browser) | 2 | feat/machine-worker-cap, release/v0.12.0 (51440403188, 51689758739) | Timing flake | The probe navigated away 1.5 s after writing its results, sometimes before the test read them | X1 |
 | `TestTheWorkViewInABrowser/desk` (browser) | 2 | release/v0.10.0 (51509180717) | Real bug | A settings deep link lost its section when the layout moved under it | `4c14ff47` |
 | `TestTheWorkViewInABrowser/desk` (browser) | 0 | Found here, 1 in 20 loaded runs on main | Timing flake | See [Fixes](#fixes) | This task |
+| `TestTheWorkViewInABrowser/wide` (browser) | 0 | Found here, 1 in 20 loaded runs after merging v0.17.0 | Real bug | See [Fixes](#fixes) | This task |
 | `TestTheResourcesRouteAnswersFromTheRing` (metrics) | 2 | release/v0.15.1 (51864823465) | Real bug | A read route ran a write: the owner-session refresh, with its advisory lock | X13 (`3901e1a7`) |
 | `TestYouTrackSettings/phone` (browser) | 1 | release/v0.14.0 (51838891951) | Timing flake | An evaluation raced a reload that replaced the page's execution context | X12 |
 | `TestFailingRoutesAreRetriedAndThenRefused` (delivery) | 1 | release/v0.12.0 (51689758739) | Timing flake | A 120 ms scaled retry window | X1 (a controlled clock) |
@@ -42,6 +43,8 @@ Every failed job of the CI workflow from its first run (2026-12-23) to 2026-12-2
 **`TestRadarClickPinsSelection`.** The radar places a blip at an angle the hash of its ID fixes, and the sessions' lane IDs were random. The test needs two blips 45 px apart; a Monte Carlo over the real page's geometry found none in 1% of runs on a phone and 0.25% on a desk, about 2.5% of CI runs. The world of this test now takes a store ID generator that gives the same ULIDs in every run (a fixed time plus a counter, mixed into the entropy so neighbouring IDs do not hash to neighbouring angles); the chosen blips are 72 px apart on a desk and 275 px on a phone. A geometry with no two blips apart fails with the points instead of a JavaScript `TypeError`.
 
 **`TestTheWorkViewInABrowser`.** The test sets the project's autonomy twice, then opens Settings and clicks Test connection. On a loaded host, with the page's CPU throttled 4×, the two `project.autonomy_changed` events reached the page after Settings subscribed to `project.*`: its refresh rebuilt the form under the running test, whose result went into the replaced node. The test now counts those events with `LabLive.subscribe` and waits for both before it leaves the Work page. Regression control: a page script that held the two events until the click and slowed the test's response by 2 s made the old test fail in all four viewports with `waiting for .tracker-seen`, as in the loaded run. With the events 4 s late the new test passes.
+
+**`TestTheWorkViewInABrowser`, again: Settings jumped back to the linked section.** Every rebuild of project Settings (a live `project.*` event, the fallback poll, Save, Discard) positioned the page at the section its `?section=` names. The test saved a limit, scrolled to the top, and its own late `project.updated` event rebuilt the page and scrolled it back to Limits; an owner saw the same jump on any background project event. As the owner chose, only opening a deep link or a section link positions the page now: Settings remembers the section asked for until the page reaches it, a rebuild before that positions it, and a later rebuild keeps the owner's scroll and highlighted section (console-api.md). The test checks it: scrolled into the middle of a panel, a refresh leaves the page where it was, which fails on the old code in every viewport. The test also waits, after a section link and before scrolling, until the page has settled (a section of its navigation is current), as an owner cannot act within those few frames. Rebuilding the whole form on every event, which drops transient state such as a Test connection result, is left to a later task.
 
 **`TestARelayAnswersFromTheRegistryOnly` and the files relay.** `atcd` carries 2 requests at once on a files relay and refuses a third `busy`. It freed a request's slot after writing its last frame, so a console that read the answer and asked again at once could find both slots still held: the test, which sends each request after the answer to the one before, was refused `busy` on its third. A request's slot is now freed just before its last frame (its result, its error or its last chunk) is written; files.md says so. Regression control: a temporary overlay that paused 50 ms before freeing the slot made the old code refuse every request after the second, as in CI; with the same pause after the answer, the new code passes the package. The loaded stress did not reach the window in 500 runs.
 
@@ -74,6 +77,7 @@ The 73 packages of `go list ./...` (after merging v0.17.0) are each in one group
 ## Tests
 
 - **Before, under load.** Every inventoried test still on `main`, 20 runs each with `-race` on two pinned CPUs beside two busy loops: all passed except `TestTheWorkViewInABrowser/desk`, 1 failure in 20 (the browser tests ran in the headless shell). `TestTheResourcesRouteAnswersFromTheRing`, `TestFailingRoutesAreRetriedAndThenRefused` and `TestTheSignInDelay` also passed 200 runs each. `TestTheDemoStartsAndStopsCleanly` passed 20 runs (35 minutes).
+- **After merging `main` (v0.17.1).** `scripts/test-packages.sh check` places the 73 packages; the sign-in packages, which run fake provider CLIs in a PTY, joined the system group. The 139 tests v0.16.0, v0.17.0 and v0.17.1 added or changed (`-direct` against the old base) passed 20 runs each under load, apart from the Settings race above. A long `TMPDIR` made the tmux and atcd tests fail at first: their Unix socket paths passed the 108-byte limit.
 - **Release/v0.16.0.** The 85 tests the branch added or changed (`-direct`), without the two X20 tests and with `TestADeadPaneIsClosedAfterItsTimeAndItsWorktreeCleaned`: 20 runs each under the same load, all passed.
 - **After.** `make stress` with `-direct`, which selects every test this task changed (`TestAPaneRelayFindsTheSessionAfterARenameAndSurvivesOne`, `TestRadarClickPinsSelection`, `TestTheWorkViewInABrowser` and the tests of `scripts/changedtests`): 20 runs each under load, all passed, the browser tests both in the headless shell and in Chrome stable 159, as CI runs them.
 - **Regression controls** as described in [Fixes](#fixes); the overlays are not part of the change.
@@ -83,6 +87,6 @@ The 73 packages of `go list ./...` (after merging v0.17.0) are each in one group
 
 ## Not done
 
-- Settings rebuilds its whole form on any `project.*` event or reconnect, even when nothing it shows changed, which drops a Test connection result or other transient state: noted for the owner, not changed here. The files relay's slot is the only product change.
+- Settings still rebuilds its whole form on any `project.*` event or reconnect, even when nothing it shows changed, which drops a Test connection result or other transient state: left to a later task. The product changes here are the files relay's slot and what positions the Settings page.
 - The stress gate runs locally, not in CI.
 - `TestAZombieSessionEnds`, `TestACLIThatDiesInItsStartWatchIsReportedOnlyAsALaunchFailure` and `TestATestServersPanesCarryTheTestRunMarker` are fixed by the tasks that added them, on release/v0.16.0.

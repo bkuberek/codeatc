@@ -741,7 +741,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			poll(`window.guardAsked && location.hash.includes('/settings')`)
 			// A section link retains the draft.
 			eval(`document.querySelector('.settings-nav a[data-section="limits"]').click()`)
-			poll(`document.querySelector('[name="max_workers"]').value === String(Number(window.settingsOriginal) + 1)`)
+			poll(`document.querySelector('[name="max_workers"]').value === String(Number(window.settingsOriginal) + 1) && document.querySelector('.settings-nav a[data-section="limits"][aria-current]') !== null`)
 			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
 			poll(`document.querySelector('[name="max_workers"]').value === window.settingsOriginal && document.querySelector('.settings-save button[type="submit"]').disabled`)
 			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
@@ -774,6 +774,14 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// A refresh keeps the owner's scroll: only opening a deep link or a section link positions the page. Inside
+			// a panel, not at its top, a refresh that went back to the linked section would move the page. The page has
+			// settled from the last rebuild when a section of its navigation is current.
+			poll(`document.querySelector('.settings-nav a[aria-current]') !== null`)
+			eval(`window.scrollTo(0, document.querySelector('#settings-workers').getBoundingClientRect().top + scrollY + 60);
+			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form'); window.settingsRefresh()`)
+			poll(`document.querySelector('.project-settings-form') !== window.formBefore && document.querySelector('.settings-nav a[aria-current]') !== null`)
+			poll(`Math.abs(scrollY - window.keptScroll) <= 1`)
 			eval(`window.scrollTo(0, 0)`)
 			poll(`scrollY === 0`)
 			settingsShot("")
