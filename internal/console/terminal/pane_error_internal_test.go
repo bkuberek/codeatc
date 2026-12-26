@@ -18,6 +18,7 @@ func TestPaneRefusalsKeepQueueBackpressureSeparate(t *testing.T) {
 		wait        time.Duration
 	}{
 		{"command_input", protocol.CodeBusy, http.StatusConflict, 0},
+		{"command_submit", protocol.CodeBusy, http.StatusConflict, 0},
 		{"busy", protocol.CodeUnavailable, http.StatusServiceUnavailable, time.Second},
 		{"failed", protocol.CodeUnavailable, http.StatusServiceUnavailable, time.Second},
 	} {

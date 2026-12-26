@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -174,6 +175,35 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		return a.worktree(ctx, tx, ev, false)
 	case *protocol.MessageReport:
 		return a.messageReport(ctx, tx, p)
+	case *protocol.CommandFailed:
+		if _, err := a.owned(ctx, tx, string(ev.LaneID)); err != nil {
+			return err
+		}
+		pending, err := tx.GetPendingCommand(ctx, string(ev.LaneID))
+		if errors.Is(err, store.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if pending.ID != p.CommandID {
+			return nil
+		}
+		deleted, err := tx.SettleTypedCommand(ctx, string(ev.LaneID), p.CommandID)
+		if err != nil || !deleted {
+			return err
+		}
+		a.typed = append(a.typed, [2]string{string(ev.LaneID), p.CommandID})
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
+		if err != nil {
+			return err
+		}
+		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
+			Address: protocol.AddressLane + pending.QueuedByLaneID, ToLaneID: pending.QueuedByLaneID,
+			FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq, Kind: store.MsgNotice,
+			Body: fmt.Sprintf("Your %s command %s submission was not confirmed and was dropped. Inspect the pane before trying again.", p.Command, p.CommandID),
+		})
+		return err
 	case *protocol.CommandTyped:
 		if _, err := a.owned(ctx, tx, string(ev.LaneID)); err != nil {
 			return err

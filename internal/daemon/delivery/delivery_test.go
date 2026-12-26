@@ -131,11 +131,12 @@ func (c *codexQueue) setFail(err error) {
 
 // panes records what is typed into tmux panes, and lists the panes the test gives it.
 type panes struct {
-	mu      sync.Mutex
-	calls   []string
-	listing []tmux.PaneInfo
-	lists   int
-	input   map[string]string
+	ignoreEnter bool
+	mu          sync.Mutex
+	calls       []string
+	listing     []tmux.PaneInfo
+	lists       int
+	input       map[string]string
 }
 
 func (p *panes) Screen(_ context.Context, target string) (string, error) {
@@ -172,7 +173,7 @@ func (p *panes) Keys(_ context.Context, target string, keys ...string) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	for _, key := range keys {
-		if key == "Enter" || key == "C-u" {
+		if (key == "Enter" && !p.ignoreEnter) || key == "C-u" {
 			delete(p.input, target)
 		}
 	}

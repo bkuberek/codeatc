@@ -13,6 +13,10 @@ import (
 // ErrCommandInput refuses to append a command to unsent input, or to guess where a prompt is.
 var ErrCommandInput = errors.New("the command input is not empty or its prompt is unrecognized: clear the input and try again")
 
+// ErrCommandSubmit means Enter was sent but submission could not be confirmed.
+// Callers must report failure rather than retype a potentially submitted command.
+var ErrCommandSubmit = errors.New("command submission was not confirmed: inspect the pane before trying again")
+
 var commandANSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 
 // EmptyCommandPrompt recognizes the providers' input markers, searching from the bottom so a
@@ -196,7 +200,43 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 	if input, ok := commandInput(view); !ok || input != expected {
 		return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
 	}
-	return keys(ctx, "Enter")
+	return submitCommand(ctx, screen, keys, expected)
+}
+
+// Retry only an unchanged composer. Unknown screens are not proof of submission,
+// and neither changed input nor a working turn may receive another Enter.
+func submitCommand(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, expected string) error {
+	for range 3 {
+		if err := keys(ctx, "Enter"); err != nil {
+			return errors.Join(ErrCommandSubmit, err)
+		}
+		deadline := time.Now().Add(500 * time.Millisecond)
+		retry := false
+		for {
+			if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+				return errors.Join(ErrCommandSubmit, err)
+			}
+			view, err := screen(ctx)
+			if err != nil {
+				return errors.Join(ErrCommandSubmit, err)
+			}
+			if commandRunning(view) || EmptyCommandPrompt(view) {
+				return nil
+			}
+			input, ok := commandInput(view)
+			retry = ok && input == expected
+			if ok && !retry {
+				return ErrCommandSubmit
+			}
+			if !time.Now().Before(deadline) {
+				break
+			}
+		}
+		if !retry {
+			return ErrCommandSubmit
+		}
+	}
+	return ErrCommandSubmit
 }
 
 // A working turn must never receive Escape: it would cancel the agent's work.

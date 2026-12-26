@@ -209,6 +209,8 @@ func (h *Handler) answer(ctx context.Context, conn *websocket.Conn, reqID string
 		frame = protocol.NewAck(reqID)
 	case errors.Is(err, tmux.ErrNotFound):
 		frame = protocol.NewErrorFrame(reqID, "not_found", "the pane is gone")
+	case errors.Is(err, tmux.ErrCommandSubmit):
+		frame = protocol.NewErrorFrame(reqID, "command_submit", tmux.ErrCommandSubmit.Error())
 	case errors.Is(err, tmux.ErrCommandInput):
 		frame = protocol.NewErrorFrame(reqID, "command_input", err.Error())
 	case errors.Is(err, tmux.ErrTextTooLong):

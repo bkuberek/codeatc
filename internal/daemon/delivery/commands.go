@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
@@ -16,6 +17,7 @@ const commandPrefix = "command:"
 // commandRecord is what the journal keeps of a command atcd typed: that it typed it, and whether the console was
 // told, so an atcd that restarts neither types it twice nor forgets to report it.
 type commandRecord struct {
+	Failed   bool `json:"failed,omitempty"`
 	Typed    bool `json:"typed"`
 	Reported bool `json:"reported,omitempty"`
 	// What the report needs, when it is sent after a restart.
@@ -29,7 +31,8 @@ type commandRecord struct {
 type waitingCommand struct {
 	item      protocol.CommandItem
 	consulted bool
-	// typed says the command is typed and only its report is left.
+	// typed says the submission attempt is settled and only its report is left.
+	failed      bool
 	typed       bool
 	nextTry     time.Time
 	lastFailure string
@@ -89,6 +92,7 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 		}
 		c.consulted = true
 		if ok && rec.Typed {
+			c.failed = rec.Failed
 			c.typed = true
 			if rec.Reported {
 				d.forgetCommand(item.ID)
@@ -120,6 +124,14 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 		return true
 	}
 	if err := d.typeCommand(ctx, row, item.Text); err != nil {
+		if errors.Is(err, tmux.ErrCommandSubmit) {
+			c.failed, c.typed = true, true
+			if err := d.saveCommand(ctx, item, false, true); err != nil {
+				d.log.Error("a failed command's record could not be written", "command", item.ID, "error", err)
+			}
+			d.reportTyped(ctx, c)
+			return false
+		}
 		c.nextTry = now.Add(d.cfg.Timing.D(retryEvery))
 		if text := err.Error(); text != c.lastFailure {
 			c.lastFailure = text
@@ -129,7 +141,7 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 	}
 	c.typed = true
 	d.log.Info("typed a coordinator's command at its worker's prompt", "command", item.ID, "lane", item.LaneID, "name", item.Command)
-	if err := d.saveCommand(ctx, item, false); err != nil && ctx.Err() == nil {
+	if err := d.saveCommand(ctx, item, false, false); err != nil && ctx.Err() == nil {
 		d.log.Error("a command's record could not be written", "command", item.ID, "error", err)
 	}
 	d.reportTyped(ctx, c)
@@ -163,19 +175,25 @@ func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, tex
 		text, d.cfg.Timing.D(protocol.PaneEnterDelay))
 }
 
-// reportTyped journals session.command_typed, and forgets the command once it is journaled. A failure is tried
+// reportTyped journals the submission outcome, and forgets the command once it is journaled. A journal failure is tried
 // again on the next step; the command is not typed again.
 func (d *Delivery) reportTyped(ctx context.Context, c *waitingCommand) {
 	item := c.item
+	eventType := protocol.EventSessionCommandTyped
+	data := protocol.CommandTyped{CommandID: item.ID, Command: item.Command, Generation: item.Generation}
+	var payload any = data
+	if c.failed {
+		eventType = protocol.EventSessionCommandFailed
+		payload = protocol.CommandFailed{CommandTyped: data}
+	}
 	_, err := d.host.Emit(ctx, daemon.EventSpec{
-		Type: protocol.EventSessionCommandTyped, LaneID: item.LaneID, Generation: item.Generation,
-		Data: protocol.CommandTyped{CommandID: item.ID, Command: item.Command, Generation: item.Generation},
+		Type: eventType, LaneID: item.LaneID, Generation: item.Generation, Data: payload,
 	})
 	if err != nil {
-		d.log.Warn("session.command_typed could not be journaled", "command", item.ID, "error", err)
+		d.log.Warn("a command outcome could not be journaled", "event", eventType, "command", item.ID, "error", err)
 		return
 	}
-	if err := d.saveCommand(ctx, item, true); err != nil && ctx.Err() == nil {
+	if err := d.saveCommand(ctx, item, true, c.failed); err != nil && ctx.Err() == nil {
 		d.log.Warn("a command's record could not be written", "command", item.ID, "error", err)
 	}
 	d.forgetCommand(item.ID)
@@ -190,9 +208,9 @@ func (d *Delivery) forgetCommand(id string) {
 	d.settledCommands[id] = d.cfg.Now()
 }
 
-func (d *Delivery) saveCommand(ctx context.Context, item protocol.CommandItem, reported bool) error {
+func (d *Delivery) saveCommand(ctx context.Context, item protocol.CommandItem, reported, failed bool) error {
 	raw, err := json.Marshal(commandRecord{
-		Typed: true, Reported: reported, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
+		Typed: true, Reported: reported, Failed: failed, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
 	})
 	if err != nil {
 		return err
@@ -231,7 +249,7 @@ func (d *Delivery) resumeCommands(ctx context.Context) error {
 		if d.commands[id] == nil {
 			d.commands[id] = &waitingCommand{
 				item:      protocol.CommandItem{ID: id, LaneID: rec.Lane, Generation: rec.Generation, Command: rec.Command},
-				consulted: true, typed: true,
+				consulted: true, typed: true, failed: rec.Failed,
 			}
 		}
 	}

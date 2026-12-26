@@ -136,7 +136,7 @@ func TestACommandIsTypedIntoARealTmuxPane(t *testing.T) {
 	e := newEnv(t)
 	socket := filepath.Join(e.dir, "tmux.sock")
 	tmuxtest.Own(t, socket)
-	if out, err := exec.Command(tmuxBinary, "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "120", "-y", "20", "sh", "-c", "stty echoke -echoctl; printf '❯ '; exec cat").CombinedOutput(); err != nil {
+	if out, err := exec.Command(tmuxBinary, "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "work", "-x", "120", "-y", "20", "sh", "-c", "stty echoke -echoctl; printf '❯ '; while IFS= read -r line; do printf '\033[2J\033[H❯ '; done").CombinedOutput(); err != nil {
 		t.Fatalf("start tmux: %v %s", err, out)
 	}
 
@@ -178,10 +178,10 @@ func TestACommandIsTypedIntoARealTmuxPane(t *testing.T) {
 		t.Fatalf("clear draft: %v %s", err, out)
 	}
 	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
-	eventually(t, "the command and its echo in the pane", func() bool {
+	eventually(t, "the empty prompt after submission", func() bool {
 		out, err := exec.Command(tmuxBinary, "-S", socket, "capture-pane", "-p", "-t", "work:0.0").Output()
-		// cat echoes the line once Enter submits it, so the text shows twice.
-		return err == nil && strings.Count(string(out), "/compact keep the plan") == 2
+		// The fake agent clears the submitted line and redraws its prompt.
+		return err == nil && tmux.EmptyCommandPrompt(string(out))
 	})
 }
 
@@ -221,4 +221,35 @@ func (p *commandProbe) Screen(ctx context.Context, target string) (string, error
 		}
 	}
 	return screen, err
+}
+
+func TestUnconfirmedCommandReportsFailureWithoutSuccessOrRetyping(t *testing.T) {
+	e := newEnv(t)
+	e.panes.ignoreEnter = true
+	s := e.claude("worker", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateIdle })
+	e.start()
+	cmd := command(s.lane, "/compact keep the plan", time.Now().Add(time.Hour))
+	e.applyAll(nil, cmd)
+	eventually(t, "submission failure", func() bool {
+		events, err := e.journal.Pending(t.Context(), 0, 1000, 1<<24)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if event.Type == protocol.EventSessionCommandFailed {
+				return true
+			}
+		}
+		return false
+	})
+	if len(e.typedReports()) != 0 {
+		t.Fatal("unconfirmed command reported success")
+	}
+	before := len(e.panes.all())
+	e.restart()
+	e.applyAll(nil, cmd)
+	time.Sleep(50 * time.Millisecond)
+	if len(e.panes.all()) != before {
+		t.Fatal("failed command retyped after restart")
+	}
 }

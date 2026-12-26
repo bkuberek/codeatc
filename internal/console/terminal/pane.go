@@ -538,7 +538,7 @@ func bottomLines(screen string, lines int) string {
 // paneError maps an error frame of atcd to the answer of the owner's request.
 func paneError(f protocol.ErrorFrame) error {
 	switch f.Code {
-	case "command_input":
+	case "command_input", "command_submit":
 		message := f.Message
 		if f.Cleared != "" {
 			message += fmt.Sprintf(" (cleared input: %q)", f.Cleared)

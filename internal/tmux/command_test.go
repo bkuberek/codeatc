@@ -33,6 +33,7 @@ func TestCommandCLIHelper(_ *testing.T) {
 	overlayMode := os.Getenv("ATC_COMMAND_OVERLAY") == "1"
 	inlineMode := os.Getenv("ATC_COMMAND_INLINE") == "1"
 	overlay := false
+	ignored := false
 	if overlayMode {
 		fmt.Print("\x1b[?2004h────\r\n❯ \n────\n? for shortcuts\n")
 	} else {
@@ -104,6 +105,10 @@ func TestCommandCLIHelper(_ *testing.T) {
 			continue
 		}
 		if one[0] == '\r' {
+			if os.Getenv("ATC_COMMAND_IGNORE_ENTER") == "always" || (os.Getenv("ATC_COMMAND_IGNORE_ENTER") == "first" && !ignored) {
+				ignored = true
+				continue
+			}
 			data, _ := json.Marshal(string(line))
 			if os.WriteFile(os.Getenv("ATC_COMMAND_OUTPUT"), data, 0600) != nil {
 				os.Exit(4)
@@ -301,5 +306,67 @@ func TestEmptyCommandPrompt(t *testing.T) {
 		if got := tmux.EmptyCommandPrompt(tc.screen); got != tc.empty {
 			t.Errorf("%q: %v", tc.screen, got)
 		}
+	}
+}
+
+func TestSendCommandConfirmsSubmissionInRealTmux(t *testing.T) {
+	for _, mode := range []string{"first", "always"} {
+		t.Run(mode, func(t *testing.T) {
+			socket := filepath.Join(t.TempDir(), "tmux.sock")
+			tmuxtest.Own(t, socket)
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(t.TempDir(), "submitted.json")
+			out, err := exec.Command("tmux", "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "120", "-y", "24", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_IGNORE_ENTER="+mode, "ATC_COMMAND_OUTPUT="+output, binary, "-test.run=^TestCommandCLIHelper$").CombinedOutput()
+			if err != nil {
+				t.Fatalf("tmux: %v %s", err, out)
+			}
+			observer, err := tmux.NewObserver(socket, tmux.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			screen := func(ctx context.Context) (string, error) { return observer.Screen(ctx, "alpha:0.0") }
+			for {
+				view, err := screen(ctx)
+				if err == nil && tmux.EmptyCommandPrompt(view) {
+					break
+				}
+				if err := ctx.Err(); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			enters := 0
+			keys := func(ctx context.Context, keys ...string) error {
+				if len(keys) != 1 || keys[0] != "Enter" {
+					t.Fatalf("unexpected keys %v", keys)
+				}
+				enters++
+				return observer.Keys(ctx, "alpha:0.0", keys...)
+			}
+			text := "/compact keep the plan"
+			err = tmux.SendCommand(ctx, screen, func(ctx context.Context, text string) error { return observer.Type(ctx, "alpha:0.0", text) }, keys, text, 50*time.Millisecond)
+			if mode == "always" {
+				if !errors.Is(err, tmux.ErrCommandSubmit) || enters != 3 {
+					t.Fatalf("err=%v enters=%d", err, enters)
+				}
+				if _, err := os.Stat(output); !os.IsNotExist(err) {
+					t.Fatal("unsubmitted command recorded")
+				}
+				return
+			}
+			if err != nil || enters != 2 {
+				t.Fatalf("err=%v enters=%d", err, enters)
+			}
+			data, err := os.ReadFile(output)
+			var got string
+			if err != nil || json.Unmarshal(data, &got) != nil || got != text {
+				t.Fatalf("submitted command mismatch: %v", err)
+			}
+		})
 	}
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
 // screenOfPane is what the fake atcd shows on every pane it serves: a permission dialog, in colour, under blank rows.
@@ -23,8 +24,9 @@ const screenOfPane = "\x1b[1mworking\x1b[0m\n\nDo you want to proceed?\n\x1b[36m
 // panes is a machine's atcd for pane relays: it opens every pane relay its desired state asks for, sends the screen
 // of the pane, keeps the input frames the console sends, and acknowledges each, as atcd does once tmux typed it.
 type panes struct {
-	mu     sync.Mutex
-	inputs []protocol.Input
+	commandError string
+	mu           sync.Mutex
+	inputs       []protocol.Input
 }
 
 func (m *machine) servePanes() *panes {
@@ -76,8 +78,13 @@ func (f *panes) serve(ctx context.Context, conn *websocket.Conn, item protocol.R
 		}
 		f.mu.Lock()
 		f.inputs = append(f.inputs, in)
+		commandError := f.commandError
 		f.mu.Unlock()
-		ack, _ := protocol.EncodeFrame(protocol.NewAck(in.ReqID))
+		var response protocol.Frame = protocol.NewAck(in.ReqID)
+		if in.Command && commandError != "" {
+			response = protocol.NewErrorFrame(in.ReqID, "command_submit", commandError)
+		}
+		ack, _ := protocol.EncodeFrame(response)
 		if err := conn.Write(ctx, websocket.MessageText, ack); err != nil {
 			return
 		}
@@ -649,5 +656,87 @@ func TestCoordinatorClearsOnlyItsIdleWorkers(t *testing.T) {
 	}
 	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: coord.LaneID, Clear: true}); err == nil {
 		t.Fatal("allowed self clear")
+	}
+}
+
+func TestQueuedCommandSubmissionFailureNotifiesRequester(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/zeta"}}, "autonomy": "autonomous", "max_workers": 6})
+	coord := r.coordinator(alpha, p.ID)
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launched, store.StateWorking, "")
+	queued, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Command: "/compact", WhenIdle: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	failed, err := protocol.NewEvent(1, protocol.NewULID(), protocol.EventSessionCommandFailed, r.clock.Now().UnixMilli(), worker.LaneID, worker.Generation,
+		protocol.CommandFailed{CommandTyped: protocol.CommandTyped{CommandID: queued.CommandID, Command: protocol.CommandCompact, Generation: worker.Generation}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply, err := alpha.client.Upload(t.Context(), protocol.UploadRequest{Epoch: alpha.epoch, Events: []protocol.Event{failed}}); err != nil || len(reply.Rejected) != 0 {
+		t.Fatalf("upload failed: %+v %v", reply, err)
+	}
+	if got := alpha.commandsOf(); len(got) != 0 {
+		t.Fatalf("failed command still pending: %+v", got)
+	}
+	messages, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, message := range messages {
+		found = found || strings.Contains(message.Body, "submission was not confirmed")
+	}
+	if !found {
+		t.Fatal("requester received no failure notice")
+	}
+	for _, typ := range []string{protocol.EventSessionCommandTyped, protocol.EventSessionCommandSent} {
+		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
+		if err != nil || len(events) != 0 {
+			t.Fatalf("false success %s: %v %v", typ, events, err)
+		}
+	}
+}
+
+func TestCommandSubmissionFailureReachesImmediateAndOwnLaneRequesters(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	pane := alpha.servePanes()
+	pane.mu.Lock()
+	pane.commandError = tmux.ErrCommandSubmit.Error()
+	pane.mu.Unlock()
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	launch, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launch, store.StateIdle, "")
+	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Command: "/compact"}); codeOf(err) != protocol.CodeBusy || !strings.Contains(err.Error(), tmux.ErrCommandSubmit.Error()) {
+		t.Fatalf("immediate error: %v", err)
+	}
+	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateWorking, "")
+	if reply, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: coord.LaneID, Command: "/compact"}); err != nil || !reply.Queued {
+		t.Fatalf("queue: %+v %v", reply, err)
+	}
+	r.state(coord.LaneID, store.StateIdle, "")
+	eventually(t, "own-lane failure notice", func() bool {
+		for _, message := range alpha.desiredMessages() {
+			if message.LaneID == coord.LaneID && strings.Contains(message.Body, "submission was not confirmed") {
+				return true
+			}
+		}
+		return false
+	})
+	for _, typ := range []string{protocol.EventSessionCommandTyped, protocol.EventSessionCommandSent} {
+		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
+		if err != nil || len(events) != 0 {
+			t.Fatalf("false success %s: %v %v", typ, events, err)
+		}
 	}
 }
