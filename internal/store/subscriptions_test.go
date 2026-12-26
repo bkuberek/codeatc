@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -15,10 +16,10 @@ func TestSubscriptionDetectionOverridesMergesAndHistoricalAttribution(t *testing
 	beta := f.machine(t, "beta")
 	key := strings.Repeat("ab", 32)
 	otherKey := strings.Repeat("cd", 32)
-	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", key, "pro"); err != nil {
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", key, "pro", ""); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", key, "pro"); err != nil {
+	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", key, "pro", ""); err != nil {
 		t.Fatal(err)
 	}
 	subs, err := f.ListSubscriptions(f.ctx)
@@ -33,7 +34,7 @@ func TestSubscriptionDetectionOverridesMergesAndHistoricalAttribution(t *testing
 	if err := f.AssignSubscription(f.ctx, beta.ID, "codex", split.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", otherKey, "plus"); err != nil {
+	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", otherKey, "plus", ""); err != nil {
 		t.Fatal(err)
 	}
 	id, err := f.ResolveSubscription(f.ctx, beta.ID, "codex", otherKey, "plus")
@@ -88,7 +89,7 @@ func TestSubscriptionDetectionOverridesMergesAndHistoricalAttribution(t *testing
 	if err := f.MergeSubscriptions(f.ctx, claude.ID, first.ID); err == nil {
 		t.Fatal("cross-provider merge accepted")
 	}
-	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", "", ""); err != nil {
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", "", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	assignments, err := f.MachineSubscriptions(f.ctx)
@@ -148,7 +149,7 @@ func TestMissingSubscriptionSecretDoesNotReplaceExistingFingerprints(t *testing.
 	if _, err := f.SubscriptionSecret(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.DetectSubscription(f.ctx, alpha.ID, "claude", strings.Repeat("ab", 32), "max"); err != nil {
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "claude", strings.Repeat("ab", 32), "max", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.RawExec(f.ctx, `DELETE FROM subscription_secrets`); err != nil {
@@ -170,7 +171,7 @@ func TestCurrentProviderWindowsFollowDetectionAndManualAssignment(t *testing.T) 
 				t.Fatal(err)
 			}
 			key := strings.Repeat("ab", 32)
-			if err := f.DetectSubscription(f.ctx, alpha.ID, provider, key, "pro"); err != nil {
+			if err := f.DetectSubscription(f.ctx, alpha.ID, provider, key, "pro", ""); err != nil {
 				t.Fatal(err)
 			}
 			current, err := f.ResolveSubscription(f.ctx, alpha.ID, provider, key, "pro")
@@ -214,7 +215,7 @@ func TestCurrentProviderWindowsFollowDetectionAndManualAssignment(t *testing.T) 
 				t.Fatal(err)
 			}
 			check(10)
-			if err := f.DetectSubscription(f.ctx, alpha.ID, provider, "", ""); err != nil {
+			if err := f.DetectSubscription(f.ctx, alpha.ID, provider, "", "", ""); err != nil {
 				t.Fatal(err)
 			}
 			check(90)
@@ -223,5 +224,284 @@ func TestCurrentProviderWindowsFollowDetectionAndManualAssignment(t *testing.T) 
 				t.Fatalf("historical windows changed: %+v, %v", history, err)
 			}
 		})
+	}
+}
+
+// subscriptionByID returns the listed subscription and the name that machine's assignment shows for it.
+func (f *fixture) subscriptionByID(t *testing.T, id string) store.Subscription {
+	t.Helper()
+	subs, err := f.ListSubscriptions(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range subs {
+		if s.ID == id {
+			return s
+		}
+	}
+	t.Fatalf("subscription %s not listed", id)
+	return store.Subscription{}
+}
+
+// shownFor returns the name the machine's assignment of the provider shows.
+func (f *fixture) shownFor(t *testing.T, machine, provider string) string {
+	t.Helper()
+	assignments, err := f.MachineSubscriptions(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range assignments {
+		if a.MachineID == machine && a.Provider == provider {
+			if a.Name == nil {
+				t.Fatalf("assignment of %s/%s has no name", machine, provider)
+			}
+			return *a.Name
+		}
+	}
+	t.Fatalf("no assignment of %s/%s", machine, provider)
+	return ""
+}
+
+// idOf returns the subscription a machine's detected login of the provider belongs to.
+func (f *fixture) idOf(t *testing.T, machine, provider string) string {
+	t.Helper()
+	assignments, err := f.MachineSubscriptions(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range assignments {
+		if a.MachineID == machine && a.Provider == provider && a.SubscriptionID != nil {
+			return *a.SubscriptionID
+		}
+	}
+	t.Fatalf("no subscription of %s/%s", machine, provider)
+	return ""
+}
+
+func TestSubscriptionNamesFollowTheEmailUnlessTheOwnerNamedThem(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	beta := f.machine(t, "beta")
+	key := strings.Repeat("ab", 32)
+
+	// A detected email is the name, in both queries that read it.
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", key, "pro", "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	id := f.idOf(t, alpha.ID, "codex")
+	sub := f.subscriptionByID(t, id)
+	if sub.Name != "alice@example.com" || sub.Email == nil || *sub.Email != "alice@example.com" || sub.OwnerNamed {
+		t.Fatalf("detected subscription = %+v", sub)
+	}
+	if got := f.shownFor(t, alpha.ID, "codex"); got != "alice@example.com" {
+		t.Fatalf("the machine shows %q", got)
+	}
+
+	// A changed email for the same fingerprint replaces it, and the name follows.
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", key, "pro", "alice.new@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, id); sub.Name != "alice.new@example.com" || *sub.Email != "alice.new@example.com" {
+		t.Fatalf("after a new email = %+v", sub)
+	}
+	// No email never clears the stored one.
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", key, "pro", ""); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, id); sub.Name != "alice.new@example.com" || sub.Email == nil || *sub.Email != "alice.new@example.com" {
+		t.Fatalf("after a report without an email = %+v", sub)
+	}
+	// Neither does an attributed row that resolves the key.
+	if _, err := f.ResolveSubscription(f.ctx, alpha.ID, "codex", key, "pro"); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, id); *sub.Email != "alice.new@example.com" {
+		t.Fatalf("resolving changed the email: %+v", sub)
+	}
+
+	// The owner's name wins, keeps the email beside it, and stays when the email changes.
+	if err := f.RenameSubscription(f.ctx, id, "Personal"); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, id); sub.Name != "Personal" || !sub.OwnerNamed || *sub.Email != "alice.new@example.com" {
+		t.Fatalf("after a rename = %+v", sub)
+	}
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", key, "pro", "alice.newest@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, id); sub.Name != "Personal" || *sub.Email != "alice.newest@example.com" {
+		t.Fatalf("a later email changed the owner's name: %+v", sub)
+	}
+	if got := f.shownFor(t, alpha.ID, "codex"); got != "Personal" {
+		t.Fatalf("the machine shows %q", got)
+	}
+
+	// A key detected without an email keeps the generated name; a created subscription is the owner's.
+	otherKey := strings.Repeat("cd", 32)
+	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", otherKey, "plus", ""); err != nil {
+		t.Fatal(err)
+	}
+	generated := f.subscriptionByID(t, f.idOf(t, beta.ID, "codex"))
+	if generated.Name != "Codex subscription 2" || generated.OwnerNamed || generated.Email != nil {
+		t.Fatalf("subscription without an email = %+v", generated)
+	}
+	if got := f.shownFor(t, beta.ID, "codex"); got != "Codex subscription 2" {
+		t.Fatalf("the machine shows %q", got)
+	}
+	created, err := f.CreateSubscription(f.ctx, "codex", "Work")
+	if err != nil || !created.OwnerNamed || created.Name != "Work" {
+		t.Fatalf("created = %+v, %v", created, err)
+	}
+
+	// An email arriving later for a generated name replaces it on display.
+	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", otherKey, "plus", "bob@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if got := f.shownFor(t, beta.ID, "codex"); got != "bob@example.com" {
+		t.Fatalf("the machine shows %q", got)
+	}
+
+	// A merge gives the target the source's email when it has none, and never its own name.
+	thirdKey := strings.Repeat("ef", 32)
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "claude", thirdKey, "max", ""); err != nil {
+		t.Fatal(err)
+	}
+	bare := f.idOf(t, alpha.ID, "claude")
+	fourthKey := strings.Repeat("12", 32)
+	if err := f.DetectSubscription(f.ctx, beta.ID, "claude", fourthKey, "max", "carol@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	withEmail := f.idOf(t, beta.ID, "claude")
+	if err := f.MergeSubscriptions(f.ctx, withEmail, bare); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, bare); sub.Name != "carol@example.com" || sub.Email == nil || *sub.Email != "carol@example.com" || sub.OwnerNamed {
+		t.Fatalf("merged into a generated name = %+v", sub)
+	}
+	work, err := f.CreateSubscription(f.ctx, "claude", "Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.MergeSubscriptions(f.ctx, bare, work.ID); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, work.ID); sub.Name != "Work" || sub.Email == nil || *sub.Email != "carol@example.com" {
+		t.Fatalf("merged into an owner's name = %+v", sub)
+	}
+	// A target that has an email keeps it.
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", strings.Repeat("34", 32), "pro", "dave@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.MergeSubscriptions(f.ctx, f.idOf(t, alpha.ID, "codex"), id); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, id); *sub.Email != "alice.newest@example.com" {
+		t.Fatalf("a merge replaced the target's email: %+v", sub)
+	}
+
+	// The store refuses what the protocol would: an email with no key, and one that is not an address.
+	for _, tc := range []struct{ key, email string }{
+		{"", "alice@example.com"},
+		{key, "not an address"},
+		{key, "alice@example.com\n"},
+		{key, strings.Repeat("a", 250) + "@example.com"},
+	} {
+		if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", tc.key, "pro", tc.email); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("DetectSubscription(key %q, email %q) = %v, want invalid", tc.key, tc.email, err)
+		}
+	}
+}
+
+func TestClearingTheOwnersNameGoesBackToTheEmailOrAGeneratedName(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	beta := f.machine(t, "beta")
+
+	// A detected subscription with an email shows the email again.
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "claude", strings.Repeat("ab", 32), "max", "alice@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	withEmail := f.idOf(t, alpha.ID, "claude")
+	if err := f.RenameSubscription(f.ctx, withEmail, "Personal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RenameSubscription(f.ctx, withEmail, " \t\n"); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, withEmail); sub.Name != "alice@example.com" || sub.OwnerNamed || sub.Email == nil {
+		t.Fatalf("after clearing = %+v", sub)
+	}
+	if got := f.shownFor(t, alpha.ID, "claude"); got != "alice@example.com" {
+		t.Fatalf("the machine shows %q", got)
+	}
+	// It follows the email again.
+	if err := f.DetectSubscription(f.ctx, alpha.ID, "claude", strings.Repeat("ab", 32), "max", "alice.new@example.com"); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, withEmail); sub.Name != "alice.new@example.com" {
+		t.Fatalf("after a new email = %+v", sub)
+	}
+
+	// A detected subscription with no email gets a generated name, not the owner's text.
+	if err := f.DetectSubscription(f.ctx, beta.ID, "codex", strings.Repeat("cd", 32), "pro", ""); err != nil {
+		t.Fatal(err)
+	}
+	bare := f.idOf(t, beta.ID, "codex")
+	if err := f.RenameSubscription(f.ctx, bare, "Personal"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RenameSubscription(f.ctx, bare, ""); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, bare); sub.Name != "Codex subscription 1" || sub.OwnerNamed || sub.Email != nil {
+		t.Fatalf("a detected subscription cleared = %+v", sub)
+	}
+	if got := f.shownFor(t, beta.ID, "codex"); got != "Codex subscription 1" {
+		t.Fatalf("the machine shows %q", got)
+	}
+
+	// One the owner created has no detection: clearing it gives the next free generated name.
+	created, err := f.CreateSubscription(f.ctx, "codex", "Work")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RenameSubscription(f.ctx, created.ID, "  "); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, created.ID); sub.Name != "Codex subscription 2" || sub.OwnerNamed {
+		t.Fatalf("a created subscription cleared = %+v", sub)
+	}
+	// Clearing a name the owner did not set changes nothing.
+	if err := f.RenameSubscription(f.ctx, created.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, created.ID); sub.Name != "Codex subscription 2" || sub.OwnerNamed {
+		t.Fatalf("clearing twice = %+v", sub)
+	}
+	// A name the owner typed in the generated form is still replaced by a name that no other subscription has.
+	if err := f.RenameSubscription(f.ctx, created.ID, "Codex subscription 1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RenameSubscription(f.ctx, created.ID, ""); err != nil {
+		t.Fatal(err)
+	}
+	if sub := f.subscriptionByID(t, created.ID); sub.Name != "Codex subscription 2" || sub.OwnerNamed {
+		t.Fatalf("a typed generated name cleared = %+v", sub)
+	}
+
+	// An unknown subscription is not found, and a bad name is refused whether or not it is empty after a trim.
+	if err := f.RenameSubscription(f.ctx, "no-such-subscription", ""); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("clearing an unknown subscription = %v", err)
+	}
+	if err := f.RenameSubscription(f.ctx, "no-such-subscription", "Personal"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("renaming an unknown subscription = %v", err)
+	}
+	for _, name := range []string{"two\nlines", "a\rb", "a\x00b", "\x00", strings.Repeat("x", 81)} {
+		if err := f.RenameSubscription(f.ctx, created.ID, name); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("RenameSubscription(%q) = %v, want invalid", name, err)
+		}
+	}
+	if sub := f.subscriptionByID(t, created.ID); sub.Name != "Codex subscription 2" {
+		t.Errorf("a refused name changed the subscription: %+v", sub)
 	}
 }

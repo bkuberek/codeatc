@@ -97,6 +97,8 @@ h1, h2, h3, .stat-value, .limit-pct { font-family: var(--font-display); letter-s
 .limit.aged { border-left-color: var(--aged); }
 .limit.expired { border-left-color: var(--expired); }
 .limit-name { font-size: 12px; color: var(--muted); text-transform: capitalize; }
+.limit-subscription { text-transform: none; overflow-wrap: anywhere; }
+.subscription-legend { overflow-wrap: anywhere; }
 .limit-pct { font-size: 22px; font-weight: 600; }
 .limit-bar { height: 6px; background: var(--line); border-radius: 3px; margin: 4px 0; }
 .limit-fill { height: 100%; background: var(--accent); border-radius: 3px; }
@@ -137,13 +139,14 @@ tr.clickable:hover { background: color-mix(in srgb, var(--accent) 10%, transpare
 .subscription-segment.shade-3, .subscription-key.shade-3 { opacity: .4; }
 .subscription-total { text-align: right; font-variant-numeric: tabular-nums; }
 .subscription-editor { border-top: 1px solid var(--border, #8883); padding: 1rem 0; }
+.subscription-editor h3 { overflow-wrap: anywhere; }
+.subscription-email { margin: .25rem 0; overflow-wrap: anywhere; }
 .subscription-form { display: flex; align-items: end; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
 .subscription-form h3, .subscription-form .note { flex-basis: 100%; margin: .25rem 0; }
 .subscription-form .error:empty { display: none; }
 .subscription-form input, .subscription-form select { max-width: 100%; min-height: 2.5rem; }
 @media (max-width: 600px) {
  .subscription-form { display: grid; grid-template-columns: minmax(0, 1fr); }
- .subscription-editor h3 { overflow-wrap: anywhere; }
  .subscription-stack-row { grid-template-columns: 4rem minmax(0, 1fr) 4.5rem; gap: .3rem; }
 }
 

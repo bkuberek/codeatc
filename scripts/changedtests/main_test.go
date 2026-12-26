@@ -1,0 +1,130 @@
+package main
+
+import (
+	"errors"
+	"reflect"
+	"strings"
+	"testing"
+)
+
+func TestParseDiffKeepsTheNewSideOfEachHunk(t *testing.T) {
+	diff := strings.Join([]string{
+		"diff --git a/pkg/a_test.go b/pkg/a_test.go",
+		"--- a/pkg/a_test.go",
+		"+++ b/pkg/a_test.go",
+		"@@ -3 +3,2 @@ func TestOne(t *testing.T) {",
+		"@@ -10,2 +11 @@ func TestTwo(t *testing.T) {",
+		"@@ -20,3 +20,0 @@ func TestThree(t *testing.T) {",
+		"diff --git a/pkg/b_test.go b/pkg/b_test.go",
+		"+++ b/pkg/b_test.go",
+		"@@ -0,0 +1,2 @@",
+	}, "\n")
+	got := parseDiff(diff)
+	want := map[string]lineSet{
+		"pkg/a_test.go": {3: true, 4: true, 11: true, 20: true, 21: true},
+		"pkg/b_test.go": {1: true, 2: true},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("parseDiff = %v, want %v", got, want)
+	}
+}
+
+const plainFile = `package pkg
+
+import "testing"
+
+func helper() int { return 1 }
+
+func deeper() int { return helper() }
+
+// TestUsesHelper calls the helper.
+func TestUsesHelper(t *testing.T) {
+	_ = helper()
+}
+
+func TestUsesDeeper(t *testing.T) {
+	_ = deeper()
+}
+
+func TestAlone(t *testing.T) {
+	t.Log("alone")
+}
+
+func TestMain(m *testing.M) {}
+
+func Testlowercase(t *testing.T) {}
+
+func BenchmarkX(b *testing.B) {}
+`
+
+const browserFile = `//go:build browser && !windows
+
+package pkg
+
+import "testing"
+
+func TestInABrowser(t *testing.T) {
+	_ = helper()
+}
+`
+
+func selectFrom(t *testing.T, changed map[string]lineSet, direct bool) []testPackage {
+	t.Helper()
+	files := map[string]string{"pkg/a_test.go": plainFile, "pkg/browser_test.go": browserFile}
+	read := func(path string) ([]byte, error) {
+		src, ok := files[path]
+		if !ok {
+			return nil, errors.New("no such file")
+		}
+		return []byte(src), nil
+	}
+	list := func(string) ([]string, error) { return []string{"pkg/a_test.go", "pkg/browser_test.go"}, nil }
+	return selectTests(changed, read, list, direct)
+}
+
+func TestAChangedLineSelectsTheTestAroundIt(t *testing.T) {
+	// Line 20 is inside TestAlone; line 9 is TestUsesHelper's doc comment.
+	got := selectFrom(t, map[string]lineSet{"pkg/a_test.go": {20: true, 9: true}}, false)
+	want := []testPackage{{Dir: "pkg", Tests: []string{"TestAlone", "TestUsesHelper"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("selected %+v, want %+v", got, want)
+	}
+}
+
+func TestAChangedHelperSelectsEveryTestThatReachesIt(t *testing.T) {
+	// Line 5 is helper: TestUsesHelper calls it, TestUsesDeeper through deeper, and the browser test in its own file
+	// with its own build tag.
+	got := selectFrom(t, map[string]lineSet{"pkg/a_test.go": {5: true}}, false)
+	want := []testPackage{
+		{Dir: "pkg", Tests: []string{"TestUsesDeeper", "TestUsesHelper"}},
+		{Dir: "pkg", Tags: []string{"browser"}, Tests: []string{"TestInABrowser"}},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("selected %+v, want %+v", got, want)
+	}
+}
+
+func TestANewFileSelectsAllItsTestsAndNothingElse(t *testing.T) {
+	got := selectFrom(t, map[string]lineSet{"pkg/browser_test.go": wholeFile}, false)
+	want := []testPackage{{Dir: "pkg", Tags: []string{"browser"}, Tests: []string{"TestInABrowser"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("selected %+v, want %+v", got, want)
+	}
+}
+
+func TestOnlyFunctionsTheGoToolRunsAsTestsAreSelected(t *testing.T) {
+	// TestMain, Testlowercase and BenchmarkX change, and none is a test to stress.
+	got := selectFrom(t, map[string]lineSet{"pkg/a_test.go": {23: true, 25: true, 27: true}}, false)
+	if len(got) != 0 {
+		t.Errorf("selected %+v, want nothing", got)
+	}
+}
+
+func TestDirectLeavesOutTheTestsThatOnlyReachAChangedHelper(t *testing.T) {
+	// Line 5 is helper, line 20 is inside TestAlone.
+	got := selectFrom(t, map[string]lineSet{"pkg/a_test.go": {5: true, 20: true}}, true)
+	want := []testPackage{{Dir: "pkg", Tests: []string{"TestAlone"}}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("selected %+v, want %+v", got, want)
+	}
+}

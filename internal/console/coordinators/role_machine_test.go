@@ -67,7 +67,7 @@ func TestRoleChoosesEligibleMachine(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := r.st.DetectSubscription(t.Context(), alpha.id, "claude", strings.Repeat("ab", 32), "pro"); err != nil {
+				if err := r.st.DetectSubscription(t.Context(), alpha.id, "claude", strings.Repeat("ab", 32), "pro", ""); err != nil {
 					t.Fatal(err)
 				}
 				current, err := r.st.ResolveSubscription(t.Context(), alpha.id, "claude", strings.Repeat("ab", 32), "pro")
@@ -88,7 +88,7 @@ func TestRoleChoosesEligibleMachine(t *testing.T) {
 					oldPct, currentPct, want = 10, 99, beta.id
 				}
 				if tc == "lost subscription" {
-					if err := r.st.DetectSubscription(t.Context(), alpha.id, "claude", "", ""); err != nil {
+					if err := r.st.DetectSubscription(t.Context(), alpha.id, "claude", "", "", ""); err != nil {
 						t.Fatal(err)
 					}
 					want = beta.id

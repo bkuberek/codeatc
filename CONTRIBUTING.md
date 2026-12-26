@@ -48,6 +48,31 @@ CI runs the whole suite a second time on Postgres. To do the same locally, use o
 
 On SQLite, the few tests about Postgres itself are skipped. On Postgres, a test that finds no server is skipped; set `ATC_TEST_REQUIRE_DATABASE=1`, as CI does, to make it fail instead. `internal/store/storetest` documents these variables.
 
+### CI jobs
+
+CI splits the suite into jobs that fail, and are rerun, on their own: `unit` and `system` (the packages whose tests start tmux, the fake agent or sign-in CLIs, `atcd`, the console or the demo), each on SQLite and on Postgres for the packages that use the store and once for the others, and `browser` on each backend. [deployment.md, "Continuous integration"](docs/specs/deployment.md#continuous-integration) lists them. To run one job's tests:
+
+```bash
+make test-group GROUP=unit DATABASE=db       # the unit packages that use the store, on SQLite
+make test-group GROUP=system DATABASE=none   # the system packages without a database
+scripts/test-packages.sh check               # every package with its group
+```
+
+A new package needs nothing: it is a unit package, on the backends when its tests use `internal/store/storetest`. One whose tests start real processes belongs in the `system` list of `scripts/test-packages.sh`.
+
+### Stress gate
+
+A test that touches real processes, tmux, a browser, timers or concurrency must pass many times in a row on a loaded machine before it merges. A test that waits waits on a condition, never on a fixed sleep; a longer sleep or a bigger timeout is never the fix for a flaky test.
+
+```bash
+make stress                                  # the tests this branch added or changed, 20 times each
+STRESS_COUNT=50 make stress                  # 50 times each
+STRESS_ARGS='-b origin/release/v1.2' make stress
+scripts/stress.sh -run '^TestAZombieSessionEnds$' ./internal/discovery
+```
+
+`scripts/stress.sh` compares the working tree with the merge base of `origin/main` and selects each test whose function changed, or that reaches, in its package's test files, a helper that changed; a new test file counts whole. It builds each package's test binary with `-race`, then runs the selected tests with `-count` on two CPUs (`taskset`, `STRESS_CPUS` to choose them) beside one busy loop per CPU, and prints the failures and where it kept their logs. A package whose runs pass no test, because the pattern matches none or every run skips, fails the gate; skipped runs are listed with their reason. Changes outside test files are not traced: name the tests they touch with `-run`. The tests get your environment: set `ATC_TEST_DATABASE_URL` for Postgres, and `ATC_BROWSER_TESTS=1` with `ATC_BROWSER_PATH` for browser tests. Keep `TMPDIR` short, such as `/tmp`: the tests' tmux and `atcd` sockets live under it, and a Unix socket path is at most 108 bytes.
+
 ### The web UI
 
 ```bash
@@ -123,6 +148,6 @@ Session discovery is tested against redacted captures of real Claude Code and Co
 Before you open a pull request, run:
 
 ```bash
-make build test lint hygiene
+make build test lint hygiene stress
 node --test web/app/*.test.js
 ```

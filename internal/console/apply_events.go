@@ -240,7 +240,7 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		}
 		return err
 	case *protocol.UsageSubscription:
-		return tx.DetectSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+		return tx.DetectSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, p.Email)
 	case *protocol.UsageSession:
 		return a.usageSession(ctx, tx, ev, p)
 	case *protocol.UsageWindow:
