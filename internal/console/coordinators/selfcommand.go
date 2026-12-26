@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -94,7 +95,9 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 		}
 		if err := m.term.Type(ctx, lane, protocol.PaneInput{Command: true, Text: sc.text, Enter: true}, false); err != nil {
 			if errors.Is(err, terminal.ErrCommandDispatched) && m.dropSelfCommand(lane, sc) {
-				m.notifyLane(ctx, s, "Your "+sc.command+" submission was not confirmed and was dropped; it may not have been submitted. Check the screen before trying again.")
+				toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.command, "", s, s)
+				m.notifyLane(ctx, s, toCoordinator)
+				m.notifyOwner(ctx, toOwner)
 			}
 			m.log.Warn("a coordinator's command for itself could not be typed yet", "lane", lane, "command", sc.command, "error", err)
 			continue

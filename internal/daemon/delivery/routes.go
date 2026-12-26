@@ -31,6 +31,9 @@ var (
 	// errBusy says the route may be used only when the session is idle, and it is not. It is not a failure: the
 	// message waits for the session.
 	errBusy = errors.New("the session is not idle")
+	// errInputNotEmpty says the session is idle but its input holds unsent text, which the tmux route would submit
+	// along with the message. It waits as errBusy does, and the console is told why (message.waiting).
+	errInputNotEmpty = fmt.Errorf("%w: its input holds unsent text", errBusy)
 	// errNoRoute says the session has no way to take a message of this route.
 	errNoRoute = errors.New("no route to this session")
 )
@@ -146,6 +149,15 @@ func paneTarget(ctx context.Context, typer Typer, row protocol.SessionRow) (stri
 func viaTmux(ctx context.Context, typer Typer, target, text string, idle bool) error {
 	if !idle {
 		return errBusy
+	}
+	// Never join a draft: a recognized input with unsent text (the owner's, or a command whose submission was not
+	// confirmed) waits until it is empty. A screen the reader does not know is typed into as before.
+	screen, err := typer.Screen(ctx, target)
+	if err != nil {
+		return fmt.Errorf("read the pane: %w", err)
+	}
+	if tmux.InputHasText(screen) {
+		return errInputNotEmpty
 	}
 	if err := typer.Type(ctx, target, text); err != nil {
 		return fmt.Errorf("type into the pane: %w", err)

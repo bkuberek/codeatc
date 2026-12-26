@@ -175,8 +175,11 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		return a.worktree(ctx, tx, ev, false)
 	case *protocol.MessageReport:
 		return a.messageReport(ctx, tx, p)
+	case *protocol.MessageWaiting:
+		return a.messageWaiting(ctx, tx, p)
 	case *protocol.CommandFailed:
-		if _, err := a.owned(ctx, tx, string(ev.LaneID)); err != nil {
+		target, err := a.owned(ctx, tx, string(ev.LaneID))
+		if err != nil {
 			return err
 		}
 		pending, err := tx.GetPendingCommand(ctx, string(ev.LaneID))
@@ -194,16 +197,27 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 			return err
 		}
 		a.typed = append(a.typed, [2]string{string(ev.LaneID), p.CommandID})
-		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
-		if err != nil {
+		requester, err := tx.GetSession(ctx, pending.QueuedByLaneID)
+		if errors.Is(err, store.ErrNotFound) {
+			requester = store.Session{LaneID: pending.QueuedByLaneID}
+		} else if err != nil {
 			return err
 		}
-		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
-			Address: protocol.AddressLane + pending.QueuedByLaneID, ToLaneID: pending.QueuedByLaneID,
-			FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq, Kind: store.MsgNotice,
-			Body: fmt.Sprintf("Your %s command %s submission was not confirmed and was dropped. Inspect the pane before trying again.", p.Command, p.CommandID),
-		})
-		return err
+		toRequester, toOwner := UnconfirmedCommandNotices(p.Command, p.CommandID, requester, target)
+		for _, notice := range []store.NewMessage{
+			{Address: protocol.AddressLane + pending.QueuedByLaneID, ToLaneID: pending.QueuedByLaneID, Body: toRequester},
+			{Address: protocol.AddressOwner, Body: toOwner},
+		} {
+			seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
+			if err != nil {
+				return err
+			}
+			notice.FromKind, notice.FromID, notice.SenderSeq, notice.Kind = store.FromSystem, store.SystemActor.ID, seq, store.MsgNotice
+			if _, _, err := tx.CreateMessage(ctx, notice); err != nil {
+				return err
+			}
+		}
+		return nil
 	case *protocol.CommandTyped:
 		if _, err := a.owned(ctx, tx, string(ev.LaneID)); err != nil {
 			return err
@@ -320,6 +334,54 @@ func (a *applier) messageReport(ctx context.Context, tx *store.Tx, p *protocol.M
 		Reason: p.Reason, Reply: p.Reply, DeliveredVia: p.DeliveredVia, Actor: a.actor(),
 	})
 	return err
+}
+
+// messageWaiting tells the owner, once per unsent input, and the session that sent the message, why a message its
+// machine could deliver waits (messaging.md, "Delivery by provider"). A message that moved on meanwhile needs no
+// notice. A console notice that waits has no session sender to tell.
+func (a *applier) messageWaiting(ctx context.Context, tx *store.Tx, p *protocol.MessageWaiting) error {
+	if p.Reason != protocol.WaitingInputNotEmpty {
+		return refuse("unknown waiting reason")
+	}
+	m, err := tx.GetMessage(ctx, p.MessageID)
+	if err != nil {
+		return err
+	}
+	if m.ToLaneID == nil {
+		return refuse("the message is not addressed to a session")
+	}
+	target, err := a.owned(ctx, tx, *m.ToLaneID)
+	if err != nil {
+		return err
+	}
+	if m.State != store.MsgQueued && m.State != store.MsgAtWorker {
+		return nil
+	}
+	ref := SessionRef(target)
+	var notices []store.NewMessage
+	if p.NewDraft {
+		// Once per unsent input, not per message: an owner typing in that terminal hears of it once.
+		notices = append(notices, store.NewMessage{Address: protocol.AddressOwner, Body: fmt.Sprintf("A message (%s) "+
+			"to %s waits: the session's input holds unsent text, and a message typed after it would be submitted "+
+			"with it. Open its terminal and submit or clear that text (Clear input); its messages are delivered once "+
+			"the input is empty, or expire.", m.ID, ref)})
+	}
+	if m.FromKind == store.FromSession && m.FromID != target.LaneID {
+		notices = append(notices, store.NewMessage{Address: protocol.AddressLane + m.FromID, ToLaneID: m.FromID,
+			Body: fmt.Sprintf("Your message %s to %s waits: its input holds unsent text, which atcd does not type "+
+				"after. It is delivered once the input is empty, or expires; the owner is told.", m.ID, ref)})
+	}
+	for _, notice := range notices {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
+		if err != nil {
+			return err
+		}
+		notice.FromKind, notice.FromID, notice.SenderSeq, notice.Kind = store.FromSystem, store.SystemActor.ID, seq, store.MsgNotice
+		if _, _, err := tx.CreateMessage(ctx, notice); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.UsageSession) error {

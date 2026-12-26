@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -36,14 +37,44 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 			input := protocol.NewInput("command", "/compact keep the plan", "Enter")
 			input.Command = true
 			err := h.typeInto(t.Context(), term, input)
-			if prompt == "❯" || prompt == "›" {
+			switch {
+			case prompt == "❯":
 				if err != nil || len(chunks) < 2 || strings.Join(chunks, "") != input.Text || strings.Join(keys, ",") != "Enter" {
 					t.Fatalf("typing=%v keys=%v err=%v", chunks, keys, err)
 				}
-			} else if !errors.Is(err, tmux.ErrCommandInput) || len(chunks) > 0 || len(keys) > 0 {
+			case prompt == "›":
+				// A bare Codex prompt is not its slash-command layout: Enter would run whatever a popup highlights.
+				if !errors.Is(err, tmux.ErrCommandInput) || slices.Contains(keys, "Enter") {
+					t.Fatalf("bare Codex prompt: typing=%v keys=%v err=%v", chunks, keys, err)
+				}
+			case !errors.Is(err, tmux.ErrCommandInput) || len(chunks) > 0 || len(keys) > 0:
 				t.Fatalf("dirty input: typing=%v keys=%v err=%v", chunks, keys, err)
 			}
 		})
+	}
+}
+
+// Codex 0.172.0 shows a typed slash command in its popup layout: the highlighted command above the composer, and
+// the metadata line that ends the input. That layout, naming the command typed, gets one Enter.
+func TestCodexCommandFrameNeedsItsPopupLayout(t *testing.T) {
+	const metadata = "\n\n  GPT-6.1-Sol default · ~/example/repo"
+	empty := "\x1b[1m›\x1b[0m \x1b[2mAsk Codex to do anything\x1b[0m" + metadata + "\n  \x1b[1m←\x1b[0m for agents · \x1b[1m?\x1b[0m for shortcuts"
+	var chunks, keys []string
+	term := paneTerm{
+		screen: func(context.Context) (string, error) {
+			if len(chunks) > 0 && len(keys) == 0 {
+				return "\x1b[1;7m› /compact      \x1b[0;7msummarize conversation\x1b[0m\n\n\x1b[1m›\x1b[0m " + strings.Join(chunks, "") + metadata, nil
+			}
+			return empty, nil
+		},
+		typing: func(_ context.Context, text string) error { chunks = append(chunks, text); return nil },
+		keys:   func(_ context.Context, sent ...string) error { keys = append(keys, sent...); return nil },
+	}
+	h := &Handler{cfg: Config{Timing: Timing{EnterDelay: time.Millisecond}}}
+	input := protocol.NewInput("command", "/compact", "Enter")
+	input.Command = true
+	if err := h.typeInto(t.Context(), term, input); err != nil || strings.Join(chunks, "") != "/compact" || strings.Join(keys, ",") != "Enter" {
+		t.Fatalf("typing=%v keys=%v err=%v", chunks, keys, err)
 	}
 }
 
