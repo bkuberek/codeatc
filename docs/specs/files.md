@@ -168,5 +168,3 @@ An SVG sniffs as text and shows as its source. The text viewers fetch `raw`; not
 - `node --test web/app` for the code-span links, the relative markdown links and the viewers' choice; the Files tab at 1440 × 1000 and 390 × 844 in a real browser.
 
 HTML isolation probes retain their results until the browser test reads them, then navigate their own frame only on an explicit test action. Tests wait for the recorded navigation request instead of a delay.
-
-The artifact probe waits for `data-done` in the frame that currently owns the artifact document. Each poll checks both out-of-process targets and the current frame tree; an initial `about:blank` document must not trap the test in a stale DOM query while Chromium moves the artifact to another process.

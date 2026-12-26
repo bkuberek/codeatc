@@ -26,8 +26,6 @@ import (
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/cdproto/page"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/cdproto/target"
 	"github.com/chromedp/chromedp"
 
@@ -437,11 +435,8 @@ func TestAnHTMLArtifactCannotActAsTheOwner(t *testing.T) {
 // frame in a process of its own, else through the page's DOM.
 func (w *world) frameResults(ctx context.Context) map[string]outcome {
 	t := w.t
-	deadline, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
-	tick := time.NewTicker(200 * time.Millisecond)
-	defer tick.Stop()
-	for deadline.Err() == nil {
+	deadline := time.Now().Add(30 * time.Second)
+	for time.Now().Before(deadline) {
 		infos, err := chromedp.Targets(ctx)
 		if err != nil {
 			t.Fatal(err)
@@ -451,38 +446,24 @@ func (w *world) frameResults(ctx context.Context) map[string]outcome {
 				return w.readTarget(ctx, info)
 			}
 		}
-		// Do not wait on a captured ContentDocument: it may still be about:blank,
-		// and Chromium can move the real document to an out-of-process target.
-		// Re-read the frame tree on every poll instead.
-		tree, err := chromedp.Call(ctx, page.GetFrameTree, cdp.Empty{})
-		if err != nil {
-			t.Fatal(err)
+		nodes, err := chromedp.Run(ctx, chromedp.Nodes(chromedp.CSS(`iframe[sandbox="allow-scripts"]`), chromedp.Populate(-1, true)))
+		if err == nil && len(nodes) > 0 && nodes[0].ContentDocument != nil {
+			read, cancel := context.WithTimeout(ctx, 20*time.Second)
+			err := chromedp.Do(read, chromedp.WaitVisible(chromedp.CSS(`body[data-done="1"]`), chromedp.FromNode(nodes[0])))
+			raw := ""
+			if err == nil {
+				raw, err = chromedp.Run(read, chromedp.Text(chromedp.CSS("#results"), chromedp.FromNode(nodes[0])))
+			}
+			cancel()
+			if err == nil {
+				results := decode(t, raw)
+				if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#navigate"), chromedp.FromNode(nodes[0]))); err != nil {
+					t.Fatal(err)
+				}
+				return results
+			}
 		}
-		for _, child := range tree.FrameTree.ChildFrames {
-			if !strings.Contains(child.Frame.URL, protocol.PathArtifactSuffix) {
-				continue
-			}
-			world, err := chromedp.Call(ctx, page.CreateIsolatedWorld, page.CreateIsolatedWorldParams{
-				FrameID: child.Frame.ID, WorldName: "artifact-probe-reader",
-			})
-			if err != nil {
-				continue // The frame may have changed process since GetFrameTree.
-			}
-			inFrame := func(p *runtime.EvaluateParams) { p.ContextID = world.ExecutionContextID }
-			raw, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body?.dataset.done === '1' ? document.querySelector('#results').textContent : ''`, inFrame))
-			if err != nil || raw == "" {
-				continue
-			}
-			results := decode(t, raw)
-			if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](`document.querySelector('#navigate').click()`, inFrame)); err != nil {
-				t.Fatal(err)
-			}
-			return results
-		}
-		select {
-		case <-deadline.Done():
-		case <-tick.C:
-		}
+		time.Sleep(200 * time.Millisecond)
 	}
 	t.Fatal("the probe's frame never reported")
 	return nil

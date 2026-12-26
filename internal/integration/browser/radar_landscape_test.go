@@ -3,13 +3,10 @@
 package browser
 
 import (
-	"context"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/network"
-	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
 )
 
@@ -24,16 +21,6 @@ func TestRadarPhoneLandscape(t *testing.T) {
 			for _, fallback := range []bool{false, true} {
 				t.Run(fmt.Sprintf("%dx%d-%s-fallback-%t", frame.width, frame.height, scheme, fallback), func(t *testing.T) {
 					p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, "phone", scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
-					t.Cleanup(func() {
-						if !t.Failed() {
-							return
-						}
-						ctx, cancel := context.WithTimeout(p.ctx, 2*time.Second)
-						defer cancel()
-						state, err := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({url: location.href, title: document.title, text: document.body?.innerText.slice(0, 2000)})`))
-						t.Logf("page after failure: %s (%v); JavaScript errors: %v", state, err, p.errs())
-						p.shoot("failure")
-					})
 					if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(frame.width, frame.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
 						t.Fatal(err)
 					}
@@ -53,13 +40,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 							p.read(`document.querySelector('.radar-frame').requestFullscreen=undefined; 'ok'`)
 						}
 						p.read(`window.__landscapeRim=null; 'ok'`)
-						// This test measures layout after viewport changes. Activate the
-						// control itself so a relayout between mouse press and release
-						// cannot turn its coordinate click into a click on the canvas.
-						if _, err := chromedp.Run(p.ctx, chromedp.Evaluate[any](`document.querySelector('.radar-full').click()`, func(p *runtime.EvaluateParams) {
-							gesture := true
-							p.UserGesture = &gesture
-						})); err != nil {
+						if err := chromedp.Do(p.ctx, chromedp.Click(`.radar-full`)); err != nil {
 							t.Fatal(err)
 						}
 						p.waitFor(`document.querySelector('.radar-max')`)
