@@ -61,7 +61,7 @@ Error codes, with the status the console answers with:
 | `changed` | The file changed between its check and its open | `400 invalid` |
 | `busy` | 2 reads already in flight on the relay | `409 busy` |
 
-**Limits.** At most 2,000 entries a listing (past that, `more` counts the rest, and a `prefix` narrows it); 10 MiB a file; 2 requests in flight per relay, a request being in flight until `atcd` writes its last frame (its result, its error or its last chunk), so a console that waits for each answer before it asks again is never refused `busy`; 4 `files` relays per machine besides the terminal's and the `work` and `folder` relays (`409 too_many_relays`). An `atcd` that does not name `files` in its manifest's `features` gets no relay: the routes answer `409 files_unsupported`.
+**Limits.** At most 2,000 entries a listing (past that, `more` counts the rest, and a `prefix` narrows it); 10 MiB a file; 2 requests in flight per relay, a request being in flight until its last frame (its result, its error or its last chunk) starts to be written: a last frame waiting behind another write still counts, so a socket that does not drain holds at most 2 answers, and a console that waits for each answer before it asks again is never refused `busy`; 4 `files` relays per machine besides the terminal's and the `work` and `folder` relays (`409 too_many_relays`). An `atcd` that does not name `files` in its manifest's `features` gets no relay: the routes answer `409 files_unsupported`.
 
 ## Confinement
 

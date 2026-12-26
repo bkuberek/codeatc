@@ -272,10 +272,12 @@ func missing(message string) *files.BrowseError {
 
 // Serve answers the requests of one files relay until the socket closes: each roots, list or read frame gets its
 // answer, at most protocol.MaxFilesInFlight at once (busy past that). A request is in flight until its last frame is
-// written: its slot is free before that frame goes, so a console that waits for an answer before it asks again is
-// never refused.
+// being written: its slot is freed once that frame holds the socket, just before the write, so a console that waits
+// for an answer before it asks again is never refused, and a last frame waiting behind a slow write still counts.
 func Serve(ctx context.Context, conn *websocket.Conn, p Project) {
-	s := &server{conn: conn, slots: make(chan struct{}, protocol.MaxFilesInFlight)}
+	s := &server{slots: make(chan struct{}, protocol.MaxFilesInFlight), write: func(ctx context.Context, data []byte) error {
+		return conn.Write(ctx, websocket.MessageText, data)
+	}}
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	for {
@@ -290,24 +292,30 @@ func Serve(ctx context.Context, conn *websocket.Conn, p Project) {
 		if err != nil {
 			continue
 		}
-		reqID := requestID(frame)
-		if reqID == "" {
-			continue
-		}
-		select {
-		case s.slots <- struct{}{}:
-		default:
-			s.send(ctx, protocol.NewErrorFrame(reqID, protocol.CodeBusy, "the machine reads two files for this view already: try again"))
-			continue
-		}
-		done := sync.OnceFunc(func() { <-s.slots })
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			defer done()
-			s.answer(ctx, p, frame, done)
-		}()
+		s.request(ctx, p, frame, &wg)
 	}
+}
+
+// request admits one request and answers it on its own goroutine, or refuses it busy when every slot is taken. The
+// refusal is written before the next request is read, so a socket that does not drain stops the reading too.
+func (s *server) request(ctx context.Context, p Project, frame protocol.Frame, wg *sync.WaitGroup) {
+	reqID := requestID(frame)
+	if reqID == "" {
+		return
+	}
+	select {
+	case s.slots <- struct{}{}:
+	default:
+		s.send(ctx, protocol.NewErrorFrame(reqID, protocol.CodeBusy, "the machine reads two files for this view already: try again"))
+		return
+	}
+	done := sync.OnceFunc(func() { <-s.slots })
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer done()
+		s.answer(ctx, p, frame, done)
+	}()
 }
 
 func requestID(f protocol.Frame) string {
@@ -322,14 +330,16 @@ func requestID(f protocol.Frame) string {
 	return ""
 }
 
-// server is one relay's socket.
+// server is one relay's socket: write sends one text message on it. waiting, nil but in tests, is called as a frame
+// starts waiting for the socket.
 type server struct {
-	conn    *websocket.Conn
+	write   func(ctx context.Context, data []byte) error
+	waiting func(frame protocol.Frame)
 	slots   chan struct{}
 	writeMu sync.Mutex
 }
 
-// answer answers one request, and calls done before it sends the request's last frame.
+// answer answers one request, and has done called as the request's last frame is written.
 func (s *server) answer(ctx context.Context, p Project, frame protocol.Frame, done func()) {
 	switch f := frame.(type) {
 	case protocol.Roots:
@@ -377,10 +387,12 @@ func (s *server) file(ctx context.Context, done func(), reqID, name string, data
 	for seq := 0; ; seq++ {
 		n := min(len(data), protocol.FileChunkBytes)
 		last := n == len(data)
+		chunk := protocol.FileChunk{Type: protocol.FrameFileChunk, ReqID: reqID, Seq: seq, Data: data[:n], Last: last}
 		if last {
-			done()
+			s.last(ctx, done, chunk)
+			return
 		}
-		if !s.send(ctx, protocol.FileChunk{Type: protocol.FrameFileChunk, ReqID: reqID, Seq: seq, Data: data[:n], Last: last}) || last {
+		if !s.send(ctx, chunk) {
 			return
 		}
 		data = data[n:]
@@ -397,24 +409,35 @@ func (s *server) fail(ctx context.Context, done func(), reqID string, err error)
 	s.last(ctx, done, protocol.NewErrorFrame(reqID, protocol.CodeInvalid, "the request failed"))
 }
 
-// last frees the request's slot, then sends its last frame.
+// last sends a request's last frame, and frees the request's slot once the frame holds the socket, just before it is
+// written: a last frame waiting behind another write keeps its slot.
 func (s *server) last(ctx context.Context, done func(), frame protocol.Frame) bool {
-	done()
-	return s.send(ctx, frame)
+	return s.writeFrame(ctx, frame, done)
 }
 
 // send writes one frame, and says whether it went.
 func (s *server) send(ctx context.Context, frame protocol.Frame) bool {
+	return s.writeFrame(ctx, frame, nil)
+}
+
+// writeFrame writes one frame, one at a time, calling holding (when set) once the frame holds the socket.
+func (s *server) writeFrame(ctx context.Context, frame protocol.Frame, holding func()) bool {
 	data, err := protocol.EncodeFrame(frame)
 	if err != nil {
 		slog.Default().Warn("a files frame does not validate", "type", frame.FrameType(), "error", err)
 		return false
 	}
+	if s.waiting != nil {
+		s.waiting(frame)
+	}
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
+	if holding != nil {
+		holding()
+	}
 	wctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	return s.conn.Write(wctx, websocket.MessageText, data) == nil
+	return s.write(wctx, data) == nil
 }
 
 // Worktrees lists the worktrees of a checkout from its Git metadata, read as files (files.md, "Roots"): each

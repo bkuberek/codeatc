@@ -122,7 +122,21 @@ while IFS=$'\t' read -r dir pkgtags pattern; do
 	started=$(date +%s)
 	if (cd "$dir" && ${pin[@]+"${pin[@]}"} "$binary" -test.run "$pattern" -test.count "$count" -test.timeout "$timeout" -test.v) >"$log" 2>&1; then
 		passed=$(grep -c -- '^--- PASS' "$log" || true)
-		echo "stress: passed, $passed test runs in $(($(date +%s) - started)) s"
+		skipped=$(grep -c -- '^--- SKIP' "$log" || true)
+		if [ "$skipped" -gt 0 ]; then
+			echo "stress: warning: $skipped test runs were skipped:"
+			grep -E -- '^--- SKIP' "$log" | sed 's/ (.*//' | sort | uniq -c || true
+			# Go prints a test's skip reason before its --- SKIP line.
+			grep -E -B 1 -m 1 -- '^--- SKIP' "$log" | head -n 1 || true
+		fi
+		if [ "$passed" -eq 0 ]; then
+			# A gate that ran nothing proves nothing: a pattern that matches no test, or tests that all skip.
+			failed=1
+			keep=1
+			echo "stress: FAILED: no test ran and passed for $pattern"
+		else
+			echo "stress: passed, $passed test runs in $(($(date +%s) - started)) s"
+		fi
 	else
 		failed=1
 		keep=1
