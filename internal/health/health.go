@@ -193,7 +193,7 @@ func unknownReason(in Input) (Reason, bool) {
 		return unknown(CodeRevoked, "The machine is revoked.")
 	case in.Status != StatusReachable:
 		return unknown(CodeUnreachable, "No heartbeat for 30 seconds.")
-	case in.Report == nil || (in.Report.Machine.Cores == 0 && in.Report.Machine.MemoryTotalBytes == 0):
+	case in.Report == nil:
 		return unknown(CodeNoReport, "No report from atcd yet.")
 	case in.ReportedAt == nil || in.Now-*in.ReportedAt > protocol.MachineStaleAfter.Milliseconds():
 		return unknown(CodeReportStale, "The newest report is more than 30 seconds old.")

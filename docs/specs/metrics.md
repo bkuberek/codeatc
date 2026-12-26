@@ -535,7 +535,7 @@ Which directories the disks are, and the rules of each field, are in [worker-pro
 
 A machine's health is one of four states:
 
-- **`unknown`** when the console cannot tell: the machine is revoked; it is `unreachable` (no heartbeat for 30 seconds, `protocol.MachineStaleAfter`, the rule of [worker-protocol.md](./worker-protocol.md#heartbeat)); it has no report; or its report is older than those 30 seconds by the console's clock (`reported_at`). The state then has one reason, which says which, and no rule is evaluated.
+- **`unknown`** when the console cannot tell: the machine is revoked; it is `unreachable` (no heartbeat for 30 seconds, `protocol.MachineStaleAfter`, the rule of [worker-protocol.md](./worker-protocol.md#heartbeat)); it has no report at all (a report that lacks some readings is a report: each rule that needs an absent reading is left out); or its report is older than those 30 seconds by the console's clock (`reported_at`). The state then has one reason, which says which, and no rule is evaluated.
 - **`critical`** when at least one reason is critical.
 - **`warning`** when at least one reason is a warning and none is critical.
 - **`ok`** when no rule finds a reason.
@@ -587,7 +587,7 @@ Shares have one decimal, load per core two and the load one, and sizes are GiB w
 
 ### Tests of machine health
 
-- **`atcd`, parsing,** against fixtures in `internal/daemon/testdata/resources/`: `/proc/stat` twice (the CPU share between them, none from the first alone, none when the total did not move), `/proc/meminfo` with and without swap, each `/proc/pressure` file (the `some` line's `avg10` and `avg60`, never the `full` line), `/proc/uptime`, and macOS's `top` output (the second `CPU usage:` line) and `vm.swapusage` and `kern.boottime` as the bytes `sysctl` gives. A missing pressure file leaves that resource's pressures absent and the others present.
+- **`atcd`, parsing,** against fixtures in `internal/daemon/testdata/resources/`: `/proc/stat` twice (the CPU share between them, none from the first alone, none when the total did not move), `/proc/meminfo` with and without swap, each `/proc/pressure` file (the `some` line's `avg10` and `avg60`, never the `full` line), `/proc/uptime`, and macOS's `top` output (the second `CPU usage:` line), and `vm.loadavg` and `vm.swapusage` as the bytes `sysctl` gives. `kern.boottime` is read as a `timeval` by the system call and has no parser of its own, so it has no fixture. A missing pressure file leaves that resource's pressures absent and the others present.
 - **`atcd`, disks,** against real directories in the test's temporary directory and a fake filesystem probe: a home that holds the worktree root and every checkout is one volume with three roles; a probe that gives another device makes another volume, in order; a missing path is skipped; the ninth device is left out; a probe that blocks makes the report carry the last finished volumes, and no second disk part starts while it blocks.
 - **Protocol:** the heartbeat example of worker-protocol.md, with every reading, round-trips; a report without them validates and decodes with each one absent; a `cpu_used_pct` of 100.1 or a pressure of -1 does not validate.
 - **Ring:** as [Tests of the stats panels](#tests-of-the-stats-panels) says; `LatestResourceSamples` answers only the minutes asked for.

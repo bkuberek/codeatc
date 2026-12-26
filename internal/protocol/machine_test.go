@@ -72,3 +72,26 @@ func TestReadingsOutOfRangeDoNotValidate(t *testing.T) {
 		})
 	}
 }
+
+func TestAReportHoldsAtMostEightVolumes(t *testing.T) {
+	for _, tt := range []struct {
+		count int
+		ok    bool
+	}{{0, true}, {protocol.MaxVolumes, true}, {protocol.MaxVolumes + 1, false}} {
+		report := protocol.ResourceReport{Machine: protocol.MachineReport{
+			MachineLoad: protocol.MachineLoad{MemoryPressure: protocol.PressureNormal},
+		}}
+		for i := range tt.count {
+			report.Machine.Volumes = append(report.Machine.Volumes, protocol.Volume{
+				Path: "/home/user/v" + string(rune('a'+i)), Roles: []string{protocol.VolumeRoleProjects}, FreeBytes: 1, TotalBytes: 2,
+			})
+		}
+		err := report.Validate()
+		if (err == nil) != tt.ok {
+			t.Errorf("%d volumes: Validate = %v, want ok=%v", tt.count, err, tt.ok)
+		}
+	}
+	if protocol.MaxVolumes != 8 {
+		t.Errorf("MaxVolumes = %d, worker-protocol.md says 8", protocol.MaxVolumes)
+	}
+}

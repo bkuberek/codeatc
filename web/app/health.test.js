@@ -67,7 +67,7 @@ test('the tiles of a Linux machine say what the spec says', () => {
   assert.deepEqual(texts(t.load), ['Load', '0.12 per core', 'load 2.4 · 1.9 · 1.5']);
   assert.deepEqual(texts(t.memory), ['Memory', '40% used', '38.4 GiB available of 64.0 GiB']);
   assert.deepEqual(texts(t.swap), ['Swap', '3% used', '256.0 MiB of 8.0 GiB']);
-  assert.deepEqual(texts(t.pressure), ['Pressure', '0.1%', 'cpu 1.8% · io 0.6% over 1 min']);
+  assert.deepEqual(texts(t.pressure), ['Pressure', '0.1% memory', 'cpu 1.8% · io 0.6% over 1 min']);
   assert.deepEqual(texts(t['disk:/home/user']), ['Disk · home, worktrees', '81% free', D.formatValue(812e9, 'bytes') + ' free of ' + D.formatValue(1000e9, 'bytes')]);
   assert.equal(t['disk:/home/user'].title, '/home/user');
   assert.deepEqual(texts(t.uptime), ['Uptime', '12 d 0 h', '']);
@@ -98,6 +98,46 @@ test('a Linux machine without pressure files shows the level', () => {
   const m = mac();
   m.os = 'linux';
   assert.deepEqual(texts(byKey(X.tiles(m)).pressure), ['Pressure', 'normal', 'memory level']);
+});
+
+test('a swap whose usage is absent or null is a dash, never 0% used', () => {
+  [undefined, null].forEach((used) => {
+    const m = linux();
+    m.report.machine.swap_used_bytes = used;
+    assert.deepEqual(texts(byKey(X.tiles(m)).swap), ['Swap', '—', 'not reported'], String(used));
+  });
+  const m = linux();
+  m.report.machine.swap_used_bytes = 0;
+  assert.deepEqual(texts(byKey(X.tiles(m)).swap), ['Swap', '0% used', '0.0 MiB of 8.0 GiB']);
+});
+
+// withPressure is a Linux machine whose report holds only the pressures given (avg60 of memory, cpu and io).
+function withPressure(memory, cpu, io) {
+  const m = linux();
+  const mc = m.report.machine;
+  ['memory_pressure_some_avg60', 'cpu_pressure_some_avg60', 'io_pressure_some_avg60'].forEach((k) => delete mc[k]);
+  if (memory !== undefined) mc.memory_pressure_some_avg60 = memory;
+  if (cpu !== undefined) mc.cpu_pressure_some_avg60 = cpu;
+  if (io !== undefined) mc.io_pressure_some_avg60 = io;
+  return byKey(X.tiles(m)).pressure;
+}
+
+test('the Pressure tile shows each resource that is reported, on its own', () => {
+  assert.deepEqual(texts(withPressure(2.5)), ['Pressure', '2.5% memory', 'over 1 min']);
+  assert.deepEqual(texts(withPressure(0.1, 1.8, 0.6)), ['Pressure', '0.1% memory', 'cpu 1.8% · io 0.6% over 1 min']);
+  assert.deepEqual(texts(withPressure(undefined, 12, 8)), ['Pressure', '12.0% cpu', 'io 8.0% over 1 min']);
+  assert.deepEqual(texts(withPressure(undefined, undefined, 8)), ['Pressure', '8.0% io', 'over 1 min']);
+  assert.deepEqual(texts(withPressure(undefined, 12)), ['Pressure', '12.0% cpu', 'over 1 min']);
+  assert.deepEqual(texts(withPressure(null, 0, null)), ['Pressure', '0.0% cpu', 'over 1 min'], 'zero is a measurement, null is none');
+});
+
+test('the Pressure tile with no pressure shows the level, or says it is not reported', () => {
+  assert.deepEqual(texts(withPressure()), ['Pressure', 'normal', 'memory level']);
+  const m = linux();
+  const mc = m.report.machine;
+  ['memory_pressure_some_avg60', 'cpu_pressure_some_avg60', 'io_pressure_some_avg60'].forEach((k) => delete mc[k]);
+  mc.memory_pressure = 'unknown';
+  assert.deepEqual(texts(byKey(X.tiles(m)).pressure), ['Pressure', '—', 'not reported']);
 });
 
 test('a reading an older atcd lacks is a dash, never a zero', () => {

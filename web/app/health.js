@@ -89,14 +89,15 @@
     var swapTitle = machine.os === 'darwin' ? DARWIN_SWAP : '';
     if (!present(mc.swap_total_bytes)) out.push(absent('swap', 'Swap', 'swap', swapTitle));
     else if (!(mc.swap_total_bytes > 0)) out.push(tile('swap', 'Swap', 'swap', 'none', 'no swap', swapTitle));
-    else out.push(tile('swap', 'Swap', 'swap', Math.round(100 * (mc.swap_used_bytes || 0) / mc.swap_total_bytes) + '% used',
-      bytes(mc.swap_used_bytes || 0) + ' of ' + bytes(mc.swap_total_bytes), swapTitle));
+    else if (!present(mc.swap_used_bytes)) out.push(absent('swap', 'Swap', 'swap', swapTitle));
+    else out.push(tile('swap', 'Swap', 'swap', Math.round(100 * mc.swap_used_bytes / mc.swap_total_bytes) + '% used',
+      bytes(mc.swap_used_bytes) + ' of ' + bytes(mc.swap_total_bytes), swapTitle));
 
-    if (present(mc.memory_pressure_some_avg60)) {
-      var parts = [];
-      if (present(mc.cpu_pressure_some_avg60)) parts.push('cpu ' + firstDecimal(mc.cpu_pressure_some_avg60) + '%');
-      if (present(mc.io_pressure_some_avg60)) parts.push('io ' + firstDecimal(mc.io_pressure_some_avg60) + '%');
-      out.push(tile('pressure', 'Pressure', 'pressure', firstDecimal(mc.memory_pressure_some_avg60) + '%', parts.length ? parts.join(' · ') + ' over 1 min' : ''));
+    var stalls = [['memory', mc.memory_pressure_some_avg60], ['cpu', mc.cpu_pressure_some_avg60], ['io', mc.io_pressure_some_avg60]]
+      .filter(function (s) { return present(s[1]); });
+    if (stalls.length) {
+      var rest = stalls.slice(1).map(function (s) { return s[0] + ' ' + firstDecimal(s[1]) + '%'; }).join(' · ');
+      out.push(tile('pressure', 'Pressure', 'pressure', firstDecimal(stalls[0][1]) + '% ' + stalls[0][0], (rest ? rest + ' ' : '') + 'over 1 min'));
     } else if (mc.memory_pressure && mc.memory_pressure !== 'unknown') {
       out.push(tile('pressure', 'Pressure', 'pressure', mc.memory_pressure, machine.os === 'darwin' ? 'macOS memory level' : 'memory level'));
     } else {
@@ -184,7 +185,7 @@
   function setValue(node, text) {
     if (node.textContent === text) return;
     U.clear(node);
-    var m = /^(.+?)( (?:per core|used|free))$/.exec(text);
+    var m = /^(.+?)( (?:per core|used|free|memory|cpu|io))$/.exec(text);
     if (!m) { node.textContent = text; return; }
     node.appendChild(h('span', { class: 'stat-main', text: m[1] }));
     node.appendChild(h('span', { class: 'stat-of', text: m[2] }));

@@ -167,9 +167,13 @@ func TestEvaluate(t *testing.T) {
 		{"unreachable", with(func(in *health.Input) { in.Status = health.StatusUnreachable }), "unknown", []string{"unreachable"}},
 		{"revoked and unreachable", with(func(in *health.Input) { in.Status = health.StatusRevoked; in.ReportedAt = nil }), "unknown", []string{"revoked"}},
 		{"no report", with(func(in *health.Input) { in.Report, in.ReportedAt = nil, nil }), "unknown", []string{"no_report"}},
-		{"report without cores and memory", with(func(in *health.Input) {
+		{"report without cores and memory is a report", with(func(in *health.Input) {
 			machine(in).Cores, machine(in).MemoryTotalBytes = 0, 0
-		}), "unknown", []string{"no_report"}},
+		}), "ok", []string{}},
+		{"report without cores and memory, with a failing disk", with(func(in *health.Input) {
+			machine(in).Cores, machine(in).MemoryTotalBytes, machine(in).MemoryAvailableBytes = 0, 0, 0
+			machine(in).Volumes[0].FreeBytes = 10
+		}), "critical", []string{"disk_free_low"}},
 		{"report never dated", with(func(in *health.Input) { in.ReportedAt = nil }), "unknown", []string{"report_stale"}},
 		{"report 30,001 ms old", with(func(in *health.Input) { in.ReportedAt = n(now - 30_001) }), "unknown", []string{"report_stale"}},
 		{"report 30,000 ms old", with(func(in *health.Input) { in.ReportedAt = n(now - 30_000) }), "ok", []string{}},
@@ -208,6 +212,24 @@ func TestEvaluate(t *testing.T) {
 				t.Fatal("reasons is nil: it is [] while ok")
 			}
 		})
+	}
+}
+
+func TestAPartialReportStillEvaluatesItsOwnReadings(t *testing.T) {
+	in := with(func(in *health.Input) {
+		m := machine(in)
+		m.Cores, m.MemoryTotalBytes, m.MemoryAvailableBytes = 0, 0, 0
+		m.Volumes = []protocol.Volume{disk("/home/user", 10)}
+	})
+	got := health.Evaluate(in)
+	if got.State != health.StateCritical || len(got.Reasons) != 1 {
+		t.Fatalf("health = %s %+v, want critical with the disk reason", got.State, got.Reasons)
+	}
+	if r := got.Reasons[0]; r.Code != health.CodeDiskFreeLow || r.Path != "/home/user" {
+		t.Fatalf("reason = %+v, want disk_free_low at /home/user", r)
+	}
+	if got.Readings.DiskFreePctMin == nil || *got.Readings.DiskFreePctMin != 1 || got.Readings.LoadPerCore != nil || got.Readings.MemoryUsedPct != nil {
+		t.Fatalf("readings = %+v, want the disk only", got.Readings)
 	}
 }
 

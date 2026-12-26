@@ -371,10 +371,13 @@ type MachineReport struct {
 	Volumes []Volume `json:"volumes"`
 }
 
-// Validate checks the load and memory part and the readings.
+// Validate checks the load and memory part, the readings and the number of volumes.
 func (m MachineReport) Validate() error {
 	if err := m.MachineLoad.Validate(); err != nil {
 		return err
+	}
+	if len(m.Volumes) > MaxVolumes {
+		return fmt.Errorf("volumes holds at most %d", MaxVolumes)
 	}
 	return m.MachineReadings.Validate()
 }
