@@ -366,6 +366,23 @@ func (q *Queries) atomic(ctx context.Context, fn func(q *Queries) error) error {
 	})
 }
 
+// serialized holds SQLite's writer slot without opening a transaction. A
+// transaction scope already owns the slot; Postgres needs no admission here.
+func (q *Queries) serialized(ctx context.Context, fn func() error) error {
+	if !q.inScope && q.begin.writer != nil {
+		select {
+		case q.begin.writer <- struct{}{}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		defer func() { <-q.begin.writer }()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return fn()
+}
+
 // nowMs is the console clock in UTC epoch milliseconds.
 func (q *Queries) nowMs() int64 { return q.now().UnixMilli() }
 
