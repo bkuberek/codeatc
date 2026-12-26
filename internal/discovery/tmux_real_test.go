@@ -71,12 +71,12 @@ func newTmuxEnv(t *testing.T) *tmuxEnv {
 		t.Fatal(err)
 	}
 	env := &tmuxEnv{t: t, base: base, uid: os.Getuid()}
-	t.Cleanup(func() {
-		for _, name := range []string{"labtest", "codeatc"} {
-			tmuxtest.Stop(t, tmuxtest.Socket(base, name))
-		}
-		_ = os.RemoveAll(base)
-	})
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	// Own stops each server before the directory goes, and its watchdog stops it when a killed test binary runs
+	// no cleanup at all.
+	for _, name := range []string{"labtest", "codeatc"} {
+		tmuxtest.Own(t, tmuxtest.Socket(base, name))
+	}
 	return env
 }
 

@@ -7,8 +7,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/discovery/proc"
 )
@@ -128,4 +131,194 @@ func TestNewSocketFitsLongTestNamesAndIsRemoved(t *testing.T) {
 			t.Fatalf("socket remains: %v", err)
 		}
 	})
+}
+
+// Observed on Linux on December 25, 2026: an integration run that did not finish left its test tmux servers, with
+// fake agents in their panes, running for days, because a killed test binary runs no cleanup. A test process that
+// exits without its cleanup still leaves no server, pane process or socket behind: Own's watchdog removes them, and
+// WatchDir's removes the servers of a tmux directory whose socket names the code under test chose.
+func TestAServerOutlivesNoTestProcessThatExitsWithoutCleanup(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	for _, mode := range []string{"own", "dir"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			socket := filepath.Join(dir, "server")
+			if mode == "dir" {
+				socket = Socket(dir, "example")
+				if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The parent owns the socket too, so that a failing watchdog leaves nothing behind.
+			Own(t, socket)
+			paneFile := filepath.Join(t.TempDir(), "pane")
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(binary, "-test.run=^TestExitWithoutCleanupHelper$")
+			cmd.Env = append(os.Environ(), "ATC_TEST_SOCKET="+socket, "ATC_TEST_PANE_FILE="+paneFile, "ATC_TEST_WATCH_MODE="+mode, "ATC_TEST_TMUX_DIR="+dir)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("child: %v %s", err, out)
+			}
+			raw, err := os.ReadFile(paneFile)
+			if err != nil {
+				t.Fatalf("the child named no pane process: %v", err)
+			}
+			pane, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				_, statErr := os.Lstat(socket)
+				server := exec.Command("tmux", "-S", socket, "list-sessions").Run() == nil
+				alive := syscall.Kill(pane, 0) == nil && !zombie(pane)
+				if os.IsNotExist(statErr) && !server && !alive {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("after the test process exited: socket %v, server %v, pane process %d alive %v", statErr, server, pane, alive)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
+	}
+}
+
+// zombie says a process has exited and waits to be reaped (Linux); elsewhere it says false.
+func zombie(pid int) bool {
+	raw, err := os.ReadFile(filepath.Join("/proc", strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return false
+	}
+	st, err := proc.ParseStat(string(raw))
+	return err == nil && st.Exited()
+}
+
+func TestExitWithoutCleanupHelper(t *testing.T) {
+	socket, paneFile := os.Getenv("ATC_TEST_SOCKET"), os.Getenv("ATC_TEST_PANE_FILE")
+	if socket == "" || paneFile == "" {
+		return
+	}
+	if os.Getenv("ATC_TEST_WATCH_MODE") == "dir" {
+		WatchDir(t, os.Getenv("ATC_TEST_TMUX_DIR"))
+	} else {
+		Own(t, socket)
+	}
+	if out, err := exec.Command("tmux", "-f", "/dev/null", "-S", socket, "new-session", "-d", "sh", "-c", "trap '' HUP TERM; sleep 300").CombinedOutput(); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	out, err := exec.Command("tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_pid}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(paneFile, out, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// As a killed test binary does: no cleanup runs.
+	os.Exit(0)
+}
+
+// reusedSource reports, at the first read of the table, that a pane's descendant has the PID of an unrelated process
+// with another start time: the descendant the stop captured exited between the capture and the kill, and its PID was
+// given to the unrelated process.
+type reusedSource struct {
+	proc.Source
+	parent, reused int
+	reads          int
+}
+
+func (s *reusedSource) Table(ctx context.Context) (*proc.Table, error) {
+	table, err := s.Source.Table(ctx)
+	if err != nil {
+		return nil, err
+	}
+	s.reads++
+	if s.reads > 1 {
+		return table, nil
+	}
+	live, ok := table.Get(s.reused)
+	if !ok {
+		return table, nil
+	}
+	captured := live
+	captured.PPID, captured.Start = s.parent, live.Start.Add(-time.Hour)
+	return proc.NewTable(append(table.All(), captured)), nil
+}
+
+// A stop, Stop's or the watchdog's, kills a captured process only while its PID still has the start time it had when
+// captured: a PID reused meanwhile belongs to another process, which is never signaled.
+func TestAStopNeverSignalsAReusedPID(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	socket := filepath.Join(t.TempDir(), "server")
+	Own(t, socket)
+	if out, err := exec.Command("tmux", "-f", "/dev/null", "-S", socket, "new-session", "-d", "sleep", "300").CombinedOutput(); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	out, err := exec.Command("tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_pid}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unrelated := exec.Command("sleep", "300")
+	if err := unrelated.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = unrelated.Process.Kill()
+		_ = unrelated.Wait()
+	})
+	source := &reusedSource{Source: proc.System(), parent: pane, reused: unrelated.Process.Pid}
+	stopSocket(socket, source, t.Errorf)
+	if source.reads < 2 {
+		t.Fatalf("the stop read the table %d times", source.reads)
+	}
+	if syscall.Kill(unrelated.Process.Pid, 0) != nil || zombie(unrelated.Process.Pid) {
+		t.Fatal("the stop killed a process that reused a captured PID")
+	}
+	if exec.Command("tmux", "-S", socket, "list-sessions").Run() == nil {
+		t.Fatal("the server survived the stop")
+	}
+}
+
+// Every process in a test's tmux server carries the test-run marker, whatever runs there, so production discovery
+// never reports an agent a test left behind as a session of a real project.
+func TestATestServersPanesCarryTheTestRunMarker(t *testing.T) {
+	if _, err := exec.LookPath("tmux"); err != nil {
+		t.Skip("tmux unavailable")
+	}
+	socket := filepath.Join(t.TempDir(), "server")
+	Own(t, socket)
+	if out, err := exec.Command("tmux", "-f", "/dev/null", "-S", socket, "new-session", "-d", "sleep", "300").CombinedOutput(); err != nil {
+		t.Fatalf("start: %v %s", err, out)
+	}
+	if out, err := exec.Command("tmux", "-S", socket, "show-environment", "-g", proc.TestProcessEnv).Output(); err != nil ||
+		strings.TrimSpace(string(out)) != proc.TestProcessEnv+"=1" {
+		t.Fatalf("the server's environment has %q, %v", out, err)
+	}
+	out, err := exec.Command("tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_pid}").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pane, err := strconv.Atoi(strings.TrimSpace(string(out)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker, ok := proc.System().(interface {
+		TestProcess(context.Context, int) (bool, error)
+	})
+	if !ok {
+		t.Skip("this platform's process source reads no environment")
+	}
+	if test, err := marker.TestProcess(t.Context(), pane); err != nil || !test {
+		t.Fatalf("the pane process is a test process: %v, %v", test, err)
+	}
 }

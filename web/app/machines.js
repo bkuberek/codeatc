@@ -144,6 +144,9 @@
     var healthHost = h('div');
     var health = null;
     body.appendChild(healthHost);
+    // The Subscriptions panel is built once, after Details, and reads its own data on each refresh of the page.
+    var accounts = null;
+    var accountsHost = h('div');
     body.appendChild(rows);
     body.appendChild(statsHost);
     body.appendChild(reportPanel);
@@ -209,6 +212,10 @@
           ['Joined', U.clock(m.created_at)],
           ['Revoked', m.revoked_at ? U.clock(m.revoked_at) : ''],
         ])));
+        if (m.status !== 'revoked') {
+          if (!accounts) { accounts = root.LabAccounts.panel(m); accountsHost.appendChild(accounts.node); } else accounts.update();
+          rows.appendChild(accountsHost);
+        }
         var queued = root.LabLaunch.queuePanel(r[5].entries, load);
         if (queued) rows.appendChild(queued);
         rows.appendChild(terminalPanel(m, r[3].terminals, load));
@@ -232,7 +239,7 @@
       });
     }
     load();
-    var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.', 'launch.'], every: 30000 }, load);
+    var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.', 'launch.', 'provider.'], every: 30000 }, load);
     return function () { stop(); if (stats) stats.stop(); if (health) health.stop(); };
   }
 

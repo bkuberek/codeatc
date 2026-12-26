@@ -28,6 +28,9 @@ type EventSpec struct {
 	Generation int
 	// Data is the typed payload of the type, from internal/protocol.
 	Data any
+	// ID is the event's ID when the producer chose one, a ULID, so that emitting the same event again journals it
+	// once. Empty means a new ID.
+	ID string
 }
 
 // Queue is the front of the journal: it validates an event, numbers it by journaling it, and wakes the
@@ -67,8 +70,12 @@ func (q *Queue) Emit(ctx context.Context, spec EventSpec) (protocol.Event, error
 		at = q.now()
 	}
 	// Check the event as the console will, with a placeholder for what the journal assigns.
+	id := spec.ID
+	if id == "" {
+		id = protocol.NewULID()
+	}
 	probe := protocol.Event{
-		Seq: 1, ID: protocol.NewULID(), Type: spec.Type, OccurredAt: at.UnixMilli(),
+		Seq: 1, ID: id, Type: spec.Type, OccurredAt: at.UnixMilli(),
 		LaneID: protocol.NullString(spec.LaneID), Generation: spec.Generation, Data: data,
 	}
 	if err := probe.ValidateUpload(); err != nil {
@@ -76,7 +83,7 @@ func (q *Queue) Emit(ctx context.Context, spec EventSpec) (protocol.Event, error
 	}
 	event, err := q.journal.Append(ctx, journal.Entry{
 		Type: spec.Type, OccurredAt: probe.OccurredAt, LaneID: spec.LaneID, Generation: spec.Generation,
-		Data: data, Epoch: q.epoch.Load(),
+		Data: data, Epoch: q.epoch.Load(), ID: spec.ID,
 	})
 	if err != nil {
 		return protocol.Event{}, err

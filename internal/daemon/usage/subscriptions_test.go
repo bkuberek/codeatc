@@ -37,6 +37,23 @@ func TestSubscriptionFingerprintsSeparateConsolesProvidersAndOrganizations(t *te
 	}
 }
 
+// Detection reads Claude Code's metadata where the agents' environment puts it: under CLAUDE_CONFIG_DIR, not ~/.claude.
+func TestClaudeMetadataIsReadUnderTheAgentsConfigDir(t *testing.T) {
+	home, root := t.TempDir(), t.TempDir()
+	data := `{"claudeAiOauth":{"accountUuid":"account-gamma","organizationUuid":"","subscriptionType":"pro"}}`
+	if err := os.WriteFile(filepath.Join(root, ".credentials.json"), []byte(data), 0600); err != nil {
+		t.Fatal(err)
+	}
+	secret := strings.Repeat("ab", 32)
+	if sub := readClaudeSubscription(home, nil, secret); sub.SubscriptionKey != "" {
+		t.Fatal("the default root holds no sign-in, but one was detected")
+	}
+	sub := readClaudeSubscription(home, []string{"CLAUDE_CONFIG_DIR=" + root}, secret)
+	if sub.SubscriptionKey == "" || sub.PlanType != "pro" {
+		t.Fatal("the agents' root was not read")
+	}
+}
+
 func TestClaudeMetadataStaysLocalAndCodexNeedsTheReadingAccount(t *testing.T) {
 	home := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(home, ".claude"), 0700); err != nil {
@@ -47,7 +64,7 @@ func TestClaudeMetadataStaysLocalAndCodexNeedsTheReadingAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Repeat("ab", 32)
-	sub := readClaudeSubscription(home, secret)
+	sub := readClaudeSubscription(home, nil, secret)
 	if sub.SubscriptionKey == "" || sub.PlanType != "max" {
 		t.Fatal("metadata was not detected")
 	}

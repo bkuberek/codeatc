@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -26,6 +27,46 @@ func EmptyCommandPrompt(screen string) bool {
 	return ok && input == ""
 }
 
+// InputHasText says the screen shows a recognized Claude Code or Codex input holding unsent text: a message typed
+// into it would join that text, and Enter would submit both. An unrecognized screen says nothing either way.
+func InputHasText(screen string) bool {
+	if input, ok := commandInput(screen); ok {
+		return input != ""
+	}
+	// A composer scrolled past its frame cannot be read whole, but it is recognized and holds text.
+	return commandScrolledFrame(screen)
+}
+
+// commandScrolledFrame recognizes a Claude Code composer taller than its frame, whichever way it scrolled: rows
+// between two rules, the first of them possibly the ❯ row and the others indented, with "↑ N more" on the upper
+// rule or "↓ N more" on the lower one, which is the last rule, above an idle footer.
+func commandScrolledFrame(view string) bool {
+	if commandRunning(view) || commandHistorySearch(view) || !commandIdleFooter(view) {
+		return false
+	}
+	lines := strings.Split(view, "\n")
+	lower := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if commandRule(lines[i]) {
+			lower = i
+			break
+		}
+	}
+	upper := lower - 1
+	for upper >= 0 && !commandRule(lines[upper]) {
+		plain := commandANSI.ReplaceAllString(lines[upper], "")
+		marker := strings.HasPrefix(plain, "❯") && (upper == 0 || commandRule(lines[upper-1]))
+		if !marker && !strings.HasPrefix(commandPromptText(lines[upper]), commandIndent) && strings.TrimSpace(plain) != "" {
+			return false
+		}
+		upper--
+	}
+	if upper < 0 || upper == lower-1 {
+		return false
+	}
+	return commandScrollRule(lines[upper]) || commandScrollRule(lines[lower])
+}
+
 var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:[m]s|s|m|h)(?:[[:space:]]|$)`)
 
 var commandNormalMode = regexp.MustCompile(`(?m)(?:^|[[:space:]])(?:-- NORMAL --|\[NORMAL\]|NORMAL)(?:$|[[:space:]])`)
@@ -37,9 +78,27 @@ func commandRule(line string) bool {
 
 // commandInput retains spaces in drafts, but removes the one separator after the
 // prompt and terminal padding. Wrapped rows are joined; truncated input fails closed.
+// lines holds the input rows as captured: the first after the prompt's separator,
+// the rest with the composer's continuation indent.
 type commandDraft struct {
-	text string
-	rows int
+	text   string
+	rows   int
+	lines  []string
+	marker string
+}
+
+// commandIndent is the continuation indent of a wrapped Claude Code or Codex input
+// row: the composer lines its rows up under the text after the two-column prompt.
+const commandIndent = "  "
+
+// commandScrollMark is how Claude Code marks a composer taller than its frame: the
+// upper rule reads "↑ N more" while rows are scrolled out above it, and a lower rule
+// reads "↓ N more" while rows are below the visible ones.
+var commandScrollMark = regexp.MustCompile(`([↑↓]) ([0-9]+) more`)
+
+func commandScrollRule(line string) bool {
+	line = commandANSI.ReplaceAllString(line, "")
+	return commandRule(line) && commandScrollMark.MatchString(line)
 }
 
 func commandInput(screen string) (string, bool) {
@@ -59,6 +118,11 @@ func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 	}
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
+		// A scrolled composer hides part of its input, and any prompt above it is
+		// conversation: the input cannot be read.
+		if commandScrollRule(lines[i]) {
+			return commandDraft{}, false
+		}
 		line := commandANSI.ReplaceAllString(lines[i], "")
 		for _, marker := range []string{"❯", "›"} {
 			if !strings.HasPrefix(line, marker) {
@@ -110,6 +174,7 @@ func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 			}
 			var input strings.Builder
 			input.WriteString(first)
+			rows := []string{first}
 			for _, following := range lines[i+1 : end] {
 				if commandRule(following) {
 					break
@@ -117,9 +182,11 @@ func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 				if framed {
 					input.WriteByte('\n')
 				}
-				input.WriteString(commandPromptText(following))
+				row := commandPromptText(following)
+				input.WriteString(row)
+				rows = append(rows, row)
 			}
-			return commandDraft{text: strings.TrimRight(input.String(), "\n"), rows: end - i}, true
+			return commandDraft{text: strings.TrimRight(input.String(), "\n"), rows: end - i, lines: rows, marker: marker}, true
 		}
 	}
 	return commandDraft{}, false
@@ -136,6 +203,15 @@ func commandInputEnd(lines []string, prompt int, marker string) int {
 	for end > prompt+1 && strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-1], "")) == "" {
 		end--
 	}
+	// While a slash command is typed, Codex 0.172.0 lists matching commands above the composer and drops the
+	// footer: the metadata line, after its blank separator, ends the input.
+	if end >= prompt+3 {
+		last := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-1], ""))
+		above := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-2], ""))
+		if _, popup := codexSlashChoice(lines, prompt); popup && strings.Count(last, " · ") >= 1 && above == "" {
+			return end - 1
+		}
+	}
 	if end < prompt+4 {
 		return len(lines)
 	}
@@ -146,6 +222,58 @@ func commandInputEnd(lines []string, prompt int, marker string) int {
 		return end - 2
 	}
 	return len(lines)
+}
+
+// commandPromptRow is the row of the lowest Codex prompt marker, where the composer is, or -1.
+func commandPromptRow(screen string) int {
+	lines := strings.Split(screen, "\n")
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.HasPrefix(commandANSI.ReplaceAllString(lines[i], ""), "›") {
+			return i
+		}
+	}
+	return -1
+}
+
+// codexPopupConfirms says the screen shows Codex's complete slash-command layout: the popup with one highlighted
+// row naming the command typed, the composer, and the metadata line that ends the input.
+func codexPopupConfirms(screen, name string) bool {
+	lines := strings.Split(screen, "\n")
+	prompt := commandPromptRow(screen)
+	choice, popup := codexSlashChoice(lines, prompt)
+	return popup && choice == name && commandInputEnd(lines, prompt, "›") < len(lines)
+}
+
+// codexSlashChoice reads the slash-command popup Codex draws above its composer while a slash command is typed:
+// rows of `/name  description` above a blank line, the highlighted one starting with `›` in inverse video.
+// Enter runs the highlighted command, not the composer's text, so it returns that command's name.
+func codexSlashChoice(lines []string, prompt int) (string, bool) {
+	if prompt < 1 {
+		return "", false
+	}
+	row := prompt - 1
+	for row >= 0 && strings.TrimSpace(commandANSI.ReplaceAllString(lines[row], "")) == "" {
+		row--
+	}
+	choice, rows := "", 0
+	for ; row >= 0; row-- {
+		plain := commandANSI.ReplaceAllString(lines[row], "")
+		if strings.TrimSpace(plain) == "" {
+			break
+		}
+		switch {
+		case strings.HasPrefix(plain, "› /") && commandStartsInverse(lines[row]):
+			if choice != "" {
+				return "", false
+			}
+			choice, _, _ = strings.Cut(strings.TrimPrefix(plain, "› "), " ")
+		case strings.HasPrefix(plain, "  /"):
+		default:
+			return "", false
+		}
+		rows++
+	}
+	return choice, choice != "" && rows > 0
 }
 
 // SendCommand checks the live input and sends literal bounded chunks followed by a separate Enter.
@@ -200,14 +328,32 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		if err != nil {
 			return errors.Join(ErrCommandInput, err)
 		}
-		input, ok := commandInput(view)
-		if !ok || !strings.HasPrefix(expected, input) {
+		typed := commandMismatch
+		draft, readable := commandReadComposer(view, false)
+		if readable {
+			typed = commandCompare(draft.lines, expected)
+			// Enter runs what a Codex popup highlights: the typed text counts only in a complete popup layout
+			// that highlights the command typed. Anything less is not confirmed, and is looked at again.
+			if typed == commandExact && draft.marker == "›" && !codexPopupConfirms(view, name) {
+				typed = commandPartial
+			}
+		} else if !commandRunning(view) && !commandHistorySearch(view) && time.Now().Before(deadline) {
+			// The capture may have caught the CLI between the rows of a redraw. Looking
+			// again sends nothing, so it waits within the bound; a running turn or a
+			// search does not go away by waiting.
+			matched = false
+			if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+				return err
+			}
+			continue
+		}
+		if typed == commandMismatch {
 			return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
 		}
-		if input == expected && matched {
+		if typed == commandExact && matched {
 			break
 		}
-		matched = input == expected
+		matched = typed == commandExact
 		if !time.Now().Before(deadline) {
 			return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
 		}
@@ -216,6 +362,46 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		}
 	}
 	return submitCommand(ctx, screen, keys)
+}
+
+// commandTyped is how the captured input compares with the command typed into it.
+type commandTyped int
+
+const (
+	commandMismatch commandTyped = iota
+	commandPartial               // a prefix of the command: typing may still be settling
+	commandExact
+)
+
+// commandCompare reads the composer's rows against the command typed. Claude Code and Codex word-wrap a long
+// command onto rows that start with commandIndent; the wrap drops the space at the break, and the capture trims
+// trailing blanks, so a row boundary stands for exactly one typed space. A command whose own text has more than one
+// space, or none, at a place the composer broke cannot be told from another one, so it does not compare: it fails
+// closed. Blank rows after the text (the cursor's row, or the empty screen below an unframed prompt) are no input;
+// a blank row with text after it is a line break, which no command has.
+func commandCompare(rows []string, expected string) commandTyped {
+	for len(rows) > 1 && strings.TrimSpace(rows[len(rows)-1]) == "" {
+		rows = rows[:len(rows)-1]
+	}
+	rest := expected
+	for i, row := range rows {
+		if i > 0 {
+			var ok bool
+			row, ok = strings.CutPrefix(row, commandIndent)
+			if !ok || row == "" || strings.HasPrefix(row, " ") || !strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "  ") {
+				return commandMismatch
+			}
+			rest = rest[1:]
+		}
+		if !strings.HasPrefix(rest, row) {
+			return commandMismatch
+		}
+		rest = rest[len(row):]
+	}
+	if rest == "" {
+		return commandExact
+	}
+	return commandPartial
 }
 
 // Once Enter is sent, observation must remain read-only: a stale composer is
@@ -324,18 +510,6 @@ func commandHistorySearch(screen string) bool {
 }
 
 func clearCommandInput(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, view string, idleSeen bool) error {
-	captureAfterKey := func(key string) error {
-		if err := keys(ctx, key); err != nil {
-			return err
-		}
-		// Separate terminal reads avoid Claude treating ESC + Ctrl-U as Meta-Ctrl-U.
-		if err := commandPause(ctx, 50*time.Millisecond); err != nil {
-			return err
-		}
-		var err error
-		view, err = screen(ctx)
-		return err
-	}
 	if commandRunning(view) {
 		return errors.New("the agent started working; input was not cleared")
 	}
@@ -345,20 +519,145 @@ func clearCommandInput(ctx context.Context, screen func(context.Context) (string
 		}
 		return dismissCommandSearch(ctx, screen, keys)
 	}
-	input, ok := commandInput(view)
+	size, ok := commandTypedSize(view, idleSeen)
 	if !ok {
 		return errors.New("the input cannot safely be cleared; clear it manually")
 	}
-	if input == "" {
+	// measure captures the input again after a pause, refusing a running turn or an
+	// unrecognized screen. The pause after a key also keeps separate terminal reads,
+	// so Claude never takes ESC + Ctrl-U as Meta-Ctrl-U.
+	measure := func() (commandSize, error) {
+		if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+			return commandSize{}, err
+		}
+		var err error
+		if view, err = screen(ctx); err != nil {
+			return commandSize{}, err
+		}
+		if commandRunning(view) {
+			return commandSize{}, errors.New("the agent started working; input was not cleared")
+		}
+		next, ok := commandTypedSize(view, idleSeen)
+		if !ok {
+			return commandSize{}, errors.New("the command input became unrecognized; clear it manually")
+		}
+		return next, nil
+	}
+	// A mismatch can show while the CLI still draws the rest of the command: wait
+	// for the input to measure the same twice, so each Ctrl-U is judged against
+	// an input that no longer grows.
+	for settle := time.Now().Add(time.Second); ; {
+		next, err := measure()
+		if err != nil {
+			return err
+		}
+		if next == size {
+			break
+		}
+		size = next
+		if !time.Now().Before(settle) {
+			return errors.New("the command input did not settle; clear it manually")
+		}
+	}
+	// Claude Code's Ctrl-U removes about one wrapped row of a long input at a time,
+	// at times leaving the emptied row for the next key, so a single key would leave
+	// the command's first rows in the input. Each Ctrl-U is sent alone and must make
+	// the input smaller within half a second.
+	for range min(commandClearLimit, 2*size.rows+2) {
+		if size.empty() {
+			return nil
+		}
+		if err := keys(ctx, "C-u"); err != nil {
+			return err
+		}
+		for wait := time.Now().Add(500 * time.Millisecond); ; {
+			next, err := measure()
+			if err != nil {
+				return err
+			}
+			if next.empty() || next.smaller(size) {
+				size = next
+				break
+			}
+			if !time.Now().Before(wait) {
+				return errors.New("the command input remains nonempty; clearing made no progress; clear it manually")
+			}
+		}
+	}
+	if size.empty() {
 		return nil
 	}
-	if err := captureAfterKey("C-u"); err != nil {
-		return err
+	return errors.New("the input exceeded the cleanup limit; clear it manually")
+}
+
+// commandClearLimit bounds the Ctrl-U keys that remove a command that was typed but
+// not confirmed: two per wrapped row of the longest command.
+const commandClearLimit = 256
+
+// commandSize is how much input a command left: its rows, those scrolled out of
+// view included, and the runes of the rows in view.
+type commandSize struct{ rows, runes int }
+
+func (c commandSize) empty() bool { return c.rows == 0 }
+
+// smaller says a cleanup key made progress: fewer rows, or as many with less text.
+func (c commandSize) smaller(than commandSize) bool {
+	return c.rows < than.rows || (c.rows == than.rows && c.runes < than.runes)
+}
+
+// commandTypedSize measures the input a command was typed into, zero rows when it
+// is empty. A composer taller than its frame counts the rows scrolled above it too.
+func commandTypedSize(view string, idleSeen bool) (commandSize, bool) {
+	if draft, ok := commandReadComposer(view, false); ok {
+		if draft.text == "" {
+			return commandSize{}, true
+		}
+		return commandSize{rows: draft.rows, runes: utf8.RuneCountInString(draft.text)}, true
 	}
-	if !EmptyCommandPrompt(view) {
-		return errors.New("the command input remains nonempty or unrecognized; clear it manually")
+	return commandScrolledSize(view, idleSeen)
+}
+
+// commandScrolledSize reads a Claude Code composer whose first rows scrolled out
+// above its frame: the upper rule reads "↑ N more", the visible rows carry the
+// continuation indent, and its lower rule, which marks nothing hidden below, is the
+// last rule above an idle footer. Its rows are the visible ones plus N.
+func commandScrolledSize(view string, idleSeen bool) (commandSize, bool) {
+	if commandRunning(view) || commandHistorySearch(view) || (!idleSeen && !commandIdleFooter(view)) {
+		return commandSize{}, false
 	}
-	return nil
+	lines := strings.Split(view, "\n")
+	lower := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if commandRule(lines[i]) {
+			lower = i
+			break
+		}
+	}
+	if lower < 1 || commandScrollRule(lines[lower]) {
+		return commandSize{}, false
+	}
+	runes := 0
+	upper := lower - 1
+	for upper >= 0 && !commandRule(lines[upper]) {
+		row := commandPromptText(lines[upper])
+		if !strings.HasPrefix(row, commandIndent) && row != "" {
+			return commandSize{}, false
+		}
+		runes += utf8.RuneCountInString(strings.TrimPrefix(row, commandIndent))
+		upper--
+	}
+	if upper < 0 || upper == lower-1 {
+		return commandSize{}, false
+	}
+	mark := commandScrollMark.FindStringSubmatch(commandANSI.ReplaceAllString(lines[upper], ""))
+	if mark == nil || mark[1] != "↑" {
+		return commandSize{}, false
+	}
+	hidden, err := strconv.Atoi(mark[2])
+	if err != nil {
+		return commandSize{}, false
+	}
+	return commandSize{rows: hidden + lower - upper - 1, runes: runes}, true
 }
 
 // Search cancellation may redraw asynchronously. Never clear a search query with
@@ -402,6 +701,54 @@ func commandPause(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// commandSGR applies one escape sequence to the dim and inverse attributes; any sequence but SGR changes neither.
+func commandSGR(sequence string, dim, inverse *bool) {
+	if !strings.HasPrefix(sequence, "\x1b[") || !strings.HasSuffix(sequence, "m") {
+		return
+	}
+	codes := strings.Split(sequence[2:len(sequence)-1], ";")
+	for i := 0; i < len(codes); i++ {
+		switch codes[i] {
+		case "38", "48", "58":
+			// Extended colors consume their mode and color values. In
+			// particular, 38;2;r;g;b does not enable SGR 2 (dim).
+			if i+1 < len(codes) {
+				switch codes[i+1] {
+				case "2":
+					i += 4
+				case "5":
+					i += 2
+				}
+			}
+		case "", "0", "22":
+			*dim = false
+			if codes[i] != "22" {
+				*inverse = false
+			}
+		case "7":
+			*inverse = true
+		case "27":
+			*inverse = false
+		case "2":
+			*dim = true
+		}
+	}
+}
+
+// commandStartsInverse says the first visible character of a line is drawn in inverse video.
+func commandStartsInverse(line string) bool {
+	dim, inverse := false, false
+	for len(line) > 0 {
+		loc := commandANSI.FindStringIndex(line)
+		if loc == nil || loc[0] != 0 {
+			return inverse
+		}
+		commandSGR(line[:loc[1]], &dim, &inverse)
+		line = line[loc[1]:]
+	}
+	return false
+}
+
 // commandPromptText ignores dim ghost text used for provider input placeholders.
 func commandPromptText(input string) string {
 	var out strings.Builder
@@ -411,36 +758,7 @@ func commandPromptText(input string) string {
 	cursorSpaceIgnored := false
 	for len(input) > 0 {
 		if loc := commandANSI.FindStringIndex(input); loc != nil && loc[0] == 0 {
-			sequence := input[:loc[1]]
-			if strings.HasSuffix(sequence, "m") {
-				codes := strings.Split(sequence[2:len(sequence)-1], ";")
-				for i := 0; i < len(codes); i++ {
-					switch codes[i] {
-					case "38", "48", "58":
-						// Extended colors consume their mode and color values. In
-						// particular, 38;2;r;g;b does not enable SGR 2 (dim).
-						if i+1 < len(codes) {
-							switch codes[i+1] {
-							case "2":
-								i += 4
-							case "5":
-								i += 2
-							}
-						}
-					case "", "0", "22":
-						dim = false
-						if codes[i] != "22" {
-							inverse = false
-						}
-					case "7":
-						inverse = true
-					case "27":
-						inverse = false
-					case "2":
-						dim = true
-					}
-				}
-			}
+			commandSGR(input[:loc[1]], &dim, &inverse)
 			input = input[loc[1]:]
 			continue
 		}

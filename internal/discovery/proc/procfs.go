@@ -51,6 +51,40 @@ func (p Procfs) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
+// anyThreadRuns says whether a thread of a process whose leader exited still runs: one in a state other than Z or X.
+// The threads of a process killed as a whole can stay listed for a moment, as zombies or dead tasks, after the
+// leader became a zombie. A task directory that cannot be read says nothing runs.
+func (p Procfs) anyThreadRuns(dir string) bool {
+	entries, err := os.ReadDir(filepath.Join(dir, "task"))
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		text, err := os.ReadFile(filepath.Join(dir, "task", e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		if stat, err := ParseStat(string(text)); err == nil && !stat.Exited() {
+			return true
+		}
+	}
+	return false
+}
+
+// Probe reads /proc/<pid>/stat, comm and exe of one process. A process directory that is not there, a process that
+// died while it was read, and a zombie are ErrGone.
+func (p Procfs) Probe(_ context.Context, pid int) (Proc, error) {
+	btime, err := p.bootTime()
+	if err != nil {
+		return Proc{}, err
+	}
+	got, err := p.read(pid, btime)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) || errors.Is(err, ErrGone) {
+		return Proc{}, ErrGone
+	}
+	return got, err
+}
+
 func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	dir := filepath.Join(p.Root, strconv.Itoa(pid))
 	statText, err := os.ReadFile(filepath.Join(dir, "stat"))
@@ -60,6 +94,11 @@ func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	stat, err := ParseStat(string(statText))
 	if err != nil {
 		return Proc{}, err
+	}
+	// A thread group leader that called pthread_exit shows Z while its other threads run: only a process none of
+	// whose threads runs has exited.
+	if stat.Exited() && !p.anyThreadRuns(dir) {
+		return Proc{}, ErrGone
 	}
 	comm := stat.Comm
 	if b, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil {
@@ -164,13 +203,20 @@ func goneOr(err error) error {
 
 // Stat is what discovery reads of /proc/<pid>/stat.
 type Stat struct {
-	Comm       string
+	Comm string
+	// State is the one-letter state of field 3: R, S, D, Z (a zombie: exited, not yet reaped) and the others.
+	State      string
 	PPID       int
 	TTYNr      int
 	UTime      uint64
 	STime      uint64
 	StartTicks uint64
 }
+
+// Exited says the process (or the thread whose stat this is) has exited, though its parent has not reaped it yet: a
+// zombie (Z) or a dead process (X) is never a session, so the table leaves it out and its session ends
+// (session-discovery.md, "Process identification" and "Merge algorithm", step 9).
+func (s Stat) Exited() bool { return s.State == "Z" || s.State == "X" }
 
 // ParseStat reads /proc/<pid>/stat. The command name sits in parentheses and may hold spaces and
 // parentheses, so the fields after it start at the last closing one: state is field 3, ppid 4, tty_nr 7,
@@ -186,7 +232,7 @@ func ParseStat(text string) (Stat, error) {
 		return Stat{}, fmt.Errorf("stat has %d fields after the command, want 20", len(fields))
 	}
 	var s Stat
-	s.Comm = text[open+1 : closing]
+	s.Comm, s.State = text[open+1:closing], fields[0]
 	var err error
 	if s.PPID, err = strconv.Atoi(fields[1]); err != nil {
 		return Stat{}, fmt.Errorf("stat ppid: %w", err)

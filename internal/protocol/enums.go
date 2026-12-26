@@ -115,6 +115,9 @@ const (
 	WarnTelemetryContentEnabled = "telemetry_content_enabled"
 	WarnWatchDegraded           = "watch_degraded"
 	WarnUntestedVersion         = "untested_version"
+	// WarnEnvRefused: atcd refuses ~/.config/atcd/env (its group or others can read it, or a line is no KEY=VALUE),
+	// so the sign-in checks are unknown and subscription detection waits (terminal.md, "Environment").
+	WarnEnvRefused = "env_refused"
 )
 
 // How a provider session ID was bound (data-model.md, session.provider_session_bound).

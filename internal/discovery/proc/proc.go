@@ -132,6 +132,13 @@ type Source interface {
 	CPU(ctx context.Context, pids []int) (map[int]time.Duration, error)
 }
 
+// Prober reads one process by its PID. Discovery probes the process of a session it is about to end, because a
+// session ends only on positive evidence that its own process is gone (session-discovery.md, "Merge algorithm",
+// step 9): ErrGone says no such process runs, and any other error says nothing.
+type Prober interface {
+	Probe(ctx context.Context, pid int) (Proc, error)
+}
+
 // ErrGone says a process ended before it could be read.
 var ErrGone = errors.New("process is gone")
 

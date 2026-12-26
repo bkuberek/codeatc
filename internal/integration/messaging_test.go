@@ -176,6 +176,8 @@ type messagingScene struct {
 	alphaCtl, gammaCtl   *control
 	alphaSock, charlieSk *socketLog
 	codexDir             string
+	// run is the machine's atcd, which a test may stop and start again.
+	run *atcd
 }
 
 // sceneOptions say how the sessions are set up.
@@ -247,7 +249,7 @@ func newMessagingScene(t *testing.T, opts sceneOptions) *messagingScene {
 	m.home.write(filepath.Join(m.home.root, ".codex", "session_index.jsonl"), append(index, '\n'))
 	s.gamma = m.tmux.start("gamma", "codex", []string{"--no-daemon"}, fakeHoldEnv+"="+s.thread.lock, s.gammaCtl.env())
 	m.track(alpha, charlie, s.gamma)
-	m.startLabd()
+	s.run = m.startLabd()
 	return s
 }
 

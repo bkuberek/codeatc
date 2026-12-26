@@ -3,7 +3,9 @@
     {"type": "resize", "cols": 120, "rows": 40},
     {"type": "input", "req_id": "01JFBREQ000000000000000000", "text": "hello", "keys": ["Enter"]},
     {"type": "input", "req_id": "01JFBREQ000000000000000001", "keys": ["C-c"]},
-    {"type": "scrollback", "req_id": "01JFBREQ000000000000000002", "lines": 200}
+    {"type": "scrollback", "req_id": "01JFBREQ000000000000000002", "lines": 200},
+    {"type": "login_code", "code": "example-code#example-state"},
+    {"type": "login_cancel"}
   ],
   "daemon": [
     {"type": "exit", "reason": "detached"},
@@ -17,6 +19,11 @@
     {"type": "summary", "at_ms": 1765690012000,
      "machine": {"load_1": 2.4, "load_5": 1.9, "load_15": 1.5, "memory_total_bytes": 68719476736, "memory_available_bytes": 41231686041, "memory_pressure": "normal"},
      "sessions": [{"lane_id": "01JF2SESS10N00000000000000", "generation": 2, "state": "working", "last_activity_at": 1765690009000, "context_tokens": 45000,
-                   "input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000, "cache_creation_tokens": 300, "cost_usd": 1.25}]}
+                   "input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 5000, "cache_creation_tokens": 300, "cost_usd": 1.25}]},
+    {"type": "providers_result", "providers": [{"provider": "claude", "present": true, "version": "2.1.353", "sign_in": "signed_in", "checked_age_ms": 0},
+                                               {"provider": "codex", "present": false, "sign_in": "unknown"}]},
+    {"type": "login_prompt", "url": "https://claude.ai/oauth/authorize?code=true", "needs_code": true},
+    {"type": "login_prompt", "url": "https://auth.openai.com/codex/device", "device_code": "ABCD-12345", "needs_code": false},
+    {"type": "login_result", "outcome": "failed", "reason": "rejected", "message": "Couldn't log in: That code wasn't accepted.", "sign_in": "signed_out"}
   ]
 }

@@ -181,6 +181,68 @@ func (q *Queries) FindLiveSessionByProcess(ctx context.Context, machineID string
 		machineID, pid, startedAt)
 }
 
+// lineageOf is the condition that the session aliased l is the managed lane that the session aliased s descends
+// from: an ended managed lane of the same machine, provider and process key, ended as gone (process_gone or exited)
+// with no stop requested, and created before s. The console adopted that lane's process when it ended the lane
+// while the process ran, and the adopted session stays the launch's (worker-protocol.md, "Heartbeat"). Retention
+// keeps an ended lane 400 days, longer than any process lives.
+func lineageOf(l, s string) string {
+	return lineageMatch(l, s+".machine_id", s+".pid", s+".process_started_at", s+".provider", s+".created_at", s+".lane_id")
+}
+
+// lineageMatch is lineageOf with each part of the descendant given as an SQL expression: a column or a parameter.
+func lineageMatch(l, machine, pid, start, provider, created, lane string) string {
+	return l + ".machine_id = " + machine + " AND " + l + ".pid = " + pid + " AND " +
+		l + ".process_started_at = " + start + " AND " + l + ".provider = " + provider + " AND " +
+		l + ".kind = 'managed' AND " + l + ".state = 'ended' AND " + l + ".end_reason IN ('process_gone', 'exited') AND " +
+		l + ".stop_requested_at IS NULL AND " + l + ".created_at <= " + created + " AND " + l + ".lane_id <> " + lane
+}
+
+// launchedSQL is the condition that the session aliased s is a launch's: managed, or the observed session the
+// console adopted from a managed lane it ended while the process ran, while it still holds that lane's role and
+// coordinator (the owner can give it another role, or release it). The kill switches and the idle-worker stop select
+// their workers with it (coordinators.md, "How the console applies this").
+//
+// Like FindLaunchLineage, it reads the newest lineage only (by ended_at, then lane_id): no newer one may exist.
+func launchedSQL(s string) string {
+	return "(" + s + ".kind = 'managed' OR (" + s + ".kind = 'observed' AND EXISTS (SELECT 1 FROM sessions lineage WHERE " +
+		lineageOf("lineage", s) + " AND lineage.role = " + s + ".role" +
+		" AND coalesce(lineage.coordinator_lane_id, '') = coalesce(" + s + ".coordinator_lane_id, '')" +
+		" AND NOT EXISTS (SELECT 1 FROM sessions newer WHERE " + lineageOf("newer", s) +
+		" AND (newer.ended_at > lineage.ended_at OR (newer.ended_at = lineage.ended_at AND newer.lane_id > lineage.lane_id))))))"
+}
+
+// FindLaunchLineage returns the managed lane an observed session descends from (lineageOf), the newest when there
+// are several. ErrNotFound when there is none.
+func (q *Queries) FindLaunchLineage(ctx context.Context, s Session) (Session, error) {
+	if s.Kind != KindObserved || s.PID == nil || s.ProcessStartedAt == nil {
+		return Session{}, ErrNotFound
+	}
+	return queryOne[Session](ctx, q.db, `SELECT `+prefixed("lineage", sessionCols)+` FROM sessions lineage JOIN sessions s ON s.lane_id = $1
+		WHERE `+lineageOf("lineage", "s")+`
+		ORDER BY lineage.ended_at DESC, lineage.lane_id DESC LIMIT 1`, s.LaneID)
+}
+
+// FindLaunchOfProcess returns the managed lane a process about to be discovered descends from, as FindLaunchLineage
+// does for a session: the console discovers an adopted worker again with its launch's ownership after the absence
+// rule ended its observed lane (worker-protocol.md, "Heartbeat"). ErrNotFound when there is none.
+func (q *Queries) FindLaunchOfProcess(ctx context.Context, machineID, provider string, pid int, startedAt int64) (Session, error) {
+	return queryOne[Session](ctx, q.db, `SELECT `+prefixed("lineage", sessionCols)+` FROM sessions lineage
+		WHERE `+lineageMatch("lineage", "$1", "$2", "$3", "$4", "$5", "''")+`
+		ORDER BY lineage.ended_at DESC, lineage.lane_id DESC LIMIT 1`, machineID, pid, startedAt, provider, q.nowMs())
+}
+
+// FindPredecessorOfProcess returns the newest ended observed session of a process key created at or after since:
+// the session a process had before the console discovers it again. Its role and coordinator say whether the owner
+// still left it to its launch, which a new lane must not undo (worker-protocol.md, "Heartbeat"). ErrNotFound when
+// there is none.
+func (q *Queries) FindPredecessorOfProcess(ctx context.Context, machineID, provider string, pid int, startedAt, since int64) (Session, error) {
+	return queryOne[Session](ctx, q.db, `SELECT `+sessionCols+` FROM sessions
+		WHERE machine_id = $1 AND pid = $2 AND process_started_at = $3 AND provider = $4 AND kind = 'observed'
+		  AND state = 'ended' AND created_at >= $5
+		ORDER BY ended_at DESC, created_at DESC, lane_id DESC LIMIT 1`, machineID, pid, startedAt, provider, since)
+}
+
 // ListGenerations returns a lane's generations, oldest first.
 func (q *Queries) ListGenerations(ctx context.Context, laneID string) ([]GenerationRow, error) {
 	return queryAll[GenerationRow](ctx, q.db,
@@ -262,12 +324,15 @@ func (q *Queries) CountSessions(ctx context.Context, f SessionFilter) (int, erro
 
 // Discovered is the first sight of an observed process.
 type Discovered struct {
-	ParentLaneID      string
-	LaneID            string // generated when empty
-	MachineID         string
-	ProjectID         string
-	Provider          string
-	Role              string // defaults to driven
+	ParentLaneID string
+	LaneID       string // generated when empty
+	MachineID    string
+	ProjectID    string
+	Provider     string
+	Role         string // defaults to driven
+	// CoordinatorLaneID is the coordinator that launched the managed lane whose process the console adopts: the
+	// adopted session keeps the launch's ownership (worker-protocol.md, "Heartbeat").
+	CoordinatorLaneID string
 	State             string // not pending, not ended
 	StateReason       string
 	StateSource       string
@@ -351,9 +416,10 @@ func (q *Queries) DiscoverSession(ctx context.Context, d Discovered) (Session, b
 INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
   state_at, provider_session_id, terminal_kind, tty, tmux_socket, tmux_console, tmux_target, pid,
   process_started_at, client_pid, cwd, branch, title, model, effort, cli_version, entrypoint, subagents,
-  messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id)
+  messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id,
+  coordinator_lane_id)
 VALUES ($1, $2, $3, $4, 'observed', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33)
+  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33, $34)
 ON CONFLICT (machine_id, pid, process_started_at) WHERE state <> 'ended' AND pid IS NOT NULL DO NOTHING
 RETURNING `+sessionCols,
 			laneID, d.MachineID, nullString(d.ProjectID), d.Provider, role, d.State, nullString(d.StateReason),
@@ -361,7 +427,8 @@ RETURNING `+sessionCols,
 			nullString(d.TTY), nullString(d.TmuxSocket), d.TmuxConsole, nullString(d.TmuxTarget), d.PID,
 			d.ProcessStartedAt, d.ClientPID, nullString(d.CWD), nullString(d.Branch), nullString(d.Title),
 			nullString(d.Model), nullString(d.Effort), nullString(d.CLIVersion), nullString(d.Entrypoint),
-			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID))
+			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID),
+			nullString(d.CoordinatorLaneID))
 		if err != nil {
 			return fmt.Errorf("store: discover session: %w", mapErr(err))
 		}

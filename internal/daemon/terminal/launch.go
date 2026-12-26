@@ -299,10 +299,15 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		}
 	}
 	started := h.startedEvent(item, ws, facts, cliVersion)
+	// The start watch is recorded before the entry goes live in launches.json, so no upkeep finds the entry live and
+	// outside its watch: a CLI that dies in the watch is the watch's to report, as exited_at_start, and never also an
+	// exit report (terminal.md, "Exit reports").
+	watched := h.startWatching(item.LaneID, item.LaunchID)
 	if err := h.ledger.put(h.entryFor(item, ws, facts, cliVersion)); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
 	}
 	if !h.emit(protocol.EventSessionLaunchStarted, item.LaneID, item.Generation, started) {
+		watched()
 		return
 	}
 	h.markApplied(launchKey(item.LaunchID), "started")
@@ -325,6 +330,7 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	h.wg.Add(1)
 	go func() {
 		defer h.wg.Done()
+		defer watched()
 		h.watchStart(ctx, item, ws, facts, cliVersion)
 	}()
 }
@@ -476,7 +482,7 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 		}
 	}
 	if tail, err := h.console.Tail(ctx, facts.session, maxScreenTailLines); err == nil {
-		failed.ScreenTail = tailBytes(tail, protocol.MaxScreenTail)
+		failed.ScreenTail = exitTail(tail)
 	}
 	e := h.entryFor(item, ws, facts, cliVersion)
 	e.State, e.DeadAt = stateDead, h.cfg.Now().UnixMilli()

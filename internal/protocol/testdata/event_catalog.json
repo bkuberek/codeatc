@@ -9,6 +9,8 @@
   {"type": "machine.revoked", "data": {}},
   {"type": "machine.workers_allowed_changed", "data": {"allow_workers": true}},
   {"type": "machine.worker_cap_changed", "data": {"worker_cap": 4}},
+  {"type": "provider.login_started", "data": {"login_id": "01JFL0G1N00000000000000000", "provider": "claude", "method": "claudeai", "sessions": 2}},
+  {"type": "provider.login_finished", "data": {"login_id": "01JFL0G1N00000000000000000", "provider": "claude", "method": "claudeai", "outcome": "failed", "reason": "rejected"}},
 
   {"type": "session.launch_requested", "data": {"launch_id": "01JF6SPAWN0000000000000000", "provider": "codex", "project_id": "01JE0PR0JECT00000000000000", "machine_id": "01JF4MACH1NE00000000000000", "role": "worker", "mode": "worktree", "branch": "lab/cfg-42", "issue_ref": "cfg-42", "prompt_bytes": 42, "approval_id": "01JFCAPPR0VE0000000000000"}},
   {"type": "session.launch_started", "lane": true, "data": {"launch_id": "01JF6SPAWN0000000000000000", "pid": 51200, "process_started_at": 1765600000000, "tmux_socket": "/tmp/tmux-1000/lab-console", "tmux_console": true, "tmux_target": "lab-01jf2sess10n00000000000000:@1.%1", "cwd": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "worktree_path": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "branch": "lab/cfg-42", "cli_version": "0.80.0", "warnings": ["fetch_failed"]}},
@@ -34,10 +36,12 @@
   {"type": "session.ended", "lane": true, "data": {"lane_id": "01JF2SESS10N00000000000000", "generation": 2, "provider": "claude", "kind": "managed", "pid": 51200, "process_started_at": 1765600000000, "state": "ended", "state_reason": "process_exited", "state_at": 1765690005000, "end_reason": "exited", "exit_code": 0}},
   {"type": "session.worktree_removed", "lane": true, "data": {"path": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "branch_deleted": true}},
   {"type": "session.worktree_kept", "lane": true, "data": {"path": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "reason": "unpushed", "detail": "2 commits"}},
+  {"type": "session.process_exited", "lane": true, "data": {"launch_id": "01JF6SPAWN0000000000000000", "generation": 1, "cause": "pane_dead", "signal": "SIGKILL", "screen_tail": "Running tests...", "worktree": {"path": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "outcome": "kept", "reason": "uncommitted"}}},
 
   {"type": "message.changed", "data": {"id": "01JF7MESSAGE00000000000000", "envelope": 1, "address": "coordinator:configuration", "broadcast_id": "01JF7BR0ADCAST00000000000", "to_lane_id": "01JF2SESS10N00000000000000", "to_generation": 2, "thread_id": "01JF7MESSAGE00000000000000", "from_kind": "session", "from_id": "01JE9C00RD0000000000000000", "sender_seq": 12, "reply_to": "01JF7MESSAGE00000000000001", "kind": "instruction", "created_at": 1765690000000, "stale_at": 1765690600000, "expires_at": 1765776400000, "reply_by": 1765693600000, "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01", "state": "queued", "reason": "timed_out", "delivered_via": "claude_socket", "updated_at": 1765690000000}},
   {"type": "message.changed", "data": {"id": "01JF7MESSAGE00000000000002", "envelope": 1, "address": "owner", "to_lane_id": null, "thread_id": "01JF7MESSAGE00000000000002", "from_kind": "session", "from_id": "01JE9C00RD0000000000000000", "sender_seq": 13, "kind": "notice", "created_at": 1765690000000, "stale_at": 1765690600000, "expires_at": 1765776400000, "state": "queued", "updated_at": 1765690000000}},
   {"type": "message.report", "data": {"message_id": "01JF7MESSAGE00000000000000", "state": "handed_off", "reason": "channel_unavailable", "reply": "ok", "delivered_via": "codex_queue"}},
+  {"type": "message.waiting", "data": {"message_id": "01JF7MESSAGE00000000000000", "reason": "input_not_empty", "new_draft": true}},
   {"type": "message.marked_answered", "data": {"thread_id": "01JF7MESSAGE00000000000002", "from_id": "01JE9C00RD0000000000000000"}},
   {"type": "message.dismissed", "data": {"thread_id": "01JF7MESSAGE00000000000002", "from_id": "01JE9C00RD0000000000000000"}},
 

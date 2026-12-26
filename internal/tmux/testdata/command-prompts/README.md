@@ -51,3 +51,19 @@ The `live-*.ansi` files are styled `tmux capture-pane -e -p` captures from dispo
 - `live-codex-first-line-hidden-footer.ansi`: multiline draft with the cursor on line one; this version hides its known idle footer, so ClearInput refused without keys.
 
 A temporary Go harness called the production `tmux.ClearInput` with capture and key callbacks against the disposable server. The harness and server were removed after verification.
+
+## X21 wrapped-composer captures
+
+Styled `tmux capture-pane -p -e` captures of Claude Code 2.1.353, signed in, in a disposable tmux server and a scratch directory, with a fresh empty session. Status lines that named other sessions and the scratch path are replaced with `example`; the input region and its styling are unchanged.
+
+- `claude-2.1.353-real-wrapped-command.ansi`: at 200 columns, `/compact` with 242 characters of instructions (quotes, a tilde, commas, parentheses, a period), word-wrapped onto two rows: the first after `❯` and a nonbreaking space, the second with a two-space indent; the space at the break is gone.
+- `claude-2.1.353-real-wrapped-after-ctrl-u.ansi`: the same input after one Ctrl-U, which removed only the second row and left the first 189 characters of the command.
+- `claude-2.1.353-real-scrolled-command.ansi`: at 60 columns, about 1000 characters typed in 256-byte chunks: the composer shows its last 18 rows under a `↑ 1 more` upper rule, and the `❯` row is out of view.
+
+## X21 Codex captures
+
+Styled captures of Codex CLI 0.172.0 panes, supplied from live sessions; the working directory and the session title in the metadata line are replaced with `~/example/repo` and `example`, and only the rows from the popup or the last turn down are kept.
+
+- `codex-0.172.0-real-idle-placeholder.ansi`: an idle session with a background terminal running: the `›` composer shows only the dim `Ask Codex to do anything` placeholder above the metadata line and the `← for agents · ? for shortcuts` footer. It reads as an empty prompt.
+- `codex-0.172.0-real-slash-popup.ansi`: the same layout after typing `/`: the slash-command popup above the composer, its highlighted `› /model` row in inverse video, the composer row `› /`, and no footer.
+- `codex-0.172.0-derived-compact-popup.ansi`: **derived** from the previous capture: the popup reduced to one highlighted `› /compact` row and the composer row reading `› /compact`, as described for `/compact` typed in full. The capture taken for that state showed the command already submitted, so it is not byte-for-byte real.

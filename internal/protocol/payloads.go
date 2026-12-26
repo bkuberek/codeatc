@@ -3,6 +3,7 @@ package protocol
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 )
 
 // The payloads of the event catalog (data-model.md, "Event catalog"), one type per event type. Each
@@ -313,6 +314,71 @@ func (w WorktreeKept) Validate() error {
 	return nil
 }
 
+// The causes of session.process_exited (terminal.md, "Exit reports").
+const (
+	ExitCausePaneDead = "pane_dead"
+	ExitCauseTmuxGone = "tmux_gone"
+)
+
+// The outcomes of a worktree cleanup in session.process_exited.
+const (
+	WorktreeOutcomeRemoved = "removed"
+	WorktreeOutcomeKept    = "kept"
+)
+
+// ProcessExited is the data of session.process_exited: what atcd saw when a managed lane's process ended without a
+// stop, after it cleaned the lane's worktree. LaunchID and Generation name the launch whose process ended; the
+// generation is the launch's, which a /clear does not change, so the console matches the report to its lane by the
+// launch ID.
+type ProcessExited struct {
+	LaunchID   string           `json:"launch_id"`
+	Generation int              `json:"generation"`
+	Cause      string           `json:"cause"`
+	ExitCode   *int             `json:"exit_code,omitempty"`
+	Signal     string           `json:"signal,omitempty"`
+	ScreenTail string           `json:"screen_tail,omitempty"`
+	Worktree   *WorktreeOutcome `json:"worktree,omitempty"`
+}
+
+// WorktreeOutcome is what a cleanup did with a lane's worktree: removed it, or kept it for a reason.
+type WorktreeOutcome struct {
+	Path    string `json:"path"`
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
+}
+
+// Validate requires a generation and a known cause, at most one of an exit code and a signal, a bounded screen
+// tail, and a well-formed worktree outcome.
+func (p ProcessExited) Validate() error {
+	switch {
+	case !ValidULID(p.LaunchID):
+		return errors.New("launch_id is a ULID")
+	case p.Generation < 1:
+		return errors.New("generation is at least 1")
+	case !oneOf(p.Cause, ExitCausePaneDead, ExitCauseTmuxGone):
+		return errors.New("cause is pane_dead or tmux_gone")
+	case p.ExitCode != nil && p.Signal != "":
+		return errors.New("exit_code and signal exclude each other")
+	case len(p.ScreenTail) > MaxScreenTail:
+		return fmt.Errorf("screen_tail is at most %d bytes", MaxScreenTail)
+	case len(p.Signal) > 32:
+		return errors.New("signal is at most 32 bytes")
+	}
+	if w := p.Worktree; w != nil {
+		switch {
+		case len(w.Path) == 0 || w.Path[0] != '/':
+			return errors.New("worktree.path is absolute")
+		case w.Outcome == WorktreeOutcomeRemoved && w.Reason != "":
+			return errors.New("a removed worktree has no reason")
+		case w.Outcome == WorktreeOutcomeKept && !oneOf(w.Reason, KeptRetained, KeptUncommitted, KeptUnpushed, KeptInUse, KeptRemoveFailed):
+			return errors.New("worktree.reason is retained, uncommitted, unpushed, in_use or remove_failed")
+		case !oneOf(w.Outcome, WorktreeOutcomeRemoved, WorktreeOutcomeKept):
+			return errors.New("worktree.outcome is removed or kept")
+		}
+	}
+	return nil
+}
+
 // MessageChanged is the data of message.changed: the whole message row except Body and Reply, so
 // that message retention, not event retention, decides how long text lives.
 type MessageChanged struct {
@@ -348,6 +414,20 @@ type MessageReport struct {
 	Reply        string `json:"reply,omitempty"`
 	DeliveredVia string `json:"delivered_via,omitempty"`
 }
+
+// MessageWaiting is the data of message.waiting, uploaded by atcd once for a message it cannot type yet for a reason
+// the sender and the owner should know (messaging.md, "Delivery by provider"). It holds no text of the message.
+type MessageWaiting struct {
+	MessageID string `json:"message_id"`
+	Reason    string `json:"reason"`
+	// NewDraft marks the first message to wait for this unsent input: no other message to the session was already
+	// waiting for it. The owner is told once per such input; each sender is told of its own message.
+	NewDraft bool `json:"new_draft,omitempty"`
+}
+
+// WaitingInputNotEmpty is why a message waits when the tmux route finds unsent text in the session's input: typing
+// the message after it and pressing Enter would submit both.
+const WaitingInputNotEmpty = "input_not_empty"
 
 // MessageClosed is the data of message.marked_answered and message.dismissed: the owner closed a message of the
 // inbox without a reply, because it was answered elsewhere or needs no answer. The message moved to replied, which

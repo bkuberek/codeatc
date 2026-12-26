@@ -394,6 +394,10 @@ func DecodeConsoleFrame(data []byte) (Frame, error) {
 		return decodeInto[List](data)
 	case FrameRead:
 		return decodeInto[Read](data)
+	case FrameLoginCode:
+		return decodeInto[LoginCode](data)
+	case FrameLoginCancel:
+		return decodeInto[LoginCancel](data)
 	}
 	return nil, fmt.Errorf("the console sends no frame of type %q", kind)
 }
@@ -436,6 +440,12 @@ func DecodeDaemonFrame(data []byte) (Frame, error) {
 		return decodeInto[FileHead](data)
 	case FrameFileChunk:
 		return decodeInto[FileChunk](data)
+	case FrameProvidersResult:
+		return decodeInto[ProvidersResult](data)
+	case FrameLoginPrompt:
+		return decodeInto[LoginPrompt](data)
+	case FrameLoginResult:
+		return decodeInto[LoginResult](data)
 	}
 	return nil, fmt.Errorf("atcd sends no frame of type %q", kind)
 }

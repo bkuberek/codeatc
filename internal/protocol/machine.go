@@ -116,6 +116,9 @@ type ProviderInfo struct {
 	Path     string `json:"path,omitempty"`
 	Version  string `json:"version,omitempty"`
 	SignIn   string `json:"sign_in"`
+	// CheckedAgeMs is how long before the report was measured atcd last asked the CLI (worker-protocol.md,
+	// "Heartbeat"); absent from an older atcd and from a manifest.
+	CheckedAgeMs *int64 `json:"checked_age_ms,omitempty"`
 }
 
 // Validate checks the enumerations.
@@ -125,6 +128,8 @@ func (p ProviderInfo) Validate() error {
 		return errors.New("provider is claude or codex")
 	case !oneOf(p.SignIn, SignedIn, SignedOut, SignedUnknown):
 		return errors.New("sign_in is signed_in, signed_out or unknown")
+	case p.CheckedAgeMs != nil && *p.CheckedAgeMs < 0:
+		return errors.New("checked_age_ms is not negative")
 	}
 	return nil
 }
@@ -171,7 +176,7 @@ const (
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort}
+var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32

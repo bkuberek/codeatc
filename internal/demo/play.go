@@ -18,6 +18,17 @@ type play struct {
 
 func (p *play) part() Session { return *p.l.part }
 
+// cwd is the working directory the lane's actor last reported. An actor that reconnects says hello again, and the
+// director replaces the hello under its lock, so a script reads it under the same lock.
+func (p *play) cwd() string {
+	p.d.mu.Lock()
+	defer p.d.mu.Unlock()
+	if p.l.hello == nil {
+		return ""
+	}
+	return p.l.hello.CWD
+}
+
 // describe fills the row with what discovery would read of the session: its project, title, model and branch.
 func (p *play) describe() {
 	part := p.part()
@@ -41,10 +52,7 @@ func (p *play) describe() {
 		}[part.Part]
 	}
 	project := p.d.projectID(part.Project)
-	cwd := ""
-	if p.l.hello != nil {
-		cwd = p.l.hello.CWD
-	}
+	cwd := p.cwd()
 	branch := gitBranch(cwd)
 	p.l.src.update(p.l.id, func(r *protocol.SessionRow) {
 		r.ProjectID, r.Title, r.Model, r.CWD, r.Branch = project, title, modelName(part.Provider, part.Model), cwd, branch

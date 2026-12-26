@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/toolpath"
 )
@@ -57,6 +58,15 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 	return nil
 }
 
+// WakeSubscriptions runs subscription detection now, after a provider sign-in changed an account (terminal.md,
+// "Provider sign-in"). A wake already pending stands for this one.
+func (c *Collector) WakeSubscriptions() {
+	select {
+	case c.subscriptions.wake <- struct{}{}:
+	default:
+	}
+}
+
 func subscriptionFingerprint(secret, provider, account, org, plan string) protocol.UsageSubscription {
 	result := protocol.UsageSubscription{Provider: provider}
 	if protocol.ValidSubscriptionPlan(plan) {
@@ -73,8 +83,10 @@ func subscriptionFingerprint(secret, provider, account, org, plan string) protoc
 	return result
 }
 
-// readClaudeSubscription decodes only metadata; credential fields are never inspected or returned.
-func readClaudeSubscription(home, secret string) protocol.UsageSubscription {
+// readClaudeSubscription decodes only metadata; credential fields are never inspected or returned. It reads them
+// where the agents' environment env puts them: under CLAUDE_CONFIG_DIR when it is set, else ~/.claude and
+// ~/.claude.json.
+func readClaudeSubscription(home string, env []string, secret string) protocol.UsageSubscription {
 	type metadata struct {
 		Account      string `json:"accountUuid"`
 		Organization string `json:"organizationUuid"`
@@ -86,10 +98,10 @@ func readClaudeSubscription(home, secret string) protocol.UsageSubscription {
 	var config struct {
 		OAuth metadata `json:"oauthAccount"`
 	}
-	if !readMetadata(filepath.Join(home, ".claude", ".credentials.json"), &credentials) {
+	if !readMetadata(filepath.Join(agentenv.ClaudeRoot(env, home), ".credentials.json"), &credentials) {
 		credentials.OAuth = metadata{}
 	}
-	if !readMetadata(filepath.Join(home, ".claude.json"), &config) {
+	if !readMetadata(agentenv.ClaudeConfigFile(env, home), &config) {
 		config.OAuth = metadata{}
 	}
 	m := credentials.OAuth
@@ -149,13 +161,21 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	if secret == "" {
 		return
 	}
-	readings := []protocol.UsageSubscription{readClaudeSubscription(c.opts.Home, secret)}
+	env, err := c.opts.Env()
+	if err != nil {
+		// A refused env file detects nothing rather than reading another credential root than the agents'. The error
+		// names the file's mode, never a value.
+		// The machine's env_refused warning says so in the heartbeat; the log line is for whoever reads atcd's log.
+		c.log().Debug("subscription detection waits for the env file", "error", err)
+		return
+	}
+	readings := []protocol.UsageSubscription{readClaudeSubscription(c.opts.Home, env, secret)}
 	var codexReadings []Reading
 	codex := protocol.UsageSubscription{Provider: protocol.ProviderCodex}
 	command, _ := toolpath.Look(daemon.ToolDirs(c.opts.Home), "codex")
 	if command != "" {
 		probeCtx, cancel := context.WithTimeout(ctx, codexProbeTimeout)
-		raw, err := callSubscriptionAppServer(probeCtx, command)
+		raw, err := callSubscriptionAppServer(probeCtx, command, env)
 		cancel()
 		if err == nil {
 			codex = parseCodexSubscription(raw, secret)
@@ -196,8 +216,9 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	c.emitWindows(ctx, c.limits.due(codexReadings, c.now()))
 }
 
-func callSubscriptionAppServer(ctx context.Context, command string) ([]byte, error) {
+func callSubscriptionAppServer(ctx context.Context, command string, env []string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, command, "app-server", "--listen", "stdio://")
+	cmd.Env = env
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, err

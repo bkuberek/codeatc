@@ -34,6 +34,7 @@ func TestCommandCLIHelper(_ *testing.T) {
 	inlineMode := os.Getenv("ATC_COMMAND_INLINE") == "1"
 	overlay := false
 	scenario := os.Getenv("ATC_COMMAND_SCENARIO")
+	shown, row := 0, []rune(nil)
 	slowWaited := false
 	dialog := false
 	if overlayMode {
@@ -135,16 +136,55 @@ func TestCommandCLIHelper(_ *testing.T) {
 			}
 			line = append(line, one[0])
 			if !overlayMode && len(line) >= 100 {
+				// A long line is drawn as it arrives, word-wrapped like Claude Code's composer onto rows of the
+				// 120-column pane that continue under a two-space indent, without redrawing the whole input.
 				if len(line) == 100 {
-					fmt.Printf("\x1b[2J\x1b[H❯ %s", line)
-				} else {
-					fmt.Printf("%s", one)
+					fmt.Print("\x1b[2J\x1b[H❯ ")
+					shown, row = 0, nil
+				}
+				for utf8.FullRune(line[shown:]) {
+					r, n := utf8.DecodeRune(line[shown:])
+					shown += n
+					row = wrapIncrementally(row, r, 118)
 				}
 			} else {
 				redraw()
 			}
 		}
 	}
+}
+
+// wrapIncrementally draws one rune of a word-wrapped input whose current row is row: a rune that does not fit the
+// row starts the next one under the indent, taking the word it ends with it, and a space at the break is dropped.
+func wrapIncrementally(row []rune, r rune, width int) []rune {
+	cells := func(rs []rune) int {
+		n := 0
+		for _, r := range rs {
+			n += wrapCells(r)
+		}
+		return n
+	}
+	switch {
+	case cells(row)+wrapCells(r) <= width:
+		fmt.Print(string(r))
+		return append(row, r)
+	case r == ' ':
+		fmt.Print("\r\n  ")
+		return nil
+	}
+	space := -1
+	for i := len(row) - 1; i >= 0 && space < 0; i-- {
+		if row[i] == ' ' {
+			space = i
+		}
+	}
+	if space < 0 {
+		fmt.Print("\r\n  " + string(r))
+		return []rune{r}
+	}
+	word := append([]rune(nil), row[space+1:]...)
+	fmt.Print(strings.Repeat("\b", cells(word)) + "\x1b[K\r\n  " + string(word) + string(r))
+	return append(word, r)
 }
 
 func TestSendCommandUsesTypedBytesAndARealEnter(t *testing.T) {

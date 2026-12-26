@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/toolpath"
 )
@@ -51,14 +52,36 @@ type Prober struct {
 	// entry is found under its own name. Only the demo sets it (demo.md, "Agent actors"), so that its fake agents
 	// never carry the names session discovery looks for.
 	Names map[string]string
+	// Env is the environment of a sign-in check, before PATH is set to Dirs: the agents' policy (agentenv), so the
+	// check reads the credential root the agents use. An error (a refused env file) runs nothing, and the sign-in is
+	// unknown. Nil is atcd's own environment (tests). Version and tmux checks always run in atcd's own.
+	Env func() ([]string, error)
 
 	found toolpath.Cache
 }
 
-// NewProber returns a prober of this machine's tools.
-func NewProber(home string) *Prober { return &Prober{Dirs: ToolDirs(home), Timeout: toolTimeout} }
+// EnvRefused says the agents' environment cannot be built: atcd refuses the env file. A prober with no Env of its
+// own has nothing to refuse.
+func (p *Prober) EnvRefused() bool {
+	if p.Env == nil {
+		return false
+	}
+	_, err := p.Env()
+	return err != nil
+}
+
+// NewProber returns a prober of this machine's tools, which runs them in the agents' environment.
+func NewProber(home string) *Prober {
+	return &Prober{Dirs: ToolDirs(home), Timeout: toolTimeout, Env: agentenv.New(home).Environment}
+}
 
 func (p *Prober) run(ctx context.Context, path string, args ...string) (RunResult, error) {
+	return p.runIn(ctx, false, path, args...)
+}
+
+// runIn runs a tool, in the agents' environment when agent is set: the sign-in check, which must read the
+// credential root the agents use. A version or tmux check runs in atcd's own.
+func (p *Prober) runIn(ctx context.Context, agent bool, path string, args ...string) (RunResult, error) {
 	timeout := p.Timeout
 	if timeout == 0 {
 		timeout = toolTimeout
@@ -68,13 +91,20 @@ func (p *Prober) run(ctx context.Context, path string, args ...string) (RunResul
 	if p.Run != nil {
 		return p.Run(ctx, path, args...)
 	}
-	return execRun(ctx, path, p.Dirs, args...)
+	env := os.Environ()
+	if agent && p.Env != nil {
+		var err error
+		if env, err = p.Env(); err != nil {
+			return RunResult{}, err
+		}
+	}
+	return execRun(ctx, path, p.Dirs, env, args...)
 }
 
-// execRun starts a tool, with the tool directories as its PATH and no standard input.
-func execRun(ctx context.Context, path string, dirs []string, args ...string) (RunResult, error) {
+// execRun starts a tool in env, with the tool directories as its PATH and no standard input.
+func execRun(ctx context.Context, path string, dirs, env []string, args ...string) (RunResult, error) {
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = append(os.Environ(), "PATH="+strings.Join(dirs, string(os.PathListSeparator)))
+	cmd.Env = agentenv.With(env, "PATH", strings.Join(dirs, string(os.PathListSeparator)))
 	// A tool that leaves a child holding its pipes must not hold atcd.
 	cmd.WaitDelay = 2 * time.Second
 	var out limitedBuffer
@@ -153,7 +183,7 @@ func (p *Prober) Provider(ctx context.Context, provider string) protocol.Provide
 		info.Version = parseVersion(result.Output)
 	}
 	if args, ok := signInCommands[provider]; ok {
-		info.SignIn = signIn(p.run(ctx, path, args...))
+		info.SignIn = signIn(p.runIn(ctx, true, path, args...))
 	}
 	return info
 }

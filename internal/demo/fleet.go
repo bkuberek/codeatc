@@ -13,6 +13,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/browse"
 	"github.com/bkuberek/codeatc/internal/daemon/delivery"
+	"github.com/bkuberek/codeatc/internal/daemon/login"
 	"github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/demo/actor"
@@ -131,10 +132,11 @@ func (h *host) run(ctx context.Context, t tools, d *director, log *slog.Logger) 
 	}
 	cfg := daemon.Config{
 		Paths: h.paths, OTLPAddr: "off", Source: h.source, Logger: log, Home: h.home, Version: demoVersion,
-		Sampler:  sampler{m: h.m, home: h.home, boot: h.boot, working: func() int { return d.working(h.m.Name) }},
-		Prober:   prober,
-		Facts:    &daemon.Facts{Hostname: h.m.Name, OS: h.m.OS, OSVersion: h.m.OSVersion, Arch: h.m.Arch},
-		Handler:  daemon.Handlers{term, work.New(work.Config{Logger: log, Home: h.home, Env: workEnv}), browse.New(browse.Config{Logger: log, Home: h.home})},
+		Sampler: sampler{m: h.m, home: h.home, boot: h.boot, working: func() int { return d.working(h.m.Name) }},
+		Prober:  prober,
+		Facts:   &daemon.Facts{Hostname: h.m.Name, OS: h.m.OS, OSVersion: h.m.OSVersion, Arch: h.m.Arch},
+		Handler: daemon.Handlers{term, work.New(work.Config{Logger: log, Home: h.home, Env: workEnv}), browse.New(browse.Config{Logger: log, Home: h.home}),
+			login.New(login.Config{Logger: log, Home: h.home, Prober: prober})},
 		Delivery: delivery.New(delivery.Config{Home: h.home, Lookup: lookup, Logger: log}),
 		Dial: func(id daemon.Identity, credential string) (link.Link, error) {
 			client, err := link.New(link.ServerLink{URL: id.ConsoleURL, CASHA256: id.CASHA256})

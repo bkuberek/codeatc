@@ -750,7 +750,7 @@ type CLIVersion struct {
 }
 
 // getFleet answers GET /v1/usage/fleet: machines online, atcd and CLI versions with the flags of the warnings
-// (untested_version, watch_degraded, telemetry_content_enabled, otlp_unavailable), parse rejects in the last
+// (untested_version, watch_degraded, telemetry_content_enabled, otlp_unavailable, env_refused), parse rejects in the last
 // hour, sessions with warnings, and the reachability spans of the range.
 func (m *Module) getFleet(st *store.Store) func(http.ResponseWriter, *http.Request) error {
 	return func(w http.ResponseWriter, r *http.Request) error {
@@ -777,7 +777,7 @@ func (m *Module) getFleet(st *store.Store) func(http.ResponseWriter, *http.Reque
 				}
 				view.ParseRejects = report.ParseRejects
 			}
-			for _, warning := range []string{protocol.WarnUntestedVersion, protocol.WarnWatchDegraded, protocol.WarnTelemetryContentEnabled, protocol.WarnOTLPUnavailable} {
+			for _, warning := range []string{protocol.WarnUntestedVersion, protocol.WarnWatchDegraded, protocol.WarnTelemetryContentEnabled, protocol.WarnOTLPUnavailable, protocol.WarnEnvRefused} {
 				view.Flags[warning] = false
 			}
 			for _, warning := range view.Warnings {
