@@ -245,35 +245,30 @@ func codexPopupConfirms(screen, name string) bool {
 }
 
 // codexSlashChoice reads the slash-command popup Codex draws above its composer while a slash command is typed:
-// rows of `/name  description` above a blank line, the highlighted one starting with `›` in inverse video.
+// rows of `/name  description`, the highlighted one starting with `›` in inverse video, over exactly one blank row
+// above the composer. Codex draws the popup's top row right under the conversation's last line, with no blank row
+// between, so the popup is read up from that blank row and ends at the first row that is not a popup row.
 // Enter runs the highlighted command, not the composer's text, so it returns that command's name.
 func codexSlashChoice(lines []string, prompt int) (string, bool) {
-	if prompt < 1 {
+	blank := func(line string) bool { return strings.TrimSpace(commandANSI.ReplaceAllString(line, "")) == "" }
+	if prompt < 2 || !blank(lines[prompt-1]) {
 		return "", false
 	}
-	row := prompt - 1
-	for row >= 0 && strings.TrimSpace(commandANSI.ReplaceAllString(lines[row], "")) == "" {
-		row--
-	}
-	choice, rows := "", 0
-	for ; row >= 0; row-- {
+	choice := ""
+	for row := prompt - 2; row >= 0; row-- {
 		plain := commandANSI.ReplaceAllString(lines[row], "")
-		if strings.TrimSpace(plain) == "" {
-			break
-		}
-		switch {
-		case strings.HasPrefix(plain, "› /") && commandStartsInverse(lines[row]):
+		if strings.HasPrefix(plain, "› /") && commandStartsInverse(lines[row]) {
 			if choice != "" {
 				return "", false
 			}
 			choice, _, _ = strings.Cut(strings.TrimPrefix(plain, "› "), " ")
-		case strings.HasPrefix(plain, "  /"):
-		default:
-			return "", false
+			continue
 		}
-		rows++
+		if !strings.HasPrefix(plain, "  /") {
+			break
+		}
 	}
-	return choice, choice != "" && rows > 0
+	return choice, choice != ""
 }
 
 // SendCommand checks the live input and sends literal bounded chunks followed by a separate Enter.

@@ -376,7 +376,7 @@ func TestRealWrappedClaudeComposer(t *testing.T) {
 func TestRealCodexPlaceholderAndSlashPopup(t *testing.T) {
 	idle := commandPromptFixture(t, "codex-0.172.0-real-idle-placeholder.ansi")
 	slash := commandPromptFixture(t, "codex-0.172.0-real-slash-popup.ansi")
-	compact := commandPromptFixture(t, "codex-0.172.0-derived-compact-popup.ansi")
+	compact := commandPromptFixture(t, "codex-0.172.0-real-compact-popup-under-output.ansi")
 	if !tmux.EmptyCommandPrompt(idle) {
 		t.Fatal("the dim placeholder reads as input")
 	}
@@ -388,20 +388,8 @@ func TestRealCodexPlaceholderAndSlashPopup(t *testing.T) {
 		t.Fatalf("clear of the placeholder: %q %v", cleared, err)
 	}
 
-	t.Run("the popup's command is submitted", func(t *testing.T) {
-		sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
-			if captures == 1 || len(keys) > 0 {
-				return idle
-			}
-			return compact
-		})
-		if err != nil || strings.Join(sent, ",") != "Enter" {
-			t.Fatalf("keys %v err %v", sent, err)
-		}
-	})
-
 	t.Run("another highlighted command gets no Enter", func(t *testing.T) {
-		other := strings.Replace(compact, "› /compact      ", "› /compress     ", 1)
+		other := strings.Replace(compact, "› /compact  ", "› /compress ", 1)
 		sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
 			if captures == 1 || len(keys) > 0 {
 				return idle
@@ -410,6 +398,52 @@ func TestRealCodexPlaceholderAndSlashPopup(t *testing.T) {
 		})
 		if !errors.Is(err, tmux.ErrCommandInput) || strings.Join(sent, ",") != "C-u" {
 			t.Fatalf("keys %v err %v", sent, err)
+		}
+	})
+}
+
+// Codex 0.172.0 draws its slash popup right under the last line of conversation output, with no blank row between
+// them, and one blank row over the composer: the popup is read up from that blank row, and Enter is sent only when its
+// one highlighted row names the command typed.
+func TestRealCodexPopupUnderOutput(t *testing.T) {
+	idle := commandPromptFixture(t, "codex-0.172.0-real-idle-placeholder.ansi")
+	compact := commandPromptFixture(t, "codex-0.172.0-real-compact-popup-under-output.ansi")
+	slash := commandPromptFixture(t, "codex-0.172.0-real-slash-popup-under-output.ansi")
+	if !strings.Contains(compact, "Worked for 20m 48s • 1:19 PM\n\x1b[0;1;7m› /compact") ||
+		!strings.Contains(slash, "example note.\x1b[0m\n\x1b[1;7m› /model") {
+		t.Fatal("the fixtures no longer draw the popup right under the output")
+	}
+	replay := func(t *testing.T, view string) []string {
+		t.Helper()
+		sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
+			if captures == 1 || len(keys) > 0 {
+				return idle
+			}
+			return view
+		})
+		if (err == nil) != slices.Contains(sent, "Enter") || (err != nil && !errors.Is(err, tmux.ErrCommandInput)) {
+			t.Fatalf("keys %v err %v", sent, err)
+		}
+		return sent
+	}
+
+	t.Run("the highlighted /compact gets exactly one Enter", func(t *testing.T) {
+		if sent := replay(t, compact); strings.Join(sent, ",") != "Enter" {
+			t.Fatalf("keys %v", sent)
+		}
+	})
+	t.Run("the popup after a slash highlights /model: no Enter", func(t *testing.T) {
+		if sent := replay(t, slash); strings.Join(sent, ",") != "C-u" {
+			t.Fatalf("keys %v", sent)
+		}
+	})
+	t.Run("/compact typed while /model is highlighted: no Enter", func(t *testing.T) {
+		typed := strings.Replace(slash, "\x1b[1m›\x1b[0m /\n", "\x1b[1m›\x1b[0m /compact\n", 1)
+		if typed == slash {
+			t.Fatal("the composer row changed")
+		}
+		if sent := replay(t, typed); strings.Join(sent, ",") != "C-u" {
+			t.Fatalf("keys %v", sent)
 		}
 	})
 }
@@ -443,14 +477,18 @@ func TestAmbiguousRowBreaksAreNeverConfirmed(t *testing.T) {
 // without the highlight, without the metadata line that ends the input, or caught mid-redraw stays unconfirmed.
 func TestIncompleteCodexPopupIsNeverConfirmed(t *testing.T) {
 	idle := commandPromptFixture(t, "codex-0.172.0-real-idle-placeholder.ansi")
-	compact := commandPromptFixture(t, "codex-0.172.0-derived-compact-popup.ansi")
+	compact := commandPromptFixture(t, "codex-0.172.0-real-compact-popup-under-output.ansi")
 	lines := strings.Split(compact, "\n")
 	for _, tc := range []struct{ name, view string }{
-		{"no highlight", strings.ReplaceAll(strings.ReplaceAll(compact, "\x1b[1;7m", "\x1b[1m"), "\x1b[0;7m", "\x1b[0m")},
-		{"no metadata line", strings.Join(slices.DeleteFunc(lines, func(l string) bool { return strings.Contains(l, "GPT-6.1-Sol") }), "\n")},
+		{"no highlight", strings.ReplaceAll(strings.ReplaceAll(compact, "\x1b[0;1;7m", "\x1b[0;1m"), "\x1b[0;7m", "\x1b[0m")},
+		{"no metadata line", strings.Join(slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return strings.Contains(l, "GPT-6.1-Sol") }), "\n")},
 		{"a redraw caught halfway", "› /compress  another command\n\n› /compact"},
-		{"a color whose code ends in 7", strings.Replace(compact, "\x1b[1;7m", "\x1b[1;38;5;237m", 1)},
-		{"inverse turned off", strings.Replace(compact, "\x1b[1;7m", "\x1b[1;7;27m", 1)},
+		{"a color whose code ends in 7", strings.Replace(compact, "\x1b[0;1;7m", "\x1b[0;1;38;5;237m", 1)},
+		{"inverse turned off", strings.Replace(compact, "\x1b[0;1;7m", "\x1b[0;1;7;27m", 1)},
+		{"a second highlighted row above the popup", strings.Replace(compact, "\x1b[2m  Worked for 20m 48s • 1:19 PM", "\x1b[0;1;7m› /compress  compress the thread\x1b[0m", 1)},
+		{"output above the blank row and no popup", strings.Join(slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return strings.Contains(l, "summarize conversation") }), "\n")},
+		{"no blank row over the composer", strings.Replace(compact, "\x1b[1m\n\x1b[0m\n\x1b[1m›", "\x1b[1m\n\x1b[1m›", 1)},
+		{"two blank rows over the composer", strings.Replace(compact, "\x1b[1m\n\x1b[0m\n\x1b[1m›", "\x1b[1m\n\x1b[0m\n\n\x1b[1m›", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {

@@ -73,4 +73,4 @@ The CLI helper of the older real-tmux tests drew long lines with the terminal's 
 
 Codex was not driven here. With a temporary `CODEX_HOME` and no credentials it stops at sign-in, and no key was used. The Codex captures come from a session the coordinator started. Codex's `/compact` takes no instructions, so only very narrow panes wrap a Codex command; the row comparison applies to Codex's indented rows as well.
 
-Codex confirmation is not proven live. The `/compact` popup fixture is derived from the real `/` capture; what Codex draws right above the popup is unknown. If a status line such as `1 background terminal running` sits directly above it, the popup is not recognized and the command fails closed. The highlight Codex gives `/new` is unverified, so if it differs, `/new` fails closed too. Both failures are safe: no Enter is sent.
+Codex confirmation was proven live in X23: Codex 0.172.0 draws its popup directly under the last output line, and X23 anchors the popup on the blank row over the composer instead.
