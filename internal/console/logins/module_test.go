@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -140,6 +141,8 @@ type machine struct {
 	dir    string
 	log    *buffer
 	host   *loginhost.Host
+	// credential is the machine's own, for the tests that prove it opens no owner route.
+	credential string
 }
 
 func (r *rig) machine(name string, features ...string) *machine {
@@ -164,7 +167,8 @@ func (r *rig) machine(name string, features ...string) *machine {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	m := &machine{r: r, id: got.MachineID, name: name, client: anonymous.WithIdentity(got.MachineID, got.Credential), dir: r.t.TempDir(), log: &buffer{}}
+	m := &machine{r: r, id: got.MachineID, name: name, client: anonymous.WithIdentity(got.MachineID, got.Credential), dir: r.t.TempDir(), log: &buffer{},
+		credential: got.Credential}
 	opened, err := m.client.OpenSession(r.t.Context(), protocol.SessionRequest{
 		Protocol: protocol.Version, LabdVersion: "0.16.0", Features: features, Manifest: protocol.Manifest{Hostname: name, OS: "linux", Arch: "amd64"},
 	})
@@ -509,8 +513,34 @@ func TestACodeOfTheWrongShapeIsRefusedWithoutRepeatingIt(t *testing.T) {
 	r.requireNoCode(m, "SECRET")
 }
 
-// Only the owner's browser reaches the routes: no cookie is 401, a change without the console's Origin is 403, and a
-// machine's credential opens none of them.
+// request sends one request with exactly the headers given, and the owner's session cookie when cookie is set.
+func (r *rig) request(method, p string, headers map[string]string, cookie bool) (int, string) {
+	r.t.Helper()
+	req, err := http.NewRequestWithContext(r.t.Context(), method, r.srv.URL+p, strings.NewReader(`{"provider":"claude","confirm":true,"code":"`+logintest.GoodCode+`"}`))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", protocol.MediaJSON)
+	for name, value := range headers {
+		req.Header.Set(name, value)
+	}
+	if cookie {
+		req.AddCookie(r.ckie)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(raw)
+}
+
+// Only the owner's browser reaches the routes. Each refusal below satisfies every other gate: the owner's identity
+// header always; without a session, a machine's real credential and epoch, which open the daemon routes; with the
+// session, an Origin that is missing, another site's, "null" (a sandboxed frame such as an HTML artifact of the
+// Files view or of a message, whose origin is opaque) or the console's name on another scheme. None reaches the
+// module: no event is written, and a refused code is never repeated.
 func TestOnlyTheOwnersBrowserReachesTheRoutes(t *testing.T) {
 	r := newRig(t)
 	m := r.machine("alpha", protocol.FeatureProviderLogin)
@@ -523,28 +553,40 @@ func TestOnlyTheOwnersBrowserReachesTheRoutes(t *testing.T) {
 		{http.MethodPost, "/v1/machines/alpha/logins/01JFL0G1N00000000000000000/code"},
 		{http.MethodPost, "/v1/machines/alpha/logins/01JFL0G1N00000000000000000/cancel"},
 	}
-	body := map[string]any{"provider": "claude", "confirm": true, "code": logintest.GoodCode}
-	for _, route := range routes {
-		if status, got := r.send(route.method, route.path, body, false, true); status != http.StatusUnauthorized {
-			t.Errorf("%s %s without a session = %d %s", route.method, route.path, status, got)
+	identity := map[string]string{console.HeaderTailscaleLogin: ownerLogin}
+	with := func(extra map[string]string) map[string]string {
+		out := map[string]string{console.HeaderTailscaleLogin: ownerLogin}
+		for k, v := range extra {
+			out[k] = v
 		}
-		if route.method == http.MethodPost {
-			if status, got := r.send(route.method, route.path, body, true, false); status != http.StatusForbidden {
-				t.Errorf("%s %s without the Origin = %d %s", route.method, route.path, status, got)
+		return out
+	}
+	// The credential is real: it opens the machine's own daemon route.
+	if _, err := m.client.Desired(t.Context(), m.epoch, 0); err != nil {
+		t.Fatalf("the machine's credential does not open its daemon route: %v", err)
+	}
+	for _, route := range routes {
+		name := route.method + " " + route.path
+		check := func(what string, status int, body string, want int) {
+			t.Helper()
+			if status != want || strings.Contains(body, logintest.GoodCode) {
+				t.Errorf("%s %s = %d %s", name, what, status, body)
 			}
 		}
-		// A daemon's credential is no owner session.
-		req, _ := http.NewRequestWithContext(t.Context(), route.method, r.srv.URL+route.path, strings.NewReader(`{"provider":"claude","confirm":true}`))
-		req.Header.Set("Content-Type", protocol.MediaJSON)
-		req.Header.Set("Authorization", "Bearer "+m.id)
-		req.Header.Set("Origin", baseURL)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
+		status, body := r.request(route.method, route.path, with(map[string]string{"Origin": baseURL}), false)
+		check("without a session", status, body, http.StatusUnauthorized)
+		status, body = r.request(route.method, route.path, with(map[string]string{
+			"Origin": baseURL, "Authorization": "Bearer " + m.credential, "Lab-Epoch": strconv.FormatInt(m.epoch, 10),
+		}), false)
+		check("with the machine's credential and epoch", status, body, http.StatusUnauthorized)
+		if route.method != http.MethodPost {
+			continue
 		}
-		_ = resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized && resp.StatusCode != http.StatusForbidden {
-			t.Errorf("%s %s with a machine's bearer = %d", route.method, route.path, resp.StatusCode)
+		status, body = r.request(route.method, route.path, identity, true)
+		check("without an Origin", status, body, http.StatusForbidden)
+		for _, origin := range []string{"https://attacker.example", "null", "http://console.example.ts.net", baseURL + ".attacker.example"} {
+			status, body = r.request(route.method, route.path, with(map[string]string{"Origin": origin}), true)
+			check("from Origin "+origin, status, body, http.StatusForbidden)
 		}
 	}
 	events, _ := r.st.EventsAfter(t.Context(), 0, 1000)
@@ -553,6 +595,13 @@ func TestOnlyTheOwnersBrowserReachesTheRoutes(t *testing.T) {
 			t.Errorf("a refused request wrote %s", e.Type)
 		}
 	}
+	// With every gate satisfied the same request starts: the refusals above were the gates', not the route's.
+	status, body := r.request(http.MethodPost, "/v1/machines/alpha/logins", with(map[string]string{"Origin": baseURL}), true)
+	if status != http.StatusCreated {
+		t.Fatalf("the owner's own start = %d %s", status, body)
+	}
+	l := decodeLogin(t, body)
+	r.do(http.MethodPost, "/v1/machines/alpha/logins/"+l.ID+"/cancel", nil)
 }
 
 func TestRefreshAsksTheMachineNow(t *testing.T) {
@@ -560,7 +609,10 @@ func TestRefreshAsksTheMachineNow(t *testing.T) {
 	m := r.machine("alpha", protocol.FeatureProviderLogin)
 	m.beat(signedOut(protocol.ProviderClaude), signedOut(protocol.ProviderCodex))
 	m.serve(login.Timing{})
-	if err := os.WriteFile(filepath.Join(m.dir, "signed-in"), nil, 0o644); err != nil {
+	if err := os.MkdirAll(filepath.Join(m.dir, ".claude"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(m.dir, ".claude", "signed-in"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	status, body := r.do(http.MethodPost, "/v1/machines/alpha/subscriptions/refresh", nil)

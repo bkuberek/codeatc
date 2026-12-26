@@ -52,7 +52,7 @@ test('each state and reason has a sentence', () => {
   assert.equal(A.stateSentence({ state: 'signed_in', provider: 'codex' }, 'alpha'), 'Codex on alpha is signed in.');
   assert.equal(A.stateSentence({ state: 'failed', reason: 'rejected' }, 'alpha'), A.REASONS.rejected);
   assert.equal(A.stateSentence({ state: 'failed', reason: 'something_new' }, 'alpha'), 'The sign-in did not finish (something_new).');
-  for (const reason of ['cli_missing', 'unparsed', 'rejected', 'exited', 'not_signed_in', 'busy', 'relay_lost', 'machine_unreachable', 'spawn_failed', 'timed_out', 'canceled']) {
+  for (const reason of ['cli_missing', 'unparsed', 'rejected', 'exited', 'not_signed_in', 'busy', 'env_refused', 'relay_lost', 'machine_unreachable', 'spawn_failed', 'timed_out', 'canceled']) {
     assert.ok(A.REASONS[reason], reason);
   }
   assert.equal(A.running({ state: 'submitting', finished_at: null }), true);

@@ -21,6 +21,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -88,6 +89,8 @@ type recorder struct {
 	mu   sync.Mutex
 	all  []seen
 	next http.Handler
+	// hold, when set, runs before the console sees a request, so a test can keep one in flight.
+	hold atomic.Pointer[func(*http.Request)]
 }
 
 type statusWriter struct {
@@ -132,6 +135,9 @@ func (w *statusWriter) Flush() {
 
 func (rec *recorder) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, err := r.Cookie(console.SessionCookie)
+	if hold := rec.hold.Load(); hold != nil {
+		(*hold)(r)
+	}
 	sw := &statusWriter{ResponseWriter: w}
 	rec.next.ServeHTTP(sw, r)
 	rec.mu.Lock()

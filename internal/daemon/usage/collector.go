@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/otel"
 	"github.com/bkuberek/codeatc/internal/pricing"
@@ -58,6 +59,9 @@ type Options struct {
 	Home string
 	// StateDir is atcd's state directory; the Claude limit files are in its claude-limits directory.
 	StateDir string
+	// Env is the agents' environment (agentenv): subscription detection reads Claude Code's metadata under its
+	// CLAUDE_CONFIG_DIR and runs Codex with its CODEX_HOME, as the agents do. The default is the policy of Home.
+	Env func() ([]string, error)
 	// Prices is the price table. The default is pricing.Default().
 	Prices *pricing.Table
 	// Now is the clock. The default is time.Now.
@@ -176,6 +180,9 @@ func New(opts Options) *Collector {
 	}
 	if opts.Logger == nil {
 		opts.Logger = slog.Default()
+	}
+	if opts.Env == nil {
+		opts.Env = agentenv.New(opts.Home).Environment
 	}
 	c := &Collector{
 		opts: opts, prices: opts.Prices, now: opts.Now,

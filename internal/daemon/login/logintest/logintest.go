@@ -16,19 +16,22 @@ const (
 )
 
 // FakeClaude behaves as Claude Code's `auth login` does: it prints the link, prompts for the code, accepts
-// GoodCode, refuses a well-shaped other code, and asks again for one without a #. `auth status` exits 0 when the
-// file signed-in exists beside it. Before its link it waits the seconds the file slow holds, and the file mode makes
+// GoodCode, refuses a well-shaped other code, and asks again for one without a #. Like the real CLI it keeps its
+// sign-in under CLAUDE_CONFIG_DIR, else ~/.claude: `auth status` exits 0 when the file signed-in is there. It writes
+// its environment to the file environ beside it, so a test can check what reached it. Before its link it waits the seconds the file slow holds, and the file mode makes
 // it exit at once (early), never print a link (nolink), or hang after the code (hang). It writes its PID and a
 // child's PID to the files pid and child, so a test can check that the whole process group was killed.
 const FakeClaude = `#!/bin/sh
 dir=$(dirname "$0")
+root="${CLAUDE_CONFIG_DIR:-$HOME/.claude}"
 case "$1" in
 --version) echo "9.9.9 (Claude Code)"; exit 0 ;;
 esac
 if [ "$1 $2" = "auth status" ]; then
-  [ -f "$dir/signed-in" ] && exit 0
+  [ -f "$root/signed-in" ] && exit 0
   exit 1
 fi
+env > "$dir/environ"
 echo "$@" > "$dir/args"
 echo $$ > "$dir/pid"
 sleep 1000 &
@@ -36,6 +39,13 @@ echo $! > "$dir/child"
 mode=$(cat "$dir/mode" 2>/dev/null)
 [ -f "$dir/slow" ] && sleep "$(cat "$dir/slow")"
 case "$mode" in
+lateprompt)
+  printf '\033]8;;https://claude.ai/oauth/authorize?code=true&state=example\007https://claude.ai/oauth/authorize?code=true&state=example\033]8;;\007\r\n'
+  sleep 0.5
+  printf 'Paste code here if prompted > '
+  read code
+  case "$code" in GOODCODE*) mkdir -p "$root"; touch "$root/signed-in"; printf 'Login successful.\r\n'; exit 0 ;; esac
+  exit 1 ;;
 early) echo "error: unknown option '--claudeai'"; exit 2 ;;
 nolink) echo "Opening browser to sign in"; sleep 1000 ;;
 esac
@@ -45,33 +55,44 @@ printf 'Paste code here if prompted > '
 read code
 [ "$mode" = hang ] && sleep 1000
 case "$code" in
-GOODCODE*) printf 'Finishing sign-in\342\200\246\r\n'; touch "$dir/signed-in"; printf 'Login successful.\r\n'; exit 0 ;;
+GOODCODE*) printf 'Finishing sign-in\342\200\246\r\n'; mkdir -p "$root"; touch "$root/signed-in"; printf 'Login successful.\r\n'; exit 0 ;;
 *'#'*) printf 'Finishing sign-in\342\200\246\r\n'; printf "Couldn't log in: That code wasn't accepted. It may be incomplete, expired, already used, or from an earlier sign-in attempt.\r\n"; exit 1 ;;
 *) printf "That doesn't look like the full code. Copy all of it, including the # in the middle.\r\n"; printf 'Paste code here if prompted > '; read again; exit 1 ;;
 esac
 `
 
-// FakeCodex behaves as Codex's `login --device-auth` does: it prints the link and a device code and waits until a
-// file says the owner finished on the page.
+// FakeCodex behaves as Codex's `login --device-auth` does: it prints the link and a device code and waits until the
+// file approved beside it says the owner finished on the page. It keeps its sign-in under CODEX_HOME, else ~/.codex.
 const FakeCodex = `#!/bin/sh
 dir=$(dirname "$0")
+root="${CODEX_HOME:-$HOME/.codex}"
 case "$1" in
 --version) echo "codex-cli 0.172.0"; exit 0 ;;
 esac
 if [ "$1 $2" = "login status" ]; then
-  [ -f "$dir/signed-in" ] && exit 0
+  [ -f "$root/signed-in" ] && exit 0
   exit 1
 fi
+env > "$dir/environ"
 echo "$@" > "$dir/args"
 echo $$ > "$dir/pid"
 printf '\r\nFollow these steps to sign in with ChatGPT using device code authorization:\r\n\r\n'
 printf '1. Open this link in your browser and sign in to your account\r\n   \033[94mhttps://auth.openai.com/codex/device\033[0m\r\n\r\n'
 printf '2. Enter this one-time code \033[90m(expires in 15 minutes)\033[0m\r\n   \033[94mWXYZ-98765\033[0m\r\n'
 while [ ! -f "$dir/approved" ]; do sleep 0.05; done
-touch "$dir/signed-in"
+mkdir -p "$root"
+touch "$root/signed-in"
 printf 'Successfully logged in\r\n'
 exit 0
 `
+
+// Environ is the environment of atcd in a test of sign-in: a home directory of the test's own, so the fakes never
+// write the real one.
+func Environ(home string) func() []string {
+	return func() []string {
+		return []string{"HOME=" + home, "USER=alpha", "LOGNAME=alpha", "SHELL=/bin/sh", "LANG=C.UTF-8"}
+	}
+}
 
 // Install writes the fake claude and codex into dir.
 func Install(t testing.TB, dir string) {

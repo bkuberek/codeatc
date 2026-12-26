@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/daemon/login"
 	"github.com/bkuberek/codeatc/internal/daemon/login/logintest"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -103,6 +105,8 @@ func Serve(t testing.TB, client *link.Client, epoch int64, name, dir string, tim
 	h := login.New(login.Config{
 		Logger: slog.New(slog.NewTextHandler(log, &slog.HandlerOptions{Level: slog.LevelDebug})), Home: dir,
 		Prober: &daemon.Prober{Dirs: []string{dir, "/usr/bin", "/bin"}, Timeout: 5 * time.Second}, Timing: timing,
+		// The agents' environment of a home of the test's own, so the fakes never touch the real one.
+		Env: agentenv.Policy{Home: dir, File: filepath.Join(dir, ".config", "atcd", "env"), Environ: logintest.Environ(dir)},
 	})
 	host := &Host{t: t, client: client, epoch: epoch, dir: dir, name: name, log: log, applied: map[string]string{}}
 	if err := h.Bind(ctx, host); err != nil {

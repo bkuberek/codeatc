@@ -77,10 +77,21 @@ func TestTheStatusLineHoldsNoCodeLinkEmailOrToken(t *testing.T) {
 
 func TestAPromptWithNothingInItIsARepromptAndOneWithTheCodeIsNot(t *testing.T) {
 	code := "short-code"
-	if reprompted(clean(code+"\r\r\nPaste code here if prompted > "+code+"\r\n"), code) {
+	if reprompted(clean(code + "\r\r\nPaste code here if prompted > " + code + "\r\n")) {
 		t.Error("the echo of the code read as a new prompt")
 	}
-	if !reprompted(clean(code+"\r\r\nThat doesn't look like the full code.\r\nPaste code here if prompted > "), code) {
+	if !reprompted(clean(code + "\r\r\nThat doesn't look like the full code.\r\nPaste code here if prompted > ")) {
 		t.Error("an empty prompt after the code did not read as a new prompt")
+	}
+	// The prompt's input is compared, not the whole line: a code that is ">" neither hides a new prompt nor passes
+	// for one.
+	if !reprompted(clean(">\r\r\nThat doesn't look like the full code.\r\nPaste code here if prompted > ")) {
+		t.Error("a new prompt after the code > was missed")
+	}
+	if reprompted(clean("Paste code here if prompted > >\r\n")) {
+		t.Error("the echo of the code > read as a new prompt")
+	}
+	if !hasPrompt(clean(claudeOutput)) || hasPrompt(clean(codexOutput)) {
+		t.Error("the first prompt is not recognized")
 	}
 }

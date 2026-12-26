@@ -6,13 +6,13 @@ import (
 	"io"
 	"os"
 	"os/exec"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
 
 	"github.com/creack/pty"
 
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -31,18 +31,17 @@ func args(req protocol.LoginRequest) []string {
 	return []string{"login", "--device-auth"}
 }
 
-// environment is the CLI's: atcd's own, with PATH set to the tool directories, a terminal type, a browser that
-// opens nothing, and no display, so the CLI opens no browser on the machine's screen.
-func environment(dirs []string) []string {
-	drop := map[string]bool{"PATH": true, "TERM": true, "BROWSER": true, "DISPLAY": true, "WAYLAND_DISPLAY": true}
-	var env []string
-	for _, kv := range os.Environ() {
-		name, _, _ := strings.Cut(kv, "=")
-		if !drop[name] {
-			env = append(env, kv)
-		}
+// environment is the CLI's (terminal.md, "Provider sign-in"): the agents' environment (agentenv: the base
+// variables, the PATH of a launched session and the env file, so the CLI writes the credential root the agents
+// read), a terminal type, and a browser that opens nothing. Nothing else of atcd's own environment reaches it: no
+// display, no console or atcd setting. A refused env file is an error and nothing runs.
+func environment(policy agentenv.Policy) ([]string, error) {
+	env, err := policy.Environment()
+	if err != nil {
+		return nil, err
 	}
-	return append(env, "PATH="+strings.Join(dirs, string(os.PathListSeparator)), "TERM=xterm-256color", "BROWSER=true")
+	env = agentenv.With(env, "TERM", "xterm-256color")
+	return agentenv.With(env, "BROWSER", "true"), nil
 }
 
 // cli is one run of a provider CLI's sign-in in a private PTY. Its output is kept in memory only, never logged.
@@ -62,10 +61,10 @@ type cli struct {
 }
 
 // start runs path with the sign-in's arguments in a new PTY, as the leader of its own session and process group.
-func start(path, home string, dirs []string, req protocol.LoginRequest) (*cli, error) {
+func start(path, home string, env []string, req protocol.LoginRequest) (*cli, error) {
 	cmd := exec.Command(path, args(req)...)
 	cmd.Dir = home
-	cmd.Env = environment(dirs)
+	cmd.Env = env
 	// StartWithSize makes the child a session leader (Setsid) with the PTY as its controlling terminal, so it leads
 	// its own process group, which kill ends whole.
 	ptmx, err := pty.StartWithSize(cmd, &pty.Winsize{Cols: 1000, Rows: 50})

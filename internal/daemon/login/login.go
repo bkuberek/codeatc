@@ -19,6 +19,7 @@ import (
 	"github.com/coder/websocket"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 )
@@ -38,8 +39,11 @@ type Config struct {
 	Logger *slog.Logger
 	// Home is the directory the CLI runs in, the user's home directory.
 	Home string
-	// Prober finds the provider CLIs. The default looks where atcd's prober does.
+	// Prober finds the provider CLIs and checks their sign-in. The default looks where atcd's prober does. A prober
+	// with no Env of its own is given Env's, so its sign-in check reads the credential root the sign-in writes.
 	Prober *daemon.Prober
+	// Env is the agents' environment policy, which the CLI runs in. The default is that of Home.
+	Env agentenv.Policy
 	// Timing overrides the waits (tests).
 	Timing Timing
 }
@@ -64,8 +68,14 @@ func New(cfg Config) *Handler {
 	if cfg.Logger == nil {
 		cfg.Logger = slog.Default()
 	}
+	if cfg.Env.Home == "" {
+		cfg.Env.Home = cfg.Home
+	}
 	if cfg.Prober == nil {
 		cfg.Prober = daemon.NewProber(cfg.Home)
+	}
+	if cfg.Prober.Env == nil {
+		cfg.Prober.Env = cfg.Env.Environment
 	}
 	if cfg.Timing.PromptWait <= 0 {
 		cfg.Timing.PromptWait = time.Minute
@@ -281,7 +291,13 @@ func (h *Handler) run(ctx context.Context, req protocol.LoginRequest, frames <-c
 	if !ok {
 		return failed(protocol.LoginReasonCLIMissing, "The "+req.Provider+" CLI is not installed on this machine.")
 	}
-	c, err := start(path, h.cfg.Home, h.cfg.Prober.Dirs, req)
+	env, err := environment(h.cfg.Env)
+	if err != nil {
+		// The error names the file's mode, never a value.
+		h.cfg.Logger.Warn("a provider sign-in did not start: the env file was refused", "provider", req.Provider, "error", err)
+		return failed(protocol.LoginReasonEnvRefused, "~/.config/atcd/env can be read by others, or a line of it is not KEY=VALUE: fix it (mode 0600), then try again.")
+	}
+	c, err := start(path, h.cfg.Home, env, req)
 	if err != nil {
 		h.cfg.Logger.Warn("a provider sign-in could not start", "provider", req.Provider, "error", err)
 		return failed(protocol.LoginReasonSpawnFailed, "The "+req.Provider+" CLI could not be started.")
@@ -335,6 +351,11 @@ func (h *Handler) run(ctx context.Context, req protocol.LoginRequest, frames <-c
 						continue
 					}
 				}
+				// Claude Code is ready for the code only once it shows its first prompt: a code typed before it
+				// would be read by nothing, and that first prompt would later look like a new one.
+				if needsCode && !hasPrompt(text[end:]) {
+					continue
+				}
 				if !prompt(protocol.NewLoginPrompt(link, device, needsCode)) {
 					c.kill()
 					h.signIn(ctx, req.Provider)
@@ -343,7 +364,7 @@ func (h *Handler) run(ctx context.Context, req protocol.LoginRequest, frames <-c
 				promptWait.Stop()
 				state = waitingOwner
 			case submitted:
-				if reprompted(c.outputSince(sentAt), code) {
+				if reprompted(c.outputSince(sentAt)) {
 					r := failed(protocol.LoginReasonRejected, statusLine(c.outputSince(sentAt), code))
 					return finish(r)
 				}
@@ -408,14 +429,38 @@ func (h *Handler) run(ctx context.Context, req protocol.LoginRequest, frames <-c
 	}
 }
 
-// reprompted says the CLI asked for the code again after it was typed: a code prompt with nothing in it.
-func reprompted(text, code string) bool {
+// promptInput returns what a line shows in Claude Code's code prompt (the text after its marker and `>`), and
+// false for a line that is no code prompt.
+func promptInput(line string) (string, bool) {
+	loc := codePrompt.FindStringIndex(line)
+	if loc == nil {
+		return "", false
+	}
+	rest := line[loc[1]:]
+	if i := strings.Index(rest, ">"); i >= 0 {
+		rest = rest[i+1:]
+	}
+	return strings.TrimSpace(rest), true
+}
+
+// hasPrompt says text shows Claude Code's code prompt.
+func hasPrompt(text string) bool {
 	for _, line := range strings.Split(text, "\n") {
-		if codePrompt.MatchString(line) && !strings.Contains(line, code) {
-			_, rest, _ := strings.Cut(line, ">")
-			if strings.TrimSpace(rest) == "" {
-				return true
-			}
+		if _, ok := promptInput(line); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// reprompted says the CLI asked for the code again after it was typed: text, printed after the code, holds a code
+// prompt whose input is empty. The prompt's input is compared, never the whole line, so a code such as ">" cannot
+// pass for an empty prompt or hide one. The code is typed only after the first prompt showed, so that one is never
+// in text.
+func reprompted(text string) bool {
+	for _, line := range strings.Split(text, "\n") {
+		if input, ok := promptInput(line); ok && input == "" {
+			return true
 		}
 	}
 	return false

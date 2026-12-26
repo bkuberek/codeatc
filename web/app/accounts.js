@@ -20,6 +20,7 @@
     relay_lost: 'The connection to the machine ended before the sign-in finished: did its atcd stop?',
     machine_unreachable: 'The machine did not answer: is it online, and is its atcd running?',
     spawn_failed: 'The CLI could not be started on the machine.',
+    env_refused: 'atcd refused ~/.config/atcd/env on the machine: make it mode 0600 with one KEY=VALUE per line, then try again.',
     timed_out: 'The sign-in took longer than 10 minutes and was stopped.',
     canceled: 'The sign-in was canceled.',
   };

@@ -261,16 +261,48 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 					t.Errorf("code field = %q", got)
 				}
 				shot("link")
+				// The code's request is held in flight, and the page is read while it is: the field is empty and off, and
+				// no field, storage, address or history state holds the code. outerHTML alone would not show a value.
+				held, release := make(chan struct{}), make(chan struct{})
+				var once sync.Once
+				hold := func(r *http.Request) {
+					if r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/code") {
+						once.Do(func() { close(held) })
+						<-release
+					}
+				}
+				w.rec.hold.Store(&hold)
+				var releaseOnce sync.Once
+				defer releaseOnce.Do(func() { close(release) })
 				if err := chromedp.Do(ctx, chromedp.SendKeys(`#login-code`, logintest.GoodCode)); err != nil {
 					t.Fatal(err)
 				}
+				if got := read(`document.querySelector('#login-code').value === '` + logintest.GoodCode + `' ? 'typed' : 'missing'`); got != "typed" {
+					t.Fatal("the code was not typed into its field")
+				}
 				click(`.login-code-form button[type="submit"]`)
+				select {
+				case <-held:
+				case <-ctx.Done():
+					t.Fatal("the code was never sent")
+				}
+				const traces = `[...document.querySelectorAll('input, textarea, select')].some(e => String(e.value).includes('GOODCODE')) ||
+					JSON.stringify(Object.assign({}, localStorage)).includes('GOODCODE') || JSON.stringify(Object.assign({}, sessionStorage)).includes('GOODCODE') ||
+					location.href.includes('GOODCODE') || JSON.stringify(history.state || null).includes('GOODCODE') ||
+					document.documentElement.outerHTML.includes('GOODCODE')`
+				if got := read(`(f => f && f.value === '' && f.disabled ? 'cleared' : 'kept')(document.querySelector('#login-code'))`); got != "cleared" {
+					t.Error("the code field kept the code while its request was in flight")
+				}
+				if got := read(`String(` + traces + `)`); got != "false" {
+					t.Error("the page kept the code while its request was in flight")
+				}
+				releaseOnce.Do(func() { close(release) })
 				waitFor(`document.querySelector('dialog.login-dialog .login-result.ok')`)
+				if got := read(`String(` + traces + `)`); got != "false" {
+					t.Error("the page kept the code after the sign-in")
+				}
 				if got := read(`document.querySelector('dialog.login-dialog').innerText`); !strings.Contains(got, "Claude Code on beta is signed in.") {
 					t.Errorf("result = %q", got)
-				}
-				if got := read(`String(document.documentElement.outerHTML.includes('GOODCODE'))`); got != "false" {
-					t.Error("the code stayed in the page")
 				}
 				shot("signed-in")
 				click(`dialog.login-dialog .actions .btn`)

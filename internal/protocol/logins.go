@@ -51,6 +51,7 @@ const (
 	LoginReasonCanceled     = "canceled"
 	LoginReasonUnreachable  = "machine_unreachable"
 	LoginReasonSpawnFailed  = "spawn_failed"
+	LoginReasonEnvRefused   = "env_refused"
 	LoginReasonInvalidInput = "invalid"
 )
 

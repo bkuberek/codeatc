@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/daemon/login/logintest"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
@@ -52,8 +54,30 @@ func newRig(t *testing.T, timing Timing) *rig {
 	if timing.TypePause == 0 {
 		timing.TypePause = 20 * time.Millisecond
 	}
-	h := New(Config{Logger: logger, Home: dir, Prober: prober, Timing: timing})
+	env := agentenv.Policy{Home: dir, File: filepath.Join(dir, ".config", "atcd", "env"), Environ: logintest.Environ(dir)}
+	h := New(Config{Logger: logger, Home: dir, Prober: prober, Timing: timing, Env: env})
 	return &rig{t: t, dir: dir, h: h, log: buf, mu: mu}
+}
+
+// setEnviron gives atcd another environment of its own, for the sign-in and its sign-in checks alike.
+func (r *rig) setEnviron(environ func() []string) {
+	r.h.cfg.Env.Environ = environ
+	r.h.cfg.Prober.Env = r.h.cfg.Env.Environment
+}
+
+// envFile writes the agents' env file with a mode.
+func (r *rig) envFile(content string, mode os.FileMode) {
+	r.t.Helper()
+	path := r.h.cfg.Env.File
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), mode); err != nil {
+		r.t.Fatal(err)
+	}
+	if err := os.Chmod(path, mode); err != nil {
+		r.t.Fatal(err)
+	}
 }
 
 func (r *rig) write(name, content string) {
@@ -373,17 +397,138 @@ func TestAMissingCLIIsSaid(t *testing.T) {
 	}
 }
 
-func TestTheCLIRunsWithoutADisplayOrABrowser(t *testing.T) {
-	env := environment([]string{"/opt/tools"})
-	joined := "\n" + strings.Join(env, "\n") + "\n"
-	for _, want := range []string{"\nPATH=/opt/tools\n", "\nBROWSER=true\n", "\nTERM=xterm-256color\n"} {
-		if !strings.Contains(joined, want) {
-			t.Errorf("environment lacks %q", strings.TrimSpace(want))
+// The CLI gets the agents' environment and nothing else of atcd's: the base variables, the launch PATH, the env file,
+// a terminal type and a browser that opens nothing. Sentinels in atcd's own environment never reach it; a failure
+// names a variable, never its value.
+func TestTheCLIGetsTheAgentsEnvironmentAndNothingElse(t *testing.T) {
+	r := newRig(t, Timing{})
+	sentinels := map[string]string{
+		"ATC_TOWER_DATABASE_URL":     "postgres://sentinel-database-7f3a@db.invalid/atc",
+		"ATC_TOWER_OWNER_TOKEN_HASH": "sentinel-owner-hash-91c2",
+		"ATCD_OTLP_FORWARD_ENDPOINT": "https://sentinel-forward.invalid",
+		"OPENAI_API_KEY":             "sk-sentinel-atcd-own-5d1e",
+		"DISPLAY":                    ":77-sentinel",
+		"WAYLAND_DISPLAY":            "wayland-sentinel",
+		"BROWSER":                    "browser-sentinel",
+		"TERM":                       "term-sentinel",
+		"SSH_AUTH_SOCK":              "/tmp/sentinel-agent.sock",
+	}
+	r.setEnviron(func() []string {
+		env := logintest.Environ(r.dir)()
+		for name, value := range sentinels {
+			env = append(env, name+"="+value)
+		}
+		return env
+	})
+	r.envFile("# the agents' settings\nAGENT_SETTING=from-env-file\nCLAUDE_CONFIG_DIR="+filepath.Join(r.dir, "claude-root")+"\n", 0o600)
+	s := r.start(t.Context(), claudeAI)
+	s.prompt(t)
+	s.frames <- protocol.NewLoginCancel()
+	s.end(t)
+	raw, err := os.ReadFile(filepath.Join(r.dir, "environ"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		if name, value, ok := strings.Cut(line, "="); ok {
+			got[name] = value
 		}
 	}
-	for _, banned := range []string{"\nDISPLAY=", "\nWAYLAND_DISPLAY="} {
-		if strings.Contains(joined, banned) {
-			t.Errorf("environment keeps %q", strings.TrimSpace(banned))
+	for name, value := range sentinels {
+		if strings.Contains(string(raw), value) {
+			t.Errorf("atcd's own %s reached the CLI", name)
 		}
+	}
+	want := map[string]string{
+		"HOME": r.dir, "USER": "alpha", "LANG": "C.UTF-8", "TERM": "xterm-256color", "BROWSER": "true",
+		"AGENT_SETTING": "from-env-file", "CLAUDE_CONFIG_DIR": filepath.Join(r.dir, "claude-root"),
+		"PATH": agentenv.PathList(r.dir, runtime.GOOS),
+	}
+	for name, value := range want {
+		if got[name] != value {
+			t.Errorf("%s is not the agents' value", name)
+		}
+	}
+	// The shell adds its own few; anything else came from atcd.
+	allowed := map[string]bool{"PWD": true, "OLDPWD": true, "SHLVL": true, "_": true, "LOGNAME": true, "SHELL": true}
+	for name := range got {
+		if _, ok := want[name]; !ok && !allowed[name] {
+			t.Errorf("the CLI got %s, which no policy gives it", name)
+		}
+	}
+}
+
+// A sign-in writes, and its check reads, the credential root the agents use: CODEX_HOME and CLAUDE_CONFIG_DIR of the
+// env file, not the default roots under the home directory.
+func TestASignInUsesTheAgentsCredentialRoot(t *testing.T) {
+	r := newRig(t, Timing{})
+	codexRoot, claudeRoot := filepath.Join(r.dir, "codex-root"), filepath.Join(r.dir, "claude-root")
+	r.envFile("CODEX_HOME="+codexRoot+"\nCLAUDE_CONFIG_DIR="+claudeRoot+"\n", 0o600)
+
+	s := r.start(t.Context(), protocol.LoginRequest{Provider: protocol.ProviderCodex, Method: protocol.LoginMethodDevice})
+	s.prompt(t)
+	r.write("approved", "")
+	if res := s.end(t); res.Outcome != protocol.LoginSignedIn || res.SignIn != protocol.SignedIn {
+		t.Fatalf("codex = %+v", res)
+	}
+	s = r.start(t.Context(), claudeAI)
+	s.prompt(t)
+	s.frames <- protocol.NewLoginCode(logintest.GoodCode)
+	if res := s.end(t); res.Outcome != protocol.LoginSignedIn || res.SignIn != protocol.SignedIn {
+		t.Fatalf("claude = %+v", res)
+	}
+	for _, path := range []string{filepath.Join(codexRoot, "signed-in"), filepath.Join(claudeRoot, "signed-in")} {
+		if _, err := os.Stat(path); err != nil {
+			t.Errorf("the sign-in did not write the agents' root: %v", err)
+		}
+	}
+	for _, path := range []string{filepath.Join(r.dir, ".codex", "signed-in"), filepath.Join(r.dir, ".claude", "signed-in")} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("the sign-in wrote the default root %s", path)
+		}
+	}
+	// A check in atcd's own environment, which has no CODEX_HOME, reads the default root and sees no sign-in: the
+	// mismatch the policy prevents.
+	own := &daemon.Prober{Dirs: r.h.cfg.Prober.Dirs, Env: func() ([]string, error) { return logintest.Environ(r.dir)(), nil }}
+	if got := own.Provider(t.Context(), protocol.ProviderCodex).SignIn; got != protocol.SignedOut {
+		t.Errorf("the default root reads %s", got)
+	}
+	if got := r.h.cfg.Prober.Provider(t.Context(), protocol.ProviderCodex).SignIn; got != protocol.SignedIn {
+		t.Errorf("the agents' root reads %s", got)
+	}
+}
+
+// An env file its group or others can read starts nothing, and nothing of it is said or logged.
+func TestARefusedEnvFileStartsNothing(t *testing.T) {
+	r := newRig(t, Timing{})
+	r.envFile("OPENAI_API_KEY=sk-sentinel-loose-file-2b7c\n", 0o644)
+	s := r.start(t.Context(), claudeAI)
+	res := s.end(t)
+	if res.Outcome != protocol.LoginFailed || res.Reason != protocol.LoginReasonEnvRefused {
+		t.Fatalf("result = %+v", res)
+	}
+	if _, err := os.Stat(filepath.Join(r.dir, "args")); err == nil {
+		t.Error("the CLI ran")
+	}
+	if strings.Contains(res.Message, "sentinel") || strings.Contains(r.logText(), "sentinel") {
+		t.Error("the env file's value was said")
+	}
+	// The sign-in check fails closed too: unknown, not the default root's answer.
+	if got := r.h.cfg.Prober.Provider(t.Context(), protocol.ProviderClaude).SignIn; got != protocol.SignedUnknown {
+		t.Errorf("the check with a refused env file = %s", got)
+	}
+}
+
+// Claude Code shows its link before its first prompt: the owner may send the code at once, and the first prompt is
+// not taken for a new one.
+func TestACodeSentBeforeALatePromptIsTypedIntoIt(t *testing.T) {
+	r := newRig(t, Timing{})
+	r.write("mode", "lateprompt")
+	s := r.start(t.Context(), claudeAI)
+	s.prompt(t)
+	s.frames <- protocol.NewLoginCode(logintest.GoodCode)
+	if res := s.end(t); res.Outcome != protocol.LoginSignedIn {
+		t.Fatalf("result = %+v", res)
 	}
 }
