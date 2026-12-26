@@ -336,9 +336,9 @@ func (a *applier) messageReport(ctx context.Context, tx *store.Tx, p *protocol.M
 	return err
 }
 
-// messageWaiting tells the owner, and the session that sent the message, why a message its machine could deliver
-// waits (messaging.md, "Delivery by provider"). A message that moved on meanwhile needs no notice. A notice for a
-// console notice goes to the owner only: the console is its sender.
+// messageWaiting tells the owner, once per unsent input, and the session that sent the message, why a message its
+// machine could deliver waits (messaging.md, "Delivery by provider"). A message that moved on meanwhile needs no
+// notice. A console notice that waits has no session sender to tell.
 func (a *applier) messageWaiting(ctx context.Context, tx *store.Tx, p *protocol.MessageWaiting) error {
 	if p.Reason != protocol.WaitingInputNotEmpty {
 		return refuse("unknown waiting reason")
@@ -358,10 +358,14 @@ func (a *applier) messageWaiting(ctx context.Context, tx *store.Tx, p *protocol.
 		return nil
 	}
 	ref := SessionRef(target)
-	notices := []store.NewMessage{{Address: protocol.AddressOwner, Body: fmt.Sprintf("A message (%s) to %s waits: "+
-		"the session's input holds unsent text, and a message typed after it would be submitted with it. Open its "+
-		"terminal and submit or clear that text (Clear input); the message is delivered once the input is empty, "+
-		"or expires.", m.ID, ref)}}
+	var notices []store.NewMessage
+	if p.NewDraft {
+		// Once per unsent input, not per message: an owner typing in that terminal hears of it once.
+		notices = append(notices, store.NewMessage{Address: protocol.AddressOwner, Body: fmt.Sprintf("A message (%s) "+
+			"to %s waits: the session's input holds unsent text, and a message typed after it would be submitted "+
+			"with it. Open its terminal and submit or clear that text (Clear input); its messages are delivered once "+
+			"the input is empty, or expire.", m.ID, ref)})
+	}
 	if m.FromKind == store.FromSession && m.FromID != target.LaneID {
 		notices = append(notices, store.NewMessage{Address: protocol.AddressLane + m.FromID, ToLaneID: m.FromID,
 			Body: fmt.Sprintf("Your message %s to %s waits: its input holds unsent text, which atcd does not type "+

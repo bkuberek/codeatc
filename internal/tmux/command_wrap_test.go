@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -448,6 +449,8 @@ func TestIncompleteCodexPopupIsNeverConfirmed(t *testing.T) {
 		{"no highlight", strings.ReplaceAll(strings.ReplaceAll(compact, "\x1b[1;7m", "\x1b[1m"), "\x1b[0;7m", "\x1b[0m")},
 		{"no metadata line", strings.Join(slices.DeleteFunc(lines, func(l string) bool { return strings.Contains(l, "GPT-6.1-Sol") }), "\n")},
 		{"a redraw caught halfway", "› /compress  another command\n\n› /compact"},
+		{"a color whose code ends in 7", strings.Replace(compact, "\x1b[1;7m", "\x1b[1;38;5;237m", 1)},
+		{"inverse turned off", strings.Replace(compact, "\x1b[1;7m", "\x1b[1;7;27m", 1)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
@@ -471,5 +474,31 @@ func TestScrolledComposerHoldsText(t *testing.T) {
 	}
 	if tmux.InputHasText(commandPromptFixture(t, "claude-2.1.353-default-idle-empty.ansi")) {
 		t.Fatal("an empty composer holds text")
+	}
+	// The owner moved the cursor up in a draft taller than the frame: rows are hidden below, and maybe above too.
+	plain := regexp.MustCompile(`\x1b\[[0-9;]*m`)
+	lines := strings.Split(scrolled, "\n")
+	upper, lower := -1, -1
+	for i, line := range lines {
+		text := plain.ReplaceAllString(line, "")
+		if strings.HasPrefix(text, "─") {
+			if upper < 0 {
+				upper = i
+			}
+			lower = i
+		}
+	}
+	if upper < 0 || lower <= upper+1 || !strings.Contains(lines[upper], "↑ 1 more") {
+		t.Fatal("the fixture's frame changed")
+	}
+	down := slices.Clone(lines)
+	down[lower] = strings.Replace(down[lower], "──────────", "─── ↓ 2 more ───", 1)
+	top := slices.Clone(down)
+	top[upper] = strings.Repeat("─", 60)
+	top[upper+1] = "❯\u00a0/compact Keep the \"X21\" task state"
+	for name, view := range map[string]string{"↑ and ↓": strings.Join(down, "\n"), "↓ only": strings.Join(top, "\n")} {
+		if tmux.EmptyCommandPrompt(view) || !tmux.InputHasText(view) {
+			t.Fatalf("%s: a draft scrolled down reads as empty or unknown:\n%s", name, view)
+		}
 	}
 }

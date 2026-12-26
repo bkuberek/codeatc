@@ -47,6 +47,13 @@ A Codex pre-review found three ways to fail open, each reproduced through export
 
 The CLI helper of the older real-tmux tests drew long lines with the terminal's own wrap. It now word-wraps them under the two-space indent as the real CLIs do. The bare `›` case of the daemon's command-frame test now expects a refusal, and a new case confirms the Codex popup layout.
 
+### Final review follow-up
+
+- An owner's draft taller than the frame, with the cursor moved up, shows `↓ N more` on the lower rule, with or without `↑ N more` above. That frame was not recognized at all, so the message route would have typed into it. A recognized composer frame with either scroll rule above an idle footer now counts as holding text.
+- The popup highlight check matched any escape sequence containing `7m`, such as `38;5;237m` or `27m` (inverse off). It now parses the SGR parameters with the same parser that reads dim placeholders, extracted as `commandSGR`.
+- The owner was told of every waiting message, which floods an owner typing in a coordinator's terminal. `message.waiting` now carries `new_draft` for the first message to wait for an input, that is, with no other message to that session already waiting for it. The console tells the owner only then, and still tells each sender of its own message. Since the state lives in `atcd`'s pending messages, a restarted `atcd` may tell the owner once more.
+- messaging.md now says the guard concerns Claude Code: Codex messages go through `codex queue`, never the tmux route.
+
 ## Tests
 
 - Real Claude Code 2.1.353, through a temporary harness that called the production `SendCommand` and cleanup on the disposable server: the 242-character `/compact` at 200 columns was confirmed and submitted once ("Not enough messages to compact"). About 1000 characters at 60 columns was confirmed and submitted once. Cleanup emptied a two-row input, a 19-row input, and a scrolled `↑ 1 more` input. The harness, the tmux server and the scratch directory were removed.
@@ -60,6 +67,10 @@ The CLI helper of the older real-tmux tests drew long lines with the terminal's 
 
 - Review regressions: a hard line break, a removed space at the break, and an extra one get no Enter; a Codex popup without its highlight, without its metadata line, or half-drawn gets no Enter; the scrolled fixture holds text and makes the tmux route wait without typing. Each fails on the previous commit except the indented line break and the missing highlight, which the previous code already refused.
 
+- Final review follow-up: the scrolled fixture changed to `↓ 2 more`, alone and with `↑ 1 more`, holds text; popup rows styled `38;5;237` or `7;27` are not highlighted and get no Enter; of two messages waiting for one draft, exactly one marks `new_draft`, and a later draft marks it again; the console tells the owner once and each sender once. The `↓`, 237 and 27 cases fail on the previous commit.
+
 ## Not done
 
 Codex was not driven here. With a temporary `CODEX_HOME` and no credentials it stops at sign-in, and no key was used. The Codex captures come from a session the coordinator started. Codex's `/compact` takes no instructions, so only very narrow panes wrap a Codex command; the row comparison applies to Codex's indented rows as well.
+
+Codex confirmation is not proven live. The `/compact` popup fixture is derived from the real `/` capture; what Codex draws right above the popup is unknown. If a status line such as `1 background terminal running` sits directly above it, the popup is not recognized and the command fails closed. The highlight Codex gives `/new` is unverified, so if it differs, `/new` fails closed too. Both failures are safe: no Enter is sent.

@@ -373,17 +373,31 @@ func (d *Delivery) report(ctx context.Context, item protocol.MessageItem, r prot
 }
 
 // reportWaiting tells the console, once per message, why a message the session could take waits, so its sender and
-// the owner can see it (message.waiting). It says whether the event was journaled.
-func (d *Delivery) reportWaiting(ctx context.Context, item protocol.MessageItem, reason string) bool {
+// the owner can see it (message.waiting). newDraft marks the first message to wait for the session's unsent input,
+// which is the one the owner is told about. It says whether the event was journaled.
+func (d *Delivery) reportWaiting(ctx context.Context, item protocol.MessageItem, reason string, newDraft bool) bool {
 	_, err := d.host.Emit(ctx, daemon.EventSpec{
 		Type: protocol.EventMessageWaiting, LaneID: item.LaneID, Generation: item.Generation,
-		Data: protocol.MessageWaiting{MessageID: item.ID, Reason: reason},
+		Data: protocol.MessageWaiting{MessageID: item.ID, Reason: reason, NewDraft: newDraft},
 	})
 	if err != nil {
 		d.log.Warn("message.waiting could not be journaled", "message", item.ID, "error", err)
 		return false
 	}
 	return true
+}
+
+// waitsForInput says another message to the lane already waits for its unsent input: the same draft, which the
+// owner was already told about. A draft's wait ends when its messages are delivered or expire.
+func (d *Delivery) waitsForInput(lane string, except *pending) bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, p := range d.pending {
+		if p != except && p.item.LaneID == lane && p.waitingReported {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *Delivery) save(ctx context.Context, id string, rec record) error {
@@ -459,7 +473,7 @@ func (d *Delivery) deliver(ctx context.Context, p *pending, rows map[string]prot
 	case errors.Is(err, errBusy):
 		p.nextTry = now.Add(d.cfg.Timing.D(retryEvery))
 		if errors.Is(err, errInputNotEmpty) && !p.waitingReported {
-			p.waitingReported = d.reportWaiting(ctx, item, protocol.WaitingInputNotEmpty)
+			p.waitingReported = d.reportWaiting(ctx, item, protocol.WaitingInputNotEmpty, !d.waitsForInput(item.LaneID, p))
 		}
 	default:
 		d.failed(ctx, p, row, err, now)

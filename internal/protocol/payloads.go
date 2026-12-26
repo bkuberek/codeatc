@@ -354,6 +354,9 @@ type MessageReport struct {
 type MessageWaiting struct {
 	MessageID string `json:"message_id"`
 	Reason    string `json:"reason"`
+	// NewDraft marks the first message to wait for this unsent input: no other message to the session was already
+	// waiting for it. The owner is told once per such input; each sender is told of its own message.
+	NewDraft bool `json:"new_draft,omitempty"`
 }
 
 // WaitingInputNotEmpty is why a message waits when the tmux route finds unsent text in the session's input: typing

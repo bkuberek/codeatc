@@ -867,47 +867,65 @@ func TestWaitingMessageNotifiesTheOwnerAndTheSender(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := r.started(launched, store.StateIdle, "")
-	var msg store.Message
-	err = r.st.InTx(t.Context(), func(tx *store.Tx) error {
-		seq, err := tx.NextSenderSeq(t.Context(), store.FromSession, coord.LaneID)
-		if err != nil {
+	send := func(body string) store.Message {
+		var msg store.Message
+		err := r.st.InTx(t.Context(), func(tx *store.Tx) error {
+			seq, err := tx.NextSenderSeq(t.Context(), store.FromSession, coord.LaneID)
+			if err != nil {
+				return err
+			}
+			generation := worker.Generation
+			msg, _, err = tx.CreateMessage(t.Context(), store.NewMessage{
+				Address: protocol.AddressLane + worker.LaneID, ToLaneID: worker.LaneID, ToGeneration: &generation,
+				FromKind: store.FromSession, FromID: coord.LaneID, SenderSeq: seq, Kind: store.MsgInstruction, Body: body,
+			})
 			return err
-		}
-		generation := worker.Generation
-		msg, _, err = tx.CreateMessage(t.Context(), store.NewMessage{
-			Address: protocol.AddressLane + worker.LaneID, ToLaneID: worker.LaneID, ToGeneration: &generation,
-			FromKind: store.FromSession, FromID: coord.LaneID, SenderSeq: seq, Kind: store.MsgInstruction, Body: "secret plan",
 		})
-		return err
-	})
-	if err != nil {
-		t.Fatal(err)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return msg
 	}
-	waiting, err := protocol.NewEvent(1, protocol.NewULID(), protocol.EventMessageWaiting, r.clock.Now().UnixMilli(), worker.LaneID, worker.Generation,
-		protocol.MessageWaiting{MessageID: msg.ID, Reason: protocol.WaitingInputNotEmpty})
-	if err != nil {
-		t.Fatal(err)
+	seq := int64(0)
+	waits := func(msg store.Message, newDraft bool) {
+		seq++
+		waiting, err := protocol.NewEvent(seq, protocol.NewULID(), protocol.EventMessageWaiting, r.clock.Now().UnixMilli(), worker.LaneID, worker.Generation,
+			protocol.MessageWaiting{MessageID: msg.ID, Reason: protocol.WaitingInputNotEmpty, NewDraft: newDraft})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if reply, err := alpha.client.Upload(t.Context(), protocol.UploadRequest{Epoch: alpha.epoch, Events: []protocol.Event{waiting}}); err != nil || len(reply.Rejected) != 0 {
+			t.Fatalf("upload failed: %+v %v", reply, err)
+		}
 	}
-	if reply, err := alpha.client.Upload(t.Context(), protocol.UploadRequest{Epoch: alpha.epoch, Events: []protocol.Event{waiting}}); err != nil || len(reply.Rejected) != 0 {
-		t.Fatalf("upload failed: %+v %v", reply, err)
+	senderTold := func(msg store.Message) int {
+		open, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		told := 0
+		for _, m := range open {
+			if strings.Contains(m.Body, "Your message "+msg.ID) && strings.Contains(m.Body, "unsent text") && !strings.Contains(m.Body, "secret plan") {
+				told++
+			}
+		}
+		return told
 	}
-	if r.noticesWith("A message ("+msg.ID+")") != 1 || r.noticesWith("input holds unsent text") != 1 || r.noticesWith("secret plan") != 0 {
+	first := send("secret plan")
+	waits(first, true)
+	if r.noticesWith("A message ("+first.ID+")") != 1 || r.noticesWith("input holds unsent text") != 1 || r.noticesWith("secret plan") != 0 {
 		t.Fatal("the owner was not told why the message waits")
 	}
-	open, err := r.st.ListOpenMessages(t.Context(), coord.LaneID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	told := 0
-	for _, m := range open {
-		if strings.Contains(m.Body, "Your message "+msg.ID) && strings.Contains(m.Body, "unsent text") && !strings.Contains(m.Body, "secret plan") {
-			told++
-		}
-	}
-	if told != 1 {
+	if told := senderTold(first); told != 1 {
 		t.Fatalf("the sender was told %d times", told)
 	}
-	if got, err := r.st.GetMessage(t.Context(), msg.ID); err != nil || got.State != msg.State {
+	if got, err := r.st.GetMessage(t.Context(), first.ID); err != nil || got.State != first.State {
 		t.Fatalf("the waiting message moved: %+v %v", got, err)
+	}
+	// A second message waiting for the same unsent input tells its sender, and not the owner again.
+	second := send("secret plan, part two")
+	waits(second, false)
+	if r.noticesWith("input holds unsent text") != 1 || senderTold(second) != 1 {
+		t.Fatalf("owner notices %d, sender notices %d", r.noticesWith("input holds unsent text"), senderTold(second))
 	}
 }

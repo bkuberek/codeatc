@@ -34,8 +34,37 @@ func InputHasText(screen string) bool {
 		return input != ""
 	}
 	// A composer scrolled past its frame cannot be read whole, but it is recognized and holds text.
-	size, ok := commandScrolledSize(screen, false)
-	return ok && !size.empty()
+	return commandScrolledFrame(screen)
+}
+
+// commandScrolledFrame recognizes a Claude Code composer taller than its frame, whichever way it scrolled: rows
+// between two rules, the first of them possibly the ❯ row and the others indented, with "↑ N more" on the upper
+// rule or "↓ N more" on the lower one, which is the last rule, above an idle footer.
+func commandScrolledFrame(view string) bool {
+	if commandRunning(view) || commandHistorySearch(view) || !commandIdleFooter(view) {
+		return false
+	}
+	lines := strings.Split(view, "\n")
+	lower := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if commandRule(lines[i]) {
+			lower = i
+			break
+		}
+	}
+	upper := lower - 1
+	for upper >= 0 && !commandRule(lines[upper]) {
+		plain := commandANSI.ReplaceAllString(lines[upper], "")
+		marker := strings.HasPrefix(plain, "❯") && (upper == 0 || commandRule(lines[upper-1]))
+		if !marker && !strings.HasPrefix(commandPromptText(lines[upper]), commandIndent) && strings.TrimSpace(plain) != "" {
+			return false
+		}
+		upper--
+	}
+	if upper < 0 || upper == lower-1 {
+		return false
+	}
+	return commandScrollRule(lines[upper]) || commandScrollRule(lines[lower])
 }
 
 var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:[m]s|s|m|h)(?:[[:space:]]|$)`)
@@ -233,7 +262,7 @@ func codexSlashChoice(lines []string, prompt int) (string, bool) {
 			break
 		}
 		switch {
-		case strings.HasPrefix(plain, "› /") && strings.Contains(lines[row], "7m"):
+		case strings.HasPrefix(plain, "› /") && commandStartsInverse(lines[row]):
 			if choice != "" {
 				return "", false
 			}
@@ -672,6 +701,54 @@ func commandPause(ctx context.Context, delay time.Duration) error {
 	}
 }
 
+// commandSGR applies one escape sequence to the dim and inverse attributes; any sequence but SGR changes neither.
+func commandSGR(sequence string, dim, inverse *bool) {
+	if !strings.HasPrefix(sequence, "\x1b[") || !strings.HasSuffix(sequence, "m") {
+		return
+	}
+	codes := strings.Split(sequence[2:len(sequence)-1], ";")
+	for i := 0; i < len(codes); i++ {
+		switch codes[i] {
+		case "38", "48", "58":
+			// Extended colors consume their mode and color values. In
+			// particular, 38;2;r;g;b does not enable SGR 2 (dim).
+			if i+1 < len(codes) {
+				switch codes[i+1] {
+				case "2":
+					i += 4
+				case "5":
+					i += 2
+				}
+			}
+		case "", "0", "22":
+			*dim = false
+			if codes[i] != "22" {
+				*inverse = false
+			}
+		case "7":
+			*inverse = true
+		case "27":
+			*inverse = false
+		case "2":
+			*dim = true
+		}
+	}
+}
+
+// commandStartsInverse says the first visible character of a line is drawn in inverse video.
+func commandStartsInverse(line string) bool {
+	dim, inverse := false, false
+	for len(line) > 0 {
+		loc := commandANSI.FindStringIndex(line)
+		if loc == nil || loc[0] != 0 {
+			return inverse
+		}
+		commandSGR(line[:loc[1]], &dim, &inverse)
+		line = line[loc[1]:]
+	}
+	return false
+}
+
 // commandPromptText ignores dim ghost text used for provider input placeholders.
 func commandPromptText(input string) string {
 	var out strings.Builder
@@ -681,36 +758,7 @@ func commandPromptText(input string) string {
 	cursorSpaceIgnored := false
 	for len(input) > 0 {
 		if loc := commandANSI.FindStringIndex(input); loc != nil && loc[0] == 0 {
-			sequence := input[:loc[1]]
-			if strings.HasSuffix(sequence, "m") {
-				codes := strings.Split(sequence[2:len(sequence)-1], ";")
-				for i := 0; i < len(codes); i++ {
-					switch codes[i] {
-					case "38", "48", "58":
-						// Extended colors consume their mode and color values. In
-						// particular, 38;2;r;g;b does not enable SGR 2 (dim).
-						if i+1 < len(codes) {
-							switch codes[i+1] {
-							case "2":
-								i += 4
-							case "5":
-								i += 2
-							}
-						}
-					case "", "0", "22":
-						dim = false
-						if codes[i] != "22" {
-							inverse = false
-						}
-					case "7":
-						inverse = true
-					case "27":
-						inverse = false
-					case "2":
-						dim = true
-					}
-				}
-			}
+			commandSGR(input[:loc[1]], &dim, &inverse)
 			input = input[loc[1]:]
 			continue
 		}

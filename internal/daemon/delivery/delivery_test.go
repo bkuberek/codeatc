@@ -1045,18 +1045,23 @@ func TestPaneNeverJoinsAMessageToUnsentInput(t *testing.T) {
 	e.panes.mu.Lock()
 	e.panes.input = map[string]string{"work:@1.%1": "owner draft"}
 	e.panes.mu.Unlock()
-	msg := message(s.lane, "when you are free")
+	msg, other := message(s.lane, "when you are free"), message(s.lane, "and this too")
 	e.start()
-	e.apply(msg)
+	e.apply(msg, other)
 
-	eventually(t, "message.waiting", func() bool { return len(e.waitings(msg.ID)) > 0 })
-	// Several retries pass: the message is tried again and again, and reported once.
+	eventually(t, "message.waiting", func() bool { return len(e.waitings(msg.ID)) > 0 && len(e.waitings(other.ID)) > 0 })
+	// Several retries pass: the messages are tried again and again, and each is reported once.
 	time.Sleep(200 * time.Millisecond)
 	if calls := e.panes.all(); len(calls) != 0 {
 		t.Fatalf("text was typed after unsent input: %q", calls)
 	}
-	if w := e.waitings(msg.ID); len(w) != 1 || w[0].Reason != protocol.WaitingInputNotEmpty {
-		t.Fatalf("message.waiting = %+v, want one input_not_empty", w)
+	a, b := e.waitings(msg.ID), e.waitings(other.ID)
+	if len(a) != 1 || len(b) != 1 || a[0].Reason != protocol.WaitingInputNotEmpty || b[0].Reason != protocol.WaitingInputNotEmpty {
+		t.Fatalf("message.waiting = %+v %+v, want one input_not_empty each", a, b)
+	}
+	// One draft: only the first message to wait for it marks a new draft, which is what the owner is told of.
+	if a[0].NewDraft == b[0].NewDraft {
+		t.Fatalf("new_draft = %v and %v, want exactly one", a[0].NewDraft, b[0].NewDraft)
 	}
 	if _, ok := e.report(msg.ID, "refused"); ok {
 		t.Fatal("a message that waits for an empty input was refused")
@@ -1064,9 +1069,24 @@ func TestPaneNeverJoinsAMessageToUnsentInput(t *testing.T) {
 	e.panes.mu.Lock()
 	delete(e.panes.input, "work:@1.%1")
 	e.panes.mu.Unlock()
-	eventually(t, "handed_off", func() bool { _, ok := e.report(msg.ID, "handed_off"); return ok })
-	calls := e.panes.all()
-	if len(calls) != 2 || calls[0] != "type work:@1.%1 "+delivery.Wrap(msg) || calls[1] != "keys work:@1.%1 Enter" {
-		t.Fatalf("the pane was given %q", calls)
+	eventually(t, "handed_off", func() bool {
+		_, one := e.report(msg.ID, "handed_off")
+		_, two := e.report(other.ID, "handed_off")
+		return one && two
+	})
+	for _, m := range []protocol.MessageItem{msg, other} {
+		if !slices.Contains(e.panes.all(), "type work:@1.%1 "+delivery.Wrap(m)) {
+			t.Fatalf("the pane was given %q", e.panes.all())
+		}
+	}
+	// A later draft is a new one: its first waiting message marks it again.
+	e.panes.mu.Lock()
+	e.panes.input["work:@1.%1"] = "another draft"
+	e.panes.mu.Unlock()
+	later := message(s.lane, "later")
+	e.apply(msg, other, later)
+	eventually(t, "the later message.waiting", func() bool { return len(e.waitings(later.ID)) == 1 })
+	if w := e.waitings(later.ID); !w[0].NewDraft {
+		t.Fatalf("a later draft: %+v", w)
 	}
 }
