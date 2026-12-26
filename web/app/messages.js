@@ -85,6 +85,7 @@
     return {
       node: node,
       files: function () { return files.slice(); },
+      clear: function () { files = []; draw(); },
       mount: function (form) {
         form.addEventListener('paste', function (e) {
           var cd = e.clipboardData;
@@ -236,7 +237,9 @@
         h('span', { class: 'sub', text: ' · ' + U.ago(m.created_at) + ' ago' }),
         fresh ? UI.badge('new', 'accent') : null,
         UI.badge(m.kind, m.kind === 'instruction' ? 'accent' : 'muted'), stateBadge(m),
+        mine && m.broadcast_id ? h('a', { class: 'badge badge-accent', href: '#/broadcasts/' + encodeURIComponent(m.broadcast_id), text: 'Broadcast' }) : null,
         m.needs_answer ? UI.badge('needs your answer', 'warn') : null),
+      m.reply_to_broadcast_id ? h('p', { class: 'note' }, UI.link('#/broadcasts/' + encodeURIComponent(m.reply_to_broadcast_id), 'Reply to your broadcast')) : null,
       // A code span that names a file opens it in the Files view, read against the sending session (files.md, "Links").
       // A URL opens in a new tab, from whoever sent it (markdown.js, linkText).
       h('div', { class: 'body' }, bodyNodes(m)),
@@ -323,6 +326,7 @@
     host.appendChild(h('div', { class: 'page-head' }, title,
       h('div', { class: 'btn-row wrap' },
         h('label', { class: 'toggle' }, h('input', { type: 'checkbox', onchange: function (e) { waiting = e.target.checked; draw(); } }), ' Only what waits for me'),
+        UI.link('#/broadcasts', 'Broadcasts', 'btn'),
         h('button', { class: 'btn', type: 'button', text: 'Mark all read', onclick: function () { UI.run(API.markRead(null, true)).then(read).then(load); } }),
         h('button', { class: 'btn primary', type: 'button', text: 'New message', onclick: function () { composeDialog().then(function (r) { if (r) load(); }); } }))));
     // A new filter starts again at the first page; a refresh keeps every page loaded.
@@ -499,6 +503,7 @@
 
   root.LabMessages = {
     inboxView: inboxView, threadsView: threadsView, threadView: threadView, threadsPanel: threadsPanel,
-    attachPicker: attachPicker, attachField: attachField, sendWith: sendWith,
+    attachPicker: attachPicker, attachField: attachField, sendWith: sendWith, uploadAll: uploadAll, replyDialog: replyDialog,
+    stateBadge: stateBadge, party: party,
   };
 })(window);

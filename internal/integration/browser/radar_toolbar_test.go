@@ -3,6 +3,8 @@
 package browser
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/chromedp/cdproto/network"
@@ -150,5 +152,209 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 				t.Fatal(errors)
 			}
 		})
+	}
+}
+
+// optionsFit reads how the open options sit: inside the frame and the visible viewport, with no control past an edge of
+// them, and the last toggle (Sector names) in full view once the options have scrolled to it.
+const optionsFit = `(() => {
+ const pop = document.querySelector('.radar-toolbar-controls'), bad = [];
+ if (!pop || pop.hidden) return {bad: ['the options are not open']};
+ const vv = window.visualViewport, vw = vv ? vv.width : innerWidth, vh = vv ? vv.offsetTop + vv.height : innerHeight;
+ const p = pop.getBoundingClientRect(), frame = document.querySelector('.radar-frame').getBoundingClientRect();
+ if (p.left < frame.left - 1 || p.right > frame.right + 1 || p.left < -1 || p.right > vw + 1) bad.push('the options leave the frame or the screen');
+ if (pop.scrollWidth > pop.clientWidth + 1) bad.push('the options scroll sideways');
+ for (const el of pop.querySelectorAll('*')) {
+   const r = el.getBoundingClientRect();
+   if (r.width === 0 || r.height === 0) continue;
+   if (r.left < p.left - 1 || r.right > p.right + 1 || r.left < -1 || r.right > vw + 1) bad.push((el.getAttribute('aria-label') || el.className || el.tagName) + ' runs past the options');
+ }
+ const last = pop.querySelector('[data-display=sectors]');
+ last.scrollIntoView({block: 'nearest'});
+ const l = last.getBoundingClientRect(), q = pop.getBoundingClientRect();
+ if (l.top < q.top - 1 || l.bottom > q.bottom + 1 || l.left < q.left - 1 || l.right > q.right + 1 || l.top < -1 || l.bottom > vh + 1) bad.push('Sector names is not in full view');
+ const first = pop.querySelector('input[type=search]'); first.scrollIntoView({block: 'nearest'});
+ return {bad: bad.slice(0, 5), scrolls: pop.scrollHeight > pop.clientHeight + 1};
+})()`
+
+// The options of the radar fit the frame and the visible viewport of a phone, upright and on its side, in normal and
+// full-screen mode, in both schemes, on the Sessions and Work radars: no control runs past an edge, and the last toggle
+// is in full view (the options scroll inside when the room is short). With ATC_BROWSER_SHOTS set it keeps a screenshot
+// of each.
+func TestRadarOptionsFitTheScreen(t *testing.T) {
+	path := chromium(t)
+	w := newWorkWorld(t)
+	w.seed(t.TempDir())
+	w.labd(t.Context())
+	cookie := w.signIn()
+	for _, size := range []struct {
+		name          string
+		width, height int64
+	}{{"portrait", 390, 844}, {"landscape", 844, 390}} {
+		for _, scheme := range []string{"light", "dark"} {
+			t.Run(size.name+"-"+scheme, func(t *testing.T) {
+				p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, "phone", scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
+					t.Fatal(err)
+				}
+				p.prefix = "radar-options-" + size.name + "-" + scheme
+				for _, page := range []string{"sessions", "work"} {
+					url, mode := w.base+"/#/", `[data-view="radar"]`
+					if page == "work" {
+						url = w.base + "/#/projects/" + w.project.ID + "/work"
+						mode = `[data-mode="radar"]`
+					}
+					p.navigate(url)
+					p.waitFor(`document.querySelector('` + mode + `')`)
+					p.read(`String(document.querySelector('` + mode + `').click())`)
+					p.waitFor(`document.querySelector('.radar-scope [role=option]')`)
+					for _, full := range []bool{false, true} {
+						state := "normal"
+						if full {
+							state = "full"
+							p.enterRadarFullscreen(false)
+							p.waitFor(`document.querySelector('.radar-max')`)
+						}
+						p.read(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') === 'false') t.click(); return ''; })()`)
+						p.waitFor(`document.querySelector('.radar-toolbar-controls') && !document.querySelector('.radar-toolbar-controls').hidden`)
+						var got struct {
+							Bad     []string
+							Scrolls bool
+						}
+						p.until(fmt.Sprintf("the options to fit (%s, %s, %s)", page, state, size.name), func() bool {
+							p.decode(optionsFit, &got)
+							return len(got.Bad) == 0
+						}, func() string { return fmt.Sprint(got.Bad) })
+						p.read(`document.querySelector('.radar-toolbar-controls').scrollTop = 0, window.scrollTo(0, 0), ''`)
+						p.shoot(page + "-" + state)
+						if full {
+							p.read(`String(document.querySelector('.radar-full').click())`)
+							p.waitFor(`!document.querySelector('.radar-max')`)
+						}
+					}
+				}
+				if errs := p.errs(); len(errs) > 0 {
+					t.Fatal(errs)
+				}
+			})
+		}
+	}
+}
+
+// installRim records the circle of the scope: the radius of its largest ring and its centre, which the rings' layer
+// draws again whenever the circle changes.
+const installRim = `(() => {
+  const arc = CanvasRenderingContext2D.prototype.arc, clear = CanvasRenderingContext2D.prototype.clearRect;
+  CanvasRenderingContext2D.prototype.arc = function (x, y, r, ...rest) {
+    if (x === y && x > 30 && r > 30 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
+    return arc.call(this, x, y, r, ...rest);
+  };
+  CanvasRenderingContext2D.prototype.clearRect = function (...args) {
+    if (!this.canvas.isConnected) window.__rim = null;
+    return clear.apply(this, args);
+  };
+  return 'ok';
+})()`
+
+// controlsAndCircle says which frame controls meet the circle (the nearest point of each button's rectangle to the
+// circle's centre is inside it), and where Filters stands.
+const controlsAndCircle = `(() => {
+ const rim = window.__rim, canvas = document.querySelector('.radar-scope canvas');
+ if (!rim) return {bad: ['the circle is not drawn yet']};
+ const box = canvas.getBoundingClientRect(), cx = box.left + rim.x, cy = box.top + rim.x, bad = [];
+ const buttons = [...document.querySelectorAll('.radar-actions button')];
+ for (const b of buttons) {
+   const r = b.getBoundingClientRect(), nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
+   if (Math.hypot(cx - nx, cy - ny) < rim.r) bad.push((b.getAttribute('aria-label') || b.className) + ' meets the circle');
+ }
+ const filters = document.querySelector('.radar-toolbar-toggle').getBoundingClientRect(), others = buttons.filter((b) => !b.classList.contains('radar-toolbar-toggle')).map((b) => b.getBoundingClientRect());
+ return {bad, split: document.querySelector('.radar-frame').classList.contains('radar-controls-split'),
+   filtersAlone: others.every((o) => filters.right <= o.left) && filters.right <= cx, order: buttons.map((b) => b.getAttribute('aria-label') || b.className)};
+})()`
+
+// The frame controls keep off the scope's circle: at a desk, phone upright and phone on its side, in normal and full-screen
+// mode, on the Sessions and Work radars, no button's rectangle meets the circle, and where the right corner's group would
+// reach it Filters stands alone in the left corner (the others keep the order of the tab). With ATC_BROWSER_SHOTS set it
+// keeps a screenshot of each, with the options closed and open.
+func TestRadarControlsClearTheCircle(t *testing.T) {
+	path := chromium(t)
+	w := newWorkWorld(t)
+	w.seed(t.TempDir())
+	w.labd(t.Context())
+	cookie := w.signIn()
+	for _, size := range []struct {
+		name          string
+		width, height int64
+		mobile, split bool
+	}{{"desk", 1440, 900, false, false}, {"portrait", 390, 844, true, true}, {"landscape", 844, 390, true, true}} {
+		for _, scheme := range []string{"light", "dark"} {
+			t.Run(size.name+"-"+scheme, func(t *testing.T) {
+				kind := "desk"
+				viewport := chromedp.EmulateViewport(size.width, size.height)
+				if size.mobile {
+					kind = "phone"
+					viewport = chromedp.EmulateViewport(size.width, size.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))
+				}
+				p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, kind, scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+				if err := chromedp.Do(p.ctx, viewport); err != nil {
+					t.Fatal(err)
+				}
+				p.prefix = "radar-controls-" + size.name + "-" + scheme
+				for _, page := range []string{"sessions", "work"} {
+					url, mode := w.base+"/#/", `[data-view="radar"]`
+					if page == "work" {
+						url = w.base + "/#/projects/" + w.project.ID + "/work"
+						mode = `[data-mode="radar"]`
+					}
+					p.navigate(url)
+					p.waitFor(`document.querySelector('` + mode + `')`)
+					p.read(installRim)
+					p.read(`String(document.querySelector('` + mode + `').click())`)
+					p.waitFor(`document.querySelector('.radar-scope [role=option]') && window.__rim`)
+					for _, full := range []bool{false, true} {
+						state := "normal"
+						if full {
+							state = "full"
+							p.read(`window.__rim = null, ''`)
+							p.enterRadarFullscreen(false)
+							p.waitFor(`document.querySelector('.radar-max') && window.__rim`)
+						}
+						for _, open := range []bool{false, true} {
+							want := "closed"
+							if open {
+								want = "open"
+							}
+							p.read(fmt.Sprintf(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') !== %q) t.click(); return ''; })()`, fmt.Sprint(open)))
+							p.waitFor(fmt.Sprintf(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === '%v'`, open))
+							var got struct {
+								Bad          []string
+								Split        bool
+								FiltersAlone bool
+								Order        []string
+							}
+							p.until(fmt.Sprintf("the controls to clear the circle (%s, %s, options %s)", page, state, want), func() bool {
+								p.decode(controlsAndCircle, &got)
+								return len(got.Bad) == 0
+							}, func() string { return fmt.Sprint(got.Bad) })
+							if got.Split != size.split || (got.Split && !got.FiltersAlone) {
+								t.Errorf("%s %s options %s: split %v (want %v), Filters alone on the left %v", page, state, want, got.Split, size.split, got.FiltersAlone)
+							}
+							if page == "sessions" && !slices.Equal(got.Order[:3], []string{"Filters", "Message sessions", "Details"}) {
+								t.Errorf("the controls are in the order %v", got.Order)
+							}
+							p.read(`window.scrollTo(0, 0), ''`)
+							p.shoot(page + "-" + state + "-" + want)
+						}
+						if full {
+							p.read(`String(document.querySelector('.radar-full').click())`)
+							p.waitFor(`!document.querySelector('.radar-max')`)
+						}
+					}
+				}
+				if errs := p.errs(); len(errs) > 0 {
+					t.Fatal(errs)
+				}
+			})
+		}
 	}
 }

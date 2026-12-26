@@ -412,6 +412,9 @@
     var sectorMode = stored(key + '-sectors', { mode: 'machines' }).mode === 'projects' ? 'projects' : 'machines';
     var sectorButtons = {}, sectorControl = null, legend = null;
     var radar = null, radarBox = null, viewButtons = {};
+    // The radar's command center: the chosen sessions (at most 50 lane IDs, in memory while the page lives), what is
+    // known of each, and the broadcast composer while it is open in the panel.
+    var chosen = [], chosenInfo = {}, composer = null, previewIds = [];
     var sort = U.sortChoice(stored(key + '-sort', {}));
     var ctx = cfg.ctx || { machines: [], projects: [], projectsById: {} };
     var sessions = [];
@@ -515,7 +518,7 @@
         }, UI.stateBadge(st), ' ' + counts[st]));
       });
       if (view === 'radar' && loaded && !failure) { drawRadar(); restore(); return; }
-      if (radar) radar.hideControls();
+      if (radar) { closeComposer(); radar.suspend(); radar.hideControls(); }
       U.clear(list);
       if (failure) { list.appendChild(UI.errorBox(failure)); restore(); return; }
       if (!loaded) { list.appendChild(UI.loading()); restore(); return; }
@@ -566,7 +569,14 @@
           } });
           sectorControl.appendChild(sectorButtons[mode]);
         });
-        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend } });
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
+          command: {
+            conversation: function (blip, o) {
+              var session = sessions.filter(function (s) { return s.lane_id === blip.id; })[0] || { lane_id: blip.id, handle: blip.label };
+              return root.LabConversation.panel(session, o);
+            },
+            onToggle: toggleChosen, onMessage: toggleComposer, isChoosing: function () { return !!composer && composer.source() === 'chosen'; },
+          } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
       Object.keys(sectorButtons).forEach(function (mode) { sectorButtons[mode].setAttribute('aria-pressed', String(mode === sectorMode)); });
@@ -579,6 +589,87 @@
         radar.attached();
       }
       radar.update(data.blips, data.sectors, data.caption, { handsOff: ctx.handsOff, sectorLabel: sectorMode === 'projects' ? 'Project sectors' : 'Machine sectors' });
+      if (composer) composer.refresh(false);
+    }
+
+    // --- chosen sessions and the broadcast composer (console-api.md, "The radar") ---
+
+    function remember(s) {
+      chosenInfo[s.lane_id] = { handle: s.handle || U.sessionName(s), project: s.project_id ? projectName(ctx, s.project_id) : '', state: s.state };
+    }
+    function syncMarks() {
+      if (radar) radar.setMarks(chosen, previewIds, (!!composer && composer.source() === 'chosen') || chosen.length > 0);
+    }
+    function chosenChanged() {
+      syncMarks();
+      if (composer) composer.refresh(true);
+    }
+    function toggleChosen(id) {
+      var r = root.LabBroadcast.toggleChosen(chosen, id);
+      if (r.refused) { UI.toast('At most ' + root.LabBroadcast.CAP + ' sessions.', 'error'); return; }
+      var first = r.added && chosen.length === 0;
+      chosen = r.ids;
+      if (r.added) sessions.forEach(function (s) { if (s.lane_id === id) remember(s); });
+      radar.announce(root.LabBroadcast.chosenWords(chosen.length));
+      // The first session chosen with a modifier or Space opens the composer on Chosen.
+      if (first && !composer) openComposer('chosen');
+      else if (first && composer.source() === 'filter') composer.setSource('chosen');
+      chosenChanged();
+    }
+    function removeChosen(id) {
+      chosen = chosen.filter(function (c) { return c !== id; });
+      radar.announce(root.LabBroadcast.chosenWords(chosen.length));
+      chosenChanged();
+    }
+    function clearChosen() {
+      chosen = [];
+      radar.announce(root.LabBroadcast.chosenWords(0));
+      chosenChanged();
+    }
+    function shownLanes() { return new Set(visible().map(function (s) { return s.lane_id; })); }
+    function composerData() { return { projects: ctx.projects, machines: ctx.machines, sessions: sessions }; }
+
+    function openComposer(source) {
+      if (composer || view !== 'radar' || !radar) return;
+      composer = root.LabBroadcast.composer({
+        mode: 'panel', source: source || (chosen.length ? 'chosen' : 'filter'), data: composerData, shown: shownLanes,
+        chosen: { ids: function () { return chosen; }, known: function (id) { return chosenInfo[id]; }, remove: removeChosen, clear: clearChosen },
+        onPreview: function (ids) { previewIds = ids; syncMarks(); },
+        onClose: closeComposer,
+        onSent: function (sent) { if (sent.select.lanes) { chosen = []; chosenChanged(); } },
+      });
+      radar.setComposer({ form: composer.form, recipients: composer.recipients });
+      syncMarks();
+    }
+    function closeComposer() {
+      if (!composer) return;
+      var c = composer;
+      composer = null; previewIds = [];
+      c.stop();
+      if (radar) { radar.setComposer(null); syncMarks(); }
+    }
+    function toggleComposer() { if (composer) closeComposer(); else openComposer(); }
+
+    // broadcast opens the composer where the page shows it: in the radar's panel, or as a dialog over the list.
+    function broadcast() {
+      if (view === 'radar' && radar && loaded && !failure) { if (!composer) openComposer(); else composer.focus(); return; }
+      root.LabBroadcast.dialog({ data: composerData });
+    }
+
+    // upkeepChosen takes the chosen sessions that are not live out of the set. A machine filter limits what the page
+    // reads, so then the live sessions are read without it.
+    function upkeepChosen() {
+      if (!chosen.length) return Promise.resolve();
+      sessions.forEach(function (s) { if (chosenInfo[s.lane_id]) remember(s); });
+      var pool = opts.machine ? API.sessions({ limit: 1000, live: '1' }).then(function (r) { return r.sessions || []; }) : Promise.resolve(sessions);
+      return pool.then(function (all) {
+        var kept = root.LabBroadcast.pruneChosen(chosen, all);
+        if (!kept.left.length) return;
+        var names = kept.left.map(function (id) { return chosenInfo[id] ? chosenInfo[id].handle : U.shortId(id); });
+        chosen = kept.ids;
+        if (radar) radar.announce(names.join(', ') + ' left the chosen sessions.');
+        chosenChanged();
+      }, function () { /* the set stays until the next read */ });
     }
 
     function rowActions(s) {
@@ -597,6 +688,7 @@
       if (opts.machine) params.machine = opts.machine;
       if (cfg.project) params.project = cfg.project;
       return API.sessions(params).then(function (r) { sessions = r.sessions || []; failure = null; }, function (e) { failure = e; })
+        .then(function () { return cfg.views ? upkeepChosen() : null; })
         .then(function () { loaded = true; draw(); });
     }
 
@@ -611,10 +703,11 @@
     return {
       node: node,
       viewControls: modeControls,
+      broadcast: broadcast,
       reload: load,
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
-      stop: function () { gone = true; if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
+      stop: function () { gone = true; closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
   }
 
@@ -624,6 +717,7 @@
     var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true });
     host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
       h('div', { class: 'page-head-actions' }, sessionsList.viewControls,
+        h('button', { class: 'btn', type: 'button', text: 'Broadcast', onclick: function () { sessionsList.broadcast(); } }),
         h('button', { class: 'btn primary', type: 'button', text: 'Launch', onclick: function () { launchDialog(ctx); } }))));
     host.appendChild(notices);
     host.appendChild(sessionsList.node);

@@ -220,6 +220,7 @@ These guardrails replace account isolation:
 | No changes to limits, credentials, or infrastructure by agents | Coordinator brief; the console API refuses limit changes from daemon credentials |
 | Spending caps | Subscription ceiling, concurrency, and launch-rate limits ([coordinators](./coordinators.md#limits)) |
 | Message loops | Rate guards ([messaging](./messaging.md#guards)) |
+| Speaking as the owner to many sessions at once | Owner broadcasts are owner routes of the browser only (the owner token's session cookie, `SameSite=Strict`, the Origin check on every `POST`, the access provider's gate); no `atc` command, MCP tool, route of `atcd`'s local socket or daemon route previews or sends one, so an agent that passes for the owner at the local socket cannot reach it. At most 50 recipients a broadcast and 30 broadcasts an hour; a send names the recipients the owner confirmed and is refused when they changed; every row is an ordinary owner message, redacted and stored as one, and `message.broadcast_sent` records the selection, recipients and skipped sessions without the body ([messaging](./messaging.md#owner-broadcasts)) |
 | A coordinator types into a worker's pane (`atc_command`, `atc_answer`), and `atc_answer` can answer a permission prompt | Only the managed workers that coordinators launched for the caller's own project, never the coordinator itself, an observed session, the owner's or another project's; refused at `manual`, while paused and under hands-off; a command queued with `when_idle` is held by the same three and expires within 24 hours at most; `atc_answer` only while the worker waits on input; the event keeps the key and the size of the text, never the text ([coordinators](./coordinators.md#how-the-console-applies-this)) |
 | No way around the permission mode from a launch | A launch carries no free-form CLI argument: only the typed `add_dirs` (scoped to the project's checkouts and worktrees for a coordinator, and never `/`, the home directory or a place that holds credentials) and an allowlist of Codex settings that touch no sandbox, approval, permission, provider, MCP, shell or environment ([terminal](./terminal.md#launch-options)) |
 | Resuming a conversation | A coordinator resumes only the workers it launched itself (`atc_relaunch`), under its autonomy level, the switches and every limit; the owner at a shell cannot relaunch through `atc`; continuing an observed session (Resume here) is an owner route of the browser only, so an agent that passes for the owner at the local socket cannot take over a conversation the owner had by hand; and no two processes resume one conversation, which the console and `atcd` both check ([terminal](./terminal.md#resuming-a-conversation)) |
@@ -234,7 +235,7 @@ These guardrails replace account isolation:
 
 ## Audit
 
-Every owner action, launch, stop, message, approval, limit refusal, and kill switch is an event in the append-only `events` table ([data model](./data-model.md)). Events keep their actor: the owner, a coordinator lane, a worker lane, or a daemon.
+Every owner action, launch, stop, message, broadcast, approval, limit refusal, and kill switch is an event in the append-only `events` table ([data model](./data-model.md)). Events keep their actor: the owner, a coordinator lane, a worker lane, or a daemon.
 
 ## Notification credentials
 

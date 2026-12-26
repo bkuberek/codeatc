@@ -28,23 +28,25 @@ type Party struct {
 // MessageView is a message as the owner's browser reads it (console-api.md, "Messages"). Times are epoch
 // milliseconds.
 type MessageView struct {
-	ID           string `json:"id"`
-	ThreadID     string `json:"thread_id"`
-	ReplyTo      string `json:"reply_to,omitempty"`
-	BroadcastID  string `json:"broadcast_id,omitempty"`
-	Address      string `json:"address"`
-	From         Party  `json:"from"`
-	To           Party  `json:"to"`
-	Kind         string `json:"kind"`
-	Body         string `json:"body"`
-	State        string `json:"state"`
-	Reason       string `json:"reason,omitempty"`
-	Reply        string `json:"reply,omitempty"`
-	DeliveredVia string `json:"delivered_via,omitempty"`
-	CreatedAt    int64  `json:"created_at"`
-	StaleAt      int64  `json:"stale_at"`
-	ExpiresAt    int64  `json:"expires_at,omitempty"`
-	UpdatedAt    int64  `json:"updated_at"`
+	ID          string `json:"id"`
+	ThreadID    string `json:"thread_id"`
+	ReplyTo     string `json:"reply_to,omitempty"`
+	BroadcastID string `json:"broadcast_id,omitempty"`
+	// ReplyToBroadcastID is the broadcast of the row that this message answers (messaging.md, "Replies, grouped").
+	ReplyToBroadcastID string `json:"reply_to_broadcast_id,omitempty"`
+	Address            string `json:"address"`
+	From               Party  `json:"from"`
+	To                 Party  `json:"to"`
+	Kind               string `json:"kind"`
+	Body               string `json:"body"`
+	State              string `json:"state"`
+	Reason             string `json:"reason,omitempty"`
+	Reply              string `json:"reply,omitempty"`
+	DeliveredVia       string `json:"delivered_via,omitempty"`
+	CreatedAt          int64  `json:"created_at"`
+	StaleAt            int64  `json:"stale_at"`
+	ExpiresAt          int64  `json:"expires_at,omitempty"`
+	UpdatedAt          int64  `json:"updated_at"`
 	// Stale is true for a message that has waited past its stale time without being admitted.
 	Stale bool `json:"stale,omitempty"`
 	// NeedsAnswer marks an instruction of a coordinator in the owner's inbox that the owner has not answered, for
@@ -201,7 +203,32 @@ func (v *viewer) views(messages []store.Message) ([]MessageView, error) {
 	if err := v.requestState(out); err != nil {
 		return nil, err
 	}
+	if err := v.repliedBroadcasts(out); err != nil {
+		return nil, err
+	}
 	return out, v.inboxState(out)
+}
+
+// repliedBroadcasts adds the broadcast that each answer's parent belongs to: one read for the parents of every view
+// that has one, made only when a view has a parent.
+func (v *viewer) repliedBroadcasts(views []MessageView) error {
+	var parents []string
+	for _, view := range views {
+		if view.ReplyTo != "" {
+			parents = append(parents, view.ReplyTo)
+		}
+	}
+	if len(parents) == 0 {
+		return nil
+	}
+	broadcasts, err := v.q.BroadcastsOfMessages(v.ctx, parents)
+	if err != nil {
+		return err
+	}
+	for i := range views {
+		views[i].ReplyToBroadcastID = broadcasts[views[i].ReplyTo]
+	}
+	return nil
 }
 
 // requestState adds the state of the request each message carries, and gives the owner's message of a request its

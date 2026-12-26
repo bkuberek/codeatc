@@ -44,6 +44,7 @@
   {"type": "message.waiting", "data": {"message_id": "01JF7MESSAGE00000000000000", "reason": "input_not_empty", "new_draft": true}},
   {"type": "message.marked_answered", "data": {"thread_id": "01JF7MESSAGE00000000000002", "from_id": "01JE9C00RD0000000000000000"}},
   {"type": "message.dismissed", "data": {"thread_id": "01JF7MESSAGE00000000000002", "from_id": "01JE9C00RD0000000000000000"}},
+  {"type": "message.broadcast_sent", "data": {"select": {"role": "workers", "project_id": "01JF3PR0JECT00000000000000", "project": "configuration", "machine_id": "01JF4MACH1NE00000000000000", "machine": "beta", "states": ["idle"], "include_nested": true}, "recipients": ["01JF2SESS10N00000000000000", "01JF2SESS10N00000000000001"], "message_ids": ["01JF7MESSAGE00000000000010", "01JF7MESSAGE00000000000011"], "skipped": [{"lane_id": "01JF2SESS10N00000000000002", "handle": "configuration-worker-3", "code": "no_route", "reason": "the Claude session has no messaging socket and is not in a tmux pane"}], "kind": "instruction", "body_bytes": 42, "attached": 1, "redacted": true, "expires_at": 1765776400000}},
 
   {"type": "project.created", "data": {"slug": "configuration", "name": "Configuration", "repo_url": "git@github.com:example/configuration.git"}},
   {"type": "project.updated", "data": {"max_workers": 4}},

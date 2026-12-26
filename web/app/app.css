@@ -361,6 +361,7 @@ input.narrow { width: 5.5rem; }
 dialog.menu-sheet { width: min(22rem, calc(100vw - 24px)); }
 .toast { background: var(--ink); color: var(--bg); padding: 10px 14px; border-radius: var(--radius-sm); font-size: 14px; font-weight: 500; box-shadow: var(--pop-shadow); }
 .toast.error { background: var(--bad); color: var(--on-bad); }
+.toast-link { color: inherit; font-weight: 650; pointer-events: auto; }
 
 /* the terminal page: the screen takes what the bar and the keys leave */
 body.terminal-page { background: var(--screen-bg); color: var(--screen-ink); height: 100vh; height: 100dvh; overflow: hidden; }
@@ -1042,7 +1043,9 @@ html.radar-maxed, html.radar-maxed body { overflow: hidden; }
 .radar-card .rc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 8px 0 0; }
 .radar-card .rc-facts dt { color: var(--muted); }
 .radar-card .rc-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.radar-card .radar-open { margin-top: 10px; }
+/* The card's actions are one row of icon buttons of one size; Open is the first and has no margin of its own. */
+.radar-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.radar-card-actions > .btn { margin: 0; }
 .radar-card .rc-head { padding-right: 0; }
 .radar-card .rc-meta { display: block; margin-top: 6px; color: var(--muted); }
 .radar-legend { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; font-size: 13px; color: var(--ink-2); }
@@ -1306,3 +1309,90 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
   .radar-panel-body, .radar-panel-wide .radar-panel-overview { gap: 10px; }
   .radar-panel .radar-card { padding: 8px; }
 }
+
+/* The radar's command center (console-api.md, "The radar"): the conversation of the pinned session and the broadcast
+   composer live in the panel, which scrolls; the colours are the panel's own variables, so the Night panel of full
+   screen and the theme's panel both read well. */
+.radar-conversation-slot { min-width: 0; }
+.radar-composer, .radar-composer-list { display: none; min-width: 0; }
+.radar-composing .radar-composer, .radar-composing .radar-composer-list { display: block; }
+.radar-composing .radar-prompt, .radar-composing .radar-card, .radar-composing .radar-conversation-slot, .radar-composing .radar-needs,
+.radar-composing .radar-reading, .radar-composing .radar-items { display: none; }
+.radar-composer-list { order: 1; }
+.radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
+.radar-item-check { color: var(--beacon-400); font-weight: 700; }
+.radar-conversation-hint { margin: 0; }
+
+.conv { display: grid; gap: 8px; min-width: 0; }
+.conv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
+.radar-panel .conv-head h2 { margin: 0; }
+.conv-inbox { font-size: 13px; }
+.conv-list-wrap { position: relative; display: grid; gap: 6px; }
+.conv-list { display: flex; flex-direction: column; gap: 8px; max-height: max(10rem, min(28rem, 45vh)); overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
+.radar-below .conv-list { max-height: max(10rem, min(16rem, 35vh)); }
+.conv-older { justify-self: center; }
+.conv-new { position: absolute; left: 50%; bottom: 8px; translate: -50% 0; z-index: 2; box-shadow: var(--pop-shadow); }
+.conv-msg { max-width: 92%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13px; overflow-wrap: anywhere; color: var(--ink); }
+.conv-msg.mine { align-self: flex-end; background: color-mix(in srgb, var(--info) 12%, var(--panel)); }
+.conv-msg.theirs { align-self: flex-start; background: var(--panel-2); }
+.conv-msg-head { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 6px; margin-bottom: 4px; }
+.conv-msg-head strong { font-family: var(--font-mono); font-size: 12px; }
+.conv-tag { text-decoration: none; }
+.conv-body { white-space: pre-wrap; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 12; line-clamp: 12; overflow: hidden; }
+.conv-body.open { display: block; overflow: visible; }
+.conv-more { margin-top: 4px; }
+.conv-msg .thumb { width: 64px; height: 64px; }
+.conv-msg .file { padding: 6px 8px; }
+.conv-msg .file-body { max-height: 12rem; }
+.conv-msg .artifact-frame { height: 240px; }
+.conv-composer { display: grid; gap: 6px; }
+.conv-text, .bc-text { width: 100%; font: inherit; font-size: 14px; padding: 8px 10px; resize: vertical; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); }
+.conv-reply { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 4px 4px 10px; border-left: 3px solid var(--info); background: var(--panel-2); border-radius: var(--radius-xs); font-size: 13px; }
+.conv-reply-text { min-width: 0; overflow-wrap: anywhere; }
+.conv-error:empty, .bc-error:empty { display: none; }
+.conv-composer .help, .bc-form .help { font-size: 12px; }
+
+.bc-form { display: grid; gap: 10px; min-width: 0; }
+.bc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.radar-panel .bc-head h2 { margin: 0; }
+.bc-source { justify-self: start; }
+.bc-filter, .bc-chosen { display: grid; gap: 10px; }
+.bc-field { display: grid; gap: 4px; font-size: 13px; font-weight: 550; color: var(--ink-2); }
+.bc-field select { font: inherit; font-size: 14px; min-height: 38px; padding: 4px 8px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); width: 100%; }
+.bc-states { flex-wrap: wrap; }
+.bc-form .chip[aria-pressed="true"] { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.bc-chosen-list, .bc-list, .bc-skip-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.bc-list, .bc-chosen-list { max-height: 12rem; overflow-y: auto; overscroll-behavior: contain; }
+.bc-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 6px 8px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.bc-row .btn { margin-left: auto; }
+.bc-recipients { display: grid; gap: 8px; min-width: 0; }
+.bc-recipients .note, .bc-count, .bc-flags { margin: 0; }
+.bc-count { font-weight: 650; font-size: 15px; }
+.bc-skipped > summary { cursor: pointer; min-height: 38px; font-weight: 600; }
+.bc-skip-list li { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.bc-actions { justify-content: flex-end; }
+.bc-last { margin: 0; }
+.bc-failed { color: var(--bad-ink); }
+.bc-confirm-lines p { margin: 4px 0; }
+dialog.modal.broadcast-dialog { width: min(40rem, calc(100vw - 24px)); }
+dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
+@media (max-width: 720px) { dialog.modal.broadcast-dialog { width: 100%; } }
+.bc-role-hint { margin: -6px 0 0; }
+
+/* The radar's options fit the frame and the visible viewport at every width: selects share a row or take the whole width,
+   chips and toggles wrap, and the options scroll inside, bounded by the scope and by the room left in view (radar.js,
+   fitToolbar), so that no control runs past an edge and none is cut off. */
+.radar-toolbar-controls { overflow-x: hidden; overflow-y: auto; max-width: 100%; max-height: min(var(--radar-toolbar-room, 100dvh), max(40px, calc(var(--radar-size) - var(--radar-control-row) - 12px))); }
+.radar-drawer .radar-toolbar-controls { max-height: min(var(--radar-toolbar-room, 100dvh), max(40px, calc(var(--radar-size) - var(--radar-control-row) - 88px))); }
+.radar-toolbar .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
+.radar-toolbar .toolbar input[type=search] { flex: 1 1 100%; order: -1; min-width: 0; }
+.radar-toolbar .toolbar .filter-row, .radar-toolbar .work-filters { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 8px; overflow: visible; margin: 0; padding: 0; max-width: 100%; }
+.radar-toolbar .toolbar .filter-row > *, .radar-toolbar .work-filters > * { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.radar-toolbar .toolbar select, .radar-toolbar .work-filters select { flex: 1 1 6.5rem; width: auto; min-width: 0; max-width: 100%; }
+.radar-toolbar .work-filters input[type=search] { flex: 1 1 100%; max-width: 100%; }
+.radar-toolbar .chips, .radar-toolbar .radar-display-controls { flex-wrap: wrap; overflow: visible; max-width: 100%; padding-bottom: 0; }
+.radar-toolbar .chips > *, .radar-toolbar .radar-display-controls > * { flex-shrink: 1; max-width: 100%; }
+
+/* Where the controls in the scope's top-right corner would reach the circle, Filters sits alone in the top-left corner
+   (radar.js, `radar-controls-split`): the circle's own bound keeps its rim clear of both groups. */
+.radar-frame.radar-controls-split .radar-actions .radar-toolbar-toggle { position: absolute; top: 0; left: calc(100% - var(--radar-size) + 8px); }

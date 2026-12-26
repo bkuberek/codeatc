@@ -112,10 +112,7 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 	}
 
 	now := tx.Now().UnixMilli()
-	expiry := protocol.DefaultMessageExpiry
-	if in.ExpiresInMs > 0 {
-		expiry = time.Duration(in.ExpiresInMs) * time.Millisecond
-	}
+	stale, expires := lifetime(now, in.ExpiresInMs)
 	kind := in.Kind
 	if kind == "" {
 		kind = protocol.MessageInstruction
@@ -129,8 +126,7 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 	}
 	base := store.NewMessage{
 		ID: in.ID, Address: address, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
-		Body: body, StaleAt: now + min(protocol.MessageStaleAfter, expiry).Milliseconds(), ExpiresAt: now + expiry.Milliseconds(),
-		Actor: from.actor(), ScheduleID: from.scheduleID,
+		Body: body, StaleAt: stale, ExpiresAt: expires, Actor: from.actor(), ScheduleID: from.scheduleID,
 	}
 	var stored []store.Message
 	switch {
@@ -178,6 +174,16 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 	return reply, notes, nil
 }
 
+// lifetime is the stale time and the expiry of a message sent at now (epoch milliseconds): it waits at most
+// expiresInMs, 24 hours when that is 0, and is flagged stale after ten minutes or its expiry, whichever is first.
+func lifetime(now, expiresInMs int64) (stale, expires int64) {
+	expiry := protocol.DefaultMessageExpiry
+	if expiresInMs > 0 {
+		expiry = time.Duration(expiresInMs) * time.Millisecond
+	}
+	return now + min(protocol.MessageStaleAfter, expiry).Milliseconds(), now + expiry.Milliseconds()
+}
+
 // retried answers a send the console already stored, so that a retry after a lost answer sends once. A message
 // ID that another sender used is refused, because the ID is the sender's own.
 func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id string) (protocol.SendReply, bool, error) {
@@ -208,21 +214,27 @@ func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id stri
 
 // replyOf describes what was stored.
 func replyOf(stored []store.Message, skipped []protocol.SkippedRecipient) protocol.SendReply {
-	reply := protocol.SendReply{Messages: make([]protocol.SentMessage, 0, len(stored)), Skipped: skipped}
+	reply := protocol.SendReply{Messages: sentMessages(stored), Skipped: skipped}
 	if len(stored) > 0 {
 		reply.ThreadID = stored[0].ThreadID
 		if stored[0].BroadcastID != nil {
 			reply.BroadcastID = *stored[0].BroadcastID
 		}
 	}
+	return reply
+}
+
+// sentMessages describes stored rows as a send's answer lists them.
+func sentMessages(stored []store.Message) []protocol.SentMessage {
+	out := make([]protocol.SentMessage, 0, len(stored))
 	for _, s := range stored {
 		sent := protocol.SentMessage{ID: s.ID, To: protocol.AddressOwner, State: s.State}
 		if s.ToLaneID != nil {
 			sent.To, sent.LaneID, sent.ExpiresAt = protocol.AddressLane+*s.ToLaneID, *s.ToLaneID, s.ExpiresAt
 		}
-		reply.Messages = append(reply.Messages, sent)
+		out = append(out, sent)
 	}
-	return reply
+	return out
 }
 
 // parentOf reads the message that a reply answers, and checks that the sender is the one it was sent to: a reply

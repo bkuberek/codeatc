@@ -1,0 +1,53 @@
+# G18 Radar command center
+
+Branch `feat/radar-command-center`. Specs: messaging.md ("Conversation with a session", "Owner broadcasts", "Guards"), console-api.md ("Messages", "Broadcasts", "Action buttons", "The radar", "Tests of the UI"), data-model.md ("Messages", "Migrations", "Event catalog"), security.md ("Guardrails for agents", "Audit").
+
+## Scope
+
+The owner can message a session from the Sessions radar but cannot see its answer without leaving for the inbox, and cannot message several sessions at once. This task makes the radar, normal and full screen, a place to talk to the fleet:
+
+- **Conversation in the panel.** A pinned session's conversation with the owner, both ways, newest at the bottom, with older pages, live updates from the existing event stream, a composer that sends to the session, and a link to the inbox. A new route serves it: `GET /v1/sessions/{lane_id}/messages`.
+- **Open as an icon button.** The card's Open uses the standard icon button of the other card actions, in the Sessions and Work radars.
+- **Owner broadcasts.** One message to every live session that matches a filter (role, project, machine, state) or to sessions chosen on the radar, with a live preview of recipients and skipped sessions, a confirmation that names the count, one message per recipient through the normal owner send, and a broadcast ID that groups delivery and replies. New routes: `POST /v1/broadcasts/preview`, `POST /v1/broadcasts`, `GET /v1/broadcasts`, `GET /v1/broadcasts/{id}`; new pages `#/broadcasts` and `#/broadcasts/{id}`; a Broadcast button on the Sessions page.
+- **Chosen sessions.** Shift, Ctrl or Cmd click, Space, or taps while the composer is on Chosen pick up to 50 sessions for one broadcast.
+- **Storage.** No migration; the event `message.broadcast_sent` records each broadcast.
+- **Frame controls.** The radar's options fit the frame and the visible viewport (selects and chips wrap, the options scroll inside, bounded by the scope and the room in view), and where the right corner's controls would reach the circle, Filters stands alone in the top-left corner and the circle's radius keeps its rim clear of every group of controls.
+
+Agents' `project:` messages, the inbox's existing flows and the daemon's send route are unchanged.
+
+## Decisions
+
+- **The conversation lives in the radar's existing panel.** It adds no layout: side panel on a wide desk, beneath the scope in portrait frames, the owner-toggled drawer otherwise, so it never covers the scope outside the drawer the owner opens. While a text field has the focus, the frame does not relayout on a height decrease, so a phone's keyboard does not flip the panel between layouts.
+- **Only a pinned session shows its conversation.** A hover preview loads nothing, and a pin settles for 250 ms before reading, so moving across blips sends no burst of requests.
+- **The conversation is owner and session only.** Peer messages and console notices stay in the threads. It needs no index: `messages_to_lane` and `messages_from_session` serve its two halves.
+- **The panel's send replies to the newest message that waits for the owner,** so the conversation closes what it answers as the inbox's Reply does; the owner can turn that off for one send. It never replies to an approval's or an owner request's message.
+- **Open takes a new `open` icon** (an arrow leaving a box) through `UI.action`, so it matches Message and Terminal.
+- **Role filter values** map to `sessions.role`: `coordinators` is `coordinator`, `workers` is `worker`, `roles` is any project role's slug (planners, reviewers, folder managers), with `role_slug` to narrow to one, `driven` is the owner's own sessions, and `all` (the default) is `coordinator`, `worker` and every project role, and excludes `driven`. The owner's own sessions are selected only by `driven` ("My own sessions") or by naming them in `lanes`, chosen on the radar. Planners and reviewers share one filter because roles are per project and named by the project; the slug narrows it.
+- **State filter** takes the live discovery states `starting`, `working`, `waiting_for_input` and `idle`; none selected is any live state. Nested sessions are left out unless asked for, as the Sessions page hides them. Project is one project or all.
+- **Skipped sessions are listed with a code:** `not_started` (a pending launch), `no_route` (no delivery route), and, for chosen sessions, `ended` and `not_found`. Paused projects, hands-off and unreachable machines do not skip: owner messages are never held by a kill switch, and a message to an unreachable machine waits for it. The preview flags them.
+- **The send names the confirmed recipients.** The console resolves the selection again and refuses with `409 recipients_changed` and a fresh preview when the set differs, so nobody is messaged whom the owner did not see.
+- **Limits:** at most 50 recipients per broadcast (the inbox's limit for answering together) and 30 broadcasts in any 60 minutes, counted from the newest 31 `message.broadcast_sent` events so the check reads a bounded number of rows.
+- **Smallest schema change.** The rows already carry `broadcast_id`; the selection and skipped sessions go into the event under subject kind `message`, which the events check already allows. No migration ships: broadcast lookups read `messages` by `broadcast_id` without a dedicated index. Each row's `address` is `lane:<recipient lane id>`.
+- **Grouping:** a message that answers a broadcast's row carries `reply_to_broadcast_id` in every message view, and the broadcast's page lists each recipient's row and replies. The broadcast list reads the events, so it shows the broadcasts sent through the broadcast route.
+- **Browser only:** the routes are owner routes behind the session cookie and the Origin check; no `atc` command, MCP tool, socket route or daemon route reaches them, because `atcd`'s socket can be fooled into taking an agent for the owner.
+- **Multi-select gesture:** modifier clicks and Space choose at any time without moving the pin; on touch, the composer's Chosen mode turns taps into toggles. The set lives in memory, at most 50, and drops sessions that end.
+- **Entry points:** a fourth frame control, Message sessions (with M), on Sessions Radar only, beside the Sessions page's Broadcast button, so the composer is reachable in full screen, where the page header is hidden.
+
+## Tests
+
+The task lands when these pass:
+
+- `go test -race ./...`, with the messaging module's broadcast and conversation tests and the store's migration tests on SQLite and Postgres ([messaging.md, "Tests"](../../docs/specs/messaging.md#tests)).
+- `node --test web/app/*.test.js`, with `conversation.test.js` and `broadcast.test.js`.
+- `go test -tags browser ./internal/integration/browser/ -run 'TestRadarCommandCenter|TestRadarOptionsFitTheScreen|TestRadarControlsClearTheCircle|TestTheSessionsRadarInABrowser|TestRadarPhoneLandscape|TestRadarOperations'`, with screenshots in light and dark, desk and phone, normal and full screen. The browser tests run in the headless shell and in Chrome stable.
+- `make hygiene`.
+
+The specification step ran `make hygiene`, which passed.
+
+## Not done
+
+- A provider filter and a "No project" filter for broadcasts: the request named role, project, machine and state.
+- Choosing several sessions in the Sessions list view: the list's dialog offers the filter only.
+- A kind or expiry choice in the composer: the routes take them, and the UI sends an instruction with the default expiry.
+- The owner's `project:` messages from the New message dialog stay single sends of their own and are not listed on the Broadcasts page; their rows still share a `broadcast_id`, and `GET /v1/broadcasts/{id}` shows them.
+- A partial index on `messages (broadcast_id, created_at) WHERE broadcast_id IS NOT NULL`, for the broadcast pages and the retry check of every send. It goes in a later migration, once the pending migrations 0039 and 0040 have landed; this task ships no migration.

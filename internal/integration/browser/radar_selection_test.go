@@ -37,11 +37,11 @@ func TestRadarClickPinsSelection(t *testing.T) {
 				p.navigate(url)
 				p.waitFor(`document.querySelector('` + toggle + `')`)
 				// Capture the page's adapter data, then use its stable reduced-motion geometry.
-				p.read(`(()=>{const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;scope.update=function(blips){window.__radarBlips=blips;return update.apply(scope,arguments);};return scope;};return 'ok';})()`)
+				p.read(`(()=>{const arc=CanvasRenderingContext2D.prototype.arc,clear=CanvasRenderingContext2D.prototype.clearRect;CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(x===y&&x>30&&r>30&&(!window.__rim||r>window.__rim.r))window.__rim={x:x,r:r};return arc.call(this,x,y,r,...rest);};CanvasRenderingContext2D.prototype.clearRect=function(...args){if(!this.canvas.isConnected)window.__rim=null;return clear.apply(this,args);};const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;scope.update=function(blips){window.__radarBlips=blips;return update.apply(scope,arguments);};return scope;};return 'ok';})()`)
 				p.read(`String(document.querySelector('` + toggle + `').click())`)
-				p.waitFor(`window.__radarBlips && document.querySelectorAll('.radar-scope [role=option]').length>1`)
+				p.waitFor(`window.__radarBlips && window.__rim && document.querySelectorAll('.radar-scope [role=option]').length>1`)
 				p.read(`(()=>{
-      const canvas=document.querySelector('.radar-scope canvas'),w=Math.round(canvas.getBoundingClientRect().width),c=w/2,r=c-(w<420?20:26),t=Math.max(10,r*.05);
+      const canvas=document.querySelector('.radar-scope canvas'),c=__rim.x,r=__rim.r,t=Math.max(10,r*.05);
       const points=__radarBlips.map(b=>{const distance=t+(typeof b.r==='function'?b.r(Date.now()):b.r)*(r-t);return {id:b.id,x:c+Math.cos(b.angle)*distance,y:c+Math.sin(b.angle)*distance};});
       const a=points.find(p=>Math.hypot(p.x-c,p.y-c)>40),b=points.find(p=>Math.hypot(p.x-a.x,p.y-a.y)>45);window.__points=[a,b];window.__initialHash=location.hash;
       window.__fire=function(index,type,pointer='mouse'){const rect=canvas.getBoundingClientRect(),p=index<0?{x:2,y:2}:__points[index],init={bubbles:true,clientX:rect.left+p.x,clientY:rect.top+p.y,pointerType:pointer};canvas.dispatchEvent(type==='click'?new MouseEvent(type,init):new PointerEvent(type,init));};

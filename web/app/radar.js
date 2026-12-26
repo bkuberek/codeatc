@@ -215,6 +215,15 @@
       description: machine.name + ': ' + workers + '/' + cap + ' workers' + (reasons.length ? ' — ' + reasons.join(', ') : ' — available') };
   }
 
+  // layoutHeight is the height the frame lays out against. While the owner types in a text field of the panel the
+  // height of the viewport shrinks (a phone's keyboard), and the layout would flip between beneath, beside and drawer;
+  // so while a field has the focus and the width is the one of the last layout, that layout's height stays. last is
+  // {width, height} of the last layout that was not frozen, or null.
+  function layoutHeight(typing, last, width, measured) {
+    if (typing && last && last.width === width) return last.height;
+    return measured;
+  }
+
   // --- the scope ---
 
   var TONE_VAR = { ok: '--radar-400', warn: '--beacon-400', bad: '--red-400', info: '--sky-400', idle: '--ink-300', done: '--radar-400', ended: '--ink-400', faint: '--ink-400' };
@@ -231,10 +240,20 @@
   // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), href}.
   // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) moves the page's controls into the scope overlay.
   // hideControls() restores them when switching views; stop() removes listeners and restores controls.
+  // command (the Sessions radar's): {conversation(blip, {onNavigate}) answering {node, start(), stop()}, onToggle(id) (a session
+  // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
+  // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
     var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
+  }
+
+  // hoverSkips says that a pointerover on an Items row selects nothing: the pointer is not a mouse (touch and pen select
+  // on the tap alone; a touch's pointerover comes right before its click, and selecting then moves the row under it),
+  // a blip is pinned, or the pointer only moved within the row.
+  function hoverSkips(e, row, pinned) {
+    return e.type === 'pointerover' && (e.pointerType !== 'mouse' || !!pinned || row.contains(e.relatedTarget));
   }
 
   function groupBlips(blips, states) {
@@ -303,34 +322,52 @@
       if (panel.classList.contains('radar-panel-wide')) { if (!itemsDisclosure.open) itemsDisclosure.open = true; return; }
       display.items = itemsDisclosure.open; persistDisplay();
     });
-    var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card,
-      h('section', { 'aria-label': 'Needs attention' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
-    var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure);
+    var command = opts.command || null;
+    // The conversation of the pinned session sits under its card; the composer takes the panel below its head.
+    var convSlot = h('div', { class: 'radar-conversation-slot' });
+    var composerForm = h('div', { class: 'radar-composer' });
+    var composerList = h('div', { class: 'radar-composer-list' });
+    var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card, convSlot, composerForm,
+      h('section', { 'aria-label': 'Needs attention', class: 'radar-needs' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
+    var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure, composerList);
     var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
     var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
     var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
+      forcedPanel = false;
       panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
       syncPanel(); resize(); redraw();
     } }, controlIcon('panel'));
+    var forcedPanel = false;   // the composer opened a hidden panel, which closing it hides again
+    // Message sessions: the broadcast composer, with the count of the chosen sessions as its badge.
+    var messageButton = null, messageCount = null;
+    if (command) {
+      messageCount = h('span', { class: 'radar-filter-count radar-chosen-count hidden', 'aria-hidden': 'true' });
+      messageButton = h('button', { type: 'button', class: 'radar-message-toggle', 'aria-controls': controlsId + '-panel', 'aria-label': 'Message sessions', title: 'Message sessions (M)', 'aria-expanded': 'false',
+        onclick: function () { command.onMessage(); } }, controlIcon('inbox'), messageCount);
+    }
     function controlIcon(name) {
-      return root.LabUI && root.LabUI.icon ? root.LabUI.icon(name) : h('span', { 'aria-hidden': 'true', text: name === 'panel' ? '☰' : '▽' });
+      return root.LabUI && root.LabUI.icon ? root.LabUI.icon(name) : h('span', { 'aria-hidden': 'true', text: name === 'panel' ? '☰' : name === 'inbox' ? '✉' : '▽' });
     }
     function syncPanel() {
       panel.open = panelVisible;
       panel.hidden = !panelVisible;
       frameEl.classList.toggle('radar-drawer-open', panelVisible);
       drawerButton.setAttribute('aria-expanded', String(panelVisible));
+      syncConversation();
     }
     panel.addEventListener('toggle', function () {
       if (panel.open === panelVisible) return;
+      forcedPanel = false;
       panelVisible = panel.open; display.panel = panelVisible; persistDisplay();
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
+    frameEl.appendChild(chosenLog);
     syncPanel();
     function persistDisplay() {
       try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
@@ -455,6 +492,10 @@
     var active = '', hover = '', pinned = false, touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
     var col = {}, transmissions = [], seenRadio = new Map(), radioTimer = null, handsOff = false;
+    // The command center: the chosen sessions and the recipients of the open composer as the page reports them, the
+    // composer, the conversation of the pinned session, and whether a text field of the panel has the focus.
+    var chosen = new Set(), previewed = new Set(), checkable = false, composing = false, suspended = false, typing = false, lastLayout = null;
+    var conv = null, convFor = '', convHint = null, optionNodes = Object.create(null);
 
     function readColours() {
       Object.keys(TONE_VAR).forEach(function (k) { col[k] = cssVar(TONE_VAR[k], '#8d9bb8'); });
@@ -464,12 +505,24 @@
 
     // --- geometry ---
 
-    var controlBounds = null;
+    // controlBounds are the rectangles of the frame controls in the scope's own coordinates, each with a four-pixel margin: the
+    // right group, and Filters alone in the left corner when the right corner's group would reach the circle.
+    var controlBounds = [];
     function overlapsControls(rect) {
-      var c = controlBounds;
-      return c && rect.x < c.x + c.w && c.x < rect.x + rect.w && rect.y < c.y + c.h && c.y < rect.y + rect.h;
+      return controlBounds.some(function (c) { return rect.x < c.x + c.w && c.x < rect.x + rect.w && rect.y < c.y + c.h && c.y < rect.y + rect.h; });
     }
+    function controlsBottom() { return controlBounds.reduce(function (m, c) { return Math.max(m, c.y + c.h); }, 0); }
     function px(r) { return T + r * (R - T); }
+    // fitToolbar bounds the open options by the visible viewport: the room from the options' top edge to the bottom of what
+    // the owner sees (a phone's keyboard and browser bars excluded), so that a short viewport scrolls the options inside
+    // instead of running past the screen. The style adds the scope's own bound.
+    function fitToolbar() {
+      if (toolbarControls.hidden) return;
+      var vv = root.visualViewport;
+      var bottom = vv ? vv.offsetTop + vv.height : root.innerHeight;
+      var room = Math.max(120, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
+      toolbarControls.style.setProperty('--radar-toolbar-room', room + 'px');
+    }
     function fitLayout() {
       if (!frameEl.isConnected) return;
       var rect = frameEl.getBoundingClientRect();
@@ -480,7 +533,8 @@
       var bottom = isFull() ? parseFloat(style.paddingBottom) || 0 : 0;
       var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var height = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
+      var height = layoutHeight(typing, lastLayout, width, Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24)));
+      if (!typing) lastLayout = { width: width, height: height };
       var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
       frameEl.style.setProperty('--radar-content-top', top + 'px');
       frameEl.style.setProperty('--radar-inset', left + 'px');
@@ -499,13 +553,24 @@
       }
       var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height, width - (beside && panelVisible ? panelWidth : 0))));
       frameEl.style.setProperty('--radar-size', side + 'px');
+      // Where the right corner's group of controls would reach the circle, Filters goes alone to the left corner.
+      var btn = (fullButton.getBoundingClientRect().width) || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 44 : 38);
+      var count = actions.children.length, mid = side / 2, rim0 = mid - (side < 420 ? 20 : 26);
+      var groupWidth = count * btn + (count - 1) * 6;
+      var nearX = Math.max(side - 4 - groupWidth - 4, Math.min(mid, side)), nearY = Math.min(mid, 4 + btn + 4);
+      var split = count > 2 && Math.hypot(mid - nearX, mid - nearY) - 8 < rim0;
+      frameEl.classList.toggle('radar-controls-split', split);
       frameEl.style.setProperty('--radar-height', Math.max(height, side) + 'px');
       frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - side - 16) + 'px');
+      fitToolbar();
       var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
       frameEl.style.setProperty('--radar-drawer-top', top + drawerOffset + 'px');
       frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
-      var scopeRect = box.getBoundingClientRect(), controlsRect = actions.getBoundingClientRect();
-      controlBounds = { x: controlsRect.left - scopeRect.left - 4, y: controlsRect.top - scopeRect.top - 4, w: controlsRect.width + 8, h: controlsRect.height + 8 };
+      var scopeRect = box.getBoundingClientRect();
+      controlBounds = (split ? [optionsButton, actions] : [actions]).map(function (n) {
+        var r = n.getBoundingClientRect();
+        return { x: r.left - scopeRect.left - 4, y: r.top - scopeRect.top - 4, w: r.width + 8, h: r.height + 8 };
+      });
     }
     function syncPanelLayout() {
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
@@ -526,12 +591,12 @@
       [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
       canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
       C = W / 2; R = C - (W < 420 ? 20 : 26);
-      if (isFull() && root.matchMedia('(pointer: coarse) and (orientation: landscape) and (max-height: 600px)').matches && controlBounds) {
-        // Keep the rim outside the corner controls, including their four-pixel label exclusion margin.
-        var nearestX = Math.max(controlBounds.x, Math.min(C, controlBounds.x + controlBounds.w));
-        var nearestY = Math.max(controlBounds.y, Math.min(C, controlBounds.y + controlBounds.h));
+      // Keep the rim clear of every group of controls, including their four-pixel label exclusion margin.
+      controlBounds.forEach(function (c) {
+        var nearestX = Math.max(c.x, Math.min(C, c.x + c.w)), nearestY = Math.max(c.y, Math.min(C, c.y + c.h));
         R = Math.min(R, Math.hypot(C - nearestX, C - nearestY) - 8);
-      }
+      });
+      R = Math.max(R, 60);
       T = Math.max(10, R * 0.05);
       drawStatic();
       return true;
@@ -594,7 +659,7 @@
           labelBox = { x: C + Math.cos(angle) * at - rw / 2, y: C + Math.sin(angle) * at - rh / 2, w: rw, h: rh };
           if (!overlapsControls(labelBox)) break;
         }
-        if (overlapsControls(labelBox)) labelBox.y = controlBounds.y + controlBounds.h + 4;
+        if (overlapsControls(labelBox)) labelBox.y = controlsBottom() + 4;
         g.save();
         g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
         g.rotate(turn);
@@ -692,9 +757,9 @@
           ctx.beginPath(); ctx.arc(st.x, st.y, size + 3 + phase * 9, 0, TAU); ctx.stroke();
           ctx.globalAlpha = st.al * glow;
         }
+        var ringRadius = size + (b.shape === 'diamond' ? 4 : 3);
         if (b.ring) {
           ctx.strokeStyle = b.ring; ctx.lineWidth = many ? 1.5 : 2;
-          var ringRadius = size + (b.shape === 'diamond' ? 4 : 3);
           if (b.context) {
             ctx.globalAlpha = st.al * 0.25;
             ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, 0, TAU); ctx.stroke();
@@ -724,6 +789,12 @@
           ctx.strokeStyle = col.warn; ctx.globalAlpha = 1; ctx.lineWidth = 2;
           ctx.beginPath(); ctx.moveTo(st.x + size + 6, st.y + 2); ctx.lineTo(st.x + size + 6, st.y + 8);
           ctx.moveTo(st.x + size + 10, st.y + 2); ctx.lineTo(st.x + size + 10, st.y + 8); ctx.stroke();
+        }
+        if (chosen.has(b.id) || previewed.has(b.id)) {
+          // A chosen blip: a dashed Beacon ring 4 px outside its project ring, clear of a coordinator's double ring.
+          var outer = Math.max(ringRadius + 4, b.roleInfo && b.roleInfo.coordinator ? size + 14 : 0);
+          ctx.globalAlpha = Math.max(0.75, st.al); ctx.strokeStyle = col.warn; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
+          ctx.beginPath(); ctx.arc(st.x, st.y, outer, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
         }
         if (b.id === lit) {
           ctx.globalAlpha = 1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
@@ -810,7 +881,7 @@
         var gap = mandatory ? 22 : 12;
         var left = st.x + gap + w > W - 4;
         var bx = { x: left ? st.x - gap - w : st.x + gap, y: st.y - hgt / 2, w: w, h: hgt };
-        if (overlapsControls(bx)) bx.y = controlBounds.y + controlBounds.h + 4;
+        if (overlapsControls(bx)) bx.y = controlsBottom() + 4;
         function occupied(rect) { return overlapsControls(rect) || boxes.some(function (o) { return rect.x < o.x + o.w + 6 && o.x < rect.x + rect.w + 6 && rect.y < o.y + o.h + 2 && o.y < rect.y + rect.h + 2; }); }
         if (mandatory && occupied(bx)) {
           var found = false;
@@ -889,7 +960,31 @@
       }
       if (pin) hover = '';
       showCard();
+      syncConversation();
       redraw();
+    }
+
+    // --- the conversation of the pinned session ---
+
+    // syncConversation shows the conversation of the pinned session under its card, a hint while a blip is only
+    // hovered, and nothing else. The conversation reads and follows the live feed only while it can be seen: the panel
+    // shown, the composer closed, the radar on its page, the page visible.
+    function syncConversation() {
+      if (!command || !command.conversation || !byId) return;
+      var b = byId[active];
+      var pin = pinned && b ? active : '';
+      if (pin !== convFor) {
+        if (conv) conv.stop();
+        conv = null; convFor = pin; U.clear(convSlot); convHint = null;
+        if (pin) { conv = command.conversation(b, { onNavigate: leaveFull }); convSlot.appendChild(conv.node); }
+      }
+      if (!pin && b && !composing) {
+        if (!convHint) { U.clear(convSlot); convHint = h('p', { class: 'note radar-conversation-hint', text: 'Click to pin this session and see its conversation.' }); convSlot.appendChild(convHint); }
+      } else if (convHint) { U.clear(convSlot); convHint = null; }
+      convSlot.hidden = !conv && !convHint;
+      if (conv) {
+        if (panelVisible && !composing && !suspended && !stopped && !root.document.hidden && frameEl.isConnected) conv.start(); else conv.stop();
+      }
     }
 
     function showCard() {
@@ -899,8 +994,9 @@
       prompt.hidden = !!b;
       if (!b || !b.card) { card.classList.add('hidden'); return; }
       card.appendChild(b.card());
+      var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } };
       var actions = h('div', { class: 'btn-row radar-card-actions' },
-        h('button', { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } }));
+        root.LabUI && root.LabUI.action ? root.LabUI.action('button', openProps) : h('button', openProps));
       if (b.actions) b.actions().forEach(function (action) { actions.appendChild(action); });
       card.appendChild(actions);
       card.classList.remove('hidden');
@@ -944,8 +1040,72 @@
           dot.style.backgroundColor = color; return dot;
         })));
       itemRows[b.id] = row;
+      markRow(row, b.id);
       return row;
     }
+
+    // --- chosen sessions and the composer's recipients ---
+
+    // markRow shows a chosen row (or the row of a recipient of the open composer) with a check mark before its ID, and
+    // ends the name of a chosen one with ", chosen".
+    function markRow(row, id) {
+      var idNode = row.querySelector('.radar-item-id');
+      var on = chosen.has(id) || previewed.has(id);
+      var check = row.querySelector('.radar-item-check'), word = row.querySelector('.radar-item-chosen');
+      if (on && !check) idNode.insertBefore(h('span', { class: 'radar-item-check', 'aria-hidden': 'true', text: '\u2713 ' }), idNode.firstChild);
+      else if (!on && check) check.remove();
+      if (chosen.has(id) && !word) row.appendChild(h('span', { class: 'sr-only radar-item-chosen', text: ', chosen' }));
+      else if (!chosen.has(id) && word) word.remove();
+    }
+
+    // syncMarks puts what is chosen into the listbox (aria-checked, and ", chosen" ending the text), the Items rows, the
+    // Message sessions control (its badge and name) and the canvas.
+    function syncMarks() {
+      order.forEach(function (b) {
+        var o = optionNodes[b.id];
+        if (!o) return;
+        var on = chosen.has(b.id);
+        o.textContent = (b.text || b.label) + (on ? ', chosen' : '');
+        if (checkable) o.setAttribute('aria-checked', String(on)); else o.removeAttribute('aria-checked');
+      });
+      Object.keys(itemRows).forEach(function (id) { markRow(itemRows[id], id); });
+      if (messageButton) {
+        messageCount.textContent = String(chosen.size);
+        messageCount.classList.toggle('hidden', !chosen.size);
+        messageButton.setAttribute('aria-label', 'Message sessions' + (chosen.size ? ', ' + chosen.size + ' chosen' : ''));
+      }
+      redraw();
+    }
+
+    // setMarks tells the scope which sessions the page has chosen, which the open composer will message, and whether the
+    // listbox shows a checked state (the set is not empty, or the composer is on Chosen).
+    function setMarks(chosenIds, previewIds, check) {
+      chosen = new Set(chosenIds || []); previewed = new Set(previewIds || []);
+      checkable = !!check || chosen.size > 0;
+      syncMarks();
+    }
+
+    function announce(text) {
+      U.clear(chosenLog);
+      chosenLog.appendChild(h('span', { text: text }));
+    }
+
+    // setComposer puts the broadcast composer in the panel below its head (parts: {form, recipients}), or takes it out.
+    // Opening shows the panel, a drawer in a drawer layout; closing puts Details back as it was.
+    function setComposer(parts) {
+      composing = !!parts;
+      panel.classList.toggle('radar-composing', composing);
+      U.clear(composerForm); U.clear(composerList);
+      if (parts) { composerForm.appendChild(parts.form); composerList.appendChild(parts.recipients); }
+      if (messageButton) messageButton.setAttribute('aria-expanded', String(composing));
+      if (composing && !panelVisible) {
+        forcedPanel = true; panelVisible = true; syncPanel(); resize(); redraw();
+      } else if (!composing && forcedPanel) {
+        forcedPanel = false; panelVisible = false; syncPanel(); resize(); redraw();
+      } else syncConversation();
+    }
+
+    function leaveFull() { if (isFull()) toggleFull(); }
 
     function drawItems() {
       var scroll = itemsList.scrollTop;
@@ -962,14 +1122,24 @@
       if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
       syncItemSelection();
     }
+    // On the Sessions radar a click on a row with Shift, Ctrl or Cmd, or any click while the composer chooses, chooses
+    // the session instead of pinning it. A row that is pressed with such a click is not pinned by the focus it takes.
+    var rowPress = false;
+    function choosingGesture(e) { return !!command && (e.shiftKey || e.ctrlKey || e.metaKey || command.isChoosing()); }
     function selectItem(e) {
       var row = e.target.closest('.radar-item');
-      if (!row || !itemsList.contains(row) || (e.type === 'pointerover' && (pinned || row.contains(e.relatedTarget)))) return;
-      select(row.getAttribute('data-blip'), true);
+      if (!row || !itemsList.contains(row) || hoverSkips(e, row, pinned)) return;
+      var id = row.getAttribute('data-blip');
+      if (e.type === 'click' && choosingGesture(e)) { rowPress = false; command.onToggle(id); return; }
+      if (e.type === 'focusin' && rowPress) return;
+      if (command && e.type !== 'click' && command.isChoosing()) return;
+      rowPress = false;
+      select(id, true);
     }
     itemsList.addEventListener('pointerover', selectItem);
     itemsList.addEventListener('focusin', selectItem);
     itemsList.addEventListener('click', selectItem);
+    itemsList.addEventListener('pointerdown', function (e) { rowPress = choosingGesture(e); });
 
     function nearest(x, y, reach) {
       var best = null, bestD = reach * reach;
@@ -1005,6 +1175,8 @@
       var p = local(e);
       var touch = touchMode;
       var b = nearest(p.x, p.y, touch ? 24 : 14);
+      if (command && (e.shiftKey || e.ctrlKey || e.metaKey)) { if (b) command.onToggle(b.id); return; }
+      if (command && command.isChoosing() && b) { command.onToggle(b.id); return; }
       select(b ? b.id : '', true);
     });
     canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; });
@@ -1013,6 +1185,7 @@
       if (!e.metaKey && !e.ctrlKey && !e.altKey) {
         if (e.key.toLowerCase() === 't') { e.preventDefault(); toggleToolbar(); return; }
         if (e.key.toLowerCase() === 'f') { e.preventDefault(); toggleFull(); return; }
+        if (command && e.key.toLowerCase() === 'm') { e.preventDefault(); command.onMessage(); return; }
       }
       if (!order.length) return;
       var i = order.indexOf(byId[active]);
@@ -1026,6 +1199,7 @@
         // first button would take it and close the dialog).
         case 'Enter': if (byId[active]) { e.preventDefault(); pressed = active; } return;
         case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
+        case ' ': if (command && byId[active] && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); command.onToggle(active); } return;
         case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
       }
@@ -1060,9 +1234,11 @@
       secs.forEach(function (s, i) { secIndex[s.key] = i; });
       order = blips.slice().sort(function (a, b) { return secIndex[a.sector] - secIndex[b.sector] || a.angle - b.angle; });
       U.clear(options);
+      optionNodes = Object.create(null);
       order.forEach(function (b) {
         b.optionId = optionId(b);
-        options.appendChild(h('div', { id: b.optionId, role: 'option', 'aria-selected': b.id === active ? 'true' : 'false', class: 'sr-only', text: b.text || b.label }));
+        optionNodes[b.id] = h('div', { id: b.optionId, role: 'option', 'aria-selected': b.id === active ? 'true' : 'false', class: 'sr-only', text: b.text || b.label });
+        options.appendChild(optionNodes[b.id]);
       });
       if (active && !byId[active]) { active = ''; pinned = false; }
       if (hover && !byId[hover]) hover = '';
@@ -1077,17 +1253,37 @@
       readColours();
       if (changedSecs || !W) { W = 0; }
       if (box.isConnected) { resize(); if (changedSecs) drawStatic(); }
-      drawItems(); showCard(); drawAttention();
+      drawItems(); showCard(); drawAttention(); syncConversation(); syncMarks();
       if (!running) resume();
     }
+
+    // While a text field of the panel has the focus the frame keeps its layout, whatever a phone's keyboard does to the
+    // viewport's height, and lays out again when the field loses the focus. A focused field scrolls into view on a coarse pointer.
+    function isTextField(el) {
+      return !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/.test(el.type)));
+    }
+    panel.addEventListener('focusin', function (e) {
+      if (!isTextField(e.target)) return;
+      typing = true;
+      if (root.matchMedia && root.matchMedia('(pointer: coarse)').matches) {
+        root.setTimeout(function () { if (root.document.activeElement === e.target) e.target.scrollIntoView({ block: 'nearest' }); }, 120);
+      }
+    });
+    panel.addEventListener('focusout', function (e) {
+      if (!typing || (panel.contains(e.relatedTarget) && isTextField(e.relatedTarget))) return;
+      typing = false;
+      root.setTimeout(onResize, 0);
+    });
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
     if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); }
     function onResize() { if (resize()) redraw(); }
     root.addEventListener('resize', onResize);
+    root.addEventListener('scroll', fitToolbar, { passive: true });
+    if (root.visualViewport) root.visualViewport.addEventListener('resize', onResize);
     var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) resume(); else pause(); }) : null;
     if (io) io.observe(box);
-    function onVisibility() { if (root.document.hidden) pause(); else resume(); }
+    function onVisibility() { if (root.document.hidden) pause(); else resume(); syncConversation(); }
     function onMotion() { pause(); state = {}; resume(); }
     function onScheme() { readColours(); W = 0; resize(); redraw(); }
     root.document.addEventListener('visibilitychange', onVisibility);
@@ -1104,12 +1300,18 @@
       setFilterCount: function (count) { filterCount = count; syncToolbar(); },
       hideControls: restoreControls,
       // attached tells the radar that its node is in the page again, after a view put it back.
-      attached: function () { W = 0; resize(); resume(); },
+      attached: function () { suspended = false; W = 0; resize(); resume(); syncConversation(); },
+      // suspend ends what the panel keeps running (the conversation's reads) while the radar is not on its page.
+      suspend: function () { suspended = true; syncConversation(); },
+      setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
       stop: function () {
         stopped = true; pause(); root.clearTimeout(radioTimer);
+        if (conv) { conv.stop(); conv = null; convFor = ''; }
         if (isFull()) { if (root.document.fullscreenElement === frameEl && root.document.exitFullscreen) root.document.exitFullscreen().catch(function () {}); setFull(false); }
         restoreControls();
         root.removeEventListener('resize', onResize);
+        root.removeEventListener('scroll', fitToolbar);
+        if (root.visualViewport) root.visualViewport.removeEventListener('resize', onResize);
         root.document.removeEventListener('fullscreenchange', onFullscreenChange);
         root.document.removeEventListener('keydown', onDocKey);
         if (ro) ro.disconnect();
@@ -1124,7 +1326,7 @@
   var Radar = {
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, groupBlips: groupBlips, scope: scope,
+    layoutHeight: layoutHeight, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

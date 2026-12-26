@@ -147,6 +147,20 @@ test('panel groups follow the requested state order while preserving radar order
   assert.deepStrictEqual(blips.map(b => b.id), ['b1', 'r1', 'b2']);
 });
 
+test('hovering an Items row selects it for a mouse only, and not within the row or while a blip is pinned', () => {
+  const row = { contains: (n) => n === 'inside' };
+  const over = (extra) => Object.assign({ type: 'pointerover', pointerType: 'mouse', relatedTarget: 'outside' }, extra);
+  assert.strictEqual(R.hoverSkips(over(), row, ''), false);
+  assert.strictEqual(R.hoverSkips(over({ pointerType: 'touch' }), row, ''), true);
+  assert.strictEqual(R.hoverSkips(over({ pointerType: 'pen' }), row, ''), true);
+  assert.strictEqual(R.hoverSkips(over({ pointerType: '' }), row, ''), true);
+  assert.strictEqual(R.hoverSkips(over(), row, 'lane-1'), true);
+  assert.strictEqual(R.hoverSkips(over({ relatedTarget: 'inside' }), row, ''), true);
+  // A click or a focus is never skipped here, whatever the pointer.
+  assert.strictEqual(R.hoverSkips({ type: 'click', pointerType: 'touch' }, row, 'lane-1'), false);
+  assert.strictEqual(R.hoverSkips({ type: 'focusin' }, row, 'lane-1'), false);
+});
+
 test('panel grouping retains unknown states, handles an empty radar, and restores disclosure memory', () => {
   assert.deepStrictEqual(R.groupBlips([], []), []);
   const groups = R.groupBlips([{ id: 'a' }, { id: 'b', state: 'custom_state' }], [['working', 'Working']]);
@@ -232,4 +246,12 @@ test('team line colour follows the source project, destination project or neutra
   assert.strictEqual(R.teamColor({}, {ring:'#a855f7'}),'#a855f7');
   assert.strictEqual(R.teamColor({},{}),'');
   assert.strictEqual(R.teamColor(null,null),'');
+});
+
+test('while a text field of the panel has the focus the frame keeps the height of its last layout', () => {
+  const last = { width: 390, height: 700 };
+  assert.strictEqual(R.layoutHeight(true, last, 390, 420), 700, 'the keyboard shrank the viewport: the layout stays');
+  assert.strictEqual(R.layoutHeight(false, last, 390, 420), 420, 'with no field focused the layout follows the viewport');
+  assert.strictEqual(R.layoutHeight(true, last, 844, 390), 390, 'a change of width lays out again');
+  assert.strictEqual(R.layoutHeight(true, null, 390, 420), 420, 'with no layout yet there is nothing to keep');
 });

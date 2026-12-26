@@ -50,6 +50,7 @@ const (
 	EventMessageWaiting        = "message.waiting"
 	EventMessageMarkedAnswered = "message.marked_answered"
 	EventMessageDismissed      = "message.dismissed"
+	EventMessageBroadcastSent  = "message.broadcast_sent"
 
 	EventProjectCreated         = "project.created"
 	EventProjectUpdated         = "project.updated"
@@ -156,6 +157,7 @@ var catalog = []EventInfo{
 	entry[MessageWaiting](EventMessageWaiting, WriterFact, SubjectMessage, ActorMachine),
 	entry[MessageClosed](EventMessageMarkedAnswered, WriterConsole, SubjectMessage, ActorOwner),
 	entry[MessageClosed](EventMessageDismissed, WriterConsole, SubjectMessage, ActorOwner),
+	entry[BroadcastSent](EventMessageBroadcastSent, WriterConsole, SubjectMessage, ActorOwner),
 
 	entry[ProjectChanges](EventProjectCreated, WriterConsole, SubjectProject, ActorOwner),
 	entry[ProjectChanges](EventProjectUpdated, WriterConsole, SubjectProject, ActorOwner),
