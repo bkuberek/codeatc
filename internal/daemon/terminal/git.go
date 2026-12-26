@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	clonelock "github.com/bkuberek/codeatc/internal/checkout"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -97,14 +98,16 @@ func (h *Handler) prepareWorkspace(ctx context.Context, item protocol.LaunchItem
 	}
 	checkout := item.Project.CheckoutPath
 	ws := workspace{dir: checkout, checkout: checkout}
-	if info, err := os.Stat(checkout); errors.Is(err, fs.ErrNotExist) {
-		if failed := h.clone(ctx, item, env); failed != nil {
-			return ws, failed
-		}
-	} else if err != nil {
-		return ws, fail(protocol.LaunchCheckoutMissing, "the checkout %s cannot be read: %v", checkout, err)
-	} else if !info.IsDir() {
-		return ws, fail(protocol.LaunchCheckoutMissing, "the checkout %s is not a directory", checkout)
+	// A Clone here of the same path, or of one above or below it, may be writing it: the launch waits for it, then
+	// looks at what it left (terminal.md, "Worktrees").
+	unlock, err := clonelock.Lock(ctx, checkout)
+	if err != nil {
+		return ws, fail(protocol.LaunchCheckoutMissing, "the checkout %s is being cloned and the launch stopped waiting: %v", checkout, err)
+	}
+	failed := h.ensureCheckout(ctx, item, env)
+	unlock()
+	if failed != nil {
+		return ws, failed
 	}
 	if item.Mode == protocol.ModeCheckout {
 		return ws, nil
@@ -112,18 +115,48 @@ func (h *Handler) prepareWorkspace(ctx context.Context, item protocol.LaunchItem
 	return h.prepareWorktree(ctx, item, env, ws)
 }
 
-// clone clones the project's repository into its checkout path.
-func (h *Handler) clone(ctx context.Context, item protocol.LaunchItem, env []string) *failure {
+// ensureCheckout makes sure the launch's checkout is the top of a Git work tree. A path with nothing there, an empty
+// directory, or one that holds only other checkouts of the registry nested below it is cloned into, as Clone here
+// does; anything else is refused, so a launch never starts in a directory that is not a repository. The caller holds
+// the checkout's clone lock.
+func (h *Handler) ensureCheckout(ctx context.Context, item protocol.LaunchItem, env []string) *failure {
+	checkout := item.Project.CheckoutPath
+	git := clonelock.Git{Env: env, Limit: h.cfg.Timing.CloneLimit}
+	if path, ok := h.cfg.Prober.Lookup("git"); ok {
+		git.Path = path
+	}
+	info, err := os.Stat(checkout)
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+	case err != nil:
+		return fail(protocol.LaunchCheckoutMissing, "the checkout %s cannot be read: %v", checkout, err)
+	case !info.IsDir():
+		return fail(protocol.LaunchCheckoutMissing, "the checkout %s is not a directory", checkout)
+	case clonelock.IsTopLevel(ctx, git, checkout):
+		return nil
+	}
+	nested := protocol.RegistryCheckoutPaths(h.host.Projects())
+	if err == nil {
+		if room, err := clonelock.Placeholder(checkout, nested); err != nil || !room {
+			return fail(protocol.LaunchCheckoutMissing,
+				"the checkout %s is not a Git repository and holds files of its own: move them, or set another path for the repository", checkout)
+		}
+	}
 	if item.Project.RepoURL == "" {
-		return fail(protocol.LaunchCheckoutMissing, "the checkout %s does not exist and the project has no repository URL to clone", item.Project.CheckoutPath)
+		return fail(protocol.LaunchCheckoutMissing, "the checkout %s is missing and the project has no repository URL to clone", checkout)
 	}
-	if err := os.MkdirAll(filepath.Dir(item.Project.CheckoutPath), 0o755); err != nil {
-		return fail(protocol.LaunchCheckoutMissing, "the parent of %s cannot be made: %v", item.Project.CheckoutPath, err)
+	err = clonelock.CloneLocked(ctx, git, item.Project.RepoURL, checkout, nested, nil)
+	var refusal *clonelock.Refusal
+	var failure *clonelock.Failure
+	switch {
+	case err == nil:
+		return nil
+	case errors.As(err, &refusal):
+		return fail(protocol.LaunchCheckoutMissing, "the checkout %s cannot be cloned: %s", checkout, refusal.Message)
+	case errors.As(err, &failure):
+		return fail(protocol.LaunchCheckoutMissing, "the checkout %s could not be cloned: %s", checkout, failure.Message)
 	}
-	if _, err := h.git(ctx, env, h.cfg.Timing.CloneLimit, "", "clone", "--", item.Project.RepoURL, item.Project.CheckoutPath); err != nil {
-		return fail(protocol.LaunchCheckoutMissing, "%v", err)
-	}
-	return nil
+	return fail(protocol.LaunchCheckoutMissing, "the checkout %s could not be cloned: %v", checkout, err)
 }
 
 func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem, env []string, ws workspace) (workspace, *failure) {

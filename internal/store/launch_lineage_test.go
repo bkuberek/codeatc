@@ -114,6 +114,14 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
 		t.Fatal(err)
 	}
+	// The fixtures below are written by this release's store, which reads the column of a later migration (0041):
+	// it is added for them and dropped again before the migrations run.
+	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -163,6 +171,12 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 		unrelated = append(unrelated, s.LaneID)
 	}
 
+	if err := st.RawExec(t.Context(), "ALTER TABLE repositories DROP COLUMN checkout_path"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

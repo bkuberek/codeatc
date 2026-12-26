@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/checkouts"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -92,8 +93,53 @@ type RepositoryView struct {
 	DefaultBranch string         `json:"default_branch"`
 	Home          bool           `json:"home"`
 	Checkouts     []CheckoutView `json:"checkouts"`
-	CreatedAt     int64          `json:"created_at"`
-	UpdatedAt     int64          `json:"updated_at"`
+	// CheckoutPath is the owner's path on every machine, ~/... or absolute; nil for the default.
+	CheckoutPath *string `json:"checkout_path"`
+	// ProjectCheckoutPath is the path every machine without its own takes, and CheckoutPathSource where it came
+	// from: owner, coordinator or url (data-model.md, "Checkout paths").
+	ProjectCheckoutPath string `json:"project_checkout_path"`
+	CheckoutPathSource  string `json:"checkout_path_source"`
+	// Machines is the repository on each machine that is not revoked, by name.
+	Machines  []MachineCheckoutView `json:"machines"`
+	CreatedAt int64                 `json:"created_at"`
+	UpdatedAt int64                 `json:"updated_at"`
+}
+
+// MachineCheckoutView is a repository on one machine: its resolved path, whether it is the machine's own, and
+// what the machine's last report found there.
+type MachineCheckoutView struct {
+	MachineID string          `json:"machine_id"`
+	Machine   string          `json:"machine"`
+	Path      string          `json:"path"`
+	Own       bool            `json:"own"`
+	State     string          `json:"state"`
+	CheckedAt *int64          `json:"checked_at"`
+	Clone     *checkouts.View `json:"clone"`
+}
+
+// CloneSource gives the newest Clone here of a repository on a machine (internal/console/checkouts).
+type CloneSource interface {
+	Latest(machineID, repositoryID string) *checkouts.View
+}
+
+// WithClones lets the repository views show the clones of the checkouts module.
+func WithClones(c CloneSource) Option { return func(m *Module) { m.clones = c } }
+
+// checkoutPlaces is what the repository views of one project read once: the machines that are not revoked, by
+// name, and the repositories' project paths.
+type checkoutPlaces struct {
+	machines []store.Machine
+	paths    map[string]store.ProjectPath
+}
+
+func (m *Module) checkoutPlaces(ctx context.Context, projectID string) (checkoutPlaces, error) {
+	machines, err := m.st.ListMachines(ctx, false)
+	if err != nil {
+		return checkoutPlaces{}, err
+	}
+	slices.SortFunc(machines, func(a, b store.Machine) int { return strings.Compare(a.Name, b.Name) })
+	paths, err := m.st.ProjectCheckoutPaths(ctx, projectID)
+	return checkoutPlaces{machines: machines, paths: paths}, err
 }
 
 // CheckoutView is a repository's explicit checkout path on one machine.
@@ -205,8 +251,12 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 	if err != nil {
 		return v, err
 	}
+	places, err := m.checkoutPlaces(ctx, p.ID)
+	if err != nil {
+		return v, err
+	}
 	for _, r := range repos {
-		rv, err := m.repositoryView(ctx, p, r, names)
+		rv, err := m.repositoryView(ctx, p, r, names, places)
 		if err != nil {
 			return v, err
 		}
@@ -230,18 +280,38 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 	return v, nil
 }
 
-func (m *Module) repositoryView(ctx context.Context, p store.Project, r store.Repository, names map[string]string) (RepositoryView, error) {
+func (m *Module) repositoryView(ctx context.Context, p store.Project, r store.Repository, names map[string]string, places checkoutPlaces) (RepositoryView, error) {
+	projectPath := places.paths[r.ID]
 	v := RepositoryView{
 		ID: r.ID, ProjectID: r.ProjectID, Slug: r.Slug, Name: r.Name, RepoURL: r.RepoURL, DefaultBranch: r.DefaultBranch,
 		Home: p.HomeRepositoryID != nil && *p.HomeRepositoryID == r.ID, Checkouts: []CheckoutView{},
-		CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
+		CheckoutPath: r.CheckoutPath, ProjectCheckoutPath: projectPath.Path, CheckoutPathSource: projectPath.Source,
+		Machines: []MachineCheckoutView{}, CreatedAt: r.CreatedAt, UpdatedAt: r.UpdatedAt,
 	}
-	checkouts, err := m.st.ListRepositoryCheckouts(ctx, r.ID)
+	rows, err := m.st.ListRepositoryCheckouts(ctx, r.ID)
 	if err != nil {
 		return v, err
 	}
-	for _, c := range checkouts {
+	own := make(map[string]string, len(rows))
+	for _, c := range rows {
 		v.Checkouts = append(v.Checkouts, CheckoutView{MachineID: c.MachineID, Machine: names[c.MachineID], Path: c.Path})
+		own[c.MachineID] = c.Path
+	}
+	for _, machine := range places.machines {
+		mv := MachineCheckoutView{MachineID: machine.ID, Machine: machine.Name, State: protocol.CheckoutUnknown}
+		if path, ok := own[machine.ID]; ok {
+			mv.Path, mv.Own = path, true
+		} else if path, ok := store.ExpandCheckoutPath(projectPath.Path, machine.Home()); ok {
+			mv.Path = path
+		}
+		if mv.Path != "" {
+			reported := machine.CheckoutState(r.ID, mv.Path)
+			mv.State, mv.CheckedAt = reported.State, reported.CheckedAt
+		}
+		if m.clones != nil {
+			mv.Clone = m.clones.Latest(machine.ID, r.ID)
+		}
+		v.Machines = append(v.Machines, mv)
 	}
 	return v, nil
 }

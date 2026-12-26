@@ -147,6 +147,9 @@
     // The Subscriptions panel is built once, after Details, and reads its own data on each refresh of the page.
     var accounts = null;
     var accountsHost = h('div');
+    // The Checkouts panel is built once, after Subscriptions, and updated by each refresh (console-api.md, "Checkouts in
+    // the UI"); it is hidden while the machine reports no checkout.
+    var checkouts = null;
     body.appendChild(rows);
     body.appendChild(statsHost);
     body.appendChild(reportPanel);
@@ -216,6 +219,8 @@
           if (!accounts) { accounts = root.LabAccounts.panel(m); accountsHost.appendChild(accounts.node); } else accounts.update();
           rows.appendChild(accountsHost);
         }
+        if (!checkouts) checkouts = root.LabCheckouts.machinePanel(m); else checkouts.update(m);
+        rows.appendChild(checkouts.node);
         var queued = root.LabLaunch.queuePanel(r[5].entries, load);
         if (queued) rows.appendChild(queued);
         rows.appendChild(terminalPanel(m, r[3].terminals, load));

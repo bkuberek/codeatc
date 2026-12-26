@@ -155,6 +155,26 @@ func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live
 			view.Subscriptions = append(view.Subscriptions, sub)
 		}
 	}
+	if reported := machine.Checkouts(); len(reported) > 0 {
+		labels, err := c.st.RepositoryLabels(r.Context())
+		if err != nil {
+			return view, err
+		}
+		for _, rc := range reported {
+			label, ok := labels[rc.RepositoryID]
+			if !ok || label.ProjectID != rc.ProjectID {
+				continue // a project or repository that is gone
+			}
+			state := rc.State
+			if !protocol.ValidCheckoutState(state) {
+				state = protocol.CheckoutUnknown
+			}
+			view.Checkouts = append(view.Checkouts, MachineCheckout{
+				ProjectID: rc.ProjectID, Project: label.ProjectSlug, RepositoryID: rc.RepositoryID, Repository: label.Slug,
+				Path: rc.Path, State: state, CheckedAt: rc.CheckedAt,
+			})
+		}
+	}
 	workers, err := c.st.CountSessions(r.Context(), store.SessionFilter{MachineID: machine.ID, Live: true, Kind: store.KindManaged, CapCounted: true})
 	view.LiveWorkers = workers
 	return view, err

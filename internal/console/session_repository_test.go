@@ -26,6 +26,11 @@ func TestTheRepositoryOfASessionLaunchedInADirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// beta is the coordinator machine, with no row of its own: the layout every other machine follows is the URL's
+	// default, whatever alpha's first launches pin (data-model.md, "Checkout paths").
+	if _, err := h.st.UpdateProject(h.ctx(), p.ID, store.ProjectUpdate{CoordinatorMachineID: &beta.machineID}, ownerLogin); err != nil {
+		t.Fatal(err)
+	}
 	const workspace = "/home/user/development/example/widget-workspace"
 	nested := workspace + "/development/widget"
 	repos, err := h.st.ListRepositories(h.ctx(), p.ID)

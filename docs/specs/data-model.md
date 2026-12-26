@@ -47,7 +47,8 @@ CREATE TABLE machines (
   worker_cap           INT     CHECK (worker_cap BETWEEN 0 AND 100), -- migration 0011; NULL: the default_worker_cap setting
   desired_rev          BIGINT  NOT NULL DEFAULT 0,
   events_high_water    BIGINT  NOT NULL DEFAULT 0,
-  created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, revoked_at BIGINT
+  created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, revoked_at BIGINT,
+  home                 TEXT                            -- migration 0041; the last home directory a report named
 );
 CREATE UNIQUE INDEX machines_name_live ON machines (name) WHERE revoked_at IS NULL;
 
@@ -81,7 +82,7 @@ How the store applies these rows:
 
 ## Projects
 
-A project is a registry entry that launches and coordinators read. It spans one or more Git repositories (a workspace repository and the repositories of its parts, say). One of them is its **home repository**: its coordinator runs in it, and a launch that names no repository takes it. The first repository added to a project becomes its home; removing the home makes the oldest repository left the home. A repository's checkout path on a machine defaults to `~/development/<owner>/<repo>` from its URL when `repository_checkouts` holds no row for it. A repository may be checked out inside another one's directory (a workspace that holds the others); [project resolution](./metrics.md#project-resolution) places a session first by its repository's origin remote, and only then by the longest path.
+A project is a registry entry that launches and coordinators read. It spans one or more Git repositories (a workspace repository and the repositories of its parts, say). One of them is its **home repository**: its coordinator runs in it, and a launch that names no repository takes it. The first repository added to a project becomes its home; removing the home makes the oldest repository left the home. A repository's checkout path on a machine is the machine's row in `repository_checkouts`, else the project's path, the same on every machine ([Checkout paths](#checkout-paths)). A repository may be checked out inside another one's directory (a workspace that holds the others); [project resolution](./metrics.md#project-resolution) places a session first by its repository's origin remote, and only then by the longest path.
 
 ```sql
 CREATE TABLE projects (
@@ -132,6 +133,7 @@ CREATE TABLE repositories (
   name           TEXT   NOT NULL,
   repo_url       TEXT   NOT NULL,
   default_branch TEXT   NOT NULL DEFAULT 'main',
+  checkout_path  TEXT   CHECK (checkout_path LIKE '~/%' OR checkout_path LIKE '/%'), -- migration 0041; the owner's path on every machine; NULL: the default
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL,
   UNIQUE (project_id, slug)
 );
@@ -154,6 +156,27 @@ CREATE TABLE console_settings (
 A project's **folders** (release A6, migration 0019) are directories beside its repositories, each with a path per machine, in `folders` and `folder_paths`; [folders.md](./folders.md#data) has their tables and rules. A slug names one root of a project: it is unique across the project's repositories and folders together, which the store checks when it adds either.
 
 `home_repository_id` is set when the console adds a project's first repository, and is NULL only for a project with none; the store sets it only to a repository of the project. A repository's slug never changes, because worktree paths and launch items name it; an empty slug is made from the URL's last path segment (lowercase, other characters as hyphens), an empty name is the slug. Repositories are listed by slug.
+
+### Checkout paths
+
+A repository's **checkout path** on a machine (release P6, migration 0041) is the first of:
+
+1. **The machine's own path**: its row in `repository_checkouts`, which the owner sets for that machine.
+2. **The project's path**: `repositories.checkout_path`, which the owner sets once for every machine, below the home (`~/development/example/acme`) or absolute (`/srv/src/acme`).
+3. **The coordinator's layout**: the coordinator machine's own path for the repository (its row, step 1), made home-relative. The machine is the project's `coordinator_machine_id`, else the `default_coordinator_machine` setting, each only while it names a machine that is not revoked, else the first machine by name that has a row for the project's home repository (a row first use pinned counts), as for the [tracker machine](./work.md#trackers). It is one machine per project, so every repository follows the same machine's layout, and it changes only when a setting, a project's coordinator machine, a revocation or a row does: never because a machine joins or reports. A change moves only the machines that never used the checkout, which first use pins (below). A row below that machine's home (`machines.home`) becomes `~/` and the part below the home; a row outside the home stays absolute. A coordinator machine with no row for the repository, or whose home is not known yet, gives nothing here.
+4. **The URL's default**: `~/development/<owner>/<repo>`, from the repository URL (`store.DefaultCheckoutPath`).
+
+Steps 2 to 4 give the repository's **project path**, which is the same for every machine: `~/` and a relative path, or an absolute path. A machine expands `~/` with its own home (`/home/<user>` on Linux, `/Users/<user>` on macOS), and takes an absolute path as it is; a machine that has not reported its home yet has no path from a home-relative project path. A machine's home is the last one its reports named (`machines.home`): a report whose disk part did not finish in time names none, and the home stays, so neither the machine's paths nor the layout it gives others fall back to the URL's default.
+
+**First use pins a checkout.** The first launch into a checkout (the launch item's repository and path, when the launch is stored; a directory launch pins nothing), or the first report that says a checkout is `ready` at the path the machine resolves to now, gives the machine a row of its own with that path when it has none. The console writes `project.updated` with `checkout` `{"repository_id", "machine_id", "path", "pinned": true}` and moves no revision, since the path is the one the machine already resolves to. So a change of the coordinator machine, of its rows or of the `default_coordinator_machine` setting moves only the machines that never used the checkout, and a checkout in use never moves under its sessions. Removing a machine's row (`DELETE .../checkouts/{machine}`) lets it follow the layout again until its next use pins it there. So a project whose home repository sits at `~/development/acme` on the coordinator machine, with its other repositories checked out inside it (`~/development/acme/docs`), has the same layout on every machine without a row for each. The API names where a project path came from as `checkout_path_source`: `owner` (step 2), `coordinator` (step 3) or `url` (step 4).
+
+`checkout_path` is NULL (the owner set none) or, as the store checks: `~/` followed by a relative path, or an absolute path; clean (no `.` or `..` segment, no empty segment, no trailing slash), at most 1024 bytes, with no control character, and neither `/`, the home itself (`~/` alone), nor the worktree root `~/development/.worktrees` or a path inside it, written below the home or out in full (any path with the segments `development/.worktrees`). The table's CHECK keeps only the prefix. The store keeps it as given, never expanded.
+
+Every place that needs a repository's path on a machine takes this one resolution (`store.RepositoryCheckoutPath`, and for many sessions at once `store.RepositoryPlaces` with `store.ExpandCheckoutPath`): desired state's registry, a launch and the clone it makes of a missing checkout ([terminal.md](./terminal.md#worktrees)), a directory launch's repository and the session views, launch options, the brief, the Files tab and the tracker's read. Resolution reads no disk: whether the path holds the repository is what `atcd` reports for each repository of the registry ([worker-protocol.md](./worker-protocol.md#heartbeat), `checkouts`).
+
+Because desired state's registry holds the resolved paths, a change of anything the resolution reads moves every machine's desired revision: a repository or its rows (as before), a project's `coordinator_machine_id` or home repository (as any project change does), the `default_coordinator_machine` setting, and a machine's home. A heartbeat whose report names a home other than the machine's stored one is written at once, not at the next checkpoint, and moves every machine.
+
+Before release P6, step 1 fell through to step 4 directly. No machine switches paths silently: migration 0041 gives every pair of a machine and a repository that was used, and has no row, a row with the path it resolved to then, the URL's default below the machine's home (below). A machine with a row keeps it, and a pair never used, like any new machine, follows the coordinator's layout.
 
 `coordinator_restart_resume` makes the console's automatic restart of a coordinator it launched resume the last conversation, with a fresh start when that is impossible or the conversation is full ([coordinators.md](./coordinators.md#how-the-console-applies-this)); the owner changes it with `PATCH /v1/projects/{project}`.
 
@@ -1110,3 +1133,5 @@ Migration `0038_idle_stop_retention.sql` adds `sessions.stop_keep_worktree` (boo
 Migration `0039_adopted_launch_ownership.sql` changes no schema. It gives every live observed `driven` session that descends from a launch (an ended managed lane of the same machine, provider and process key, ended as `process_gone` or `exited` with no stop requested, and created before it) the `worker` or on-demand role and the `coordinator_lane_id` of that lane, as an adoption does from this release ([worker-protocol.md](./worker-protocol.md#heartbeat)), so the kill switches, the idle-worker safeguard and a coordinator's commands select the sessions that an older console adopted.
 
 Migration `0040_subscription_emails.sql` adds `subscriptions.email` (nullable text) and `subscriptions.owner_named` (boolean, default false). Existing rows whose name is not their provider's generated one ("Claude subscription N" or "Codex subscription N") become owner-named. A detection sets `email`; a rename sets `owner_named`, and an empty name clears it and generates a name again. The display rule lives in [metrics.md](./metrics.md#subscription-names). The migration adds no table, so the copy order of the SQLite-to-Postgres copy is unchanged.
+
+Migration `0041_repository_checkout_path.sql` adds `repositories.checkout_path`, nullable with no default and a CHECK of its prefix (`~/` or `/`), and `machines.home`, filled from the home volume of each machine's checkpointed report, in both dialects ([Checkout paths](#checkout-paths)). Every repository starts without an owner path, and the rows of `repository_checkouts` stay as they are. Then it pins the checkouts in use, so no machine switches paths: for each machine that is not revoked and has a home, a directory that a session's launch item (`project.checkout_path`), a session's `cwd` or a `projects` volume of the report shows is evidence of use when it lies below `<home>/development/`. Its first two segments below that are `<owner>/<repo>`, and when they are the last two path segments of one of the repositories' URLs (once trimmed of `/` and `.git`; of the session's project when it names one), and that pair of machine and repository has no row, the migration adds the row `<home>/development/<owner>/<repo>`, the path that pair resolves to before the migration. Each dialect does it in one statement, with its own JSON functions. A directory elsewhere, such as the path of a row removed since, is no evidence.

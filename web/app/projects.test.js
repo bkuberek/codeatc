@@ -45,6 +45,16 @@ test('another machine is filled again: blank, with its default path as the place
   assert.deepEqual(P.checkoutPrefill(repo, machines, 'MC'), { path: '', placeholder: '/home/user/development/owner/repo' });
 });
 
+test('the placeholder is the path the machine takes without its own, from the repository\'s machines', () => {
+  const laid = Object.assign({}, repo, { machines: [
+    { machine_id: 'MA', path: '/home/user/development/acme/repo', own: false },
+    { machine_id: 'MB', path: '/Users/user/src/repo', own: true },
+  ] });
+  assert.deepEqual(P.checkoutPrefill(laid, machines, 'MA'), { path: '', placeholder: '/home/user/development/acme/repo' });
+  // A machine's own path is no placeholder: the dialog shows it as the value.
+  assert.equal(P.checkoutPrefill(laid, machines, 'MB').path, '/Users/user/src/repo');
+});
+
 test('review choice summaries distinguish role fallback, coordinator choice and the other provider', () => {
   assert.match(P.reviewPolicyText('reviewer_role'), /reviewer role.*coordinator chooses/);
   assert.match(P.reviewPolicyText('coordinator_chooses'), /provider and model the coordinator chooses/);

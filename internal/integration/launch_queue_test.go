@@ -38,7 +38,14 @@ func TestQueuedLaunchStartsAfterCapacityAndExpiresWithANotice(t *testing.T) {
 	if _, err := st.SetWorkerCap(ctx, s.id, &workerCap, ownerLogin); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetRepositoryCheckout(ctx, *p.HomeRepositoryID, s.id, s.home.root, ownerLogin); err != nil {
+	// A launch needs a Git repository at its checkout, so the fixture makes one.
+	checkout := filepath.Join(s.home.root, "repo")
+	initGit := exec.CommandContext(ctx, "git", "init", "-q", "-b", "main", checkout)
+	initGit.Env = []string{"HOME=" + s.home.root, "PATH=" + os.Getenv("PATH"), "GIT_CONFIG_NOSYSTEM=1"}
+	if out, err := initGit.CombinedOutput(); err != nil {
+		t.Fatalf("fixture Git failed: %v %s", err, out)
+	}
+	if err := st.SetRepositoryCheckout(ctx, *p.HomeRepositoryID, s.id, checkout, ownerLogin); err != nil {
 		t.Fatal(err)
 	}
 	storetest.Exec(t, s.console.dbURL, "UPDATE sessions SET project_id=$2, role='coordinator' WHERE lane_id=$1", coordinator, p.ID)

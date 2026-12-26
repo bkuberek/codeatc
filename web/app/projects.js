@@ -38,12 +38,14 @@
     return home + '/development/' + parts[parts.length - 2] + '/' + parts[parts.length - 1];
   }
 
-  // checkoutPrefill is what the checkout dialog shows for a machine: the path set for it, else blank with the default
-  // path as the placeholder.
+  // checkoutPrefill is what the checkout dialog shows for a machine: the path set for it, else blank with the path the
+  // machine takes without one as the placeholder: the repository's resolved path there (r.machines), else the URL's
+  // default below its home.
   function checkoutPrefill(r, machines, machineId) {
     var set = (r.checkouts || []).filter(function (c) { return c.machine_id === machineId; })[0];
     var m = (machines || []).filter(function (x) { return x.id === machineId; })[0];
-    var def = defaultCheckoutPath(r.repo_url, machineHome(m));
+    var resolved = (r.machines || []).filter(function (x) { return x.machine_id === machineId && !x.own; })[0];
+    var def = (resolved && resolved.path) || defaultCheckoutPath(r.repo_url, machineHome(m));
     return { path: set ? set.path : '', placeholder: def || '/home/user/development/owner/repo' };
   }
 
@@ -365,7 +367,7 @@
         { name: 'machine', label: 'Machine', type: 'select', required: true, value: machine, options: machines.map(function (m) { return [m.id, m.name]; }) },
         {
           name: 'path', label: 'Path', type: 'custom', node: path, get: function () { return path.value; },
-          help: 'An absolute path. Blank: the default, ~/development/<owner>/<repo> from the URL.',
+          help: 'An absolute path, for this machine only. Blank: the path for every machine.',
           mount: function (form) {
             form.addEventListener('change', function (e) {
               if (!e.target || e.target.name !== 'machine') return;
@@ -395,26 +397,34 @@
 
   function repositoriesPanel(p, machines, reload, openFiles) {
     var add = UI.action('button', { class: 'btn small', type: 'button', text: 'Add repository', onclick: function () { repositoryDialog(p).then(function (res) { if (res) reload(); }); } });
-    return UI.panel('Repositories', UI.table([
+    return UI.panel('Repositories', h('div', null, UI.table([
       { label: 'Repository', cls: 'main', cell: function (r) {
         return h('div', null, h('span', { text: r.name + ' ' }), r.home ? UI.badge('home', 'accent') : null, h('div', { class: 'sub', text: r.slug + ' · ' + r.repo_url }));
       } },
       { label: 'Default branch', cell: function (r) { return r.default_branch; } },
-      { label: 'Checkouts', cell: function (r) {
-        var browse = function (machine) {
-          return openFiles ? UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', onclick: function () { openFiles({ machine: machine, root: r.slug, path: '' }); } }) : null;
-        };
-        if (!r.checkouts.length) return h('div', null, h('span', { text: 'the default ' }), browse(''));
-        return h('div', null, r.checkouts.map(function (c) { return h('div', { class: 'sub' }, h('span', { text: (c.machine || U.shortId(c.machine_id)) + ': ' + c.path + ' ' }), browse(c.machine_id)); }));
-      } },
       { label: '', cell: function (r) {
         return h('div', { class: 'btn-row wrap' },
           UI.action('button', { class: 'btn small', type: 'button', text: 'Edit', onclick: function () { repositoryDialog(p, r).then(function (res) { if (res) reload(); }); } }),
-          h('button', { class: 'btn small', type: 'button', text: 'Checkout path', onclick: function () { checkoutDialog(p, r, machines).then(function (res) { if (res) reload(); }); } }),
+          h('button', { class: 'btn small', type: 'button', text: 'Path for every machine', onclick: function () { root.LabCheckouts.pathDialog(p, r).then(function (res) { if (res) reload(); }); } }),
+          h('button', { class: 'btn small', type: 'button', text: 'Path on one machine', onclick: function () { checkoutDialog(p, r, machines).then(function (res) { if (res) reload(); }); } }),
           r.home ? null : h('button', { class: 'btn small', type: 'button', text: 'Make home', onclick: function () { UI.run(API.updateRepository(p.id, r.id, { home: true }), r.slug + ' is the home repository.').then(reload); } }),
           UI.action('button', { class: 'btn small danger-text', type: 'button', text: 'Remove', onclick: function () { confirmRemoveRepository(p, r).then(function (res) { if (res) reload(); }); } }));
       } },
-    ], p.repositories || [], { empty: 'No repository yet. Add one to launch work into the project.' }), add);
+    ], p.repositories || [], { empty: 'No repository yet. Add one to launch work into the project.' }), checkoutGroups(p, reload, openFiles)), add);
+  }
+
+  // checkoutGroups is where each repository is on each machine, below the repositories (console-api.md, "Checkouts in
+  // the UI"): full width, so long paths wrap instead of crowding a table's column.
+  function checkoutGroups(p, reload, openFiles) {
+    var repos = p.repositories || [];
+    if (!repos.length) return null;
+    return h('div', { class: 'checkout-groups' }, repos.map(function (r) {
+      var browse = openFiles ? UI.action('button', { class: 'link-btn', type: 'button', text: 'Browse', 'aria-label': 'Browse ' + r.slug,
+        onclick: function () { openFiles({ machine: '', root: r.slug, path: '' }); } }) : null;
+      return h('section', { class: 'checkout-group', 'data-repository': r.slug },
+        h('div', { class: 'checkout-group-head' }, h('h3', { text: 'Checkouts of ' + r.slug }), browse),
+        root.LabCheckouts.repositoryMachines(p, r, reload));
+    }));
   }
 
   // Read-only roots on the project page; all changes belong to Settings.

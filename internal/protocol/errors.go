@@ -145,6 +145,8 @@ var statuses = map[string]int{
 	CodeCLIMissing:               http.StatusConflict,
 	CodeLoginInProgress:          http.StatusConflict,
 	CodeLoginNotWaiting:          http.StatusConflict,
+	CodeCloneUnsupported:         http.StatusConflict,
+	CodeCloneInProgress:          http.StatusConflict,
 }
 
 // StatusOf returns the HTTP status of a code, 500 for a code this package does not know.
