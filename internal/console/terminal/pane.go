@@ -23,6 +23,17 @@ import (
 // starts, the daemon may have received it even when no acknowledgement arrives.
 var ErrCommandDispatched = errors.New("the command may not have been submitted; check the screen before trying again")
 
+// commandDispatchError puts the warning in the protocol detail, not only in the
+// error chain: the HTTP router serializes the first nested protocol.Error.
+func commandDispatchError(cause error) error {
+	message := "the command may already have been submitted; do not retry automatically. Check with atc screen, then use atc answer -key Enter only if the command text is still there"
+	var refused *protocol.Error
+	if errors.As(cause, &refused) {
+		message += ". " + refused.Detail.Message
+	}
+	return errors.Join(ErrCommandDispatched, protocol.NewError(protocol.CodeCommandUnconfirmed, "%s", message), cause)
+}
+
 // paneHub is the one `pane` relay that all viewers of a session share (terminal.md, "Pane view"): it keeps the last
 // screen for a viewer that comes later, hands every viewer the screens as they change, and carries the requests of
 // the owner's input and scrollback to atcd and the answers back. It closes IdleClose after its last viewer left.
@@ -267,7 +278,7 @@ func (h *paneHub) request(ctx context.Context, build func(reqID string) protocol
 	}
 	ambiguous := func(err error) error {
 		if input, ok := frame.(protocol.Input); ok && input.Command {
-			return errors.Join(ErrCommandDispatched, err)
+			return commandDispatchError(err)
 		}
 		return err
 	}
@@ -490,13 +501,13 @@ func (m *Module) typeInto(ctx context.Context, laneID, terminalID string, in pro
 		// Queue-full is an explicit refusal before input handling. Other command
 		// refusals may follow partial typing, so they must not trigger a resend.
 		if in.Command && f.Code != "busy" {
-			return errors.Join(ErrCommandDispatched, err)
+			return commandDispatchError(err)
 		}
 		return err
 	}
 	err = protocol.NewError(protocol.CodeInternal, "atcd answered the input in a way the console does not know")
 	if in.Command {
-		return errors.Join(ErrCommandDispatched, err)
+		return commandDispatchError(err)
 	}
 	return err
 }

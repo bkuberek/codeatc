@@ -3,6 +3,7 @@ package coordinators_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"strings"
 	"sync"
@@ -722,7 +723,7 @@ func TestCommandSubmissionFailureReachesImmediateAndOwnLaneRequesters(t *testing
 		t.Fatal(err)
 	}
 	worker := r.started(launch, store.StateIdle, "")
-	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Command: "/compact"}); codeOf(err) != protocol.CodeBusy || !strings.Contains(err.Error(), tmux.ErrCommandSubmit.Error()) {
+	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Command: "/compact"}); codeOf(err) != protocol.CodeCommandUnconfirmed || !strings.Contains(err.Error(), tmux.ErrCommandSubmit.Error()) {
 		t.Fatalf("immediate error: %v", err)
 	}
 	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateWorking, "")
@@ -795,5 +796,42 @@ func TestOwnLaneCommandWithLostReplyIsNeverDispatchedAgain(t *testing.T) {
 				t.Fatal("lost reply reported as success")
 			}
 		}
+	}
+}
+
+func TestImmediateCommandLostReplyPreservesWarningOverHTTP(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	pane := alpha.servePanes()
+	pane.mu.Lock()
+	pane.closeCommand = true
+	pane.mu.Unlock()
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	launch, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launch, store.StateIdle, "")
+	_, err = alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Command: "/compact"})
+	var refused *protocol.Error
+	if !errors.As(err, &refused) || refused.Status != http.StatusConflict || refused.Code() != protocol.CodeCommandUnconfirmed {
+		t.Fatalf("HTTP error lost ambiguity: %v", err)
+	}
+	for _, text := range []string{"may already have been submitted", "atc screen", "atc answer -key Enter", "only if the command text is still there"} {
+		if !strings.Contains(refused.Detail.Message, text) {
+			t.Fatalf("HTTP message lost %q: %v", text, err)
+		}
+	}
+	if refused.RetryAfter != 0 || refused.Detail.RetryAfterMs != 0 {
+		t.Fatalf("ambiguous command advertised a retry: %+v", refused)
+	}
+	inputs := pane.typed()
+	if len(inputs) != 1 || !inputs[0].Command || inputs[0].Text != "/compact" {
+		t.Fatalf("command frames: %+v", inputs)
+	}
+	events, err := r.st.EventsOfType(t.Context(), protocol.EventSessionCommandSent, 0, 10)
+	if err != nil || len(events) != 0 {
+		t.Fatalf("lost reply recorded success: %+v %v", events, err)
 	}
 }

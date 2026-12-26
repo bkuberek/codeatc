@@ -16,13 +16,14 @@ import (
 
 // coordLabd is an atcd's local socket that answers the coordinator routes, over a real Unix socket.
 type coordLabd struct {
-	mu       sync.Mutex
-	launches []protocol.LabLaunch
-	switches []protocol.LabSwitch
-	commands []protocol.LabCommand
-	answers  []protocol.LabAnswer
-	stops    []protocol.LabStop
-	screens  []protocol.LabScreen
+	commandFailure *protocol.Error
+	mu             sync.Mutex
+	launches       []protocol.LabLaunch
+	switches       []protocol.LabSwitch
+	commands       []protocol.LabCommand
+	answers        []protocol.LabAnswer
+	stops          []protocol.LabStop
+	screens        []protocol.LabScreen
 }
 
 // handleLane is the lane every handle resolves to in the fake: the console resolves a handle, and the fake stands in.
@@ -124,7 +125,12 @@ func startCoordLabd(t *testing.T) *coordLabd {
 		}
 		f.mu.Lock()
 		f.commands = append(f.commands, in)
+		failure := f.commandFailure
 		f.mu.Unlock()
+		if failure != nil {
+			protocol.WriteError(w, failure)
+			return
+		}
 		if in.WhenIdle {
 			protocol.WriteJSON(w, http.StatusAccepted, protocol.LabCommandReply{
 				LaneID: resolvedLane(in.LaneID), Handle: handleOf(in.LaneID), Command: in.Command, Generation: 2, Queued: true, CommandID: "01JFACMD000000000000000000",
@@ -553,5 +559,22 @@ func TestClearWorkerInputCLI(t *testing.T) {
 		if status, _, _ := atc(args...); status != exitUsage {
 			t.Fatalf("accepted %v", args)
 		}
+	}
+}
+
+func TestCommandPrintsAmbiguousSubmissionWarning(t *testing.T) {
+	f := startCoordLabd(t)
+	message := "the command may already have been submitted. Check with atc screen, then use atc answer -key Enter only if the command text is still there"
+	f.mu.Lock()
+	f.commandFailure = protocol.NewError(protocol.CodeCommandUnconfirmed, "%s", message)
+	f.mu.Unlock()
+	status, stdout, stderr := atc("command", "01JFA000000000000000000000", "/compact")
+	if status != exitFailure || stdout != "" || !strings.Contains(stderr, protocol.CodeCommandUnconfirmed) || !strings.Contains(stderr, message) {
+		t.Fatalf("atc command: %d stdout=%q stderr=%q", status, stdout, stderr)
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.commands) != 1 {
+		t.Fatalf("ambiguous command retried %d times", len(f.commands))
 	}
 }

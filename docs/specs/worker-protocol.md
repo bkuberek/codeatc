@@ -68,6 +68,7 @@ The error codes and what `atcd` does with each:
 | 413 | `too_large` | Halve the batch and resend |
 | 426 | `protocol` | Exit with status 3 and log both versions |
 | 429 | `too_many_attempts` | Wait `Retry-After` seconds |
+| 409 | `command_unconfirmed` | A slash command may already have been submitted; do not automatically retry. Inspect with `atc screen`, then use `atc answer -key Enter` only if the command text is still there; the message survives HTTP/CLI serialization and carries no retry hint |
 | 409 | `ambiguous` | A name addressed two sessions of a send: tell the sender, which uses `lane:` or `@<machine>` |
 | 429 | `limit_reached` | A guard refused a send: tell the sender, with the time to wait |
 | 409 | `undeliverable` | The recipient of a send cannot receive messages: tell the sender |
@@ -522,7 +523,7 @@ Frames: binary frames carry terminal bytes (`attach` only). Text frames carry on
 | Console to `atcd` | `scrollback` | `req_id`, `lines` (1 to 10,000) |
 | `atcd` to console | `scrollback_result` | `req_id`, `lines`, `size`, `limit` |
 | `atcd` to console | `ack` | `req_id` |
-| `atcd` to console | `error` | `req_id` (optional), `code`, `message`. On a pane relay, `command_input` refuses command input (`409 busy`); `busy` means a full request queue (`503 unavailable` with `Retry-After: 1`). `command_submit` reports unconfirmed submission (`409 busy`). A command is acknowledged only after a recognized empty prompt or running turn confirms submission |
+| `atcd` to console | `error` | `req_id` (optional), `code`, `message`. On a pane relay, `command_input` refuses command input (a command-marked request surfaces as `409 command_unconfirmed` because typing may have occurred; other pane actions retain `409 busy`); `busy` means a full request queue (`503 unavailable` with `Retry-After: 1`). `command_submit` reports unconfirmed submission (`409 command_unconfirmed` with caller-visible screen-check instructions). A command is acknowledged only after a recognized empty prompt or running turn confirms submission |
 | `atcd` to console | `summary` | `at_ms`, `machine` (load and memory fields of the report), `sessions` (array of `lane_id`, `generation`, `state`, `last_activity_at`, `context_tokens`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_creation_tokens`, `cost_usd`) |
 | Console to `atcd` | `refresh` | optional `branches` item/branch/repository hints; read the tracker now (`work` only) |
 | Console to `atcd` | `item` | `req_id`, `id`: read one item with its body (`work` only) |
