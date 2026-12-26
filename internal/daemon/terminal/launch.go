@@ -476,7 +476,7 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 		}
 	}
 	if tail, err := h.console.Tail(ctx, facts.session, maxScreenTailLines); err == nil {
-		failed.ScreenTail = tailBytes(tail, protocol.MaxScreenTail)
+		failed.ScreenTail = exitTail(tail)
 	}
 	e := h.entryFor(item, ws, facts, cliVersion)
 	e.State, e.DeadAt = stateDead, h.cfg.Now().UnixMilli()

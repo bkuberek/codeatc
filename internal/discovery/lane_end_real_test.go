@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -26,6 +28,9 @@ type flakyProcs struct {
 	mu       sync.Mutex
 	dropPID  int
 	probeErr error
+	// alone keeps the processes of the test and their descendants only, without their ancestors: an agent the test
+	// starts as its own child has the agents that run the test among its ancestors.
+	alone bool
 }
 
 func (f *flakyProcs) set(drop int, probeErr error) {
@@ -42,9 +47,16 @@ func (f *flakyProcs) Table(ctx context.Context) (*proc.Table, error) {
 	f.mu.Lock()
 	drop := f.dropPID
 	f.mu.Unlock()
+	own := map[int]bool{}
+	for _, pid := range f.pids {
+		own[pid] = true
+		for _, d := range table.Descendants(pid) {
+			own[d] = true
+		}
+	}
 	var kept []proc.Proc
 	for _, p := range table.All() {
-		if p.PID != drop {
+		if p.PID != drop && (!f.alone || own[p.PID]) {
 			kept = append(kept, p)
 		}
 	}
@@ -239,4 +251,76 @@ func waitGone(t *testing.T, pid int) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatalf("process %d did not go", pid)
+}
+
+// A session's process that exited but that its parent has not reaped yet is a zombie: it runs no more, so its session
+// ends, on the evidence that the process is gone.
+func TestAZombieSessionEnds(t *testing.T) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("zombies are read from Linux's /proc")
+	}
+	home := t.TempDir()
+	base, err := os.MkdirTemp("/tmp", "lz-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(base) })
+	agent := filepath.Join(base, "bin", "claude")
+	copyExecutable(t, agent)
+	cmd := exec.Command(agent)
+	cmd.Env = append(os.Environ(), fakeAgentEnv+"=1")
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	reaped := false
+	t.Cleanup(func() {
+		if !reaped {
+			_ = cmd.Process.Kill()
+			_ = cmd.Wait()
+		}
+	})
+	p := waitForClaude(t, cmd.Process.Pid)
+	registryFor(t, home, p, "11111111-2222-4333-8444-555555555559", "/tmp/zombie", "idle", "")
+
+	procs := &flakyProcs{scopedProcs: scopedProcs{Source: proc.System(), pids: []int{p.PID}}, alone: true}
+	logs := &logBuffer{}
+	now := time.Now()
+	engine, err := discovery.New(discovery.Config{
+		Home: home, StateDir: filepath.Join(home, ".local", "state", "atcd"), TmuxTmpDir: base, UID: os.Getuid(),
+		// The agent is a child of the test, which plays no atcd here: its children are not left out as atcd's.
+		SelfPID: -1, Procs: procs, Clock: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := ofType(engine.Step(context.Background()), protocol.EventSessionUpdated); len(rows) != 1 {
+		t.Fatalf("rows = %d, want the one session", len(rows))
+	}
+	if err := cmd.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitZombie(t, p.PID)
+	now = now.Add(6 * time.Second)
+	if ended := ofType(engine.Step(context.Background()), protocol.EventSessionEnded); len(ended) != 1 {
+		t.Fatalf("ended = %d while the process is a zombie, want 1\n%s", len(ended), logs.text())
+	}
+	if !strings.Contains(logs.text(), "evidence=process_absent") {
+		t.Errorf("the end is not logged with its evidence:\n%s", logs.text())
+	}
+	_ = cmd.Wait()
+	reaped = true
+}
+
+// waitZombie waits until a child of the test has exited and is not reaped yet.
+func waitZombie(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil && strings.Contains(string(stat), ") Z ") {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("process %d did not become a zombie", pid)
 }

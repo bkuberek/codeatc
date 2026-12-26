@@ -475,7 +475,7 @@ What the console does with each event, beyond storing it:
 | `session.provider_session_bound` | Binds the provider session ID of the generation named; a fact about an older generation changes nothing |
 | `session.unbound` | Stored only |
 | `session.stopped` | Ends the lane with the report's `end_reason`, exit code and signal |
-| `session.process_exited` | When the lane is live in the report's generation, ends it: `exited` with the exit code or signal for `pane_dead`, `process_gone` for `tmux_gone`. Then, when the lane ended without a stop request, sends the unrequested-end notice of [coordinators.md](./coordinators.md#unrequested-ends). A report for another generation, or for a lane that a stop ended, is stored only |
+| `session.process_exited` | Applies only when the report's `launch_id` is the lane's current launch (a `/clear` keeps the launch, a relaunch makes a new one); a report about an earlier launch is stored only. A live lane ends: `exited` with the exit code or signal for `pane_dead`, `process_gone` for `tmux_gone`. Then, when the lane ended without a stop request, the console sends the unrequested-end notice of [coordinators.md](./coordinators.md#unrequested-ends). The pane's lines are redacted before the event is stored |
 | `session.worktree_removed`, `session.worktree_kept` | Sets the session's worktree state |
 | `session.command_failed` | Deletes only the named pending command, moves the desired revision, and sends the requester a submission-failure notice; never records command success |
 | `session.command_typed` | Deletes the lane's pending command when it is the one named, and moves the machine's desired revision; a command already replaced or expired leaves the pending one alone |

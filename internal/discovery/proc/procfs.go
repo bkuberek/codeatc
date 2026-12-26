@@ -51,15 +51,41 @@ func (p Procfs) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
-// Probe reads /proc/<pid>/stat, comm and exe of one process. A process directory that is not there, or a process
-// that died while it was read, is ErrGone.
+// exited says a /proc state is a process that has exited: a zombie (Z), which its parent has not reaped yet, or a
+// dead one (X). It runs no more, so it is in no table: a session's process that is a zombie is gone (session-discovery.md,
+// "Merge algorithm", step 9). A thread group leader that called pthread_exit shows Z while its other threads run, so
+// the caller also looks at the process's threads.
+func exited(state string) bool { return state == "Z" || state == "X" }
+
+// anyThreadRuns says whether a thread of a process whose leader exited still runs: one in a state other than Z or X.
+// The threads of a process killed as a whole can stay listed for a moment, as zombies or dead tasks, after the
+// leader became a zombie. A task directory that cannot be read says nothing runs.
+func (p Procfs) anyThreadRuns(dir string) bool {
+	entries, err := os.ReadDir(filepath.Join(dir, "task"))
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		text, err := os.ReadFile(filepath.Join(dir, "task", e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		if stat, err := ParseStat(string(text)); err == nil && !exited(stat.State) {
+			return true
+		}
+	}
+	return false
+}
+
+// Probe reads /proc/<pid>/stat, comm and exe of one process. A process directory that is not there, a process that
+// died while it was read, and a zombie are ErrGone.
 func (p Procfs) Probe(_ context.Context, pid int) (Proc, error) {
 	btime, err := p.bootTime()
 	if err != nil {
 		return Proc{}, err
 	}
 	got, err := p.read(pid, btime)
-	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) || errors.Is(err, ErrGone) {
 		return Proc{}, ErrGone
 	}
 	return got, err
@@ -74,6 +100,9 @@ func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	stat, err := ParseStat(string(statText))
 	if err != nil {
 		return Proc{}, err
+	}
+	if exited(stat.State) && !p.anyThreadRuns(dir) {
+		return Proc{}, ErrGone
 	}
 	comm := stat.Comm
 	if b, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil {
@@ -178,7 +207,10 @@ func goneOr(err error) error {
 
 // Stat is what discovery reads of /proc/<pid>/stat.
 type Stat struct {
-	Comm       string
+	Comm string
+	// State is the one-letter state of field 3: R, S, D, Z (a zombie, which exited and waits for its parent to reap
+	// it), and so on.
+	State      string
 	PPID       int
 	TTYNr      int
 	UTime      uint64
@@ -200,7 +232,7 @@ func ParseStat(text string) (Stat, error) {
 		return Stat{}, fmt.Errorf("stat has %d fields after the command, want 20", len(fields))
 	}
 	var s Stat
-	s.Comm = text[open+1 : closing]
+	s.Comm, s.State = text[open+1:closing], fields[0]
 	var err error
 	if s.PPID, err = strconv.Atoi(fields[1]); err != nil {
 		return Stat{}, fmt.Errorf("stat ppid: %w", err)

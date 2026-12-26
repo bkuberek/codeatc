@@ -511,17 +511,22 @@ Each failure below ends in a recorded event, so the console always shows why a l
 
 A managed lane can end without anyone asking: its process exits, crashes or is killed from outside, or its tmux session or server goes away. The console then has to tell the coordinator that launched it and the owner ([coordinators.md](./coordinators.md#unrequested-ends)), with what `atcd` saw, so the upkeep reports it as a fact.
 
-When the upkeep finds the pane of a live entry of `launches.json` dead, and no stop of the lane is running, it reads the pane's exit status or signal (`#{pane_dead_status}`, `#{pane_dead_signal}`) and its last 40 lines (at most 4 KiB, as for `exited_at_start`), marks the entry dead, runs the worktree cleanup, and reports `session.process_exited`:
+When the upkeep finds the pane of a live entry of `launches.json` dead, and no stop of the lane is running, it reads the pane's exit status or signal (`#{pane_dead_status}`, `#{pane_dead_signal}`) and its last 40 lines (at most 4 KiB, as for `exited_at_start`), and reports `session.process_exited`:
 
 | Field | Value |
 |---|---|
-| `generation` | The entry's generation |
+| `launch_id` | The launch whose process ended, from the entry |
+| `generation` | The launch's generation, from the entry. A `/clear` raises the lane's conversation generation and keeps the launch, so the console matches the report to the lane by `launch_id`, never by this number |
 | `cause` | `pane_dead` (tmux says the pane's process ended) or `tmux_gone` (the server answered and holds no session of the lane, or no server is left) |
 | `exit_code`, `signal` | One of them for `pane_dead` when tmux names it; neither for `tmux_gone` |
 | `screen_tail` | The pane's last lines, for `pane_dead` |
 | `worktree` | For a launch with a worktree: `path`, `outcome` (`removed` or `kept`) and, when kept, `reason` (`uncommitted`, `unpushed`, `in_use`, `retained` or `remove_failed`) |
 
-The lane whose tmux session is gone (`tmux_gone`) is reported the same way, after the `session.ended` row that ends it. `atcd` logs each report at info level with the lane, the generation, the process, the cause, the exit status or signal and the worktree's outcome; the screen's lines go to the console only, never to the log. A lane being stopped gets no report: its `session.stopped` says how it ended.
+The lane whose tmux session is gone (`tmux_gone`) is reported the same way, after the `session.ended` row that ends it. A lane being stopped gets no report: its `session.stopped` says how it ended.
+
+**A report is never lost.** In one write of `launches.json`, the upkeep marks the entry dead (or closed, for `tmux_gone`) and stores the report with an event ID chosen then. Then it runs the worktree cleanup once, records its outcome in the stored report, and journals the report under that ID. The report leaves `launches.json` only once the journal holds it, and an entry that still holds one is never forgotten. A report that cannot be journaled stays, and every upkeep tries it again, also after a restart of `atcd`. The journal takes an event whose ID it already holds as the same event, and the console stores an event once by its ID, so a report journaled just before `atcd` stopped is not reported twice.
+
+**The pane's lines are redacted** by the credential patterns of message bodies ([security.md](./security.md#secrets-in-data)) before they are written to `launches.json` or journaled, and the console redacts them again before it stores the event or quotes them in a notice. `atcd` logs each report at info level, once it is journaled, with the lane, the launch, the generation, the process, the cause, the exit status or signal, and the worktree's outcome. The pane's lines go to the console only, never to the log. `exited_at_start`'s `screen_tail` is redacted the same way.
 
 ## Machine terminals
 

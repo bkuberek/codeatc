@@ -58,9 +58,15 @@ func TestAWorkerThatEndsUnrequestedIsReportedToItsCoordinatorAndTheOwner(t *test
 		t.Fatal(err)
 	}
 	worker := r.started(launched, store.StateWorking, "")
+	// The worker ran /clear: its conversation is the next generation, and its launch is the same.
+	if _, err := r.st.StartGeneration(t.Context(), worker.LaneID, store.GenerationStart{Reason: store.StartClear, ProviderSessionID: "next-conversation"}); err != nil {
+		t.Fatal(err)
+	}
+	secret := "ghp_" + strings.Repeat("A1b2C3d4", 5)
 	report := protocol.ProcessExited{
-		Generation: worker.Generation, Cause: protocol.ExitCausePaneDead, Signal: "SIGKILL", ScreenTail: "running the tests",
-		Worktree: &protocol.WorktreeOutcome{Path: "/home/user/development/.worktrees/zeta/repo/" + worker.LaneID, Outcome: protocol.WorktreeOutcomeKept, Reason: protocol.KeptUncommitted},
+		LaunchID: deref(worker.LaunchID), Generation: worker.Generation, Cause: protocol.ExitCausePaneDead, Signal: "SIGKILL",
+		ScreenTail: "running the tests\ntoken shown: " + secret,
+		Worktree:   &protocol.WorktreeOutcome{Path: "/home/user/development/.worktrees/zeta/repo/" + worker.LaneID, Outcome: protocol.WorktreeOutcomeKept, Reason: protocol.KeptUncommitted},
 	}
 	id := protocol.NewULID()
 	uploadExit(t, alpha, 1, id, worker.LaneID, report)
@@ -89,6 +95,17 @@ func TestAWorkerThatEndsUnrequestedIsReportedToItsCoordinatorAndTheOwner(t *test
 	if len(owner) != 1 || strings.Contains(owner[0].Body, "running the tests") || !strings.Contains(owner[0].Body, "uncommitted") {
 		t.Fatalf("owner notices = %+v, want one without the pane's lines", owner)
 	}
+	// The pane's lines are redacted where the console keeps them: the coordinator's notice and the stored event.
+	if strings.Contains(body, secret) || !strings.Contains(body, "[redacted:github_token]") {
+		t.Errorf("the coordinator's notice quotes the credential: %s", body)
+	}
+	stored, err := r.st.EventsOfType(t.Context(), protocol.EventSessionProcessExited, 0, 10)
+	if err != nil || len(stored) != 1 {
+		t.Fatalf("stored reports = %v, %v", stored, err)
+	}
+	if raw := string(stored[0].Data); strings.Contains(raw, secret) || !strings.Contains(raw, "[redacted:github_token]") {
+		t.Errorf("the stored report keeps the credential: %s", raw)
+	}
 
 	// atcd sends the report again (a lost answer): the console applies a fact once.
 	uploadExit(t, alpha, 2, id, worker.LaneID, report)
@@ -101,7 +118,7 @@ func TestAWorkerThatEndsUnrequestedIsReportedToItsCoordinatorAndTheOwner(t *test
 }
 
 // Discovery usually ends the lane first, as process_gone; the report that follows still tells, with that reason.
-// A worker that was asked to stop, and a report about another generation, tell no one.
+// A worker that was asked to stop, and a report about an earlier launch of the lane, tell no one.
 func TestOnlyAnUnrequestedEndOfTheCurrentGenerationIsReported(t *testing.T) {
 	r := newRig(t)
 	alpha := r.machine("alpha")
@@ -120,7 +137,7 @@ func TestOnlyAnUnrequestedEndOfTheCurrentGenerationIsReported(t *testing.T) {
 	if _, _, err := r.st.EndSession(t.Context(), gone.LaneID, store.EndParams{Reason: protocol.EndProcessGone, Source: store.StateSourceProcess}); err != nil {
 		t.Fatal(err)
 	}
-	uploadExit(t, alpha, 1, protocol.NewULID(), gone.LaneID, protocol.ProcessExited{Generation: gone.Generation, Cause: protocol.ExitCausePaneDead, ExitCode: new(int)})
+	uploadExit(t, alpha, 1, protocol.NewULID(), gone.LaneID, protocol.ProcessExited{LaunchID: deref(gone.LaunchID), Generation: gone.Generation, Cause: protocol.ExitCausePaneDead, ExitCode: new(int)})
 	told := notices(t, r, coord.LaneID)
 	if len(told) != 1 || !strings.Contains(told[0].Body, "process_gone, exit status 0") || !strings.Contains(told[0].Body, "no worktree") {
 		t.Fatalf("notices = %+v, want one for the lane discovery ended", told)
@@ -129,13 +146,14 @@ func TestOnlyAnUnrequestedEndOfTheCurrentGenerationIsReported(t *testing.T) {
 	if _, _, err := r.st.RequestStop(t.Context(), stopped.LaneID, store.StopRequest{Mode: store.StopGraceful, By: store.OwnerActor(ownerLogin)}); err != nil {
 		t.Fatal(err)
 	}
-	uploadExit(t, alpha, 2, protocol.NewULID(), stopped.LaneID, protocol.ProcessExited{Generation: stopped.Generation, Cause: protocol.ExitCauseTmuxGone})
-	uploadExit(t, alpha, 3, protocol.NewULID(), other.LaneID, protocol.ProcessExited{Generation: other.Generation + 1, Cause: protocol.ExitCauseTmuxGone})
+	uploadExit(t, alpha, 2, protocol.NewULID(), stopped.LaneID, protocol.ProcessExited{LaunchID: deref(stopped.LaunchID), Generation: stopped.Generation, Cause: protocol.ExitCauseTmuxGone})
+	// A report about an earlier launch of the lane (another launch ID) is stored only.
+	uploadExit(t, alpha, 3, protocol.NewULID(), other.LaneID, protocol.ProcessExited{LaunchID: protocol.NewULID(), Generation: other.Generation, Cause: protocol.ExitCauseTmuxGone})
 	if got := notices(t, r, coord.LaneID); len(got) != 1 {
 		t.Errorf("the coordinator got %d notices, want only the first: %+v", len(got), got)
 	}
 	still, err := r.st.GetSession(t.Context(), other.LaneID)
 	if err != nil || still.State == store.StateEnded {
-		t.Errorf("a report for another generation ended the lane: %+v %v", still.State, err)
+		t.Errorf("a report about an earlier launch ended the lane: %+v %v", still.State, err)
 	}
 }

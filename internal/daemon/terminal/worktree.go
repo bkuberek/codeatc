@@ -163,7 +163,7 @@ func (h *Handler) worktreeGone(r removal, branchDeleted bool) {
 	h.cfg.Logger.Info("a worktree was removed", "lane", r.laneID, "branch_deleted", branchDeleted)
 	h.emit(protocol.EventSessionWorktreeRemoved, r.laneID, r.generation, protocol.WorktreeRemoved{Path: r.path, BranchDeleted: branchDeleted})
 	if e, ok := h.ledger.get(r.laneID); ok {
-		if e.State == stateClosed {
+		if e.State == stateClosed && e.PendingExit == nil {
 			_ = h.ledger.forget(r.laneID)
 			return
 		}

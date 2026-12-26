@@ -327,8 +327,11 @@ const (
 )
 
 // ProcessExited is the data of session.process_exited: what atcd saw when a managed lane's process ended without a
-// stop, after it cleaned the lane's worktree.
+// stop, after it cleaned the lane's worktree. LaunchID and Generation name the launch whose process ended; the
+// generation is the launch's, which a /clear does not change, so the console matches the report to its lane by the
+// launch ID.
 type ProcessExited struct {
+	LaunchID   string           `json:"launch_id"`
 	Generation int              `json:"generation"`
 	Cause      string           `json:"cause"`
 	ExitCode   *int             `json:"exit_code,omitempty"`
@@ -348,6 +351,8 @@ type WorktreeOutcome struct {
 // tail, and a well-formed worktree outcome.
 func (p ProcessExited) Validate() error {
 	switch {
+	case !ValidULID(p.LaunchID):
+		return errors.New("launch_id is a ULID")
 	case p.Generation < 1:
 		return errors.New("generation is at least 1")
 	case !oneOf(p.Cause, ExitCausePaneDead, ExitCauseTmuxGone):

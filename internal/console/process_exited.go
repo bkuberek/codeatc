@@ -5,22 +5,26 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/redact"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
 // processExited applies session.process_exited, what atcd saw when a managed lane's process ended without a stop
-// (terminal.md, "Exit reports"). A lane still live in the report's generation ends: as exited, with the exit code or
-// signal, when its pane died, and as process_gone when its tmux session went away. Then, when the lane ended without a
-// stop request, the coordinator that launched it and the owner are told (coordinators.md, "Unrequested ends"). A
-// report for another generation is stored only.
+// (terminal.md, "Exit reports"). The report names the launch whose process ended: a /clear raises the lane's
+// generation and keeps its launch, and a relaunch makes a new launch, so a report is about the lane's current process
+// exactly when its launch ID is the lane's. A live lane then ends: as exited, with the exit code or signal, when its
+// pane died, and as process_gone when its tmux session went away. When the lane ended without a stop request, the
+// coordinator that launched it and the owner are told (coordinators.md, "Unrequested ends"). A report about an earlier
+// launch is stored only.
 func (a *applier) processExited(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.ProcessExited) error {
 	s, err := a.owned(ctx, tx, string(ev.LaneID))
 	if err != nil {
 		return err
 	}
-	if s.Kind != store.KindManaged || s.Generation != p.Generation {
+	if s.Kind != store.KindManaged || s.LaunchID == nil || *s.LaunchID != p.LaunchID {
 		return nil
 	}
 	if s.Live() && s.State != store.StatePending {
@@ -38,6 +42,19 @@ func (a *applier) processExited(ctx context.Context, tx *store.Tx, ev protocol.E
 		return nil
 	}
 	return a.tellUnrequestedEnd(ctx, tx, s, p)
+}
+
+// redactTail takes what looks like a credential out of the pane's lines a report carries, before the console stores
+// the event or sends a notice (security.md, "Secrets in data"). atcd redacts them before it journals them; this is
+// the same net again, for an atcd that did not. A placeholder can be longer than what it replaces, so the lines are
+// bounded again, keeping their end.
+func redactTail(tail string) string {
+	out, _ := redact.Text(tail)
+	for len(out) > protocol.MaxScreenTail {
+		_, size := utf8.DecodeRuneInString(out)
+		out = out[size:]
+	}
+	return out
 }
 
 // unrequestedEnd says a lane is a worker a coordinator launched that ended on its own: no stop was asked of it, and it

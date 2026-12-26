@@ -56,6 +56,9 @@ type Handler struct {
 	// worktreeMu serializes worktree removals: the end of a session, the daily sweep and the owner's request can
 	// ask for the same one.
 	worktreeMu sync.Mutex
+	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.
+	// Only the upkeep's goroutine touches it.
+	exitFailing map[string]bool
 
 	slots chan struct{}
 }

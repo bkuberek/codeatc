@@ -470,3 +470,20 @@ func TestAppendRefusesAnEventWithNoData(t *testing.T) {
 		t.Fatal("an event with no data was journaled")
 	}
 }
+
+// An event its producer named is journaled once: appending it again, as a report kept on disk until it is journaled
+// is after a crash, returns the first one with its number.
+func TestAnEventWithAChosenIDIsJournaledOnce(t *testing.T) {
+	j, _ := open(t)
+	e := fact(t0)
+	e.ID = protocol.NewULID()
+	first := mustAppend(t, j, e)
+	mustAppend(t, j, fact(t0))
+	again := mustAppend(t, j, e)
+	if first.ID != e.ID || again.ID != e.ID || again.Seq != first.Seq {
+		t.Fatalf("first = %d %s, again = %d %s, want one event %s", first.Seq, first.ID, again.Seq, again.ID, e.ID)
+	}
+	if got := seqs(pending(t, j, 0)); !equal(got, []int64{1, 2}) {
+		t.Fatalf("pending = %v, want the two events", got)
+	}
+}
