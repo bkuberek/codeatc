@@ -135,43 +135,56 @@ func TestNewSocketFitsLongTestNamesAndIsRemoved(t *testing.T) {
 
 // Observed on Linux on December 25, 2026: an integration run that did not finish left its test tmux servers, with
 // fake agents in their panes, running for days, because a killed test binary runs no cleanup. A test process that
-// exits without its cleanup still leaves no server, pane process or socket behind: Own's watchdog removes them.
+// exits without its cleanup still leaves no server, pane process or socket behind: Own's watchdog removes them, and
+// WatchDir's removes the servers of a tmux directory whose socket names the code under test chose.
 func TestAServerOutlivesNoTestProcessThatExitsWithoutCleanup(t *testing.T) {
 	if _, err := exec.LookPath("tmux"); err != nil {
 		t.Skip("tmux unavailable")
 	}
-	socket := filepath.Join(t.TempDir(), "server")
-	Own(t, socket)
-	paneFile := filepath.Join(t.TempDir(), "pane")
-	binary, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(binary, "-test.run=^TestExitWithoutCleanupHelper$")
-	cmd.Env = append(os.Environ(), "ATC_TEST_SOCKET="+socket, "ATC_TEST_PANE_FILE="+paneFile)
-	if out, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("child: %v %s", err, out)
-	}
-	raw, err := os.ReadFile(paneFile)
-	if err != nil {
-		t.Fatalf("the child named no pane process: %v", err)
-	}
-	pane, err := strconv.Atoi(strings.TrimSpace(string(raw)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		_, statErr := os.Lstat(socket)
-		server := exec.Command("tmux", "-S", socket, "list-sessions").Run() == nil
-		alive := syscall.Kill(pane, 0) == nil && !zombie(pane)
-		if os.IsNotExist(statErr) && !server && !alive {
-			return
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("after the test process exited: socket %v, server %v, pane process %d alive %v", statErr, server, pane, alive)
-		}
-		time.Sleep(10 * time.Millisecond)
+	for _, mode := range []string{"own", "dir"} {
+		t.Run(mode, func(t *testing.T) {
+			dir := t.TempDir()
+			socket := filepath.Join(dir, "server")
+			if mode == "dir" {
+				socket = Socket(dir, "example")
+				if err := os.MkdirAll(filepath.Dir(socket), 0o700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			// The parent owns the socket too, so that a failing watchdog leaves nothing behind.
+			Own(t, socket)
+			paneFile := filepath.Join(t.TempDir(), "pane")
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command(binary, "-test.run=^TestExitWithoutCleanupHelper$")
+			cmd.Env = append(os.Environ(), "ATC_TEST_SOCKET="+socket, "ATC_TEST_PANE_FILE="+paneFile, "ATC_TEST_WATCH_MODE="+mode, "ATC_TEST_TMUX_DIR="+dir)
+			if out, err := cmd.CombinedOutput(); err != nil {
+				t.Fatalf("child: %v %s", err, out)
+			}
+			raw, err := os.ReadFile(paneFile)
+			if err != nil {
+				t.Fatalf("the child named no pane process: %v", err)
+			}
+			pane, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			deadline := time.Now().Add(10 * time.Second)
+			for {
+				_, statErr := os.Lstat(socket)
+				server := exec.Command("tmux", "-S", socket, "list-sessions").Run() == nil
+				alive := syscall.Kill(pane, 0) == nil && !zombie(pane)
+				if os.IsNotExist(statErr) && !server && !alive {
+					return
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("after the test process exited: socket %v, server %v, pane process %d alive %v", statErr, server, pane, alive)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		})
 	}
 }
 
@@ -190,7 +203,11 @@ func TestExitWithoutCleanupHelper(t *testing.T) {
 	if socket == "" || paneFile == "" {
 		return
 	}
-	Own(t, socket)
+	if os.Getenv("ATC_TEST_WATCH_MODE") == "dir" {
+		WatchDir(t, os.Getenv("ATC_TEST_TMUX_DIR"))
+	} else {
+		Own(t, socket)
+	}
 	if out, err := exec.Command("tmux", "-f", "/dev/null", "-S", socket, "new-session", "-d", "sh", "-c", "trap '' HUP TERM; sleep 300").CombinedOutput(); err != nil {
 		t.Fatalf("start: %v %s", err, out)
 	}

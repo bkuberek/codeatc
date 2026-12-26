@@ -181,20 +181,35 @@ func (q *Queries) FindLiveSessionByProcess(ctx context.Context, machineID string
 		machineID, pid, startedAt)
 }
 
-// FindLaunchLineage returns the managed lane an observed session descends from: an ended managed lane of the same
-// machine, provider and process key, ended as gone (process_gone or exited) with no stop requested, and created
-// before the session. The console adopted that lane's process when it ended the lane while the process ran, and
-// the adopted session stays the launch's (worker-protocol.md, "Heartbeat"). ErrNotFound when there is none.
+// lineageOf is the condition that the session aliased l is the managed lane that the session aliased s descends
+// from: an ended managed lane of the same machine, provider and process key, ended as gone (process_gone or exited)
+// with no stop requested, and created before s. The console adopted that lane's process when it ended the lane
+// while the process ran, and the adopted session stays the launch's (worker-protocol.md, "Heartbeat"). Retention
+// keeps an ended lane 400 days, longer than any process lives.
+func lineageOf(l, s string) string {
+	return l + ".machine_id = " + s + ".machine_id AND " + l + ".pid = " + s + ".pid AND " +
+		l + ".process_started_at = " + s + ".process_started_at AND " + l + ".provider = " + s + ".provider AND " +
+		l + ".kind = 'managed' AND " + l + ".state = 'ended' AND " + l + ".end_reason IN ('process_gone', 'exited') AND " +
+		l + ".stop_requested_at IS NULL AND " + l + ".created_at <= " + s + ".created_at AND " + l + ".lane_id <> " + s + ".lane_id"
+}
+
+// launchedSQL is the condition that the session aliased s is a launch's: managed, or the observed session the
+// console adopted from a managed lane it ended while the process ran. The kill switches, the idle-worker stop and
+// a coordinator's commands select their workers with it (coordinators.md, "How the console applies this").
+func launchedSQL(s string) string {
+	return "(" + s + ".kind = 'managed' OR (" + s + ".kind = 'observed' AND EXISTS (SELECT 1 FROM sessions lineage WHERE " +
+		lineageOf("lineage", s) + ")))"
+}
+
+// FindLaunchLineage returns the managed lane an observed session descends from (lineageOf), the newest when there
+// are several. ErrNotFound when there is none.
 func (q *Queries) FindLaunchLineage(ctx context.Context, s Session) (Session, error) {
 	if s.Kind != KindObserved || s.PID == nil || s.ProcessStartedAt == nil {
 		return Session{}, ErrNotFound
 	}
-	return queryOne[Session](ctx, q.db, `SELECT `+sessionCols+` FROM sessions
-		WHERE machine_id = $1 AND pid = $2 AND process_started_at = $3 AND provider = $4 AND kind = 'managed'
-		  AND state = 'ended' AND end_reason IN ('process_gone', 'exited') AND stop_requested_at IS NULL
-		  AND created_at <= $5 AND lane_id <> $6
-		ORDER BY ended_at DESC, lane_id DESC LIMIT 1`,
-		s.MachineID, *s.PID, *s.ProcessStartedAt, s.Provider, s.CreatedAt, s.LaneID)
+	return queryOne[Session](ctx, q.db, `SELECT `+prefixed("lineage", sessionCols)+` FROM sessions lineage JOIN sessions s ON s.lane_id = $1
+		WHERE `+lineageOf("lineage", "s")+`
+		ORDER BY lineage.ended_at DESC, lineage.lane_id DESC LIMIT 1`, s.LaneID)
 }
 
 // ListGenerations returns a lane's generations, oldest first.

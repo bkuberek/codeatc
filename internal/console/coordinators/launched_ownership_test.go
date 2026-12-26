@@ -1,9 +1,10 @@
 package coordinators_test
 
 import (
-	"time"
-
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -168,5 +169,72 @@ func TestAnAdoptedCoordinatorProcessIsDriven(t *testing.T) {
 	}
 	if _, err := alpha.launch(adopted.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Prompt: "fix it"}); codeOf(err) != protocol.CodeForbidden {
 		t.Fatalf("the adopted coordinator process launched: %v, want forbidden", err)
+	}
+}
+
+// The switches and the coordinator's commands reach an adopted worker as they reach a managed one: atc_command queues
+// for it, a pause tells it and holds its messages, and stop-workers stops it. A switch that missed it would leave a
+// worker running.
+func TestTheSwitchesAndCommandsReachAnAdoptedWorker(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "https://github.com/example/lyra"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateIdle, "turn_finished")
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Name: "example-fix", Prompt: "fix it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	adopted := r.outlive(alpha, r.started(launched, store.StateWorking, "turn_started"))
+	adopted = r.state(adopted.LaneID, store.StateWorking, "turn_started")
+
+	queued, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: adopted.Handle, Command: "/compact", WhenIdle: true})
+	if err != nil || queued.CommandID == "" {
+		t.Fatalf("atc_command to the adopted worker = %+v, %v", queued, err)
+	}
+	if got := alpha.commandsOf(); len(got) != 1 || got[0].LaneID != adopted.LaneID {
+		t.Fatalf("desired commands = %+v, want the adopted worker's", got)
+	}
+
+	if got := r.do(http.MethodPost, "/v1/projects/lyra/pause", nil); got.status != http.StatusOK {
+		t.Fatalf("pause = %d %s", got.status, got.body)
+	}
+	told := false
+	if msgs, err := r.st.ListOpenMessages(t.Context(), adopted.LaneID); err == nil {
+		for _, m := range msgs {
+			told = told || strings.Contains(m.Body, "paused the project lyra")
+		}
+	}
+	if !told {
+		t.Error("the pause did not tell the adopted worker")
+	}
+	held, _, err := r.st.CreateMessage(t.Context(), store.NewMessage{
+		Address: "lane:" + coord.LaneID, ToLaneID: coord.LaneID, FromKind: store.FromSession, FromID: adopted.LaneID, SenderSeq: 1,
+		Kind: store.MsgNotice, Body: "done",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := alpha.client.Desired(t.Context(), alpha.epoch, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range d.Messages {
+		if m.ID == held.ID {
+			t.Error("the adopted worker's message went out while the project is paused")
+		}
+	}
+	if got := r.do(http.MethodPost, "/v1/projects/lyra/resume", nil); got.status != http.StatusOK {
+		t.Fatalf("resume = %d %s", got.status, got.body)
+	}
+
+	if got := r.do(http.MethodPost, "/v1/projects/lyra/stop-workers", nil); got.status != http.StatusOK {
+		t.Fatalf("stop-workers = %d %s", got.status, got.body)
+	}
+	if s, _ := r.st.GetSession(t.Context(), adopted.LaneID); s.StopRequestedAt == nil {
+		t.Fatal("stop-workers left the adopted worker running")
+	}
+	if s, _ := r.st.GetSession(t.Context(), coord.LaneID); s.StopRequestedAt != nil {
+		t.Error("stop-workers stopped the coordinator")
 	}
 }

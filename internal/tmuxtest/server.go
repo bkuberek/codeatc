@@ -64,18 +64,30 @@ func Own(t testing.TB, socket string) {
 	})
 }
 
-// watchdogScript waits for its standard input to close, which happens when the
-// test process that holds the pipe's other end exits or releases it, then kills
-// the server of the socket ($1), its pane processes and their children, and
-// removes the socket file. After a normal cleanup it finds nothing left.
-const watchdogScript = `cat >/dev/null
-panes=$(tmux -S "$1" list-panes -a -F '#{pane_pid}' 2>/dev/null)
-tmux -S "$1" kill-server 2>/dev/null
-for pid in $panes; do
-	pkill -KILL -P "$pid" 2>/dev/null
-	kill -KILL "$pid" 2>/dev/null
+// stopSocketScript defines stop_socket, which kills the server of a socket, its pane processes and their children,
+// and removes the socket file.
+const stopSocketScript = `stop_socket() {
+	panes=$(tmux -S "$1" list-panes -a -F '#{pane_pid}' 2>/dev/null)
+	tmux -S "$1" kill-server 2>/dev/null
+	for pid in $panes; do
+		pkill -KILL -P "$pid" 2>/dev/null
+		kill -KILL "$pid" 2>/dev/null
+	done
+	rm -f "$1"
+}
+`
+
+// watchdogScript waits for its standard input to close, which happens when the test process that holds the pipe's
+// other end exits or releases it, then stops the socket ($1). After a normal cleanup it finds nothing left.
+const watchdogScript = stopSocketScript + `cat >/dev/null
+stop_socket "$1"
+`
+
+// dirWatchdogScript is watchdogScript for every socket of a tmux directory ($1, a TMUX_TMPDIR), named when it fires.
+const dirWatchdogScript = stopSocketScript + `cat >/dev/null
+for socket in "$1"/tmux-*/*; do
+	[ -S "$socket" ] && stop_socket "$socket"
 done
-rm -f "$1"
 `
 
 // watch starts the watchdog of a socket in a session of its own, so that a
@@ -84,11 +96,25 @@ rm -f "$1"
 // end of the pipe: os.Pipe sets close-on-exec, so no server or pane inherits it.
 func watch(t testing.TB, socket string) (release func()) {
 	t.Helper()
+	return startWatchdog(t, watchdogScript, socket)
+}
+
+// WatchDir starts a watchdog for every tmux server whose socket lies in a tmux directory (a TMUX_TMPDIR) when the
+// test process exits without its cleanup: for a harness whose servers the code under test starts, under names not
+// known in advance. Its release is registered as a cleanup, so register WatchDir before the cleanup that stops the
+// servers, which then runs first.
+func WatchDir(t testing.TB, dir string) {
+	t.Helper()
+	t.Cleanup(startWatchdog(t, dirWatchdogScript, dir))
+}
+
+func startWatchdog(t testing.TB, script, target string) (release func()) {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("watchdog pipe: %v", err)
 	}
-	cmd := exec.Command("sh", "-c", watchdogScript, "tmuxtest-watchdog", socket)
+	cmd := exec.Command("sh", "-c", script, "tmuxtest-watchdog", target)
 	cmd.Stdin = r
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
