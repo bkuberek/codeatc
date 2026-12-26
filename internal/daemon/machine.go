@@ -23,10 +23,12 @@ type Machine struct {
 	now     func() time.Time
 	log     *slog.Logger
 
-	mu          sync.Mutex
-	tmux        protocol.TmuxInfo
-	providers   []protocol.ProviderInfo
-	probedAt    time.Time
+	mu        sync.Mutex
+	tmux      protocol.TmuxInfo
+	providers []protocol.ProviderInfo
+	probedAt  time.Time
+	// checkedAt is when the provider CLIs were last asked, by the periodic probe or by Recheck.
+	checkedAt   time.Time
 	pending     *measured
 	counter     int64
 	warnings    map[string]bool
@@ -76,11 +78,42 @@ func (m *Machine) probe(ctx context.Context, maxAge time.Duration) {
 		m.prober.Provider(ctx, protocol.ProviderCodex),
 	}
 	m.mu.Lock()
-	m.tmux, m.providers, m.probedAt = tmux, providers, m.now()
+	m.tmux, m.providers, m.probedAt, m.checkedAt = tmux, providers, m.now(), m.now()
 	if m.osVersionIs == "" {
 		m.osVersionIs = osVersion(ctx)
 	}
 	m.mu.Unlock()
+}
+
+// Recheck asks the provider CLIs again now, whatever the age of the last probe, and keeps the answer for the next
+// report (terminal.md, "Provider sign-in"). It returns what it found, each with a check age of zero.
+func (m *Machine) Recheck(ctx context.Context) []protocol.ProviderInfo {
+	providers := []protocol.ProviderInfo{
+		m.prober.Provider(ctx, protocol.ProviderClaude),
+		m.prober.Provider(ctx, protocol.ProviderCodex),
+	}
+	m.mu.Lock()
+	m.providers, m.checkedAt = providers, m.now()
+	m.mu.Unlock()
+	out := slices.Clone(providers)
+	zero := int64(0)
+	for i := range out {
+		out[i].CheckedAgeMs = &zero
+	}
+	return out
+}
+
+// providersChecked returns the providers with their check age at now. The caller holds the lock.
+func (m *Machine) providersChecked(now time.Time) []protocol.ProviderInfo {
+	out := slices.Clone(m.providers)
+	if m.checkedAt.IsZero() {
+		return out
+	}
+	age := max(now.Sub(m.checkedAt).Milliseconds(), 0)
+	for i := range out {
+		out[i].CheckedAgeMs = &age
+	}
+	return out
 }
 
 // Manifest probes the tools and returns what the session open advertises.
@@ -124,7 +157,7 @@ func (m *Machine) Measure(ctx context.Context, interval time.Duration, sessionsR
 	report := protocol.ResourceReport{
 		IntervalMs:      interval.Milliseconds(),
 		Machine:         protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, Volumes: nonNilVolumes(sample.Volumes)},
-		Providers:       slices.Clone(m.providers),
+		Providers:       m.providersChecked(m.now()),
 		SessionsRunning: sessionsRunning,
 		Capacity:        capacity,
 		Warnings:        m.warningList(),

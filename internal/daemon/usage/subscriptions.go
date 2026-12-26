@@ -57,6 +57,15 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 	return nil
 }
 
+// WakeSubscriptions runs subscription detection now, after a provider sign-in changed an account (terminal.md,
+// "Provider sign-in"). A wake already pending stands for this one.
+func (c *Collector) WakeSubscriptions() {
+	select {
+	case c.subscriptions.wake <- struct{}{}:
+	default:
+	}
+}
+
 func subscriptionFingerprint(secret, provider, account, org, plan string) protocol.UsageSubscription {
 	result := protocol.UsageSubscription{Provider: provider}
 	if protocol.ValidSubscriptionPlan(plan) {

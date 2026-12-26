@@ -138,7 +138,8 @@ func TestRelayFrameTypesMatchTheSpecTable(t *testing.T) {
 		protocol.FrameScrollback, protocol.FrameScrollbackResult, protocol.FrameAck, protocol.FrameError, protocol.FrameSummary,
 		protocol.FrameRefresh, protocol.FrameItem, protocol.FrameWorkSnapshot, protocol.FrameItemResult, protocol.FrameFolderCheck,
 		protocol.FrameRoots, protocol.FrameRootsResult, protocol.FrameList, protocol.FrameListResult, protocol.FrameRead,
-		protocol.FrameFileHead, protocol.FrameFileChunk,
+		protocol.FrameFileHead, protocol.FrameFileChunk, protocol.FrameProvidersResult, protocol.FrameLoginPrompt,
+		protocol.FrameLoginCode, protocol.FrameLoginCancel, protocol.FrameLoginResult,
 	}
 	slices.Sort(fromSpec)
 	slices.Sort(want)

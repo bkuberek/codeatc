@@ -358,6 +358,8 @@ type RelayItem struct {
 	ProjectID string       `json:"project_id,omitempty"`
 	Work      *WorkRead    `json:"work,omitempty"`
 	Folder    *FolderProbe `json:"folder,omitempty"`
+	// Login names a login relay's provider and method (terminal.md, "Provider sign-in").
+	Login *LoginRequest `json:"login,omitempty"`
 }
 
 // Validate checks the item by kind.
@@ -374,7 +376,21 @@ func (r RelayItem) Validate() error {
 	if r.Kind != RelayWork && r.Kind != RelayFolder && r.Kind != RelayFiles && r.ProjectID != "" {
 		return errors.New("only a work, folder or files relay names a project")
 	}
+	if r.Kind != RelayLogin && r.Login != nil {
+		return errors.New("only a login relay names a login")
+	}
 	switch r.Kind {
+	case RelayProviders, RelayLogin:
+		if r.TerminalID != "" || r.LaneID != "" || r.Generation != 0 || r.TmuxSocket != "" || r.TmuxTarget != "" {
+			return errors.New("a providers or login relay names no lane, terminal or pane")
+		}
+		if r.Kind == RelayProviders {
+			return nil
+		}
+		if r.Login == nil {
+			return errors.New("a login relay names its provider and method")
+		}
+		return r.Login.Validate()
 	case RelayFiles:
 		if r.TerminalID != "" || r.LaneID != "" || r.Generation != 0 || r.TmuxSocket != "" || r.TmuxTarget != "" {
 			return errors.New("a files relay names no lane, terminal or pane")
@@ -422,7 +438,7 @@ func (r RelayItem) Validate() error {
 		}
 		return nil
 	}
-	return errors.New("kind is attach, pane, live, work or folder")
+	return errors.New("kind is attach, pane, live, work, folder, files, providers or login")
 }
 
 // ValidateTerminalSize requires cols and rows from MinTerminalDim to MaxTerminalDim.

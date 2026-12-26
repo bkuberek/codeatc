@@ -9,6 +9,8 @@
   {"type": "machine.revoked", "data": {}},
   {"type": "machine.workers_allowed_changed", "data": {"allow_workers": true}},
   {"type": "machine.worker_cap_changed", "data": {"worker_cap": 4}},
+  {"type": "provider.login_started", "data": {"login_id": "01JFL0G1N00000000000000000", "provider": "claude", "method": "claudeai", "sessions": 2}},
+  {"type": "provider.login_finished", "data": {"login_id": "01JFL0G1N00000000000000000", "provider": "claude", "method": "claudeai", "outcome": "failed", "reason": "rejected"}},
 
   {"type": "session.launch_requested", "data": {"launch_id": "01JF6SPAWN0000000000000000", "provider": "codex", "project_id": "01JE0PR0JECT00000000000000", "machine_id": "01JF4MACH1NE00000000000000", "role": "worker", "mode": "worktree", "branch": "lab/cfg-42", "issue_ref": "cfg-42", "prompt_bytes": 42, "approval_id": "01JFCAPPR0VE0000000000000"}},
   {"type": "session.launch_started", "lane": true, "data": {"launch_id": "01JF6SPAWN0000000000000000", "pid": 51200, "process_started_at": 1765600000000, "tmux_socket": "/tmp/tmux-1000/lab-console", "tmux_console": true, "tmux_target": "lab-01jf2sess10n00000000000000:@1.%1", "cwd": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "worktree_path": "/home/user/development/.worktrees/configuration/01JF2SESS10N00000000000000", "branch": "lab/cfg-42", "cli_version": "0.80.0", "warnings": ["fetch_failed"]}},
