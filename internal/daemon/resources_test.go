@@ -217,8 +217,8 @@ func TestCapacity(t *testing.T) {
 }
 
 func TestParseUptime(t *testing.T) {
-	if ms, err := parseUptime(fixture(t, "linux/uptime.txt")); err != nil || ms != 1036800250 {
-		t.Fatalf("parseUptime = %d %v", ms, err)
+	if uptimeMs, err := parseUptime(fixture(t, "linux/uptime.txt")); err != nil || uptimeMs != 1036800250 {
+		t.Fatalf("parseUptime = %d %v", uptimeMs, err)
 	}
 	for _, bad := range []string{"", "abc 1", "-5 1"} {
 		if _, err := parseUptime(bad); err == nil {

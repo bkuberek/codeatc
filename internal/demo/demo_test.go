@@ -55,8 +55,8 @@ func TestTheInventedMachinesHaveTheirHealth(t *testing.T) {
 				if !report.Capacity.Available {
 					t.Fatalf("%s at %s with %d working has no capacity: %v", m.Name, at.Format("15:04"), working, report.Capacity.Reasons)
 				}
-				ms := at.UnixMilli()
-				got := health.Evaluate(health.Input{Status: health.StatusReachable, OS: m.OS, Report: report, ReportedAt: &ms, Now: ms})
+				atMillis := at.UnixMilli()
+				got := health.Evaluate(health.Input{Status: health.StatusReachable, OS: m.OS, Report: report, ReportedAt: &atMillis, Now: atMillis})
 				codes := []string{}
 				for _, r := range got.Reasons {
 					codes = append(codes, r.Code)

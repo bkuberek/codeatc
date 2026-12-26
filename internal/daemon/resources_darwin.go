@@ -81,11 +81,11 @@ func readUptime(context.Context) (*int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	ms := time.Since(time.Unix(boot.Sec, int64(boot.Usec)*1000)).Milliseconds()
-	if ms < 0 {
+	uptimeMs := time.Since(time.Unix(boot.Sec, int64(boot.Usec)*1000)).Milliseconds()
+	if uptimeMs < 0 {
 		return nil, nil
 	}
-	return &ms, nil
+	return &uptimeMs, nil
 }
 
 // osVersion returns "macOS <product version>".

@@ -86,11 +86,11 @@ func readUptime(context.Context) (*int64, error) {
 	if err != nil {
 		return nil, err
 	}
-	ms, err := parseUptime(text)
+	uptimeMs, err := parseUptime(text)
 	if err != nil {
 		return nil, err
 	}
-	return &ms, nil
+	return &uptimeMs, nil
 }
 
 // osVersion returns the name of the Linux distribution, as /etc/os-release gives it.
