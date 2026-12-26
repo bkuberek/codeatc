@@ -19,6 +19,21 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
+// ErrCommandDispatched marks an ambiguous command attempt. Once a WebSocket write
+// starts, the daemon may have received it even when no acknowledgement arrives.
+var ErrCommandDispatched = errors.New("the command may not have been submitted; check the screen before trying again")
+
+// commandDispatchError puts the warning in the protocol detail, not only in the
+// error chain: the HTTP router serializes the first nested protocol.Error.
+func commandDispatchError(cause error) error {
+	message := "the command may already have been submitted; do not retry automatically. Check with atc screen, then use atc answer -key Enter only if the command text is still there"
+	var refused *protocol.Error
+	if errors.As(cause, &refused) {
+		message += ". " + refused.Detail.Message
+	}
+	return errors.Join(ErrCommandDispatched, protocol.NewError(protocol.CodeCommandUnconfirmed, "%s", message), cause)
+}
+
 // paneHub is the one `pane` relay that all viewers of a session share (terminal.md, "Pane view"): it keeps the last
 // screen for a viewer that comes later, hands every viewer the screens as they change, and carries the requests of
 // the owner's input and scrollback to atcd and the answers back. It closes IdleClose after its last viewer left.
@@ -250,7 +265,8 @@ func (h *paneHub) request(ctx context.Context, build func(reqID string) protocol
 		h.mu.Unlock()
 	}
 
-	data, err := protocol.EncodeFrame(build(reqID))
+	frame := build(reqID)
+	data, err := protocol.EncodeFrame(frame)
 	if err != nil {
 		forget()
 		return nil, protocol.Invalid("%s", err.Error())
@@ -260,11 +276,17 @@ func (h *paneHub) request(ctx context.Context, build func(reqID string) protocol
 		forget()
 		return nil, protocol.NewError(protocol.CodeMachineUnreachable, "the pane relay is not open")
 	}
+	ambiguous := func(err error) error {
+		if input, ok := frame.(protocol.Input); ok && input.Command {
+			return commandDispatchError(err)
+		}
+		return err
+	}
 	writeCtx, cancel := context.WithTimeout(ctx, h.m.opts.requestWait)
 	defer cancel()
 	if err := conn.Write(writeCtx, websocket.MessageText, data); err != nil {
 		forget()
-		return nil, protocol.NewError(protocol.CodeMachineUnreachable, "the machine did not take the request")
+		return nil, ambiguous(protocol.NewError(protocol.CodeMachineUnreachable, "the machine did not take the request"))
 	}
 	timer := time.NewTimer(h.m.opts.requestWait)
 	defer timer.Stop()
@@ -273,13 +295,13 @@ func (h *paneHub) request(ctx context.Context, build func(reqID string) protocol
 		return frame, nil
 	case <-timer.C:
 		forget()
-		return nil, protocol.NewError(protocol.CodeMachineUnreachable, "the machine did not answer")
+		return nil, ambiguous(protocol.NewError(protocol.CodeMachineUnreachable, "the machine did not answer"))
 	case <-h.over:
 		forget()
-		return nil, protocol.NewError(protocol.CodeMachineUnreachable, "the pane relay closed")
+		return nil, ambiguous(protocol.NewError(protocol.CodeMachineUnreachable, "the pane relay closed"))
 	case <-ctx.Done():
 		forget()
-		return nil, ctx.Err()
+		return nil, ambiguous(ctx.Err())
 	}
 }
 
@@ -475,9 +497,19 @@ func (m *Module) typeInto(ctx context.Context, laneID, terminalID string, in pro
 	case protocol.Ack:
 		return nil
 	case protocol.ErrorFrame:
-		return paneError(f)
+		err := paneError(f)
+		// Queue-full is an explicit refusal before input handling. Other command
+		// refusals may follow partial typing, so they must not trigger a resend.
+		if in.Command && f.Code != "busy" {
+			return commandDispatchError(err)
+		}
+		return err
 	}
-	return protocol.NewError(protocol.CodeInternal, "atcd answered the input in a way the console does not know")
+	err = protocol.NewError(protocol.CodeInternal, "atcd answered the input in a way the console does not know")
+	if in.Command {
+		return commandDispatchError(err)
+	}
+	return err
 }
 
 // ScreenWait is how long Screen waits for atcd's first screen of a pane it just opened.
@@ -538,7 +570,7 @@ func bottomLines(screen string, lines int) string {
 // paneError maps an error frame of atcd to the answer of the owner's request.
 func paneError(f protocol.ErrorFrame) error {
 	switch f.Code {
-	case "command_input":
+	case "command_input", "command_submit":
 		message := f.Message
 		if f.Cleared != "" {
 			message += fmt.Sprintf(" (cleared input: %q)", f.Cleared)

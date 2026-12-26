@@ -24,6 +24,7 @@
   {"type": "session.command_sent", "lane": true, "data": {"command": "/compact", "generation": 2, "instructions_bytes": 38}},
   {"type": "session.command_queued", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2, "instructions_bytes": 38, "expires_at": 1765691805000, "replaced_command_id": "01JFACMD000000000000000001"}},
   {"type": "session.command_replaced", "lane": true, "data": {"command_id": "01JFACMD000000000000000001", "command": "/clear", "replaced_by": "01JFACMD000000000000000000"}},
+  {"type": "session.command_failed", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2}},
   {"type": "session.command_typed", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2}},
   {"type": "session.command_expired", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "reason": "timeout"}},
   {"type": "session.answer_sent", "lane": true, "data": {"generation": 2, "key": "Down", "text_bytes": 0, "enter": false}},

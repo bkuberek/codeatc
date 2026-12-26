@@ -200,6 +200,7 @@ func TestAPendingCommandReachesTheRenamedSessionInRealTmux(t *testing.T) {
 	e := newEnv(t)
 	lane := protocol.NewULID()
 	bin, socket, run := realConsoleSocket(t, e, lane)
+	run("respawn-pane", "-k", "-t", "=lab-renamed:", "sh", "-c", "printf '❯ '; while IFS= read -r line; do printf '\033[2J\033[Hsubmitted: %s\n❯ ' \"$line\"; done")
 	e.d = delivery.New(delivery.Config{
 		Home: e.home, Logger: e.host.log, Timing: daemon.Timing{Scale: scale}, Queue: e.queue.run,
 		Lookup: func(name string) (string, bool) { return bin, name == "tmux" },
@@ -210,8 +211,8 @@ func TestAPendingCommandReachesTheRenamedSessionInRealTmux(t *testing.T) {
 	e.applyAll(nil, command(lane, "/compact keep the plan", time.Now().Add(time.Hour)))
 	eventually(t, "the command's report", func() bool { return len(e.typedReports()) == 1 })
 	eventually(t, "the command and its echo in the renamed session's pane", func() bool {
-		// cat echoes the line once Enter submits it, so the text shows twice.
-		return strings.Count(run("capture-pane", "-p", "-t", "=lab-renamed:"), "/compact keep the plan") == 2
+		// A fresh empty prompt follows the submitted command.
+		return strings.Contains(run("capture-pane", "-p", "-t", "=lab-renamed:"), "submitted: /compact keep the plan")
 	})
 	if got := run("capture-pane", "-p", "-t", "=lab-old:"); strings.Contains(got, "/compact") {
 		t.Errorf("the command was typed into the session that holds the old name:\n%s", got)

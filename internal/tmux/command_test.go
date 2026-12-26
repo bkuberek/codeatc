@@ -33,6 +33,9 @@ func TestCommandCLIHelper(_ *testing.T) {
 	overlayMode := os.Getenv("ATC_COMMAND_OVERLAY") == "1"
 	inlineMode := os.Getenv("ATC_COMMAND_INLINE") == "1"
 	overlay := false
+	scenario := os.Getenv("ATC_COMMAND_SCENARIO")
+	slowWaited := false
+	dialog := false
 	if overlayMode {
 		fmt.Print("\x1b[?2004h────\r\n❯ \n────\n? for shortcuts\n")
 	} else {
@@ -104,13 +107,32 @@ func TestCommandCLIHelper(_ *testing.T) {
 			continue
 		}
 		if one[0] == '\r' {
+			if scenario == "ignored" {
+				continue
+			}
+			if dialog {
+				_ = os.WriteFile(os.Getenv("ATC_COMMAND_OUTPUT")+".dialog", []byte("answered"), 0600)
+				continue
+			}
 			data, _ := json.Marshal(string(line))
 			if os.WriteFile(os.Getenv("ATC_COMMAND_OUTPUT"), data, 0600) != nil {
 				os.Exit(4)
 			}
+			if scenario == "delayed-dialog" {
+				// Accept Enter immediately, retain the stale composer while processing,
+				// then open a dialog. Buffered extra Enters would answer this dialog.
+				time.Sleep(800 * time.Millisecond)
+				fmt.Print("\x1b[2J\x1b[HAllow command?\r\n1. Yes\r\n2. No\r\n")
+				dialog = true
+				continue
+			}
 			line = nil
 			redraw()
 		} else {
+			if scenario == "slow" && one[0] == ' ' && !slowWaited {
+				slowWaited = true
+				time.Sleep(400 * time.Millisecond) // Simulate asynchronous instruction absorption.
+			}
 			line = append(line, one[0])
 			if !overlayMode && len(line) >= 100 {
 				if len(line) == 100 {
@@ -301,5 +323,107 @@ func TestEmptyCommandPrompt(t *testing.T) {
 		if got := tmux.EmptyCommandPrompt(tc.screen); got != tc.empty {
 			t.Errorf("%q: %v", tc.screen, got)
 		}
+	}
+}
+
+func TestSendCommandConfirmsSubmissionInRealTmux(t *testing.T) {
+	for _, mode := range []string{"ignored", "delayed-dialog", "slow"} {
+		t.Run(mode, func(t *testing.T) {
+			socket := filepath.Join(t.TempDir(), "tmux.sock")
+			tmuxtest.Own(t, socket)
+			binary, err := os.Executable()
+			if err != nil {
+				t.Fatal(err)
+			}
+			output := filepath.Join(t.TempDir(), "submitted.json")
+			out, err := exec.Command("tmux", "-S", socket, "-f", "/dev/null", "new-session", "-d", "-s", "alpha", "-x", "120", "-y", "24", "env", "ATC_COMMAND_HELPER=1", "ATC_COMMAND_SCENARIO="+mode, "ATC_COMMAND_OUTPUT="+output, binary, "-test.run=^TestCommandCLIHelper$").CombinedOutput()
+			if err != nil {
+				t.Fatalf("tmux: %v %s", err, out)
+			}
+			observer, err := tmux.NewObserver(socket, tmux.Options{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+			defer cancel()
+			screen := func(ctx context.Context) (string, error) { return observer.Screen(ctx, "alpha:0.0") }
+			for {
+				view, err := screen(ctx)
+				if err == nil && tmux.EmptyCommandPrompt(view) {
+					break
+				}
+				if err := ctx.Err(); err != nil {
+					t.Fatal(err)
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+			enters, settledCaptures := 0, 0
+			text := "/compact keep the plan"
+			capture := screen
+			screen = func(ctx context.Context) (string, error) {
+				view, err := capture(ctx)
+				if enters == 0 && strings.Contains(view, text) {
+					settledCaptures++
+				}
+				return view, err
+			}
+			var instructionsAt time.Time
+			dialogSeen := false
+			keys := func(ctx context.Context, keys ...string) error {
+				if len(keys) != 1 || keys[0] != "Enter" {
+					t.Fatalf("unexpected keys %v", keys)
+				}
+				if enters > 0 {
+					t.Fatal("sent another Enter after submission")
+				}
+				if settledCaptures < 2 {
+					t.Fatal("Enter before two settled captures")
+				}
+				if mode == "slow" && time.Since(instructionsAt) < 400*time.Millisecond {
+					t.Fatal("Enter before slow instruction absorption")
+				}
+				enters++
+				return observer.Keys(ctx, "alpha:0.0", keys...)
+			}
+			observe := screen
+			screen = func(ctx context.Context) (string, error) {
+				view, err := observe(ctx)
+				dialogSeen = dialogSeen || strings.Contains(view, "Allow command?")
+				return view, err
+			}
+			err = tmux.SendCommand(ctx, screen, func(ctx context.Context, text string) error {
+				if strings.HasPrefix(text, " ") {
+					instructionsAt = time.Now()
+				}
+				return observer.Type(ctx, "alpha:0.0", text)
+			}, keys, text, 50*time.Millisecond)
+			if enters != 1 {
+				t.Fatalf("enters=%d", enters)
+			}
+			if mode != "slow" && !errors.Is(err, tmux.ErrCommandSubmit) {
+				t.Fatalf("unconfirmed err=%v", err)
+			}
+			if mode == "ignored" {
+				if _, err := os.Stat(output); !os.IsNotExist(err) {
+					t.Fatal("unsubmitted command recorded")
+				}
+				return
+			}
+			if mode == "delayed-dialog" {
+				if !dialogSeen {
+					t.Fatal("delayed dialog never appeared")
+				}
+				if _, err := os.Stat(output + ".dialog"); !os.IsNotExist(err) {
+					t.Fatal("permission dialog received Enter")
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(output)
+			var got string
+			if err != nil || json.Unmarshal(data, &got) != nil || got != text {
+				t.Fatalf("submitted command mismatch: %v", err)
+			}
+		})
 	}
 }

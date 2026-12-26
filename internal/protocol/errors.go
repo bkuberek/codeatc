@@ -55,8 +55,10 @@ const (
 	CodeApprovalRequired = "approval_required"
 	CodeApprovalClosed   = "approval_closed"
 	// CodeBusy refuses atc_command to a worker that is not at its prompt.
-	CodeBusy            = "busy"
-	CodeFeatureDisabled = "feature_disabled"
+	CodeBusy = "busy"
+	// CodeCommandUnconfirmed is a potentially submitted command that must not be retried automatically.
+	CodeCommandUnconfirmed = "command_unconfirmed"
+	CodeFeatureDisabled    = "feature_disabled"
 
 	// Settings (console-api.md, "Settings"): a new time zone once the daily rollup counted days.
 	CodeDaysCounted = "days_counted"
@@ -113,11 +115,12 @@ var statuses = map[string]int{
 	CodeLimitReached:  http.StatusTooManyRequests,
 	CodeUndeliverable: http.StatusConflict,
 
-	CodePaused:           http.StatusConflict,
-	CodeApprovalRequired: http.StatusForbidden,
-	CodeApprovalClosed:   http.StatusConflict,
-	CodeBusy:             http.StatusConflict,
-	CodeFeatureDisabled:  http.StatusConflict,
+	CodePaused:             http.StatusConflict,
+	CodeApprovalRequired:   http.StatusForbidden,
+	CodeApprovalClosed:     http.StatusConflict,
+	CodeBusy:               http.StatusConflict,
+	CodeCommandUnconfirmed: http.StatusConflict,
+	CodeFeatureDisabled:    http.StatusConflict,
 
 	CodeHandleTaken:              http.StatusConflict,
 	CodeLaunchOptionsUnsupported: http.StatusConflict,

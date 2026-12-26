@@ -1031,6 +1031,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.command_queued` | session (the coordinator whose `atc_command` with `when_idle` queued it) | session (the worker) | `command_id`, `command`, `generation`, `instructions_bytes`, `expires_at`, `replaced_command_id` (when it replaced one) |
 | `session.command_replaced` | session (the coordinator whose newer command replaced it) | session (the worker) | `command_id`, `command`, `replaced_by` (the newer command's ID) |
 | `session.command_typed` (atcd) | machine | session (the worker) | `command_id`, `command`, `generation` |
+| `session.command_failed` | machine | session (the worker) | `command_id`, `command`, `generation`; submission was not confirmed; no instructions |
 | `session.command_expired` | system | session (the worker) | `command_id`, `command`, `reason` (`timeout`, `lane_ended`, `generation_changed`) |
 | `session.work_changed` | session (its own `atc_progress`) | session | `item`, `state`, `note_bytes` (the note's size, never its text), `done` and `total` while the session has steps ([work.md](./work.md#atc_progress)) |
 | `session.stopped` (atcd) | machine | session | `mode`, `end_reason`, `exit_code`, `signal` |
