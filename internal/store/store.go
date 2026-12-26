@@ -92,6 +92,9 @@ type Tx struct {
 // multi-statement method in its own transaction; one from a Tx joins the Tx.
 type Queries struct {
 	beats *sync.Map // machine ID to immutable heartbeatState, shared with transactions
+	// pinned holds "<machine ID>/<repository ID>" for each pair known to have a row of its own, so a report that says
+	// a checkout is ready costs no read once its pair is pinned (checkouts.go, PinReadyCheckouts).
+	pinned *sync.Map
 	// settings is the memory copy of the runtime settings, shared with transactions (settings.go).
 	settings *settingsCache
 	// stats holds RolledThrough and the resource ring, in memory and shared with transactions (stats.go, ring.go).
@@ -192,7 +195,7 @@ func Open(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		url:        url,
 		started:    o.now().UnixMilli(),
 		Queries: &Queries{
-			beats: new(sync.Map), settings: new(settingsCache), stats: newStatsState(),
+			beats: new(sync.Map), pinned: new(sync.Map), settings: new(settingsCache), stats: newStatsState(),
 			db: conn{r: pool, d: d, hook: o.hook}, begin: begin, dialect: d,
 			now: o.now, newID: o.newID,
 		},
@@ -340,7 +343,7 @@ func (q *Queries) txQueries(t conn, evLock *bool, depth int) *Queries {
 		evLock = new(bool)
 	}
 	return &Queries{
-		beats: q.beats, settings: q.settings, stats: q.stats, db: t, dialect: q.dialect, now: q.now, newID: q.newID,
+		beats: q.beats, pinned: q.pinned, settings: q.settings, stats: q.stats, db: t, dialect: q.dialect, now: q.now, newID: q.newID,
 		evLock: evLock, inScope: true, depth: depth,
 	}
 }

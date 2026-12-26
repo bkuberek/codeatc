@@ -119,6 +119,9 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -169,6 +172,9 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	}
 
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories DROP COLUMN checkout_path"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Migrate(t.Context()); err != nil {

@@ -179,7 +179,7 @@ func (h *Handler) clone(ctx context.Context, conn *websocket.Conn, item protocol
 		}
 	}
 	h.cfg.Logger.Info("cloning a repository", "project", item.ProjectID, "repository", item.RepositoryID, "path", repo.CheckoutPath)
-	err = checkout.Clone(ctx, checkout.Git{Path: h.cfg.Git, Env: env}, repo.RepoURL, repo.CheckoutPath, progress)
+	err = checkout.Clone(ctx, checkout.Git{Path: h.cfg.Git, Env: env}, repo.RepoURL, repo.CheckoutPath, protocol.RegistryCheckoutPaths(h.host.Projects()), progress)
 	var refusal *checkout.Refusal
 	var failure *checkout.Failure
 	switch {

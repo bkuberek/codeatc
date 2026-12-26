@@ -2,6 +2,17 @@
 -- home-relative (~/...) or absolute, NULL for the default.
 ALTER TABLE repositories ADD COLUMN checkout_path TEXT CHECK (checkout_path LIKE '~/%' OR checkout_path LIKE '/%');
 
+-- A machine's home directory, the last one a report named: a report whose disk part did not finish names none, and
+-- the home stays. Filled from each machine's checkpointed report.
+ALTER TABLE machines ADD COLUMN home TEXT;
+UPDATE machines SET home = (
+  SELECT json_extract(v.value, '$.path')
+  FROM json_each(CASE WHEN json_valid(machines.last_report) THEN machines.last_report ELSE '{}' END, '$.machine.volumes') v
+  WHERE json_type(v.value) = 'object'
+    AND EXISTS (SELECT 1 FROM json_each(v.value, '$.roles') r WHERE r.value = 'home')
+    AND substr(json_extract(v.value, '$.path'), 1, 1) = '/'
+  LIMIT 1);
+
 -- No machine switches paths silently. Before this release a machine without a row took
 -- <home>/development/<owner>/<repo> from the repository URL; from it, such a machine follows the coordinator's
 -- layout. So every pair of a machine and a repository that was used, and has no row, gets one with the path it
@@ -10,12 +21,8 @@ ALTER TABLE repositories ADD COLUMN checkout_path TEXT CHECK (checkout_path LIKE
 -- names one). A pair never used follows the new layout.
 INSERT OR IGNORE INTO repository_checkouts (repository_id, machine_id, path)
 WITH homes AS (
-  SELECT m.id AS machine_id, rtrim(json_extract(v.value, '$.path'), '/') AS home
-  FROM machines m,
-    json_each(CASE WHEN json_valid(m.last_report) THEN m.last_report ELSE '{}' END, '$.machine.volumes') v
-  WHERE m.revoked_at IS NULL AND json_type(v.value) = 'object'
-    AND EXISTS (SELECT 1 FROM json_each(v.value, '$.roles') r WHERE r.value = 'home')
-    AND substr(json_extract(v.value, '$.path'), 1, 1) = '/' AND rtrim(json_extract(v.value, '$.path'), '/') <> ''
+  SELECT m.id AS machine_id, rtrim(m.home, '/') AS home
+  FROM machines m WHERE m.revoked_at IS NULL AND substr(m.home, 1, 1) = '/' AND rtrim(m.home, '/') <> ''
 ),
 dirs AS (
   SELECT s.machine_id, s.project_id, json_extract(s.launch_spec, '$.project.checkout_path') AS dir

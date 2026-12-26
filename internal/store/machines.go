@@ -44,24 +44,35 @@ type Machine struct {
 	CreatedAt          int64           `db:"created_at"`
 	UpdatedAt          int64           `db:"updated_at"`
 	RevokedAt          *int64          `db:"revoked_at"`
+	// HomeDir is the last home directory a report named (migration 0040): a report that names none keeps it.
+	HomeDir *string `db:"home"`
 }
 
 const machineCols = `id, name, credential_digest, credential_issued_at, epoch, protocol, labd_version, os, arch,
   manifest, last_report, reported_at, last_beat_at, reachable, capacity_available, allow_workers,
-  worker_cap, desired_rev, events_high_water, created_at, updated_at, revoked_at`
+  worker_cap, desired_rev, events_high_water, created_at, updated_at, revoked_at, home`
 
 // Revoked reports whether the machine was revoked.
 func (m Machine) Revoked() bool { return m.RevokedAt != nil }
 
-// Home is the path of the machine's home volume in its last resource report, or "" before it reported one. Default
-// checkout paths and worktrees are placed below it.
+// Home is the machine's home directory: the last one a report named (HomeDir), or "" before any did. A report whose
+// disk part did not finish names none, and the home stays (data-model.md, "Checkout paths"). Default checkout paths
+// and worktrees are placed below it.
 func (m Machine) Home() string {
+	if m.HomeDir != nil && *m.HomeDir != "" {
+		return *m.HomeDir
+	}
+	return reportHome(m.LastReport)
+}
+
+// reportHome is the path of the home volume of a resource report, or "" when it names none.
+func reportHome(report json.RawMessage) string {
 	var parsed struct {
 		Machine struct {
 			Volumes []protocol.Volume `json:"volumes"`
 		} `json:"machine"`
 	}
-	if len(m.LastReport) == 0 || json.Unmarshal(m.LastReport, &parsed) != nil {
+	if len(report) == 0 || json.Unmarshal(report, &parsed) != nil {
 		return ""
 	}
 	for _, v := range parsed.Machine.Volumes {
@@ -492,14 +503,10 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 	}
 	now := s.nowMs()
 	// A report that names another home than the one the machine has moves every machine's checkout paths, which
-	// the registry holds (data-model.md, "Checkout paths"), so it is written at once.
-	homeMoved := func(m Machine) bool {
-		if len(h.Report) == 0 {
-			return false
-		}
-		next := Machine{LastReport: h.Report}.Home()
-		return next != "" && next != m.Home()
-	}
+	// the registry holds (data-model.md, "Checkout paths"), so it is written at once. A report that names none keeps
+	// the home the machine has.
+	nextHome := reportHome(h.Report)
+	homeMoved := func(m Machine) bool { return nextHome != "" && nextHome != m.Home() }
 	needsWrite := func(m Machine) bool {
 		return homeMoved(m) || !m.Reachable || m.LastBeatAt == nil || now-*m.LastBeatAt > heartbeatCheckpoint.Milliseconds() ||
 			(h.CapacityAvailable != nil && *h.CapacityAvailable != m.CapacityAvailable)
@@ -535,9 +542,9 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 			}
 			res.Machine, err = queryOne[Machine](ctx, q.db, `
 UPDATE machines SET last_beat_at = $2, reachable = true, updated_at = $2,
-  last_report = $3, reported_at = $4, capacity_available = $5,
+  last_report = $3, reported_at = $4, capacity_available = $5, home = coalesce($6, home),
   desired_rev = CASE WHEN capacity_available <> $5 THEN nextval('desired_rev_seq') ELSE desired_rev END
-WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m.ReportedAt, m.CapacityAvailable)
+WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m.ReportedAt, m.CapacityAvailable, nullString(nextHome))
 			if err != nil {
 				return fmt.Errorf("store: record heartbeat: %w", err)
 			}

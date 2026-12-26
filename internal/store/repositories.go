@@ -343,6 +343,7 @@ func (q *Queries) DeleteRepositoryCheckout(ctx context.Context, repositoryID, ma
 		if err != nil {
 			return fmt.Errorf("store: delete repository checkout: %w", mapErr(err))
 		}
+		q.pinned.Delete(pinKey(machineID, repositoryID))
 		if tag.RowsAffected() == 0 {
 			return nil
 		}

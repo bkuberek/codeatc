@@ -92,17 +92,17 @@ func TestCheck(t *testing.T) {
 		other:                         protocol.CheckoutDifferentRemote,
 		noRemote:                      protocol.CheckoutDifferentRemote,
 	} {
-		if got := checkout.Check(ctx, g, remote, path); got != want {
+		if got := checkout.Check(ctx, g, remote, path, nil); got != want {
 			t.Errorf("Check(%s) = %s, want %s", filepath.Base(path), got, want)
 		}
 	}
 	// The same repository by another form of its URL.
 	run(t, g, ready, "remote", "set-url", "origin", "https://github.com/Example/Acme.git")
-	if got := checkout.Check(ctx, g, "git@github.com:example/acme.git", ready); got != protocol.CheckoutReady {
+	if got := checkout.Check(ctx, g, "git@github.com:example/acme.git", ready, nil); got != protocol.CheckoutReady {
 		t.Errorf("Check by another URL form = %s", got)
 	}
 	// Git that cannot run is unknown.
-	if got := checkout.Check(ctx, checkout.Git{Path: filepath.Join(dir, "no-git"), Env: g.Env}, remote, ready); got != protocol.CheckoutUnknown {
+	if got := checkout.Check(ctx, checkout.Git{Path: filepath.Join(dir, "no-git"), Env: g.Env}, remote, ready, nil); got != protocol.CheckoutUnknown {
 		t.Errorf("Check without git = %s", got)
 	}
 }
@@ -116,10 +116,10 @@ func TestClone(t *testing.T) {
 	// Into a path that does not exist, its parents made.
 	path := filepath.Join(dir, "development", "example", "acme")
 	var phases []string
-	if err := checkout.Clone(ctx, g, remote, path, func(phase string, _ int) { phases = append(phases, phase) }); err != nil {
+	if err := checkout.Clone(ctx, g, remote, path, nil, func(phase string, _ int) { phases = append(phases, phase) }); err != nil {
 		t.Fatal(err)
 	}
-	if got := checkout.Check(ctx, g, remote, path); got != protocol.CheckoutReady {
+	if got := checkout.Check(ctx, g, remote, path, nil); got != protocol.CheckoutReady {
 		t.Fatalf("after the clone: %s", got)
 	}
 	// Into an empty directory.
@@ -127,24 +127,24 @@ func TestClone(t *testing.T) {
 	if err := os.Mkdir(empty, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkout.Clone(ctx, g, remote, empty, nil); err != nil {
+	if err := checkout.Clone(ctx, g, remote, empty, nil, nil); err != nil {
 		t.Fatalf("into an empty directory: %v", err)
 	}
 
 	// Never into a path that holds something.
 	var refusal *checkout.Refusal
-	if err := checkout.Clone(ctx, g, remote, path, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonExists {
+	if err := checkout.Clone(ctx, g, remote, path, nil, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonExists {
 		t.Fatalf("into an existing checkout: %v", err)
 	}
 	file := filepath.Join(dir, "file")
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkout.Clone(ctx, g, remote, file, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonExists {
+	if err := checkout.Clone(ctx, g, remote, file, nil, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonExists {
 		t.Fatalf("onto a file: %v", err)
 	}
 	// Never with credentials in the URL.
-	if err := checkout.Clone(ctx, g, "https://user:secret@example.invalid/example/acme.git", filepath.Join(dir, "c"), nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonCredentialsInURL {
+	if err := checkout.Clone(ctx, g, "https://user:secret@example.invalid/example/acme.git", filepath.Join(dir, "c"), nil, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonCredentialsInURL {
 		t.Fatalf("with credentials: %v", err)
 	}
 	// Never while another clone writes the path.
@@ -153,7 +153,7 @@ func TestClone(t *testing.T) {
 	if !ok {
 		t.Fatal("TryLock")
 	}
-	if err := checkout.Clone(ctx, g, remote, busy, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonBusy {
+	if err := checkout.Clone(ctx, g, remote, busy, nil, nil); !errors.As(err, &refusal) || refusal.Reason != protocol.CloneReasonBusy {
 		t.Fatalf("while busy: %v", err)
 	}
 	unlock()
@@ -161,7 +161,7 @@ func TestClone(t *testing.T) {
 	// A failed clone leaves nothing behind, and an empty directory empty.
 	var failure *checkout.Failure
 	gone := filepath.Join(dir, "gone", "acme")
-	if err := checkout.Clone(ctx, g, filepath.Join(dir, "no-such.git"), gone, nil); !errors.As(err, &failure) || failure.Reason != protocol.CloneReasonGitFailed {
+	if err := checkout.Clone(ctx, g, filepath.Join(dir, "no-such.git"), gone, nil, nil); !errors.As(err, &failure) || failure.Reason != protocol.CloneReasonGitFailed {
 		t.Fatalf("from a missing remote: %v", err)
 	}
 	if _, err := os.Stat(gone); !errors.Is(err, os.ErrNotExist) {
@@ -174,7 +174,7 @@ func TestClone(t *testing.T) {
 	if err := os.Mkdir(keep, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := checkout.Clone(ctx, g, filepath.Join(dir, "no-such.git"), keep, nil); !errors.As(err, &failure) {
+	if err := checkout.Clone(ctx, g, filepath.Join(dir, "no-such.git"), keep, nil, nil); !errors.As(err, &failure) {
 		t.Fatalf("into an empty directory from a missing remote: %v", err)
 	}
 	if entries, err := os.ReadDir(keep); err != nil || len(entries) != 0 {

@@ -17,14 +17,14 @@
   // What each state means, for the badge's title.
   var STATE_HELP = {
     ready: 'The path holds a checkout of this repository.',
-    missing: 'Nothing is at the path yet: Clone here, or a launch, clones it.',
+    missing: 'Nothing is at the path yet, or only other checkouts of the projects: Clone here, or a launch, clones it.',
     not_repository: 'The path holds something that is not a checkout of its own: move it, or set another path.',
     different_remote: 'The path holds a checkout of another repository: no remote names this one.',
     unknown: 'The machine has not reported this path yet.',
   };
 
   var REASONS = {
-    exists: 'The path already holds something: only a missing path or an empty directory is cloned into.',
+    exists: 'The path already holds something: a clone goes only where nothing is, or around other checkouts of the projects.',
     not_registered: 'The machine has no path for this repository yet. Try again in a moment.',
     credentials_in_url: 'The repository URL carries a user or password. Use an SSH URL, or the machine’s Git credential helper.',
     busy: 'Another clone of this path is running on the machine.',
@@ -95,7 +95,10 @@
     else return 'Start the path with ~/ (below each machine’s home) or / (the same absolute path everywhere).';
     if (!rel) return 'Name a directory, not the home directory or /.';
     if (rel.split('/').some(function (s) { return s === '' || s === '.' || s === '..'; })) return 'Use a clean path: no empty, . or .. part and no trailing slash.';
-    if (p.indexOf('~/') === 0 && (rel === 'development/.worktrees' || rel.indexOf('development/.worktrees/') === 0)) return 'The worktree root ~/development/.worktrees holds worktrees, not checkouts.';
+    var segs = rel.split('/');
+    for (var i = 1; i < segs.length; i++) {
+      if (segs[i] === '.worktrees' && segs[i - 1] === 'development') return 'The worktree root ~/development/.worktrees holds worktrees, not checkouts.';
+    }
     return '';
   }
 

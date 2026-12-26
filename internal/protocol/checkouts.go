@@ -114,8 +114,9 @@ func RepositoryPath(repoURL string) string {
 	return strings.ToLower(p)
 }
 
-// URLHasCredentials says whether a repository URL carries a credential: a user or password over HTTP or HTTPS, or a
-// password over any scheme. An scp-style URL (git@host:owner/repo) carries a user name only, which is no secret.
+// URLHasCredentials says whether a repository URL may carry a credential: a user or password over HTTP or HTTPS
+// (git+https and the like included), a password over any scheme, or a query string, where tokens travel
+// (?private_token=...). An scp-style URL (git@host:owner/repo) carries a user name only, which is no secret.
 func URLHasCredentials(repoURL string) bool {
 	p := strings.TrimSpace(repoURL)
 	if !strings.Contains(p, "://") {
@@ -125,6 +126,9 @@ func URLHasCredentials(repoURL string) bool {
 	if err != nil {
 		return true // unparseable: assume the worst
 	}
+	if u.RawQuery != "" || u.ForceQuery {
+		return true
+	}
 	if u.User == nil {
 		return false
 	}
@@ -132,6 +136,9 @@ func URLHasCredentials(repoURL string) bool {
 		return true
 	}
 	scheme := strings.ToLower(u.Scheme)
+	if i := strings.LastIndex(scheme, "+"); i >= 0 {
+		scheme = scheme[i+1:]
+	}
 	return scheme == "http" || scheme == "https"
 }
 
@@ -192,4 +199,18 @@ func (r CloneResult) Validate() error {
 		return errors.New("message is at most 200 characters")
 	}
 	return nil
+}
+
+// RegistryCheckoutPaths is every repository's checkout path in a project registry: the checkouts that may sit inside
+// another one's path, as a workspace holds its parts.
+func RegistryCheckoutPaths(projects []ProjectRef) []string {
+	var out []string
+	for _, p := range projects {
+		for _, r := range p.Repositories {
+			if r.CheckoutPath != "" {
+				out = append(out, r.CheckoutPath)
+			}
+		}
+	}
+	return out
 }

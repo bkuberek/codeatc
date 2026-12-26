@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
@@ -19,6 +20,7 @@ func TestValidateCheckoutPath(t *testing.T) {
 	for _, bad := range []string{
 		"", "/", "~", "~/", "relative/acme", "~user/acme", "~/development//acme", "~/development/acme/", "~/./acme",
 		"/srv/../etc", "~/development/.worktrees", "~/development/.worktrees/acme/docs/01J", "/srv/a\nb",
+		"/home/user/development/.worktrees", "/Users/user/development/.worktrees/acme/docs",
 		"/" + strings.Repeat("a", store.MaxCheckoutPathBytes),
 	} {
 		if err := store.ValidateCheckoutPath(bad); !errors.Is(err, store.ErrInvalid) {
@@ -315,6 +317,9 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	alpha := f.machine(t, "alpha")
 	open, err := f.OpenMachineSession(f.ctx, alpha.ID, store.SessionOpen{Protocol: 1, LabdVersion: "0.1.0"})
@@ -364,6 +369,10 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 		State: store.StateIdle, PID: &pid, ProcessStartedAt: &started, CWD: "/home/user/development/example/acme-docs/sub"}); err != nil {
 		t.Fatal(err)
 	}
+	// An older console pinned nothing at launch: this release's store did, so its rows go before the migration runs.
+	if err := st.RawExec(t.Context(), "DELETE FROM repository_checkouts"); err != nil {
+		t.Fatal(err)
+	}
 	if err := f.SetRepositoryCheckout(f.ctx, repo("pinned").ID, alpha.ID, "/srv/pinned", owner); err != nil {
 		t.Fatal(err)
 	}
@@ -386,6 +395,9 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories DROP COLUMN checkout_path"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -436,5 +448,301 @@ func TestMigration0040PinsTheCheckoutsInUse(t *testing.T) {
 	// The table refuses a path that is neither home-relative nor absolute.
 	if err := st.RawExec(t.Context(), "UPDATE repositories SET checkout_path = 'relative/acme'"); err == nil {
 		t.Fatal("the CHECK took a relative path")
+	}
+}
+
+// A report whose disk part did not finish names no home: the machine keeps its last one, so neither its own paths
+// nor the layout it gives others fall back to the URL default, and no machine's revision moves.
+func TestAReportWithoutAHomeKeepsTheLastOne(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.reportHome(t, f.machine(t, "alpha"), "/home/user")
+	beta := f.reportHome(t, f.machine(t, "beta"), "/Users/user")
+	p, home, _, _ := workspaceProject(t, f)
+	if err := f.SetRepositoryCheckout(f.ctx, home.ID, alpha.ID, "/home/user/development/acme", owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{CoordinatorMachineID: &alpha.ID}, owner); err != nil {
+		t.Fatal(err)
+	}
+	before, err := f.GetMachine(f.ctx, beta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// alpha's next session opens and reports no volume at all.
+	open, err := f.OpenMachineSession(f.ctx, alpha.ID, store.SessionOpen{Protocol: 1, LabdVersion: "0.1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare, _ := json.Marshal(map[string]any{"machine": map[string]any{"volumes": []any{}}})
+	res, err := f.RecordHeartbeat(f.ctx, alpha.ID, store.Heartbeat{Epoch: open.Epoch, Report: bare, CapacityAvailable: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Machine.Home() != "/home/user" {
+		t.Fatalf("alpha's home after a report with none = %q", res.Machine.Home())
+	}
+	stored, err := f.GetMachine(f.ctx, alpha.ID)
+	if err != nil || stored.Home() != "/home/user" {
+		t.Fatalf("alpha's stored home = %q, %v", stored.Home(), err)
+	}
+	after, err := f.GetMachine(f.ctx, beta.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.DesiredRev != before.DesiredRev {
+		t.Fatalf("a report with no home moved beta: %d -> %d", before.DesiredRev, after.DesiredRev)
+	}
+	if got := f.checkoutOn(t, home, beta); got != "/Users/user/development/acme" {
+		t.Fatalf("beta follows alpha's layout = %q", got)
+	}
+}
+
+// reportCheckouts gives the machine a report with its home and the checkouts, as atcd sends it.
+func (f *fixture) reportCheckouts(t *testing.T, m store.Machine, home string, checked ...protocol.CheckoutStatus) store.Machine {
+	t.Helper()
+	open, err := f.OpenMachineSession(f.ctx, m.ID, store.SessionOpen{Protocol: 1, LabdVersion: "0.1.0"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report, _ := json.Marshal(map[string]any{
+		"machine":   map[string]any{"volumes": []map[string]any{{"path": home, "roles": []string{"home"}, "free_bytes": 1, "total_bytes": 2}}},
+		"checkouts": checked,
+	})
+	res, err := f.RecordHeartbeat(f.ctx, m.ID, store.Heartbeat{Epoch: open.Epoch, Report: report, CapacityAvailable: ptr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res.Machine
+}
+
+// The first use of a checkout pins it to the machine: a launch into it, or a report that says it is ready there. A
+// later change of the coordinator's layout moves only the machines that never used it.
+func TestTheFirstUseOfACheckoutPinsIt(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.reportHome(t, f.machine(t, "alpha"), "/home/user")
+	beta := f.reportHome(t, f.machine(t, "beta"), "/Users/user")
+	gamma := f.reportHome(t, f.machine(t, "gamma"), "/home/user")
+	delta := f.reportHome(t, f.machine(t, "delta"), "/var/home/user")
+	p, home, docs, _ := workspaceProject(t, f)
+	for r, path := range map[string]string{home.ID: "/home/user/development/acme", docs.ID: "/home/user/development/acme/docs"} {
+		if err := f.SetRepositoryCheckout(f.ctx, r, alpha.ID, path, owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{CoordinatorMachineID: &alpha.ID}, owner); err != nil {
+		t.Fatal(err)
+	}
+	launch := func(m store.Machine, item map[string]any) {
+		t.Helper()
+		spec, _ := json.Marshal(item)
+		if _, _, err := f.CreateLaunch(f.ctx, store.LaunchRequest{LaunchID: f.NewID(), MachineID: m.ID, ProjectID: p.ID,
+			Provider: store.ProviderCodex, Role: store.RoleWorker, Spec: spec, RequestedBy: store.OwnerActor(owner)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// beta launches into the workspace: pinned. A directory launch on gamma pins nothing.
+	launch(beta, map[string]any{"mode": "checkout", "project": map[string]any{"id": p.ID, "repository": "acme", "checkout_path": "/Users/user/development/acme"}})
+	launch(gamma, map[string]any{"mode": "directory", "directory": "/srv/elsewhere", "project": map[string]any{"id": p.ID, "repository": "acme", "checkout_path": "/home/user/development/acme"}})
+	// gamma reports docs ready where it resolves now: pinned. delta reports docs ready at a path it no longer
+	// resolves to (an older registry): not pinned.
+	gamma = f.reportCheckouts(t, gamma, "/home/user", protocol.CheckoutStatus{ProjectID: p.ID, RepositoryID: docs.ID,
+		Path: "/home/user/development/acme/docs", State: protocol.CheckoutReady})
+	if err := f.PinReadyCheckouts(f.ctx, gamma); err != nil {
+		t.Fatal(err)
+	}
+	delta = f.reportCheckouts(t, delta, "/var/home/user", protocol.CheckoutStatus{ProjectID: p.ID, RepositoryID: docs.ID,
+		Path: "/var/home/user/development/example/acme-docs", State: protocol.CheckoutReady})
+	if err := f.PinReadyCheckouts(f.ctx, delta); err != nil {
+		t.Fatal(err)
+	}
+	// A second report of the same pair reads nothing more and changes nothing.
+	if err := f.PinReadyCheckouts(f.ctx, gamma); err != nil {
+		t.Fatal(err)
+	}
+
+	rowsOf := func(m store.Machine) map[string]string {
+		t.Helper()
+		rows, err := f.MachineCheckoutRows(f.ctx, m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if got := rowsOf(beta); len(got) != 1 || got[home.ID] != "/Users/user/development/acme" {
+		t.Fatalf("beta's rows = %v", got)
+	}
+	if got := rowsOf(gamma); len(got) != 1 || got[docs.ID] != "/home/user/development/acme/docs" {
+		t.Fatalf("gamma's rows = %v", got)
+	}
+	if got := rowsOf(delta); len(got) != 0 {
+		t.Fatalf("delta's rows = %v", got)
+	}
+	pins, err := f.EventsOfType(f.ctx, "project.updated", 0, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pinned := 0
+	for _, e := range pins {
+		var data struct {
+			Checkout struct {
+				Pinned bool `json:"pinned"`
+			} `json:"checkout"`
+		}
+		if json.Unmarshal(e.Data, &data) == nil && data.Checkout.Pinned {
+			pinned++
+		}
+	}
+	if pinned != 2 {
+		t.Fatalf("%d pin events, want 2", pinned)
+	}
+
+	// The coordinator moves to delta, whose layout is elsewhere: beta and gamma keep what they use; alpha keeps its rows.
+	if err := f.SetRepositoryCheckout(f.ctx, home.ID, delta.ID, "/var/home/user/work/acme", owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateProject(f.ctx, p.ID, store.ProjectUpdate{CoordinatorMachineID: &delta.ID}, owner); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		r    store.Repository
+		m    store.Machine
+		want string
+	}{
+		{home, beta, "/Users/user/development/acme"},
+		{docs, gamma, "/home/user/development/acme/docs"},
+		{home, gamma, "/home/user/work/acme"}, // never used on gamma: the new layout
+	} {
+		if got := f.checkoutOn(t, c.r, c.m); got != c.want {
+			t.Errorf("%s on %s = %q, want %q", c.r.Slug, c.m.Name, got, c.want)
+		}
+	}
+}
+
+// before0040 is a store migrated up to the migration before 0040, with the columns 0040 adds made for a moment so
+// this release's store can write the fixtures; after0040 drops them and runs the rest.
+func before0040(t *testing.T) *fixture {
+	t.Helper()
+	clock := storetest.NewClock(t0)
+	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
+	migrations, err := store.EmbeddedMigrations()
+	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
+		migrations, err = store.EmbeddedSQLiteMigrations()
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	split := -1
+	for i, m := range migrations {
+		if m.Version() == 40 {
+			split = i
+		}
+	}
+	if split < 0 {
+		t.Fatal("migration 0040 missing")
+	}
+	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{"ALTER TABLE repositories ADD COLUMN checkout_path TEXT", "ALTER TABLE machines ADD COLUMN home TEXT"} {
+		if err := st.RawExec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return &fixture{Store: st, clock: clock, ctx: t.Context()}
+}
+
+func (f *fixture) after0040(t *testing.T) {
+	t.Helper()
+	// An older console pinned nothing at launch and had no home column: this release's store did, so both go.
+	for _, q := range []string{"DELETE FROM repository_checkouts", "ALTER TABLE repositories DROP COLUMN checkout_path", "ALTER TABLE machines DROP COLUMN home"} {
+		if err := f.RawExec(t.Context(), q); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := f.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Migration 0040 on a macOS home, with one repository in two projects, a revoked machine and a session in a worktree.
+func TestMigration0040AcrossHomesProjectsAndWorktrees(t *testing.T) {
+	f := before0040(t)
+	report := func(m store.Machine, volumes ...map[string]any) {
+		t.Helper()
+		open, err := f.OpenMachineSession(f.ctx, m.ID, store.SessionOpen{Protocol: 1, LabdVersion: "0.1.0"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw, _ := json.Marshal(map[string]any{"machine": map[string]any{"volumes": volumes}})
+		if _, err := f.RecordHeartbeat(f.ctx, m.ID, store.Heartbeat{Epoch: open.Epoch, Report: raw, CapacityAvailable: ptr(true)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	vol := func(path string, roles ...string) map[string]any {
+		return map[string]any{"path": path, "roles": roles, "free_bytes": 1, "total_bytes": 2}
+	}
+	alpha, mac, gone, delta := f.machine(t, "alpha"), f.machine(t, "beta"), f.machine(t, "gamma"), f.machine(t, "delta")
+	report(alpha, vol("/home/user", "home"), vol("/home/user/development/example/acme", "projects"))
+	report(mac, vol("/Users/user", "home"))
+	report(gone, vol("/home/user", "home"))
+	report(delta, vol("/var/home/user", "home"))
+	project := func(slug string) (store.Project, store.Repository) {
+		p, err := f.CreateProject(f.ctx, store.NewProject{Slug: slug, Name: slug,
+			Repositories: []store.NewRepository{{Slug: "acme", RepoURL: "git@github.com:example/acme.git"}}}, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, err := f.FindRepository(f.ctx, p.ID, "acme")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p, r
+	}
+	first, firstRepo := project("first")
+	_, secondRepo := project("second")
+	launch := func(m store.Machine, path string) {
+		t.Helper()
+		spec, _ := json.Marshal(map[string]any{"project": map[string]any{"id": first.ID, "repository": "acme", "checkout_path": path}})
+		if _, _, err := f.CreateLaunch(f.ctx, store.LaunchRequest{LaunchID: f.NewID(), MachineID: m.ID, ProjectID: first.ID,
+			Provider: store.ProviderCodex, Role: store.RoleWorker, Spec: spec, RequestedBy: store.OwnerActor(owner)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	launch(mac, "/Users/user/development/example/acme")
+	launch(gone, "/home/user/development/example/acme")
+	if err := f.RevokeMachine(f.ctx, gone.ID, owner); err != nil {
+		t.Fatal(err)
+	}
+	pid, started := 7200, f.ms()
+	if _, _, err := f.DiscoverSession(f.ctx, store.Discovered{MachineID: delta.ID, ProjectID: first.ID, Provider: store.ProviderClaude,
+		State: store.StateIdle, PID: &pid, ProcessStartedAt: &started, CWD: "/var/home/user/development/.worktrees/first/acme/01JTEST"}); err != nil {
+		t.Fatal(err)
+	}
+	f.after0040(t)
+
+	rows := map[string]map[string]string{}
+	for _, m := range []store.Machine{alpha, mac, gone, delta} {
+		got, err := f.MachineCheckoutRows(t.Context(), m.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows[m.Name] = got
+	}
+	// A report's projects volume names no project: the repository of each project at that path is pinned.
+	if got := rows["alpha"]; len(got) != 2 || got[firstRepo.ID] != "/home/user/development/example/acme" || got[secondRepo.ID] != "/home/user/development/example/acme" {
+		t.Errorf("alpha's rows = %v", got)
+	}
+	// A launch on a macOS home; the session's project names one repository.
+	if got := rows["beta"]; len(got) != 1 || got[firstRepo.ID] != "/Users/user/development/example/acme" {
+		t.Errorf("beta's rows = %v", got)
+	}
+	// A revoked machine, and a session in a worktree, are no evidence.
+	if len(rows["gamma"]) != 0 || len(rows["delta"]) != 0 {
+		t.Errorf("gamma's rows = %v, delta's = %v", rows["gamma"], rows["delta"])
+	}
+	// The home column is filled from each machine's report.
+	m, err := f.GetMachine(t.Context(), mac.ID)
+	if err != nil || m.HomeDir == nil || *m.HomeDir != "/Users/user" {
+		t.Errorf("beta's home after 0040 = %v, %v", m.HomeDir, err)
 	}
 }

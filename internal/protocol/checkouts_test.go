@@ -25,13 +25,17 @@ func TestRepositoryPath(t *testing.T) {
 
 func TestURLHasCredentials(t *testing.T) {
 	for in, want := range map[string]bool{
-		"git@github.com:example/acme.git":             false,
-		"ssh://git@github.com/example/acme.git":       false,
-		"https://github.com/example/acme.git":         false,
-		"https://token@github.com/example/acme.git":   true,
-		"https://user:secret@github.com/example/acme": true,
-		"ssh://git:secret@github.com/example/acme":    true,
-		"/srv/git/acme.git":                           false,
+		"git@github.com:example/acme.git":                       false,
+		"ssh://git@github.com/example/acme.git":                 false,
+		"https://github.com/example/acme.git":                   false,
+		"https://token@github.com/example/acme.git":             true,
+		"https://user:secret@github.com/example/acme":           true,
+		"ssh://git:secret@github.com/example/acme":              true,
+		"/srv/git/acme.git":                                     false,
+		"git+https://token@github.com/example/acme":             true,
+		"https://github.com/example/acme.git?private_token=abc": true,
+		"https://github.com/example/acme.git?":                  true,
+		"git+ssh://git@github.com/example/acme.git":             false,
 	} {
 		if got := protocol.URLHasCredentials(in); got != want {
 			t.Errorf("URLHasCredentials(%q) = %v, want %v", in, got, want)

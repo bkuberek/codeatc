@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -407,6 +408,15 @@ func TestRepositoryCheckoutPathRoute(t *testing.T) {
 		if status, body := r.do(http.MethodPatch, repoPath, map[string]any{"checkout_path": bad}); status != http.StatusBadRequest {
 			t.Errorf("patch %q = %d %s", bad, status, body)
 		}
+	}
+	// A valid checkout_path never lets another field through unchecked.
+	if status, body := r.do(http.MethodPatch, repoPath, map[string]any{"checkout_path": "~/work/acme", "repo_url": "not-a-url"}); status != http.StatusBadRequest ||
+		!strings.Contains(body, "repo_url") {
+		t.Errorf("patch with a bad repo_url = %d %s", status, body)
+	}
+	if status, body := r.do(http.MethodPost, "/v1/projects/acme/repositories", map[string]any{"checkout_path": "~/work/tools", "repo_url": "not-a-url"}); status != http.StatusBadRequest ||
+		!strings.Contains(body, "repo_url") {
+		t.Errorf("post with a bad repo_url = %d %s", status, body)
 	}
 	if status, body := r.do(http.MethodPatch, repoPath, map[string]any{"checkout_path": nil}); status != http.StatusOK {
 		t.Fatalf("clear = %d %s", status, body)

@@ -2,6 +2,16 @@
 -- home-relative (~/...) or absolute, NULL for the default.
 ALTER TABLE repositories ADD COLUMN checkout_path TEXT CHECK (checkout_path LIKE '~/%' OR checkout_path LIKE '/%');
 
+-- A machine's home directory, the last one a report named: a report whose disk part did not finish names none, and
+-- the home stays. Filled from each machine's checkpointed report.
+ALTER TABLE machines ADD COLUMN home TEXT;
+UPDATE machines SET home = (
+  SELECT v->>'path'
+  FROM jsonb_array_elements(CASE WHEN jsonb_typeof(last_report->'machine'->'volumes') = 'array'
+    THEN last_report->'machine'->'volumes' ELSE '[]'::jsonb END) v
+  WHERE v->'roles' @> '"home"'::jsonb AND v->>'path' LIKE '/%'
+  LIMIT 1);
+
 -- No machine switches paths silently. Before this release a machine without a row took
 -- <home>/development/<owner>/<repo> from the repository URL; from it, such a machine follows the coordinator's
 -- layout. So every pair of a machine and a repository that was used, and has no row, gets one with the path it
@@ -9,11 +19,8 @@ ALTER TABLE repositories ADD COLUMN checkout_path TEXT CHECK (checkout_path LIKE
 -- shows a directory, and the directory is that path for one of the repositories (of the session's project, when it
 -- names one). A pair never used follows the new layout.
 WITH homes AS (
-  SELECT m.id AS machine_id, rtrim(v->>'path', '/') AS home
-  FROM machines m,
-    jsonb_array_elements(CASE WHEN jsonb_typeof(m.last_report->'machine'->'volumes') = 'array'
-      THEN m.last_report->'machine'->'volumes' ELSE '[]'::jsonb END) v
-  WHERE m.revoked_at IS NULL AND v->'roles' @> '"home"'::jsonb AND v->>'path' LIKE '/%' AND rtrim(v->>'path', '/') <> ''
+  SELECT m.id AS machine_id, rtrim(m.home, '/') AS home
+  FROM machines m WHERE m.revoked_at IS NULL AND m.home LIKE '/%' AND rtrim(m.home, '/') <> ''
 ),
 dirs AS (
   SELECT s.machine_id, s.project_id, s.launch_spec->'project'->>'checkout_path' AS dir

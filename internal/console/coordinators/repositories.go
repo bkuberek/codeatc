@@ -48,8 +48,14 @@ func (o *optionalString) UnmarshalJSON(data []byte) error {
 	return json.Unmarshal(data, &o.Value)
 }
 
-// check refuses values the table would refuse, with a message the owner can act on.
+// check refuses values the table would refuse, with a message the owner can act on. Each field is checked on its
+// own, so a valid one never hides another.
 func (in repositoryInput) check() error {
+	if in.CheckoutPath.Set && strings.TrimSpace(in.CheckoutPath.Value) != "" {
+		if err := store.ValidateCheckoutPath(strings.TrimSpace(in.CheckoutPath.Value)); err != nil {
+			return protocol.Invalid("checkout_path: %s", strings.TrimPrefix(err.Error(), "invalid: "))
+		}
+	}
 	switch {
 	case in.Slug != nil && !store.ValidSlug(*in.Slug):
 		return protocol.Invalid("a repository's slug is lowercase letters, digits and hyphens, up to 63 characters")
@@ -57,10 +63,6 @@ func (in repositoryInput) check() error {
 		return protocol.Invalid("a repository's name is not empty")
 	case in.DefaultBranch != nil && strings.TrimSpace(*in.DefaultBranch) == "":
 		return protocol.Invalid("default_branch is not empty")
-	case in.CheckoutPath.Set && strings.TrimSpace(in.CheckoutPath.Value) != "":
-		if err := store.ValidateCheckoutPath(strings.TrimSpace(in.CheckoutPath.Value)); err != nil {
-			return protocol.Invalid("checkout_path: %s", strings.TrimPrefix(err.Error(), "invalid: "))
-		}
 	case in.RepoURL != nil:
 		if _, err := store.DefaultCheckoutPath(*in.RepoURL); err != nil {
 			return protocol.Invalid("repo_url is a Git URL with an owner and a repository")

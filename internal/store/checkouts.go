@@ -57,13 +57,15 @@ func ValidateCheckoutPath(p string) error {
 	if rel == "" {
 		return invalid("a checkout path is not the home directory or /")
 	}
-	for _, seg := range strings.Split(rel, "/") {
+	segs := strings.Split(rel, "/")
+	for i, seg := range segs {
 		if seg == "" || seg == "." || seg == ".." {
 			return invalid("a checkout path is clean: no empty, . or .. segment and no trailing slash")
 		}
-	}
-	if home && (rel == "development/.worktrees" || strings.HasPrefix(rel, "development/.worktrees/")) {
-		return invalid("a checkout path is not inside the worktree root ~/development/.worktrees")
+		// The worktree root ~/development/.worktrees, below the home or written out from it (/home/user/...).
+		if seg == ".worktrees" && i > 0 && segs[i-1] == "development" {
+			return invalid("a checkout path is not inside the worktree root ~/development/.worktrees")
+		}
 	}
 	return nil
 }
@@ -310,4 +312,117 @@ FROM repositories r JOIN projects p ON p.id = r.project_id WHERE p.archived_at I
 		out[r.ID] = r
 	}
 	return out, nil
+}
+
+func pinKey(machineID, repositoryID string) string { return machineID + "/" + repositoryID }
+
+// pinCheckout gives a machine a row of its own for a repository, at path, when it has none: the first use of a
+// checkout pins it, so a later change of the coordinator's layout never moves a checkout in use (data-model.md,
+// "Checkout paths"). It writes project.updated as the console when it pins, and moves no machine's revision: the
+// path is the one the machine resolves to already. It answers whether it wrote a row.
+func (q *Queries) pinCheckout(ctx context.Context, repositoryID, machineID, path string) (bool, error) {
+	if !strings.HasPrefix(path, "/") || ValidateCheckoutPath(path) != nil {
+		return false, nil
+	}
+	tag, err := q.db.Exec(ctx, `
+INSERT INTO repository_checkouts (repository_id, machine_id, path)
+SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM repositories WHERE id = $1)
+  AND EXISTS (SELECT 1 FROM machines WHERE id = $2 AND revoked_at IS NULL)
+ON CONFLICT (repository_id, machine_id) DO NOTHING`, repositoryID, machineID, path)
+	if err != nil {
+		return false, fmt.Errorf("store: pin checkout: %w", mapErr(err))
+	}
+	if tag.RowsAffected() == 0 {
+		return false, nil
+	}
+	q.pinned.Store(pinKey(machineID, repositoryID), true)
+	var projectID string
+	if err := q.db.QueryRow(ctx, "SELECT project_id FROM repositories WHERE id = $1", repositoryID).Scan(&projectID); err != nil {
+		return true, fmt.Errorf("store: pin checkout: %w", mapErr(err))
+	}
+	return true, q.emit(ctx, SystemActor, "project.updated", Subject{SubjectProject, projectID}, map[string]any{"checkout": map[string]any{
+		"repository_id": repositoryID, "machine_id": machineID, "path": path, "pinned": true,
+	}})
+}
+
+// pinLaunchCheckout pins the checkout a new launch runs in: its launch item names the project's repository and the
+// path the console resolved for it, pinned only while it is still the path the machine resolves to (a queued launch
+// may carry an older one). A directory launch runs where it names and pins nothing.
+func (q *Queries) pinLaunchCheckout(ctx context.Context, r LaunchRequest) error {
+	var item struct {
+		Mode      string `json:"mode"`
+		Directory string `json:"directory"`
+		Project   struct {
+			ID           string `json:"id"`
+			Repository   string `json:"repository"`
+			CheckoutPath string `json:"checkout_path"`
+		} `json:"project"`
+	}
+	if len(r.Spec) == 0 || json.Unmarshal(r.Spec, &item) != nil || item.Directory != "" || item.Mode == protocol.ModeDirectory ||
+		item.Project.Repository == "" || item.Project.CheckoutPath == "" || r.ProjectID == "" {
+		return nil
+	}
+	repo, err := q.FindRepository(ctx, r.ProjectID, item.Project.Repository)
+	switch {
+	case errors.Is(err, ErrNotFound):
+		return nil
+	case err != nil:
+		return err
+	}
+	machine, err := q.GetMachine(ctx, r.MachineID)
+	if err != nil {
+		return err
+	}
+	now, ok, err := q.RepositoryCheckoutPath(ctx, repo, r.MachineID, machine.Home())
+	if err != nil || !ok || now != item.Project.CheckoutPath {
+		return err
+	}
+	_, err = q.pinCheckout(ctx, repo.ID, r.MachineID, item.Project.CheckoutPath)
+	return err
+}
+
+// PinReadyCheckouts pins each checkout that a machine's report says is ready at the path the machine resolves to
+// now and that has no row of its own (data-model.md, "Checkout paths"). A pair known to have a row costs no read.
+func (s *Store) PinReadyCheckouts(ctx context.Context, m Machine) error {
+	var own map[string]string
+	paths := map[string]map[string]ProjectPath{}
+	for _, c := range m.Checkouts() {
+		if c.State != protocol.CheckoutReady {
+			continue
+		}
+		key := pinKey(m.ID, c.RepositoryID)
+		if _, known := s.pinned.Load(key); known {
+			continue
+		}
+		if own == nil {
+			var err error
+			if own, err = s.MachineCheckoutRows(ctx, m.ID); err != nil {
+				return err
+			}
+		}
+		if _, ok := own[c.RepositoryID]; ok {
+			s.pinned.Store(key, true)
+			continue
+		}
+		byRepo, ok := paths[c.ProjectID]
+		if !ok {
+			var err error
+			if byRepo, err = s.ProjectCheckoutPaths(ctx, c.ProjectID); errors.Is(err, ErrNotFound) {
+				byRepo = map[string]ProjectPath{}
+			} else if err != nil {
+				return err
+			}
+			paths[c.ProjectID] = byRepo
+		}
+		if now, ok := ExpandCheckoutPath(byRepo[c.RepositoryID].Path, m.Home()); !ok || now != c.Path {
+			continue // the registry the machine checked is older than the layout: the next report says
+		}
+		if err := s.atomic(ctx, func(q *Queries) error {
+			_, err := q.pinCheckout(ctx, c.RepositoryID, m.ID, c.Path)
+			return err
+		}); err != nil {
+			return err
+		}
+	}
+	return nil
 }

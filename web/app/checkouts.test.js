@@ -55,7 +55,8 @@ test('a clone reads as one line: its progress, then how it ended', () => {
 
 test('a path for every machine is checked as the store checks it', () => {
   for (const ok of ['', '~/development/example/acme', '/srv/src/acme']) assert.equal(C.checkPath(ok), '', ok);
-  for (const bad of ['acme', '~', '~/', '/', '~/a//b', '~/a/', '/a/../b', '~/development/.worktrees', '~/development/.worktrees/x']) {
+  for (const bad of ['acme', '~', '~/', '/', '~/a//b', '~/a/', '/a/../b', '~/development/.worktrees', '~/development/.worktrees/x',
+    '/home/user/development/.worktrees', '/Users/user/development/.worktrees/acme']) {
     assert.notEqual(C.checkPath(bad), '', bad);
   }
 });

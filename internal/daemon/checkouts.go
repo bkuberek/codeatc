@@ -56,6 +56,7 @@ func (d *daemon) checkCheckouts(ctx context.Context, projects []protocol.Project
 	if path, ok := d.cfg.Prober.Lookup("git"); ok {
 		git.Path = path
 	}
+	nested := protocol.RegistryCheckoutPaths(projects)
 	out := []protocol.CheckoutStatus{}
 	for _, p := range projects {
 		for _, r := range p.Repositories {
@@ -66,7 +67,7 @@ func (d *daemon) checkCheckouts(ctx context.Context, projects []protocol.Project
 				continue
 			}
 			out = append(out, protocol.CheckoutStatus{
-				ProjectID: p.ID, RepositoryID: r.ID, Path: r.CheckoutPath, State: checkout.Check(ctx, git, r.RepoURL, r.CheckoutPath),
+				ProjectID: p.ID, RepositoryID: r.ID, Path: r.CheckoutPath, State: checkout.Check(ctx, git, r.RepoURL, r.CheckoutPath, nested),
 			})
 		}
 	}
