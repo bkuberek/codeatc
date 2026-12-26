@@ -203,6 +203,21 @@ func (l *ledger) update(laneID string, change func(*entry)) (bool, error) {
 	return true, l.save()
 }
 
+// retire changes a lane's entry only while it is the live entry of the launch: it reports false, and changes nothing,
+// when the entry is gone, belongs to another launch or is no longer live. The upkeep decides on a copy read before it
+// listed the panes, and meanwhile the start watch may have reported the launch dead, or a stop closed it; this is
+// where the two decisions meet, under the ledger's lock, so a launch is retired once.
+func (l *ledger) retire(laneID, launchID string, change func(*entry)) (bool, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[laneID]
+	if !ok || e.LaunchID != launchID || e.State != stateLive {
+		return false, nil
+	}
+	change(e)
+	return true, l.save()
+}
+
 // forget drops an entry that has nothing left to do.
 func (l *ledger) forget(laneID string) error {
 	l.mu.Lock()

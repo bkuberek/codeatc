@@ -313,15 +313,20 @@ func TestAZombieSessionEnds(t *testing.T) {
 	reaped = true
 }
 
-// waitZombie waits until a child of the test has exited and is not reaped yet.
+// waitZombie waits until a child of the test has exited and is not reaped yet: its leader shows Z and every thread of
+// it has exited too, which is when discovery takes it for gone. The agent is the multi-threaded Go test binary, and
+// right after SIGKILL its leader can show Z while another thread is still exiting; discovery keeps such a process,
+// as it keeps a leader that called pthread_exit, and ends the session on the next read.
 func waitZombie(t *testing.T, pid int) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat"); err == nil && strings.Contains(string(stat), ") Z ") {
+		stat, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/stat")
+		zombie := err == nil && strings.Contains(string(stat), ") Z ")
+		if _, err := proc.System().(proc.Prober).Probe(context.Background(), pid); zombie && errors.Is(err, proc.ErrGone) {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	t.Fatalf("process %d did not become a zombie", pid)
+	t.Fatalf("process %d did not become a zombie with no thread left", pid)
 }

@@ -92,7 +92,8 @@ func (h *Handler) reap(ctx context.Context) {
 	}
 	now := h.cfg.Now()
 	for _, e := range entries {
-		// A stop of the lane reports how it ended, and a launch in its start watch is the watch's to report.
+		// A stop of the lane reports how it ended, and a launch in its start watch is the watch's to report. Both are
+		// checked again, with the entry as it is then, when the upkeep retires a live entry (claimExit).
 		if h.stopping(e.LaneID) || (e.State == stateLive && h.inStartWatch(e.LaneID, e.LaunchID)) {
 			continue
 		}
@@ -140,14 +141,28 @@ func (h *Handler) exited(ctx context.Context, e entry, info tmux.PaneInfo, now t
 		report.ScreenTail = exitTail(tail)
 	}
 	pending := &pendingExit{ID: protocol.NewULIDAt(now), Report: report, At: now.UnixMilli()}
-	if _, err := h.ledger.update(e.LaneID, func(e *entry) {
-		e.State, e.DeadAt, e.PendingExit = stateDead, now.UnixMilli(), pending
-	}); err != nil {
-		// The entry stays live, so the next upkeep finds the dead pane again and tries once more.
-		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+	if !h.claimExit(e, func(e *entry) { e.State, e.DeadAt, e.PendingExit = stateDead, now.UnixMilli(), pending }) {
 		return
 	}
 	h.flushExit(ctx, e.LaneID)
+}
+
+// claimExit retires a live entry with its exit report, unless something else is reporting the end of its launch: a
+// start watch that is still running (it reports a CLI that dies then, as exited_at_start), a stop, or either of them
+// having retired the entry since the upkeep read it. The upkeep reads its entries before it lists the panes, which
+// can take seconds on a loaded machine, so the checks run again here, and retire commits only a live entry of the
+// same launch: a watch marks the entry dead before it ends, so a watch that ended meanwhile leaves no live entry.
+func (h *Handler) claimExit(e entry, change func(*entry)) bool {
+	if h.stopping(e.LaneID) || h.inStartWatch(e.LaneID, e.LaunchID) {
+		return false
+	}
+	ok, err := h.ledger.retire(e.LaneID, e.LaunchID, change)
+	if err != nil {
+		// The entry stays live in the file, so the next upkeep finds the pane again and tries once more.
+		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+		return false
+	}
+	return ok
 }
 
 // exitTail is the pane's last lines as an exit report carries them: what looks like a credential is redacted before
@@ -255,8 +270,18 @@ func (h *Handler) endGone(ctx context.Context, e entry, serverGone bool) {
 		StartedAt: e.StartedAt,
 	}
 	ended := protocol.SessionEnded{SessionRow: row, SessionEndInfo: protocol.SessionEndInfo{EndReason: protocol.EndProcessGone}}
-	if !h.emit(protocol.EventSessionEnded, e.LaneID, e.Generation, ended) {
+	pending := &pendingExit{
+		ID: protocol.NewULIDAt(now), At: now.UnixMilli(),
+		Report: protocol.ProcessExited{LaunchID: e.LaunchID, Generation: max(e.Generation, 1), Cause: protocol.ExitCauseTmuxGone},
+	}
+	// The entry is retired, with its report, before the end is journaled: a report that is journaled ends the lane
+	// at the console all the same (process_gone), and an end journaled for an entry that something else retired
+	// meanwhile would be a second account of it.
+	if !h.claimExit(e, func(e *entry) { e.State, e.PendingExit = stateClosed, pending }) {
 		return
+	}
+	if !h.emit(protocol.EventSessionEnded, e.LaneID, e.Generation, ended) {
+		h.cfg.Logger.Warn("the end of a managed session could not be journaled; its exit report ends the lane", "lane", e.LaneID)
 	}
 	evidence := "the console's tmux server answered and holds no session of the lane"
 	if serverGone {
@@ -264,14 +289,6 @@ func (h *Handler) endGone(ctx context.Context, e entry, serverGone bool) {
 	}
 	h.cfg.Logger.Info("session ended", "lane", e.LaneID, "kind", protocol.KindManaged, "provider", e.Provider, "pid", e.PID,
 		"process_started_at", e.ProcessStartedAt, "end_reason", protocol.EndProcessGone, "evidence", evidence)
-	pending := &pendingExit{
-		ID: protocol.NewULIDAt(now), At: now.UnixMilli(),
-		Report: protocol.ProcessExited{LaunchID: e.LaunchID, Generation: max(e.Generation, 1), Cause: protocol.ExitCauseTmuxGone},
-	}
-	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State, e.PendingExit = stateClosed, pending }); err != nil {
-		h.cfg.Logger.Error("launches.json could not be written", "error", err)
-		return
-	}
 	h.flushExit(ctx, e.LaneID)
 }
 

@@ -51,12 +51,6 @@ func (p Procfs) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
-// exited says a /proc state is a process that has exited: a zombie (Z), which its parent has not reaped yet, or a
-// dead one (X). It runs no more, so it is in no table: a session's process that is a zombie is gone (session-discovery.md,
-// "Merge algorithm", step 9). A thread group leader that called pthread_exit shows Z while its other threads run, so
-// the caller also looks at the process's threads.
-func exited(state string) bool { return state == "Z" || state == "X" }
-
 // anyThreadRuns says whether a thread of a process whose leader exited still runs: one in a state other than Z or X.
 // The threads of a process killed as a whole can stay listed for a moment, as zombies or dead tasks, after the
 // leader became a zombie. A task directory that cannot be read says nothing runs.
@@ -70,7 +64,7 @@ func (p Procfs) anyThreadRuns(dir string) bool {
 		if err != nil {
 			continue
 		}
-		if stat, err := ParseStat(string(text)); err == nil && !exited(stat.State) {
+		if stat, err := ParseStat(string(text)); err == nil && !stat.Exited() {
 			return true
 		}
 	}
@@ -101,7 +95,9 @@ func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	if err != nil {
 		return Proc{}, err
 	}
-	if exited(stat.State) && !p.anyThreadRuns(dir) {
+	// A thread group leader that called pthread_exit shows Z while its other threads run: only a process none of
+	// whose threads runs has exited.
+	if stat.Exited() && !p.anyThreadRuns(dir) {
 		return Proc{}, ErrGone
 	}
 	comm := stat.Comm
@@ -217,9 +213,9 @@ type Stat struct {
 	StartTicks uint64
 }
 
-// Exited says the process has exited, though its parent has not reaped it yet: a zombie (Z) or a dead process (X)
-// is never a session, so the table leaves it out and its session ends (session-discovery.md, "Process
-// identification").
+// Exited says the process (or the thread whose stat this is) has exited, though its parent has not reaped it yet: a
+// zombie (Z) or a dead process (X) is never a session, so the table leaves it out and its session ends
+// (session-discovery.md, "Process identification" and "Merge algorithm", step 9).
 func (s Stat) Exited() bool { return s.State == "Z" || s.State == "X" }
 
 // ParseStat reads /proc/<pid>/stat. The command name sits in parentheses and may hold spaces and
