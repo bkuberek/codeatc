@@ -12,14 +12,21 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
-// Subscription is a named bucket, containing no provider identity.
+// Subscription is a named bucket. Name is its display name (subscriptionDisplayName); Email is the signed-in
+// account's email as last detected.
 type Subscription struct {
-	ID        string  `db:"id" json:"id"`
-	Provider  string  `db:"provider" json:"provider"`
-	Name      string  `db:"name" json:"name"`
-	PlanType  *string `db:"plan_type" json:"plan_type"`
-	CreatedAt int64   `db:"created_at" json:"created_at"`
+	ID         string  `db:"id" json:"id"`
+	Provider   string  `db:"provider" json:"provider"`
+	Name       string  `db:"name" json:"name"`
+	PlanType   *string `db:"plan_type" json:"plan_type"`
+	Email      *string `db:"email" json:"email"`
+	OwnerNamed bool    `db:"owner_named" json:"owner_named"`
+	CreatedAt  int64   `db:"created_at" json:"created_at"`
 }
+
+// subscriptionDisplayName is the name a subscription shows everywhere (metrics.md, "Subscription names"): the
+// owner's name when the owner set one, else the account's email, else the generated name. It reads the row as s.
+const subscriptionDisplayName = `CASE WHEN s.owner_named THEN s.name ELSE coalesce(s.email, s.name) END`
 
 // SubscriptionSecret returns the console's independent HMAC secret. It is sent only in desired state.
 func (q *Queries) SubscriptionSecret(ctx context.Context) (string, error) {
@@ -53,29 +60,40 @@ func (q *Queries) SubscriptionSecret(ctx context.Context) (string, error) {
 	return secret, mapErr(err)
 }
 
-// ListSubscriptions returns only owner-visible names and plans.
+// ListSubscriptions returns the display names, plans and emails of the subscriptions, and whether the owner named
+// each one.
 func (q *Queries) ListSubscriptions(ctx context.Context) ([]Subscription, error) {
-	return queryAll[Subscription](ctx, q.db, `SELECT id, provider, name, plan_type, created_at FROM subscriptions ORDER BY provider, created_at, id`)
+	return queryAll[Subscription](ctx, q.db, `SELECT s.id, s.provider, `+subscriptionDisplayName+` AS name, s.plan_type, s.email, s.owner_named, s.created_at
+ FROM subscriptions s ORDER BY s.provider, s.created_at, s.id`)
 }
 
 // CreateSubscription creates an owner-named bucket for manual assignment.
 func (q *Queries) CreateSubscription(ctx context.Context, provider, name string) (Subscription, error) {
+	return q.createSubscription(ctx, provider, name, true)
+}
+
+func (q *Queries) createSubscription(ctx context.Context, provider, name string, ownerNamed bool) (Subscription, error) {
 	name = strings.TrimSpace(name)
 	if !protocol.ValidProvider(provider) || name == "" || utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n\x00") {
 		return Subscription{}, invalid("provider and a name of 1 to 80 characters are required")
 	}
-	s := Subscription{ID: protocol.NewULID(), Provider: provider, Name: name, CreatedAt: q.nowMs()}
-	_, err := q.db.Exec(ctx, `INSERT INTO subscriptions(id,provider,name,created_at) VALUES($1,$2,$3,$4)`, s.ID, s.Provider, s.Name, s.CreatedAt)
+	s := Subscription{ID: protocol.NewULID(), Provider: provider, Name: name, OwnerNamed: ownerNamed, CreatedAt: q.nowMs()}
+	_, err := q.db.Exec(ctx, `INSERT INTO subscriptions(id,provider,name,owner_named,created_at) VALUES($1,$2,$3,$4,$5)`, s.ID, s.Provider, s.Name, s.OwnerNamed, s.CreatedAt)
 	return s, mapErr(err)
 }
 
-// RenameSubscription changes plain display text only.
+// RenameSubscription sets the owner's name for a subscription, plain display text only. It wins over the email.
+// An empty name (after trimming) clears the owner's name: the subscription shows its email again, or a generated
+// name when it has none.
 func (q *Queries) RenameSubscription(ctx context.Context, id, name string) error {
 	name = strings.TrimSpace(name)
-	if name == "" || utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n\x00") {
-		return invalid("name is 1 to 80 characters")
+	if name == "" {
+		return q.clearSubscriptionName(ctx, id)
 	}
-	tag, err := q.db.Exec(ctx, `UPDATE subscriptions SET name=$2 WHERE id=$1`, id, name)
+	if utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n\x00") {
+		return invalid("name is at most 80 characters on one line")
+	}
+	tag, err := q.db.Exec(ctx, `UPDATE subscriptions SET name=$2, owner_named=TRUE WHERE id=$1`, id, name)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -85,8 +103,57 @@ func (q *Queries) RenameSubscription(ctx context.Context, id, name string) error
 	return nil
 }
 
-func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan string) (*string, error) {
+// clearSubscriptionName gives a subscription back to detection: its name is generated again, as for a new
+// detection, and its email shows when it has one. A subscription the owner has not named stays as it is.
+func (q *Queries) clearSubscriptionName(ctx context.Context, id string) error {
+	return q.atomic(ctx, func(q *Queries) error {
+		var provider string
+		var ownerNamed bool
+		if err := q.db.QueryRow(ctx, `SELECT provider, owner_named FROM subscriptions WHERE id=$1`, id).Scan(&provider, &ownerNamed); err != nil {
+			return mapErr(err)
+		}
+		if !ownerNamed {
+			return nil
+		}
+		name, err := q.generatedSubscriptionName(ctx, provider, id)
+		if err != nil {
+			return err
+		}
+		_, err = q.db.Exec(ctx, `UPDATE subscriptions SET name=$2, owner_named=FALSE WHERE id=$1`, id, name)
+		return mapErr(err)
+	})
+}
+
+// generatedSubscriptionName returns the first "Claude subscription N" or "Codex subscription N" that no other
+// subscription of the provider has, counting from the number of the others. except is the subscription that is
+// being named, or "" for a new one.
+func (q *Queries) generatedSubscriptionName(ctx context.Context, provider, except string) (string, error) {
+	var n int
+	if err := q.db.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE provider=$1 AND id<>$2`, provider, except).Scan(&n); err != nil {
+		return "", mapErr(err)
+	}
+	label := "Codex"
+	if provider == "claude" {
+		label = "Claude"
+	}
+	for {
+		n++
+		name := fmt.Sprintf("%s subscription %d", label, n)
+		var exists bool
+		if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE provider=$1 AND name=$2 AND id<>$3)`, provider, name, except).Scan(&exists); err != nil {
+			return "", mapErr(err)
+		}
+		if !exists {
+			return name, nil
+		}
+	}
+}
+
+func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan, email string) (*string, error) {
 	if err := protocol.ValidateSubscription(key, plan); err != nil {
+		return nil, invalid("invalid subscription metadata")
+	}
+	if email != "" && (key == "" || !protocol.ValidSubscriptionEmail(email)) {
 		return nil, invalid("invalid subscription metadata")
 	}
 	if key == "" {
@@ -98,27 +165,11 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan 
 		return nil, mapErr(err)
 	}
 	if err != nil {
-		var n int
-		if err := q.db.QueryRow(ctx, `SELECT count(*) FROM subscriptions WHERE provider=$1`, provider).Scan(&n); err != nil {
-			return nil, mapErr(err)
+		name, err := q.generatedSubscriptionName(ctx, provider, "")
+		if err != nil {
+			return nil, err
 		}
-		label := "Codex"
-		if provider == "claude" {
-			label = "Claude"
-		}
-		name := ""
-		for {
-			n++
-			name = fmt.Sprintf("%s subscription %d", label, n)
-			var exists bool
-			if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE provider=$1 AND name=$2)`, provider, name).Scan(&exists); err != nil {
-				return nil, mapErr(err)
-			}
-			if !exists {
-				break
-			}
-		}
-		s, err := q.CreateSubscription(ctx, provider, name)
+		s, err := q.createSubscription(ctx, provider, name, false)
 		if err != nil {
 			return nil, err
 		}
@@ -132,13 +183,20 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan 
 			return nil, mapErr(err)
 		}
 	}
+	// The newest email of a fingerprint replaces the stored one; no email never clears it.
+	if email != "" {
+		if _, err := q.db.Exec(ctx, `UPDATE subscriptions SET email=$2 WHERE id=$1`, id, email); err != nil {
+			return nil, mapErr(err)
+		}
+	}
 	return &id, nil
 }
 
-// DetectSubscription records the latest machine login without changing manual overrides.
-func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key, plan string) error {
+// DetectSubscription records the latest machine login, with the email of its account when the machine reported
+// one, without changing manual overrides.
+func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key, plan, email string) error {
 	return q.atomic(ctx, func(q *Queries) error {
-		id, err := q.detectedSubscription(ctx, provider, key, plan)
+		id, err := q.detectedSubscription(ctx, provider, key, plan, email)
 		if err != nil {
 			return err
 		}
@@ -148,11 +206,12 @@ func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key
 	})
 }
 
-// ResolveSubscription attributes one new row. It never retroactively labels old usage.
+// ResolveSubscription attributes one new row. It never retroactively labels old usage, and it never changes a
+// stored email.
 func (q *Queries) ResolveSubscription(ctx context.Context, machine, provider, key, plan string) (*string, error) {
 	var result *string
 	err := q.atomic(ctx, func(q *Queries) error {
-		id, err := q.detectedSubscription(ctx, provider, key, plan)
+		id, err := q.detectedSubscription(ctx, provider, key, plan, "")
 		if err != nil {
 			return err
 		}
@@ -191,7 +250,7 @@ func (q *Queries) AssignSubscription(ctx context.Context, machine, provider, id 
 	})
 }
 
-// MachineSubscription is a machine's effective login bucket.
+// MachineSubscription is a machine's effective login bucket. Name is the subscription's display name.
 type MachineSubscription struct {
 	MachineID      string  `db:"machine_id" json:"machine_id"`
 	Provider       string  `db:"provider" json:"provider"`
@@ -202,7 +261,7 @@ type MachineSubscription struct {
 
 func (q *Queries) MachineSubscriptions(ctx context.Context) ([]MachineSubscription, error) {
 	return queryAll[MachineSubscription](ctx, q.db, `SELECT m.machine_id,m.provider,coalesce(m.override_id,m.detected_id) AS subscription_id,
- s.name, (m.override_id IS NOT NULL) AS manual FROM machine_subscriptions m LEFT JOIN subscriptions s ON s.id=coalesce(m.override_id,m.detected_id)
+ `+subscriptionDisplayName+` AS name, (m.override_id IS NOT NULL) AS manual FROM machine_subscriptions m LEFT JOIN subscriptions s ON s.id=coalesce(m.override_id,m.detected_id)
  ORDER BY m.machine_id,m.provider`)
 }
 
@@ -238,6 +297,10 @@ func (q *Queries) MergeSubscriptions(ctx context.Context, source, target string)
 			if _, err := q.db.Exec(ctx, `UPDATE machine_subscriptions SET `+col+`=$2 WHERE `+col+`=$1`, source, target); err != nil {
 				return mapErr(err)
 			}
+		}
+		// The target takes the source's email when it has none; it keeps its own name.
+		if _, err := q.db.Exec(ctx, `UPDATE subscriptions SET email=(SELECT email FROM subscriptions WHERE id=$1) WHERE id=$2 AND email IS NULL`, source, target); err != nil {
+			return mapErr(err)
 		}
 		_, err := q.db.Exec(ctx, `DELETE FROM subscriptions WHERE id=$1`, source)
 		return mapErr(err)

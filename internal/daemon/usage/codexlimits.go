@@ -170,39 +170,98 @@ func callAppServer(ctx context.Context, command string, env []string) ([]byte, e
 	return exchange(ctx, stdin, stdout)
 }
 
-// exchange speaks the handshake and the read over one pair of streams. It is separate from the process so a test
-// runs it over a pipe.
+// appRead is one request after the handshake; exchangeReads numbers the reads from 2, in order.
+type appRead struct {
+	Method string
+	Params any // left out of the request when nil
+}
+
+// appAnswer is the answer to one read: its result, or why there is none.
+type appAnswer struct {
+	Result json.RawMessage
+	Err    error
+}
+
+// accountReadGrace is how long exchangeReads waits for the other reads once the first is answered. A variable so
+// tests can shorten it.
+var accountReadGrace = 3 * time.Second
+
+// exchange speaks the handshake and the one read over one pair of streams. It is separate from the process so a
+// test runs it over a pipe.
 func exchange(ctx context.Context, w io.Writer, r io.Reader) ([]byte, error) {
-	type answer struct {
+	answers, err := exchangeReads(ctx, w, r, appRead{Method: "account/rateLimits/read"})
+	if err != nil {
+		return nil, err
+	}
+	if answers[0].Err != nil {
+		return nil, answers[0].Err
+	}
+	return answers[0].Result, nil
+}
+
+// exchangeReads speaks the handshake (initialize as id 1, then initialized) and the reads, numbered from 2 in
+// order, over one pair of streams, one JSON object per line. The answers come back in the order of the reads,
+// whatever order the server sent them in. The first read decides the call: until it is answered, a closed
+// stream, a failed write or an ended ctx is the error of the call. After it, the other reads get accountReadGrace
+// to answer, and one that does not has an error in its answer and not in the call's.
+func exchangeReads(ctx context.Context, w io.Writer, r io.Reader, reads ...appRead) ([]appAnswer, error) {
+	if len(reads) == 0 {
+		return nil, errors.New("no read to exchange")
+	}
+	type response struct {
 		ID     int             `json:"id"`
+		Method string          `json:"method"`
 		Result json.RawMessage `json:"result"`
 		Error  *struct {
 			Message string `json:"message"`
 		} `json:"error"`
 	}
+	// event is an answer of read index, or the end of the stream when index is -1. The channel holds every event
+	// the reader can send, so the reader never waits for the caller and ends when the stream does.
+	type event struct {
+		index  int
+		answer appAnswer
+		end    error
+	}
+	events := make(chan event, len(reads)+1)
 	// The reader starts first, so a server that answers while it is still being written to is never stuck.
-	found := make(chan answer, 1)
-	failed := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(r)
 		scanner.Buffer(make([]byte, 0, 64<<10), 1<<20)
+		seen := make([]bool, len(reads))
 		for scanner.Scan() {
-			var a answer
-			if json.Unmarshal(scanner.Bytes(), &a) == nil && a.ID == 2 {
-				found <- a
-				return
+			var a response
+			// A notification names a method; a response does not. Other ids than the reads' are not ours.
+			if json.Unmarshal(scanner.Bytes(), &a) != nil || a.Method != "" {
+				continue
 			}
+			i := a.ID - 2
+			if i < 0 || i >= len(reads) || seen[i] {
+				continue
+			}
+			seen[i] = true
+			answer := appAnswer{Result: a.Result}
+			if a.Error != nil {
+				answer = appAnswer{Err: fmt.Errorf("the app-server refused the read: %s", a.Error.Message)}
+			}
+			events <- event{index: i, answer: answer}
 		}
-		if err := scanner.Err(); err != nil {
-			failed <- err
-			return
+		end := scanner.Err()
+		if end == nil {
+			end = errors.New("the app-server closed without answering")
 		}
-		failed <- errors.New("the app-server closed without answering")
+		events <- event{index: -1, end: end}
 	}()
 	requests := []map[string]any{
 		{"id": 1, "method": "initialize", "params": map[string]any{"clientInfo": map[string]any{"name": "atcd", "version": "1"}}},
 		{"method": "initialized"},
-		{"id": 2, "method": "account/rateLimits/read"},
+	}
+	for i, read := range reads {
+		request := map[string]any{"id": 2 + i, "method": read.Method}
+		if read.Params != nil {
+			request["params"] = read.Params
+		}
+		requests = append(requests, request)
 	}
 	writeErr := make(chan error, 1)
 	go func() {
@@ -217,19 +276,51 @@ func exchange(ctx context.Context, w io.Writer, r io.Reader) ([]byte, error) {
 			}
 		}
 	}()
-	select {
-	case a := <-found:
-		if a.Error != nil {
-			return nil, fmt.Errorf("the app-server refused the read: %s", a.Error.Message)
+
+	answers := make([]appAnswer, len(reads))
+	answered := make([]bool, len(reads))
+	count := 0
+	var grace <-chan time.Time
+	// finish returns the answers, with the reads that did not answer saying so.
+	finish := func() ([]appAnswer, error) {
+		for i := range answers {
+			if !answered[i] {
+				answers[i] = appAnswer{Err: fmt.Errorf("the app-server did not answer %s", reads[i].Method)}
+			}
 		}
-		return a.Result, nil
-	case err := <-failed:
-		return nil, err
-	case err := <-writeErr:
-		return nil, err
-	case <-ctx.Done():
-		return nil, ctx.Err()
+		return answers, nil
 	}
+	for count < len(reads) {
+		select {
+		case e := <-events:
+			if e.index < 0 {
+				if answered[0] {
+					return finish()
+				}
+				return nil, e.end
+			}
+			answers[e.index], answered[e.index] = e.answer, true
+			count++
+			if e.index == 0 {
+				timer := time.NewTimer(accountReadGrace)
+				defer timer.Stop()
+				grace = timer.C
+			}
+		case err := <-writeErr:
+			if answered[0] {
+				return finish()
+			}
+			return nil, err
+		case <-grace:
+			return finish()
+		case <-ctx.Done():
+			if answered[0] {
+				return finish()
+			}
+			return nil, ctx.Err()
+		}
+	}
+	return answers, nil
 }
 
 // ensureDir creates a directory with mode 0700 and makes one that exists private.

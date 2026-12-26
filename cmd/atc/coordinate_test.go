@@ -531,6 +531,20 @@ func TestProjectTextListsTheCheckouts(t *testing.T) {
 	}
 }
 
+// atc hosts shows a subscription by its name, which is the account's email unless the owner renamed it.
+func TestHostsTextNamesTheSubscription(t *testing.T) {
+	text := hostsText(protocol.Hosts{Hosts: []protocol.Host{{
+		Name: "alpha", Status: "reachable", Workers: 1, WorkerCap: 3, Blocked: []string{},
+		Providers: []protocol.HostCLI{
+			{Provider: "claude", SignIn: protocol.SignedIn, SubscriptionName: "alice@example.com", Windows: []protocol.HostWindow{}},
+			{Provider: "codex", SignIn: protocol.SignedIn, Windows: []protocol.HostWindow{}},
+		},
+	}}})
+	if !strings.Contains(text, "claude signed_in [alice@example.com]; codex signed_in") {
+		t.Errorf("text:\n%s", text)
+	}
+}
+
 func TestProjectTextShowsReviewPolicy(t *testing.T) {
 	for _, policy := range []string{"reviewer_role", "coordinator_chooses", "other_provider"} {
 		text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", ReviewPolicy: policy, MergePolicy: "coordinator_after_review"})

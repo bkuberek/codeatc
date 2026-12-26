@@ -102,3 +102,17 @@ test('days of a zone align on their first point, with a 25-hour day', () => {
   assert.equal(r.xs[0], d0);
   assert.deepEqual(r.ys[0], [1, 2, null, 4, 5]);
 });
+
+test('the line under a subscription heading names the account only when the owner renamed it', () => {
+  assert.equal(data.subscriptionEmailNote({ name: 'Codex subscription 2', email: null }), '');
+  assert.equal(data.subscriptionEmailNote({ name: 'Codex subscription 2' }), '');
+  assert.equal(data.subscriptionEmailNote({ name: 'alice@example.com', email: 'alice@example.com' }), '');
+  assert.equal(data.subscriptionEmailNote({ name: 'Personal', email: 'alice@example.com', owner_named: true }), 'Signed in as alice@example.com');
+});
+
+test('the action that clears an owner name is offered only for an owner name, and says where it goes back to', () => {
+  assert.equal(data.subscriptionResetLabel({ name: 'alice@example.com', email: 'alice@example.com', owner_named: false }), '');
+  assert.equal(data.subscriptionResetLabel({ name: 'Codex subscription 2', email: null, owner_named: false }), '');
+  assert.equal(data.subscriptionResetLabel({ name: 'Personal', email: 'alice@example.com', owner_named: true }), 'Use the email');
+  assert.equal(data.subscriptionResetLabel({ name: 'Work', email: null, owner_named: true }), 'Use the generated name');
+});
