@@ -4,6 +4,7 @@ package tmuxtest
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,39 +65,47 @@ func Own(t testing.TB, socket string) {
 	})
 }
 
-// stopSocketScript defines stop_socket, which kills the server of a socket, its pane processes and their children,
-// and removes the socket file.
-const stopSocketScript = `stop_socket() {
-	panes=$(tmux -S "$1" list-panes -a -F '#{pane_pid}' 2>/dev/null)
-	tmux -S "$1" kill-server 2>/dev/null
-	for pid in $panes; do
-		pkill -KILL -P "$pid" 2>/dev/null
-		kill -KILL "$pid" 2>/dev/null
-	done
-	rm -f "$1"
+// The watchdog is this test binary run again, in a session of its own (so that a Ctrl-C of go test does not reach
+// it), with watchdogEnv naming its socket, or its tmux directory when watchdogDirEnv is 1. It waits for its standard
+// input to close, which happens when the test process that holds the pipe's other end exits or releases it, and then
+// stops the server the way Stop does, through stopSocket: the pane processes and their descendants are captured with
+// their start times before the server is killed, and a process is killed only while its PID still has that start
+// time, so a PID reused meanwhile is never signaled. After a normal cleanup it finds nothing left.
+const (
+	watchdogEnv    = "ATC_TMUXTEST_WATCHDOG"
+	watchdogDirEnv = "ATC_TMUXTEST_WATCHDOG_DIR"
+)
+
+// init runs the watchdog in a test binary started as one, and otherwise marks this test run: every tmux server the
+// test starts inherits proc.TestProcessEnv, and so do its panes and every agent in them, which production discovery
+// therefore never reports (session-discovery.md, "Test process isolation").
+func init() {
+	if target := os.Getenv(watchdogEnv); target != "" {
+		runWatchdog(target, os.Getenv(watchdogDirEnv) == "1")
+		os.Exit(0)
+	}
+	_ = os.Setenv(proc.TestProcessEnv, "1")
 }
-`
 
-// watchdogScript waits for its standard input to close, which happens when the test process that holds the pipe's
-// other end exits or releases it, then stops the socket ($1). After a normal cleanup it finds nothing left.
-const watchdogScript = stopSocketScript + `cat >/dev/null
-stop_socket "$1"
-`
+func runWatchdog(target string, dir bool) {
+	_, _ = io.Copy(io.Discard, os.Stdin)
+	sockets := []string{target}
+	if dir {
+		sockets, _ = filepath.Glob(filepath.Join(target, "tmux-*", "*"))
+	}
+	for _, socket := range sockets {
+		if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+			continue
+		}
+		stopSocket(socket, proc.System(), func(string, ...any) {})
+	}
+}
 
-// dirWatchdogScript is watchdogScript for every socket of a tmux directory ($1, a TMUX_TMPDIR), named when it fires.
-const dirWatchdogScript = stopSocketScript + `cat >/dev/null
-for socket in "$1"/tmux-*/*; do
-	[ -S "$socket" ] && stop_socket "$socket"
-done
-`
-
-// watch starts the watchdog of a socket in a session of its own, so that a
-// Ctrl-C of go test does not reach it, and returns the release that a normal
-// cleanup calls once the server is stopped. Only this process holds the write
-// end of the pipe: os.Pipe sets close-on-exec, so no server or pane inherits it.
+// watch starts the watchdog of a socket and returns the release that a normal cleanup calls once the server is
+// stopped.
 func watch(t testing.TB, socket string) (release func()) {
 	t.Helper()
-	return startWatchdog(t, watchdogScript, socket)
+	return startWatchdog(t, socket, false)
 }
 
 // WatchDir starts a watchdog for every tmux server whose socket lies in a tmux directory (a TMUX_TMPDIR) when the
@@ -105,16 +114,27 @@ func watch(t testing.TB, socket string) (release func()) {
 // servers, which then runs first.
 func WatchDir(t testing.TB, dir string) {
 	t.Helper()
-	t.Cleanup(startWatchdog(t, dirWatchdogScript, dir))
+	t.Cleanup(startWatchdog(t, dir, true))
 }
 
-func startWatchdog(t testing.TB, script, target string) (release func()) {
+// startWatchdog starts the watchdog of a target. Only this process holds the write end of the pipe: os.Pipe sets
+// close-on-exec, so no server or pane inherits it. -test.run=^$ keeps a binary that ignored the variable from running
+// any test.
+func startWatchdog(t testing.TB, target string, dir bool) (release func()) {
 	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatalf("the test binary for the tmux watchdog: %v", err)
+	}
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("watchdog pipe: %v", err)
 	}
-	cmd := exec.Command("sh", "-c", script, "tmuxtest-watchdog", target)
+	cmd := exec.Command(self, "-test.run=^$")
+	cmd.Env = append(os.Environ(), watchdogEnv+"="+target)
+	if dir {
+		cmd.Env = append(cmd.Env, watchdogDirEnv+"=1")
+	}
 	cmd.Stdin = r
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
@@ -154,22 +174,28 @@ func checkRemoved(t testing.TB, socket string) {
 
 func stop(t testing.TB, socket string, source proc.Source) {
 	t.Helper()
+	stopSocket(socket, source, t.Errorf)
+	checkRemoved(t, socket)
+}
+
+// stopSocket kills the server of a socket, then every pane process and descendant it captured before, each only
+// while its PID still has the start time it had then, and removes the socket file. report says what went wrong.
+func stopSocket(socket string, source proc.Source, report func(format string, args ...any)) {
 	// Use a fresh deadline: process inspection may already have exhausted its own.
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		_ = exec.CommandContext(ctx, "tmux", "-S", socket, "kill-server").Run()
 		if err := os.Remove(socket); err != nil && !os.IsNotExist(err) {
-			t.Errorf("remove test tmux socket %s: %v", socket, err)
+			report("remove test tmux socket %s: %v", socket, err)
 		}
-		checkRemoved(t, socket)
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	out, _ := exec.CommandContext(ctx, "tmux", "-S", socket, "list-panes", "-a", "-F", "#{pane_pid}").Output()
 	table, err := source.Table(ctx)
 	if err != nil {
-		t.Errorf("read test process table: %v", err)
+		report("read test process table: %v", err)
 		return
 	}
 	owned := map[int]proc.Proc{}
@@ -188,7 +214,7 @@ func stop(t testing.TB, socket string, source proc.Source) {
 	for {
 		current, err := source.Table(ctx)
 		if err != nil {
-			t.Errorf("verify test processes: %v", err)
+			report("verify test processes: %v", err)
 			return
 		}
 		alive := false
@@ -214,7 +240,7 @@ func stop(t testing.TB, socket string, source proc.Source) {
 		}
 		select {
 		case <-ctx.Done():
-			t.Errorf("test tmux server or pane process survived cleanup on %s", socket)
+			report("test tmux server or pane process survived cleanup on %s", socket)
 			return
 		case <-time.After(10 * time.Millisecond):
 		}

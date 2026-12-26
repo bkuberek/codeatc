@@ -238,3 +238,104 @@ func TestTheSwitchesAndCommandsReachAnAdoptedWorker(t *testing.T) {
 		t.Error("stop-workers stopped the coordinator")
 	}
 }
+
+// A launch's lineage is its exact process: an observed session that differs from the ended managed lane in its
+// machine, provider, PID or process start time (a PID reused after a restart or a reboot), or that existed before the
+// lane, is not the launch's, and the coordinator's stop, command, screen and answer refuse it. Another project's
+// coordinator refuses an adopted worker too, and the coordinator that launched it reads its screen and answers it.
+func TestTheLaunchRulesHoldTheProcessIdentityAndTheProject(t *testing.T) {
+	r := newRig(t)
+	alpha, beta := r.machine("alpha"), r.machine("beta")
+	alpha.servePanes()
+	p := r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "https://github.com/example/lyra"}}, "autonomy": "autonomous"})
+	q := r.project(map[string]any{"slug": "vega", "name": "Vega", "repositories": []map[string]any{{"repo_url": "https://github.com/example/vega"}}, "autonomy": "autonomous"})
+	coord, otherCoord := r.coordinator(alpha, p.ID), r.coordinator(alpha, q.ID)
+	ctx := t.Context()
+	tools := func(from, lane string) map[string]error {
+		f := protocol.SendFrom{Kind: protocol.FromSession, LaneID: from, Generation: 1}
+		_, stopErr := alpha.client.LabStop(ctx, protocol.LabStopRequest{Epoch: alpha.epoch, From: f, LabStop: protocol.LabStop{LaneID: lane}})
+		_, commandErr := alpha.client.LabCommand(ctx, protocol.LabCommandRequest{Epoch: alpha.epoch, From: f,
+			LabCommand: protocol.LabCommand{LaneID: lane, Command: protocol.CommandCompact, WhenIdle: true}})
+		_, screenErr := alpha.client.LabScreen(ctx, protocol.LabScreenRequest{Epoch: alpha.epoch, From: f, LabScreen: protocol.LabScreen{LaneID: lane}})
+		_, answerErr := alpha.client.LabAnswer(ctx, protocol.LabAnswerRequest{Epoch: alpha.epoch, From: f, LabAnswer: protocol.LabAnswer{LaneID: lane, Key: "Enter"}})
+		return map[string]error{"atc_stop": stopErr, "atc_command": commandErr, "atc_screen": screenErr, "atc_answer": answerErr}
+	}
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Name: "example-fix", Prompt: "fix it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launched, store.StateWaitingForInput, protocol.StateReasonAwaitingInput)
+	adopted := r.outlive(alpha, worker)
+	adopted = r.state(adopted.LaneID, store.StateWaitingForInput, protocol.StateReasonAwaitingInput)
+
+	for name, err := range tools(otherCoord.LaneID, adopted.LaneID) {
+		if codeOf(err) != protocol.CodeForbidden {
+			t.Errorf("another project's coordinator: %s = %v, want forbidden", name, err)
+		}
+	}
+	f := protocol.SendFrom{Kind: protocol.FromSession, LaneID: coord.LaneID, Generation: 1}
+	if _, err := alpha.client.LabScreen(ctx, protocol.LabScreenRequest{Epoch: alpha.epoch, From: f, LabScreen: protocol.LabScreen{LaneID: adopted.Handle}}); err != nil {
+		t.Errorf("the coordinator's screen of its adopted worker = %v", err)
+	}
+	if _, err := alpha.client.LabAnswer(ctx, protocol.LabAnswerRequest{Epoch: alpha.epoch, From: f, LabAnswer: protocol.LabAnswer{LaneID: adopted.Handle, Key: "Enter"}}); err != nil {
+		t.Errorf("the coordinator's answer to its adopted worker = %v", err)
+	}
+
+	// Sessions that differ from an ended lane in one part of its identity, each found in the coordinator's project,
+	// one at a time.
+	second, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Name: "example-other", Prompt: "fix it"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.started(second, store.StateIdle, "turn_finished")
+	ended, _, err := r.st.EndSession(ctx, second.LaneID, store.EndParams{Reason: store.EndProcessGone, Actor: store.SystemActor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid, start := *ended.PID, *ended.ProcessStartedAt
+	variants := map[string]store.Discovered{
+		"another machine":       {MachineID: beta.id, Provider: ended.Provider, PID: ptr(pid), ProcessStartedAt: ptr(start)},
+		"another provider":      {MachineID: alpha.id, Provider: store.ProviderClaude, PID: ptr(pid), ProcessStartedAt: ptr(start)},
+		"another PID":           {MachineID: alpha.id, Provider: ended.Provider, PID: ptr(pid + 1), ProcessStartedAt: ptr(start)},
+		"a reused PID":          {MachineID: alpha.id, Provider: ended.Provider, PID: ptr(pid), ProcessStartedAt: ptr(start + 60_000)},
+		"older than the launch": {MachineID: alpha.id, Provider: ended.Provider, PID: ptr(pid), ProcessStartedAt: ptr(start)},
+	}
+	for name, d := range variants {
+		d.ProjectID, d.State, d.StateReason, d.TmuxTarget = p.ID, store.StateWaitingForInput, protocol.StateReasonAwaitingInput, "byhand:@1.%1"
+		s, _, err := r.st.DiscoverSession(ctx, d)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if name == "older than the launch" {
+			// The same process key as the lane, in a session created before it: the console never adopts that way.
+			if err := r.st.RawExec(ctx, "UPDATE sessions SET created_at = $2 WHERE lane_id = $1", s.LaneID, ended.CreatedAt-1); err != nil {
+				t.Fatal(err)
+			}
+			if s, err = r.st.GetSession(ctx, s.LaneID); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := r.st.FindLaunchLineage(ctx, s); err == nil {
+			t.Errorf("%s: a lineage was found", name)
+		}
+		for tool, err := range tools(coord.LaneID, s.LaneID) {
+			if codeOf(err) != protocol.CodeForbidden {
+				t.Errorf("%s: %s = %v, want forbidden", name, tool, err)
+			}
+		}
+		if _, _, err := r.st.EndSession(ctx, s.LaneID, store.EndParams{Reason: store.EndExited, Actor: store.SystemActor}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The exact process, discovered after the lane, is the launch's: the control of the matrix.
+	exact, _, err := r.st.DiscoverSession(ctx, store.Discovered{MachineID: alpha.id, ProjectID: p.ID, Provider: ended.Provider,
+		PID: ptr(pid), ProcessStartedAt: ptr(start), State: store.StateWaitingForInput, StateReason: protocol.StateReasonAwaitingInput})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.FindLaunchLineage(ctx, exact); err != nil {
+		t.Errorf("the exact process has no lineage: %v", err)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }

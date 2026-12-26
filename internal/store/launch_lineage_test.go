@@ -1,6 +1,8 @@
 package store_test
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -128,17 +130,65 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Sessions that differ from an ended worker's lane in one part of its identity, each against a lane of its own.
+	beta := f.machine(t, "beta")
+	unrelated := []string{notAdopted.LaneID, byHand.LaneID}
+	for i, vary := range []func(d *store.Discovered, e store.Session){
+		func(d *store.Discovered, _ store.Session) { d.MachineID = beta.ID },
+		func(d *store.Discovered, _ store.Session) { d.Provider = store.ProviderClaude },
+		func(d *store.Discovered, e store.Session) { d.PID = ptrTo(*e.PID + 100) },
+		func(d *store.Discovered, e store.Session) { d.ProcessStartedAt = ptrTo(*e.ProcessStartedAt + 60_000) },
+		nil, // older than the lane, below
+	} {
+		worker := f.startedAs(t, m.ID, p.ID, store.RoleWorker, coord.LaneID, 20+i)
+		e, _, err := st.EndSession(t.Context(), worker.LaneID, store.EndParams{Reason: store.EndProcessGone, Actor: store.SystemActor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := store.Discovered{MachineID: m.ID, ProjectID: p.ID, Provider: e.Provider, State: store.StateIdle,
+			PID: ptrTo(*e.PID), ProcessStartedAt: ptrTo(*e.ProcessStartedAt)}
+		if vary != nil {
+			vary(&d, e)
+		}
+		s, _, err := st.DiscoverSession(t.Context(), d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if vary == nil {
+			if err := st.RawExec(t.Context(), "UPDATE sessions SET created_at = $2 WHERE lane_id = $1", s.LaneID, e.CreatedAt-1); err != nil {
+				t.Fatal(err)
+			}
+		}
+		unrelated = append(unrelated, s.LaneID)
+	}
 
 	if err := st.Migrate(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The backfill is idempotent: running its statement again changes nothing.
+	again, err := os.ReadFile(filepath.Join("migrations", migrationDir(st), "0039_adopted_launch_ownership.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), string(again)); err != nil {
 		t.Fatal(err)
 	}
 	got, err := st.GetSession(t.Context(), adopted.LaneID)
 	if err != nil || got.Role != store.RoleWorker || deref(got.CoordinatorLaneID) != coord.LaneID || got.Kind != store.KindObserved {
 		t.Fatalf("the older adoption after 0039 = %+v, %v", got, err)
 	}
-	for _, lane := range []string{notAdopted.LaneID, byHand.LaneID} {
+	for _, lane := range unrelated {
 		if s, _ := st.GetSession(t.Context(), lane); s.Role != store.RoleDriven || s.CoordinatorLaneID != nil {
 			t.Errorf("lane %s after 0039 = role %s coordinator %v, want driven", lane, s.Role, s.CoordinatorLaneID)
 		}
 	}
+}
+
+func ptrTo[T any](v T) *T { return &v }
+
+func migrationDir(st *store.Store) string {
+	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
+		return "sqlite"
+	}
+	return "postgres"
 }

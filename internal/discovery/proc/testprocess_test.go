@@ -3,7 +3,6 @@ package proc
 import (
 	"context"
 	"errors"
-	"slices"
 	"testing"
 	"time"
 )
@@ -107,60 +106,58 @@ func TestEnvironmentDecisionCacheUsesProcessIdentityAndPrunes(t *testing.T) {
 	}
 }
 
-// Observed on Linux on December 25, 2026: a fake codex that a test built under /tmp, and fake agents in the panes of
-// a leaked test tmux server whose tmux binary a test had copied under /tmp, were discovered into a real project by
-// their working directory. A provider whose executable lies in a temporary directory, or whose tmux server's does, is
-// a test's; no other ancestor counts.
-func TestProductionFilterExcludesProvidersRunFromTemporaryDirectories(t *testing.T) {
-	roots := []string{"/tmp", "/var/folders"}
-	source := testMarkerSource{&Static{Procs: NewTable([]Proc{
+// A location proves nothing: a real provider unpacked under /tmp, /var/tmp or a macOS temporary directory, or a
+// real agent under a portable tmux there, is discovered. Only explicit test provenance excludes a process: the fake
+// agent marker, a test socket in TMUX, or the test-run marker that tmuxtest gives every test binary and so every
+// tmux server, pane and agent it starts (session-discovery.md, "Test process isolation").
+func TestProductionFilterKeepsRealProvidersInTemporaryDirectories(t *testing.T) {
+	marked := map[int]bool{60: true, 61: true}
+	source := markedSource{Static: &Static{Procs: NewTable([]Proc{
 		{PID: 1, Comm: "systemd", Exe: "/usr/lib/systemd/systemd"},
-		// A real worker in the console's tmux server.
-		{PID: 10, PPID: 1, Comm: "tmux: server", Exe: "/usr/bin/tmux"},
-		{PID: 11, PPID: 10, Comm: "claude", Exe: "/home/user/.local/share/claude/versions/2.1.353"},
-		// A fake codex built under /tmp, run from a real worker's shell, and the agent it started.
-		{PID: 12, PPID: 11, Comm: "bash", Exe: "/usr/bin/bash"},
-		{PID: 13, PPID: 12, Comm: "codex", Exe: "/tmp/fake-1/bin/codex"},
-		{PID: 14, PPID: 13, Comm: "claude", Exe: "/home/user/.local/share/claude/versions/2.1.353"},
-		// A leaked test server whose copied tmux was deleted, with a real-looking agent in its pane.
-		{PID: 30, PPID: 1, Comm: "tmux: server", Exe: "/tmp/TestQueued42/006/tmux (deleted)"},
-		{PID: 31, PPID: 30, Comm: "sh", Exe: "/usr/bin/dash"},
-		{PID: 32, PPID: 31, Comm: "codex", Exe: "/home/user/.local/share/mise/installs/codex/0.172.0/bin/codex"},
-		// A macOS test temporary directory.
-		{PID: 40, PPID: 1, Comm: "claude", Exe: "/var/folders/ab/xyz/T/lt-1/bin/claude"},
-		// An IDE run from an AppImage under /tmp: the agent of its terminal is real.
-		{PID: 50, PPID: 1, Comm: "cursor", Exe: "/tmp/.mount_Cursor1/cursor"},
-		{PID: 51, PPID: 50, Comm: "zsh", Exe: "/usr/bin/zsh"},
-		{PID: 52, PPID: 51, Comm: "claude", Exe: "/home/user/.local/share/claude/versions/2.1.353"},
-	})}}
-	filtered := &testFiltered{Source: source, tempRoots: roots}
-	table, err := filtered.Table(t.Context())
+		{PID: 10, PPID: 1, Comm: "claude", Exe: "/tmp/claude-unpacked/claude"},
+		{PID: 11, PPID: 1, Comm: "codex", Exe: "/var/tmp/codex/bin/codex (deleted)"},
+		{PID: 12, PPID: 1, Comm: "claude", Exe: "/var/folders/ab/xyz/T/claude/claude"},
+		{PID: 20, PPID: 1, Comm: "tmux: server", Exe: "/tmp/portable/tmux"},
+		{PID: 21, PPID: 20, Comm: "codex", Exe: "/home/user/.local/share/mise/installs/codex/0.172.0/bin/codex"},
+		// A test's tmux server and the agent in its pane carry the test-run marker.
+		{PID: 60, PPID: 1, Comm: "claude", Exe: "/home/user/.local/share/claude/versions/2.1.353"},
+		{PID: 61, PPID: 20, Comm: "codex", Exe: "/tmp/lt-1/bin/codex"},
+		{PID: 62, PPID: 61, Comm: "node", Exe: "/usr/bin/node"},
+	})}, marked: marked}
+	table, err := (&testFiltered{Source: source}).Table(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pid := range []int{11, 52} {
+	for _, pid := range []int{10, 11, 12, 21} {
 		if _, ok := table.Get(pid); !ok {
 			t.Errorf("excluded the real provider %d", pid)
 		}
 	}
-	for _, pid := range []int{13, 14, 32, 40} {
+	for _, pid := range []int{60, 61, 62} {
 		if _, ok := table.Get(pid); ok {
-			t.Errorf("kept the test provider %d", pid)
+			t.Errorf("kept the test process %d", pid)
 		}
 	}
 }
 
-func TestUnderTemp(t *testing.T) {
-	roots := []string{"/tmp", "/private/var/folders"}
-	for exe, want := range map[string]bool{
-		"/tmp/lt-1/bin/claude": true, "/tmp/x/tmux (deleted)": true, "/private/var/folders/x/T/codex": true,
-		"/tmpfs/codex": false, "/home/user/tmp/codex": false, "codex": false, "": false, "/tmp/../usr/bin/tmux": false,
+type markedSource struct {
+	*Static
+	marked map[int]bool
+}
+
+func (s markedSource) TestProcess(_ context.Context, pid int) (bool, error) {
+	return s.marked[pid], nil
+}
+
+func TestTheTestRunMarkerIsTestProvenance(t *testing.T) {
+	for environment, want := range map[string]bool{
+		TestProcessEnv + "=1\x00":                        true,
+		"HOME=/home/user\x00" + TestProcessEnv + "=\x00": true,
+		"OTHER_" + TestProcessEnv + "=1\x00":             false,
+		"PROMPT=" + TestProcessEnv + "=1\x00":            false,
 	} {
-		if got := underTemp(exe, roots); got != want {
-			t.Errorf("underTemp(%q) = %v, want %v", exe, got, want)
+		if got := TestEnvironment(environment); got != want {
+			t.Errorf("TestEnvironment(%q) = %v, want %v", environment, got, want)
 		}
-	}
-	if !slices.Contains(TempRoots(), "/tmp") {
-		t.Errorf("TempRoots() = %v", TempRoots())
 	}
 }

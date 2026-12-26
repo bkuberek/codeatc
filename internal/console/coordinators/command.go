@@ -38,7 +38,8 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 		return err
 	}
 	if req.Clear {
-		cleared, err := m.term.ClearInput(ctx, target.LaneID, false)
+		// commandTarget let the caller clear it: an adopted worker's launch stands for the owner's confirmation.
+		cleared, err := m.term.ClearInput(ctx, target.LaneID, target.Kind == store.KindObserved)
 		if err != nil {
 			return err
 		}
@@ -62,7 +63,7 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 	if err := m.st.InvalidateIdleWorker(ctx, target.LaneID); err != nil {
 		return err
 	}
-	if err := m.term.Type(ctx, target.LaneID, protocol.PaneInput{Command: true, Text: text, Enter: true}, false); err != nil {
+	if err := m.term.Type(ctx, target.LaneID, protocol.PaneInput{Command: true, Text: text, Enter: true}, target.Kind == store.KindObserved); err != nil {
 		return err
 	}
 	if command == protocol.CommandRename {
