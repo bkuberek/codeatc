@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // HandlerHost is what the daemon gives a desired-state handler that asks for it (Binder): the Host that sessions
@@ -81,6 +83,24 @@ func (h handlerHost) DialRelay(ctx context.Context, relayID string) (*websocket.
 }
 
 func (h handlerHost) Paths() Paths { return h.d.cfg.Paths }
+
+// ProviderChecker is what a handler that signs a provider in asks of the daemon (terminal.md, "Provider sign-in"):
+// ask the provider CLIs again now, so the next heartbeat carries their sign-in, and wake subscription detection.
+// The daemon's HandlerHost implements it.
+type ProviderChecker interface {
+	CheckProviders(ctx context.Context) []protocol.ProviderInfo
+}
+
+var _ ProviderChecker = handlerHost{}
+
+// CheckProviders asks the provider CLIs again and wakes the metrics' subscription detection, when it has one.
+func (h handlerHost) CheckProviders(ctx context.Context) []protocol.ProviderInfo {
+	providers := h.d.machine.Recheck(ctx)
+	if waker, ok := h.d.cfg.Metrics.(interface{ WakeSubscriptions() }); ok {
+		waker.WakeSubscriptions()
+	}
+	return providers
+}
 
 func (h handlerHost) MachineName() string { return h.d.identity.Name }
 

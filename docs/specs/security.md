@@ -162,6 +162,19 @@ The owner opens shells on enrolled machines from the console ([terminal.md](./te
 
 Claude Code and Codex logins stay on each machine. The console never reads, copies, or receives `~/.claude` credentials, `~/.codex/auth.json`, or the Keychain. Discovery reads session metadata, never credential files. It skips the `.key` files in `~/.claude/sessions/`.
 
+## Provider sign-in
+
+The owner can sign a machine's provider CLI in from the browser ([terminal.md](./terminal.md#provider-sign-in)): the console asks `atcd` to run `claude auth login` or `codex login --device-auth` in a private PTY and shows the provider's link; for Claude Code the owner pastes back the code the provider's page shows. This grants no power the owner did not have: an owner session already runs any command on any machine through a launch or a terminal. The rules that keep it the owner's and keep the code out of every record:
+
+- **Owner routes only.** Starting, reading, sending the code and cancelling are owner routes of the browser, with the identity, the session cookie and the Origin check on every `POST` (and the Host check in local mode). No daemon route, `atc` command, MCP tool or route of `atcd`'s local socket starts, reads or answers a sign-in, so no agent can sign a machine into another account or read its link.
+- **The code passes, it is not kept.** The pasted code travels only in the body of `POST …/code` and in one `login_code` frame of the relay, and is typed into the PTY once. It is never logged (by the console, `atcd` or either side's error paths), journaled, stored in the database, put in an event, a notification, a message or telemetry, or echoed back to the browser: the answer carries the login's state, and the UI clears its field when the request leaves. A refusal never repeats it.
+- **Only three things leave the PTY.** The console receives the link (an `https` URL of the provider's own hosts), Codex's device code, and one sanitized status line; never the raw output, which echoes the code and may name the account. The link and device code live in the console's memory while the login waits and are dropped when it ends.
+- **The agents' environment, and only it.** The CLI runs with the allowlisted environment of the agents and their env file, never `atcd`'s own: no console or `atcd` setting, display or agent socket reaches it, and it writes the credential root the agents read, which the sign-in check and subscription detection read too. A refused env file starts nothing, and the machine's warning `env_refused` says so on its Subscriptions panel without any of the file's contents.
+- **Accounts stay on the machine.** The CLI writes its credentials where it always does; `atcd` reads none of them, and the sign-in check that follows reads only the exit status, as the heartbeat's does.
+- **Bounded.** One sign-in per machine and provider at a time, a hard limit of 10 minutes, and Cancel; `atcd` kills the CLI's process group on every end, including a dropped relay, a console restart and its own shutdown.
+- **Told before it happens.** The dialog says that signing in replaces the machine's current account for that provider and names the sessions that use it there, and the route requires `confirm`. Running sessions keep the credentials they loaded until they restart.
+- **Audit.** `provider.login_started` and `provider.login_finished` record who signed which provider in on which machine and how it ended, without the code, the link, the device code or the CLI's message.
+
 ## Secrets in data
 
 No secrets go into messages, logs, events, or metrics:
