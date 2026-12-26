@@ -252,9 +252,34 @@ func outlived(s store.Session, row protocol.SessionRow) bool {
 		s.ProcessStartedAt != nil && *s.ProcessStartedAt == row.ProcessStartedAt
 }
 
+// launchedOwnership is what the process of an ended managed lane keeps of its launch when the console adopts it
+// (worker-protocol.md, "Heartbeat"): the coordinator that launched it, and its role when that is a worker or an
+// on-demand role a coordinator launched. A coordinator or a standing role becomes driven, with no coordinator: the
+// owner restarts or adopts those, and a second session with their role would act as them.
+func (a *applier) launchedOwnership(ctx context.Context, tx *store.Tx, ended store.Session) (role, coordinator string, err error) {
+	coordinator = deref(ended.CoordinatorLaneID)
+	switch {
+	case ended.Role == store.RoleWorker:
+		return store.RoleWorker, coordinator, nil
+	case protocol.BuiltinRole(ended.Role) || coordinator == "" || ended.ProjectID == nil:
+		return store.RoleDriven, "", nil
+	}
+	r, err := tx.FindRole(ctx, *ended.ProjectID, ended.Role)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return store.RoleDriven, "", nil
+	case err != nil:
+		return "", "", err
+	case r.Standing():
+		return store.RoleDriven, "", nil
+	}
+	return ended.Role, coordinator, nil
+}
+
 // discover starts the observed session of a row no lane owns. The process of a managed lane the console ended
 // keeps that lane's project, which a managed row does not carry, and its name when the row has none; its handle
-// derives from the lane's, which the ended lane keeps, so it takes the first free suffix.
+// derives from the lane's, which the ended lane keeps, so it takes the first free suffix. It keeps the launch's
+// ownership too (launchedOwnership).
 func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.SessionRow, ended *store.Session) (store.Session, error) {
 	project, err := a.knownProject(ctx, tx, row.ProjectID)
 	if err != nil {
@@ -268,8 +293,11 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		project = *parent.ProjectID
 	}
 
-	var handle string
+	var handle, role, coordinator string
 	if ended != nil && ended.LaneID != "" {
+		if role, coordinator, err = a.launchedOwnership(ctx, tx, *ended); err != nil {
+			return store.Session{}, err
+		}
 		if project == "" && ended.ProjectID != nil {
 			if project, err = a.knownProject(ctx, tx, *ended.ProjectID); err != nil {
 				return store.Session{}, err
@@ -293,6 +321,7 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		LastActivityAt: positive(row.LastActivityAt),
 		StartedAt:      positive(row.StartedAt),
 		HandleName:     handle,
+		Role:           role, CoordinatorLaneID: coordinator,
 	}
 	if parent != nil {
 		d.ParentLaneID = parent.LaneID

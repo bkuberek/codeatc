@@ -61,6 +61,9 @@ func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	if err != nil {
 		return Proc{}, err
 	}
+	if stat.Exited() {
+		return Proc{}, errExited
+	}
 	comm := stat.Comm
 	if b, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil {
 		comm = strings.TrimRight(string(b), "\n")
@@ -164,13 +167,23 @@ func goneOr(err error) error {
 
 // Stat is what discovery reads of /proc/<pid>/stat.
 type Stat struct {
-	Comm       string
+	Comm string
+	// State is the one-letter state of field 3: R, S, D, Z (a zombie: exited, not yet reaped) and the others.
+	State      string
 	PPID       int
 	TTYNr      int
 	UTime      uint64
 	STime      uint64
 	StartTicks uint64
 }
+
+// errExited is the read of a process that has exited and waits for its parent to reap it.
+var errExited = errors.New("the process has exited")
+
+// Exited says the process has exited, though its parent has not reaped it yet: a zombie (Z) or a dead process (X)
+// is never a session, so the table leaves it out and its session ends (session-discovery.md, "Process
+// identification").
+func (s Stat) Exited() bool { return s.State == "Z" || s.State == "X" }
 
 // ParseStat reads /proc/<pid>/stat. The command name sits in parentheses and may hold spaces and
 // parentheses, so the fields after it start at the last closing one: state is field 3, ppid 4, tty_nr 7,
@@ -186,7 +199,7 @@ func ParseStat(text string) (Stat, error) {
 		return Stat{}, fmt.Errorf("stat has %d fields after the command, want 20", len(fields))
 	}
 	var s Stat
-	s.Comm = text[open+1 : closing]
+	s.Comm, s.State = text[open+1:closing], fields[0]
 	var err error
 	if s.PPID, err = strconv.Atoi(fields[1]); err != nil {
 		return Stat{}, fmt.Errorf("stat ppid: %w", err)

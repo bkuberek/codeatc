@@ -181,6 +181,22 @@ func (q *Queries) FindLiveSessionByProcess(ctx context.Context, machineID string
 		machineID, pid, startedAt)
 }
 
+// FindLaunchLineage returns the managed lane an observed session descends from: an ended managed lane of the same
+// machine, provider and process key, ended as gone (process_gone or exited) with no stop requested, and created
+// before the session. The console adopted that lane's process when it ended the lane while the process ran, and
+// the adopted session stays the launch's (worker-protocol.md, "Heartbeat"). ErrNotFound when there is none.
+func (q *Queries) FindLaunchLineage(ctx context.Context, s Session) (Session, error) {
+	if s.Kind != KindObserved || s.PID == nil || s.ProcessStartedAt == nil {
+		return Session{}, ErrNotFound
+	}
+	return queryOne[Session](ctx, q.db, `SELECT `+sessionCols+` FROM sessions
+		WHERE machine_id = $1 AND pid = $2 AND process_started_at = $3 AND provider = $4 AND kind = 'managed'
+		  AND state = 'ended' AND end_reason IN ('process_gone', 'exited') AND stop_requested_at IS NULL
+		  AND created_at <= $5 AND lane_id <> $6
+		ORDER BY ended_at DESC, lane_id DESC LIMIT 1`,
+		s.MachineID, *s.PID, *s.ProcessStartedAt, s.Provider, s.CreatedAt, s.LaneID)
+}
+
 // ListGenerations returns a lane's generations, oldest first.
 func (q *Queries) ListGenerations(ctx context.Context, laneID string) ([]GenerationRow, error) {
 	return queryAll[GenerationRow](ctx, q.db,
@@ -262,12 +278,15 @@ func (q *Queries) CountSessions(ctx context.Context, f SessionFilter) (int, erro
 
 // Discovered is the first sight of an observed process.
 type Discovered struct {
-	ParentLaneID      string
-	LaneID            string // generated when empty
-	MachineID         string
-	ProjectID         string
-	Provider          string
-	Role              string // defaults to driven
+	ParentLaneID string
+	LaneID       string // generated when empty
+	MachineID    string
+	ProjectID    string
+	Provider     string
+	Role         string // defaults to driven
+	// CoordinatorLaneID is the coordinator that launched the managed lane whose process the console adopts: the
+	// adopted session keeps the launch's ownership (worker-protocol.md, "Heartbeat").
+	CoordinatorLaneID string
 	State             string // not pending, not ended
 	StateReason       string
 	StateSource       string
@@ -351,9 +370,10 @@ func (q *Queries) DiscoverSession(ctx context.Context, d Discovered) (Session, b
 INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
   state_at, provider_session_id, terminal_kind, tty, tmux_socket, tmux_console, tmux_target, pid,
   process_started_at, client_pid, cwd, branch, title, model, effort, cli_version, entrypoint, subagents,
-  messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id)
+  messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id,
+  coordinator_lane_id)
 VALUES ($1, $2, $3, $4, 'observed', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33)
+  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33, $34)
 ON CONFLICT (machine_id, pid, process_started_at) WHERE state <> 'ended' AND pid IS NOT NULL DO NOTHING
 RETURNING `+sessionCols,
 			laneID, d.MachineID, nullString(d.ProjectID), d.Provider, role, d.State, nullString(d.StateReason),
@@ -361,7 +381,8 @@ RETURNING `+sessionCols,
 			nullString(d.TTY), nullString(d.TmuxSocket), d.TmuxConsole, nullString(d.TmuxTarget), d.PID,
 			d.ProcessStartedAt, d.ClientPID, nullString(d.CWD), nullString(d.Branch), nullString(d.Title),
 			nullString(d.Model), nullString(d.Effort), nullString(d.CLIVersion), nullString(d.Entrypoint),
-			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID))
+			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID),
+			nullString(d.CoordinatorLaneID))
 		if err != nil {
 			return fmt.Errorf("store: discover session: %w", mapErr(err))
 		}

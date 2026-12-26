@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -48,11 +50,60 @@ func NewSocket(t testing.TB) string {
 }
 
 // Own must be called before starting a server. Register daemon shutdown after
-// Own so that producers stop before this cleanup runs.
+// Own so that producers stop before this cleanup runs. A test binary that is
+// killed or panics on its -timeout runs no cleanup, so Own also starts a
+// watchdog that stops the server when the test process exits, however it exits
+// (session-discovery.md, "Test process isolation").
 func Own(t testing.TB, socket string) {
 	t.Helper()
 	CheckRemoved(t, socket)
-	t.Cleanup(func() { Stop(t, socket) })
+	release := watch(t, socket)
+	t.Cleanup(func() {
+		Stop(t, socket)
+		release()
+	})
+}
+
+// watchdogScript waits for its standard input to close, which happens when the
+// test process that holds the pipe's other end exits or releases it, then kills
+// the server of the socket ($1), its pane processes and their children, and
+// removes the socket file. After a normal cleanup it finds nothing left.
+const watchdogScript = `cat >/dev/null
+panes=$(tmux -S "$1" list-panes -a -F '#{pane_pid}' 2>/dev/null)
+tmux -S "$1" kill-server 2>/dev/null
+for pid in $panes; do
+	pkill -KILL -P "$pid" 2>/dev/null
+	kill -KILL "$pid" 2>/dev/null
+done
+rm -f "$1"
+`
+
+// watch starts the watchdog of a socket in a session of its own, so that a
+// Ctrl-C of go test does not reach it, and returns the release that a normal
+// cleanup calls once the server is stopped. Only this process holds the write
+// end of the pipe: os.Pipe sets close-on-exec, so no server or pane inherits it.
+func watch(t testing.TB, socket string) (release func()) {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatalf("watchdog pipe: %v", err)
+	}
+	cmd := exec.Command("sh", "-c", watchdogScript, "tmuxtest-watchdog", socket)
+	cmd.Stdin = r
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmd.Start(); err != nil {
+		_ = r.Close()
+		_ = w.Close()
+		t.Fatalf("start the tmux watchdog: %v", err)
+	}
+	_ = r.Close()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_ = w.Close()
+			_ = cmd.Wait()
+		})
+	}
 }
 
 // Stop kills the exact test socket and any pane descendants that ignore hangup.

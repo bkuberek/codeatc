@@ -67,7 +67,8 @@ func TestARowOfAnotherProviderDoesNotMoveOrEndALiveLane(t *testing.T) {
 
 // A managed lane that the console ended as gone while its process still runs is not lost: the next row of that
 // process adopts it as an observed session, under a new lane that replaces the ended one, with the lane's project
-// and name, so it can be messaged again; its handle derives from the lane's. The ended lane stays ended.
+// and name, so it can be messaged again; its handle derives from the lane's, and it keeps the launch's role. The
+// ended lane stays ended.
 func TestAManagedLaneWhoseProcessOutlivedItsEndIsAdopted(t *testing.T) {
 	h := newHarness(t)
 	d := h.joined("alpha")
@@ -94,9 +95,12 @@ func TestAManagedLaneWhoseProcessOutlivedItsEndIsAdopted(t *testing.T) {
 		t.Errorf("adopted = %s live %v project %q title %q, want the ended lane's project %q and name %q", adopted.Kind,
 			adopted.Live(), deref(adopted.ProjectID), deref(adopted.Title), deref(worker.ProjectID), deref(worker.Title))
 	}
-	// Handles never move between sessions: the ended lane keeps its own, and the adopted one derives from it.
-	if adopted.Handle != worker.Handle+"-2" || adopted.Role != store.RoleDriven {
-		t.Errorf("adopted handle %q role %s, want %q driven", adopted.Handle, adopted.Role, worker.Handle+"-2")
+	// Handles never move between sessions: the ended lane keeps its own, and the adopted one derives from it. The
+	// adopted session keeps the launch's role and the coordinator that launched it.
+	if adopted.Handle != worker.Handle+"-2" || adopted.Role != worker.Role || adopted.Role != store.RoleWorker ||
+		deref(adopted.CoordinatorLaneID) != deref(worker.CoordinatorLaneID) {
+		t.Errorf("adopted handle %q role %s coordinator %v, want %q %s %v", adopted.Handle, adopted.Role, adopted.CoordinatorLaneID,
+			worker.Handle+"-2", worker.Role, worker.CoordinatorLaneID)
 	}
 	if s, _ := h.st.GetSession(h.ctx(), worker.LaneID); s.State != store.StateEnded || s.Handle != worker.Handle {
 		t.Errorf("the ended lane came back as %s, handle %q", s.State, s.Handle)

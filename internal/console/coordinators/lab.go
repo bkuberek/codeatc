@@ -288,15 +288,22 @@ func (m *Module) postLabStop(w http.ResponseWriter, r *http.Request, machine sto
 		if err != nil {
 			return err
 		}
-		launchedRole, err := m.launchedRoleSession(ctx, c.session, p, target)
+		launch, err := m.launchOf(ctx, target)
 		if err != nil {
 			return err
 		}
-		if deref(target.ProjectID) != p.ID || target.Kind != store.KindManaged || target.Role != store.RoleWorker && !launchedRole {
+		launchedRole, err := m.launchedRoleSession(ctx, c.session, p, launch)
+		if err != nil {
+			return err
+		}
+		if deref(target.ProjectID) != p.ID || deref(launch.ProjectID) != p.ID || launch.Kind != store.KindManaged ||
+			launch.Role != store.RoleWorker && !launchedRole {
 			return protocol.NewError(protocol.CodeForbidden,
 				"a coordinator stops only the workers the console launched for its project, %s, and the on-demand role sessions it launched", p.Slug)
 		}
-		req.ObservedConfirmed = false
+		// The launch is the coordinator's to stop, and so is the observed session its process became when the
+		// console ended the lane while the process ran: its lineage stands for the owner's confirmation.
+		req.ObservedConfirmed = target.Kind == store.KindObserved
 	}
 	s, changed, err := m.term.Stop(ctx, req.LaneID, terminal.StopRequest{Mode: req.Mode, ObservedConfirmed: req.ObservedConfirmed}, c.actor(m.owner))
 	if err != nil {
@@ -306,6 +313,23 @@ func (m *Module) postLabStop(w http.ResponseWriter, r *http.Request, machine sto
 		LaneID: s.LaneID, State: s.State, StopMode: deref(s.StopMode), EndReason: deref(s.EndReason), Changed: changed,
 	})
 	return nil
+}
+
+// launchOf is the launch a session descends from: the session itself, or, for an observed session, the managed lane
+// that the console ended as gone while its process ran and whose process it adopted (worker-protocol.md,
+// "Heartbeat"). A session with no launch is returned as it is, and the rules that read the launch refuse it.
+func (m *Module) launchOf(ctx context.Context, s store.Session) (store.Session, error) {
+	if s.Kind != store.KindObserved {
+		return s, nil
+	}
+	launch, err := m.st.FindLaunchLineage(ctx, s)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return s, nil
+	case err != nil:
+		return s, err
+	}
+	return launch, nil
 }
 
 // postLabProject is the route atcd forwards atc_project to. A session reads its own project unless it names
