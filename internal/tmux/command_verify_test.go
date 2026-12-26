@@ -21,10 +21,10 @@ func TestCommandVerifiesInputBeforeEnter(t *testing.T) {
 		refused   bool
 		wantError string
 	}{
-		{"captured default", []string{idle, typed}, []string{"Enter"}, false, ""},
-		{"captured cursor", []string{fixture("default-idle-cursor"), fixture("default-typed-cursor")}, []string{"Enter"}, false, ""},
-		{"captured insert", []string{fixture("vim-insert-empty"), typed}, []string{"Enter"}, false, ""},
-		{"cursor inside input", []string{idle, "❯ /com\x1b[7m \x1b[0mpact test"}, []string{"Enter"}, false, ""},
+		{"captured default", []string{idle, typed, typed, idle}, []string{"Enter"}, false, ""},
+		{"captured cursor", []string{fixture("default-idle-cursor"), fixture("default-typed-cursor"), fixture("default-typed-cursor"), idle}, []string{"Enter"}, false, ""},
+		{"captured insert", []string{fixture("vim-insert-empty"), typed, typed, idle}, []string{"Enter"}, false, ""},
+		{"cursor inside input", []string{idle, "❯ /com\x1b[7m \x1b[0mpact test", "❯ /com\x1b[7m \x1b[0mpact test", idle}, []string{"Enter"}, false, ""},
 		{"concurrent input", []string{idle, "❯ /compact test owner", idle}, []string{"C-u"}, true, ""},
 		{"captured normal search", []string{normal, overlay, normal}, []string{"Escape"}, true, ""},
 		{"overlay then draft", []string{normal, overlay, typed}, []string{"Escape"}, true, "remains nonempty"},
@@ -175,5 +175,75 @@ func TestInterruptAndInlineSearchHintsAreReadOnlyBelowTheLowerRule(t *testing.T)
 		if tmux.EmptyCommandPrompt(idle + footer + "\n") {
 			t.Fatalf("footer hint ignored: %q", footer)
 		}
+	}
+}
+
+func TestCommandSubmissionRequiresScreenEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name, after string
+		wantError   bool
+		enters      int
+	}{
+		{"empty", "❯ ", false, 1},
+		{"running", "────\n❯ \n────\nesc to interrupt", false, 1},
+		{"unchanged", "❯ /compact test", true, 1},
+		{"changed", "❯ owner draft", true, 1},
+		{"unknown", "redrawing", true, 1},
+		{"search", "Search prompts\n⌕ /compact test\nesc to cancel", true, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			captures, enters := 0, 0
+			err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
+				captures++
+				switch captures {
+				case 1:
+					return "❯ ", nil
+				case 2, 3:
+					return "❯ /compact test", nil
+				default:
+					return tc.after, nil
+				}
+			}, func(context.Context, string) error { return nil }, func(_ context.Context, keys ...string) error {
+				if len(keys) != 1 || keys[0] != "Enter" {
+					t.Fatalf("unexpected keys: %v", keys)
+				}
+				enters++
+				return nil
+			}, "/compact test", 0)
+			if errors.Is(err, tmux.ErrCommandSubmit) != tc.wantError || enters != tc.enters {
+				t.Fatalf("err=%v enters=%d", err, enters)
+			}
+		})
+	}
+}
+
+func TestCommandSubmissionTransitionsNeverSendMoreKeys(t *testing.T) {
+	for _, first := range []string{"redrawing", "Search prompts\n⌕ /compact test\nesc to cancel"} {
+		t.Run(first, func(t *testing.T) {
+			captures, enters, postCaptures := 0, 0, 0
+			err := tmux.SendCommand(t.Context(), func(context.Context) (string, error) {
+				captures++
+				if captures == 1 {
+					return "❯ ", nil
+				}
+				if enters == 0 {
+					return "❯ /compact test", nil
+				}
+				postCaptures++
+				if postCaptures == 1 {
+					return first, nil
+				}
+				return "❯ /compact test", nil
+			}, func(context.Context, string) error { return nil }, func(_ context.Context, keys ...string) error {
+				if len(keys) != 1 || keys[0] != "Enter" || enters != 0 {
+					t.Fatalf("extra keys after submission: %v", keys)
+				}
+				enters++
+				return nil
+			}, "/compact test", 0)
+			if !errors.Is(err, tmux.ErrCommandSubmit) || enters != 1 || postCaptures < 2 {
+				t.Fatalf("err=%v enters=%d captures=%d", err, enters, postCaptures)
+			}
+		})
 	}
 }

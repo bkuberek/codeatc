@@ -3,6 +3,7 @@ package delivery
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
@@ -13,9 +14,11 @@ import (
 // commandPrefix starts the key of a coordinator's pending command in the journal's applied items.
 const commandPrefix = "command:"
 
-// commandRecord is what the journal keeps of a command atcd typed: that it typed it, and whether the console was
-// told, so an atcd that restarts neither types it twice nor forgets to report it.
+// commandRecord journals intent before typing, then the outcome and whether it was
+// reported. An intent without an outcome is ambiguous and must never be retyped.
 type commandRecord struct {
+	Intent   bool `json:"intent,omitempty"`
+	Failed   bool `json:"failed,omitempty"`
 	Typed    bool `json:"typed"`
 	Reported bool `json:"reported,omitempty"`
 	// What the report needs, when it is sent after a restart.
@@ -29,7 +32,8 @@ type commandRecord struct {
 type waitingCommand struct {
 	item      protocol.CommandItem
 	consulted bool
-	// typed says the command is typed and only its report is left.
+	// typed says the submission attempt is settled and only its report is left.
+	failed      bool
 	typed       bool
 	nextTry     time.Time
 	lastFailure string
@@ -88,7 +92,8 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 			return true
 		}
 		c.consulted = true
-		if ok && rec.Typed {
+		if ok && (rec.Typed || rec.Intent) {
+			c.failed = rec.Failed || !rec.Typed
 			c.typed = true
 			if rec.Reported {
 				d.forgetCommand(item.ID)
@@ -119,19 +124,35 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 	case !atPrompt(row) || row.TmuxSocket == "" || row.TmuxTarget == "" || now.Before(c.nextTry):
 		return true
 	}
-	if err := d.typeCommand(ctx, row, item.Text); err != nil {
+	attempted := false
+	err := d.typeCommand(ctx, row, item.Text, func(ctx context.Context) error {
+		if attempted {
+			return nil
+		}
+		raw, err := json.Marshal(commandRecord{
+			Intent: true, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
+		})
+		if err != nil {
+			return err
+		}
+		if err := d.host.SetApplied(ctx, commandPrefix+item.ID, string(raw)); err != nil {
+			return err
+		}
+		attempted = true
+		return nil
+	})
+	if !attempted {
+		// Even a failed journal write may have committed before its error reached
+		// us. Reload before another attempt rather than assuming there is no intent.
+		c.consulted = false
 		c.nextTry = now.Add(d.cfg.Timing.D(retryEvery))
-		if text := err.Error(); text != c.lastFailure {
-			c.lastFailure = text
+		if err != nil && err.Error() != c.lastFailure {
+			c.lastFailure = err.Error()
 			d.log.Warn("a command could not be typed yet", "command", item.ID, "lane", item.LaneID, "error", err)
 		}
 		return true
 	}
-	c.typed = true
-	d.log.Info("typed a coordinator's command at its worker's prompt", "command", item.ID, "lane", item.LaneID, "name", item.Command)
-	if err := d.saveCommand(ctx, item, false); err != nil && ctx.Err() == nil {
-		d.log.Error("a command's record could not be written", "command", item.ID, "error", err)
-	}
+	c.typed, c.failed = true, err != nil
 	d.reportTyped(ctx, c)
 	return false
 }
@@ -145,7 +166,7 @@ func atPrompt(row protocol.SessionRow) bool {
 
 // typeCommand types the text into the pane, then Enter after the pane input's delay, so the CLI reads typing and
 // not a paste.
-func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, text string) error {
+func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, text string, beforeTyping func(context.Context) error) error {
 	typer, err := d.cfg.Tmux(row.TmuxSocket)
 	if err != nil {
 		return err
@@ -158,24 +179,43 @@ func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, tex
 	}
 	return tmux.SendCommand(ctx,
 		func(ctx context.Context) (string, error) { return typer.Screen(ctx, target) },
-		func(ctx context.Context, text string) error { return typer.Type(ctx, target, text) },
+		func(ctx context.Context, text string) error {
+			if err := beforeTyping(ctx); err != nil {
+				return err
+			}
+			return typer.Type(ctx, target, text)
+		},
 		func(ctx context.Context, keys ...string) error { return typer.Keys(ctx, target, keys...) },
 		text, d.cfg.Timing.D(protocol.PaneEnterDelay))
 }
 
-// reportTyped journals session.command_typed, and forgets the command once it is journaled. A failure is tried
+// reportTyped journals the submission outcome, and forgets the command once it is journaled. A journal failure is tried
 // again on the next step; the command is not typed again.
 func (d *Delivery) reportTyped(ctx context.Context, c *waitingCommand) {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
 	item := c.item
-	_, err := d.host.Emit(ctx, daemon.EventSpec{
-		Type: protocol.EventSessionCommandTyped, LaneID: item.LaneID, Generation: item.Generation,
-		Data: protocol.CommandTyped{CommandID: item.ID, Command: item.Command, Generation: item.Generation},
-	})
-	if err != nil {
-		d.log.Warn("session.command_typed could not be journaled", "command", item.ID, "error", err)
+	// Persist the outcome before its event. If this fails, the durable intent
+	// remains and restart recovery reports ambiguity without touching the pane.
+	if err := d.saveCommand(ctx, item, false, c.failed); err != nil {
+		d.log.Warn("a command outcome could not be written", "command", item.ID, "error", err)
 		return
 	}
-	if err := d.saveCommand(ctx, item, true); err != nil && ctx.Err() == nil {
+	eventType := protocol.EventSessionCommandTyped
+	data := protocol.CommandTyped{CommandID: item.ID, Command: item.Command, Generation: item.Generation}
+	var payload any = data
+	if c.failed {
+		eventType = protocol.EventSessionCommandFailed
+		payload = protocol.CommandFailed{CommandTyped: data}
+	}
+	_, err := d.host.Emit(ctx, daemon.EventSpec{
+		Type: eventType, LaneID: item.LaneID, Generation: item.Generation, Data: payload,
+	})
+	if err != nil {
+		d.log.Warn("a command outcome could not be journaled", "event", eventType, "command", item.ID, "error", err)
+		return
+	}
+	if err := d.saveCommand(ctx, item, true, c.failed); err != nil && ctx.Err() == nil {
 		d.log.Warn("a command's record could not be written", "command", item.ID, "error", err)
 	}
 	d.forgetCommand(item.ID)
@@ -190,9 +230,9 @@ func (d *Delivery) forgetCommand(id string) {
 	d.settledCommands[id] = d.cfg.Now()
 }
 
-func (d *Delivery) saveCommand(ctx context.Context, item protocol.CommandItem, reported bool) error {
+func (d *Delivery) saveCommand(ctx context.Context, item protocol.CommandItem, reported, failed bool) error {
 	raw, err := json.Marshal(commandRecord{
-		Typed: true, Reported: reported, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
+		Intent: true, Typed: true, Reported: reported, Failed: failed, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
 	})
 	if err != nil {
 		return err
@@ -207,12 +247,12 @@ func (d *Delivery) loadCommand(ctx context.Context, id string) (commandRecord, b
 	}
 	var rec commandRecord
 	if err := json.Unmarshal([]byte(outcome), &rec); err != nil {
-		return commandRecord{}, false, nil
+		return commandRecord{}, false, fmt.Errorf("read command intent: %w", err)
 	}
 	return rec, true, nil
 }
 
-// resumeCommands picks up the commands typed before a restart whose report was not journaled, with d.mu held.
+// resumeCommands recovers outcomes and ambiguous intents without retyping, with d.mu held.
 func (d *Delivery) resumeCommands(ctx context.Context) error {
 	items, err := d.host.AppliedWithPrefix(ctx, commandPrefix)
 	if err != nil {
@@ -220,7 +260,10 @@ func (d *Delivery) resumeCommands(ctx context.Context) error {
 	}
 	for _, item := range items {
 		var rec commandRecord
-		if json.Unmarshal([]byte(item.Outcome), &rec) != nil || !rec.Typed {
+		if err := json.Unmarshal([]byte(item.Outcome), &rec); err != nil {
+			return fmt.Errorf("read command intent: %w", err)
+		}
+		if !rec.Typed && !rec.Intent {
 			continue
 		}
 		id := item.Key[len(commandPrefix):]
@@ -231,7 +274,7 @@ func (d *Delivery) resumeCommands(ctx context.Context) error {
 		if d.commands[id] == nil {
 			d.commands[id] = &waitingCommand{
 				item:      protocol.CommandItem{ID: id, LaneID: rec.Lane, Generation: rec.Generation, Command: rec.Command},
-				consulted: true, typed: true,
+				consulted: true, typed: true, failed: rec.Failed || !rec.Typed,
 			}
 		}
 	}

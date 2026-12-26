@@ -429,6 +429,9 @@ type CommandTyped struct {
 	Generation int    `json:"generation"`
 }
 
+// CommandFailed reports an unconfirmed submission, without command instructions.
+type CommandFailed struct{ CommandTyped }
+
 // Validate requires the command's ID and a command of the list.
 func (c CommandTyped) Validate() error {
 	switch {

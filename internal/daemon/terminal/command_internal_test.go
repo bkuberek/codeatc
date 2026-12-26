@@ -24,7 +24,7 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 			var keys []string
 			term := paneTerm{
 				screen: func(context.Context) (string, error) {
-					if len(chunks) > 0 {
+					if len(chunks) > 0 && len(keys) == 0 {
 						return prompt + " " + strings.Join(chunks, ""), nil
 					}
 					return prompt, nil
@@ -47,35 +47,42 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 	}
 }
 
-func TestCommandInputRefusalUsesItsOwnFrameCode(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		conn, err := websocket.Accept(w, r, nil)
-		if err != nil {
-			return
-		}
-		defer func() { _ = conn.CloseNow() }()
-		h := new(Handler)
-		h.answer(r.Context(), conn, "command", tmux.ErrCommandInput)
-	}))
-	defer server.Close()
-	conn, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
-	if response != nil && response.Body != nil {
-		_ = response.Body.Close()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = conn.CloseNow() }()
-	_, raw, err := conn.Read(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	var frame protocol.ErrorFrame
-	if err := json.Unmarshal(raw, &frame); err != nil {
-		t.Fatal(err)
-	}
-	if frame.Code != "command_input" || frame.ReqID != "command" {
-		t.Fatalf("frame=%+v", frame)
+func TestCommandRefusalUsesItsOwnFrameCode(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		err  error
+	}{{"command_input", tmux.ErrCommandInput}, {"command_submit", tmux.ErrCommandSubmit}} {
+		t.Run(tc.code, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				conn, err := websocket.Accept(w, r, nil)
+				if err != nil {
+					return
+				}
+				defer func() { _ = conn.CloseNow() }()
+				h := new(Handler)
+				h.answer(r.Context(), conn, "command", tc.err)
+			}))
+			defer server.Close()
+			conn, response, err := websocket.Dial(t.Context(), "ws"+strings.TrimPrefix(server.URL, "http"), nil)
+			if response != nil && response.Body != nil {
+				_ = response.Body.Close()
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = conn.CloseNow() }()
+			_, raw, err := conn.Read(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			var frame protocol.ErrorFrame
+			if err := json.Unmarshal(raw, &frame); err != nil {
+				t.Fatal(err)
+			}
+			if frame.Code != tc.code || frame.ReqID != "command" {
+				t.Fatalf("frame=%+v", frame)
+			}
+		})
 	}
 }
 
