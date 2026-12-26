@@ -609,3 +609,23 @@ func TestASessionByIDSurvivesARename(t *testing.T) {
 		t.Error("opened a session named like an ID")
 	}
 }
+
+// A line longer than the pane, a token that tmux wrapped at the pane's width, comes back in one piece from Tail, so
+// redaction sees the whole token (security.md, "Secrets in data").
+func TestTailJoinsTheLinesTmuxWrapped(t *testing.T) {
+	console := newConsole(t)
+	token := strings.Repeat("0123456789abcdef", 4) // 64 characters, wider than the pane
+	if _, err := console.Open(t.Context(), tmux.PaneSpec{
+		Name: "lab-wrapped", Dir: t.TempDir(), Width: 20, Height: 10, Command: shell("echo " + token + "; exit 0"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the pane to end", func() bool {
+		pane, err := console.Pane(t.Context(), "lab-wrapped")
+		return err == nil && pane.Dead
+	})
+	tail, err := console.Tail(t.Context(), "lab-wrapped", 40)
+	if err != nil || !strings.Contains(tail, token) {
+		t.Errorf("the wrapped token did not come back in one piece: %q, %v", tail, err)
+	}
+}

@@ -92,7 +92,8 @@ func (h *Handler) reap(ctx context.Context) {
 	}
 	now := h.cfg.Now()
 	for _, e := range entries {
-		if h.stopping(e.LaneID, e.Generation) {
+		// A stop of the lane reports how it ended, and a launch in its start watch is the watch's to report.
+		if h.stopping(e.LaneID) || (e.State == stateLive && h.inStartWatch(e.LaneID, e.LaunchID)) {
 			continue
 		}
 		pane, found := byLane[e.LaneID+"|"+e.LaunchID]
@@ -176,6 +177,11 @@ func (h *Handler) flushExit(ctx context.Context, laneID string) {
 	}
 	if !e.PendingExit.WorktreeDone {
 		worktree := h.cleanWorktree(ctx, laneID)
+		if ctx.Err() != nil {
+			// atcd is stopping: the cleanup may have been cut short, and its outcome says nothing. The next atcd
+			// runs it again.
+			return
+		}
 		if _, err := h.ledger.update(laneID, func(e *entry) {
 			if e.PendingExit != nil {
 				e.PendingExit.Report.Worktree, e.PendingExit.WorktreeDone = worktree, true

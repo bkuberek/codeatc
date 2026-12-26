@@ -174,9 +174,10 @@ func TestRealTmuxOneWorkerExitEndsOnlyItsLane(t *testing.T) {
 		t.Fatalf("worker A's lane left the snapshot when worker B's process exited")
 	}
 
-	// A probe that fails is no evidence either, nor is a connect to tmux that failed for another reason than a
-	// missing socket.
-	panes.setFail(errors.New("tmux list-panes: error connecting to " + env.base + " (Resource temporarily unavailable)"))
+	// A probe that fails is no evidence either, nor is a pane listing that keeps failing for several cycles. Which
+	// tmux answers count as no server (a missing socket) and which as a read that failed is internal/tmux's
+	// TestOnlyAMissingSocketReadsAsAbsent; here the source only fails.
+	panes.setFail(errors.New("tmux list-panes failed"))
 	procs.set(a.PID, errors.New("ps did not answer"))
 	for range 3 {
 		if got := endedLanes(step()); len(got) != 0 {

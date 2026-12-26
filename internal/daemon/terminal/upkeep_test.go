@@ -175,12 +175,13 @@ func TestARestartOfLabdLeavesTheSessionsRunningAndReportsNothingGone(t *testing.
 }
 
 func TestADeadManagedPaneKeepsItsScreenForTheOwnerAndThenIsClosed(t *testing.T) {
-	r := newRig(t, func(o *rigOptions) {
+	r := newRig(t, fastStart(), func(o *rigOptions) {
 		o.timing.ReapEvery, o.timing.DeadPaneKept = 100*time.Millisecond, 600*time.Millisecond
 	})
 	rp := r.newRepo("demo")
 	item := r.launchItem(rp)
 	r.launched(item)
+	r.waitStartWatch(item)
 	// The CLI quits on its own, as a person who typed /exit would make it.
 	if err := r.console.Type(context.Background(), session(item.LaneID), "quit"); err != nil {
 		t.Fatal(err)
@@ -222,11 +223,12 @@ func TestADeadManagedPaneKeepsItsScreenForTheOwnerAndThenIsClosed(t *testing.T) 
 // A worker killed from outside (no stop asked for it) is reported with the signal, the pane's last lines and the
 // worktree it left: kept, since it holds uncommitted work.
 func TestAWorkerKilledFromOutsideIsReportedWithItsSignalAndWorktree(t *testing.T) {
-	r := newRig(t, func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
+	r := newRig(t, fastStart(), func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
 	rp := r.newRepo("demo")
 	item := r.launchItem(rp)
 	r.worktreeOf(&item, "lab/killed")
 	started := r.launched(item)
+	r.waitStartWatch(item)
 	if err := os.WriteFile(filepath.Join(item.Worktree.Path, "notes.txt"), []byte("work in progress\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -283,11 +285,12 @@ func TestTheProcessSIGUSR1IsNotSentToAClientOfTheSameServer(t *testing.T) {
 // An exit report that cannot be journaled stays in launches.json, with the worktree's outcome, and is journaled once
 // after a restart of atcd (terminal.md, "Exit reports"). The pane's lines are redacted before they are written.
 func TestAnExitReportOutlivesAJournalFailureAndARestart(t *testing.T) {
-	r := newRig(t, func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
+	r := newRig(t, fastStart(), func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
 	rp := r.newRepo("demo")
 	item := r.launchItem(rp)
 	r.worktreeOf(&item, "lab/journal")
 	started := r.launched(item)
+	r.waitStartWatch(item)
 	if err := os.WriteFile(filepath.Join(item.Worktree.Path, "notes.txt"), []byte("work in progress\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -336,4 +339,60 @@ func TestAnExitReportOutlivesAJournalFailureAndARestart(t *testing.T) {
 	if strings.Contains(string(ledger), `"pending_exit"`) {
 		t.Errorf("the journaled report stays in launches.json:\n%s", ledger)
 	}
+}
+
+// A CLI that dies while its launch is still in the start watch is reported once, by the watch, as exited_at_start:
+// the upkeep, which looks far more often here, leaves the lane alone until the watch is over, so the launch never
+// also gets an exit report and an unrequested-end notice.
+func TestACLIThatDiesInItsStartWatchIsReportedOnlyAsALaunchFailure(t *testing.T) {
+	r := newRig(t, func(o *rigOptions) {
+		o.timing.StartWatch = []time.Duration{1500 * time.Millisecond}
+		o.timing.ReapEvery = 50 * time.Millisecond
+	})
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	started := r.launched(item)
+	if err := syscall.Kill(started.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchExitedAtStart || failed.LaunchID != item.LaunchID {
+		t.Errorf("session.launch_failed = %+v", failed)
+	}
+	time.Sleep(500 * time.Millisecond) // many upkeeps after the watch
+	if got := r.events.ofType(protocol.EventSessionProcessExited); len(got) != 0 {
+		t.Errorf("a launch that failed at start was also reported as an exit: %+v", got)
+	}
+}
+
+// A stop carries the lane's current generation, which a /clear raised above the launch's. While it runs, the upkeep
+// leaves the lane alone all the same: the process that dies under the stop is the stop's to report. Once no stop
+// runs, the upkeep reports the exit.
+func TestAStopAfterAClearIsNotTakenForAnUnrequestedEnd(t *testing.T) {
+	r := newRig(t, fastStart(), func(o *rigOptions) { o.timing.ReapEvery = 50 * time.Millisecond })
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	started := r.launched(item)
+	r.waitStartWatch(item)
+
+	release := r.handler.HoldStop(item.LaneID, item.Generation+1) // the worker ran /clear, and a stop of it runs
+	if err := syscall.Kill(started.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "the pane to die", func() bool {
+		pane, err := r.console.Pane(context.Background(), session(item.LaneID))
+		return err == nil && pane.Dead
+	})
+	time.Sleep(300 * time.Millisecond) // several upkeeps
+	if got := r.events.ofType(protocol.EventSessionProcessExited); len(got) != 0 {
+		t.Fatalf("a lane under a stop was reported as an unrequested end: %+v", got)
+	}
+	release()
+	r.waitEvent(protocol.EventSessionProcessExited, 1)
+}
+
+// waitStartWatch waits until a launch's start watch is over, after which the upkeep reports its exit.
+func (r *rig) waitStartWatch(item protocol.LaunchItem) {
+	r.t.Helper()
+	waitFor(r.t, "the start watch to end", func() bool { return !r.handler.InStartWatch(item.LaneID, item.LaunchID) })
 }

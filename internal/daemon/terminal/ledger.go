@@ -161,6 +161,11 @@ func (l *ledger) save() error {
 func (l *ledger) put(e entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if old, ok := l.entries[e.LaneID]; ok && old.PendingExit != nil && e.PendingExit == nil {
+		// An exit report not yet journaled, of this lane's earlier launch, is kept until it is: a new entry of the
+		// lane never drops it.
+		e.PendingExit = old.PendingExit
+	}
 	l.entries[e.LaneID] = &e
 	return l.save()
 }
