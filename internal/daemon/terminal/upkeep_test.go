@@ -246,6 +246,8 @@ func TestAWorkerKilledFromOutsideIsReportedWithItsSignalAndWorktree(t *testing.T
 	if err := exited.Validate(); err != nil {
 		t.Errorf("the report does not validate: %v", err)
 	}
+	// atcd journals the report, then logs the end: the event can come before the line.
+	waitFor(t, "the end in the log", func() bool { return strings.Contains(r.logs.String(), "process ended without a stop") })
 	for _, want := range []string{"lane=" + item.LaneID, "cause=pane_dead", "signal=SIGKILL", "worktree=kept", "worktree_reason=uncommitted"} {
 		if !strings.Contains(r.logs.String(), want) {
 			t.Errorf("the log lacks %q:\n%s", want, r.logs.String())
