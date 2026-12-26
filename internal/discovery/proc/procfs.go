@@ -279,6 +279,9 @@ func (p Procfs) TestProcess(ctx context.Context, pid int) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if len(data) == 0 {
+		return false, ErrEnvironmentPending
+	}
 	return TestEnvironment(string(data)), nil
 }
 

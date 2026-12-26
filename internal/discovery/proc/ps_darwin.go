@@ -127,6 +127,9 @@ func (s psSource) environment(ctx context.Context, pid int) (environmentObservat
 	if err != nil {
 		return environmentObservation{}, err
 	}
+	if len(data) == 0 {
+		return environmentObservation{}, ErrEnvironmentPending
+	}
 	return environmentObservation{test: TestEnvironment(string(data)), lane: ParseLaneEnvironment(string(data)), laneKnown: true}, nil
 }
 

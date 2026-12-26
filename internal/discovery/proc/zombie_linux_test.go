@@ -3,10 +3,12 @@
 package proc_test
 
 import (
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,4 +68,53 @@ func TestParseStatReadsTheState(t *testing.T) {
 			t.Errorf("state %s: read %q, exited %v", state, st.State, st.Exited())
 		}
 	}
+}
+
+// Observed on Linux on December 26, 2026: a test pane's process, read the moment it started, had its new program's
+// comm and an empty /proc/<pid>/environ, because execve names the program before the new environment is in place.
+// Every read of a marked process that execs at once is either pending or a test process: never a decision that it is
+// not one.
+func TestAMarkedProcessIsNeverReadAsUnmarkedMidExec(t *testing.T) {
+	source := proc.Procfs{Root: "/proc"}
+	pending := 0
+	for range 200 {
+		child := exec.Command("sh", "-c", "exec sleep 5")
+		child.Env = []string{proc.TestProcessEnv + "=1", "PATH=/usr/bin:/bin"}
+		if err := child.Start(); err != nil {
+			t.Fatal(err)
+		}
+		pid := child.Process.Pid
+		commFile := filepath.Join("/proc", strconv.Itoa(pid), "comm")
+		for {
+			// Discovery reads a process by its comm, so only a read made once comm names the new program counts:
+			// before the first exec the child is still a copy of the test binary, with the test binary's environment.
+			raw, err := os.ReadFile(commFile)
+			if err != nil {
+				t.Fatal(err)
+			}
+			comm := strings.TrimSpace(string(raw))
+			if comm != "sh" && comm != "sleep" {
+				continue
+			}
+			test, err := source.TestProcess(t.Context(), pid)
+			if errors.Is(err, proc.ErrEnvironmentPending) {
+				pending++
+				continue
+			}
+			if err != nil {
+				t.Fatalf("process %d: %v", pid, err)
+			}
+			if !test {
+				_ = child.Process.Kill()
+				_ = child.Wait()
+				t.Fatalf("process %d (%s) was read as no test process", pid, comm)
+			}
+			if comm == "sleep" {
+				break
+			}
+		}
+		_ = child.Process.Kill()
+		_ = child.Wait()
+	}
+	t.Logf("%d reads were pending", pending)
 }

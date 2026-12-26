@@ -318,7 +318,18 @@ func TestATestServersPanesCarryTheTestRunMarker(t *testing.T) {
 	if !ok {
 		t.Skip("this platform's process source reads no environment")
 	}
-	if test, err := marker.TestProcess(t.Context(), pane); err != nil || !test {
-		t.Fatalf("the pane process is a test process: %v, %v", test, err)
+	// The pane process may still be in the middle of execve, whose environment reads empty until the new program's is
+	// in place: wait for a read that decides, never for a time.
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		test, err := marker.TestProcess(t.Context(), pane)
+		if errors.Is(err, proc.ErrEnvironmentPending) && time.Now().Before(deadline) {
+			time.Sleep(time.Millisecond)
+			continue
+		}
+		if err != nil || !test {
+			t.Fatalf("the pane process is a test process: %v, %v", test, err)
+		}
+		return
 	}
 }

@@ -49,6 +49,22 @@ The leaked test servers still running on the machine were an integration run's `
 - After the re-check fix, `go test -race -p 2` over `internal/console/...`, `internal/store/...` and `internal/discovery/...` passed every package on SQLite and on Postgres (21 packages each). Lint: 0 issues.
 - After the runs, the test sockets directory held only its pre-existing entries, and no watchdog or fake agent of these runs was left.
 
+## CI under load
+
+Branch `fix/x17-ci`. The v0.16.0 release CI, in its slower Postgres job, failed `TestATestServersPanesCarryTheTestRunMarker`: the test server's pane process read as no test process, with no error.
+
+Cause: execve names the new program in `comm` before the new environment is in place, and in that window `/proc/<pid>/environ` reads empty. A probe that started marked processes and read them at once found such reads with `comm` already `sleep`. The test read the pane process as soon as `list-panes` named it, so it could land in that window. The same window was a production gap: the filter reads a provider by its `comm` and cached "no marker" as a decision under an identity that does not change when the exec completes. A test agent caught mid-exec would then have been discovered for as long as it ran.
+
+Fix: an empty environment is `ErrEnvironmentPending`, from `/proc` and from macOS `KERN_PROCARGS2`. The filter holds that provider and its descendants out of the scan, caches nothing, and reads it again on the next scan. The test now waits for a read that decides, a condition rather than a time.
+
+Tests:
+
+- `TestAMarkedProcessIsNeverReadAsUnmarkedMidExec` (`internal/discovery/proc`) starts 200 marked processes that exec at once and reads each in a tight loop, once `comm` names the new program. Against the previous `procfs.go` it fails on the first process, in three runs out of three, with no load at all. With the fix it passes, with about 1,400 pending reads per run.
+- `TestAnEnvironmentNotInPlaceDecidesNothing` checks that a pending read excludes the provider and its descendants and caches nothing, and that the next scan decides afresh. It fails when a pending read is treated like any other error.
+- `TestProcfsReadsAnEmptyEnvironmentAsPending` covers the procfs read.
+- Under load, pinned to one CPU with four busy loops and `-race`, 20 runs in a row passed for the tmuxtest marker, reused-PID and watchdog tests, and 20 for the proc mid-exec, pending, procfs and zombie tests. `./internal/tmuxtest/...` and `./internal/discovery/...` passed under the same load. Lint: 0 issues.
+- Load alone did not reproduce the original test failure on this machine: its old body passed 200 runs pinned to one CPU with six busy loops. Local `/proc` reads are slower than CI's small container's, which is why the direct reproduction above reads the kernel window itself.
+
 ## Not done
 
 - atcd 0.15.2 still sent a second `session.ended`, for the old managed lane, eight seconds after the adopted session's. This comes from the launch ledger that X2 replays at startup, which notes the launch again for a process the console had adopted. The console ignores the end of an ended managed lane, so it changes nothing. Left as is.
