@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -258,4 +259,29 @@ func namesOf(dir string) []string {
 		return []string{dir, resolved}
 	}
 	return []string{dir}
+}
+
+// psNoMatch is the status ps exits with when no process matches its -p list, printing nothing under `-o <field>=`.
+const psNoMatch = 1
+
+// ProbeOutcome reads what `ps -o pid=,ppid=,lstart=,tty=,comm= -p <pid>` answered. Only ps's own answer that nothing
+// matched (status 1 and no output) says the process is gone, as ErrGone; any other failure (another status, ps ended
+// by a signal, a timeout) is no evidence and comes back as an error, because a session ends only on positive evidence
+// that its process is gone (session-discovery.md, "Merge algorithm", step 9).
+func ProbeOutcome(pid int, out []byte, err error) (Proc, error) {
+	var exit *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &exit) && exit.Exited() && exit.ExitCode() == psNoMatch && strings.TrimSpace(string(out)) == "":
+		return Proc{}, ErrGone
+	default:
+		return Proc{}, fmt.Errorf("ps: %w", err)
+	}
+	procs, _ := ParsePS(string(out))
+	for _, p := range procs {
+		if p.PID == pid {
+			return p, nil
+		}
+	}
+	return Proc{}, fmt.Errorf("ps named no process %d", pid)
 }

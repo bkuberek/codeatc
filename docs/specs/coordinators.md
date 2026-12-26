@@ -297,6 +297,15 @@ The Sessions radar reflects these switches without changing them: hands-off make
 
 A newly pending approval creates notification jobs in its transaction. The foreground approval detail acknowledges attention independently of approve/deny state. The associated inbox message is excluded from ordinary message alerts. Seen or finalized approvals never send on a subsequent dispatch or retry; [notifications.md](./notifications.md) defines delivery.
 
+## Unrequested ends
+
+A worker that ends without a stop request leaves work behind that nobody picks up unless someone is told: on December 26, 2026 two workers' processes exited in the same second, the console recorded the ends, and their coordinator waited six hours for reports that never came. So the console tells the coordinator that launched a worker, and the owner, when the worker's lane ends on its own.
+
+The trigger is `session.process_exited` ([terminal.md](./terminal.md#exit-reports)), which `atcd` reports once it has read the dead pane and cleaned the worktree, so the notice says what happened. The console sends the notice when the report names the lane's current launch (a `/clear` keeps the launch and raises the conversation's generation, so the generation is not what decides) and the lane is a managed session that a coordinator launched (its `coordinator_lane_id` names that coordinator) that is not the project's coordinator itself, has no `stop_requested_at`, and ended as `exited` or `process_gone`. A stop, an idle stop, a failed launch and a relaunch send none. A repeat of the report changes nothing, because the console applies a fact once.
+
+- **The coordinator** named by `coordinator_lane_id`, while it is live, gets a notice from the console (`from` `system`, kind `notice`), as for a failed command: the worker's handle and lane, its machine, the end reason with the exit status or signal, the worktree's path and whether it was removed or kept (with the reason, so `uncommitted` says work is waiting there), and the last lines of the pane (at most 4 KiB, redacted). A coordinator that ended gets none; the owner still does.
+- **The owner** gets an inbox notice from the console with the same facts except the pane's lines, and an operational notification (transition `worker_ended`, [notifications.md](./notifications.md#sources-and-attention)) when the session has a project.
+
 ## Open questions
 
 - The exact Beads claim command in the installed version.

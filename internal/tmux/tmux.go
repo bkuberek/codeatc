@@ -10,7 +10,7 @@
 //
 // Every call follows RopeShift's invoke: `tmux -u -f /dev/null -L <name> ...` for the console's
 // server (`-u -S <path>` for any other), a 10-second limit, and "can't find", "no server running",
-// "error connecting", "server exited" and "no current target" read as ErrNotFound.
+// "error connecting" for a socket file that is not there, "server exited" and "no current target" read as ErrNotFound.
 package tmux
 
 import (
@@ -64,7 +64,15 @@ var (
 // absent is how tmux says a server or a pane is not there. Anything else is a read that
 // did not finish, which is never the same answer. A server that is still running but holds no
 // sessions says "no current target" for any target, since there is no session to resolve it against.
-var absent = []string{"can't find", "no server running", "error connecting", "server exited", "no current target"}
+var absent = []string{"can't find", "no server running", "server exited", "no current target"}
+
+// connectFailed is how a tmux client says its connect(2) failed: "error connecting to <socket> (<reason>)". Only a
+// socket file that is not there means no server; any other reason (a busy or interrupted connect on a loaded machine)
+// is a read that did not finish, and a session must never end on it (session-discovery.md, "tmux sockets").
+const connectFailed = "error connecting"
+
+// noSocket is the reason strerror gives for ENOENT.
+const noSocket = "No such file or directory"
 
 func isAbsent(text string) bool {
 	for _, phrase := range absent {
@@ -72,7 +80,7 @@ func isAbsent(text string) bool {
 			return true
 		}
 	}
-	return false
+	return strings.Contains(text, connectFailed) && strings.Contains(text, noSocket)
 }
 
 // duplicate is how tmux refuses a session name another session holds, for new-session and for rename-session.

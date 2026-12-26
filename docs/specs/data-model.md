@@ -1037,6 +1037,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.stopped` (atcd) | machine | session | `mode`, `end_reason`, `exit_code`, `signal` |
 | `session.updated` (atcd; a row report: applied, not stored) | machine | session | One row in the [session discovery field list](./session-discovery.md#report-to-the-console) |
 | `session.ended` (atcd uploads it as a row report, which is applied and not stored; the console then writes this event as derived) | machine or system | session | Uploaded: the final row plus `end_reason`, `exit_code`, `signal`. Stored: `end_reason`, `exit_code`, `signal` only |
+| `session.process_exited` (atcd) | machine | session | `launch_id`, `generation` (the launch's), `cause` (`pane_dead`, `tmux_gone`), `exit_code`, `signal`, `screen_tail` (at most 4 KiB, redacted), `worktree` (`path`, `outcome` `removed` or `kept`, `reason`) ([terminal.md](./terminal.md#exit-reports)) |
 | `session.worktree_removed` (atcd) | machine | session | `path`, `branch_deleted` |
 | `session.worktree_kept` (atcd) | machine | session | `path`, `reason` (`uncommitted`, `unpushed`, `in_use`, `remove_failed`), `detail` |
 | `message.changed` | any | message | the whole message row except `body` and `reply` |

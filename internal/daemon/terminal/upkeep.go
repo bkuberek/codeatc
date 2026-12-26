@@ -6,7 +6,9 @@ import (
 	"errors"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/redact"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
@@ -53,6 +55,7 @@ func untilNextSweep(now time.Time, hour int) time.Duration {
 // read it, and is then closed. atcd tries to bring back a tmux socket that macOS deleted before it calls any session gone.
 func (h *Handler) reap(ctx context.Context) {
 	h.reapShells(ctx)
+	h.flushExits(ctx)
 	entries := h.ledger.all()
 	watching := false
 	for _, e := range entries {
@@ -64,11 +67,8 @@ func (h *Handler) reap(ctx context.Context) {
 		return
 	}
 	if h.tmuxMissing() {
-		for _, e := range entries {
-			if e.State == stateLive {
-				h.endGone(ctx, e)
-			}
-		}
+		// tmux that cannot be found on PATH is no evidence that a session is gone: its server and panes may run
+		// on. Discovery still ends a lane whose process it sees go (terminal.md, "Failure cases").
 		return
 	}
 	var panes []tmux.PaneInfo
@@ -92,7 +92,8 @@ func (h *Handler) reap(ctx context.Context) {
 	}
 	now := h.cfg.Now()
 	for _, e := range entries {
-		if h.stopping(e.LaneID, e.Generation) {
+		// A stop of the lane reports how it ended, and a launch in its start watch is the watch's to report.
+		if h.stopping(e.LaneID) || (e.State == stateLive && h.inStartWatch(e.LaneID, e.LaunchID)) {
 			continue
 		}
 		pane, found := byLane[e.LaneID+"|"+e.LaunchID]
@@ -100,9 +101,9 @@ func (h *Handler) reap(ctx context.Context) {
 		case stateLive:
 			switch {
 			case serverGone || !found:
-				h.endGone(ctx, e)
+				h.endGone(ctx, e, serverGone)
 			case pane.Dead:
-				h.markDead(ctx, e, now)
+				h.exited(ctx, e, pane, now)
 			}
 		case stateDead:
 			switch {
@@ -120,42 +121,168 @@ func (h *Handler) reap(ctx context.Context) {
 	}
 }
 
-// markDead records that a session's process ended and its pane stays, and cleans its worktree.
-func (h *Handler) markDead(ctx context.Context, e entry, now time.Time) {
-	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State, e.DeadAt = stateDead, now.UnixMilli() }); err != nil {
-		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+// exitTailLines is how many of a dead pane's last lines an exit report carries, as a launch failure does.
+const exitTailLines = maxScreenTailLines
+
+// exited handles the dead pane of a live session that no stop is ending: it reads the pane's exit status or signal
+// and its last lines, and records, in one write of launches.json, that the process ended (the pane stays) and the
+// exit report to send. Then it cleans the worktree and journals the report (terminal.md, "Exit reports").
+func (h *Handler) exited(ctx context.Context, e entry, info tmux.PaneInfo, now time.Time) {
+	report := protocol.ProcessExited{LaunchID: e.LaunchID, Generation: max(e.Generation, 1), Cause: protocol.ExitCausePaneDead}
+	session := cmp.Or(info.SessionID, info.Session)
+	if pane, err := h.console.Pane(ctx, session); err == nil && pane.Dead {
+		result := deadResult(pane, protocol.EndExited)
+		report.ExitCode, report.Signal = result.exitCode, result.signal
+	} else if err != nil && ctx.Err() == nil {
+		h.cfg.Logger.Warn("the exit status of a dead pane could not be read", "lane", e.LaneID, "error", err)
 	}
-	h.cleanWorktree(ctx, e.LaneID)
+	if tail, err := h.console.Tail(ctx, session, exitTailLines); err == nil {
+		report.ScreenTail = exitTail(tail)
+	}
+	pending := &pendingExit{ID: protocol.NewULIDAt(now), Report: report, At: now.UnixMilli()}
+	if _, err := h.ledger.update(e.LaneID, func(e *entry) {
+		e.State, e.DeadAt, e.PendingExit = stateDead, now.UnixMilli(), pending
+	}); err != nil {
+		// The entry stays live, so the next upkeep finds the dead pane again and tries once more.
+		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+		return
+	}
+	h.flushExit(ctx, e.LaneID)
 }
 
-// endGone reports a managed session whose tmux session is gone with its process, and cleans its worktree. It is
-// the case of a machine that rebooted: every live managed lane in the ledger ends with process_gone.
-func (h *Handler) endGone(ctx context.Context, e entry) {
-	now := h.cfg.Now().UnixMilli()
+// exitTail is the pane's last lines as an exit report carries them: what looks like a credential is redacted before
+// the lines are written to launches.json or journaled, and the whole is bounded (security.md, "Secrets in data").
+func exitTail(tail string) string {
+	redacted, _ := redact.Text(tail)
+	return tailBytes(redacted, protocol.MaxScreenTail)
+}
+
+// flushExits journals the exit report every entry still holds: one whose journaling failed, or one an atcd that
+// stopped before it journaled the report left in launches.json.
+func (h *Handler) flushExits(ctx context.Context) {
+	for _, e := range h.ledger.all() {
+		if e.PendingExit != nil && ctx.Err() == nil {
+			h.flushExit(ctx, e.LaneID)
+		}
+	}
+}
+
+// flushExit finishes an entry's exit report: it cleans the worktree once and records the outcome in the report, then
+// journals the report under the event ID chosen when the exit was seen, so a report journaled before a crash is not
+// journaled twice, logs the end, and drops the report. A report that cannot be journaled stays for the next upkeep.
+func (h *Handler) flushExit(ctx context.Context, laneID string) {
+	e, ok := h.ledger.get(laneID)
+	if !ok || e.PendingExit == nil {
+		return
+	}
+	if !e.PendingExit.WorktreeDone {
+		worktree := h.cleanWorktree(ctx, laneID)
+		if ctx.Err() != nil {
+			// atcd is stopping: the cleanup may have been cut short, and its outcome says nothing. The next atcd
+			// runs it again.
+			return
+		}
+		if _, err := h.ledger.update(laneID, func(e *entry) {
+			if e.PendingExit != nil {
+				e.PendingExit.Report.Worktree, e.PendingExit.WorktreeDone = worktree, true
+			}
+		}); err != nil {
+			h.cfg.Logger.Error("launches.json could not be written", "error", err)
+			return
+		}
+		if e, ok = h.ledger.get(laneID); !ok || e.PendingExit == nil {
+			return
+		}
+	}
+	pending := e.PendingExit
+	if _, err := h.host.Emit(ctx, daemon.EventSpec{
+		Type: protocol.EventSessionProcessExited, ID: pending.ID, At: time.UnixMilli(pending.At),
+		LaneID: laneID, Generation: pending.Report.Generation, Data: pending.Report,
+	}); err != nil {
+		if ctx.Err() == nil && !h.exitFailing[laneID] {
+			if h.exitFailing == nil {
+				h.exitFailing = map[string]bool{}
+			}
+			h.exitFailing[laneID] = true
+			h.cfg.Logger.Error("an exit report could not be journaled; every upkeep tries it again", "lane", laneID, "error", err)
+		}
+		return
+	}
+	delete(h.exitFailing, laneID)
+	h.logExit(e, pending.Report)
+	if _, err := h.ledger.update(laneID, func(e *entry) { e.PendingExit = nil }); err != nil {
+		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+		return
+	}
+	if again, ok := h.ledger.get(laneID); ok && again.State == stateClosed && again.Worktree == worktreeNone {
+		_ = h.ledger.forget(laneID)
+	}
+}
+
+// logExit logs a managed lane's end with what atcd saw of it. The pane's lines go to the console only, never to the
+// log.
+func (h *Handler) logExit(e entry, report protocol.ProcessExited) {
+	attrs := []any{"lane", e.LaneID, "launch", report.LaunchID, "generation", report.Generation, "provider", e.Provider,
+		"pid", e.PID, "process_started_at", e.ProcessStartedAt, "cause", report.Cause}
+	switch {
+	case report.Signal != "":
+		attrs = append(attrs, "signal", report.Signal)
+	case report.ExitCode != nil:
+		attrs = append(attrs, "exit_code", *report.ExitCode)
+	}
+	if w := report.Worktree; w != nil {
+		attrs = append(attrs, "worktree", w.Outcome)
+		if w.Reason != "" {
+			attrs = append(attrs, "worktree_reason", w.Reason)
+		}
+	}
+	attrs = append(attrs, "screen_tail_bytes", len(report.ScreenTail))
+	h.cfg.Logger.Info("a managed session's process ended without a stop", attrs...)
+}
+
+// endGone reports a managed session whose tmux session is gone with its process, then records the entry closed with
+// its exit report in one write of launches.json, cleans the worktree and journals the report. It is the case of a
+// machine that rebooted: every live managed lane in the ledger ends with process_gone. serverGone says the server
+// itself is gone; otherwise it answered and holds no session of the lane.
+func (h *Handler) endGone(ctx context.Context, e entry, serverGone bool) {
+	now := h.cfg.Now()
 	row := protocol.SessionRow{
 		LaneID: protocol.NullString(e.LaneID), Generation: e.Generation, Provider: e.Provider, Kind: protocol.KindManaged,
 		LaunchID: e.LaunchID, PID: e.PID, ProcessStartedAt: e.ProcessStartedAt, ProjectID: e.ProjectID, CWD: e.CWD,
 		Branch: e.Branch, WorktreePath: e.WorktreePath, TmuxSocket: e.TmuxSocket, TmuxConsole: true, TmuxTarget: e.TmuxTarget,
 		TerminalKind: protocol.TerminalTmux, CLIVersion: e.CLIVersion,
-		State: protocol.StateEnded, StateReason: "process_exited", StateSource: protocol.SourceProcess, StateAt: now,
+		State: protocol.StateEnded, StateReason: "process_exited", StateSource: protocol.SourceProcess, StateAt: now.UnixMilli(),
 		StartedAt: e.StartedAt,
 	}
 	ended := protocol.SessionEnded{SessionRow: row, SessionEndInfo: protocol.SessionEndInfo{EndReason: protocol.EndProcessGone}}
 	if !h.emit(protocol.EventSessionEnded, e.LaneID, e.Generation, ended) {
 		return
 	}
-	h.cfg.Logger.Warn("a managed session is gone from tmux", "lane", e.LaneID, "provider", e.Provider)
-	h.closeEntry(ctx, e)
+	evidence := "the console's tmux server answered and holds no session of the lane"
+	if serverGone {
+		evidence = "the console's tmux server is gone"
+	}
+	h.cfg.Logger.Info("session ended", "lane", e.LaneID, "kind", protocol.KindManaged, "provider", e.Provider, "pid", e.PID,
+		"process_started_at", e.ProcessStartedAt, "end_reason", protocol.EndProcessGone, "evidence", evidence)
+	pending := &pendingExit{
+		ID: protocol.NewULIDAt(now), At: now.UnixMilli(),
+		Report: protocol.ProcessExited{LaunchID: e.LaunchID, Generation: max(e.Generation, 1), Cause: protocol.ExitCauseTmuxGone},
+	}
+	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State, e.PendingExit = stateClosed, pending }); err != nil {
+		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+		return
+	}
+	h.flushExit(ctx, e.LaneID)
 }
 
 // closeEntry ends the ledger entry of a session whose tmux session is closed, cleans its worktree and drops the
-// entry when nothing is left to clean.
+// entry when nothing is left to clean or to report.
 func (h *Handler) closeEntry(ctx context.Context, e entry) {
 	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State = stateClosed }); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
 	}
 	h.cleanWorktree(ctx, e.LaneID)
-	if again, ok := h.ledger.get(e.LaneID); ok && again.Worktree == worktreeNone {
+	if again, ok := h.ledger.get(e.LaneID); ok && again.Worktree == worktreeNone && again.PendingExit == nil {
 		_ = h.ledger.forget(e.LaneID)
 	}
 }
@@ -171,7 +298,7 @@ func (h *Handler) sweepWorktrees(ctx context.Context) {
 			continue
 		}
 		h.cleanWorktree(ctx, e.LaneID)
-		if again, ok := h.ledger.get(e.LaneID); ok && again.State == stateClosed && again.Worktree == worktreeNone {
+		if again, ok := h.ledger.get(e.LaneID); ok && again.State == stateClosed && again.Worktree == worktreeNone && again.PendingExit == nil {
 			_ = h.ledger.forget(e.LaneID)
 		}
 	}

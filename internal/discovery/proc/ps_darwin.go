@@ -44,6 +44,12 @@ func (s psSource) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
+// Probe is `TZ=UTC ps -o pid=,ppid=,lstart=,tty=,comm= -p <pid>`, read by ProbeOutcome.
+func (s psSource) Probe(ctx context.Context, pid int) (Proc, error) {
+	out, err := s.run(ctx, utc, "ps", "-o", "pid=,ppid=,lstart=,tty=,comm=", "-p", strconv.Itoa(pid))
+	return ProbeOutcome(pid, out, err)
+}
+
 // Flags is `ps -o args= -p <pid>`, with the values dropped.
 func (s psSource) Flags(ctx context.Context, pid int) ([]string, error) {
 	out, err := s.run(ctx, nil, "ps", "-o", "args=", "-p", strconv.Itoa(pid))

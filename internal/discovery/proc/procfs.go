@@ -51,6 +51,46 @@ func (p Procfs) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
+// exited says a /proc state is a process that has exited: a zombie (Z), which its parent has not reaped yet, or a
+// dead one (X). It runs no more, so it is in no table: a session's process that is a zombie is gone (session-discovery.md,
+// "Merge algorithm", step 9). A thread group leader that called pthread_exit shows Z while its other threads run, so
+// the caller also looks at the process's threads.
+func exited(state string) bool { return state == "Z" || state == "X" }
+
+// anyThreadRuns says whether a thread of a process whose leader exited still runs: one in a state other than Z or X.
+// The threads of a process killed as a whole can stay listed for a moment, as zombies or dead tasks, after the
+// leader became a zombie. A task directory that cannot be read says nothing runs.
+func (p Procfs) anyThreadRuns(dir string) bool {
+	entries, err := os.ReadDir(filepath.Join(dir, "task"))
+	if err != nil {
+		return false
+	}
+	for _, e := range entries {
+		text, err := os.ReadFile(filepath.Join(dir, "task", e.Name(), "stat"))
+		if err != nil {
+			continue
+		}
+		if stat, err := ParseStat(string(text)); err == nil && !exited(stat.State) {
+			return true
+		}
+	}
+	return false
+}
+
+// Probe reads /proc/<pid>/stat, comm and exe of one process. A process directory that is not there, a process that
+// died while it was read, and a zombie are ErrGone.
+func (p Procfs) Probe(_ context.Context, pid int) (Proc, error) {
+	btime, err := p.bootTime()
+	if err != nil {
+		return Proc{}, err
+	}
+	got, err := p.read(pid, btime)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) || errors.Is(err, ErrGone) {
+		return Proc{}, ErrGone
+	}
+	return got, err
+}
+
 func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	dir := filepath.Join(p.Root, strconv.Itoa(pid))
 	statText, err := os.ReadFile(filepath.Join(dir, "stat"))
@@ -61,8 +101,8 @@ func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	if err != nil {
 		return Proc{}, err
 	}
-	if stat.Exited() {
-		return Proc{}, errExited
+	if exited(stat.State) && !p.anyThreadRuns(dir) {
+		return Proc{}, ErrGone
 	}
 	comm := stat.Comm
 	if b, err := os.ReadFile(filepath.Join(dir, "comm")); err == nil {
@@ -176,9 +216,6 @@ type Stat struct {
 	STime      uint64
 	StartTicks uint64
 }
-
-// errExited is the read of a process that has exited and waits for its parent to reap it.
-var errExited = errors.New("the process has exited")
 
 // Exited says the process has exited, though its parent has not reaped it yet: a zombie (Z) or a dead process (X)
 // is never a session, so the table leaves it out and its session ends (session-discovery.md, "Process

@@ -2,6 +2,7 @@ package proc
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -92,6 +93,19 @@ func (s *testFiltered) Table(ctx context.Context) (*Table, error) {
 	}
 	return NewTable(kept), nil
 }
+
+// Probe reads one process through the filtered source. A test process stays a process: the probe answers whether a
+// PID runs, and a session of a test process is never one discovery reported.
+func (s *testFiltered) Probe(ctx context.Context, pid int) (Proc, error) {
+	prober, ok := s.Source.(Prober)
+	if !ok {
+		return Proc{}, errNoProbe
+	}
+	return prober.Probe(ctx, pid)
+}
+
+// errNoProbe says a source cannot read one process alone.
+var errNoProbe = errors.New("the process source cannot probe one process")
 
 // TestEnvironment inspects only marker names and the socket field, never values
 // of other environment variables. Entries must be NUL-delimited, as procfs and
