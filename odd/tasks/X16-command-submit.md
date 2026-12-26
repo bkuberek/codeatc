@@ -8,19 +8,19 @@ Confirm that slash commands leave the input after Enter. A successful tmux key w
 
 ## Decisions
 
-Poll every 50 milliseconds for up to 500 milliseconds after each Enter. An empty recognized prompt or recognized working screen confirms submission. Retry at most three Enters, only while the recognized input exactly equals the original command. Changed input and unknown layouts never receive another key. Preserve pre-typing refusals and history-search cleanup; submission verification sends neither Escape nor cleanup keys.
+After the initial typing delay, poll every 50 milliseconds for up to two seconds and require the exact input in two consecutive captures before sending a single Enter. A recognizable partial prefix may continue settling; other mismatches retain the existing refusal and cleanup behavior. After Enter, observe for up to three seconds for an empty recognized prompt or recognized working screen, sending no further keys. Unconfirmed submission asks the requester to inspect with `atc screen` and use `atc answer -key Enter` deliberately if appropriate. Preserve pre-typing refusals and history-search cleanup.
 
 An unconfirmed desired-state submission emits `session.command_failed`, journals its outcome across daemon restarts, removes only that pending command, and sends the requester a notice. An own-lane submission failure drops the queued command and notifies the requester. Immediate failures retain HTTP 409 with a submission-specific message. Notices and events contain no instructions.
 
-The missing post-Enter check is verified in the old implementation. Paste timing, command completion, and insufficient settling time remain possible explanations for the first ignored Enter, not verified provider causes. Claude Code 2.1.353 and Codex both started in a disposable tmux server with a temporary HOME, but stopped at onboarding/sign-in. No credentials were accessed. Existing captured fixtures establish idle, typed, search, and running layouts; real tmux tests reproduce a CLI ignoring its first Enter and a CLI ignoring every Enter.
+The missing post-Enter check is verified in the old implementation. Paste timing, command completion, and insufficient settling time remain possible explanations for the first ignored Enter, not verified provider causes. Claude Code 2.1.353 and Codex both started in a disposable tmux server with a temporary HOME, but stopped at onboarding/sign-in. No credentials were accessed. Existing captured fixtures establish idle, typed, search, and running layouts. The review reproduced the retry hazard: a CLI accepted Enter but retained the old composer for 800 milliseconds before showing a permission dialog, which a retry could answer. A stale screen gives no positive evidence that Enter was ignored, so automatic Enter retries were removed. Real tmux regressions cover that delayed-dialog case, slow instruction absorption, and an ignored Enter; capture-transition tests cover search or unknown screens returning to the original command without additional keys.
 
 ## Tests
 
-`go test -race ./internal/tmux ./internal/daemon/delivery ./internal/daemon/terminal ./internal/console/... ./internal/protocol` passed under a temporary HOME. A final race run also covered `./internal/daemon`. This includes real tmux command typing, ignored-first-Enter recovery, bounded failure, existing prompt refusals, daemon failure journaling across restart, HTTP error propagation, and requester notices for both queue paths.
+`go test -race ./internal/tmux ./internal/daemon/... ./internal/console/... ./internal/protocol` passed under a temporary HOME on SQLite and again against a disposable Postgres 16 container with its data on tmpfs, with `ATC_TEST_DATABASE_URL` and `ATC_TEST_REQUIRE_DATABASE=1`. Coverage includes real tmux slow instruction absorption, the accepted-Enter/800-millisecond-delayed-dialog regression, ignored Enter failure, search/unknown-to-original-command transitions, existing prompt refusals, daemon failure journaling across restart, HTTP error propagation, and requester notices for both queue paths.
 
-`node --test web/app/*.test.js` passed all 296 tests. `mise x golangci-lint@2.15.0 -- make lint` passed with zero issues. Postgres binaries and a browser were unavailable; the affected console tests used SQLite. No schema migration or browser flow changed.
+`node --test web/app/*.test.js` passed all 296 tests. `mise x golangci-lint@2.15.0 -- make lint` passed with zero issues. No schema migration or browser flow changed.
 
-`make hygiene` passed with both the generic rules and the configured private denylist. It is repeated after the single task commit.
+`make hygiene` checks both the generic rules and the configured private denylist and is repeated after the follow-up commit.
 
 ## Not done
 

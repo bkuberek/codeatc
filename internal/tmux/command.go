@@ -15,7 +15,7 @@ var ErrCommandInput = errors.New("the command input is not empty or its prompt i
 
 // ErrCommandSubmit means Enter was sent but submission could not be confirmed.
 // Callers must report failure rather than retype a potentially submitted command.
-var ErrCommandSubmit = errors.New("command submission was not confirmed: inspect the pane before trying again")
+var ErrCommandSubmit = errors.New("the command was typed but not confirmed submitted: check with atc screen and press Enter deliberately with atc answer -key Enter")
 
 var commandANSI = regexp.MustCompile(`\x1b\[[0-?]*[ -/]*[@-~]`)
 
@@ -193,50 +193,53 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 	if err := commandPause(ctx, delay); err != nil {
 		return err
 	}
-	view, err = screen(ctx)
-	if err != nil {
-		return errors.Join(ErrCommandInput, err)
+	deadline := time.Now().Add(2 * time.Second)
+	matched := false
+	for {
+		view, err = screen(ctx)
+		if err != nil {
+			return errors.Join(ErrCommandInput, err)
+		}
+		input, ok := commandInput(view)
+		if !ok || !strings.HasPrefix(expected, input) {
+			return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
+		}
+		if input == expected && matched {
+			break
+		}
+		matched = input == expected
+		if !time.Now().Before(deadline) {
+			return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
+		}
+		if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+			return err
+		}
 	}
-	if input, ok := commandInput(view); !ok || input != expected {
-		return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
-	}
-	return submitCommand(ctx, screen, keys, expected)
+	return submitCommand(ctx, screen, keys)
 }
 
-// Retry only an unchanged composer. Unknown screens are not proof of submission,
-// and neither changed input nor a working turn may receive another Enter.
-func submitCommand(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, expected string) error {
-	for range 3 {
-		if err := keys(ctx, "Enter"); err != nil {
+// Once Enter is sent, observation must remain read-only: a stale composer is
+// compatible with an accepted command whose next screen is a permission dialog.
+func submitCommand(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error) error {
+	if err := keys(ctx, "Enter"); err != nil {
+		return errors.Join(ErrCommandSubmit, err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if err := commandPause(ctx, 50*time.Millisecond); err != nil {
 			return errors.Join(ErrCommandSubmit, err)
 		}
-		deadline := time.Now().Add(500 * time.Millisecond)
-		retry := false
-		for {
-			if err := commandPause(ctx, 50*time.Millisecond); err != nil {
-				return errors.Join(ErrCommandSubmit, err)
-			}
-			view, err := screen(ctx)
-			if err != nil {
-				return errors.Join(ErrCommandSubmit, err)
-			}
-			if commandRunning(view) || EmptyCommandPrompt(view) {
-				return nil
-			}
-			input, ok := commandInput(view)
-			retry = ok && input == expected
-			if ok && !retry {
-				return ErrCommandSubmit
-			}
-			if !time.Now().Before(deadline) {
-				break
-			}
+		view, err := screen(ctx)
+		if err != nil {
+			return errors.Join(ErrCommandSubmit, err)
 		}
-		if !retry {
+		if commandRunning(view) || EmptyCommandPrompt(view) {
+			return nil
+		}
+		if !time.Now().Before(deadline) {
 			return ErrCommandSubmit
 		}
 	}
-	return ErrCommandSubmit
 }
 
 // A working turn must never receive Escape: it would cancel the agent's work.
