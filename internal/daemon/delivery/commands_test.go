@@ -3,6 +3,7 @@ package delivery_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os/exec"
 	"path/filepath"
 	"slices"
@@ -251,5 +252,95 @@ func TestUnconfirmedCommandReportsFailureWithoutSuccessOrRetyping(t *testing.T) 
 	time.Sleep(50 * time.Millisecond)
 	if len(e.panes.all()) != before {
 		t.Fatal("failed command retyped after restart")
+	}
+}
+
+func (e *env) commandFailures() int {
+	e.t.Helper()
+	events, err := e.journal.Pending(context.Background(), 0, 1000, 1<<24)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	n := 0
+	for _, event := range events {
+		if event.Type == protocol.EventSessionCommandFailed {
+			n++
+		}
+	}
+	return n
+}
+
+func TestCommandShutdownDuringObservationNeverRetypes(t *testing.T) {
+	for _, loseOutcome := range []bool{false, true} {
+		t.Run(fmt.Sprintf("journal_failure_%t", loseOutcome), func(t *testing.T) {
+			e := newEnv(t)
+			e.host.failOutcome.Store(loseOutcome)
+			s := e.claude("worker", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateIdle })
+			entered := make(chan struct{}, 1)
+			e.panes.onEnter = func() { e.cancel(); entered <- struct{}{} }
+			e.start()
+			cmd := command(s.lane, "/compact keep the plan", time.Now().Add(time.Hour))
+			e.applyAll(nil, cmd)
+			select {
+			case <-entered:
+			case <-time.After(wait):
+				t.Fatal("command never entered")
+			}
+			e.stop()
+			// The real journal must retain intent even when the outcome write fails.
+			raw, ok, err := e.journal.Applied(t.Context(), "command:"+cmd.ID)
+			if err != nil || !ok || !strings.Contains(raw, `"intent":true`) {
+				t.Fatalf("intent: %q %v %v", raw, ok, err)
+			}
+			if !loseOutcome && e.commandFailures() != 1 {
+				t.Fatal("canceled delivery did not independently journal failure")
+			}
+			if len(e.typedReports()) != 0 {
+				t.Fatal("canceled observation reported success")
+			}
+			before := len(e.panes.all())
+			e.panes.mu.Lock()
+			e.panes.onEnter = nil
+			e.panes.mu.Unlock()
+			e.host.failOutcome.Store(false)
+			e.d = e.newDelivery()
+			e.start()
+			e.applyAll([]protocol.MessageItem{message(s.lane, "after restart")}, cmd)
+			eventually(t, "restarted delivery processed its snapshot", func() bool { return len(s.socket.lines()) == 1 })
+			eventually(t, "recovered failure report", func() bool { return e.commandFailures() == 1 })
+			if len(e.panes.all()) != before || len(e.typedReports()) != 0 {
+				t.Fatal("restart retyped an ambiguous command")
+			}
+		})
+	}
+}
+
+func TestCommandIntentJournalFailurePreventsTypingAndRecovers(t *testing.T) {
+	for _, committed := range []bool{false, true} {
+		t.Run(fmt.Sprintf("committed_%t", committed), func(t *testing.T) {
+			e := newEnv(t)
+			e.host.failIntent.Store(!committed)
+			e.host.commitIntentError.Store(committed)
+			s := e.claude("worker", inPane, func(r *protocol.SessionRow) { r.State = protocol.StateIdle })
+			e.start()
+			cmd := command(s.lane, "/compact", time.Now().Add(time.Hour))
+			e.applyAll(nil, cmd)
+			eventually(t, "failed intent write", func() bool { return e.host.setFailures.Load() > 0 })
+			if len(e.panes.all()) != 0 {
+				t.Fatal("typed before intent write succeeded")
+			}
+			if committed {
+				eventually(t, "ambiguous committed intent", func() bool { return e.commandFailures() == 1 })
+				if len(e.panes.all()) != 0 {
+					t.Fatal("retyped an intent after its write reply was lost")
+				}
+				return
+			}
+			e.host.failIntent.Store(false)
+			eventually(t, "successful retry before any typing", func() bool { return len(e.typedReports()) == 1 })
+			if got := joinedCommandCalls(e.panes.all()); len(got) != 2 {
+				t.Fatalf("unexpected typing: %v", got)
+			}
+		})
 	}
 }

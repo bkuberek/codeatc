@@ -24,6 +24,7 @@ const screenOfPane = "\x1b[1mworking\x1b[0m\n\nDo you want to proceed?\n\x1b[36m
 // panes is a machine's atcd for pane relays: it opens every pane relay its desired state asks for, sends the screen
 // of the pane, keeps the input frames the console sends, and acknowledges each, as atcd does once tmux typed it.
 type panes struct {
+	closeCommand bool
 	commandError string
 	mu           sync.Mutex
 	inputs       []protocol.Input
@@ -79,7 +80,11 @@ func (f *panes) serve(ctx context.Context, conn *websocket.Conn, item protocol.R
 		f.mu.Lock()
 		f.inputs = append(f.inputs, in)
 		commandError := f.commandError
+		closeCommand := f.closeCommand
 		f.mu.Unlock()
+		if in.Command && closeCommand {
+			return
+		}
 		var response protocol.Frame = protocol.NewAck(in.ReqID)
 		if in.Command && commandError != "" {
 			response = protocol.NewErrorFrame(in.ReqID, "command_submit", commandError)
@@ -737,6 +742,58 @@ func TestCommandSubmissionFailureReachesImmediateAndOwnLaneRequesters(t *testing
 		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
 		if err != nil || len(events) != 0 {
 			t.Fatalf("false success %s: %v %v", typ, events, err)
+		}
+	}
+}
+
+func TestOwnLaneCommandWithLostReplyIsNeverDispatchedAgain(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	pane := alpha.servePanes()
+	pane.mu.Lock()
+	pane.closeCommand = true
+	pane.mu.Unlock()
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous"})
+	coord := r.coordinator(alpha, p.ID)
+	r.started(protocol.LabLaunchReply{LaunchID: deref(coord.LaunchID), LaneID: coord.LaneID}, store.StateWorking, "")
+	if reply, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: coord.LaneID, Command: "/compact"}); err != nil || !reply.Queued {
+		t.Fatalf("queue: %+v %v", reply, err)
+	}
+	r.state(coord.LaneID, store.StateIdle, "")
+	eventually(t, "lost reply notice", func() bool {
+		for _, message := range alpha.desiredMessages() {
+			if message.LaneID == coord.LaneID && strings.Contains(message.Body, "may not have been submitted") {
+				return true
+			}
+		}
+		return false
+	})
+	pane.mu.Lock()
+	pane.closeCommand = false
+	pane.mu.Unlock()
+	// A separate, deliberate request reconnects and succeeds. Only it may add a frame.
+	if reply, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: coord.LaneID, Command: "/rename", Instructions: "alpha"}); err != nil || !reply.Queued {
+		t.Fatalf("reconnect request: %+v %v", reply, err)
+	}
+	eventually(t, "new command on reopened relay", func() bool { return len(pane.typed()) >= 2 })
+	var compacts int
+	for _, input := range pane.typed() {
+		if input.Command && input.Text == "/compact" {
+			compacts++
+		}
+	}
+	if compacts != 1 {
+		t.Fatalf("one request produced %d compact frames", compacts)
+	}
+	for _, typ := range []string{protocol.EventSessionCommandSent} {
+		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, event := range events {
+			if strings.Contains(string(event.Data), "/compact") {
+				t.Fatal("lost reply reported as success")
+			}
 		}
 	}
 }

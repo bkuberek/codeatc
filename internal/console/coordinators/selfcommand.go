@@ -2,14 +2,15 @@ package coordinators
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
-	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
 // SelfCommandTTL is how long a coordinator's command for itself waits for the coordinator to become idle.
@@ -92,8 +93,8 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 			continue
 		}
 		if err := m.term.Type(ctx, lane, protocol.PaneInput{Command: true, Text: sc.text, Enter: true}, false); err != nil {
-			if strings.Contains(err.Error(), tmux.ErrCommandSubmit.Error()) && m.dropSelfCommand(lane, sc) {
-				m.notifyLane(ctx, s, "Your "+sc.command+" submission was not confirmed and was dropped. Inspect the pane before trying again.")
+			if errors.Is(err, terminal.ErrCommandDispatched) && m.dropSelfCommand(lane, sc) {
+				m.notifyLane(ctx, s, "Your "+sc.command+" submission was not confirmed and was dropped; it may not have been submitted. Check the screen before trying again.")
 			}
 			m.log.Warn("a coordinator's command for itself could not be typed yet", "lane", lane, "command", sc.command, "error", err)
 			continue

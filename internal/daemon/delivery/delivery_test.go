@@ -10,6 +10,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,9 +49,13 @@ type host struct {
 	*journal.Journal
 	log *slog.Logger
 	// calls counts the events the delivery tried to journal. The calls from failFrom, for failCount of them, fail.
-	calls     atomic.Int32
-	failFrom  atomic.Int32
-	failCount atomic.Int32
+	calls             atomic.Int32
+	failFrom          atomic.Int32
+	failCount         atomic.Int32
+	failIntent        atomic.Bool
+	commitIntentError atomic.Bool
+	failOutcome       atomic.Bool
+	setFailures       atomic.Int32
 }
 
 func (h *host) Emit(ctx context.Context, spec daemon.EventSpec) (protocol.Event, error) {
@@ -59,6 +64,29 @@ func (h *host) Emit(ctx context.Context, spec daemon.EventSpec) (protocol.Event,
 		return protocol.Event{}, errors.New("the journal is full")
 	}
 	return h.Queue.Emit(ctx, spec)
+}
+
+func (h *host) SetApplied(ctx context.Context, key, outcome string) error {
+	if strings.HasPrefix(key, "command:") {
+		var record struct {
+			Typed bool `json:"typed"`
+		}
+		if err := json.Unmarshal([]byte(outcome), &record); err != nil {
+			return err
+		}
+		if (!record.Typed && h.failIntent.Load()) || (record.Typed && h.failOutcome.Load()) {
+			h.setFailures.Add(1)
+			return errors.New("the journal is full")
+		}
+		if !record.Typed && h.commitIntentError.CompareAndSwap(true, false) {
+			if err := h.Journal.SetApplied(ctx, key, outcome); err != nil {
+				return err
+			}
+			h.setFailures.Add(1)
+			return errors.New("intent committed but its reply was lost")
+		}
+	}
+	return h.Journal.SetApplied(ctx, key, outcome)
 }
 
 // failCalls makes the calls from the nth, count of them, fail to journal.
@@ -132,6 +160,7 @@ func (c *codexQueue) setFail(err error) {
 // panes records what is typed into tmux panes, and lists the panes the test gives it.
 type panes struct {
 	ignoreEnter bool
+	onEnter     func()
 	mu          sync.Mutex
 	calls       []string
 	listing     []tmux.PaneInfo
@@ -178,6 +207,9 @@ func (p *panes) Keys(_ context.Context, target string, keys ...string) error {
 		}
 	}
 	p.calls = append(p.calls, "keys "+target+" "+strings.Join(keys, " "))
+	if p.onEnter != nil && slices.Contains(keys, "Enter") {
+		p.onEnter()
+	}
 	return nil
 }
 
