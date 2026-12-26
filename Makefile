@@ -9,7 +9,7 @@ LDFLAGS := -s -w \
 
 CMDS := atc-tower atcd atc
 
-.PHONY: build test lint fmt tidy clean snapshot hygiene
+.PHONY: build test test-group test-browser stress lint fmt tidy clean snapshot hygiene
 
 build:
 	@mkdir -p bin
@@ -21,6 +21,24 @@ build:
 
 test:
 	go test -race ./...
+
+# The packages of one CI job (CONTRIBUTING.md, "CI jobs"): GROUP is unit or system, DATABASE is db (the store's tests,
+# on the database ATC_TEST_DATABASE_URL names, SQLite when it is empty) or none.
+GROUP ?= unit
+DATABASE ?= none
+
+test-group:
+	@pkgs=$$(scripts/test-packages.sh $(GROUP) $(DATABASE)) && test -n "$$pkgs" && \
+		echo "$(GROUP) ($(DATABASE)):" $$pkgs && go test -race -timeout 20m $$pkgs
+
+# The browser tests, behind the build tag browser (CONTRIBUTING.md, "Browser tests").
+test-browser:
+	go test -race -timeout 20m -tags browser ./internal/integration/browser/
+
+# The stress gate (CONTRIBUTING.md, "Stress gate"): the tests this branch added or changed, 20 times in a row under
+# CPU load. STRESS_ARGS passes options to scripts/stress.sh, such as STRESS_ARGS='-n 50'.
+stress:
+	scripts/stress.sh $(STRESS_ARGS)
 
 lint:
 	golangci-lint run ./...

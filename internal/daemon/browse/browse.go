@@ -271,7 +271,9 @@ func missing(message string) *files.BrowseError {
 }
 
 // Serve answers the requests of one files relay until the socket closes: each roots, list or read frame gets its
-// answer, at most protocol.MaxFilesInFlight at once (busy past that).
+// answer, at most protocol.MaxFilesInFlight at once (busy past that). A request is in flight until its last frame is
+// written: its slot is free before that frame goes, so a console that waits for an answer before it asks again is
+// never refused.
 func Serve(ctx context.Context, conn *websocket.Conn, p Project) {
 	s := &server{conn: conn, slots: make(chan struct{}, protocol.MaxFilesInFlight)}
 	var wg sync.WaitGroup
@@ -298,11 +300,12 @@ func Serve(ctx context.Context, conn *websocket.Conn, p Project) {
 			s.send(ctx, protocol.NewErrorFrame(reqID, protocol.CodeBusy, "the machine reads two files for this view already: try again"))
 			continue
 		}
+		done := sync.OnceFunc(func() { <-s.slots })
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			defer func() { <-s.slots }()
-			s.answer(ctx, p, frame)
+			defer done()
+			s.answer(ctx, p, frame, done)
 		}()
 	}
 }
@@ -326,40 +329,40 @@ type server struct {
 	writeMu sync.Mutex
 }
 
-// answer answers one request.
-func (s *server) answer(ctx context.Context, p Project, frame protocol.Frame) {
+// answer answers one request, and calls done before it sends the request's last frame.
+func (s *server) answer(ctx context.Context, p Project, frame protocol.Frame, done func()) {
 	switch f := frame.(type) {
 	case protocol.Roots:
-		s.send(ctx, protocol.NewRootsResult(f.ReqID, p.Roots()))
+		s.last(ctx, done, protocol.NewRootsResult(f.ReqID, p.Roots()))
 	case protocol.List:
 		r, err := p.reader(f.Root, f.Worktree)
 		if err != nil {
-			s.fail(ctx, f.ReqID, err)
+			s.fail(ctx, done, f.ReqID, err)
 			return
 		}
 		entries, more, err := r.List(f.Path, f.Prefix)
 		if err != nil {
-			s.fail(ctx, f.ReqID, err)
+			s.fail(ctx, done, f.ReqID, err)
 			return
 		}
-		s.send(ctx, protocol.NewListResult(f.ReqID, f.Path, entries, more))
+		s.last(ctx, done, protocol.NewListResult(f.ReqID, f.Path, entries, more))
 	case protocol.Read:
 		r, err := p.reader(f.Root, f.Worktree)
 		if err != nil {
-			s.fail(ctx, f.ReqID, err)
+			s.fail(ctx, done, f.ReqID, err)
 			return
 		}
 		data, info, err := r.Open(f.Path, f.Limit)
 		if err != nil {
-			s.fail(ctx, f.ReqID, err)
+			s.fail(ctx, done, f.ReqID, err)
 			return
 		}
-		s.file(ctx, f.ReqID, path.Base(f.Path), data, info)
+		s.file(ctx, done, f.ReqID, path.Base(f.Path), data, info)
 	}
 }
 
 // file sends a file's head, then its bytes in chunks.
-func (s *server) file(ctx context.Context, reqID, name string, data []byte, info os.FileInfo) {
+func (s *server) file(ctx context.Context, done func(), reqID, name string, data []byte, info os.FileInfo) {
 	head := data
 	if len(head) > 512 {
 		head = head[:512]
@@ -374,6 +377,9 @@ func (s *server) file(ctx context.Context, reqID, name string, data []byte, info
 	for seq := 0; ; seq++ {
 		n := min(len(data), protocol.FileChunkBytes)
 		last := n == len(data)
+		if last {
+			done()
+		}
 		if !s.send(ctx, protocol.FileChunk{Type: protocol.FrameFileChunk, ReqID: reqID, Seq: seq, Data: data[:n], Last: last}) || last {
 			return
 		}
@@ -381,14 +387,20 @@ func (s *server) file(ctx context.Context, reqID, name string, data []byte, info
 	}
 }
 
-// fail answers a request with its refusal.
-func (s *server) fail(ctx context.Context, reqID string, err error) {
+// fail answers a request with its refusal, its last frame.
+func (s *server) fail(ctx context.Context, done func(), reqID string, err error) {
 	var refused *files.BrowseError
 	if errors.As(err, &refused) {
-		s.send(ctx, protocol.NewErrorFrame(reqID, refused.Code, refused.Message))
+		s.last(ctx, done, protocol.NewErrorFrame(reqID, refused.Code, refused.Message))
 		return
 	}
-	s.send(ctx, protocol.NewErrorFrame(reqID, protocol.CodeInvalid, "the request failed"))
+	s.last(ctx, done, protocol.NewErrorFrame(reqID, protocol.CodeInvalid, "the request failed"))
+}
+
+// last frees the request's slot, then sends its last frame.
+func (s *server) last(ctx context.Context, done func(), frame protocol.Frame) bool {
+	done()
+	return s.send(ctx, frame)
 }
 
 // send writes one frame, and says whether it went.

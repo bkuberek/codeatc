@@ -4,23 +4,32 @@ on:
   push:
     branches: [main]
   pull_request:
+  # A run on any branch, by hand: gh workflow run ci.yml --ref <branch>. The release workflow versions only CI runs of
+  # pushes to main, so a manual run releases nothing.
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  test:
-    # The whole suite runs once per backend (data-model.md, Tests): SQLite needs nothing, Postgres is the service below.
+  # The Go suite, in jobs that fail and are rerun on their own (CONTRIBUTING.md, "CI jobs"). scripts/test-packages.sh
+  # puts each package in one group: unit, or system for the packages that start tmux, the fake agent CLIs, atcd, the
+  # console or the demo. A package whose tests use the store runs on SQLite and on Postgres (data-model.md, Tests);
+  # every other package runs once, with no database. Every job has the race detector.
+  go:
     strategy:
       fail-fast: false
       matrix:
-        backend: [sqlite, postgres]
-    name: test (${{ matrix.backend }})
+        group: [unit, system]
+        backend: [no database, sqlite, postgres]
+    name: ${{ matrix.group }} (${{ matrix.backend }})
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     services:
       postgres:
-        # PostgreSQL 16 is the version the store targets, so it is tested on that major version.
-        image: postgres:16-alpine
+        # PostgreSQL 16 is the version the store targets, so it is tested on that major version. An empty image starts
+        # no service: only the Postgres jobs have one.
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16-alpine' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -43,15 +52,65 @@ jobs:
           go-version-file: go.mod
       # The tmux adapter's tests run against real tmux on a disposable socket.
       - run: sudo apt-get update && sudo apt-get install -y tmux
-      - run: make test
-      # The browser test of HTML artifacts (console-api.md, "Tests of the UI"): headless Chromium proves an artifact
-      # cannot act as the owner. ATC_BROWSER_TESTS=1 makes a missing browser fail the run instead of skipping.
+      - name: make test-group
+        env:
+          GROUP: ${{ matrix.group }}
+          DATABASE: ${{ matrix.backend == 'no database' && 'none' || 'db' }}
+        run: make test-group GROUP="$GROUP" DATABASE="$DATABASE"
+
+  # The browser tests (console-api.md, "Tests of the UI") drive headless Chrome against a console on each backend. They
+  # do not wait for the Go jobs, so a failure there does not hide them. ATC_BROWSER_TESTS=1 makes a missing browser
+  # fail the run instead of skipping.
+  browser:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres]
+    name: browser (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ATC_TEST_DATABASE_URL: ${{ matrix.backend == 'postgres' && 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' || '' }}
+      ATC_TEST_REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y tmux
       - uses: browser-actions/setup-chrome@v2
         id: chromium
-      - run: go test -tags browser ./internal/integration/browser/
+      - run: make test-browser
         env:
           ATC_BROWSER_TESTS: "1"
           ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
+
+  # One check for branch protection, whatever the jobs above are: it passes when each of them passed. A rerun of a
+  # failed job reruns this one too.
+  tests:
+    if: always()
+    needs: [go, browser]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          GO: ${{ needs.go.result }}
+          BROWSER: ${{ needs.browser.result }}
+        run: |
+          echo "Go jobs: $GO; browser jobs: $BROWSER"
+          [ "$GO" = success ] && [ "$BROWSER" = success ]
 
   setup-local:
     # atc-tower setup local against a real systemd user manager, with the fake agent CLI (deployment.md, "Setup and
@@ -98,3 +157,5 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15
+      # Each package of the module is in exactly one group of the test jobs above.
+      - run: scripts/test-packages.sh check

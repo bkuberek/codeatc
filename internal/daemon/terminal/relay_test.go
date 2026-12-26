@@ -3,7 +3,9 @@ package terminal_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -405,6 +407,35 @@ func await[T protocol.Frame](p *paneFrames, limit time.Duration, accept func(T) 
 			return zero, false
 		}
 	}
+}
+
+// frameOf adapts an accept function of one frame type to awaitEach.
+func frameOf[T protocol.Frame](accept func(T) bool) func(protocol.Frame) bool {
+	return func(f protocol.Frame) bool {
+		typed, ok := f.(T)
+		return ok && accept(typed)
+	}
+}
+
+// awaitEach reads frames until each named accept function has taken one, in whatever order they come, within the
+// limit, and returns the names of those that took none. The ack of an input and the screen the input changes race each
+// other: awaiting one, then the other, drops the second if it came first, and an unchanged screen is not sent again.
+func awaitEach(p *paneFrames, limit time.Duration, accepts map[string]func(protocol.Frame) bool) []string {
+	p.t.Helper()
+	waiting := maps.Clone(accepts)
+	timeout := time.After(limit)
+	for len(waiting) > 0 {
+		select {
+		case frame, ok := <-p.frames:
+			if !ok {
+				return slices.Sorted(maps.Keys(waiting))
+			}
+			maps.DeleteFunc(waiting, func(_ string, accept func(protocol.Frame) bool) bool { return accept(frame) })
+		case <-timeout:
+			return slices.Sorted(maps.Keys(waiting))
+		}
+	}
+	return nil
 }
 
 // quiet says whether no frame arrives within d.

@@ -53,9 +53,9 @@ type workWorld struct {
 	client  *link.Client
 }
 
-func newWorkWorld(t *testing.T) *workWorld {
+func newWorkWorld(t *testing.T, opts ...store.Option) *workWorld {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.New(t, opts...)
 	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -653,6 +653,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 
 			// A project with a coordinator has no ready strip: the coordinator launches, and ready items keep their badge.
+			// The page counts the project events it receives: Settings, opened below, must not get these two late and
+			// rebuild its form under a Test connection that is under way.
+			eval(`window.projectEvents = 0; LabLive.subscribe(function (ev) { if (ev.type === 'project.autonomy_changed') window.projectEvents++; })`)
 			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
 				t.Fatal(err)
 			}
@@ -669,6 +672,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
 				t.Fatal(err)
 			}
+			waitFor(`window.projectEvents === 2`)
 
 			// The project list: the summary the views stored.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {

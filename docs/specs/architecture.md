@@ -156,7 +156,7 @@ internal/
   pricing/         the API list price table (prices.json) and the estimate of a number of tokens
 deploy/            the unit templates that setup renders (templates/, embedded by the deploy package), and release/lab, the link to atc that the release archive carries
 web/               UI (vanilla JS, xterm.js, uPlot), embedded into atc-tower: app/ (the shell, views and terminal page, served by internal/console/webui), usage/ (the usage views and charts), vendor/uplot/dist and vendor/xterm/dist (the vendored releases)
-scripts/           hygiene.sh (the hygiene check), install.sh (the install script), ci-setup-local.sh (the CI job of setup), vendor-uplot.sh, render-icons.sh, render-social-preview.sh (the repository's social preview)
+scripts/           hygiene.sh (the hygiene check), install.sh (the install script), ci-setup-local.sh (the CI job of setup), test-packages.sh (the packages of each CI job), stress.sh and changedtests/ (the stress gate), vendor-uplot.sh, render-icons.sh, render-social-preview.sh (the repository's social preview)
 docs/
 ```
 
