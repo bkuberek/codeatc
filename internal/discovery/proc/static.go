@@ -18,10 +18,12 @@ type Static struct {
 	CPUOf   map[int]time.Duration
 	// Held is what each process holds open.
 	Held map[int][]string
+	// ProbeErr makes every Probe fail with it.
+	ProbeErr error
 
 	// Calls counts each method.
 	Calls struct {
-		Table, Flags, Cwd, Exe, OpenFiles, CPU atomic.Int64
+		Table, Flags, Cwd, Exe, OpenFiles, CPU, Probe atomic.Int64
 	}
 }
 
@@ -32,6 +34,22 @@ func (s *Static) Table(context.Context) (*Table, error) {
 		return NewTable(nil), nil
 	}
 	return s.Procs, nil
+}
+
+// Probe returns a process of the table, or ErrGone. ProbeErr, when set, is returned instead, as a probe that failed.
+func (s *Static) Probe(_ context.Context, pid int) (Proc, error) {
+	s.Calls.Probe.Add(1)
+	if s.ProbeErr != nil {
+		return Proc{}, s.ProbeErr
+	}
+	if s.Procs == nil {
+		return Proc{}, ErrGone
+	}
+	p, ok := s.Procs.Get(pid)
+	if !ok {
+		return Proc{}, ErrGone
+	}
+	return p, nil
 }
 
 // Flags returns the flags of a process in the table.

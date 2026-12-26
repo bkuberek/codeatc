@@ -37,7 +37,7 @@ The demo alone gives the terminal handler a `TMUX_TMPDIR` of its own (`terminal.
 
 On any server other than the console's, `atcd` never runs `start-server`, `new-session`, `kill-*`, `set-option`, `load-buffer` or `paste-buffer`.
 
-Every call on the console server follows RopeShift's `invoke`: `tmux -u -f /dev/null -L codeatc ...`, a 10-second limit per call, and "can't find", "no server running", "error connecting", "server exited" and "no current target" read as not found. `-f /dev/null` keeps your `~/.tmux.conf` out, so managed sessions behave the same on every machine. `atcd`'s own tmux clients run with the base environment of [Environment](#environment) (steps 1 to 3, without `SSH_AUTH_SOCK`, which each launch sets itself), so the server it starts has that environment and not the service manager's.
+Every call on the console server follows RopeShift's `invoke`: `tmux -u -f /dev/null -L codeatc ...`, a 10-second limit per call, and "can't find", "no server running", "error connecting" with the reason "No such file or directory", "server exited" and "no current target" read as not found. "error connecting" with any other reason, and a call past its limit, is a read that did not finish: it ends no session. `-f /dev/null` keeps your `~/.tmux.conf` out, so managed sessions behave the same on every machine. `atcd`'s own tmux clients run with the base environment of [Environment](#environment) (steps 1 to 3, without `SSH_AUTH_SOCK`, which each launch sets itself), so the server it starts has that environment and not the service manager's.
 
 macOS's periodic cleanup of `/tmp` can delete an idle tmux socket. If the socket file (`/tmp/tmux-<uid>/codeatc`) is missing while a `tmux` server process for `codeatc` still runs, `atcd` sends that process `SIGUSR1`, which makes tmux recreate its socket, before it reports any managed session as gone. Verified against tmux 3.8 on macOS by a test that deletes the socket of a running server: `SIGUSR1` brings it back with the sessions in it. `atcd` finds the server in `ps -axo pid=,ppid=,uid=,command=`: a process of its user whose command line is `tmux: server (<socket path>)` (what tmux sets as its process title where it can) or a tmux started with `-L codeatc` (what macOS shows), and that has a child process. A server holds the processes of its panes, and a tmux client with the same command line holds none, which matters because `SIGUSR1` ends a client. `atcd` tries the recovery when a call on the console server answers "not found" before it acts on that answer (a launch looking at its lane, an attach, the upkeep below) and before an attach starts.
 
@@ -496,16 +496,32 @@ Each failure below ends in a recorded event, so the console always shows why a l
 | Machine asleep during a session | Same | The session keeps its last state with freshness `last_reported`. Attach and pane routes answer `machine_unreachable`. On wake, discovery reports the real state. |
 | CLI signed out | Preflight check answers `signed_out` | `not_logged_in`; no tmux session is created, and the machine's manifest shows the provider as signed out. |
 | CLI exits at start | The pane is dead within 30 seconds | `exited_at_start` with the exit code (or the signal in the detail) and the last 40 lines of the pane (at most 4 KiB) as `screen_tail`. The console ends the lane as `launch_failed`, also when `launch_started` came first, which it does when the process was still there at step 6. The dead pane stays for 10 minutes so you can read it in the pane view, then `atcd` kills the session. |
-| Process of a managed session ends later | The upkeep, every 15 seconds, finds a dead pane | The pane stays for 10 minutes for reading, then `atcd` closes the session and cleans its worktree. Discovery reports the end of the process; `atcd` adds no event for it. |
+| Process of a managed session ends later | The upkeep, every 15 seconds, finds a dead pane | `atcd` reads the pane's exit status or signal and its last 40 lines, cleans the worktree, logs the end at info level, and reports `session.process_exited` (see [Exit reports](#exit-reports)). The pane stays for 10 minutes for reading, then `atcd` closes the session. Discovery reports the end of the process as well. |
 | Duplicate launch on retry | Same `launch_id` | The console's launch route answers `200` with the existing session for an identical request, and `409 launch_id_conflict` for a different one. `atcd` finds the journal record or the existing session of the lane (by `@lab_lane`) with the same `@lab_launch` and reports `launch_started` again with the same PID. |
 | `atcd` crashes mid-launch | Restart finds the lane's session with this `@lab_launch` and no journal outcome | Reported as `launch_started` (step 2 of the launch flow). |
 | Lane still running | The lane's session is alive with another `@lab_launch` | `lane_busy`; the running process is untouched. |
-| Machine reboot | The console server is gone at `atcd` start, or later | Every live managed lane in `launches.json` ends with `process_gone`, reported as a `session.ended` row, and its worktree is cleaned. |
+| Machine reboot | The console server is gone at `atcd` start, or later | Every live managed lane in `launches.json` ends with `process_gone`, reported as a `session.ended` row, and its worktree is cleaned; each also gets a `session.process_exited` with `cause` `tmux_gone`. A tmux that cannot be found on `PATH` is not a server that is gone: it ends nothing. |
 | tmux or CLI missing | Preflight | `tmux_missing` or `cli_missing`. |
 | Worktree fails | `git worktree add` exits non-zero | `worktree_failed` with the Git error. |
 | An extra directory is missing or refused | Preflight resolves each of `add_dirs` | `add_dir_missing` or `add_dir_refused`, naming the path; no tmux session is created. |
 | A resumed conversation is in use | Preflight finds a live session with the same provider and provider session ID | `conversation_in_use`, naming its lane; no tmux session is created. A coordinator's next automatic restart starts fresh ([coordinators.md](./coordinators.md#how-the-console-applies-this)). |
 | Codex session ID not found | 120 seconds without a unique match | `session.unbound`; the session runs on. |
+
+### Exit reports
+
+A managed lane can end without anyone asking: its process exits, crashes or is killed from outside, or its tmux session or server goes away. The console then has to tell the coordinator that launched it and the owner ([coordinators.md](./coordinators.md#unrequested-ends)), with what `atcd` saw, so the upkeep reports it as a fact.
+
+When the upkeep finds the pane of a live entry of `launches.json` dead, and no stop of the lane is running, it reads the pane's exit status or signal (`#{pane_dead_status}`, `#{pane_dead_signal}`) and its last 40 lines (at most 4 KiB, as for `exited_at_start`), marks the entry dead, runs the worktree cleanup, and reports `session.process_exited`:
+
+| Field | Value |
+|---|---|
+| `generation` | The entry's generation |
+| `cause` | `pane_dead` (tmux says the pane's process ended) or `tmux_gone` (the server answered and holds no session of the lane, or no server is left) |
+| `exit_code`, `signal` | One of them for `pane_dead` when tmux names it; neither for `tmux_gone` |
+| `screen_tail` | The pane's last lines, for `pane_dead` |
+| `worktree` | For a launch with a worktree: `path`, `outcome` (`removed` or `kept`) and, when kept, `reason` (`uncommitted`, `unpushed`, `in_use`, `retained` or `remove_failed`) |
+
+The lane whose tmux session is gone (`tmux_gone`) is reported the same way, after the `session.ended` row that ends it. `atcd` logs each report at info level with the lane, the generation, the process, the cause, the exit status or signal and the worktree's outcome; the screen's lines go to the console only, never to the log. A lane being stopped gets no report: its `session.stopped` says how it ended.
 
 ## Machine terminals
 

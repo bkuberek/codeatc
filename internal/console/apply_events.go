@@ -173,6 +173,8 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		return a.worktree(ctx, tx, ev, true)
 	case *protocol.WorktreeKept:
 		return a.worktree(ctx, tx, ev, false)
+	case *protocol.ProcessExited:
+		return a.processExited(ctx, tx, ev, p)
 	case *protocol.MessageReport:
 		return a.messageReport(ctx, tx, p)
 	case *protocol.CommandFailed:

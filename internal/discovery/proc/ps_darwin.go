@@ -44,6 +44,25 @@ func (s psSource) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
+// Probe is `TZ=UTC ps -o pid=,ppid=,lstart=,tty=,comm= -p <pid>`. ps exits with a status and prints nothing for a
+// process that is not there, which is ErrGone.
+func (s psSource) Probe(ctx context.Context, pid int) (Proc, error) {
+	out, err := s.run(ctx, utc, "ps", "-o", "pid=,ppid=,lstart=,tty=,comm=", "-p", strconv.Itoa(pid))
+	if err != nil && !exitedWithStatus(err) {
+		return Proc{}, fmt.Errorf("ps: %w", err)
+	}
+	procs, _ := ParsePS(string(out))
+	for _, p := range procs {
+		if p.PID == pid {
+			return p, nil
+		}
+	}
+	if strings.TrimSpace(string(out)) == "" && err != nil {
+		return Proc{}, ErrGone
+	}
+	return Proc{}, fmt.Errorf("ps named no process %d", pid)
+}
+
 // Flags is `ps -o args= -p <pid>`, with the values dropped.
 func (s psSource) Flags(ctx context.Context, pid int) ([]string, error) {
 	out, err := s.run(ctx, nil, "ps", "-o", "args=", "-p", strconv.Itoa(pid))

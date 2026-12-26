@@ -462,7 +462,7 @@ Three kinds of uploaded event exist:
 
 - Row reports: `session.updated` and `session.ended`, whose `data` is one row in the session discovery field list (with `lane_id` null for an observed row that has no assignment yet); `session.ended` adds `end_reason`, `exit_code` and `signal` to the row. The console applies them to `sessions` and `session_generations` and writes the semantic events it derives (`session.discovered`, `session.state_changed`, `session.generation_started`, `session.activity`). It does not store the row reports themselves in `events`.
 - Rollups: `usage.minute`, one per session, model and minute. The console adds it to `usage_minute` and does not store it in `events`; idempotency comes from `seq`, because a processed `seq` is skipped. When the console is unreachable for long, `atcd` caps the journaled rollups at 7 days or 50 MB and replaces the oldest payloads with `{"dropped": true, "minute_at": ...}` markers that keep their `seq` and ID, so the sequence stays gapless ([metrics.md](./metrics.md#buffering-when-the-console-is-unreachable)). The console stores a marker in `events` and applies nothing else.
-- Facts: `session.launch_started`, `session.launch_failed`, `session.provider_session_bound`, `session.unbound`, `session.stopped`, `session.worktree_removed`, `session.worktree_kept`, `session.command_typed`, `session.command_failed`, `message.report`, `usage.session`, `usage.window`, `machine.availability_changed`, and from release A2 `terminal.opened`, `terminal.open_failed` and `terminal.closed`. The console stores each one in `events` and applies it.
+- Facts: `session.launch_started`, `session.launch_failed`, `session.provider_session_bound`, `session.unbound`, `session.stopped`, `session.process_exited`, `session.worktree_removed`, `session.worktree_kept`, `session.command_typed`, `session.command_failed`, `message.report`, `usage.session`, `usage.window`, `machine.availability_changed`, and from release A2 `terminal.opened`, `terminal.open_failed` and `terminal.closed`. The console stores each one in `events` and applies it.
 
 What the console does with each event, beyond storing it:
 
@@ -475,6 +475,7 @@ What the console does with each event, beyond storing it:
 | `session.provider_session_bound` | Binds the provider session ID of the generation named; a fact about an older generation changes nothing |
 | `session.unbound` | Stored only |
 | `session.stopped` | Ends the lane with the report's `end_reason`, exit code and signal |
+| `session.process_exited` | When the lane is live in the report's generation, ends it: `exited` with the exit code or signal for `pane_dead`, `process_gone` for `tmux_gone`. Then, when the lane ended without a stop request, sends the unrequested-end notice of [coordinators.md](./coordinators.md#unrequested-ends). A report for another generation, or for a lane that a stop ended, is stored only |
 | `session.worktree_removed`, `session.worktree_kept` | Sets the session's worktree state |
 | `session.command_failed` | Deletes only the named pending command, moves the desired revision, and sends the requester a submission-failure notice; never records command success |
 | `session.command_typed` | Deletes the lane's pending command when it is the one named, and moves the machine's desired revision; a command already replaced or expired leaves the pending one alone |

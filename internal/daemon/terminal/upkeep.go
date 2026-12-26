@@ -64,11 +64,8 @@ func (h *Handler) reap(ctx context.Context) {
 		return
 	}
 	if h.tmuxMissing() {
-		for _, e := range entries {
-			if e.State == stateLive {
-				h.endGone(ctx, e)
-			}
-		}
+		// tmux that cannot be found on PATH is no evidence that a session is gone: its server and panes may run
+		// on. Discovery still ends a lane whose process it sees go (terminal.md, "Failure cases").
 		return
 	}
 	var panes []tmux.PaneInfo
@@ -100,9 +97,9 @@ func (h *Handler) reap(ctx context.Context) {
 		case stateLive:
 			switch {
 			case serverGone || !found:
-				h.endGone(ctx, e)
+				h.endGone(ctx, e, serverGone)
 			case pane.Dead:
-				h.markDead(ctx, e, now)
+				h.exited(ctx, e, pane, now)
 			}
 		case stateDead:
 			switch {
@@ -120,17 +117,57 @@ func (h *Handler) reap(ctx context.Context) {
 	}
 }
 
-// markDead records that a session's process ended and its pane stays, and cleans its worktree.
-func (h *Handler) markDead(ctx context.Context, e entry, now time.Time) {
+// exitTailLines is how many of a dead pane's last lines an exit report carries, as a launch failure does.
+const exitTailLines = maxScreenTailLines
+
+// exited handles the dead pane of a live session that no stop is ending: it reads the pane's exit status or signal
+// and its last lines, records that the process ended and the pane stays, cleans the worktree, logs the end and
+// reports session.process_exited (terminal.md, "Exit reports").
+func (h *Handler) exited(ctx context.Context, e entry, info tmux.PaneInfo, now time.Time) {
+	report := protocol.ProcessExited{Generation: max(e.Generation, 1), Cause: protocol.ExitCausePaneDead}
+	session := cmp.Or(info.SessionID, info.Session)
+	if pane, err := h.console.Pane(ctx, session); err == nil && pane.Dead {
+		result := deadResult(pane, protocol.EndExited)
+		report.ExitCode, report.Signal = result.exitCode, result.signal
+	} else if err != nil && ctx.Err() == nil {
+		h.cfg.Logger.Warn("the exit status of a dead pane could not be read", "lane", e.LaneID, "error", err)
+	}
+	if tail, err := h.console.Tail(ctx, session, exitTailLines); err == nil {
+		report.ScreenTail = tailBytes(tail, protocol.MaxScreenTail)
+	}
 	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State, e.DeadAt = stateDead, now.UnixMilli() }); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
 	}
-	h.cleanWorktree(ctx, e.LaneID)
+	report.Worktree = h.cleanWorktree(ctx, e.LaneID)
+	h.reportExit(e, report)
 }
 
-// endGone reports a managed session whose tmux session is gone with its process, and cleans its worktree. It is
-// the case of a machine that rebooted: every live managed lane in the ledger ends with process_gone.
-func (h *Handler) endGone(ctx context.Context, e entry) {
+// reportExit logs a managed lane's end with what atcd saw of it and reports session.process_exited. The pane's lines
+// go to the console only, never to the log.
+func (h *Handler) reportExit(e entry, report protocol.ProcessExited) {
+	attrs := []any{"lane", e.LaneID, "generation", report.Generation, "provider", e.Provider, "pid", e.PID,
+		"process_started_at", e.ProcessStartedAt, "cause", report.Cause}
+	switch {
+	case report.Signal != "":
+		attrs = append(attrs, "signal", report.Signal)
+	case report.ExitCode != nil:
+		attrs = append(attrs, "exit_code", *report.ExitCode)
+	}
+	if w := report.Worktree; w != nil {
+		attrs = append(attrs, "worktree", w.Outcome)
+		if w.Reason != "" {
+			attrs = append(attrs, "worktree_reason", w.Reason)
+		}
+	}
+	attrs = append(attrs, "screen_tail_bytes", len(report.ScreenTail))
+	h.cfg.Logger.Info("a managed session's process ended without a stop", attrs...)
+	h.emit(protocol.EventSessionProcessExited, e.LaneID, report.Generation, report)
+}
+
+// endGone reports a managed session whose tmux session is gone with its process, cleans its worktree and reports
+// session.process_exited. It is the case of a machine that rebooted: every live managed lane in the ledger ends with
+// process_gone. serverGone says the server itself is gone; otherwise it answered and holds no session of the lane.
+func (h *Handler) endGone(ctx context.Context, e entry, serverGone bool) {
 	now := h.cfg.Now().UnixMilli()
 	row := protocol.SessionRow{
 		LaneID: protocol.NullString(e.LaneID), Generation: e.Generation, Provider: e.Provider, Kind: protocol.KindManaged,
@@ -144,20 +181,27 @@ func (h *Handler) endGone(ctx context.Context, e entry) {
 	if !h.emit(protocol.EventSessionEnded, e.LaneID, e.Generation, ended) {
 		return
 	}
-	h.cfg.Logger.Warn("a managed session is gone from tmux", "lane", e.LaneID, "provider", e.Provider)
-	h.closeEntry(ctx, e)
+	evidence := "the console's tmux server answered and holds no session of the lane"
+	if serverGone {
+		evidence = "the console's tmux server is gone"
+	}
+	h.cfg.Logger.Info("session ended", "lane", e.LaneID, "kind", protocol.KindManaged, "provider", e.Provider, "pid", e.PID,
+		"process_started_at", e.ProcessStartedAt, "end_reason", protocol.EndProcessGone, "evidence", evidence)
+	worktree := h.closeEntry(ctx, e)
+	h.reportExit(e, protocol.ProcessExited{Generation: max(e.Generation, 1), Cause: protocol.ExitCauseTmuxGone, Worktree: worktree})
 }
 
 // closeEntry ends the ledger entry of a session whose tmux session is closed, cleans its worktree and drops the
-// entry when nothing is left to clean.
-func (h *Handler) closeEntry(ctx context.Context, e entry) {
+// entry when nothing is left to clean. It returns what the cleanup did with the worktree, or nil.
+func (h *Handler) closeEntry(ctx context.Context, e entry) *protocol.WorktreeOutcome {
 	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State = stateClosed }); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
 	}
-	h.cleanWorktree(ctx, e.LaneID)
+	worktree := h.cleanWorktree(ctx, e.LaneID)
 	if again, ok := h.ledger.get(e.LaneID); ok && again.Worktree == worktreeNone {
 		_ = h.ledger.forget(e.LaneID)
 	}
+	return worktree
 }
 
 // sweepWorktrees cleans the worktrees of every session that is no longer live: at atcd's start, and daily, so that

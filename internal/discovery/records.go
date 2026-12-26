@@ -2,6 +2,7 @@ package discovery
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -48,6 +49,8 @@ type record struct {
 	firstSeen       time.Time
 	seenAt          time.Time
 	endedAt         time.Time
+	// unjoinedAt is when the join first left out this session while its process still ran; zero while it is joined.
+	unjoinedAt time.Time
 
 	laneID     string
 	kind       string
@@ -240,10 +243,77 @@ func (e *Engine) compose(ctx context.Context, claudes []merge.ClaudeInput, codex
 		return
 	}
 	for _, key := range sortedKeys(e.records) {
-		if !seen[key] {
-			e.end(e.records[key])
+		if seen[key] {
+			continue
+		}
+		r := e.records[key]
+		if evidence, gone := e.goneEvidence(ctx, r, sessions); gone {
+			e.end(r, evidence)
+		} else if r.unjoinedAt.IsZero() {
+			r.unjoinedAt = e.now
+			e.log.Warn("a session's process runs but discovery did not find the session this cycle; it is kept",
+				"lane", r.laneID, "kind", r.kind, "provider", r.provider, "pid", r.proc.PID,
+				"process_started_at", r.proc.StartedAt(), "why", evidence)
 		}
 	}
+}
+
+// The evidence that a session left out by the join has ended (session-discovery.md, "Merge algorithm", step 9).
+const (
+	evidenceAbsent   = "process_absent"
+	evidencePIDReuse = "pid_reused"
+	evidenceExec     = "exec"
+	evidenceWrapper  = "wrapper"
+	evidenceDormant  = "dormant"
+)
+
+// goneEvidence says whether a session that the join left out has ended, and on what evidence. A session ends only on
+// positive evidence that its own process is gone: absent from a process table read whole and from a probe of its PID,
+// a PID that runs with another start time, a process that no longer runs the provider, or a Codex launcher that
+// discovery now omits for its bound native child. A daemon thread ends when it is dormant, its process running on. When
+// it returns false, the string says why the session is kept, for the log.
+func (e *Engine) goneEvidence(ctx context.Context, r *record, sessions []merge.Session) (string, bool) {
+	if r.headless {
+		return evidenceDormant, true
+	}
+	cur, inTable := e.table.Get(r.proc.PID)
+	if !inTable {
+		prober, ok := e.cfg.Procs.(proc.Prober)
+		if !ok {
+			return evidenceAbsent, true
+		}
+		probed, err := prober.Probe(ctx, r.proc.PID)
+		switch {
+		case errors.Is(err, proc.ErrGone):
+			return evidenceAbsent, true
+		case err != nil:
+			return "the process is not in the table and its probe failed: " + err.Error(), false
+		}
+		cur = probed
+	}
+	if cur.StartedAt() != r.proc.StartedAt() {
+		return evidencePIDReuse, true
+	}
+	if !runsProvider(r.provider, cur.Comm) {
+		return evidenceExec, true
+	}
+	if r.provider == protocol.ProviderCodex {
+		for _, s := range sessions {
+			if s.Provider == protocol.ProviderCodex && !s.Headless && s.ProviderSessionID != "" && e.table.LauncherPath(r.proc.PID, s.Proc.PID) {
+				return evidenceWrapper, true
+			}
+		}
+	}
+	return "its process runs with the same start time", false
+}
+
+// runsProvider says whether a process's comm is still one of the provider's (session-discovery.md, "Process
+// identification").
+func runsProvider(provider, comm string) bool {
+	if provider == protocol.ProviderCodex {
+		return comm == "codex"
+	}
+	return comm == "claude" || comm == "node"
 }
 
 func (e *Engine) newRecord(s merge.Session) *record {
@@ -329,6 +399,11 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 	if r == nil {
 		r = e.newRecord(s)
 		e.records[s.Key] = r
+	}
+	if !r.unjoinedAt.IsZero() {
+		e.log.Info("discovery found a session it had left out again", "lane", r.laneID, "pid", r.proc.PID,
+			"left_out_for", e.now.Sub(r.unjoinedAt).String())
+		r.unjoinedAt = time.Time{}
 	}
 	r.sess, r.seenAt = s, e.now
 	e.followLaunch(r)
@@ -692,12 +767,17 @@ func (e *Engine) emitRetired(r *record) {
 	r.retired = nil
 }
 
-// end reports a session whose process key is gone: its final usage, then the row with state ended.
-func (e *Engine) end(r *record) {
+// end reports a session whose process key is gone: its final usage, then the row with state ended. It logs the end
+// at info level with its evidence.
+func (e *Engine) end(r *record, evidence string) {
 	reason := protocol.EndProcessGone
 	if cur, alive := e.table.Get(r.proc.PID); r.headless && alive && cur.StartedAt() == r.proc.StartedAt() {
 		reason = protocol.EndDormant
+	} else if r.headless {
+		evidence = evidenceAbsent
 	}
+	e.log.Info("session ended", "lane", r.laneID, "kind", r.kind, "provider", r.provider, "pid", r.proc.PID,
+		"process_started_at", r.proc.StartedAt(), "end_reason", reason, "evidence", evidence)
 	e.flush(r, true)
 	e.emitUsage(r, true)
 	row := r.cur

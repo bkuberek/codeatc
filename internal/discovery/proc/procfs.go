@@ -51,6 +51,20 @@ func (p Procfs) Table(ctx context.Context) (*Table, error) {
 	return NewTable(procs), nil
 }
 
+// Probe reads /proc/<pid>/stat, comm and exe of one process. A process directory that is not there, or a process
+// that died while it was read, is ErrGone.
+func (p Procfs) Probe(_ context.Context, pid int) (Proc, error) {
+	btime, err := p.bootTime()
+	if err != nil {
+		return Proc{}, err
+	}
+	got, err := p.read(pid, btime)
+	if errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ESRCH) {
+		return Proc{}, ErrGone
+	}
+	return got, err
+}
+
 func (p Procfs) read(pid int, btime int64) (Proc, error) {
 	dir := filepath.Join(p.Root, strconv.Itoa(pid))
 	statText, err := os.ReadFile(filepath.Join(dir, "stat"))

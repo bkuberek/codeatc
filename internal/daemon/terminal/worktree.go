@@ -43,29 +43,33 @@ func (h *Handler) removeRequested(item protocol.WorktreeRemoval) {
 }
 
 // cleanWorktree is the cleanup that runs when a managed session with a worktree ends: all three checks of
-// terminal.md, "Worktrees", must pass, and a worktree that fails one is kept.
-func (h *Handler) cleanWorktree(ctx context.Context, laneID string) {
+// terminal.md, "Worktrees", must pass, and a worktree that fails one is kept. It returns what became of the worktree,
+// or nil when the lane has none left to clean.
+func (h *Handler) cleanWorktree(ctx context.Context, laneID string) *protocol.WorktreeOutcome {
 	e, ok := h.ledger.get(laneID)
 	if !ok || e.WorktreePath == "" || e.Worktree == worktreeNone || e.State == stateLive {
-		return
+		return nil
 	}
 	if e.KeepWorktree {
 		h.retainWorktree(laneID)
-		return
+		return &protocol.WorktreeOutcome{Path: e.WorktreePath, Outcome: protocol.WorktreeOutcomeKept, Reason: protocol.KeptRetained}
 	}
-	h.removeWorktree(ctx, removal{
+	out := h.removeWorktree(ctx, removal{
 		laneID: e.LaneID, generation: e.Generation, path: e.WorktreePath, branch: e.Branch, checkout: e.Checkout,
 	})
+	return &out
 }
 
-// removeWorktree runs the checks (unless the removal is forced), removes the worktree, and reports
-// session.worktree_removed or session.worktree_kept.
-func (h *Handler) removeWorktree(ctx context.Context, r removal) {
+// removeWorktree runs the checks (unless the removal is forced), removes the worktree, reports
+// session.worktree_removed or session.worktree_kept, and returns which of the two it was.
+func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.WorktreeOutcome) {
 	h.worktreeMu.Lock()
 	defer h.worktreeMu.Unlock()
 	env := h.baseEnvironment(ctx, true).list()
+	out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeRemoved}
 
 	kept := func(reason, detail string) {
+		out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeKept, Reason: reason}
 		h.cfg.Logger.Info("a worktree was kept", "lane", r.laneID, "reason", reason)
 		h.emit(protocol.EventSessionWorktreeKept, r.laneID, r.generation, protocol.WorktreeKept{
 			Path: r.path, Reason: reason, Detail: truncate(detail, stderrLimit),
@@ -151,6 +155,7 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) {
 		branchDeleted = err == nil
 	}
 	h.worktreeGone(r, branchDeleted)
+	return out
 }
 
 // worktreeGone reports a removed worktree and updates the ledger: an entry whose session is closed has nothing left.

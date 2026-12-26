@@ -1,0 +1,242 @@
+package discovery_test
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/discovery"
+	"github.com/bkuberek/codeatc/internal/discovery/proc"
+	dtmux "github.com/bkuberek/codeatc/internal/discovery/tmux"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	labtmux "github.com/bkuberek/codeatc/internal/tmux"
+)
+
+// flakyProcs is the scoped process table of a test, with a probe, and with faults the test switches on: a table read
+// that leaves out one process (a /proc row that failed to read on a loaded machine) and a probe that fails.
+type flakyProcs struct {
+	scopedProcs
+	mu       sync.Mutex
+	dropPID  int
+	probeErr error
+}
+
+func (f *flakyProcs) set(drop int, probeErr error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.dropPID, f.probeErr = drop, probeErr
+}
+
+func (f *flakyProcs) Table(ctx context.Context) (*proc.Table, error) {
+	table, err := f.scopedProcs.Table(ctx)
+	if err != nil {
+		return nil, err
+	}
+	f.mu.Lock()
+	drop := f.dropPID
+	f.mu.Unlock()
+	var kept []proc.Proc
+	for _, p := range table.All() {
+		if p.PID != drop {
+			kept = append(kept, p)
+		}
+	}
+	return proc.NewTable(kept), nil
+}
+
+func (f *flakyProcs) Probe(ctx context.Context, pid int) (proc.Proc, error) {
+	f.mu.Lock()
+	probeErr := f.probeErr
+	f.mu.Unlock()
+	if probeErr != nil {
+		return proc.Proc{}, probeErr
+	}
+	return proc.System().(proc.Prober).Probe(ctx, pid)
+}
+
+// failingPanes is the real tmux source of a test whose pane listing the test can make fail, as a call past its limit
+// or a connect that failed does.
+type failingPanes struct {
+	dtmux.Source
+	mu   sync.Mutex
+	fail error
+}
+
+func (f *failingPanes) setFail(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.fail = err
+}
+
+func (f *failingPanes) ListPanes(ctx context.Context, socket string) ([]dtmux.Pane, error) {
+	f.mu.Lock()
+	fail := f.fail
+	f.mu.Unlock()
+	if fail != nil {
+		return nil, fail
+	}
+	return f.Source.ListPanes(ctx, socket)
+}
+
+// Two workers the console launched run in one tmux server. One worker's process exits; the other, which has a
+// background child process of its own (a test run its agent started), must stay live through that cycle, through a
+// pane listing that fails, a process table that leaves its row out and a probe that fails. It ends only when its own
+// process is gone, and each end is logged with its evidence (session-discovery.md, "Merge algorithm", step 9).
+func TestRealTmuxOneWorkerExitEndsOnlyItsLane(t *testing.T) {
+	env := newTmuxEnv(t)
+	home := t.TempDir()
+	agent := filepath.Join(env.base, "bin", "claude")
+	copyExecutable(t, agent)
+	command := "env " + fakeAgentEnv + "=1 " + agent
+	// The first worker's agent has a background child that outlives nothing in this test but runs beside it.
+	withChild := "/bin/sh -c 'sleep 600 & exec " + command + "'"
+
+	laneA, laneB := protocol.NewULID(), protocol.NewULID()
+	a := env.startManaged(t, home, withChild, laneA)
+	b := env.startManaged(t, home, command, laneB)
+	if children := childrenOf(t, a.PID); len(children) == 0 {
+		t.Fatalf("worker A's agent has no background child")
+	}
+
+	procs := &flakyProcs{scopedProcs: scopedProcs{Source: proc.System(), pids: []int{a.PID, b.PID}}}
+	panes := &failingPanes{Source: dtmux.NewSource(filepath.Join(env.base, "tmux-"+strconv.Itoa(env.uid)), labtmux.Options{})}
+	logs := &logBuffer{}
+	now := time.Now()
+	engine, err := discovery.New(discovery.Config{
+		Home: home, StateDir: filepath.Join(home, ".local", "state", "atcd"), TmuxTmpDir: env.base, UID: env.uid,
+		Procs: procs, Tmux: panes, Clock: func() time.Time { return now },
+		Logger: slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	step := func() []protocol.Event {
+		now = now.Add(6 * time.Second) // the process table and the pane list are due every cycle
+		events := engine.Step(context.Background())
+		everyEventIsUploadable(t, events)
+		return events
+	}
+	endedLanes := func(events []protocol.Event) []string {
+		var lanes []string
+		for _, ev := range ofType(events, protocol.EventSessionEnded) {
+			lanes = append(lanes, string(ev.LaneID))
+		}
+		return lanes
+	}
+	live := func(lane string) bool {
+		for _, row := range engine.Snapshot().Rows {
+			if string(row.LaneID) == lane && row.State != protocol.StateEnded {
+				return true
+			}
+		}
+		return false
+	}
+
+	rows := map[string]protocol.SessionRow{}
+	for _, ev := range ofType(step(), protocol.EventSessionUpdated) {
+		row := rowOf(t, ev)
+		rows[string(row.LaneID)] = row
+	}
+	if rows[laneA].Kind != protocol.KindManaged || rows[laneB].Kind != protocol.KindManaged {
+		t.Fatalf("rows = %+v, want both workers managed", rows)
+	}
+
+	// Worker B's process exits, and in the same cycle the pane listing fails and the table loses worker A's row.
+	if err := syscall.Kill(b.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitGone(t, b.PID)
+	panes.setFail(errors.New("tmux list-panes did not answer"))
+	procs.set(a.PID, nil)
+	if got := endedLanes(step()); len(got) != 1 || got[0] != laneB {
+		t.Fatalf("ended lanes = %v, want only worker B's %s", got, laneB)
+	}
+	if !live(laneA) {
+		t.Fatalf("worker A's lane left the snapshot when worker B's process exited")
+	}
+
+	// A probe that fails is no evidence either, nor is a connect to tmux that failed for another reason than a
+	// missing socket.
+	panes.setFail(errors.New("tmux list-panes: error connecting to " + env.base + " (Resource temporarily unavailable)"))
+	procs.set(a.PID, errors.New("ps did not answer"))
+	for range 3 {
+		if got := endedLanes(step()); len(got) != 0 {
+			t.Fatalf("ended lanes = %v while worker A's process runs", got)
+		}
+	}
+	if !live(laneA) {
+		t.Fatal("worker A's lane left the snapshot while its process runs")
+	}
+
+	// The faults clear: worker A is joined again.
+	panes.setFail(nil)
+	procs.set(0, nil)
+	if got := endedLanes(step()); len(got) != 0 {
+		t.Fatalf("ended lanes = %v after the faults cleared", got)
+	}
+
+	// Worker A's own process exits; its background child runs on, and the lane ends all the same.
+	if err := syscall.Kill(a.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	waitGone(t, a.PID)
+	var ended []string
+	for i := 0; i < 5 && len(ended) == 0; i++ {
+		ended = endedLanes(step())
+	}
+	if len(ended) != 1 || ended[0] != laneA {
+		t.Fatalf("ended lanes = %v, want worker A's %s", ended, laneA)
+	}
+
+	text := logs.text()
+	for _, want := range []string{
+		"msg=\"session ended\" lane=" + laneB,
+		"msg=\"session ended\" lane=" + laneA,
+		"evidence=process_absent",
+		"msg=\"a session's process runs but discovery did not find the session this cycle; it is kept\" lane=" + laneA,
+		"msg=\"discovery found a session it had left out again\" lane=" + laneA,
+	} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the log lacks %q:\n%s", want, text)
+		}
+	}
+	if strings.Count(text, "it is kept\" lane="+laneA) != 1 {
+		t.Errorf("a session left out for several cycles is warned about once:\n%s", text)
+	}
+}
+
+// childrenOf lists the processes whose parent is pid, waiting a little for one to start.
+func childrenOf(t *testing.T, pid int) []int {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		table, err := proc.System().Table(context.Background())
+		if err == nil {
+			if children := table.Descendants(pid); len(children) > 0 {
+				return children
+			}
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	return nil
+}
+
+// waitGone waits until no process has the PID: tmux reaps its panes' processes.
+func waitGone(t *testing.T, pid int) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("process %d did not go", pid)
+}

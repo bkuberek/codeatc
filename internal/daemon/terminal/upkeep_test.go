@@ -107,8 +107,16 @@ func TestARebootEndsEveryLiveManagedLaneWithProcessGone(t *testing.T) {
 	if string(ended.LaneID) != item.LaneID || ended.Generation != 1 || ended.PID != started.PID || ended.LaunchID != item.LaunchID {
 		t.Errorf("the ended row names %+v", ended.SessionRow)
 	}
-	// Its worktree had nothing in it, so it is cleaned up.
+	// Its worktree had nothing in it, so it is cleaned up, and the report says so.
 	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	exited := decode[protocol.ProcessExited](t, r.waitEvent(protocol.EventSessionProcessExited, 1))
+	if exited.Cause != protocol.ExitCauseTmuxGone || exited.ExitCode != nil || exited.Signal != "" || exited.ScreenTail != "" ||
+		exited.Worktree == nil || exited.Worktree.Outcome != protocol.WorktreeOutcomeRemoved {
+		t.Errorf("process_exited = %+v", exited)
+	}
+	if !strings.Contains(r.logs.String(), "evidence=\"the console's tmux server is gone\"") {
+		t.Errorf("the end is not logged with its evidence:\n%s", r.logs.String())
+	}
 	time.Sleep(400 * time.Millisecond)
 	if got := len(r.events.ofType(protocol.EventSessionEnded)); got != 1 {
 		t.Errorf("the lane was reported ended %d times", got)
@@ -191,9 +199,53 @@ func TestADeadManagedPaneKeepsItsScreenForTheOwnerAndThenIsClosed(t *testing.T) 
 		sessions, err := r.console.ListSessions(context.Background())
 		return err != nil || len(sessions) == 0
 	})
-	// Discovery reports the end of a process that went away; atcd adds no event of its own for it.
+	// Discovery reports the end of a process that went away; atcd adds no session.ended of its own for it, and reports
+	// what it saw of the dead pane once (terminal.md, "Exit reports").
 	if got := r.events.ofType(protocol.EventSessionEnded); len(got) != 0 {
 		t.Errorf("atcd reported an end discovery reports: %+v", got)
+	}
+	reports := r.events.ofType(protocol.EventSessionProcessExited)
+	if len(reports) != 1 {
+		t.Fatalf("process_exited reports = %d, want 1", len(reports))
+	}
+	exited := decode[protocol.ProcessExited](t, reports[0])
+	if exited.Cause != protocol.ExitCausePaneDead || exited.ExitCode == nil || *exited.ExitCode != 0 || exited.Signal != "" ||
+		!strings.Contains(exited.ScreenTail, "fake quit") || exited.Worktree != nil || exited.Generation != 1 || string(reports[0].LaneID) != item.LaneID {
+		t.Errorf("process_exited = %+v", exited)
+	}
+	if !strings.Contains(r.logs.String(), "a managed session's process ended without a stop") || strings.Contains(r.logs.String(), "fake quit") {
+		t.Errorf("the end is logged without the pane's lines:\n%s", r.logs.String())
+	}
+}
+
+// A worker killed from outside (no stop asked for it) is reported with the signal, the pane's last lines and the
+// worktree it left: kept, since it holds uncommitted work.
+func TestAWorkerKilledFromOutsideIsReportedWithItsSignalAndWorktree(t *testing.T) {
+	r := newRig(t, func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/killed")
+	started := r.launched(item)
+	if err := os.WriteFile(filepath.Join(item.Worktree.Path, "notes.txt"), []byte("work in progress\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := syscall.Kill(started.PID, syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	exited := decode[protocol.ProcessExited](t, r.waitEvent(protocol.EventSessionProcessExited, 1))
+	if exited.Cause != protocol.ExitCausePaneDead || exited.Signal != "SIGKILL" || exited.ExitCode != nil || !strings.Contains(exited.ScreenTail, "ready") {
+		t.Errorf("process_exited = %+v", exited)
+	}
+	if w := exited.Worktree; w == nil || w.Path != item.Worktree.Path || w.Outcome != protocol.WorktreeOutcomeKept || w.Reason != protocol.KeptUncommitted {
+		t.Errorf("worktree = %+v", exited.Worktree)
+	}
+	if err := exited.Validate(); err != nil {
+		t.Errorf("the report does not validate: %v", err)
+	}
+	for _, want := range []string{"lane=" + item.LaneID, "cause=pane_dead", "signal=SIGKILL", "worktree=kept", "worktree_reason=uncommitted"} {
+		if !strings.Contains(r.logs.String(), want) {
+			t.Errorf("the log lacks %q:\n%s", want, r.logs.String())
+		}
 	}
 }
 
