@@ -24,6 +24,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/checkouts"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/files"
 	"github.com/bkuberek/codeatc/internal/console/logins"
@@ -139,9 +140,10 @@ func Run(ctx context.Context, opts Options) (err error) {
 	go func() {
 		term := terminal.New()
 		msgs := messaging.New()
-		coord := coordinators.New(term)
+		clones := checkouts.New()
+		coord := coordinators.New(term, coordinators.WithClones(clones))
 		modules := console.WithModules(notifications.New(), metrics.New(), term, msgs, coord, requests.New(msgs), schedules.New(msgs, term, coord),
-			work.New(), files.New(), logins.New(), webui.New(), hook)
+			work.New(), files.New(), logins.New(), clones, webui.New(), hook)
 		served <- console.Serve(ctx, cfg, console.WithLogger(log.With("part", "console")), modules)
 	}()
 	var st *store.Store

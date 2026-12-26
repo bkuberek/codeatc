@@ -230,6 +230,9 @@
       return request('PUT', repositoryPath(id, repo) + '/checkouts/' + enc(machine), { path: path });
     },
     removeCheckout: function (id, repo, machine) { return request('DELETE', repositoryPath(id, repo) + '/checkouts/' + enc(machine)); },
+    // Clone here (console-api.md, "Projects, approvals and switches"): {"clone": ...}.
+    cloneCheckout: function (id, repo, machine) { return post(repositoryPath(id, repo) + '/checkouts/' + enc(machine) + '/clone'); },
+    checkoutClone: function (id, repo, machine) { return get(repositoryPath(id, repo) + '/checkouts/' + enc(machine) + '/clone'); },
     // The file browser (files.md, "Owner routes"); loc is {machine, root, worktree, path}.
     filesMachines: function (id) { return get('/v1/projects/' + enc(id) + '/files/machines'); },                 // {"machines": [...]}
     filesRoots: function (id, machine) { return get('/v1/projects/' + enc(id) + '/files/roots', { machine: machine }); }, // {"machine", "roots"}

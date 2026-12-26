@@ -2,6 +2,7 @@ package coordinators
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strings"
@@ -28,10 +29,33 @@ type repositoryInput struct {
 	RepoURL       *string `json:"repo_url"`
 	DefaultBranch *string `json:"default_branch"`
 	Home          *bool   `json:"home"`
+	// CheckoutPath is the owner's path on every machine (data-model.md, "Checkout paths"): "" or null clears it.
+	CheckoutPath optionalString `json:"checkout_path"`
 }
 
-// check refuses values the table would refuse, with a message the owner can act on.
+// optionalString is a JSON field that may be absent, null or a string: Set says it was there, and null is "".
+type optionalString struct {
+	Set   bool
+	Value string
+}
+
+func (o *optionalString) UnmarshalJSON(data []byte) error {
+	o.Set = true
+	if string(data) == "null" {
+		o.Value = ""
+		return nil
+	}
+	return json.Unmarshal(data, &o.Value)
+}
+
+// check refuses values the table would refuse, with a message the owner can act on. Each field is checked on its
+// own, so a valid one never hides another.
 func (in repositoryInput) check() error {
+	if in.CheckoutPath.Set && strings.TrimSpace(in.CheckoutPath.Value) != "" {
+		if err := store.ValidateCheckoutPath(strings.TrimSpace(in.CheckoutPath.Value)); err != nil {
+			return protocol.Invalid("checkout_path: %s", strings.TrimPrefix(err.Error(), "invalid: "))
+		}
+	}
 	switch {
 	case in.Slug != nil && !store.ValidSlug(*in.Slug):
 		return protocol.Invalid("a repository's slug is lowercase letters, digits and hyphens, up to 63 characters")
@@ -90,7 +114,11 @@ func (m *Module) writeRepository(w http.ResponseWriter, r *http.Request, status 
 	if err != nil {
 		return err
 	}
-	v, err := m.repositoryView(ctx, p, repo, names)
+	places, err := m.checkoutPlaces(ctx, p.ID)
+	if err != nil {
+		return err
+	}
+	v, err := m.repositoryView(ctx, p, repo, names, places)
 	if err != nil {
 		return err
 	}
@@ -145,6 +173,11 @@ func (m *Module) createRepository(w http.ResponseWriter, r *http.Request, owner 
 	if err != nil {
 		return err
 	}
+	if v := strings.TrimSpace(in.CheckoutPath.Value); v != "" {
+		if _, err := m.st.SetRepositoryCheckoutPath(ctx, repo.ID, v, owner.Login); err != nil {
+			return err
+		}
+	}
 	if deref(in.Home) {
 		if _, err := m.st.SetHomeRepository(ctx, p.ID, repo.ID, owner.Login); err != nil {
 			return err
@@ -193,6 +226,11 @@ func (m *Module) updateRepository(w http.ResponseWriter, r *http.Request, owner 
 		Name: in.Name, RepoURL: in.RepoURL, DefaultBranch: in.DefaultBranch,
 	}, owner.Login); err != nil {
 		return err
+	}
+	if in.CheckoutPath.Set {
+		if _, err := m.st.SetRepositoryCheckoutPath(ctx, repo.ID, strings.TrimSpace(in.CheckoutPath.Value), owner.Login); err != nil {
+			return err
+		}
 	}
 	if deref(in.Home) {
 		if _, err := m.st.SetHomeRepository(ctx, p.ID, repo.ID, owner.Login); err != nil {

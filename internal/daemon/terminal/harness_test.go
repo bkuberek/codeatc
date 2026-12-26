@@ -139,7 +139,9 @@ type fakeHost struct {
 	// failing makes Emit of these event types fail, as a journal that cannot be written does.
 	failing map[string]bool
 	relayTo string // the URL relay sockets are dialed at, with no path
-	dials   []string
+	// projects is the registry of desired state the handler reads.
+	projects []protocol.ProjectRef
+	dials    []string
 	// served are the files the console would answer GET /v1/machines/{id}/attachments/{id} with, and fetches
 	// counts the fetches of each.
 	served  map[string][]byte
@@ -222,10 +224,14 @@ func (h *fakeHost) fail(eventType string, failing bool) {
 	h.failing[eventType] = failing
 }
 
-func (h *fakeHost) Projects() []protocol.ProjectRef { return nil }
-func (h *fakeHost) SetWarning(string, bool)         {}
-func (h *fakeHost) SetParseRejects(int)             {}
-func (h *fakeHost) Logger() *slog.Logger            { return h.log }
+func (h *fakeHost) Projects() []protocol.ProjectRef {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.projects
+}
+func (h *fakeHost) SetWarning(string, bool) {}
+func (h *fakeHost) SetParseRejects(int)     {}
+func (h *fakeHost) Logger() *slog.Logger    { return h.log }
 
 func (h *fakeHost) Applied(_ context.Context, key string) (string, bool, error) {
 	h.mu.Lock()

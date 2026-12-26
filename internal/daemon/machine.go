@@ -37,6 +37,38 @@ type Machine struct {
 	osVersionIs string
 	// facts, when set, replace what the manifest says of the host (Config.Facts).
 	facts *Facts
+	// checkouts is the last check of each repository of the registry, nil before the first (SetCheckouts).
+	checkouts []checkedCheckout
+}
+
+// checkedCheckout is a repository's checkout as atcd last found it, and when.
+type checkedCheckout struct {
+	status protocol.CheckoutStatus
+	at     time.Time
+}
+
+// SetCheckouts keeps the last check of the registry's checkouts for the reports.
+func (m *Machine) SetCheckouts(statuses []protocol.CheckoutStatus, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.checkouts = make([]checkedCheckout, len(statuses))
+	for i, s := range statuses {
+		m.checkouts[i] = checkedCheckout{status: s, at: at}
+	}
+}
+
+// checkoutsChecked returns the checkouts with their check age at now; nil before the first check. The caller holds
+// the lock.
+func (m *Machine) checkoutsChecked(now time.Time) []protocol.CheckoutStatus {
+	if m.checkouts == nil {
+		return nil
+	}
+	out := make([]protocol.CheckoutStatus, len(m.checkouts))
+	for i, c := range m.checkouts {
+		out[i] = c.status
+		out[i].CheckedAgeMs = max(now.Sub(c.at).Milliseconds(), 0)
+	}
+	return out
 }
 
 // Facts are what a manifest says of the host: its name, system and architecture. Only the demo sets them (demo.md,
@@ -164,6 +196,7 @@ func (m *Machine) Measure(ctx context.Context, interval time.Duration, sessionsR
 		Capacity:        capacity,
 		Warnings:        m.warningList(),
 		ParseRejects:    m.rejects,
+		Checkouts:       m.checkoutsChecked(m.now()),
 	}
 	m.counter++
 	m.pending = &measured{id: m.counter, at: m.now(), report: report}

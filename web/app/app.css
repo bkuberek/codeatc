@@ -1306,3 +1306,25 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
   .radar-panel-body, .radar-panel-wide .radar-panel-overview { gap: 10px; }
   .radar-panel .radar-card { padding: 8px; }
 }
+
+/* Checkouts (console-api.md, "Checkouts in the UI"): a repository on each machine, its state, and Clone here. */
+.checkouts { display: grid; gap: 6px; min-width: 0; }
+.checkout-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.checkout-row { display: grid; grid-template-columns: minmax(6em, max-content) minmax(0, 1fr) max-content; gap: 4px 10px; align-items: center; }
+.checkout-name { font-weight: 600; overflow-wrap: anywhere; }
+.checkout-path { overflow-wrap: anywhere; font-size: 13px; }
+.checkout-path.mono { word-break: break-all; }
+.checkout-actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.checkout-actions:empty { display: none; }
+.checkout-clone:empty { display: none; }
+.checkout-clone-ok { color: var(--ok-ink); }
+.checkout-clone-bad { color: var(--bad-ink); }
+@media (max-width: 720px) {
+  .checkout-row { grid-template-columns: minmax(0, 1fr) max-content; }
+  .checkout-path { grid-column: 1 / -1; grid-row: 2; }
+  .checkout-actions { grid-column: 1 / -1; }
+}
+.checkout-groups { display: grid; gap: 14px; margin-top: 14px; }
+.checkout-group { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
+.checkout-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
+.checkout-group-head h3 { margin: 0; }

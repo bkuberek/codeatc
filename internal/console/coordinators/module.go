@@ -34,6 +34,8 @@ type Module struct {
 	randomIntN func(int) int
 	term       *terminal.Module
 	tick       time.Duration
+	// clones gives the repository views the newest Clone here of each checkout (WithClones).
+	clones CloneSource
 
 	st    *store.Store
 	log   *slog.Logger

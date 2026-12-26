@@ -207,7 +207,7 @@ func TestLaunchFailuresAreReportedWithTheirCodes(t *testing.T) {
 		{name: "checkout missing and not cloneable", mutate: func(r *rig, _ repo, l *protocol.LaunchItem) {
 			l.Project.CheckoutPath = filepath.Join(r.home, "nowhere", "checkout")
 			l.Project.RepoURL = filepath.Join(r.home, "no-such-repo.git")
-		}, code: protocol.LaunchCheckoutMissing},
+		}, code: protocol.LaunchCheckoutMissing, detail: "nowhere/checkout could not be cloned: fatal:"},
 		{name: "invalid branch", mutate: func(r *rig, _ repo, l *protocol.LaunchItem) { r.worktreeOf(l, "bad..branch") }, code: protocol.LaunchWorktreeFailed},
 	}
 	for _, tc := range cases {
@@ -264,6 +264,91 @@ func TestACloneIsMadeWhenTheCheckoutIsMissing(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(item.Project.CheckoutPath, "README.md")); err != nil {
 		t.Errorf("the checkout was not cloned: %v", err)
+	}
+}
+
+// An empty directory at the checkout path is missing too: the launch clones into it, as Clone here does, so a
+// checkout reported missing is there after the next launch (terminal.md, "Worktrees").
+func TestACloneFillsAnEmptyCheckoutDirectory(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) {
+		l.Project.CheckoutPath = filepath.Join(r.home, "development", "owner", "empty")
+	})
+	if err := os.MkdirAll(item.Project.CheckoutPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r.applyLaunch(item)
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 1))
+	if started.CWD != item.Project.CheckoutPath {
+		t.Errorf("cwd = %q", started.CWD)
+	}
+	if _, err := os.Stat(filepath.Join(item.Project.CheckoutPath, "README.md")); err != nil {
+		t.Errorf("the empty directory was not cloned into: %v", err)
+	}
+}
+
+// A launch never starts in a directory that is not a repository: one that holds files of its own is refused, and
+// one that holds only other checkouts of the registry is cloned around them (terminal.md, "Worktrees").
+func TestALaunchNeedsARepositoryAtItsCheckout(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	plain := r.launchItem(rp, func(l *protocol.LaunchItem) {
+		l.Project.CheckoutPath = filepath.Join(r.home, "development", "owner", "plain")
+	})
+	if err := os.MkdirAll(plain.Project.CheckoutPath, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(plain.Project.CheckoutPath, "notes.md"), []byte("mine\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.applyLaunch(plain)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchCheckoutMissing || !strings.Contains(failed.Detail, "is not a Git repository") {
+		t.Fatalf("launch_failed = %+v", failed)
+	}
+	if body, err := os.ReadFile(filepath.Join(plain.Project.CheckoutPath, "notes.md")); err != nil || string(body) != "mine\n" {
+		t.Fatalf("the directory's file after the refusal: %q, %v", body, err)
+	}
+
+	// A workspace that holds only a checkout the registry names inside it is cloned around it.
+	workspace := filepath.Join(r.home, "development", "owner", "workspace")
+	inner := filepath.Join(workspace, "docs")
+	git(t, filepath.Dir(rp.checkout), "clone", rp.origin, inner)
+	r.host.mu.Lock()
+	r.host.projects = []protocol.ProjectRef{{ID: protocol.NewULID(), Slug: "demo", Repositories: []protocol.RepositoryRef{
+		{ID: protocol.NewULID(), Slug: "demo", RepoURL: rp.origin, CheckoutPath: workspace, DefaultBranch: "main"},
+		{ID: protocol.NewULID(), Slug: "docs", RepoURL: rp.origin, CheckoutPath: inner, DefaultBranch: "main"},
+	}}}
+	r.host.mu.Unlock()
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.Project.CheckoutPath = workspace })
+	r.apply(protocol.DesiredState{Rev: 2, Launches: []protocol.LaunchItem{plain, item}})
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 1))
+	if started.CWD != workspace {
+		t.Errorf("cwd = %q", started.CWD)
+	}
+	for _, want := range []string{filepath.Join(workspace, ".git"), filepath.Join(workspace, "README.md"), filepath.Join(inner, ".git")} {
+		if _, err := os.Stat(want); err != nil {
+			t.Errorf("after the launch: %v", err)
+		}
+	}
+}
+
+// A launch refuses a repository URL with credentials, as Clone here does.
+func TestALaunchRefusesAURLWithCredentials(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) {
+		l.Project.CheckoutPath = filepath.Join(r.home, "development", "owner", "secret")
+		l.Project.RepoURL = "https://user:token@example.invalid/owner/secret.git"
+	})
+	r.applyLaunch(item)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchCheckoutMissing || !strings.Contains(failed.Detail, "cannot be cloned") || strings.Contains(failed.Detail, "token") {
+		t.Fatalf("launch_failed = %+v", failed)
+	}
+	if _, err := os.Stat(item.Project.CheckoutPath); !os.IsNotExist(err) {
+		t.Fatalf("a refused launch wrote its checkout: %v", err)
 	}
 }
 

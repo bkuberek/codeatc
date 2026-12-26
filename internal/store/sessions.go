@@ -640,6 +640,10 @@ INSERT INTO session_generations (lane_id, generation, start_reason, started_at) 
 		if _, err := q.bumpDesiredRev(ctx, r.MachineID); err != nil {
 			return err
 		}
+		// The first launch into a checkout pins it to the machine (data-model.md, "Checkout paths").
+		if err := q.pinLaunchCheckout(ctx, r); err != nil {
+			return err
+		}
 		return q.emit(ctx, r.RequestedBy, "session.launch_requested", Subject{SubjectSession, laneID},
 			launchRequestedData(r, handle))
 	})

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
@@ -27,11 +26,14 @@ type Repository struct {
 	Name          string `db:"name"`
 	RepoURL       string `db:"repo_url"`
 	DefaultBranch string `db:"default_branch"`
-	CreatedAt     int64  `db:"created_at"`
-	UpdatedAt     int64  `db:"updated_at"`
+	// CheckoutPath is the owner's path on every machine without its own, ~/... or absolute; nil for the default
+	// (data-model.md, "Checkout paths").
+	CheckoutPath *string `db:"checkout_path"`
+	CreatedAt    int64   `db:"created_at"`
+	UpdatedAt    int64   `db:"updated_at"`
 }
 
-const repositoryCols = `id, project_id, slug, name, repo_url, default_branch, created_at, updated_at`
+const repositoryCols = `id, project_id, slug, name, repo_url, default_branch, checkout_path, created_at, updated_at`
 
 // NewRepository describes a repository to add to a project. An empty Slug is made from the repository URL's last
 // path segment, an empty Name is the slug, and an empty DefaultBranch is main.
@@ -341,6 +343,7 @@ func (q *Queries) DeleteRepositoryCheckout(ctx context.Context, repositoryID, ma
 		if err != nil {
 			return fmt.Errorf("store: delete repository checkout: %w", mapErr(err))
 		}
+		q.pinned.Delete(pinKey(machineID, repositoryID))
 		if tag.RowsAffected() == 0 {
 			return nil
 		}
@@ -359,29 +362,50 @@ func (q *Queries) ListRepositoryCheckouts(ctx context.Context, repositoryID stri
 // RepositoryPlace is a repository of a project, whether it is the project's home, and its explicit checkout path on
 // one machine; MachineID and Path are nil for a repository with no explicit path on the machines asked about.
 type RepositoryPlace struct {
-	ProjectID string  `db:"project_id"`
-	Slug      string  `db:"slug"`
-	RepoURL   string  `db:"repo_url"`
-	Home      bool    `db:"home"`
-	MachineID *string `db:"machine_id"`
-	Path      *string `db:"path"`
+	ProjectID    string  `db:"project_id"`
+	RepositoryID string  `db:"repository_id"`
+	Slug         string  `db:"slug"`
+	RepoURL      string  `db:"repo_url"`
+	Home         bool    `db:"home"`
+	MachineID    *string `db:"machine_id"`
+	Path         *string `db:"path"`
+	// ProjectPath is the repository's project path (ProjectCheckoutPaths), which a machine without its own path
+	// expands with its home (ExpandCheckoutPath).
+	ProjectPath string `db:"-"`
 }
 
 // RepositoryPlaces lists, in one query, the repositories of the projects by project and slug, each with its explicit
 // checkout path on each of the machines that has one, or once with none.
 func (q *Queries) RepositoryPlaces(ctx context.Context, projectIDs, machineIDs []string) ([]RepositoryPlace, error) {
-	return queryAll[RepositoryPlace](ctx, q.db, `
-SELECT r.project_id, r.slug, r.repo_url, coalesce(p.home_repository_id = r.id, false) AS home, c.machine_id, c.path
+	places, err := queryAll[RepositoryPlace](ctx, q.db, `
+SELECT r.project_id, r.id AS repository_id, r.slug, r.repo_url, coalesce(p.home_repository_id = r.id, false) AS home, c.machine_id, c.path
 FROM repositories r
 JOIN projects p ON p.id = r.project_id
 LEFT JOIN repository_checkouts c ON c.repository_id = r.id AND c.machine_id = ANY($2)
 WHERE r.project_id = ANY($1)
 ORDER BY r.project_id, r.slug, c.machine_id`, projectIDs, machineIDs)
+	if err != nil {
+		return nil, err
+	}
+	paths := map[string]map[string]ProjectPath{}
+	for i := range places {
+		pl := &places[i]
+		byRepo, ok := paths[pl.ProjectID]
+		if !ok {
+			if byRepo, err = q.ProjectCheckoutPaths(ctx, pl.ProjectID); err != nil {
+				return nil, err
+			}
+			paths[pl.ProjectID] = byRepo
+		}
+		pl.ProjectPath = byRepo[pl.RepositoryID].Path
+	}
+	return places, nil
 }
 
-// RepositoryCheckoutPath returns the repository's checkout path on a machine: the explicit one, or the default
-// (DefaultCheckoutPath) below home, the machine's home directory. ok is false when there is no explicit path and the
-// default cannot be worked out: the home is not known yet, or the URL names no owner and repository.
+// RepositoryCheckoutPath returns the repository's checkout path on a machine (data-model.md, "Checkout paths"): the
+// machine's own row, else the repository's project path expanded with home, the machine's home directory. ok is
+// false when there is no row and the project path cannot be expanded: it is home-relative and the home is not known
+// yet, or the URL names no owner and repository.
 func (q *Queries) RepositoryCheckoutPath(ctx context.Context, r Repository, machineID, home string) (string, bool, error) {
 	var explicit string
 	err := q.db.QueryRow(ctx, "SELECT path FROM repository_checkouts WHERE repository_id = $1 AND machine_id = $2",
@@ -392,9 +416,10 @@ func (q *Queries) RepositoryCheckoutPath(ctx context.Context, r Repository, mach
 	case !errors.Is(err, sql.ErrNoRows):
 		return "", false, mapErr(err)
 	}
-	relative, err := DefaultCheckoutPath(r.RepoURL)
-	if err != nil || home == "" {
-		return "", false, nil
+	paths, err := q.ProjectCheckoutPaths(ctx, r.ProjectID)
+	if err != nil {
+		return "", false, err
 	}
-	return path.Join(home, relative), true, nil
+	p, ok := ExpandCheckoutPath(paths[r.ID].Path, home)
+	return p, ok, nil
 }

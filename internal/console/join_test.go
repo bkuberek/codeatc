@@ -59,8 +59,9 @@ func TestAMachineJoinsOpensASessionAndHeartbeats(t *testing.T) {
 	}
 
 	beat := d.mustBeat(report(), nil)
-	// The first report says the machine has capacity, which changes accept_launches and so the revision.
-	if len(beat.Lanes) != 0 || beat.DesiredRev != 1 || beat.ServerTimeMs != h.nowMs() {
+	// The first report says the machine has capacity, which changes accept_launches and so the revision, and names
+	// its home, which moves every machine's checkout paths once more (data-model.md, "Checkout paths").
+	if len(beat.Lanes) != 0 || beat.DesiredRev != 2 || beat.ServerTimeMs != h.nowMs() {
 		t.Errorf("heartbeat answer = %+v", beat)
 	}
 	machine, _ = h.st.GetMachine(h.ctx(), d.machineID)

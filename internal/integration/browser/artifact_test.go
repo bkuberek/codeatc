@@ -31,6 +31,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/checkouts"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/console/metrics"
@@ -239,8 +240,15 @@ func newWorld(t *testing.T, extra ...console.Module) *world {
 	// The modules of cmd/lab-console, so the page the browser loads is the console's own.
 	term := terminal.New()
 	msgs := messaging.New()
+	// A checkouts module among the extras gives the repository views their clones, as cmd/atc-tower wires it.
+	var coordOpts []coordinators.Option
+	for _, m := range extra {
+		if clones, ok := m.(*checkouts.Module); ok {
+			coordOpts = append(coordOpts, coordinators.WithClones(clones))
+		}
+	}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(append([]console.Module{metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), webui.New()}, extra...)...))
+		console.WithModules(append([]console.Module{metrics.New(), term, msgs, coordinators.New(term, coordOpts...), requests.New(msgs), webui.New()}, extra...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
