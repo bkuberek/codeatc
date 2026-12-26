@@ -30,8 +30,12 @@ func EmptyCommandPrompt(screen string) bool {
 // InputHasText says the screen shows a recognized Claude Code or Codex input holding unsent text: a message typed
 // into it would join that text, and Enter would submit both. An unrecognized screen says nothing either way.
 func InputHasText(screen string) bool {
-	input, ok := commandInput(screen)
-	return ok && input != ""
+	if input, ok := commandInput(screen); ok {
+		return input != ""
+	}
+	// A composer scrolled past its frame cannot be read whole, but it is recognized and holds text.
+	size, ok := commandScrolledSize(screen, false)
+	return ok && !size.empty()
 }
 
 var commandFinished = regexp.MustCompile(`^[^ ]+ [[:alpha:]]+ed for [0-9]+(?:\.[0-9]+)?(?:[m]s|s|m|h)(?:[[:space:]]|$)`)
@@ -48,9 +52,10 @@ func commandRule(line string) bool {
 // lines holds the input rows as captured: the first after the prompt's separator,
 // the rest with the composer's continuation indent.
 type commandDraft struct {
-	text  string
-	rows  int
-	lines []string
+	text   string
+	rows   int
+	lines  []string
+	marker string
 }
 
 // commandIndent is the continuation indent of a wrapped Claude Code or Codex input
@@ -152,7 +157,7 @@ func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 				input.WriteString(row)
 				rows = append(rows, row)
 			}
-			return commandDraft{text: strings.TrimRight(input.String(), "\n"), rows: end - i, lines: rows}, true
+			return commandDraft{text: strings.TrimRight(input.String(), "\n"), rows: end - i, lines: rows, marker: marker}, true
 		}
 	}
 	return commandDraft{}, false
@@ -199,6 +204,15 @@ func commandPromptRow(screen string) int {
 		}
 	}
 	return -1
+}
+
+// codexPopupConfirms says the screen shows Codex's complete slash-command layout: the popup with one highlighted
+// row naming the command typed, the composer, and the metadata line that ends the input.
+func codexPopupConfirms(screen, name string) bool {
+	lines := strings.Split(screen, "\n")
+	prompt := commandPromptRow(screen)
+	choice, popup := codexSlashChoice(lines, prompt)
+	return popup && choice == name && commandInputEnd(lines, prompt, "›") < len(lines)
 }
 
 // codexSlashChoice reads the slash-command popup Codex draws above its composer while a slash command is typed:
@@ -289,6 +303,11 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		draft, readable := commandReadComposer(view, false)
 		if readable {
 			typed = commandCompare(draft.lines, expected)
+			// Enter runs what a Codex popup highlights: the typed text counts only in a complete popup layout
+			// that highlights the command typed. Anything less is not confirmed, and is looked at again.
+			if typed == commandExact && draft.marker == "›" && !codexPopupConfirms(view, name) {
+				typed = commandPartial
+			}
 		} else if !commandRunning(view) && !commandHistorySearch(view) && time.Now().Before(deadline) {
 			// The capture may have caught the CLI between the rows of a redraw. Looking
 			// again sends nothing, so it waits within the bound; a running turn or a
@@ -303,10 +322,6 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 			return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
 		}
 		if typed == commandExact && matched {
-			// Enter runs the command a Codex popup highlights, which must be the one typed.
-			if choice, popup := codexSlashChoice(strings.Split(view, "\n"), commandPromptRow(view)); popup && choice != name {
-				return errors.Join(ErrCommandInput, clearCommandInput(ctx, screen, keys, view, idleSeen))
-			}
 			break
 		}
 		matched = typed == commandExact
@@ -329,37 +344,25 @@ const (
 	commandExact
 )
 
-// commandCompare reads the composer's rows against the command typed. A row the
-// terminal wrapped at its width continues the previous one character for character.
-// Claude Code and Codex instead wrap a long command at word boundaries onto rows that
-// start with commandIndent; the wrap drops the spaces at the break, and the capture
-// trims trailing blanks, so spaces at a row boundary are the one thing that is not
-// compared exactly there. Every other character, and the spaces within each row,
-// must match.
+// commandCompare reads the composer's rows against the command typed. Claude Code and Codex word-wrap a long
+// command onto rows that start with commandIndent; the wrap drops the space at the break, and the capture trims
+// trailing blanks, so a row boundary stands for exactly one typed space. A command whose own text has more than one
+// space, or none, at a place the composer broke cannot be told from another one, so it does not compare: it fails
+// closed. Blank rows after the text (the cursor's row, or the empty screen below an unframed prompt) are no input;
+// a blank row with text after it is a line break, which no command has.
 func commandCompare(rows []string, expected string) commandTyped {
-	if joined := strings.Join(rows, ""); strings.HasPrefix(expected, joined) {
-		if joined == expected {
-			return commandExact
-		}
-		return commandPartial
+	for len(rows) > 1 && strings.TrimSpace(rows[len(rows)-1]) == "" {
+		rows = rows[:len(rows)-1]
 	}
 	rest := expected
 	for i, row := range rows {
 		if i > 0 {
-			if row != "" {
-				var ok bool
-				if row, ok = strings.CutPrefix(row, commandIndent); !ok {
-					return commandMismatch
-				}
-			}
-			row = strings.TrimLeft(row, " ")
-			if row == "" && i < len(rows)-1 {
-				// An empty row inside the input is a line break, which a command has none of.
+			var ok bool
+			row, ok = strings.CutPrefix(row, commandIndent)
+			if !ok || row == "" || strings.HasPrefix(row, " ") || !strings.HasPrefix(rest, " ") || strings.HasPrefix(rest, "  ") {
 				return commandMismatch
 			}
-			if row != "" {
-				rest = strings.TrimLeft(rest, " ")
-			}
+			rest = rest[1:]
 		}
 		if !strings.HasPrefix(rest, row) {
 			return commandMismatch

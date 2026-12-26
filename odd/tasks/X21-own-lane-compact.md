@@ -19,7 +19,7 @@ Typing itself was not truncated. 1000 characters, sent in 256-byte chunks, arriv
 
 ## Decisions
 
-The reader keeps each input row. The comparison first accepts rows that the terminal wrapped at its width, which continue the previous row character for character, as before. Otherwise each continuation row must start with the two-space indent. After it, every character and every space inside a row must match; only the spaces at a row boundary are not compared, since the wrap drops them and the capture trims trailing blanks. An empty row inside the input is a line break, which a command never has. One Enter, only after the exact text is confirmed twice, as in X16.
+The reader keeps each input row. Each continuation row must start with the two-space indent, and the wrap drops the space at the break, so a row boundary stands for exactly one typed space. A command matches only when the rows, after their indent, match it character for character, and when the command has exactly one space at each break. A command with no space or more than one space at a break could be confused with another text and fails closed. So does a blank row with text after it, which is a line break no command has. A row without the indent, like one the terminal wrapped at its width, also fails closed, since the pane width is not known. Blank rows after the text are no input. One Enter, only after the confirmed text is seen twice, as in X16.
 
 Claude Code shows a composer taller than its frame from its last rows, under a `↑ N more` rule. That composer is never read as input, and no prompt above it counts, so the command fails closed. The reader stops at such a rule while it scans up from the bottom.
 
@@ -35,7 +35,17 @@ The new fact `message.waiting` (`message_id`, `reason: input_not_empty`) makes t
 
 ### Codex slash popup
 
-A second report came from Codex 0.172.0. On an idle pane whose composer showed only the placeholder `Ask Codex to do anything`, `atc command <lane> /compact` was refused with `command_unconfirmed` and left nothing typed, and so did a later attempt after `--clear`. The styled capture `atcd` reads already treats that dim placeholder as empty. Captures from a throwaway Codex session located the failure after typing. When `/` is typed, Codex draws its command popup above the composer, with the highlighted row starting with `›` in inverse video, and drops the `← for agents · ? for shortcuts` footer that the reader used to find the end of the input. The metadata line was then read as input, the command never matched, and cleanup cleared it. The reader now ends the input at the metadata line when the popup is present, and popup rows are not input. In Codex, Enter runs the highlighted command, not the composer's text, so Enter is sent only when the highlighted command is the one typed.
+A second report came from Codex 0.172.0. On an idle pane whose composer showed only the placeholder `Ask Codex to do anything`, `atc command <lane> /compact` was refused with `command_unconfirmed` and left nothing typed, and so did a later attempt after `--clear`. The styled capture `atcd` reads already treats that dim placeholder as empty. Captures from a throwaway Codex session located the failure after typing. When `/` is typed, Codex draws its command popup above the composer, with the highlighted row starting with `›` in inverse video, and drops the `← for agents · ? for shortcuts` footer that the reader used to find the end of the input. The metadata line was then read as input, the command never matched, and cleanup cleared it. The reader now ends the input at the metadata line when the popup is present, and popup rows are not input. In Codex, Enter runs the highlighted command, not the composer's text. A Codex command is therefore confirmed only in the complete layout: one highlighted popup row naming the command typed, the composer, and the metadata line. A bare `›` prompt, a popup without its highlight, a missing metadata line, or a frame caught mid-redraw is captured again until the bound, then refused and cleared.
+
+### Review fixes
+
+A Codex pre-review found three ways to fail open, each reproduced through exported functions and the fixtures above:
+
+- A scrolled Claude Code composer is not readable, so `InputHasText` reported no text, and the tmux message route would have typed after it. A recognized scrolled composer with rows now counts as holding text.
+- The comparison accepted rows joined character for character before checking for blank interior rows. A hard line break, a command missing the space at a break, or one with an extra space there could therefore read as exact and get Enter. The terminal-wrap shortcut is gone, and breaks follow the one-space rule above.
+- A Codex frame without a readable popup skipped the highlight check, so a frame caught mid-redraw could get Enter. Only the complete layout confirms now.
+
+The CLI helper of the older real-tmux tests drew long lines with the terminal's own wrap. It now word-wraps them under the two-space indent as the real CLIs do. The bare `›` case of the daemon's command-frame test now expects a refusal, and a new case confirms the Codex popup layout.
 
 ## Tests
 
@@ -47,6 +57,8 @@ A second report came from Codex 0.172.0. On an idle pane whose composer showed o
 - Console: queued and own-lane failures notify the requester and the owner, including the `atc screen`, `atc answer -key Enter` and `atc command --clear` instructions; `message.waiting` notifies the owner and the sending coordinator without the body and leaves the message as it was; the catalog example and spec table include the event.
 
 - Codex: fixtures from a real idle placeholder capture and a real `/` popup capture, and a `/compact` popup derived from the `/` popup capture. The placeholder reads as empty and is cleared without keys; `/compact` in the popup gets one Enter; a different highlighted command gets no Enter and is cleaned up. On the previous commit the popup case is refused with one Ctrl-U, as reported.
+
+- Review regressions: a hard line break, a removed space at the break, and an extra one get no Enter; a Codex popup without its highlight, without its metadata line, or half-drawn gets no Enter; the scrolled fixture holds text and makes the tmux route wait without typing. Each fails on the previous commit except the indented line break and the missing highlight, which the previous code already refused.
 
 ## Not done
 

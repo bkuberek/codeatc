@@ -416,3 +416,24 @@ func TestViaTmuxWaitsForUnsentInputInRealTmux(t *testing.T) {
 	}
 	waitFor("the message", func() bool { got, _ := os.ReadFile(out); return string(got) == "owner draft\nhello from alpha\n" })
 }
+
+// screenTyper is a recordingTyper whose pane shows a given screen.
+type screenTyper struct {
+	recordingTyper
+	screen string
+}
+
+func (s *screenTyper) Screen(context.Context, string) (string, error) { return s.screen, nil }
+
+// A composer scrolled past its frame (Claude Code's "↑ N more") holds text the route cannot read whole: the message
+// waits, as for any unsent input, and nothing is typed after that text.
+func TestViaTmuxWaitsForAScrolledComposer(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "..", "tmux", "testdata", "command-prompts", "claude-2.1.353-real-scrolled-command.ansi"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	typer := &screenTyper{screen: string(raw)}
+	if err := viaTmux(t.Context(), typer, "w:@1.%1", "hello", true); !errors.Is(err, errInputNotEmpty) || len(typer.calls) != 0 {
+		t.Fatalf("a scrolled draft: %v %q", err, typer.calls)
+	}
+}

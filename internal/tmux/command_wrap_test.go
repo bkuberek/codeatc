@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -410,4 +411,65 @@ func TestRealCodexPlaceholderAndSlashPopup(t *testing.T) {
 			t.Fatalf("keys %v err %v", sent, err)
 		}
 	})
+}
+
+// A screen that could show more than one typed text is never taken for the command: a line break inside the input,
+// and a command whose own spaces at a wrapped row's break differ from the one space the wrap drops, get no Enter.
+func TestAmbiguousRowBreaksAreNeverConfirmed(t *testing.T) {
+	idle := commandPromptFixture(t, "claude-2.1.353-default-idle-empty.ansi")
+	wrapped := commandPromptFixture(t, "claude-2.1.353-real-wrapped-command.ansi")
+	for _, tc := range []struct{ name, view, text string }{
+		{"a line break inside the input", "────\n❯ /compact open\n\nquestions\n────\n? for shortcuts", "/compact openquestions"},
+		{"an indented line break", "────\n❯ /compact open\n\n  questions\n────\n? for shortcuts", "/compact open questions"},
+		{"the space at the break removed", wrapped, strings.Replace(realWrappedCommand, "open questions", "openquestions", 1)},
+		{"an extra space at the break", wrapped, strings.Replace(realWrappedCommand, "open questions", "open  questions", 1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent, err := replayCommand(t, tc.text, func(captures int, keys []string) string {
+				if captures == 1 || len(keys) > 0 {
+					return idle
+				}
+				return tc.view
+			})
+			if !errors.Is(err, tmux.ErrCommandInput) || slices.Contains(sent, "Enter") {
+				t.Fatalf("keys %v err %v", sent, err)
+			}
+		})
+	}
+}
+
+// Enter in Codex runs what its popup highlights, so only the complete popup layout confirms a command: a frame
+// without the highlight, without the metadata line that ends the input, or caught mid-redraw stays unconfirmed.
+func TestIncompleteCodexPopupIsNeverConfirmed(t *testing.T) {
+	idle := commandPromptFixture(t, "codex-0.172.0-real-idle-placeholder.ansi")
+	compact := commandPromptFixture(t, "codex-0.172.0-derived-compact-popup.ansi")
+	lines := strings.Split(compact, "\n")
+	for _, tc := range []struct{ name, view string }{
+		{"no highlight", strings.ReplaceAll(strings.ReplaceAll(compact, "\x1b[1;7m", "\x1b[1m"), "\x1b[0;7m", "\x1b[0m")},
+		{"no metadata line", strings.Join(slices.DeleteFunc(lines, func(l string) bool { return strings.Contains(l, "GPT-6.1-Sol") }), "\n")},
+		{"a redraw caught halfway", "› /compress  another command\n\n› /compact"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sent, err := replayCommand(t, "/compact", func(captures int, keys []string) string {
+				if captures == 1 || len(keys) > 0 {
+					return idle
+				}
+				return tc.view
+			})
+			if !errors.Is(err, tmux.ErrCommandInput) || slices.Contains(sent, "Enter") {
+				t.Fatalf("keys %v err %v", sent, err)
+			}
+		})
+	}
+}
+
+// A composer scrolled past its frame cannot be read whole, but it holds text: a message must not be typed after it.
+func TestScrolledComposerHoldsText(t *testing.T) {
+	scrolled := commandPromptFixture(t, "claude-2.1.353-real-scrolled-command.ansi")
+	if tmux.EmptyCommandPrompt(scrolled) || !tmux.InputHasText(scrolled) {
+		t.Fatal("a scrolled composer reads as empty or unknown")
+	}
+	if tmux.InputHasText(commandPromptFixture(t, "claude-2.1.353-default-idle-empty.ansi")) {
+		t.Fatal("an empty composer holds text")
+	}
 }
