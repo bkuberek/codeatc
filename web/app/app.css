@@ -651,7 +651,6 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .stats-panel .chart-title, .stats-block h3 { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
 .stats-block .chart { margin: 0; }
 .stats-block .table { margin: 0; }
-.stats-resources { margin-top: 22px; }
 .stats-section-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
 .stats-subtitle { font-size: 13px; font-weight: 650; margin: 0; }
 .stats-section-head .note { margin: 0; }
@@ -673,6 +672,39 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
   .stats-grid { grid-template-columns: minmax(0, 1fr); }
   .stats-collapsed table.rows tbody tr:nth-child(n+6) { display: none; }
   .stats-collapsed .stats-show-all { display: inline-block; }
+}
+
+/* The Health panel (console-api.md, "Health in the UI"): the stats panels' tiles and charts, marked by a reason's state,
+   and the Health and Resources cells of the Machines list. */
+.health-head { display: flex; flex-wrap: wrap; justify-content: flex-start; align-items: center; gap: 6px 10px; }
+.health-asof { white-space: nowrap; }
+.health-reasons { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; }
+.health-reasons:empty { display: none; }
+.health-reason { display: flex; gap: 8px; align-items: baseline; }
+.health-panel .stats { margin: 10px 0 4px; grid-template-columns: repeat(auto-fit, minmax(128px, 1fr)); }
+.health-panel .stat-value { font-variant-numeric: tabular-nums; }
+.health-panel .stat.marked-warning { border-color: var(--warn); box-shadow: inset 3px 0 0 var(--warn); }
+.health-panel .stat.marked-critical { border-color: var(--bad); box-shadow: inset 3px 0 0 var(--bad); }
+.health-panel .stat.muted .stat-value { color: var(--muted); }
+.health-charts { margin-top: 18px; }
+.health-panel .stats-grid > .chart { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
+.health-panel .chart-title { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
+.health-loading { margin: 10px 0 0; }
+.machine-health { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }
+.machine-health-note { max-width: 36ch; white-space: normal; }
+.machine-resources .part { white-space: nowrap; }
+.machine-resources { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.machine-resources .mark-warning { color: var(--warn-ink); }
+.machine-resources .mark-critical { color: var(--bad-ink); }
+.machine-resources.muted { color: var(--muted); }
+.machine-resources.muted .part { color: inherit; }
+@media (max-width: 720px) {
+  .health-panel .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .health-panel .stat-value { font-size: 18px; }
+  .health-panel .stats-grid > .chart { padding: 10px; }
+  .machine-health { align-items: flex-end; }
+  .machine-health-note { max-width: none; text-align: right; }
+  .machine-resources { white-space: normal; }
 }
 
 /* The Work view (work.md, "The Work view"): a project's Sessions and Files tabs with the Work page's link, the tracker's header, the ready queue,

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/bkuberek/codeatc/internal/health"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -53,6 +54,9 @@ type MachineView struct {
 	LiveWorkers  int `json:"live_workers"`
 	// Warnings are the machine warnings of the last report (metrics.md, "Console dashboard fields").
 	Warnings []string `json:"warnings"`
+	// Health is the machine's health (metrics.md, "Machine health"), evaluated when the view is built and never
+	// stored.
+	Health health.Health `json:"health"`
 	// Report is the last heartbeat report and Manifest the last session-open manifest, as stored.
 	Report   json.RawMessage `json:"report,omitempty"`
 	Manifest json.RawMessage `json:"manifest,omitempty"`

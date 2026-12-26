@@ -154,6 +154,7 @@ internal/
   mcpserver/       the MCP server over standard input and output that `atc mcp` runs: initialize, tools/list, tools/call
   otel/            OTLP/HTTP JSON receiver and attribute names
   pricing/         the API list price table (prices.json) and the estimate of a number of tokens
+  health/          machine health: the thresholds, and the evaluation of a machine's report and resource ring into ok, warning, critical or unknown
 deploy/            the unit templates that setup renders (templates/, embedded by the deploy package), and release/lab, the link to atc that the release archive carries
 web/               UI (vanilla JS, xterm.js, uPlot), embedded into atc-tower: app/ (the shell, views and terminal page, served by internal/console/webui), usage/ (the usage views and charts), vendor/uplot/dist and vendor/xterm/dist (the vendored releases)
 scripts/           hygiene.sh (the hygiene check), install.sh (the install script), ci-setup-local.sh (the CI job of setup), vendor-uplot.sh, render-icons.sh, render-social-preview.sh (the repository's social preview)

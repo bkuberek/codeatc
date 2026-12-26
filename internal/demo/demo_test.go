@@ -20,6 +20,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/work"
 	"github.com/bkuberek/codeatc/internal/demo/actor"
+	"github.com/bkuberek/codeatc/internal/health"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -29,6 +30,72 @@ func TestMain(m *testing.M) {
 		os.Exit(actor.Main(os.Args[0], os.Args[1:]))
 	}
 	os.Exit(m.Run())
+}
+
+// The invented machines have the health demo.md gives them, at every time of day and with up to four sessions
+// working: vega a warning for its swap, kepler critical for its disk, the others ok, and every machine keeps its
+// capacity.
+func TestTheInventedMachinesHaveTheirHealth(t *testing.T) {
+	start := time.Date(2026, time.December, 13, 15, 0, 0, 0, time.UTC)
+	want := map[string][]string{"vega": {"swap_used_high"}, "kepler": {"disk_free_low"}}
+	wantState := map[string]string{"vega": health.StateWarning, "kepler": health.StateCritical}
+	for _, m := range Fleet {
+		boot := start.Add(-time.Duration(m.UptimeDays) * 24 * time.Hour)
+		for i := range 48 {
+			at := start.Add(time.Duration(i) * 30 * time.Minute)
+			for working := range 5 {
+				sample := sampleAt(m, "/home/user", at, boot, working)
+				report := &protocol.ResourceReport{
+					IntervalMs: 10_000, Capacity: daemon.Capacity(sample, true),
+					Machine: protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, MachineReadings: sample.Readings, Volumes: sample.Volumes},
+				}
+				if err := report.Validate(); err != nil {
+					t.Fatalf("%s: the report does not validate: %v", m.Name, err)
+				}
+				if !report.Capacity.Available {
+					t.Fatalf("%s at %s with %d working has no capacity: %v", m.Name, at.Format("15:04"), working, report.Capacity.Reasons)
+				}
+				ms := at.UnixMilli()
+				got := health.Evaluate(health.Input{Status: health.StatusReachable, OS: m.OS, Report: report, ReportedAt: &ms, Now: ms})
+				codes := []string{}
+				for _, r := range got.Reasons {
+					codes = append(codes, r.Code)
+				}
+				state := wantState[m.Name]
+				if state == "" {
+					state = health.StateOK
+				}
+				if got.State != state || !slices.Equal(codes, want[m.Name]) {
+					t.Fatalf("%s at %s with %d working: %s %v (%+v), want %s %v", m.Name, at.Format("15:04"), working, got.State, codes, got.Reasons, state, want[m.Name])
+				}
+				if up := sample.Readings.UptimeMs; up == nil || *up != at.Sub(boot).Milliseconds() {
+					t.Fatalf("%s: uptime %v", m.Name, up)
+				}
+				if (m.OS == "darwin") != (sample.Readings.CPUPressureSomeAvg60 == nil) {
+					t.Fatalf("%s: pressures present only on Linux: %+v", m.Name, sample.Readings)
+				}
+			}
+		}
+	}
+}
+
+// The disks of the invented machines: a home that holds the checkouts has three roles, and atlas keeps them on a disk
+// of its own.
+func TestTheInventedMachinesHaveTheirDisks(t *testing.T) {
+	at := time.Date(2026, time.December, 13, 15, 0, 0, 0, time.UTC)
+	for _, m := range Fleet {
+		volumes := sampleAt(m, "/home/user", at, at.Add(-time.Hour), 0).Volumes
+		if m.Name == "atlas" {
+			if len(volumes) != 2 || !slices.Equal(volumes[0].Roles, []string{"home", "worktrees"}) ||
+				volumes[1].Path != "/home/user/src" || !slices.Equal(volumes[1].Roles, []string{"projects"}) || volumes[1].TotalBytes != 7452<<30 {
+				t.Errorf("atlas volumes = %+v", volumes)
+			}
+			continue
+		}
+		if len(volumes) != 1 || !slices.Equal(volumes[0].Roles, []string{"home", "worktrees", "projects"}) {
+			t.Errorf("%s volumes = %+v", m.Name, volumes)
+		}
+	}
 }
 
 // The scenario is consistent: every name it uses resolves, every item ID is one a tracker takes, and every session
@@ -252,13 +319,43 @@ func TestTheDemoStartsAndStopsCleanly(t *testing.T) {
 			Name      string `json:"name"`
 			OS        string `json:"os"`
 			Reachable bool   `json:"reachable"`
+			Health    struct {
+				State   string `json:"state"`
+				Reasons []struct {
+					Code string `json:"code"`
+				} `json:"reasons"`
+			} `json:"health"`
 		} `json:"machines"`
 	}
-	if err := owner.call(ctx, http.MethodGet, "/v1/machines", nil, &machines); err != nil {
-		t.Fatal(err)
+	// Each machine's atcd reports in its first seconds; its health then is the one demo.md gives it.
+	healthDeadline := time.Now().Add(30 * time.Second)
+	for {
+		if err := owner.call(ctx, http.MethodGet, "/v1/machines", nil, &machines); err != nil {
+			t.Fatal(err)
+		}
+		known := len(machines.Machines) == len(Fleet)
+		for _, m := range machines.Machines {
+			known = known && m.Health.State != health.StateUnknown
+		}
+		if known {
+			break
+		}
+		if time.Now().After(healthDeadline) {
+			t.Fatalf("machines = %+v, want each with a health", machines.Machines)
+		}
+		time.Sleep(250 * time.Millisecond)
 	}
 	if len(machines.Machines) != len(Fleet) {
 		t.Fatalf("%d machines, want %d", len(machines.Machines), len(Fleet))
+	}
+	for _, m := range machines.Machines {
+		want := map[string]string{"vega": health.StateWarning, "kepler": health.StateCritical}[m.Name]
+		if want == "" {
+			want = health.StateOK
+		}
+		if m.Health.State != want {
+			t.Errorf("%s health = %s %+v, want %s", m.Name, m.Health.State, m.Health.Reasons, want)
+		}
 	}
 	// Every session of the scenario runs, in its own pane, and reports a state.
 	deadline := time.Now().Add(90 * time.Second)

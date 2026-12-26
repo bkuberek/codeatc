@@ -45,9 +45,19 @@ type statsWorld struct {
 	*world
 	machine store.Machine
 	project store.Project
+	url     string
 }
 
+// newStatsWorld is a metrics world with the stats panels' seed.
 func newStatsWorld(t *testing.T) *statsWorld {
+	t.Helper()
+	w := newMetricsWorld(t)
+	w.seedStats(w.url)
+	return w
+}
+
+// newMetricsWorld is a console in local access with the metrics, web UI and the other modules, and nothing seeded.
+func newMetricsWorld(t *testing.T) *statsWorld {
 	t.Helper()
 	url := storetest.DatabaseURL(t)
 	st, err := store.Open(t.Context(), url, store.WithMaxConns(4))
@@ -84,9 +94,7 @@ func newStatsWorld(t *testing.T) *statsWorld {
 	srv := &http.Server{Handler: rec, ReadHeaderTimeout: 10 * time.Second}
 	go func() { _ = srv.Serve(ln) }()
 	t.Cleanup(func() { _ = srv.Close(); con.Close() })
-	w := &statsWorld{world: &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec}}
-	w.seedStats(url)
-	return w
+	return &statsWorld{world: &world{t: t, st: st, base: base, addr: ln.Addr().String(), rec: rec}, url: url}
 }
 
 func (w *statsWorld) machineNamed(name string) store.Machine {
@@ -281,11 +289,12 @@ func (w *statsWorld) panelShot(ctx context.Context, name string) {
 	}
 }
 
-// statsRequests counts the stats requests the console received since mark.
+// statsRequests counts the stats requests of the Stats panel that the console received since mark. The resource ring
+// is the Health panel's and is counted apart (ringRequests).
 func (w *statsWorld) statsRequests(mark int) int {
 	n := 0
 	for _, s := range w.rec.since(mark) {
-		if strings.HasPrefix(s.Path, "/v1/stats/") {
+		if strings.HasPrefix(s.Path, "/v1/stats/") && !strings.HasSuffix(s.Path, "/resources") {
 			n++
 		}
 	}
@@ -345,7 +354,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			pages := []struct{ name, hash, wait string }{
-				{"machine", "#/machines/" + w.machine.ID, ".stats-panel .stats-resources .chart canvas, .stats-panel .stats-resources .chart .uplot"},
+				{"machine", "#/machines/" + w.machine.ID, ".stats-panel .stats-block table"},
 				{"project", "#/projects/" + w.project.ID, ".stats-panel .stats-block table"},
 			}
 			for _, pg := range pages {
@@ -367,12 +376,8 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					chromedp.WaitVisible(chromedp.CSS(pg.wait)), chromedp.Sleep(800*time.Millisecond)); err != nil {
 					t.Fatalf("%s panel: %v", pg.name, err)
 				}
-				want := 1
-				if pg.name == "machine" {
-					want = 2 // the range and the resource ring
-				}
-				if got := w.statsRequests(mark); got != want {
-					t.Errorf("%s: %d stats requests after it came into view, want %d", pg.name, got, want)
+				if got := w.statsRequests(mark); got != 1 {
+					t.Errorf("%s: %d stats requests after it came into view, want 1", pg.name, got)
 				}
 				type checked struct {
 					Sideways bool     `json:"sideways"`
@@ -399,8 +404,11 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					if strings.HasSuffix(tile, "=…") {
 						t.Errorf("%s: a tile is still loading: %s", pg.name, tile)
 					}
+					if strings.HasPrefix(tile, "Load=") || strings.HasPrefix(tile, "Memory available=") {
+						t.Errorf("%s: the Stats panel still has a tile of the Health panel: %s", pg.name, tile)
+					}
 				}
-				if check.Ranges != 3 || len(check.Tiles) < 8 || len(check.Blocks) < 5 {
+				if check.Ranges != 3 || len(check.Tiles) < 6 || len(check.Blocks) < 4 {
 					t.Errorf("%s: %+v", pg.name, check)
 				}
 				t.Logf("%s %s: tiles %q; blocks %q", size.name, pg.name, check.Tiles, check.Blocks)

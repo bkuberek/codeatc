@@ -305,11 +305,78 @@ func (m MachineLoad) Validate() error {
 	return nil
 }
 
+// Volume roles of a resource report (worker-protocol.md, "Heartbeat").
+const (
+	VolumeRoleHome      = "home"
+	VolumeRoleWorktrees = "worktrees"
+	VolumeRoleProjects  = "projects"
+)
+
+// MaxVolumes is how many volumes a resource report holds at most (worker-protocol.md, "Heartbeat").
+const MaxVolumes = 8
+
+// MachineReadings are the readings of machine health beyond load, memory and disks (metrics.md, "Readings"). Each
+// is absent when the machine cannot give it, never zero; an older atcd sends none.
+type MachineReadings struct {
+	CPUUsedPct              *float64 `json:"cpu_used_pct,omitempty"`
+	SwapTotalBytes          *int64   `json:"swap_total_bytes,omitempty"`
+	SwapUsedBytes           *int64   `json:"swap_used_bytes,omitempty"`
+	MemoryPressureSomeAvg60 *float64 `json:"memory_pressure_some_avg60,omitempty"`
+	CPUPressureSomeAvg10    *float64 `json:"cpu_pressure_some_avg10,omitempty"`
+	CPUPressureSomeAvg60    *float64 `json:"cpu_pressure_some_avg60,omitempty"`
+	IOPressureSomeAvg10     *float64 `json:"io_pressure_some_avg10,omitempty"`
+	IOPressureSomeAvg60     *float64 `json:"io_pressure_some_avg60,omitempty"`
+	UptimeMs                *int64   `json:"uptime_ms,omitempty"`
+}
+
+// Validate checks that the shares are 0 to 100 and the sizes and the uptime not negative.
+func (r MachineReadings) Validate() error {
+	shares := []struct {
+		name  string
+		value *float64
+	}{
+		{"cpu_used_pct", r.CPUUsedPct},
+		{"memory_pressure_some_avg60", r.MemoryPressureSomeAvg60},
+		{"cpu_pressure_some_avg10", r.CPUPressureSomeAvg10},
+		{"cpu_pressure_some_avg60", r.CPUPressureSomeAvg60},
+		{"io_pressure_some_avg10", r.IOPressureSomeAvg10},
+		{"io_pressure_some_avg60", r.IOPressureSomeAvg60},
+	}
+	for _, share := range shares {
+		if share.value != nil && !(*share.value >= 0 && *share.value <= 100) {
+			return fmt.Errorf("%s is from 0 to 100", share.name)
+		}
+	}
+	sizes := []struct {
+		name  string
+		value *int64
+	}{
+		{"swap_total_bytes", r.SwapTotalBytes},
+		{"swap_used_bytes", r.SwapUsedBytes},
+		{"uptime_ms", r.UptimeMs},
+	}
+	for _, size := range sizes {
+		if size.value != nil && *size.value < 0 {
+			return fmt.Errorf("%s is not negative", size.name)
+		}
+	}
+	return nil
+}
+
 // MachineReport is what atcd measured of its machine.
 type MachineReport struct {
 	Cores int `json:"cores"`
 	MachineLoad
+	MachineReadings
 	Volumes []Volume `json:"volumes"`
+}
+
+// Validate checks the load and memory part and the readings.
+func (m MachineReport) Validate() error {
+	if err := m.MachineLoad.Validate(); err != nil {
+		return err
+	}
+	return m.MachineReadings.Validate()
 }
 
 // Capacity says whether the machine can take workers, and why not.

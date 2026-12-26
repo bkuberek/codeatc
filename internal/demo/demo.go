@@ -170,7 +170,7 @@ func Run(ctx context.Context, opts Options) (err error) {
 	step("joining the machines")
 	f := &fleet{}
 	for _, m := range Fleet {
-		h, err := newHost(root, m)
+		h, err := newHost(root, m, now)
 		if err != nil {
 			return err
 		}

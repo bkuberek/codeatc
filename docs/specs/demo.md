@@ -65,7 +65,18 @@ The fake agents are never named `claude` or `codex`, which session discovery rec
 
 orion holds the console and is the default coordinator machine. A machine registers with its invented system and architecture (`daemon.JoinOptions.OS` and `Arch`), and its manifest names its invented host name, system and version (`daemon.Config.Facts`); both default to the host's and only the demo sets them. Each machine's home is `<dir>/<machine>`, its checkouts are under `~/src` and its folders under `~/notes`.
 
-The sampler invents each machine's load and memory from its usual share, a wave over the time of day, a quicker wave, and the number of its sessions that work. nova runs close to its memory, so its pressure reads `warn` at times. Nothing of the host is measured.
+The sampler invents each machine's load, CPU use and memory from its usual share, a wave over the time of day, a quicker wave, and the number of its sessions that work, and its swap, pressures, disks and uptime from the table below. CPU use stays at or below 85% and memory in use at or below 84% on every machine, so no machine is busy for health and no memory level reads `warn`. Nothing of the host is measured.
+
+| Machine | Swap used | Pressure, `some avg60` | Disks, free | Uptime at the start | [Health](./metrics.md#machine-health) |
+|---|---|---|---|---|---|
+| orion | 0.2 of 8 GiB | cpu 1 to 4%, memory under 0.5%, io 0.5 to 2% | Home, 58% | 41 days | `ok` |
+| vega | 2.4 of 4 GiB | As orion's | Home, 58% | 17 days | `warning`: swap |
+| lyra | 0.8 of 2 GiB | None (macOS); memory level `normal` | Home, 58% | 9 days | `ok` |
+| atlas | 0.1 of 16 GiB | As orion's | Home, 58%; and `~/src`, 63% of 7,452 GiB, with the role `projects` | 63 days | `ok` |
+| nova | 3 of 4 GiB | None (macOS); memory level `normal` | Home, 58% | 6 days | `ok` |
+| kepler | 0.6 of 2 GiB | As orion's | Home, 4% (18.6 of 465 GiB) | 23 days | `critical`: disk |
+
+vega's memory in use stays between 81% and 83%, so with its swap 60% used its health is a warning (swap counts on Linux while memory available is below 20%), and its 5.4 GiB or more available keep its capacity. nova's swap, three quarters used, shows and is not evaluated, as on any Mac. kepler's home disk is 96% full, which is critical, while its 18.6 GiB free keep it above `atcd`'s 10 GiB floor, so it still takes workers. A home volume holds the worktrees and the checkouts, so its roles are `home`, `worktrees` and `projects`; atlas keeps its checkouts on a disk of their own. Each machine's uptime grows from its row's days as the demo runs.
 
 ### Discovery
 
@@ -144,7 +155,7 @@ lanes and stale head, launch queue, and notifications in both themes.
 
 ### History
 
-So that the charts have a past, the demo writes 30 days of usage before the sessions start: a `usage_minute` row an hour apart for each machine, provider, model and project the machine holds a checkout of, shaped by the time of day, the weekday and a slow growth, from a generator seeded with `--seed`. It writes the rows, some twenty-four thousand, twenty to a statement (`store.SeedUsageMinutes`, which only the demo calls): one `AddUsageMinute` upsert a row took a minute on the pure-Go SQLite under the race detector. It then runs the daily rollup, which writes `usage_daily` and `usage_daily_project` from those rows as it does every night, so every chart and stats panel reads what the console itself made. It also records each machine's provider windows, sets each machine's `created_at` to the day it "joined", and fills each machine's resource ring with a day of the sampler's measures, a minute apart (`store.SeedResourceSample`, which only the demo calls; [metrics.md](./metrics.md#resource-ring)).
+So that the charts have a past, the demo writes 30 days of usage before the sessions start: a `usage_minute` row an hour apart for each machine, provider, model and project the machine holds a checkout of, shaped by the time of day, the weekday and a slow growth, from a generator seeded with `--seed`. It writes the rows, some twenty-four thousand, twenty to a statement (`store.SeedUsageMinutes`, which only the demo calls): one `AddUsageMinute` upsert a row took a minute on the pure-Go SQLite under the race detector. It then runs the daily rollup, which writes `usage_daily` and `usage_daily_project` from those rows as it does every night, so every chart and stats panel reads what the console itself made. It also records each machine's provider windows, sets each machine's `created_at` to the day it "joined", and fills each machine's resource ring with a day of the sampler's measures, a minute apart, CPU use, swap and pressures included (`store.SeedResourceSample`, which only the demo calls; [metrics.md](./metrics.md#resource-ring)).
 
 Every time is relative to the demo's start, so the dates look current in any recording.
 
@@ -165,7 +176,7 @@ The output goes to `~/development/lab-console-workspace/codeatc-website/public/m
 
 - The scenario is consistent: every machine, project, item and script it names exists, and every item ID is a tracker's.
 - The trackers parse: the Beads actor answers `bd`'s queries from the issues, every task file has a status and a title, and the Quill ledger is read through the product's Work reader against real Git refs to verify its lanes and stale head.
-- The running demo exposes a reviewer link, an observed parent link, context near compaction, a queued launch, the paused project, and a disabled notification destination. Observed helpers accept the console's lane assignment before reporting usage; context fill stays below 100 percent.
+- The running demo exposes a reviewer link, an observed parent link, context near compaction, a queued launch, the paused project, and a disabled notification destination. `GET /v1/machines` answers vega's health `warning`, kepler's `critical` and the other machines' `ok`, and vega and kepler keep their capacity. Observed helpers accept the console's lane assignment before reporting usage; context fill stays below 100 percent.
 - The demo refuses a port below 18000, an address that is not loopback, and a directory that holds someone else's files.
 - The demo starts, with six machines connected and the scenario's sessions running in tmux servers inside its directory, with its usage history; and it stops with no directory, no tmux server and no listener left, and nothing written into the home directory it was started with. The demo reports each step of its start (`Options.Progress`), and a demo that is not ready within three minutes fails the test with the steps it took, how long each took, and the one it was still waiting for; a machine that does not connect is named.
 

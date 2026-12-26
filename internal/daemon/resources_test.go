@@ -5,34 +5,106 @@ import (
 	"encoding/binary"
 	"os"
 	"path/filepath"
+	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
-func TestParseMeminfo(t *testing.T) {
-	const sample = "MemTotal:       65890424 kB\nMemFree:         1238528 kB\nMemAvailable:   41231684 kB\nBuffers:          210188 kB\n"
-	total, available, err := parseMeminfo(sample)
-	if err != nil || total != 65890424*1024 || available != 41231684*1024 {
-		t.Fatalf("parseMeminfo = %d %d %v", total, available, err)
+// fixture reads a file of testdata/resources.
+func fixture(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join("testdata", "resources", name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
+}
+
+func TestParseMeminfoWithSwap(t *testing.T) {
+	info, err := parseMeminfo(fixture(t, "linux/meminfo.txt"))
+	if err != nil || info.Total != 65890424*1024 || info.Available != 41231684*1024 {
+		t.Fatalf("parseMeminfo = %+v %v", info, err)
+	}
+	if !info.HasSwap || info.SwapTotal != 8388604*1024 || info.SwapTotal-info.SwapFree != 262144*1024 {
+		t.Fatalf("swap = %+v", info)
 	}
 	for _, bad := range []string{"", "MemTotal: 5 kB\n", "MemAvailable: 5 kB\n"} {
-		if _, _, err := parseMeminfo(bad); err == nil {
+		if _, err := parseMeminfo(bad); err == nil {
 			t.Errorf("parseMeminfo(%q) accepted a file with no total or no available", bad)
 		}
 	}
 }
 
-func TestParsePressureAndItsLevels(t *testing.T) {
-	avg10, err := parsePressure("some avg10=12.34 avg60=3.00 avg300=1.00 total=5555\nfull avg10=99.00 avg60=0.00 avg300=0.00 total=1\n")
-	if err != nil || avg10 != 12.34 {
-		t.Fatalf("parsePressure = %v %v: the line that counts is some, not full", avg10, err)
+func TestParseMeminfoWithoutSwap(t *testing.T) {
+	info, err := parseMeminfo(fixture(t, "linux/meminfo-noswap.txt"))
+	if err != nil || !info.HasSwap || info.SwapTotal != 0 || info.SwapFree != 0 {
+		t.Fatalf("a machine with no swap is a measurement of zero: %+v %v", info, err)
 	}
-	if _, err := parsePressure("nothing here"); err == nil {
-		t.Fatal("a file with no some line parsed")
+	info, err = parseMeminfo("MemTotal: 5 kB\nMemAvailable: 4 kB\n")
+	if err != nil || info.HasSwap {
+		t.Fatalf("a file with no swap lines has no swap reading: %+v %v", info, err)
 	}
+}
+
+func TestParseProcStatAndTheCPUShare(t *testing.T) {
+	first, err := parseProcStat(fixture(t, "linux/proc-stat-1.txt"))
+	if err != nil || first != (cpuTimes{busy: 1500, total: 10000}) {
+		t.Fatalf("first = %+v %v", first, err)
+	}
+	second, err := parseProcStat(fixture(t, "linux/proc-stat-2.txt"))
+	if err != nil || second != (cpuTimes{busy: 2400, total: 11800}) {
+		t.Fatalf("second = %+v %v", second, err)
+	}
+	if share, ok := cpuShare(first, second); !ok || share != 50.0 {
+		t.Fatalf("share = %v %v, want 50.0", share, ok)
+	}
+	if _, ok := cpuShare(second, second); ok {
+		t.Error("a total that did not move gave a share")
+	}
+	if _, ok := cpuShare(second, first); ok {
+		t.Error("counters that went backwards gave a share")
+	}
+	for _, bad := range []string{"", "cpu0 1 2 3 4\n", "cpu  1 2\n", "cpu  a b c d\n"} {
+		if _, err := parseProcStat(bad); err == nil {
+			t.Errorf("parseProcStat(%q) parsed", bad)
+		}
+	}
+	var state cpuState
+	if got := state.step(first); got != nil {
+		t.Errorf("the first reading gave a share: %v", *got)
+	}
+	if got := state.step(second); got == nil || *got != 50.0 {
+		t.Errorf("the second reading gave %v, want 50.0", got)
+	}
+	if got := state.step(second); got != nil {
+		t.Errorf("a reading that did not move gave %v", *got)
+	}
+}
+
+func TestParsePressureReadsSomeNotFull(t *testing.T) {
+	for name, want := range map[string]pressureSome{
+		"linux/pressure-cpu.txt":    {Avg10: 2.1, Avg60: 1.8},
+		"linux/pressure-memory.txt": {Avg10: 0, Avg60: 0.1},
+		"linux/pressure-io.txt":     {Avg10: 0.4, Avg60: 0.6},
+	} {
+		if got, err := parsePressure(fixture(t, name)); err != nil || got != want {
+			t.Errorf("parsePressure(%s) = %+v %v, want %+v: the line that counts is some, not full", name, got, err, want)
+		}
+	}
+	for _, bad := range []string{"nothing here", "some avg10=1.00 total=5\n", "full avg10=1.00 avg60=1.00\n", "some avg10=x avg60=1\n"} {
+		if _, err := parsePressure(bad); err == nil {
+			t.Errorf("parsePressure(%q) parsed", bad)
+		}
+	}
+}
+
+func TestPressureLevels(t *testing.T) {
 	// Below 10 is normal, 10 to 40 is warn, above 40 is critical.
 	for avg, want := range map[float64]string{
 		0: protocol.PressureNormal, 9.99: protocol.PressureNormal, 10: protocol.PressureWarn, 40: protocol.PressureWarn,
@@ -144,23 +216,217 @@ func TestCapacity(t *testing.T) {
 	}
 }
 
-func TestVolumesOfPutsWorktreesOnTheHomeVolumeWhenTheyShareIt(t *testing.T) {
+func TestParseUptime(t *testing.T) {
+	if ms, err := parseUptime(fixture(t, "linux/uptime.txt")); err != nil || ms != 1036800250 {
+		t.Fatalf("parseUptime = %d %v", ms, err)
+	}
+	for _, bad := range []string{"", "abc 1", "-5 1"} {
+		if _, err := parseUptime(bad); err == nil {
+			t.Errorf("parseUptime(%q) parsed", bad)
+		}
+	}
+}
+
+func TestParseTopCPU(t *testing.T) {
+	pct, err := parseTopCPU(fixture(t, "darwin/top.txt"))
+	if err != nil || pct != 18.8 {
+		t.Fatalf("parseTopCPU = %v %v, want 18.8 from the second block", pct, err)
+	}
+	if _, err := parseTopCPU(fixture(t, "darwin/top-one.txt")); err == nil {
+		t.Fatal("one CPU usage block (since boot) parsed")
+	}
+	if _, err := parseTopCPU("CPU usage: 1% user\nCPU usage: 2% user\n"); err == nil {
+		t.Fatal("a block with no idle share parsed")
+	}
+}
+
+func TestDecodeSwapUsage(t *testing.T) {
+	// struct xsw_usage: total, avail and used as uint64, then the page size and the encryption flag.
+	raw := make([]byte, 32)
+	binary.NativeEndian.PutUint64(raw[0:], 8<<30)
+	binary.NativeEndian.PutUint64(raw[8:], 6<<30)
+	binary.NativeEndian.PutUint64(raw[16:], 2<<30)
+	binary.NativeEndian.PutUint32(raw[24:], 16384)
+	total, used, err := decodeSwapUsage(raw)
+	if err != nil || total != 8<<30 || used != 2<<30 {
+		t.Fatalf("decodeSwapUsage = %d %d %v", total, used, err)
+	}
+	if _, _, err := decodeSwapUsage(raw[:10]); err == nil {
+		t.Fatal("a short vm.swapusage parsed")
+	}
+}
+
+func TestVolumeCandidates(t *testing.T) {
 	home := t.TempDir()
-	volumes, err := volumesOf(home, filepath.Join(home, "development"))
+	worktrees := filepath.Join(home, "development", ".worktrees")
+	paths := func(cands []volumeCandidate) []string {
+		var out []string
+		for _, c := range cands {
+			out = append(out, c.role+":"+c.path)
+		}
+		return out
+	}
+	roots := []string{"/srv/src/example-repo", "relative/path", "/srv/src/example-repo", "/srv/other"}
+
+	// No worktree root and no development directory: the home stands in.
+	got := paths(volumeCandidates(home, worktrees, roots))
+	want := []string{"home:" + home, "worktrees:" + home, "projects:/srv/src/example-repo", "projects:/srv/other"}
+	if !slices.Equal(got, want) {
+		t.Fatalf("candidates = %v, want %v", got, want)
+	}
+	// The nearest existing parent stands in for a worktree root that is not there yet.
+	if err := os.MkdirAll(filepath.Join(home, "development"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := volumeCandidates(home, worktrees, nil); got[1].path != filepath.Join(home, "development") {
+		t.Fatalf("worktrees candidate = %+v", got[1])
+	}
+	if err := os.MkdirAll(worktrees, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := volumeCandidates(home, worktrees, nil); got[1].path != worktrees {
+		t.Fatalf("worktrees candidate = %+v", got[1])
+	}
+	// At most 64 distinct registry paths.
+	var many []string
+	for i := range 100 {
+		many = append(many, "/srv/src/r"+strconv.Itoa(i))
+	}
+	if got := volumeCandidates(home, worktrees, many); len(got) != 2+maxRootPaths {
+		t.Fatalf("%d candidates, want %d", len(got), 2+maxRootPaths)
+	}
+}
+
+func TestProjectRoots(t *testing.T) {
+	projects := []protocol.ProjectRef{
+		{CheckoutPath: "/srv/src/a", Repositories: []protocol.RepositoryRef{{CheckoutPath: "/srv/src/a-web"}, {CheckoutPath: ""}},
+			Folders: []protocol.FolderPlace{{Path: "/srv/docs"}, {Path: ""}}},
+		{CheckoutPath: ""},
+		{CheckoutPath: "/srv/src/b"},
+	}
+	want := []string{"/srv/src/a", "/srv/src/a-web", "/srv/docs", "/srv/src/b"}
+	if got := projectRoots(projects); !slices.Equal(got, want) {
+		t.Fatalf("projectRoots = %v, want %v", got, want)
+	}
+	if got := projectRoots(nil); len(got) != 0 {
+		t.Fatalf("projectRoots(nil) = %v", got)
+	}
+}
+
+func TestVolumesOfOneDeviceIsOneVolume(t *testing.T) {
+	home := t.TempDir()
+	worktrees := filepath.Join(home, "development", ".worktrees")
+	checkout := filepath.Join(home, "src", "a")
+	for _, dir := range []string{worktrees, checkout} {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	volumes, err := volumesOf(volumeCandidates(home, worktrees, []string{checkout}), systemProbe{})
 	if err != nil || len(volumes) != 1 {
 		t.Fatalf("volumes = %+v (%v)", volumes, err)
 	}
-	if !slices.Equal(volumes[0].Roles, []string{"home", "worktrees"}) || volumes[0].Path != home || volumes[0].TotalBytes <= 0 || volumes[0].FreeBytes <= 0 {
+	want := []string{protocol.VolumeRoleHome, protocol.VolumeRoleWorktrees, protocol.VolumeRoleProjects}
+	if !slices.Equal(volumes[0].Roles, want) || volumes[0].Path != home || volumes[0].TotalBytes <= 0 || volumes[0].FreeBytes <= 0 {
 		t.Fatalf("volume = %+v", volumes[0])
 	}
-	if _, err := volumesOf(filepath.Join(home, "missing"), home); err == nil {
+}
+
+// fakeProbe maps paths to devices; a path it does not know does not exist.
+type fakeProbe map[string]uint64
+
+func (f fakeProbe) Device(path string) (uint64, error) {
+	if dev, ok := f[path]; ok {
+		return dev, nil
+	}
+	return 0, os.ErrNotExist
+}
+
+func (f fakeProbe) Space(path string) (free, total int64, err error) {
+	return 100 + int64(f[path]), 1000, nil
+}
+
+func TestVolumesOfFakeProbe(t *testing.T) {
+	cands := []volumeCandidate{
+		{"/home/user", protocol.VolumeRoleHome},
+		{"/home/user/development/.worktrees", protocol.VolumeRoleWorktrees},
+		{"/mnt/src", protocol.VolumeRoleProjects},
+		{"/mnt/missing", protocol.VolumeRoleProjects},
+		{"/home/user/src/a", protocol.VolumeRoleProjects},
+	}
+	probe := fakeProbe{"/home/user": 1, "/home/user/development/.worktrees": 1, "/mnt/src": 2, "/home/user/src/a": 1}
+	volumes, err := volumesOf(cands, probe)
+	if err != nil || len(volumes) != 2 {
+		t.Fatalf("volumes = %+v (%v)", volumes, err)
+	}
+	if v := volumes[0]; v.Path != "/home/user" || !slices.Equal(v.Roles, []string{"home", "worktrees", "projects"}) || v.FreeBytes != 101 || v.TotalBytes != 1000 {
+		t.Errorf("first volume = %+v", v)
+	}
+	if v := volumes[1]; v.Path != "/mnt/src" || !slices.Equal(v.Roles, []string{"projects"}) {
+		t.Errorf("second volume = %+v: another device is another volume, in order", v)
+	}
+
+	// Ten devices make eight volumes; a path on a known device still adds its role.
+	cands, probe = []volumeCandidate{{"/d0", protocol.VolumeRoleHome}}, fakeProbe{"/d0": 0}
+	for i := 1; i < 10; i++ {
+		path := "/d" + strconv.Itoa(i)
+		cands = append(cands, volumeCandidate{path, protocol.VolumeRoleProjects})
+		probe[path] = uint64(i)
+	}
+	if volumes, err = volumesOf(cands, probe); err != nil || len(volumes) != protocol.MaxVolumes {
+		t.Fatalf("%d volumes (%v), want %d", len(volumes), err, protocol.MaxVolumes)
+	}
+
+	if _, err := volumesOf([]volumeCandidate{{"/home/user", protocol.VolumeRoleHome}}, fakeProbe{}); err == nil {
 		t.Fatal("a home directory that is not there gave a volume")
+	}
+	if _, err := volumesOf(nil, fakeProbe{}); err == nil {
+		t.Fatal("no candidate gave a volume")
+	}
+}
+
+func TestDiskStepDeadline(t *testing.T) {
+	var step diskStep
+	release := make(chan struct{})
+	started := make(chan struct{}, 4)
+	var calls atomic.Int32
+	volumes := []protocol.Volume{{Path: "/home/user", Roles: []string{"home"}, FreeBytes: 1, TotalBytes: 2}}
+	fn := func() ([]protocol.Volume, error) {
+		calls.Add(1)
+		started <- struct{}{}
+		<-release
+		return volumes, nil
+	}
+	got, err := step.measure(50*time.Millisecond, fn)
+	if err != nil || got != nil {
+		t.Fatalf("a measure that is late gave %v (%v), want the last stored volumes: none", got, err)
+	}
+	<-started
+	if got, err := step.measure(50*time.Millisecond, fn); err != nil || got != nil || calls.Load() != 1 {
+		t.Fatalf("a second measure while the first blocks gave %v (%v) after %d calls, want none and one", got, err, calls.Load())
+	}
+	close(release)
+	// The late run stores its volumes when it returns; the next measure runs fn again.
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		got, err = step.measure(time.Second, fn)
+		if calls.Load() == 2 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the late run never finished")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if err != nil || !reflect.DeepEqual(got, volumes) {
+		t.Fatalf("measure = %v (%v), want %v", got, err, volumes)
 	}
 }
 
 func TestSystemSamplerReadsThisMachine(t *testing.T) {
 	home := t.TempDir()
-	sample, err := NewSystemSampler(home).Sample(context.Background())
+	sampler := NewSystemSampler(home)
+	sample, err := sampler.Sample(context.Background())
 	if err != nil {
 		t.Fatalf("sample: %v", err)
 	}
@@ -178,18 +444,62 @@ func TestSystemSamplerReadsThisMachine(t *testing.T) {
 	default:
 		t.Errorf("pressure = %q", sample.Load.MemoryPressure)
 	}
-	if runtime.GOOS == "darwin" && sample.Load.MemoryPressureSomeAvg10 != nil {
-		t.Error("macOS reports only the level, never some avg10")
+	if runtime.GOOS == "darwin" && (sample.Load.MemoryPressureSomeAvg10 != nil || sample.Readings.CPUPressureSomeAvg60 != nil ||
+		sample.Readings.IOPressureSomeAvg60 != nil || sample.Readings.MemoryPressureSomeAvg60 != nil) {
+		t.Error("macOS reports only the level, never some avg")
+	}
+	if runtime.GOOS == "linux" {
+		if sample.Readings.UptimeMs == nil || *sample.Readings.UptimeMs <= 0 {
+			t.Errorf("uptime = %v", sample.Readings.UptimeMs)
+		}
+		if sample.Readings.SwapTotalBytes == nil || sample.Readings.SwapUsedBytes == nil {
+			t.Errorf("swap = %v of %v", sample.Readings.SwapUsedBytes, sample.Readings.SwapTotalBytes)
+		}
+		if sample.Readings.CPUUsedPct != nil {
+			t.Error("the first sample has no earlier measurement to compare with")
+		}
+		time.Sleep(20 * time.Millisecond)
+		next, err := sampler.Sample(context.Background())
+		if err != nil {
+			t.Fatalf("second sample: %v", err)
+		}
+		if next.Readings.CPUUsedPct == nil || *next.Readings.CPUUsedPct < 0 || *next.Readings.CPUUsedPct > 100 {
+			t.Errorf("cpu = %v", next.Readings.CPUUsedPct)
+		}
 	}
 	if len(sample.Volumes) == 0 {
 		t.Fatal("no volume")
 	}
-	report := protocol.ResourceReport{Machine: protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, Volumes: sample.Volumes}, Capacity: Capacity(sample, true)}
+	if v := sample.Volumes[0]; v.Path != home || !slices.Contains(v.Roles, protocol.VolumeRoleHome) || !slices.Contains(v.Roles, protocol.VolumeRoleWorktrees) {
+		t.Errorf("volume = %+v", v)
+	}
+	report := protocol.ResourceReport{Machine: protocol.MachineReport{Cores: sample.Cores, MachineLoad: sample.Load, MachineReadings: sample.Readings, Volumes: sample.Volumes}, Capacity: Capacity(sample, true)}
 	if err := report.Validate(); err != nil {
 		t.Fatalf("a real sample makes an invalid report: %v", err)
 	}
 	if _, err := os.Stat(home); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTheSamplerLooksAtTheRegistry(t *testing.T) {
+	home := t.TempDir()
+	checkout := filepath.Join(t.TempDir(), "example-repo")
+	if err := os.MkdirAll(checkout, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sampler := NewSystemSampler(home)
+	sampler.Roots = func() []string { return []string{checkout, "relative"} }
+	sample, err := sampler.Sample(context.Background())
+	if err != nil {
+		t.Fatalf("sample: %v", err)
+	}
+	var roles []string
+	for _, v := range sample.Volumes {
+		roles = append(roles, v.Roles...)
+	}
+	if !slices.Contains(roles, protocol.VolumeRoleProjects) {
+		t.Fatalf("volumes = %+v, want the checkout's volume with the role projects", sample.Volumes)
 	}
 }
 

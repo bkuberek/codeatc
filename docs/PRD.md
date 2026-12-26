@@ -93,6 +93,7 @@ Each requirement has an ID that the specs reference. IDs are stable: a requireme
 - **R20** Collect Claude Code and Codex telemetry through OpenTelemetry, received by `atcd` on loopback on each machine, store rollups in the console and chart them there, labeled by machine, project, provider and session, including for sessions started by hand.
 - **R21** Show both providers' subscription windows per machine, live.
 - **R22** Never present estimated cost as billing.
+- **R38** Show each machine's health on its page and in the Machines list: CPU use, load, memory, swap, pressure, disk space, uptime and agent sessions, now and over the last 24 hours, with a state of ok, warning, critical or unknown and the reasons for it. The thresholds are fixed, a busy CPU is at most a warning, and health changes no launch rule or capacity.
 
 ### Security and operations
 
