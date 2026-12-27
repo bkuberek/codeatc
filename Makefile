@@ -22,6 +22,13 @@ build:
 test:
 	go test -race ./...
 
+# With TEST_JSON set, as in CI, scripts/testreport runs go test with -json: it writes the stream to that file, prints
+# what go test alone would, and summarizes the failed and the 10 slowest tests under the heading TEST_TITLE, in the log
+# and in $GITHUB_STEP_SUMMARY (deployment.md, "Continuous integration").
+TEST_JSON ?=
+TEST_TITLE ?= Tests
+GOTEST = $(if $(TEST_JSON),go run ./scripts/testreport -json '$(TEST_JSON)' -title '$(TEST_TITLE)' -- go test -json,go test)
+
 # The packages of one CI job (CONTRIBUTING.md, "CI jobs"): GROUP is unit or system, DATABASE is db (the store's tests,
 # on the database ATC_TEST_DATABASE_URL names, SQLite when it is empty) or none.
 GROUP ?= unit
@@ -29,11 +36,11 @@ DATABASE ?= none
 
 test-group:
 	@pkgs=$$(scripts/test-packages.sh $(GROUP) $(DATABASE)) && test -n "$$pkgs" && \
-		echo "$(GROUP) ($(DATABASE)):" $$pkgs && go test -race -timeout 20m $$pkgs
+		echo "$(GROUP) ($(DATABASE)):" $$pkgs && $(GOTEST) -race -timeout 20m $$pkgs
 
 # The browser tests, behind the build tag browser (CONTRIBUTING.md, "Browser tests").
 test-browser:
-	go test -race -timeout 20m -tags browser ./internal/integration/browser/
+	$(GOTEST) -race -timeout 20m -tags browser ./internal/integration/browser/
 
 # The stress gate (CONTRIBUTING.md, "Stress gate"): the tests this branch added or changed, 20 times in a row under
 # CPU load. STRESS_ARGS passes options to scripts/stress.sh, such as STRESS_ARGS='-n 50'.

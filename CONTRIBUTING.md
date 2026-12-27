@@ -58,6 +58,8 @@ make test-group GROUP=system DATABASE=none   # the system packages without a dat
 scripts/test-packages.sh check               # every package with its group
 ```
 
+In CI each test job runs `go test -json` through `scripts/testreport`, which prints what `go test` would, lists the failed and the 10 slowest tests in the job's summary, and uploads the JSON stream as an artifact. When a CI run fails, the CI failure ledger opens or comments on one GitHub issue per failed test, labeled `ci-failure` ([deployment.md, "CI failure ledger"](docs/specs/deployment.md#ci-failure-ledger)): a rerun that passes does not make the failure go away. To get the same report locally, `make test-group GROUP=unit DATABASE=none TEST_JSON=/tmp/go-test.json`.
+
 A new package needs nothing: it is a unit package, on the backends when its tests use `internal/store/storetest`. One whose tests start real processes belongs in the `system` list of `scripts/test-packages.sh`.
 
 ### Stress gate
