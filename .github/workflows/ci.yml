@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Pushes to main only: a branch with a pull request is tested by its pull_request run, which runs the stress gate.
+  # A push run on such a branch would skip stress and report a `tests` that branch protection counts (X39).
   push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, edited]
   # A run on any branch, by hand: gh workflow run ci.yml --ref <branch>. The release workflow versions only CI runs of

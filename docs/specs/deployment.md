@@ -512,7 +512,7 @@ Changes a release makes to what the owner sees, with no step to take unless the 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on each pull request, on each push, and by hand on any branch (`gh workflow run ci.yml --ref <branch>`). Its test jobs are independent: one that fails does not stop or hide another, and "Re-run failed jobs" reruns only the jobs that failed. Each Go job runs with the race detector, on `ubuntu-latest`, within 30 minutes.
+`.github/workflows/ci.yml` runs on each pull request, on each push to `main` (a branch with a pull request is tested by its pull request run, not by a push run, so a push cannot report a `tests` check that skips the stress gate), and by hand on any branch (`gh workflow run ci.yml --ref <branch>`). Its test jobs are independent: one that fails does not stop or hide another, and "Re-run failed jobs" reruns only the jobs that failed. Each Go job runs with the race detector, on `ubuntu-latest`, within 30 minutes.
 
 | Job | What it runs |
 |---|---|
