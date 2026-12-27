@@ -170,8 +170,9 @@ type installer struct {
 	self, atcd     string
 	tools          map[string]string
 	env            *setup.EnvFile
+	secrets        *setup.EnvFile
 	cfg            console.Config
-	// token is the owner token this run made, shown once; empty when the env file had a valid digest.
+	// token is the owner token this run made, shown once; empty when the existing files had a valid digest.
 	token string
 	// joinString is the join string this run made, for atcd or for the first machine.
 	joinString string
@@ -206,7 +207,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	// A token this run made is printed even when a later step fails, because its digest is written in step 3 and
 	// a run that finishes the work makes no new one.
 	defer func() {
-		if in.token != "" && err != nil && in.env.Exists() {
+		if in.token != "" && err != nil && in.secrets.Exists() {
 			in.printToken()
 		}
 	}()
@@ -224,6 +225,10 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 		return err
 	}
 	envNew := !in.env.Exists()
+	secretsChanged, err := in.secrets.Save()
+	if err != nil {
+		return err
+	}
 	envChanged, err := in.env.Save()
 	if err != nil {
 		return err
@@ -242,7 +247,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 	outcome, err := host.Install(ctx, setup.Unit{
 		Service: deploy.Console, Binary: in.self, EnvFile: in.env.Path(),
 		Path: setup.ServicePath(host.Home, in.tools["tmux"], in.tools["claude"], in.tools["codex"], in.self, in.atcd),
-	}, envChanged)
+	}, envChanged || secretsChanged)
 	if err != nil {
 		return err
 	}
@@ -261,8 +266,7 @@ func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (er
 
 // managedKeys are the variables of the console's env file that setup owns (deployment.md, Files).
 var managedKeys = []string{
-	console.EnvMode, console.EnvListen, console.EnvDataDir, console.EnvOwnerTokenHash,
-	console.EnvDatabaseURL, console.EnvBaseURL, console.EnvAccess, console.EnvOwnerLogin,
+	console.EnvMode, console.EnvListen, console.EnvDataDir, console.EnvSecretsFile, console.EnvBaseURL, console.EnvAccess, console.EnvOwnerLogin,
 	console.EnvProxyIdentityHeader, console.EnvProxyTrustedAddresses,
 }
 
@@ -275,7 +279,29 @@ func (in *installer) composeEnv() error {
 	}
 	in.env = env
 	old := env.Values()
-	values := map[string]string{}
+	secretsPath := old[console.EnvSecretsFile]
+	if secretsPath == "" {
+		secretsPath = console.DefaultSecretsFile(in.host.Home)
+	}
+	if !filepath.IsAbs(secretsPath) {
+		return setup.Usagef("%s must be an absolute path", console.EnvSecretsFile)
+	}
+	if _, err := os.Lstat(secretsPath); err == nil {
+		if _, err := console.ReadSecretsFile(secretsPath); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return setup.Failf("inspect secrets file: %v", err)
+	}
+	secrets, err := setup.ReadEnvFile(secretsPath, deploy.Console.Marker(), deploy.Console.Writer)
+	if err != nil {
+		return err
+	}
+	in.secrets = secrets
+	for key, value := range secrets.Values() {
+		old[key] = value
+	}
+	values := map[string]string{console.EnvSecretsFile: secretsPath}
 	pick := func(key, flagName, flagValue, fallback string) {
 		switch {
 		case in.o.given[flagName]:
@@ -335,6 +361,16 @@ func (in *installer) composeEnv() error {
 		fmt.Fprintf(in.stderr, "atc-tower: setup: warning: %s\n", warning)
 	}
 	in.cfg = cfg
+	for _, key := range []string{console.EnvDatabaseURL, console.EnvOwnerTokenHash} {
+		if value, ok := values[key]; ok {
+			if err := secrets.Set(key, value); err != nil {
+				return err
+			}
+		} else {
+			secrets.Unset(key)
+		}
+		env.Unset(key)
+	}
 	for _, key := range managedKeys {
 		if value, ok := values[key]; ok {
 			if err := env.Set(key, value); err != nil {
@@ -735,7 +771,7 @@ func teardownCommand(ctx context.Context, args []string, stdout, stderr io.Write
 	}
 	report := setup.NewReport(stdout, stderr, "atc-tower: teardown")
 	envPath := host.ConsoleEnvFile()
-	var values map[string]string
+	values := map[string]string{}
 	if exists, owned, err := setup.Owned(envPath, deploy.Console.Marker()); report.Check(err) && exists && owned {
 		env, err := setup.ReadEnvFile(envPath, deploy.Console.Marker(), deploy.Console.Writer)
 		if report.Check(err) {
@@ -757,6 +793,16 @@ func teardownCommand(ctx context.Context, args []string, stdout, stderr io.Write
 		report.Check(teardownLabd(ctx, *purge, stdout, stderr))
 	}
 	if *purge {
+		secretsPath := values[console.EnvSecretsFile]
+		if secretsPath == "" {
+			secretsPath = console.DefaultSecretsFile(host.Home)
+		}
+		if secretValues, err := console.ReadSecretsFile(secretsPath); err == nil {
+			for key, value := range secretValues {
+				values[key] = value
+			}
+		}
+		report.RemoveOwned(secretsPath, deploy.Console)
 		report.RemoveOwned(envPath, deploy.Console)
 		if report.Foreign() {
 			report.Did("kept the console's data: the service of the unit left in place may use it")

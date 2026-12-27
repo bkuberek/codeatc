@@ -21,7 +21,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// The environment of `atc-tower serve` (deployment.md, "Commands and defaults").
+// Bootstrap setting names of `atc-tower serve` (deployment.md, "Commands and defaults").
 const (
 	EnvDatabaseURL = "ATC_TOWER_DATABASE_URL"
 	// SQLiteFile is the database's file in the data directory when ATC_TOWER_DATABASE_URL is unset.
@@ -70,12 +70,11 @@ func DefaultSQLiteFile(dataDir string) string {
 	return path
 }
 
-// ErrConfig marks an error of the configuration: the environment is missing a value or holds a bad one. A caller
+// ErrConfig marks missing or invalid bootstrap configuration. A caller
 // that exits on it uses the status for a usage error, because starting again cannot help.
 var ErrConfig = errors.New("configuration error")
 
-// Config is what the console reads from its environment. It never holds a secret that could be printed: the
-// owner token hash is a digest, and Config has no String method that repeats it.
+// Config is the console configuration. It contains secrets and must never be logged or printed.
 type Config struct {
 	// Mode is ATC_TOWER_MODE: ModeFleet (the default) or ModeLocal. It only picks defaults.
 	Mode string
@@ -107,7 +106,7 @@ type Config struct {
 	// TimeZone is ATC_TOWER_TIME_ZONE, an IANA zone name, read only while the time_zone setting is not stored:
 	// the start stores it (deployment.md, "atc-tower serve", step 4). Empty when unset.
 	TimeZone string
-	// Warnings are what the access provider's check found worth saying at start but not refusing.
+	// Warnings describe startup migrations and access-provider conditions worth logging.
 	Warnings []string
 
 	// provider is the access provider, built and checked by LoadConfig.

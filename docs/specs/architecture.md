@@ -58,7 +58,7 @@ The console never opens connections to machines. When the console needs a machin
 
 The console has two kinds of setting, kept apart ([proposal 0001](../proposals/0001-portable-deployments.md#configuration)):
 
-- **Bootstrap settings** are what the console needs before it can read its database: environment variables (`ATC_TOWER_MODE`, `ATC_TOWER_DATABASE_URL`, `ATC_TOWER_ACCESS`, `ATC_TOWER_LISTEN`, `ATC_TOWER_BASE_URL`, `ATC_TOWER_OWNER_LOGIN`, `ATC_TOWER_OWNER_TOKEN_HASH`, `ATC_TOWER_DATA_DIR`, and `ATC_TOWER_TIME_ZONE` once), listed in [deployment.md](./deployment.md#atc-tower-serve).
+- **Bootstrap settings** are what the console needs before it can read its database: the secrets file named by `ATC_TOWER_SECRETS_FILE` (`ATC_TOWER_DATABASE_URL` and `ATC_TOWER_OWNER_TOKEN_HASH`) and nonsecret environment variables (`ATC_TOWER_MODE`, `ATC_TOWER_ACCESS`, `ATC_TOWER_LISTEN`, `ATC_TOWER_BASE_URL`, `ATC_TOWER_OWNER_LOGIN`, `ATC_TOWER_DATA_DIR`, and `ATC_TOWER_TIME_ZONE` once), listed in [deployment.md](./deployment.md#atc-tower-serve).
 - **Runtime settings** are the owner's: rows of `console_settings` and the `machines.worker_cap` column ([data-model.md](./data-model.md#settings)), changed in the Settings page and `PATCH /v1/settings` ([console-api.md](./console-api.md#settings)), with no restart.
 
 The **mode** (`fleet` or `local`) only picks defaults; no build flag and no other behavior depends on it. The **access provider** (`tailscale`, `local`, or `proxy-header`) decides who may use the console ([security.md](./security.md#access-to-the-console)).
