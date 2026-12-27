@@ -3,71 +3,37 @@ package store
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 )
 
 // This file holds the queries of the machine and project pages' stats panels (metrics.md, "Stats panels",
-// "Queries"), and RolledThrough, which splits a range into the days the nightly rollup finished and the minutes
-// after them. Every query is a constant string: nothing a request sends reaches the SQL text. Each names the
+// "Queries"), with numeric usage read from retained UTC slots and labeled legacy days.
+// Nothing a request sends reaches the SQL text. Each query names the
 // index it runs on in metrics.md, and stats_test.go checks the plans.
 
 // statsState is what the stats panels keep in memory, shared by a Store and its transactions.
-type statsState struct {
-	load sync.Mutex // held while RolledThrough reads the database, so the read happens once
-	mu   sync.Mutex
-	// rolledThrough is the midnight of the time zone at or before the start of the newest rollup run, 0 with none.
-	rolledThrough int64
-	rolledLoaded  bool
-	ring          *ResourceRing
-}
+type statsState struct{ ring *ResourceRing }
 
 func newStatsState() *statsState { return &statsState{ring: newResourceRing()} }
 
-func (s *statsState) rolled() (int64, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.rolledThrough, s.rolledLoaded
-}
-
-// setRolledThrough records a run of the rollup that wrote a row.
-func (s *statsState) setRolledThrough(at int64) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.rolledThrough, s.rolledLoaded = max(s.rolledThrough, at), true
-}
-
-// RolledThrough answers the midnight of the console's time zone at or before the start of the newest run of the
-// daily rollup, in epoch milliseconds: the days before it are rolled up, and the daily tables hold them whole. It is
-// 0 when nothing is rolled up. The store sets it after each run that wrote a row, and reads it once, on the first
-// call after the console starts, from the newest updated_at of the rollup's rows; every other call is memory.
+// RolledThrough is the current-zone midnight of the newest slot write, for API compatibility.
+// Slot-backed reads do not use it to split their data sources.
 func (q *Queries) RolledThrough(ctx context.Context) (int64, error) {
-	if at, ok := q.stats.rolled(); ok {
-		return at, nil
-	}
-	q.stats.load.Lock()
-	defer q.stats.load.Unlock()
-	if at, ok := q.stats.rolled(); ok {
-		return at, nil
-	}
 	var newest *int64
 	if err := q.db.QueryRow(ctx, rolledThroughSQL).Scan(&newest); err != nil {
-		return 0, fmt.Errorf("store: rolled through: %w", mapErr(err))
+		return 0, err
 	}
-	var at int64
-	if newest != nil {
-		settings, err := q.GetSettings(ctx)
-		if err != nil {
-			return 0, err
-		}
-		at = DayStart(time.UnixMilli(*newest), settings.TimeZone)
+	if newest == nil {
+		return 0, nil
 	}
-	q.stats.setRolledThrough(at)
-	at, _ = q.stats.rolled()
-	return at, nil
+	settings, err := q.GetSettings(ctx)
+	if err != nil {
+		return 0, err
+	}
+	return DayStart(time.UnixMilli(*newest), settings.TimeZone), nil
 }
 
-const rolledThroughSQL = `SELECT max(updated_at) FROM usage_daily WHERE source = 'rollup'`
+const rolledThroughSQL = `SELECT max(updated_at) FROM usage_slot`
 
 // StatsScope is the scope of a stats panel: a machine, or a project with its ID and its slug, the label its usage
 // carries. Exactly one of MachineID and ProjectID is set.
@@ -98,16 +64,20 @@ func (s StatsScope) key() string {
 // StatsUsage is one sum of usage rows: a bucket of minutes (T) of U1, or a day (Day, YYYY-MM-DD) of U2 and U3.
 // Source is the daily row's source, for U2.
 type StatsUsage struct {
-	T                   int64    `db:"t"`
-	Day                 string   `db:"day"`
-	MachineID           string   `db:"machine_id"`
-	Provider            string   `db:"provider"`
-	Source              string   `db:"source"`
-	InputTokens         int64    `db:"input_tokens"`
-	OutputTokens        int64    `db:"output_tokens"`
-	CacheReadTokens     int64    `db:"cache_read_tokens"`
-	CacheCreationTokens int64    `db:"cache_creation_tokens"`
-	CostUSD             *float64 `db:"cost_usd"`
+	TimeZone            string   `db:"-" json:"time_zone"`
+	FromMs              int64    `db:"-" json:"from_ms"`
+	ToMs                int64    `db:"-" json:"to_ms"`
+	Legacy              bool     `db:"-" json:"legacy"`
+	T                   int64    `db:"t" json:"t"`
+	Day                 string   `db:"day" json:"day"`
+	MachineID           string   `db:"machine_id" json:"machine_id"`
+	Provider            string   `db:"provider" json:"provider"`
+	Source              string   `db:"source" json:"source"`
+	InputTokens         int64    `db:"input_tokens" json:"input_tokens"`
+	OutputTokens        int64    `db:"output_tokens" json:"output_tokens"`
+	CacheReadTokens     int64    `db:"cache_read_tokens" json:"cache_read_tokens"`
+	CacheCreationTokens int64    `db:"cache_creation_tokens" json:"cache_creation_tokens"`
+	CostUSD             *float64 `db:"cost_usd" json:"cost_usd"`
 }
 
 // TotalTokens is input, output, cache read and cache creation, as the Usage page counts them.
@@ -118,16 +88,16 @@ func (u StatsUsage) TotalTokens() int64 {
 const statsMinuteSums = `sum(input_tokens)::bigint AS input_tokens, sum(output_tokens)::bigint AS output_tokens,
   sum(cache_read_tokens)::bigint AS cache_read_tokens, sum(cache_creation_tokens)::bigint AS cache_creation_tokens`
 
-// U1, on usage_minute_machine or usage_minute_project.
+// U1, on usage_slot_machine or usage_slot_project.
 const (
-	statsMinutesSelect = `SELECT (minute_at / $4) * $4 AS t, '' AS day, machine_id, provider, '' AS source, ` + statsMinuteSums + `,
-  sum(cost_usd)::float8 AS cost_usd FROM usage_minute WHERE `
-	statsMinutesRange      = ` AND minute_at >= $2 AND minute_at < $3 GROUP BY 1, 3, 4 ORDER BY 1, 3, 4`
+	statsMinutesSelect = `SELECT (from_ms / $4) * $4 AS t, '' AS day, machine_id, provider, '' AS source, ` + statsMinuteSums + `,
+  sum(cost_usd)::float8 AS cost_usd FROM usage_slot WHERE `
+	statsMinutesRange      = ` AND from_ms >= $2 AND from_ms < $3 AND slot_at >= ($2 / 900000) * 900000 AND slot_at < $3 GROUP BY 1, 3, 4 ORDER BY 1, 3, 4`
 	statsMachineMinutesSQL = statsMinutesSelect + `machine_id = $1` + statsMinutesRange
 	statsProjectMinutesSQL = statsMinutesSelect + `project_id = $1` + statsMinutesRange
 )
 
-// StatsMinutes is U1: the scope's usage_minute rows of [from, to) summed in SQL into buckets of stepMs, by machine
+// StatsMinutes is U1: the scope's retained UTC slots of [from, to) summed into buckets of stepMs, by machine
 // and provider. A project's rows are those labelled with its slug.
 func (q *Queries) StatsMinutes(ctx context.Context, scope StatsScope, from, to, stepMs int64) ([]StatsUsage, error) {
 	if stepMs < StepMinute {
@@ -159,7 +129,15 @@ func (q *Queries) StatsMachineDays(ctx context.Context, machineID, fromDay, toDa
 	if err != nil {
 		return nil, fmt.Errorf("store: stats machine days: %w", err)
 	}
-	return out, nil
+	out, err = q.statsLegacyDays(ctx, out)
+	if err != nil {
+		return nil, err
+	}
+	slots, err := q.statsSlotDays(ctx, StatsScope{MachineID: machineID}, fromDay, toDay)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, slots...), nil
 }
 
 // U3, on the primary key of usage_daily_project.
@@ -173,7 +151,15 @@ func (q *Queries) StatsProjectDays(ctx context.Context, slug, fromDay, toDay str
 	if err != nil {
 		return nil, fmt.Errorf("store: stats project days: %w", err)
 	}
-	return out, nil
+	out, err = q.statsLegacyDays(ctx, out)
+	if err != nil {
+		return nil, err
+	}
+	slots, err := q.statsSlotDays(ctx, StatsScope{ProjectSlug: slug}, fromDay, toDay)
+	if err != nil {
+		return nil, err
+	}
+	return append(out, slots...), nil
 }
 
 // CountBy is a count of one key.
@@ -207,8 +193,8 @@ type EndedSession struct {
 	LaneID    string  `db:"lane_id"`
 	Handle    string  `db:"handle"`
 	ProjectID *string `db:"project_id"`
-	MachineID string  `db:"machine_id"`
-	Provider  string  `db:"provider"`
+	MachineID string  `db:"machine_id" json:"machine_id"`
+	Provider  string  `db:"provider" json:"provider"`
 	Kind      string  `db:"kind"`
 	Role      string  `db:"role"`
 	Title     *string `db:"title"`

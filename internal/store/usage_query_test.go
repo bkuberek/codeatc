@@ -240,7 +240,7 @@ func TestDroppedMinutesAndMachineBreaks(t *testing.T) {
 	}
 }
 
-func TestUsageTodayIsTheLatestMinusTheLastBeforeTheDay(t *testing.T) {
+func TestUsageTodaySumsUTCSlotsWithoutDoubleCountingSnapshots(t *testing.T) {
 	f := newFixture(t)
 	m := f.machine(t, "beta")
 	p := f.project(t, "atc-tower")
@@ -270,6 +270,16 @@ func TestUsageTodayIsTheLatestMinusTheLastBeforeTheDay(t *testing.T) {
 	third := f.started(t, m.ID, "", 102)
 	snap(third, 1, midnight+60_000, 77, 7, nil)
 
+	for _, u := range []store.UsageMinute{
+		{MachineID: m.ID, Provider: one.Provider, Model: "example", MinuteAt: midnight + 60000, ProjectID: new(p.Slug), LaneID: new(one.LaneID), Generation: new(1), InputTokens: 800, OutputTokens: 80, CostUSD: new(0.8)},
+		{MachineID: m.ID, Provider: one.Provider, Model: "example", MinuteAt: midnight + 7200000, ProjectID: new(p.Slug), LaneID: new(one.LaneID), Generation: new(2), InputTokens: 400, OutputTokens: 40, CostUSD: new(0.4)},
+		{MachineID: m.ID, Provider: third.Provider, Model: "example", MinuteAt: midnight + 60000, LaneID: new(third.LaneID), InputTokens: 77, OutputTokens: 7},
+		{MachineID: m.ID, Provider: two.Provider, Model: "example", MinuteAt: midnight - 60000, LaneID: new(two.LaneID), InputTokens: 9999},
+	} {
+		if err := f.AddUsageMinute(f.ctx, u); err != nil {
+			t.Fatal(err)
+		}
+	}
 	rows, err := f.UsageToday(f.ctx, midnight)
 	if err != nil {
 		t.Fatal(err)

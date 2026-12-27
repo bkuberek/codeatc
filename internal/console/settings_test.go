@@ -115,7 +115,7 @@ func TestServeSettlesTheTimeZone(t *testing.T) {
 		if err := r.stop(t); err != nil {
 			t.Fatal(err)
 		}
-		if zone, _ := storedZone(t, dbURL); zone != "Asia/Tokyo" || !strings.Contains(logs.String(), "change it in Settings") {
+		if zone, _ := storedZone(t, dbURL); zone != "Asia/Tokyo" || !strings.Contains(logs.String(), "display zone in Settings") {
 			t.Fatalf("zone %q, log %s", zone, logs.String())
 		}
 	})
@@ -268,7 +268,7 @@ func TestSettingsRoutes(t *testing.T) {
 		})
 	}
 
-	// The zone changes until days are counted, then 409 days_counted.
+	// The display zone changes freely after usage has been counted.
 	if r := owner.patch("/v1/settings", map[string]any{"time_zone": "Europe/Berlin"}); r.StatusCode != http.StatusOK {
 		t.Fatalf("zone change = %d %s", r.StatusCode, r.Body)
 	}
@@ -281,7 +281,7 @@ func TestSettingsRoutes(t *testing.T) {
 		t.Fatal(err)
 	}
 	r = owner.patch("/v1/settings", map[string]any{"time_zone": "Asia/Tokyo"})
-	if r.StatusCode != http.StatusConflict || r.code() != "days_counted" || !strings.Contains(string(r.Body), "counted") {
+	if r.StatusCode != http.StatusOK {
 		t.Fatalf("zone after the rollup = %d %s", r.StatusCode, r.Body)
 	}
 }

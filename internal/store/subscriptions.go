@@ -294,7 +294,7 @@ func (q *Queries) MergeSubscriptions(ctx context.Context, source, target string)
 		if !matches {
 			return invalid("merge needs two subscriptions of the same provider")
 		}
-		for _, table := range []string{"usage_minute", "session_usage", "provider_windows", "subscription_keys"} {
+		for _, table := range []string{"usage_slot", "usage_minute", "session_usage", "provider_windows", "subscription_keys"} {
 			if _, err := q.db.Exec(ctx, `UPDATE `+table+` SET subscription_id=$2 WHERE subscription_id=$1`, source, target); err != nil {
 				return mapErr(err)
 			}

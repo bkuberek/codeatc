@@ -611,6 +611,10 @@ const GapThresholdPct = 5.0
 
 // DailyRowView is a row of the history table.
 type DailyRowView struct {
+	TimeZone            string   `json:"time_zone,omitempty"`
+	FromMs              int64    `json:"from_ms,omitempty"`
+	ToMs                int64    `json:"to_ms,omitempty"`
+	Legacy              bool     `json:"legacy"`
 	Day                 string   `json:"day"`
 	Machine             string   `json:"machine"`
 	Provider            string   `json:"provider"`
@@ -635,6 +639,9 @@ func reconcile(rows []store.UsageDaily, today string) []ReconciliationRow {
 	rollup, ccusage := map[key]int64{}, map[key]int64{}
 	seen := map[key]bool{}
 	for _, r := range rows {
+		if r.Legacy {
+			continue
+		}
 		k := key{r.Day, r.Provider}
 		seen[k] = true
 		switch r.Source {
@@ -680,9 +687,13 @@ func (m *Module) getHistory(st *store.Store) func(http.ResponseWriter, *http.Req
 		if err != nil {
 			return err
 		}
+		settings, err := st.GetSettings(ctx)
+		if err != nil {
+			return err
+		}
 		filter := store.UsageDailyFilter{
 			MachineID: resolveMachine(machines, q.Get("machine")), Provider: q.Get("provider"),
-			FromDay: time.UnixMilli(win.from).UTC().Format(time.DateOnly), ToDay: time.UnixMilli(win.to).UTC().Format(time.DateOnly),
+			FromDay: time.UnixMilli(win.from).In(settings.Location()).Format(time.DateOnly), ToDay: time.UnixMilli(win.to).In(settings.Location()).Format(time.DateOnly),
 		}
 		if filter.Provider != "" && !protocol.ValidProvider(filter.Provider) {
 			return protocol.Invalid("provider is claude or codex")
@@ -695,20 +706,17 @@ func (m *Module) getHistory(st *store.Store) func(http.ResponseWriter, *http.Req
 		views := make([]DailyRowView, 0, len(rows))
 		for _, row := range rows {
 			views = append(views, DailyRowView{
+				TimeZone: row.TimeZone, FromMs: row.FromMs, ToMs: row.ToMs, Legacy: row.Legacy,
 				Day: row.Day, Machine: nameOr(names, row.MachineID), Provider: row.Provider, Model: row.Model, Source: row.Source,
 				InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
 				CacheCreationTokens: row.CacheCreationTokens, CostEstimateUSD: row.CostEstimateUSD, CcusageVersion: row.CcusageVersion,
 			})
 		}
-		settings, err := st.GetSettings(ctx)
-		if err != nil {
-			return err
-		}
 		today := time.UnixMilli(store.DayStart(now, settings.TimeZone)).In(settings.Location()).Format(time.DateOnly)
 		protocol.WriteJSON(w, http.StatusOK, map[string]any{
 			"from": filter.FromDay, "to": filter.ToDay, "rows": views, "reconciliation": reconcile(rows, today),
 			"gap_threshold_pct": GapThresholdPct, "estimate": EstimateLabel,
-			"note": "rollup days are " + settings.TimeZone + " days; ccusage days are the machine's own days",
+			"note": "UTC slots are displayed in " + settings.TimeZone + "; legacy days keep their original zone and coverage; ccusage days are the machine's own days",
 		})
 		return nil
 	}

@@ -58,8 +58,11 @@ var wantTables = []string{
 	"terminals",
 	"usage_daily",
 	"usage_daily_project",
+	"usage_legacy_day",
 	"usage_minute",
 	"usage_session",
+	"usage_slot",
+	"usage_slot_cutover",
 	"usage_subscription_daily",
 }
 

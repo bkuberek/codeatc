@@ -113,9 +113,9 @@ func settleSettings(ctx context.Context, cfg Config, st *store.Store, o options)
 		// Another process stored one meanwhile.
 	case counted:
 		o.logger.Warn("the time zone was not set and this database holds daily rollups from a release before phase A, "+
-			"which counted days in "+UpgradeTimeZone+": stored that zone, which can no longer change", "zone", zone)
+			"which counted days in "+UpgradeTimeZone+": stored that zone for legacy history; the display zone can change", "zone", zone)
 	default:
-		o.logger.Warn("the time zone was not set: stored this machine's; change it in Settings before the first night, "+
+		o.logger.Warn("the time zone was not set: stored this machine's; change the display zone in Settings, "+
 			"or set "+EnvTimeZone+" before the first start", "zone", zone)
 	}
 	return nil
@@ -241,8 +241,6 @@ func (c *Console) patchSettings(w http.ResponseWriter, r *http.Request, owner Ow
 	}
 	changed, err := c.st.ChangeSettings(ctx, patch, owner.Login, c.runSettingsHooks)
 	switch {
-	case errors.Is(err, store.ErrDaysCounted):
-		return protocol.NewError(protocol.CodeDaysCounted, "%s", store.ErrDaysCounted.Error())
 	case errors.Is(err, store.ErrInvalid) && namesASetting(err):
 		return protocol.Invalid("%s", invalidDetail(err))
 	case err != nil:

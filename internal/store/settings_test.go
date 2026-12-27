@@ -140,8 +140,8 @@ func TestChangeSettingsRunsTheHookInTheTransaction(t *testing.T) {
 	}
 }
 
-// The zone changes freely until the first rollup, and never after (data-model.md, "Retention").
-func TestTimeZoneIsFixedOnceDaysAreCounted(t *testing.T) {
+// UTC usage storage allows display-zone changes before and after counting usage.
+func TestTimeZoneChangesAfterUsageIsCounted(t *testing.T) {
 	f := newFixture(t)
 	zone, err := f.SettleTimeZone(f.ctx, "Europe/Berlin")
 	if err != nil || zone != "Europe/Berlin" {
@@ -171,18 +171,37 @@ func TestTimeZoneIsFixedOnceDaysAreCounted(t *testing.T) {
 	if _, err := f.RollupUsageDaily(f.ctx); err != nil {
 		t.Fatal(err)
 	}
-	if counted, _ := f.DaysCounted(f.ctx); !counted {
-		t.Fatal("the rollup counted no day")
+	if err := f.UpsertUsageDaily(f.ctx, store.UsageDaily{MachineID: m.ID, Provider: "claude", Day: "2026-12-12", Model: "opus", Source: store.SourceRollup, InputTokens: 1}); err != nil {
+		t.Fatal(err)
 	}
-	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Europe/Berlin"}, owner, nil); !errors.Is(err, store.ErrDaysCounted) {
-		t.Fatalf("change after the rollup: %v, want ErrDaysCounted", err)
+	if counted, _ := f.DaysCounted(f.ctx); !counted {
+		t.Fatal("the legacy counted day is missing")
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Europe/Berlin"}, owner, nil); err != nil {
+		t.Fatalf("change after the rollup: %v, want a display-zone change", err)
 	}
 	// Naming the zone it has is no change, and is not refused.
-	if changed, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Asia/Tokyo"}, owner, nil); err != nil || len(changed) != 0 {
+	if changed, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingTimeZone: "Europe/Berlin"}, owner, nil); err != nil || len(changed) != 0 {
 		t.Fatalf("same zone = %v, %v", changed, err)
 	}
-	if s, _ := f.GetSettings(f.ctx); s.TimeZone != "Asia/Tokyo" {
+	if s, _ := f.GetSettings(f.ctx); s.TimeZone != "Europe/Berlin" {
 		t.Fatalf("zone = %q", s.TimeZone)
+	}
+}
+
+func TestUTCSlotsDoNotSelectTheLegacyStartupZone(t *testing.T) {
+	f := newFixture(t)
+	if err := f.AddUsageMinute(f.ctx, store.UsageMinute{MachineID: "alpha", Provider: "claude", Model: "example", MinuteAt: f.ms() / 60000 * 60000, InputTokens: 1}); err != nil {
+		t.Fatal(err)
+	}
+	zone, stored, counted, err := f.SettleTimeZoneByDefault(f.ctx, func(legacy bool) string {
+		if legacy {
+			return "America/New_York"
+		}
+		return "Asia/Tokyo"
+	})
+	if err != nil || !stored || counted || zone != "Asia/Tokyo" {
+		t.Fatalf("slots selected a legacy default: %s %v %v, %v", zone, stored, counted, err)
 	}
 }
 

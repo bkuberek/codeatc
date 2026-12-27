@@ -297,6 +297,9 @@ RETURNING `+returning,
 			return fmt.Errorf("store: add usage minute: %w", mapErr(err))
 		}
 		inserted = inserted && !existed
+		if err := q.addUsageSlot(ctx, u); err != nil {
+			return err
+		}
 		if inserted || string(detail) == "{}" {
 			return nil
 		}
@@ -349,6 +352,9 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 			}
 			if _, err := q.db.Exec(ctx, sql.String(), args...); err != nil {
 				return fmt.Errorf("store: seed usage minutes: %w", mapErr(err))
+			}
+			if err := q.seedUsageSlots(ctx, batch); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -480,6 +486,10 @@ func (q *Queries) ListUsageMinutes(ctx context.Context, f UsageMinuteFilter) ([]
 
 // UsageDaily is one day of use by machine, provider and model.
 type UsageDaily struct {
+	TimeZone            string   `db:"-" json:"time_zone"`
+	FromMs              int64    `db:"-" json:"from_ms"`
+	ToMs                int64    `db:"-" json:"to_ms"`
+	Legacy              bool     `db:"-" json:"legacy"`
 	MachineID           string   `db:"machine_id"`
 	Provider            string   `db:"provider"`
 	Day                 string   `db:"day"` // YYYY-MM-DD
@@ -561,8 +571,35 @@ func (q *Queries) ListUsageDaily(ctx context.Context, f UsageDailyFilter) ([]Usa
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
 	}
-	return queryAll[UsageDaily](ctx, q.db,
+	raw, err := queryAll[UsageDaily](ctx, q.db,
 		"SELECT "+usageDailyCols+" FROM usage_daily"+where+" ORDER BY usage_daily.day, machine_id, provider, model, source", args...)
+	if err != nil {
+		return nil, err
+	}
+	legacy, err := q.legacyDays(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]UsageDaily, 0, len(raw))
+	for _, r := range raw {
+		if r.Source == SourceRollup {
+			d, ok := legacy[r.Day]
+			if !ok {
+				continue
+			}
+			r.TimeZone, r.FromMs, r.ToMs, r.Legacy = d.TimeZone, d.FromMs, d.ToMs, true
+		}
+		out = append(out, r)
+	}
+	if f.Source == "" || f.Source == SourceRollup {
+		rows, err := q.slotUsageDays(ctx, f)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, rows...)
+	}
+	sortUsageDays(out)
+	return out, nil
 }
 
 // UsageSessionTotal is the ccusage backfill's total for one provider session.
@@ -614,132 +651,36 @@ func (q *Queries) GetUsageSession(ctx context.Context, machineID, provider, prov
 		WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3`, machineID, provider, providerSessionID)
 }
 
-// rollupUsageDaily is the statement from data-model.md's Retention section: it
-// rewrites every day that still has minute rows from all of that day's minutes.
-// The days of the time_zone setting come from Go as the CTE days (rollupDays), so neither backend needs zone data.
-const rollupUsageDaily = `
-INSERT INTO usage_daily (machine_id, provider, day, model, source,
-                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                         cost_estimate_usd, updated_at)
-SELECT u.machine_id, u.provider, d.day, u.model, 'rollup',
-       sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_creation_tokens),
-       sum(u.cost_usd), $1
-FROM usage_minute u JOIN days d ON u.minute_at >= d.from_ms AND u.minute_at < d.to_ms
-WHERE true
-GROUP BY 1, 2, 3, 4
-ON CONFLICT (machine_id, provider, day, model, source) DO UPDATE
-  SET input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
-      cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
-      cost_estimate_usd = EXCLUDED.cost_estimate_usd, updated_at = EXCLUDED.updated_at`
-
-// rollupUsageDailyProject is the second statement of the rollup from release A4 (data-model.md, "Retention"): the
-// days of each project label, machine and provider, for the project page's stats panel. Minute rows with no project
-// are left out.
-const rollupUsageDailyProject = `
-INSERT INTO usage_daily_project (project, day, machine_id, provider,
-                                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                                 cost_usd, updated_at)
-SELECT u.project_id, d.day, u.machine_id, u.provider,
-       sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_creation_tokens),
-       sum(u.cost_usd), $1
-FROM usage_minute u JOIN days d ON u.minute_at >= d.from_ms AND u.minute_at < d.to_ms
-WHERE u.project_id IS NOT NULL
-GROUP BY 1, 2, 3, 4
-ON CONFLICT (project, day, machine_id, provider) DO UPDATE
-  SET input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
-      cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
-      cost_usd = EXCLUDED.cost_usd, updated_at = EXCLUDED.updated_at`
-
-// rollupDays returns the CTE days (day, from_ms, to_ms) of the rollup: every day of zone from the oldest minute row
-// to the newest, with its bounds in epoch milliseconds, and the arguments of the statements, runAt first. With no
-// minute row it returns no CTE.
-func (q *Queries) rollupDays(ctx context.Context, zone string, runAt int64) (string, []any, error) {
-	var oldest, newest *int64
-	if err := q.db.QueryRow(ctx, "SELECT min(minute_at), max(minute_at) FROM usage_minute").Scan(&oldest, &newest); err != nil {
-		return "", nil, fmt.Errorf("store: rollup usage daily: %w", mapErr(err))
-	}
-	if oldest == nil || newest == nil {
-		return "", nil, nil
-	}
-	loc := LoadZone(zone)
-	args := []any{runAt}
-	var b strings.Builder
-	b.WriteString("WITH days (day, from_ms, to_ms) AS (VALUES ")
-	start := time.UnixMilli(DayStart(time.UnixMilli(*oldest), zone)).In(loc)
-	for i := 0; start.UnixMilli() <= *newest; i++ {
-		next := time.Date(start.Year(), start.Month(), start.Day()+1, 0, 0, 0, 0, loc)
-		if i > 0 {
-			b.WriteString(", ")
-		}
-		n := len(args)
-		fmt.Fprintf(&b, "($%d::date, $%d::bigint, $%d::bigint)", n+1, n+2, n+3)
-		args = append(args, start.Format(time.DateOnly), start.UnixMilli(), next.UnixMilli())
-		start = next
-	}
-	b.WriteString(")")
-	return b.String(), args, nil
-}
-
-// RollupUsageDaily rolls usage_minute up into usage_daily rows with source
-// rollup, by day of the time_zone setting, rewriting each day from all of its
-// minutes. In the same transaction it rewrites usage_daily_project, the days of
-// each project. It returns the number of usage_daily rows written. The retention
-// run calls it before deleting minutes; the console may call it more often. After
-// a run that wrote a row it sets RolledThrough in memory.
-//
-// It runs in a transaction of its own that takes the advisory lock a change of
-// time_zone takes, and reads the zone from console_settings after it holds the
-// lock, so a change cannot slip in between that change's check for counted
-// days and the rollup (data-model.md, "Retention"). It does not take the events
-// lock: it appends no event, and holding that lock would stall every write
-// while it runs. With no stored zone it returns ErrNoTimeZone.
+// RollupUsageDaily maintains retained UTC slots. The historical name remains for callers.
 func (q *Queries) RollupUsageDaily(ctx context.Context) (int64, error) {
 	n, _, err := q.rollupUsageDaily(ctx)
 	return n, err
 }
 
-// rollupUsageDaily is RollupUsageDaily, which also returns the zone it grouped
-// the days in.
 func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string, err error) {
-	runAt := q.nowMs()
 	run := func(q *Queries) error {
-		if err := q.lockTimeZone(ctx); err != nil {
-			return err
-		}
-		if zone, err = q.storedTimeZone(ctx); err != nil {
-			return err
-		}
-		days, args, err := q.rollupDays(ctx, zone, runAt)
-		if err != nil || days == "" {
-			return err
-		}
-		tag, err := q.exec(ctx, days+rollupUsageDaily, args...)
+		zone, err = q.storedTimeZone(ctx)
 		if err != nil {
-			return fmt.Errorf("store: rollup usage daily: %w", mapErr(err))
+			return err
 		}
-		rows = tag.RowsAffected()
-		if _, err := q.exec(ctx, days+rollupSubscriptionDaily, args...); err != nil {
-			return fmt.Errorf("store: rollup subscriptions: %w", mapErr(err))
+		cutoff, err := usageMinuteCutoff(q.now(), zone)
+		if err != nil {
+			return err
 		}
-		if _, err := q.exec(ctx, days+rollupUsageDailyProject, args...); err != nil {
-			return fmt.Errorf("store: rollup usage daily per project: %w", mapErr(err))
+		var migrationCutover *int64
+		if err := q.db.QueryRow(ctx, "SELECT max(cutover_at) FROM usage_slot_cutover").Scan(&migrationCutover); err != nil {
+			return err
 		}
-		return nil
+		if migrationCutover != nil {
+			cutoff = max(cutoff, floorSlot(*migrationCutover)+StepSlot)
+		}
+		rows, err = q.rebuildUsageSlots(ctx, cutoff)
+		if err != nil {
+			return err
+		}
+		_, err = q.exec(ctx, "UPDATE usage_slot_cutover SET rolled_at=$1 WHERE id=1", q.nowMs())
+		return err
 	}
-	if q.inScope {
-		err = run(q)
-	} else {
-		err = q.begin.run(ctx, func(t conn) error {
-			// No events lock: a pre-set flag makes lockEvents a no-op, and this
-			// transaction emits nothing.
-			locked := true
-			return run(q.txQueries(t, &locked, 0))
-		})
-	}
-	// Inside a caller's transaction the rows are not committed yet; the next RolledThrough read after a restart
-	// finds them, and this run's clock is what it would find.
-	if err == nil && rows > 0 {
-		q.stats.setRolledThrough(DayStart(time.UnixMilli(runAt), zone))
-	}
+	err = q.atomic(ctx, run)
 	return rows, zone, err
 }

@@ -48,6 +48,11 @@ func Serve(ctx context.Context, cfg Config, opts ...Option) error {
 	if version, err := st.SchemaVersion(ctx); err == nil {
 		o.logger.Info("the database is ready", "backend", st.Backend(), "schema_version", version)
 	}
+	if history, err := st.UsageSlotMigration(ctx); err != nil {
+		return err
+	} else if history != nil {
+		o.logger.Info("UTC usage slots retain original-zone legacy days", "legacy_days", history.LegacyDays, "original_zone", history.TimeZone, "cutover_at", history.CutoverAt)
+	}
 	if err := settleSettings(ctx, cfg, st, o); err != nil {
 		return err
 	}

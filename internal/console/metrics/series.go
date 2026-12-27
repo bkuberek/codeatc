@@ -408,21 +408,28 @@ func nameOr(names map[string]string, id string) string {
 // provider it takes the rows that atcd's rollups made (source rollup) when there are any, and ccusage's
 // otherwise, so a day is never counted from both.
 func (m *Module) dailySeries(ctx context.Context, st *store.Store, req seriesRequest, names map[string]string) ([]Series, error) {
+	settings, err := st.GetSettings(ctx)
+	if err != nil {
+		return nil, err
+	}
+	loc := settings.Location()
 	rows, err := st.ListUsageDaily(ctx, store.UsageDailyFilter{
-		MachineID: req.filter.MachineID, Provider: req.filter.Provider,
-		FromDay: time.UnixMilli(req.win.from).UTC().Format(time.DateOnly), ToDay: time.UnixMilli(req.win.to - 1).UTC().Format(time.DateOnly),
+		MachineID: req.filter.MachineID, Provider: req.filter.Provider, Source: store.SourceRollup,
+		FromDay: time.UnixMilli(req.win.from).In(loc).Format(time.DateOnly), ToDay: time.UnixMilli(req.win.to - 1).In(loc).Format(time.DateOnly),
 	})
 	if err != nil {
 		return nil, err
 	}
-	rows = preferRollup(rows)
 	builders := map[string]*Series{}
 	cells := map[string]map[int64]float64{}
 	for _, row := range rows {
 		if req.filter.Model != "" && row.Model != req.filter.Model {
 			continue
 		}
-		day, err := time.Parse(time.DateOnly, row.Day)
+		day, err := time.ParseInLocation(time.DateOnly, row.Day, loc)
+		if row.Legacy {
+			day = time.UnixMilli(row.FromMs)
+		}
 		if err != nil {
 			continue
 		}
@@ -457,6 +464,10 @@ func (m *Module) dailySeries(ctx context.Context, st *store.Store, req seriesReq
 		case GroupType:
 			return nil, protocol.Invalid("group=type is for ranges of at most %d days", minuteTableDays)
 		}
+		if row.Legacy {
+			key += "\x00legacy:" + row.TimeZone
+			label += " (legacy " + row.TimeZone + ")"
+		}
 		if builders[key] == nil {
 			builders[key] = &Series{Key: key, Label: label, Points: [][2]float64{}}
 			cells[key] = map[int64]float64{}
@@ -474,23 +485,4 @@ func (m *Module) dailySeries(ctx context.Context, st *store.Store, req seriesReq
 		}
 	}
 	return orderedSeries(builders), nil
-}
-
-// preferRollup drops the ccusage rows of a day, machine and provider that atcd's rollups cover.
-func preferRollup(rows []store.UsageDaily) []store.UsageDaily {
-	type key struct{ day, machine, provider string }
-	covered := map[key]bool{}
-	for _, r := range rows {
-		if r.Source == store.SourceRollup {
-			covered[key{r.Day, r.MachineID, r.Provider}] = true
-		}
-	}
-	out := rows[:0:0]
-	for _, r := range rows {
-		if r.Source == store.SourceCcusage && covered[key{r.Day, r.MachineID, r.Provider}] {
-			continue
-		}
-		out = append(out, r)
-	}
-	return out
 }

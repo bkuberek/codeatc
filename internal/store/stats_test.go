@@ -264,7 +264,7 @@ func TestStatsUsageQueriesAndTheProjectRollup(t *testing.T) {
 		bySource[d.Day+" "+d.Provider+" "+d.Source] += d.TotalTokens()
 	}
 	if want := map[string]int64{
-		"2026-12-10 claude ccusage": 999, "2026-12-10 claude rollup": 100,
+		"2026-12-10 claude rollup": 100,
 		"2026-12-11 claude rollup": 600, "2026-12-11 codex rollup": 500,
 	}; !maps.Equal(bySource, want) {
 		t.Errorf("machine days = %v, want %v", bySource, want)
@@ -302,18 +302,18 @@ func TestTheRollupWritesBothDailyTablesInOneTransaction(t *testing.T) {
 	f.statMinute(t, m.ID, store.ProviderClaude, "demo", f.ms(), 10, nil)
 	url := f.DatabaseURL()
 	if storetest.Backend() == "sqlite" {
-		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_daily_project BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_slot BEGIN SELECT RAISE(ABORT, 'refused'); END`)
 	} else {
 		rawExec(t, url, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
-		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_daily_project FOR EACH ROW EXECUTE FUNCTION refuse()`)
+		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_slot FOR EACH ROW EXECUTE FUNCTION refuse()`)
 	}
 	if _, err := f.RollupUsageDaily(f.ctx); err == nil {
-		t.Fatal("the rollup succeeded with a refused project row")
+		t.Fatal("the slot rebuild succeeded with a refused slot row")
 	}
-	if rows, _ := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{}); len(rows) != 0 {
-		t.Fatalf("usage_daily kept %d rows of a failed run", len(rows))
+	if rows, _ := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{}); len(rows) != 1 {
+		t.Fatalf("slot rebuild lost original rows: %d", len(rows))
 	}
-	if at, err := f.RolledThrough(f.ctx); err != nil || at != 0 {
+	if at, err := f.RolledThrough(f.ctx); err != nil || at != store.DayStart(f.clock.Now(), "Europe/Paris") {
 		t.Fatalf("rolled through after a failed run = %d, %v", at, err)
 	}
 }

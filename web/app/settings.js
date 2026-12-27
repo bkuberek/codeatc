@@ -104,8 +104,8 @@
         Object.keys(errors).forEach(function (k) { errors[k].textContent = ''; });
         if (!Object.keys(patch).length) { UI.toast('Nothing changed.'); return; }
         API.updateSettings(patch).then(function () { editing = false; UI.toast('Settings saved.'); load(); }, function (err) {
-          // A refusal names its setting; a time zone refused because days were counted shows its message there.
-          var key = err.code === 'days_counted' ? 'time_zone' : Object.keys(patch).filter(function (k) { return (err.message || '').indexOf(k) >= 0; })[0];
+          // A refusal names its setting so the error can appear beside that field.
+          var key = Object.keys(patch).filter(function (k) { return (err.message || '').indexOf(k) >= 0; })[0];
           if (key && errors[key]) errors[key].textContent = UI.messageOf(err);
           else UI.toast(UI.messageOf(err), 'error');
         });
@@ -113,7 +113,7 @@
 
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
-        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Days of usage, the nightly backup and schedules follow this zone. The first start chose it (ATC_TOWER_TIME_ZONE, else the zone of earlier days, else this machine\'s). It can change until the first night\'s count at 03:30; counted days keep their zone, so it is fixed after that.' })),
+        row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),

@@ -350,6 +350,9 @@ func TestCounterTotalsTheSessionTableAndTheSessionDetail(t *testing.T) {
 	usageAt(midnight-3_600_000, 1, 1000, 100, 1.0)
 	usageAt(t0.UnixMilli(), 1, 1800, 180, 1.8)
 	r.upload()
+	if err := r.st.AddUsageMinute(r.ctx(), store.UsageMinute{MachineID: r.machine.ID, Provider: "claude", Model: "claude-opus-5-5", MinuteAt: t0.UnixMilli() / 60000 * 60000, LaneID: new(claude.LaneID), Generation: new(1), ProjectID: new("atc-tower"), InputTokens: 800, OutputTokens: 80, CacheReadTokens: 8000, CostUSD: new(0.8)}); err != nil {
+		t.Fatal(err)
+	}
 
 	var overview metrics.OverviewResponse
 	r.owner.getJSON("/v1/usage/overview", &overview)
@@ -583,16 +586,16 @@ func TestTheCcusageBackfillIsStoredOnceAndComparedWithTheRollups(t *testing.T) {
 		t.Errorf("history rows = %d", len(history.Rows))
 	}
 
-	// The daily series: a day that atcd's rollups cover takes their figure, never both.
+	// The daily series is authoritative slot history; ccusage remains an independent comparison.
 	daily := r.series("metric=tokens&range=90d")
-	if daily.Source != "daily" || daily.StepMs != 24*60*60*1000 || len(daily.Series) != 1 {
+	if daily.Source != "daily" || daily.StepMs != 24*60*60*1000 || len(daily.Series) != 1 || sum(daily.Series[0]) != 4_000_000 {
 		t.Fatalf("daily = %+v", daily)
 	}
 	days := map[float64]float64{}
 	for _, p := range daily.Series[0].Points {
 		days[p[0]] = p[1]
 	}
-	if got := days[float64(time.Date(2026, 12, 12, 0, 0, 0, 0, time.UTC).UnixMilli())]; got != 2_000_000 {
+	if got := days[float64(time.Date(2026, 12, 11, 23, 0, 0, 0, time.UTC).UnixMilli())]; got != 2_000_000 {
 		t.Errorf("the 12th = %v, want the rollups' 2,000,000 and not ccusage's besides", got)
 	}
 

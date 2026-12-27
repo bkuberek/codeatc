@@ -3,11 +3,11 @@ package store_test
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
@@ -16,8 +16,8 @@ import (
 // Phase B wrote the store's DISTINCT ON and LATERAL queries in forms SQLite also takes: window functions and
 // correlated subqueries (data-model.md, Storage). On a database shaped like a year of a console's rows, each new form
 // runs on Postgres in no more than twice the time of the old one, plus a millisecond, and the queries of a few lanes
-// still read their lanes' rows by index. UsageToday and SessionsWithUsage, which read all of session_usage, keep
-// DISTINCT ON on Postgres, where the window form took half as long again; their checks compare the same text.
+// still read their lanes' rows by index. SessionsWithUsage, which reads all of session_usage, keeps
+// DISTINCT ON on Postgres, where the window form took half as long again; its check compares the same text.
 func TestThePortableQueriesCostWhatTheOldOnesDid(t *testing.T) {
 	storetest.RequirePostgres(t, "it reads Postgres's query plans")
 	f := newFixture(t)
@@ -65,7 +65,6 @@ FROM machines m, unnest(ARRAY['five_hour', 'weekly']) w, generate_series(1, 1008
 	for i := 1; i <= 50; i++ {
 		lanes = append(lanes, "L"+strconv.Itoa(i*37))
 	}
-	day := 24 * time.Hour.Milliseconds()
 
 	checks := []struct {
 		name  string
@@ -84,7 +83,7 @@ FROM session_usage WHERE lane_id = ANY($1::text[]) ORDER BY lane_id, generation 
   used_pct, resets_at, window_minutes, plan_type, source
 FROM provider_windows ORDER BY provider, window_name, machine_id, observed_at DESC`
 			}, ""},
-		{"UsageToday", func() error { _, err := s.UsageToday(f.ctx, now-day); return err }, oldLatest, ""},
+
 		{"SessionsWithUsage", func() error {
 			_, err := s.SessionsWithUsage(f.ctx, store.SessionUsageFilter{Limit: 50})
 			return err
@@ -124,8 +123,7 @@ CROSS JOIN LATERAL (
 		}
 		sql, args := last()
 		oldSQL := c.old(sql)
-		newMs, newPlan := executionTime(t, url, sql, args)
-		oldMs, _ := executionTime(t, url, oldSQL, args)
+		newMs, oldMs, newPlan := pairedExecutionTimes(t, url, sql, oldSQL, args)
 		t.Logf("%s: %.2fms, was %.2fms", c.name, newMs, oldMs)
 		if newMs > 2*oldMs+1 {
 			t.Errorf("%s takes %.2fms, the old form %.2fms:\n%s", c.name, newMs, oldMs, newPlan)
@@ -154,33 +152,54 @@ func oldLatest(newSQL string) string {
 
 var executionTimeLine = regexp.MustCompile(`Execution Time: ([0-9.]+) ms`)
 
-// executionTime runs EXPLAIN ANALYZE three times and returns the fastest run and its plan.
+// pairedExecutionTimes alternates query order and compares the median of three paired
+// budget ratios. Adjacent samples see comparable load; one preempted run does not
+// compare an overloaded query with a later idle baseline. The budget stays twice
+// the baseline plus one millisecond.
+func pairedExecutionTimes(t *testing.T, url, sql, oldSQL string, args []any) (float64, float64, string) {
+	t.Helper()
+	type sample struct {
+		current, baseline float64
+		plan              string
+	}
+	samples := make([]sample, 3)
+	for i := range samples {
+		if i%2 == 0 {
+			samples[i].current, samples[i].plan = executionTime(t, url, sql, args)
+			samples[i].baseline, _ = executionTime(t, url, oldSQL, args)
+		} else {
+			samples[i].baseline, _ = executionTime(t, url, oldSQL, args)
+			samples[i].current, samples[i].plan = executionTime(t, url, sql, args)
+		}
+	}
+	sort.Slice(samples, func(i, j int) bool {
+		return samples[i].current/(2*samples[i].baseline+1) < samples[j].current/(2*samples[j].baseline+1)
+	})
+	median := samples[len(samples)/2]
+	return median.current, median.baseline, median.plan
+}
+
+// executionTime measures one EXPLAIN ANALYZE run.
 func executionTime(t *testing.T, url, sql string, args []any) (float64, string) {
 	t.Helper()
 	c := connect(t, url)
-	best, bestPlan := -1.0, ""
-	for range 3 {
-		rows, err := c.Query(context.Background(), "EXPLAIN ANALYZE "+sql, args...)
-		if err != nil {
-			t.Fatalf("explain: %v\n%s", err, sql)
-		}
-		var plan strings.Builder
-		for rows.Next() {
-			var line string
-			if err := rows.Scan(&line); err != nil {
-				t.Fatal(err)
-			}
-			plan.WriteString(line + "\n")
-		}
-		rows.Close()
-		m := executionTimeLine.FindStringSubmatch(plan.String())
-		if m == nil {
-			t.Fatalf("no execution time in:\n%s", plan.String())
-		}
-		millis, _ := strconv.ParseFloat(m[1], 64)
-		if best < 0 || millis < best {
-			best, bestPlan = millis, plan.String()
-		}
+	rows, err := c.Query(context.Background(), "EXPLAIN ANALYZE "+sql, args...)
+	if err != nil {
+		t.Fatalf("explain: %v\n%s", err, sql)
 	}
-	return best, bestPlan
+	var plan strings.Builder
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		plan.WriteString(line + "\n")
+	}
+	rows.Close()
+	m := executionTimeLine.FindStringSubmatch(plan.String())
+	if m == nil {
+		t.Fatalf("no execution time in:\n%s", plan.String())
+	}
+	millis, _ := strconv.ParseFloat(m[1], 64)
+	return millis, plan.String()
 }

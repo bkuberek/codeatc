@@ -215,7 +215,7 @@ The runtime settings are the owner's, not the host's: rows of `console_settings`
 
 | Key | Value | No row means | Read by |
 |---|---|---|---|
-| `time_zone` | An IANA zone name (`"Europe/Berlin"`), one that `time.LoadLocation` loads from the zone data embedded in the binary, which is all the rollup needs, because it computes the days in Go ([Storage](#storage)); never `""` or `"Local"`. Fixed once days are counted ([Retention](#retention)) | Not settled yet: the console settles it at start ([deployment.md](./deployment.md#atc-tower-serve)), so a running console always has one | The daily rollup and the retention run ([Retention](#retention)), "today" in the usage views ([metrics.md](./metrics.md#live-usage-in-the-console)) |
+| `time_zone` | An IANA zone name (`"Europe/Berlin"`), one that `time.LoadLocation` loads from the zone data embedded in the binary, which is all the rollup needs, because it computes the days in Go ([Storage](#storage)); never `""` or `"Local"`. Changes freely; usage is stored in UTC slots ([Retention](#retention)) | Not settled yet: the console settles it at start ([deployment.md](./deployment.md#atc-tower-serve)), so a running console always has one | Display-day boundaries and the 03:30 local retention run ([Retention](#retention)), "today" in the usage views ([metrics.md](./metrics.md#live-usage-in-the-console)) |
 | `default_worker_cap` | An integer from 0 to 100 | 2 (`DefaultWorkerCap`) | The limits, for a machine whose `worker_cap` is NULL |
 | `default_coordinator_machine` | A machine ID | The only live machine when exactly one machine is live (not revoked), else none | Starting a coordinator for a project with no `coordinator_machine_id` ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
 | `new_machines_run_workers` | A boolean | `true` when `ATC_TOWER_MODE` is `local`, `false` when it is `fleet` | Registration of a new machine |
@@ -478,7 +478,7 @@ Readers, such as the browser's live stream, tail the log by `rev`. With concurre
 
 ## Usage snapshots
 
-Usage comes in three kinds of table: cumulative counters per session generation, per-minute rollups for charts, and subscription window use per subscription. Daily history lives in `usage_daily` and `usage_subscription_daily`. The console draws every chart from these tables, and no external system holds usage history.
+Usage comes in three kinds of table: cumulative counters per session generation, per-minute rollups for charts, and subscription window use per subscription. Retained history lives in UTC `usage_slot` rows; older daily tables are immutable legacy history. The console draws every chart from these tables, and no external system holds usage history.
 
 ```sql
 CREATE TABLE session_usage (
@@ -547,7 +547,7 @@ CREATE INDEX usage_minute_provider ON usage_minute (provider, minute_at);
 
 The console applies a `usage.minute` event with an upsert that adds every counter to the existing row, and adds `cost_usd` only when either side is not null. It sums the numbers in `detail` key by key, nested objects included, and an event that carries a lane fills in a row that had none. The upload's `seq` rule makes this safe: an event already processed is skipped. An event that carries `dropped` ([metrics spec](./metrics.md#buffering-when-the-console-is-unreachable)) changes no row; the console stores it in `events`, with the machine as its subject, so charts can draw the gap. `detail` holds the keys the [console charts](./metrics.md#console-charts) read, for example `lines_added`, `lines_removed`, `commits`, `pull_requests`, `edit_accepted`, `edit_rejected`, `tool_calls`, `errors_by_status`, and `request_ms_sum`.
 
-The ccusage backfill that the [metrics spec](./metrics.md#backfill-with-ccusage) defines lands in two more tables, upserted by their keys so reruns are safe. `usage_daily` holds one row per machine, provider, day, model and source; `usage_session` holds one row per provider session. The console also writes `usage_daily` rows with source `rollup` from `usage_minute` ([Retention](#retention)), so the two sources can be compared. Retention is in the table below: both tables are kept.
+The ccusage backfill that the [metrics spec](./metrics.md#backfill-with-ccusage) defines lands in two more tables, upserted by their keys so reruns are safe. `usage_daily` holds one row per machine, provider, day, model and source; `usage_session` holds one row per provider session. Before U2 the console wrote `rollup` rows here. U2 compares ccusage with display-day sums of UTC slots, while retaining older original-zone daily history. Retention is in the table below: both tables are kept.
 
 ```sql
 CREATE TABLE usage_daily (
@@ -575,7 +575,7 @@ CREATE TABLE usage_session (
 );
 ```
 
-`usage_daily_project` (release A4, migration `0017_usage_daily_project.sql`) holds the rollup's days per project, which `usage_daily` has no column for, for the project page's [stats panel](./metrics.md#stats-panels). Only the nightly rollup writes it ([Retention](#retention)), with every day that still has minute rows, from all of the day's minutes. `project` is `usage_minute.project_id`, the project's label (its slug for a registry project); minute rows with none are left out. There is no `ccusage` source, because ccusage knows no project.
+`usage_daily_project` (release A4, migration `0017_usage_daily_project.sql`) holds the rollup's days per project, which `usage_daily` has no column for, for the project page's [stats panel](./metrics.md#stats-panels). U2 keeps this table as read-only legacy history before its fixed cutover; current project figures come from UTC slots. `project` is `usage_minute.project_id`, the project's label (its slug for a registry project); minute rows with none are left out. There is no `ccusage` source, because ccusage knows no project.
 
 ```sql
 CREATE TABLE usage_daily_project (
@@ -766,9 +766,25 @@ Rules the store adds:
 
 Migration `0035_usage_subscriptions.sql` is additive on both engines. `subscriptions` stores a ULID `id`, `provider`, owner-editable `name`, optional `plan_type`, and `created_at`. `subscription_keys` maps `(provider, subscription_key)` digests to subscriptions, allowing several detection keys after a merge. `machine_subscriptions` holds `(machine_id, provider)`, nullable detected and override subscription IDs; override wins. `subscription_secrets` holds one random console HMAC secret, generated on first use, preserved by database copy and backups. It is never serialized outside authenticated desired state. The store initializes the subscription secret in the same transaction before accepting a first nonempty subscription key, whether from detection or usage attribution. An authenticated event upload may arrive before the machine first reads desired state; it must not make later desired-state reads fail. Existing keys with a missing secret still require restoring the backup; the console must never silently replace that secret. In that missing-secret state, an event upload carrying a nonempty key is refused as a whole, and the machine cannot advance its event stream until the backup is restored. This fail-closed behavior also applies to a previously unseen key.
 
-Nullable `subscription_id` columns on `usage_minute`, `session_usage`, and `provider_windows` record attribution going forward. Existing rows remain null. An immutable `subscription_bucket` extends the minute-row key so login or override changes in one minute do not combine subscriptions; merges move the attributed ID while retaining bucket provenance. SQLite copies the minute table and its indexes transactionally to extend the key, preserving all existing rows. `usage_subscription_daily` retains day and its epoch boundaries (`from_ms`, `to_ms`), machine, provider, subscription (empty for unattributed), project and lane (empty when unknown), total tokens, and API-equivalent estimate. Its key is `(machine_id, provider, day, subscription_id, project_id, lane_id)`. Complete daily rows replace old minute rows in summaries without double counting, including while retention deletes a day in batches. Distinct lane IDs count sessions across days. Retained days use daily granularity; pre-migration daily usage remains unattributed and has no known session count. No account or organization identifier is stored; the account's email is (migration 0040). Usage insertion resolves a digest and the current manual override transactionally. A merge validates that providers match, moves rows and aliases to the target, updates machine assignments, and removes the source in one transaction. A split creates a new subscription and overrides one machine/provider for subsequent reports. Clearing an override restores detection. Subscription deletion is available only through merge.
+Nullable `subscription_id` columns on `usage_minute`, `session_usage`, and `provider_windows` record attribution going forward. Existing rows remain null. An immutable `subscription_bucket` extends the minute-row key so login or override changes in one minute do not combine subscriptions; merges move the attributed ID while retaining bucket provenance. SQLite copies the minute table and its indexes transactionally to extend the key, preserving all existing rows. `usage_subscription_daily` retains day and its epoch boundaries (`from_ms`, `to_ms`), machine, provider, subscription (empty for unattributed), project and lane (empty when unknown), total tokens, and API-equivalent estimate. Its key is `(machine_id, provider, day, subscription_id, project_id, lane_id)`. U2 retains these daily rows only as original-zone legacy history before its fixed cutover; current subscription summaries sum UTC slots without overlapping raw minutes. Distinct lane IDs count sessions across days. Legacy days use their original daily granularity; pre-migration daily usage remains unattributed and has no known session count. No account or organization identifier is stored; the account's email is (migration 0040). Usage insertion resolves a digest and the current manual override transactionally. A merge validates that providers match, moves rows and aliases to the target, updates machine assignments, and removes the source in one transaction. A split creates a new subscription and overrides one machine/provider for subsequent reports. Clearing an override restores detection. Subscription deletion is available only through merge.
 
 The event `usage.subscription` is a machine fact with console subject and data `provider`, `subscription_key` (empty or 64 lowercase hex characters), optional `plan_type`, and optional `email`, accepted only with a non-empty `subscription_key` (3 to 254 bytes, one `@`, no space). Usage events also accept optional `subscription_key` and `plan_type`; the console never accepts account or organization identifiers. No existing usage is attributed merely because a machine is assigned later.
+
+## UTC usage slots
+
+U2 replaces daily rollup storage with `usage_slot` (migration `0043_usage_utc_slots.sql`, both backends). Each row covers a UTC 15-minute interval. Its key is `(machine_id, provider, provider_session_id, model, subscription_bucket, lane_id, generation, project_id, slot_at)`; unknown lane/project use the empty string and unknown generation uses zero. `slot_at` is epoch milliseconds, divisible by 900000. The attributed `subscription_id` remains nullable and mutable on merge; the immutable bucket preserves provenance. Session/project labels have no foreign keys: retained usage outlives deleted sessions. The row retains input, output, cache-read, cache-creation, reasoning, cost, active milliseconds, request and error counters; cost remains null when unknown. `from_ms` and `to_ms` describe exact half-open coverage within the slot, including a partial first slot at migration.
+
+The migration backfills within its own transaction using the binary's embedded zone data in Go, before recording version 0043. Neither backend needs a zone database, and readers cannot see a schema without its backfill. Repeating migration is idempotent through the version transaction. The version-specific Go backfill and its frozen SQL are part of migration 0043; later schema changes must not alter them or make them depend on a newer runtime projection. It records the original zone and fixed epoch cutover in `usage_slot_cutover` and reports the number of distinct legacy days retained. A fresh empty installation has no cutover row. Existing minute retention removed whole original-zone days, so the original-zone midnight of the earliest retained minute's day is the first complete retained day. With no minutes, the cutover follows the newest legacy day (or the migration's local day if later). All retained minutes from this boundary are backfilled exactly, including attribution and nullable cost; the oldest slot can have partial coverage if the original offset is not a quarter hour.
+
+Before cutover, `usage_daily`, `usage_daily_project`, and `usage_subscription_daily` are read-only history. `usage_legacy_day` records their day, original IANA zone, and exact epoch bounds. In another display zone each legacy day is shown whole as its own labeled day, never split, merged, or silently re-binned. Old daily rows at or after cutover remain in the additive migration but are excluded from authoritative totals. ccusage remains an independent machine-local reconciliation source. Date filters select legacy day labels; instant ranges select a whole legacy day when its original coverage start lies in the range. No missing minutes or attribution are reconstructed.
+
+Bulk demo and test-fixture ingestion aggregates each batch’s just-inserted stored minute rows into slot keys before upserts, preserving backend cost precision rather than summing unrounded client values; a duplicate raw key rolls back both kinds of row. Each accepted minute atomically adds its numeric counters to its UTC slot in the upload transaction. Upload sequence idempotency covers both writes. The nightly rollup rebuilds only fully retained UTC days, within one transaction before deleting minutes; older slots remain unchanged. A late event in expired raw history still adds its delta to the retained slot. A late event before the fixed migration cutover changes no historical daily total and is excluded from slot totals, because the day's exact reconstruction is unavailable.
+
+Slots are retained indefinitely, just as daily history was. Only raw minutes expire: the cutoff is UTC midnight at or before the instant strictly earlier than 30 days ago. Retention still runs at 03:30 in the current display zone. Changing `time_zone` freely changes display-day boundaries, today, daily totals, and the next retention firing; it never rewrites slot counters. Active cron schedules preserve their wall-clock expression by recomputing `next_run_at` in the settings transaction and waking the timer after commit. Once-schedules keep their stored instant; paused cron schedules use the current zone on resume.
+
+Daily figures, the overview's today, subscription summaries, and machine/project stats sum slots at read time. Current IANA offsets of +05:30 and +05:45 and daylight-saving days align with quarter-hour slots; repeated hours count both UTC intervals and skipped hours add none. For historical offsets whose display-day boundary crosses a slot, the whole covered slot belongs to the display day containing `from_ms`; no fractional counters are invented. This is a 15-minute resolution limit. Legacy rows remain separately identified by zone and coverage even when a slot-derived display day has the same date.
+
+Rollout changes stored-data interpretation despite the additive schema. Take a database backup and obtain the owner's approval before upgrading a homelab installation. Review the migration's legacy-day count and retain the backup for rollback; an older binary must not read a migrated database.
 
 ## Retention
 
@@ -778,10 +794,10 @@ A retention job inside `atc-tower` runs daily at 03:30 in the console's time zon
 |---|---|
 | `events` of type `usage.*` | 30 days after `recorded_at` |
 | All other `events` | 180 days after `recorded_at` |
-| `usage_minute` | 30 days, deleted in whole days of the console's time zone after the day is rolled up into `usage_daily` and `usage_subscription_daily` |
+| `usage_minute` | 30 days, deleted in whole UTC days after counters are safely stored in `usage_slot` |
 | `session_usage` | 30 days after `taken_at` |
 | `provider_windows` | 400 days after `observed_at` |
-| `usage_daily`, `usage_daily_project`, `usage_session`, `usage_subscription_daily` | Kept |
+| `usage_slot`, `usage_slot_cutover`, `usage_legacy_day`, `usage_daily`, `usage_daily_project`, `usage_session`, `usage_subscription_daily` | Kept |
 | `messages` in a settled state (`admitted`, `replied`, `refused`, `expired`) | 90 days after `updated_at` |
 | `attachments` and their files | 7 days after `created_at`, or 1 hour for an upload no send named; deleted by the messaging module's sweep every 10 minutes, not by this job |
 | `sessions` in state `ended`, with their generations and remaining messages | 400 days after `ended_at` |
@@ -800,49 +816,9 @@ Deleting old events is the only delete the log allows; the trigger blocks update
 
 - An ended session that another session still names in `coordinator_lane_id` stays until the session that names it is deleted.
 - `admitted` counts as settled for messages, so the owner's inbox messages (which start `admitted`) go 90 days after their last change.
-- A day "ends more than 30 days ago" when its end is strictly before the instant 30 days earlier; the cutoff is a midnight of the console's time zone, so it follows daylight saving time.
+- A day "ends more than 30 days ago" when its end is strictly before the instant 30 days earlier; the raw-minute cutoff is a UTC midnight, independent of the display zone.
 
-The same job rolls `usage_minute` up into `usage_daily` before it deletes anything. For every day of the console's time zone that still has minute rows, it rewrites that day's `rollup` rows from all of the day's minutes, so a day is never summed from a partial set:
-
-```sql
-INSERT INTO usage_daily (machine_id, provider, day, model, source,
-                         input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                         cost_estimate_usd, updated_at)
-SELECT u.machine_id, u.provider, d.day, u.model, 'rollup',
-       sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_creation_tokens),
-       sum(u.cost_usd), $1
-FROM usage_minute u JOIN days d ON u.minute_at >= d.from_ms AND u.minute_at < d.to_ms
-WHERE true
-GROUP BY 1, 2, 3, 4
-ON CONFLICT (machine_id, provider, day, model, source) DO UPDATE
-  SET input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
-      cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
-      cost_estimate_usd = EXCLUDED.cost_estimate_usd, updated_at = EXCLUDED.updated_at;
-```
-
-From release A4 the same transaction, under the same lock and with the same zone, then writes the days of each project ([stats panels](./metrics.md#stats-panels)):
-
-```sql
-INSERT INTO usage_daily_project (project, day, machine_id, provider,
-                                 input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens,
-                                 cost_usd, updated_at)
-SELECT u.project_id, d.day, u.machine_id, u.provider,
-       sum(u.input_tokens), sum(u.output_tokens), sum(u.cache_read_tokens), sum(u.cache_creation_tokens),
-       sum(u.cost_usd), $1
-FROM usage_minute u JOIN days d ON u.minute_at >= d.from_ms AND u.minute_at < d.to_ms
-WHERE u.project_id IS NOT NULL
-GROUP BY 1, 2, 3, 4
-ON CONFLICT (project, day, machine_id, provider) DO UPDATE
-  SET input_tokens = EXCLUDED.input_tokens, output_tokens = EXCLUDED.output_tokens,
-      cache_read_tokens = EXCLUDED.cache_read_tokens, cache_creation_tokens = EXCLUDED.cache_creation_tokens,
-      cost_usd = EXCLUDED.cost_usd, updated_at = EXCLUDED.updated_at;
-```
-
-After a run that wrote a row, the store sets `RolledThrough` in memory: the midnight of the zone at or before the run's clock, the end of the newest day the run completed ([metrics.md](./metrics.md#daily-and-minute-parts)). The first run after migration `0017` fills the project rows of every day the minute table still holds, the last 30 days, so the table needs no backfill.
-
-`$1` is the console's clock in epoch milliseconds. `days` is a CTE the store writes before each statement, `WITH days (day, from_ms, to_ms) AS (VALUES ($2::date, $3::bigint, $4::bigint), ...)`: every day of the `time_zone` setting from the day of the oldest minute row to the day of the newest, with its start and the next day's start in epoch milliseconds, computed in Go from the setting (phase B; earlier releases grouped with `AT TIME ZONE` on the server). The bounds come from one more read in the same transaction, `SELECT min(minute_at), max(minute_at) FROM usage_minute`, once a night; with no minute row the rollup writes nothing. Neither backend needs zone data of its own, and the zone is never written into the SQL text. Daily rows do not keep reasoning tokens. Then the job deletes `usage_minute` rows of days that end more than 30 days ago.
-
-**The time zone is fixed once days are counted.** The rollup only upserts and never deletes, so a new zone would regroup the minutes still held (the last 30 days) into days of the new zone beside the old zone's `rollup` rows, counting those hours twice, and the oldest of those days would overwrite a complete day with part of its minutes. `PATCH /v1/settings` therefore refuses a change of `time_zone` while `usage_daily` holds a `rollup` row: `409 days_counted`, with the message `the time zone cannot change after days were counted: the daily rollup only adds and updates rows, so counting the last 30 days again in another zone would count those hours twice and overwrite complete days` ([console-api.md](./console-api.md#settings)). Until the first rollup (the first night at 03:30) the zone can change freely. `usage_daily_project` is written in the rollup's transaction, so it has rows only when `usage_daily` has `rollup` rows, and the same check covers it. The check (`SELECT EXISTS (SELECT 1 FROM usage_daily WHERE source = 'rollup')`) and the write share one transaction with a transaction-scoped advisory lock that the rollup takes too, and the rollup reads `time_zone` from `console_settings` after it takes the lock, so a change cannot slip in between the check and the first rollup. `ccusage` rows are the machines' own days and do not count.
+The job maintains UTC slots before deleting raw minutes, as [UTC usage slots](#utc-usage-slots) defines. Legacy daily rows are never rewritten. A valid display time zone changes freely; there is no counted-days lock.
 
 ## Database cost of settings and access
 
@@ -850,9 +826,9 @@ The console's database may share a Postgres server with other applications, so p
 
 | What | Reads | Writes |
 |---|---|---|
-| Runtime settings | One `SELECT key, value FROM console_settings` at start (a handful of rows). Nothing after: requests, jobs and limit checks read the memory copy, except the nightly rollup, which reads `time_zone` once under its lock | Only an owner's change of a value (one upsert per changed key and one event, in one transaction), and the time zone settled once at start. Nothing when a value is unchanged |
-| Settling the time zone | At start, only while `time_zone` has no row: `SELECT EXISTS (SELECT 1 FROM usage_daily WHERE source = 'rollup')` once | One upsert and one event, once in the life of an install |
-| Changing the time zone | Only in a `PATCH` that names a new `time_zone`: the `EXISTS` above under the advisory lock (on SQLite, in the single write transaction) | The upsert, the hooks' own rows, and the event |
+| Runtime settings | One `SELECT key, value FROM console_settings` at start (a handful of rows). Nothing after: requests, jobs and limit checks read the memory copy, except retention, which reads the current zone to schedule its next 03:30 run | Only an owner's change of a value (one upsert per changed key and one event, in one transaction), and the time zone settled once at start. Nothing when a value is unchanged |
+| Settling the time zone | At start, only while `time_zone` has no row: a single existence check for legacy rollup rows (UTC slots do not select the pre-settings upgrade zone) | One upsert and one event, once in the life of an install |
+| Changing the time zone | Only in a `PATCH` that names a new `time_zone`: no counted-days check; only value validation | The upsert, the hooks' own rows, and the event |
 | Allowed machines at registration in `local` mode | None of its own | Only when a new machine registers with `allow_workers` true: one `UPDATE projects` of the projects whose list is empty or names only revoked machines, and an event per project changed |
 | `machines.worker_cap` | None of its own: the column comes with the machine rows the limit check, `atc_hosts` and the machine views read already | Only the owner's change, one `UPDATE` and one event, and none when the value is unchanged |
 | `new_machines_run_workers` | None: registration reads the memory copy | None: registration already inserts the machine row, and only its value changes |
@@ -860,7 +836,7 @@ The console's database may share a Postgres server with other applications, so p
 | Tracker and memory columns, `brief_template` | None of their own: they come with the project row that launches, the brief and `atc_project` read already | Only the owner's edits of a project |
 | `sessions.issue_ref` | None: a rename | None: a rename |
 | The access provider and the Host check | None: in memory | None |
-| The daily rollup and retention with the zone as a parameter | The same statements as before | The same |
+| Usage ingestion and retention | Slot-range reads for display-day sums; the nightly job reads retained minutes | A slot upsert in each minute upload transaction; the nightly job rebuilds fully retained UTC days before raw deletion |
 
 Nothing here adds a periodic job, a `LISTEN`, a lock or a second writer.
 
@@ -874,10 +850,10 @@ Release A4's [stats panels](./metrics.md#stats-panels) only read, except for one
 | The project page's panel | The same, with 9 or 10 queries, three of them sequential scans of `approvals`, `owner_requests` and `schedules`, which retention keeps to a few thousand rows | None |
 | Live numbers, load and memory | Nothing new: the pages' own reads, the heartbeat memory and the resource ring | None |
 | Machine health | Nothing: evaluated in memory from the heartbeat memory and the resource ring when a machine view is built ([metrics.md](./metrics.md#machine-health)) | None |
-| `RolledThrough` | `SELECT max(updated_at) FROM usage_daily WHERE source = 'rollup'` once per console start, at the first stats request | None |
-| The nightly rollup | One more scan of `usage_minute` (the 30 days it holds), in the transaction that already scans it once | One upsert of `usage_daily_project`: about one row per project, machine, provider and day of the last 30 days, a few thousand a night, and its primary key, the table's only index (a few MB a year) |
+| `RolledThrough` | `SELECT max(updated_at) FROM usage_slot` on a cold stats answer; the display-zone cache lasts 60 seconds | None |
+| The nightly rollup | One aggregation of fully retained UTC days in `usage_minute` | Replaces only those UTC slots transactionally; older slots and legacy days stay unchanged |
 
-Nothing here adds a write on a heartbeat, an upload or a request, an index on a written table, a `LISTEN` or a lock.
+U2 adds one numeric slot upsert per uploaded minute and slot indexes. It adds no periodic job, `LISTEN`, or separate writer.
 
 ## Storage
 
@@ -913,7 +889,7 @@ Any other scheme, and a `sqlite:` URL with a relative path, is a configuration e
 
   Plain `CHECK`s, such as the enumerations, `NOT NULL`, keys, foreign keys with their `ON DELETE`, and partial indexes are the same in both.
 - **Functions and syntax.** A query uses what both backends have: `RETURNING`, `ON CONFLICT ... DO UPDATE`, `count(*) FILTER (WHERE ...)`, `IS DISTINCT FROM`, `UPDATE ... FROM`, window functions, `coalesce`, `substr` and `length`. The rewrite for SQLite works outside string literals and takes care of the rest: a `::type` cast becomes `CAST(... AS INTEGER)` or `CAST(... AS REAL)` for numbers and goes away for text, dates, JSON, arrays, parameters and literals; `x = ANY(a)` becomes `x IN (SELECT value FROM json_each(a))`; `unnest(a) AS t(c)` becomes `(SELECT value AS c FROM json_each(a)) AS t`; `cardinality`, `array_append` and `array_remove` become JSON functions; `greatest` and `least` become `max` and `min`; `to_char(day, 'YYYY-MM-DD')` becomes `day`; `ctid` becomes `rowid`; `UPDATE t x` and `DELETE FROM t x` get their `AS`, and their `RETURNING` loses the alias, which SQLite does not read there. The store's own SQL was moved to that subset where it could be at no cost on Postgres: `LATERAL` joins became correlated subqueries, `DISTINCT ON` became `row_number() OVER (...)`, `DELETE ... USING` a subquery, `bool_or` a `count(*) FILTER`, `starts_with` `substr`, and the bulk insert of schedule runs one multi-row `VALUES`. Where the shared form costs Postgres more, or SQLite cannot say it, the dialect picks one text per backend, and Postgres keeps its own: the latest snapshot of each lane and generation in `UsageToday` and `SessionsWithUsage` (`DISTINCT ON`, which reads all of `session_usage` about a third faster there than the window form, as a plan test on a year of seeded rows checks), the JSON breakdowns of usage (`jsonb_each` and `jsonb_typeof`; SQLite: `json_each` and its `type`), whether `AddUsageMinute` inserted (`RETURNING (xmax = 0)`; SQLite reads the row first, which its single writer keeps true), and the cancel of an asker's requests (one `UPDATE ... FROM` whose `RETURNING` reads the old state; SQLite reads the states, then updates).
-- **Day math.** The daily rollup computes the day boundaries of the `time_zone` setting in Go and passes them as epoch ranges, instead of `AT TIME ZONE` ([Retention](#retention)), so neither backend needs its own zone data and a zone the binary loads is a zone the store can use.
+- **Day math.** Readers compute display-day boundaries in Go using embedded zone data and sum UTC slots in each range; legacy days retain their original zone and exact coverage ([UTC usage slots](#utc-usage-slots)).
 - **Errors.** The store maps each driver's errors to its own: a unique violation to `ErrConflict` (or `ErrNameTaken` for `machines_name_live`, which SQLite reports as `machines.name`), a foreign key violation to `ErrNotFound`, a check or not-null violation to `ErrInvalid`, and a busy or unreachable database to what `IsUnavailable` reports. An error of the SQLite file or its directory (no such directory, no permission) is a refusal, which waiting does not cure.
 - **Savepoints.** `Tx.Try` uses `SAVEPOINT`, `RELEASE` and `ROLLBACK TO`, which both have.
 - **Raw statements.** `RawExec` and `RawQueryRow` run a statement written for Postgres the way the store runs its own, rewrite included. They are for tests and for tools that work on every table, such as `db copy`, never for a feature of the console.
