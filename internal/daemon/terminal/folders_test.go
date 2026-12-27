@@ -42,7 +42,7 @@ func TestAClaudeLaunchGetsEveryFolder(t *testing.T) {
 	r.applyLaunch(item)
 	bound := decode[protocol.ProviderSessionBound](t, r.waitEvent(protocol.EventSessionProviderSessionBound, 1))
 	want := []string{"--add-dir", extra[0], folders[0], folders[1], "--session-id", bound.ProviderSessionID,
-		"--name", item.Handle, "--remote-control", item.Handle, "read the notes"}
+		"--name", item.Handle, "--remote-control", item.Handle, "--settings", `{"promptSuggestionEnabled":false}`, "read the notes"}
 	if rec := r.record(); !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}

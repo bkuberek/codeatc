@@ -192,7 +192,7 @@ func TestALaunchMakesLabHandleAndTellsTheSessionItsHandle(t *testing.T) {
 		t.Errorf("the CLI's ATC_HANDLE = %q, ATC_LANE_ID = %q", rec.Env["ATC_HANDLE"], rec.Env["ATC_LANE_ID"])
 	}
 	bound := decode[protocol.ProviderSessionBound](t, r.waitEvent(protocol.EventSessionProviderSessionBound, 1))
-	want := []string{"--session-id", bound.ProviderSessionID, "--name", "demo-worker-3", "--remote-control", "demo-worker-3"}
+	want := []string{"--session-id", bound.ProviderSessionID, "--name", "demo-worker-3", "--remote-control", "demo-worker-3", "--settings", `{"promptSuggestionEnabled":false}`}
 	if strings.Join(rec.Args, " ") != strings.Join(want, " ") {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}

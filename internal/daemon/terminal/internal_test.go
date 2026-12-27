@@ -95,17 +95,17 @@ func TestLaunchArguments(t *testing.T) {
 		id   string
 		want []string
 	}{
-		{"claude with the name from the lane", base, "UUID", []string{"--session-id", "UUID", "--name", "config-worker-" + lane6, "--remote-control", "config-worker-" + lane6}},
+		{"claude with the name from the lane", base, "UUID", []string{"--session-id", "UUID", "--name", "config-worker-" + lane6, "--remote-control", "config-worker-" + lane6, "--settings", `{"promptSuggestionEnabled":false}`}},
 		{"claude with an issue", with(func(l *protocol.LaunchItem) {
 			l.BeadsIssue = "cfg-42"
 			l.Model = "opus"
 			l.PermissionMode = "acceptEdits"
 		}),
-			"UUID", []string{"--session-id", "UUID", "--name", "config-worker-cfg-42", "--remote-control", "config-worker-cfg-42", "--model", "opus", "--permission-mode", "acceptEdits"}},
+			"UUID", []string{"--session-id", "UUID", "--name", "config-worker-cfg-42", "--remote-control", "config-worker-cfg-42", "--settings", `{"promptSuggestionEnabled":false}`, "--model", "opus", "--permission-mode", "acceptEdits"}},
 		{"claude with a given name", with(func(l *protocol.LaunchItem) { l.Name = "fix the login"; l.BeadsIssue = "cfg-42" }),
-			"UUID", []string{"--session-id", "UUID", "--name", "fix the login", "--remote-control", "fix the login"}},
+			"UUID", []string{"--session-id", "UUID", "--name", "fix the login", "--remote-control", "fix the login", "--settings", `{"promptSuggestionEnabled":false}`}},
 		{"claude resumed keeps the name", with(func(l *protocol.LaunchItem) { l.Name = "w1"; l.ResumeProviderSessionID = "abc" }),
-			"", []string{"--resume", "abc", "--name", "w1", "--remote-control", "w1"}},
+			"", []string{"--resume", "abc", "--name", "w1", "--remote-control", "w1", "--settings", `{"promptSuggestionEnabled":false}`}},
 		{"codex ignores the name", with(func(l *protocol.LaunchItem) { l.Provider = protocol.ProviderCodex; l.Name = "w1" }), "", []string{"--no-daemon"}},
 		{"codex default", with(func(l *protocol.LaunchItem) { l.Provider = protocol.ProviderCodex }), "", []string{"--no-daemon"}},
 		{"codex bypass", with(func(l *protocol.LaunchItem) { l.Provider, l.PermissionMode = protocol.ProviderCodex, "bypass" }), "",
