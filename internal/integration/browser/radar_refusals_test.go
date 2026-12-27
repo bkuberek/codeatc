@@ -624,3 +624,34 @@ func TestRadarShowsHostileMarkupAsText(t *testing.T) {
 		t.Fatal(errs)
 	}
 }
+
+func TestRadarDesktopBroadcastPanel(t *testing.T) {
+	path := chromium(t)
+	for _, size := range []struct{ width, height int64 }{{1920, 1080}, {2560, 1300}} {
+		t.Run(fmt.Sprintf("%dx%d", size.width, size.height), func(t *testing.T) {
+			w := newCommandWorld(t)
+			for i := 0; i < 8; i++ {
+				w.seatMore(fmt.Sprintf("extra%d", i), "Worker", true)
+			}
+			c := guardCase
+			c.width = size.width
+			c.height = size.height
+			r := startCommandRun(t, path, w, c)
+			p := r.p
+			r.openRadar()
+			const button = `[...document.querySelectorAll('.page-head-actions button')].find(b=>b.textContent==='Broadcast')`
+			r.pressExpr(button)
+			p.waitFor(`document.querySelector('.bc-count')?.textContent === '12 sessions'`)
+			p.waitFor(`(() => { const l=document.querySelector('.bc-list'); return l.children.length===12 && l.scrollHeight<=l.clientHeight && l.getBoundingClientRect().bottom<=window.innerHeight && [...l.children].every(r=>r.getBoundingClientRect().bottom<=l.getBoundingClientRect().bottom); })()`)
+			p.waitFor(button + `.getAttribute('aria-pressed') === 'true'`)
+			r.shoot("desktop-broadcast")
+			r.pressExpr(button)
+			p.waitFor(`!document.querySelector('.radar-composing') && ` + button + `.getAttribute('aria-pressed') === 'false' && document.activeElement === ` + button)
+			// Opened from the radar's Message sessions control, the header button still closes it and keeps the focus.
+			r.pressExpr(`document.querySelector('.radar-message-toggle')`)
+			p.waitFor(`!!document.querySelector('.radar-composing') && ` + button + `.getAttribute('aria-pressed') === 'true'`)
+			r.pressExpr(button)
+			p.waitFor(`!document.querySelector('.radar-composing') && document.activeElement === ` + button)
+		})
+	}
+}
