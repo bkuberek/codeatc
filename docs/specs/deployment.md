@@ -512,15 +512,15 @@ Changes a release makes to what the owner sees, with no step to take unless the 
 
 ## Continuous integration
 
-`.github/workflows/ci.yml` runs on each pull request, on each push, and by hand on any branch (`gh workflow run ci.yml --ref <branch>`). Its test jobs are independent: one that fails does not stop or hide another, and "Re-run failed jobs" reruns only the jobs that failed. Each Go job runs with the race detector, on `ubuntu-latest`, within 30 minutes.
+`.github/workflows/ci.yml` runs on each pull request, on each push to `main` (a branch with a pull request is tested by its pull request run, not by a push run, so a push cannot report a `tests` check that skips the stress gate), and by hand on any branch (`gh workflow run ci.yml --ref <branch>`). Its test jobs are independent: one that fails does not stop or hide another, and "Re-run failed jobs" reruns only the jobs that failed. Each Go job runs with the race detector, on `ubuntu-latest`, within 30 minutes.
 
 | Job | What it runs |
 |---|---|
 | `unit (no database)`, `unit (sqlite)`, `unit (postgres)` | The unit packages |
 | `system (no database)`, `system (sqlite)`, `system (postgres)` | The system packages: those whose tests start tmux, the fake agent or sign-in CLIs, `atcd`, the console or the demo |
 | `browser (sqlite, shard 1)`, `browser (sqlite, shard 2)`, `browser (postgres, shard 1)`, `browser (postgres, shard 2)` | The browser tests in two disjoint shards per backend, behind the build tag `browser` ([console-api.md](./console-api.md#tests-of-the-ui)) |
-| `stress` | Pull requests only: changed tests under CPU load, on Postgres with Chrome stable, within 25 minutes |
-| `tests` | Nothing: it passes when all required unit, system, browser shard, and (on pull requests) stress jobs passed |
+| `stress` | Pull requests and manual dispatches: changed tests under CPU load, on Postgres with Chrome stable, within 25 minutes |
+| `tests` | Nothing: it passes when all required unit, system, browser shard, and stress jobs passed; skipped stress is accepted only on a push to `refs/heads/main` |
 | `quarantine (sqlite)`, `quarantine (postgres)` | Only quarantined tests; non-required, outside `tests` |
 | `setup-local` | `scripts/ci-setup-local.sh` ([Tests](#tests)) |
 | `hygiene` | `make hygiene` ([Hygiene check](#hygiene-check)) |
@@ -536,11 +536,11 @@ Branch protection on `main` requires `tests`, `setup-local`, `hygiene` and `lint
 
 ### Pull-request stress gate
 
-The `stress` job runs `scripts/stress.sh -direct -b origin/<base>` on the pull-request head, not the synthetic merge commit. It selects tests whose own lines changed; a new test file counts whole. Unlike local helper-aware selection, changing a helper alone selects no tests. The job uses PostgreSQL 16, Chrome stable, `-race`, and two CPUs beside two busy loops: 20 runs per Go test, 10 per browser test. Quarantined package/test pairs are removed before running, including explicit additions.
+The `stress` job runs `scripts/stress.sh -direct -b origin/<base>` on the pull-request head, not the synthetic merge commit. On `workflow_dispatch`, it checks out the dispatched commit, compares against `origin/main`, and uses an empty pull-request description. It selects tests whose own lines changed; a new test file counts whole. Unlike local helper-aware selection, changing a helper alone selects no tests. The job uses PostgreSQL 16, Chrome stable, `-race`, and two CPUs beside two busy loops: 20 runs per Go test, 10 per browser test. Quarantined package/test pairs are removed before running, including explicit additions.
 
 A description line `Stress-Tests: TestAlpha TestBeta` adds exact top-level names (space- or comma-separated), resolved across tracked test files and added as anchored `-run` patterns. Multiple lines combine. Names must match `Test[A-Z0-9_][A-Za-z0-9_]*`; patterns, shell syntax, unknown names and empty trailers fail. The description is passed through an environment variable, never interpolated into shell code. Reviewers require additions when product code or a helper changes behavior under an otherwise unchanged test.
 
-Selection runs before installing tmux or Chrome, so a pull request without selected tests passes in under two minutes. The job has a hard 25-minute limit; a shared deadline starts at selection, reserving three minutes for checkout, toolchain setup and reporting and including dependency installation in a 22-minute budget whose remaining time bounds builds and runs. It prints the complete selection first. If time runs out, it fails and prints that list again; it never samples or silently drops tests. Reduce explicitly requested tests or split an oversized change. `tests` accepts a skipped stress job only outside `pull_request`; quarantine remains non-required.
+Selection runs before installing tmux or Chrome, so a pull request without selected tests passes in under two minutes. The job has a hard 25-minute limit; a shared deadline starts at selection, reserving three minutes for checkout, toolchain setup and reporting and including dependency installation in a 22-minute budget whose remaining time bounds builds and runs. It prints the complete selection first. If time runs out, it fails and prints that list again; it never samples or silently drops tests. Reduce explicitly requested tests or split an oversized change. `tests` accepts a skipped stress job only when the event is `push` and the ref is `refs/heads/main`. Every other event and ref requires stress success, including manual dispatches on main. Required checks match by name across events, so no other workflow may report a check named `tests`. Quarantine remains non-required.
 
 ### Test quarantine
 
