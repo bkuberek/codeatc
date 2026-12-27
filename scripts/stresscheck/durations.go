@@ -63,6 +63,44 @@ func parseDurations(data []byte, selected []test) (map[test]int, error) {
 	return result, scanner.Err()
 }
 func loadDurations(selected []test) map[test]int {
+	result := mainDurations(selected)
+	for t, v := range runDurations(selected) {
+		if result[t] == 0 {
+			result[t] = v
+		}
+	}
+	return result
+}
+
+func runDurations(selected []test) map[test]int {
+	result := map[test]int{}
+	paths := strings.Split(os.Getenv("STRESS_DURATION_FILES"), "\n")
+	for _, path := range paths {
+		if path == "" {
+			continue
+		}
+		f, err := os.Open(path)
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(f, durationLimit+1))
+		_ = f.Close()
+		if err != nil || len(data) > durationLimit {
+			continue
+		}
+		values, err := parseDurations(data, selected)
+		if err != nil {
+			continue
+		}
+		for t, v := range values {
+			result[t] = max(result[t], v)
+		}
+	}
+	fmt.Fprintf(os.Stderr, "stress: current run measured %d selected tests\n", len(result))
+	return result
+}
+
+func mainDurations(selected []test) map[test]int {
 	result := map[test]int{}
 	repo := os.Getenv("GH_REPO")
 	if repo == "" || len(selected) == 0 {

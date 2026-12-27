@@ -14,6 +14,8 @@ Bound API responses and decompressed reports to 64 MiB, bound lines to 1 MiB, ac
 
 `go test -race ./scripts/stresscheck` passed. Parser tests cover malformed, oversized, unknown, skipped and invalid duration data; a synthetic heavy/light browser plan demonstrates conservative fallback rejection and measured selection acceptance.
 
-## Not done
+## Round 2
 
-CI proof dispatch and lint results will be reported to the coordinator.
+Keep selection early and plan only after the Go and browser jobs publish their reports. Tests without main measurements use this run's reports, with the same bounds and safety factor; main remains authoritative. Missing measurements in both sources retain defaults. Target 1100 estimated seconds per chunk, leaving margin within the unchanged 1320-second runtime deadline. Estimates cannot bypass the deadline or repetition verification.
+
+The package race tests cover a current-run artifact for an unmeasured browser test and splitting a 1220-second estimate below the new target. CI proof dispatch results and planned versus actual durations are reported to the coordinator.

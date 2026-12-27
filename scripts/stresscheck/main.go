@@ -15,6 +15,8 @@ import (
 	"strings"
 )
 
+const planTarget = 1100
+
 type test struct{ Package, Tags, Name string }
 type job struct {
 	Chunk   int    `json:"chunk"`
@@ -132,7 +134,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 				chunks[index][t]++
 			}
 		}
-		if slices.Max(costs) > 1320 {
+		if slices.Max(costs) > planTarget {
 			continue
 		}
 		m := matrix{Include: []job{}}
@@ -140,6 +142,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 			if len(chunk) == 0 {
 				continue
 			}
+			fmt.Fprintf(os.Stderr, "stress: chunk %d estimated %d seconds (target %d)\n", i, costs[i], planTarget)
 			for _, backend := range []string{"sqlite", "postgres"} {
 				m.Include = append(m.Include, job{i, backend, formatChunk(chunk)})
 			}

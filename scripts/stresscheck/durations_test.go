@@ -1,9 +1,37 @@
 package main
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func TestRunArtifactSuppliesUnmeasuredTest(t *testing.T) {
+	t.Setenv("GH_REPO", "")
+	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}}
+	path := filepath.Join(t.TempDir(), "go-test.json")
+	if err := os.WriteFile(path, []byte(`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":12}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("STRESS_DURATION_FILES", path+"\n"+path+"-missing")
+	got := loadDurations(selected)
+	if got[selected[0]] != 18 {
+		t.Fatalf("current-run fallback = %v", got)
+	}
+	m, err := measuredMatrix("./internal/alpha\tbrowser\t^(TestAlpha)$", got)
+	if err != nil || len(m.Include) != 2 {
+		t.Fatalf("current-run plan = %+v, %v", m, err)
+	}
+}
+
+func TestPlanLeavesRuntimeMargin(t *testing.T) {
+	item := test{"./alpha", "browser", "TestAlpha"}
+	m, err := measuredMatrix("./alpha\tbrowser\t^(TestAlpha)$", map[test]int{item: 110})
+	if err != nil || len(m.Include) != 4 {
+		t.Fatalf("1220 seconds must split at target %d: %+v, %v", planTarget, m, err)
+	}
+}
 
 func TestMeasuredDurations(t *testing.T) {
 	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}}

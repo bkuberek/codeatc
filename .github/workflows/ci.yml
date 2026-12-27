@@ -199,7 +199,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      matrix: ${{ steps.plan.outputs.matrix }}
       selected: ${{ steps.plan.outputs.selected }}
     env:
       STRESS_CI: "1"
@@ -240,8 +239,6 @@ jobs:
           fi
           scripts/stress.sh -direct -b "$STRESS_BASE" -list > "$RUNNER_TEMP/stress-plan"
           cat "$RUNNER_TEMP/stress-plan"
-          matrix=$(go run ./scripts/stresscheck plan "$RUNNER_TEMP/stress-plan")
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
           if [ -s "$RUNNER_TEMP/stress-plan" ] && [ -n "$(cat "$RUNNER_TEMP/stress-plan")" ]; then
             echo "selected=true" >> "$GITHUB_OUTPUT"
           fi
@@ -250,14 +247,51 @@ jobs:
           name: stress-plan
           path: ${{ runner.temp }}/stress-plan
 
+  plan:
+    needs: [select, go, browser]
+    if: needs.select.outputs.selected == 'true'
+    permissions:
+      actions: read
+      contents: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        with:
+          name: stress-plan
+          path: ${{ runner.temp }}
+      - uses: actions/download-artifact@v8
+        continue-on-error: true
+        with:
+          pattern: go-test-json-*
+          path: ${{ runner.temp }}/durations
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          STRESS_DURATION_FILES=$(find "$RUNNER_TEMP/durations" -type f -name go-test.json ! -path '*go-test-json-quarantine-*' 2>/dev/null || true)
+          export STRESS_DURATION_FILES
+          matrix=$(go run ./scripts/stresscheck plan "$RUNNER_TEMP/stress-plan")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+
   stress:
-    needs: select
+    needs: [select, plan]
     if: needs.select.outputs.selected == 'true'
     name: stress (${{ matrix.backend }}, chunk ${{ matrix.chunk }})
     strategy:
       fail-fast: false
       max-parallel: 8
-      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -320,7 +354,7 @@ jobs:
   # failed required job reruns this one too.
   tests:
     if: always()
-    needs: [go, browser, select, stress]
+    needs: [go, browser, select, plan, stress]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -345,6 +379,7 @@ jobs:
           BROWSER: ${{ needs.browser.result }}
           STRESS: ${{ needs.stress.result }}
           SELECT: ${{ needs.select.result }}
+          PLAN: ${{ needs.plan.result }}
           SELECTED: ${{ needs.select.outputs.selected }}
           EVENT: ${{ github.event_name }}
           REF: ${{ github.ref }}
@@ -352,6 +387,7 @@ jobs:
           echo "Go jobs: $GO; browser jobs: $BROWSER; stress: $STRESS"
           [ "$GO" = success ] && [ "$BROWSER" = success ] || exit 1
           if [ "$SELECT" = success ]; then
+            if [ "$SELECTED" = true ]; then [ "$PLAN" = success ] || exit 1; fi
             [ "$STRESS" = success ] || { [ "$SELECTED" != true ] && [ "$STRESS" = skipped ]; }
           else
             [ "$SELECT" = skipped ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$STRESS" = skipped ]

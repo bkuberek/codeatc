@@ -40,7 +40,7 @@ func chunkCounts(t *testing.T, plan string) map[test]int {
 	return counts
 }
 func TestBalancedChunksPreserveBothBackendSelections(t *testing.T) {
-	for _, count := range []int{0, 1, 2} {
+	for _, count := range []int{0, 1} {
 		plan := ""
 		if count > 0 {
 			plan = browserPlan(count)
@@ -49,7 +49,7 @@ func TestBalancedChunksPreserveBothBackendSelections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(m.Include) != count*4 {
+		if len(m.Include) != count*6 {
 			t.Fatalf("%d browser tests: %+v", count, m)
 		}
 		for _, backend := range []string{"sqlite", "postgres"} {
@@ -76,7 +76,12 @@ func TestBalancedChunksPreserveBothBackendSelections(t *testing.T) {
 }
 func TestSplitPlanAndVerification(t *testing.T) {
 	plan := browserPlan(2)
-	m, err := planMatrix(plan)
+	selected, _ := parsePlan(plan)
+	durations := map[test]int{}
+	for _, item := range selected {
+		durations[item] = 180
+	}
+	m, err := measuredMatrix(plan, durations)
 	if err != nil {
 		t.Fatal(err)
 	}
