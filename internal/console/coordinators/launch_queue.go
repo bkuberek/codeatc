@@ -565,11 +565,16 @@ func (m *Module) finishQueued(ctx context.Context, tx *store.Tx, entry store.Que
 			text += ": " + r.Message
 		}
 	}
-	return m.queueNotice(ctx, tx, entry, text)
+	if state != "started" {
+		lane = ""
+	}
+	return m.queueNotice(ctx, tx, entry, lane, text)
 }
 
-func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.QueuedLaunch, text string) error {
-	msg := store.NewMessage{Address: protocol.AddressOwner}
+// queueNotice tells the launcher while it is live, else the project's coordinator, else the owner, of a queued launch's
+// end. A notice of a start is about the session that started, which the owner's reply to it reaches.
+func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.QueuedLaunch, started, text string) error {
+	msg := store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: started}
 	if entry.RequestedByKind == store.ActorSession {
 		s, err := tx.GetSession(ctx, entry.RequestedByID)
 		if err != nil || !s.Live() {
@@ -580,7 +585,7 @@ func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.Queu
 		}
 		if s.Live() && s.LaneID != "" {
 			generation := s.Generation
-			msg.Address, msg.ToLaneID, msg.ToGeneration = protocol.AddressLane+s.LaneID, s.LaneID, &generation
+			msg.Address, msg.ToLaneID, msg.ToGeneration, msg.AboutLaneID = protocol.AddressLane+s.LaneID, s.LaneID, &generation, ""
 		}
 	}
 	seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)

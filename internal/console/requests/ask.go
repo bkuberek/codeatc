@@ -141,7 +141,7 @@ func (m *Module) limit(ctx context.Context, asker store.Session) error {
 		return nil
 	}
 	if m.noticeDue("limit|" + asker.LaneID) {
-		m.notifyOwner(ctx, fmt.Sprintf("Session %s (lane:%s) reached its limit of owner requests: %s.",
+		m.notifyOwner(ctx, asker.LaneID, fmt.Sprintf("Session %s (lane:%s) reached its limit of owner requests: %s.",
 			askerName(asker), asker.LaneID, refusal.Detail.Message))
 	}
 	return refusal

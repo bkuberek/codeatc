@@ -717,6 +717,9 @@ func TestQueuedCommandSubmissionFailureNotifiesRequester(t *testing.T) {
 	if r.noticesWith("submission was not confirmed") != 1 || r.noticesWith("may still be in the input of "+ref) != 1 {
 		t.Fatal("the owner received no failure notice")
 	}
+	if about := r.noticeAbout("may still be in the input of " + ref); about != worker.LaneID {
+		t.Errorf("the owner's failure notice is about %q, want the worker %s", about, worker.LaneID)
+	}
 	for _, typ := range []string{protocol.EventSessionCommandTyped, protocol.EventSessionCommandSent} {
 		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
 		if err != nil || len(events) != 0 {
@@ -758,6 +761,9 @@ func TestCommandSubmissionFailureReachesImmediateAndOwnLaneRequesters(t *testing
 	eventually(t, "own-lane failure notice to the owner", func() bool {
 		return r.noticesWith("asked for itself may have been typed") == 1 && r.noticesWith("use Clear input") == 1
 	})
+	if about := r.noticeAbout("asked for itself may have been typed"); about != coord.LaneID {
+		t.Errorf("the owner's notice of the coordinator's own command is about %q, want the coordinator %s", about, coord.LaneID)
+	}
 	for _, typ := range []string{protocol.EventSessionCommandTyped, protocol.EventSessionCommandSent} {
 		events, err := r.st.EventsOfType(t.Context(), typ, 0, 10)
 		if err != nil || len(events) != 0 {
@@ -915,6 +921,18 @@ func TestWaitingMessageNotifiesTheOwnerAndTheSender(t *testing.T) {
 	waits(first, true)
 	if r.noticesWith("A message ("+first.ID+")") != 1 || r.noticesWith("input holds unsent text") != 1 || r.noticesWith("secret plan") != 0 {
 		t.Fatal("the owner was not told why the message waits")
+	}
+	if about := r.noticeAbout("A message (" + first.ID + ")"); about != worker.LaneID {
+		t.Errorf("the owner's notice of the waiting message is about %q, want the session whose input waits %s", about, worker.LaneID)
+	}
+	notices, err := r.st.ListInbox(t.Context(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, notice := range notices {
+		if strings.Contains(notice.Body, "A message ("+first.ID+")") && notice.NoticeKind != store.NoticeInputWaiting {
+			t.Fatalf("waiting notice kind = %q", notice.NoticeKind)
+		}
 	}
 	if told := senderTold(first); told != 1 {
 		t.Fatalf("the sender was told %d times", told)

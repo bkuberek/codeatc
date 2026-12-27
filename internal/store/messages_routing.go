@@ -106,7 +106,7 @@ func (f MessageFilter) where(args *[]any) string {
 		conds = append(conds, "(m.to_lane_id = "+l+" OR (m.from_kind = 'session' AND m.from_id = "+l+"))")
 	}
 	if f.Unread {
-		conds = append(conds, "(m.to_lane_id IS NULL AND m.read_at IS NULL)")
+		conds = append(conds, "(m.to_lane_id IS NULL AND m.address = 'owner' AND m.read_at IS NULL)")
 	}
 	return strings.Join(conds, " AND ")
 }
@@ -136,16 +136,17 @@ func (q *Queries) ListThreadsFiltered(ctx context.Context, f MessageFilter, limi
 	return queryAll[ThreadSummary](ctx, q.db, `
 SELECT thread_id, count(*)::int AS messages, min(created_at) AS created_at, max(updated_at) AS last_at,
        (count(*) FILTER (WHERE state IN ('queued', 'at_worker') OR (state = 'handed_off' AND kind = 'instruction')))::int AS open,
-       (count(*) FILTER (WHERE to_lane_id IS NULL AND state = 'admitted' AND kind = 'instruction'
+       (count(*) FILTER (WHERE to_lane_id IS NULL AND address = 'owner' AND state = 'admitted' AND kind = 'instruction'
                            AND from_kind = 'session' AND (request_id IS NOT NULL
                              OR from_id IN (SELECT lane_id FROM sessions WHERE role = 'coordinator'))))::int AS awaiting,
-       (count(*) FILTER (WHERE to_lane_id IS NULL AND read_at IS NULL))::int AS unread
+       (count(*) FILTER (WHERE to_lane_id IS NULL AND address = 'owner' AND read_at IS NULL))::int AS unread
 FROM messages WHERE `+scope+` GROUP BY thread_id
 HAVING $1::bigint = 0 OR max(updated_at) < $1::bigint OR ($2::text <> '' AND max(updated_at) = $1::bigint AND thread_id < $2::text)
 ORDER BY max(updated_at) DESC, thread_id DESC LIMIT $3`, args...)
 }
 
-// ListInbox returns the owner's inbox (messages with no lane), newest first.
+// ListInbox returns the owner's inbox (messages addressed to owner), newest first. A reply to the console has no lane
+// either, and is no message of the inbox.
 func (q *Queries) ListInbox(ctx context.Context, limit int) ([]Message, error) {
 	return q.ListInboxFiltered(ctx, MessageFilter{}, limit, Cursor{})
 }
@@ -155,7 +156,7 @@ func (q *Queries) ListInbox(ctx context.Context, limit int) ([]Message, error) {
 func (q *Queries) ListInboxFiltered(ctx context.Context, f MessageFilter, limit int, after Cursor) ([]Message, error) {
 	args := []any{after.At, after.ID, clampLimit(limit)}
 	return queryAll[Message](ctx, q.db, `SELECT `+prefixed("m", messageCols)+` FROM messages m
-WHERE m.to_lane_id IS NULL AND `+f.where(&args)+`
+WHERE m.to_lane_id IS NULL AND m.address = 'owner' AND `+f.where(&args)+`
   AND ($1::bigint = 0 OR m.created_at < $1::bigint OR (m.created_at = $1::bigint AND m.id < $2::text))
 ORDER BY m.created_at DESC, m.id DESC LIMIT $3`, args...)
 }
@@ -163,7 +164,7 @@ ORDER BY m.created_at DESC, m.id DESC LIMIT $3`, args...)
 // CountInboxUnread counts the messages of the owner's inbox that the owner has not read: the badge of the inbox.
 func (q *Queries) CountInboxUnread(ctx context.Context) (int, error) {
 	var n int
-	err := q.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE to_lane_id IS NULL AND read_at IS NULL`).Scan(&n)
+	err := q.db.QueryRow(ctx, `SELECT count(*) FROM messages WHERE to_lane_id IS NULL AND address = 'owner' AND read_at IS NULL`).Scan(&n)
 	return n, mapErr(err)
 }
 
@@ -176,7 +177,7 @@ func (q *Queries) MarkInboxRead(ctx context.Context, ids []string, all bool) (in
 	var n int64
 	err := q.atomic(ctx, func(q *Queries) error {
 		tag, err := q.db.Exec(ctx, `UPDATE messages SET read_at = $1
-			WHERE to_lane_id IS NULL AND read_at IS NULL AND ($3::boolean OR id = ANY($2::text[]))`, q.nowMs(), ids, all)
+			WHERE to_lane_id IS NULL AND address = 'owner' AND read_at IS NULL AND ($3::boolean OR id = ANY($2::text[]))`, q.nowMs(), ids, all)
 		n = tag.RowsAffected()
 		return mapErr(err)
 	})
@@ -189,7 +190,7 @@ func (q *Queries) MarkInboxRead(ctx context.Context, ids []string, all bool) (in
 func (q *Queries) CountInboxAwaiting(ctx context.Context) (int, error) {
 	var n int
 	err := q.db.QueryRow(ctx, `SELECT count(*) FROM messages
-		WHERE to_lane_id IS NULL AND state = 'admitted' AND kind = 'instruction' AND from_kind = 'session'
+		WHERE to_lane_id IS NULL AND address = 'owner' AND state = 'admitted' AND kind = 'instruction' AND from_kind = 'session'
 		  AND (request_id IS NOT NULL OR from_id IN (SELECT lane_id FROM sessions WHERE role = 'coordinator'))`).Scan(&n)
 	return n, mapErr(err)
 }

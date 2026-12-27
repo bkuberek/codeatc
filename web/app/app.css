@@ -289,6 +289,7 @@ table.rows tr.proj-stripe > td:first-child { box-shadow: inset 4px 0 0 var(--pro
 .message header { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: baseline; }
 .message .body { white-space: pre-wrap; word-break: break-word; margin: 8px 0; font-size: 14px; }
 .message footer { margin-top: 6px; }
+.message footer .no-reply { flex: 1 1 14em; min-width: 0; }
 .message.unread { box-shadow: 0 0 0 1px var(--accent-line); }
 .message .pick { width: 20px; height: 20px; margin: 0 4px 0 0; align-self: center; flex: none; accent-color: var(--accent-line); }
 .message.selected { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent) 6%, var(--panel)); }
@@ -307,7 +308,7 @@ table.rows tr.proj-stripe > td:first-child { box-shadow: inset 4px 0 0 var(--pro
 .attach-chip { display: flex; align-items: center; gap: 8px; font-size: 13px; word-break: break-all; }
 .attach-chip .btn { margin-left: auto; }
 @media (max-width: 520px) { .thumb { width: 96px; height: 96px; } }
-.quote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line); color: var(--muted); white-space: pre-wrap; font-size: 13px; }
+.quote { margin: 8px 0; padding: 4px 12px; border-left: 3px solid var(--line); color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; }
 .failure-detail { margin: 4px 0 8px; padding: 6px 10px; border-left: 3px solid var(--line); color: var(--muted); font: 12px/1.35 var(--font-mono); white-space: pre-wrap; word-break: break-word; max-height: 12em; overflow: auto; }
 details > summary { cursor: pointer; color: var(--muted); font-size: 13px; padding: 4px 0; }
 

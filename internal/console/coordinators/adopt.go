@@ -322,7 +322,7 @@ func (m *Module) adoptedEnded(ctx context.Context, p store.Project, spec standin
 	m.hub.Poke()
 	m.log.Info("adopted standing session ended; not restarted", "project", p.Slug, "role", spec.slug(), "lane", s.LaneID)
 	if !stoppedByOwner(s) {
-		m.notifyOwner(ctx, spec.endedNotice(s))
+		m.notifyOwner(ctx, s.LaneID, spec.endedNotice(s))
 	}
 	return nil
 }

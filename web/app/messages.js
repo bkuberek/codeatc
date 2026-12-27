@@ -11,6 +11,7 @@
 
   var STATE_KIND = { queued: 'muted', at_worker: 'muted', handed_off: 'accent', admitted: 'ok', replied: 'ok', refused: 'bad', expired: 'dim' };
   var MAX_FILES = 5, MAX_BYTES = 10 * 1048576, PREVIEW_BYTES = 4 * 1048576;
+  var noticeRender = 0;
   var FILTER_KEYS = ['project', 'lane', 'unread'];
 
   function party(p) {
@@ -182,6 +183,33 @@
     }).then(function (res) { if (res) UI.toast('Reply sent.'); return res; });
   }
 
+  // noticeReplyDialog writes the owner's reply to a notice of the console. The console sends it to the session it names
+  // for the notice (to), with the notice quoted above the owner's text, since that session never saw the notice.
+  function noticeReplyDialog(m, to) {
+    var files = attachPicker();
+    var intro = h('div', null, h('blockquote', { class: 'quote' }, quoted(m.body, 400)),
+      h('p', { class: 'note', text: (m.notice_reply.note ? m.notice_reply.note + ' ' : '') + 'This goes to ' + party(to) + ' as a message from you, with the notice quoted above your text.' }));
+    return UI.form({
+      title: 'Reply to ' + party(to),
+      submit: 'Send',
+      intro: intro,
+      fields: [{ name: 'body', label: 'Your message', type: 'textarea', rows: 5, required: true }, attachField(files)],
+      onSubmit: function (v) { return sendWith(v.files, null, v.body, m.id, 'answer'); },
+    }).then(function (res) { if (res) UI.toast('Reply sent to ' + party(to) + '.'); return res; });
+  }
+
+  // noticeReplyNodes is the Reply of a notice of the console: a button when the console names a session for the reply,
+  // else a button that is off with the reason beside it, which a phone shows too.
+  function noticeReplyNodes(m, nr, settled) {
+    if (nr.to) {
+      return [UI.action('button', { class: 'btn small', type: 'button', text: 'Reply', title: 'Reply to ' + party(nr.to) + (m.notice_reply.note ? '. ' + m.notice_reply.note : ''),
+        onclick: function () { noticeReplyDialog(m, nr.to).then(function (r) { if (r) settled(); }); } })];
+    }
+    var reasonId = 'no-reply-' + m.id + '-' + (++noticeRender);
+    return [UI.action('button', { class: 'btn small', type: 'button', text: 'Reply', title: nr.why, disabled: true, 'aria-describedby': reasonId }),
+      h('span', { class: 'help no-reply', id: reasonId, text: nr.why })];
+  }
+
   // answerDialog writes one answer to several messages of one session. The console sends it as a reply to the newest,
   // with a first line that names them all, and every one of them stops waiting.
   function answerDialog(list) {
@@ -221,6 +249,7 @@
     var forOwner = m.to && m.to.kind === 'owner';
     var fresh = m.unread || (opts.fresh && opts.fresh[m.id]);
     var waits = Sel.awaiting(m);
+    var notice = opts.noReply ? null : Sel.noticeReply(m);
     var sel = waits ? opts.selection : null;
     var picked = !!(sel && sel.has(m.id));
     // settled drops a message the owner just answered or closed from the view's new ones, so its card loses the new
@@ -245,6 +274,7 @@
       m.reply ? h('p', { class: 'note', text: 'Reply: ' + Sel.replyText(m.reply) }) : null,
       h('footer', { class: 'btn-row wrap' },
         Sel.canReply(m) && !opts.noReply ? UI.action('button', { class: 'btn small', type: 'button', text: 'Reply', onclick: function () { replyDialog(m).then(function (r) { if (r) settled(); }); } }) : null,
+        notice ? noticeReplyNodes(m, notice, settled) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Mark answered', title: 'You answered it elsewhere, such as in the session\'s terminal', onclick: closeAs('answered') }) : null,
         waits ? h('button', { class: 'btn small', type: 'button', text: 'Dismiss', title: 'It needs no answer', onclick: closeAs('dismissed') }) : null,
         m.approval_pending ? UI.link('#/approvals', 'Decide in Approvals', 'btn small') : null,

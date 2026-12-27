@@ -104,7 +104,7 @@ func (m *Module) answerable(r *http.Request, ids []string) ([]store.Message, err
 	}
 	for _, msg := range found {
 		if msg.FromKind != store.FromSession {
-			return nil, protocol.Invalid("%s is a notice of the console, which nothing answers", msg.ID)
+			return nil, protocol.Invalid("%s is a notice of the console, which takes its own Reply, not an answer together", msg.ID)
 		}
 		if msg.FromID != found[0].FromID {
 			return nil, protocol.Invalid("the messages come from more than one session, and one answer goes to one session")

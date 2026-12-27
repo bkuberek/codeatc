@@ -89,7 +89,7 @@ type Message struct {
 	Envelope     int     `db:"envelope"`
 	Address      string  `db:"address"`
 	BroadcastID  *string `db:"broadcast_id"`
-	ToLaneID     *string `db:"to_lane_id"` // nil for the owner's inbox
+	ToLaneID     *string `db:"to_lane_id"` // nil for the owner's inbox (address owner) and the console (address console)
 	ToGeneration *int    `db:"to_generation"`
 	ThreadID     string  `db:"thread_id"`
 	FromKind     string  `db:"from_kind"`
@@ -114,18 +114,28 @@ type Message struct {
 	RequestID *string `db:"request_id"`
 	// ScheduleID is the schedule that sent the owner's message (schedules.md), nil for any other.
 	ScheduleID *string `db:"schedule_id"`
+	// AboutLaneID is the session a notice of the console to the owner is about, which decides where the owner's reply
+	// goes (messaging.md, "Replies to notices of the console"); nil for a notice about no session and any other message.
+	AboutLaneID *string `db:"about_lane_id"`
+	NoticeKind  string  `db:"notice_kind"`
 }
+
+// Notice kinds are written only by console code, not by senders.
+const (
+	NoticeAcknowledgement = "acknowledgement"
+	NoticeInputWaiting    = "input_waiting"
+)
 
 const messageCols = `id, envelope, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, reason,
-  reply, delivered_via, updated_at, read_at, request_id, schedule_id`
+  reply, delivered_via, updated_at, read_at, request_id, schedule_id, about_lane_id, notice_kind`
 
 // NewMessage is a message to store for one recipient.
 type NewMessage struct {
 	ID           string // client-generated ULID; generated when empty
 	Address      string // as the sender wrote it
 	BroadcastID  string // shared by the rows of one project broadcast
-	ToLaneID     string // empty for the owner's inbox
+	ToLaneID     string // empty for the owner's inbox and for the console
 	ToGeneration *int
 	ThreadID     string // the first message's ID; replies inherit it
 	FromKind     string
@@ -141,6 +151,8 @@ type NewMessage struct {
 	Actor        Actor  // for message.changed; defaults from the sender
 	RequestID    string // the owner request the message carries, answers or settles; empty for none
 	ScheduleID   string // the schedule that sends the owner's message; empty for none
+	NoticeKind   string // explicit console notice behavior; empty for ordinary notices
+	AboutLaneID  string // the session a notice of the console to the owner is about; empty for none
 }
 
 // CreateMessage stores a message for one recipient and writes message.changed.
@@ -214,13 +226,13 @@ func (q *Queries) createMessage(ctx context.Context, m NewMessage) (Message, boo
 	rows, err := q.db.Query(ctx, `
 INSERT INTO messages (id, address, broadcast_id, to_lane_id, to_generation, thread_id, from_kind, from_id,
   sender_seq, reply_to, kind, body, created_at, stale_at, expires_at, reply_by, traceparent, state, updated_at, request_id,
-  schedule_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20)
+  schedule_id, about_lane_id, notice_kind)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $13, $19, $20, $21, $22)
 ON CONFLICT DO NOTHING
 RETURNING `+messageCols,
 		id, m.Address, nullString(m.BroadcastID), nullString(m.ToLaneID), m.ToGeneration, thread, m.FromKind,
 		m.FromID, m.SenderSeq, nullString(m.ReplyTo), m.Kind, m.Body, now, stale, expires, m.ReplyBy,
-		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID))
+		nullString(m.Traceparent), state, nullString(m.RequestID), nullString(m.ScheduleID), nullString(m.AboutLaneID), m.NoticeKind)
 	if err != nil {
 		return Message{}, false, fmt.Errorf("store: create message: %w", mapErr(err))
 	}
@@ -313,7 +325,7 @@ func messageEventData(m Message) map[string]any {
 		"from_kind": m.FromKind, "from_id": m.FromID, "sender_seq": m.SenderSeq, "reply_to": m.ReplyTo,
 		"kind": m.Kind, "created_at": m.CreatedAt, "stale_at": m.StaleAt, "expires_at": m.ExpiresAt,
 		"reply_by": m.ReplyBy, "state": m.State, "reason": m.Reason, "delivered_via": m.DeliveredVia,
-		"updated_at": m.UpdatedAt, "request_id": m.RequestID, "schedule_id": m.ScheduleID,
+		"updated_at": m.UpdatedAt, "request_id": m.RequestID, "schedule_id": m.ScheduleID, "about_lane_id": m.AboutLaneID, "notice_kind": m.NoticeKind,
 	}
 }
 
