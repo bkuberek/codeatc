@@ -665,8 +665,14 @@
     function toggleComposer() { if (composer) closeComposer(); else openComposer(); }
 
     // broadcast opens the composer where the page shows it: in the radar's panel, or as a dialog over the list.
-    function broadcast() {
-      if (view === 'radar' && radar && loaded && !failure) { if (!composer) openComposer(); else closeComposer(true); return; }
+    // With from (the page's own Broadcast button) a second press closes the composer and keeps the focus on that button,
+    // whatever opened it; X and Escape send the focus back to the opener.
+    function broadcast(from) {
+      if (view === 'radar' && radar && loaded && !failure) {
+        if (!composer) openComposer();
+        else if (from) { closeComposer(); from.focus(); } else closeComposer(true);
+        return;
+      }
       root.LabBroadcast.dialog({ data: composerData });
     }
 
@@ -735,7 +741,7 @@
   function sessionsView(host) {
     var ctx = { machines: [], projects: [], projectsById: {} };
     var notices = h('div');
-    var broadcastButton = h('button', { class: 'btn', type: 'button', text: 'Broadcast', 'aria-pressed': 'false', onclick: function () { sessionsList.broadcast(); } });
+    var broadcastButton = h('button', { class: 'btn', type: 'button', text: 'Broadcast', 'aria-pressed': 'false', onclick: function () { sessionsList.broadcast(broadcastButton); } });
     var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); } });
     host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
       h('div', { class: 'page-head-actions' }, sessionsList.viewControls,

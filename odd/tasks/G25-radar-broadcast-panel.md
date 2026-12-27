@@ -26,3 +26,7 @@ Validation results:
 - `mise x golangci-lint@2.15.0 -- golangci-lint run --timeout 10m`: zero issues. The initial loaded lint run exceeded its default timeout.
 - `make hygiene`: passed with the private denylist.
 - Whole browser package with `-race`, SQLite and Postgres: both reached the 20-minute package timeout before completing, while running idle-worker settings and message-link tests respectively. These checks are incomplete.
+
+## Review fix
+
+A Codex review found that closing with the header button after opening from the radar's Message sessions control sent the focus to that control. The header button now passes itself to `broadcast`, which closes the composer and keeps the focus on it; X and Escape still return the focus to the opener. The browser test covers this cross-opener case and bounds the list by the viewport.
