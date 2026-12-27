@@ -51,22 +51,13 @@ func TestTheVersionShowsInTheApp(t *testing.T) {
 				defer cancel()
 				read := func(js string) string {
 					t.Helper()
-					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					out, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatalf("%s: %v", js, err)
 					}
 					return out
 				}
-				waitFor := func(js string) {
-					t.Helper()
-					deadline := time.Now().Add(20 * time.Second)
-					for read(`String(Boolean(`+js+`))`) != "true" {
-						if time.Now().After(deadline) {
-							t.Fatalf("waiting for %s", js)
-						}
-						time.Sleep(100 * time.Millisecond)
-					}
-				}
+				waitFor := bindPoll(ctx, t)
 				shoot := func(name string) {
 					if shots == "" {
 						return
@@ -104,7 +95,7 @@ func TestTheVersionShowsInTheApp(t *testing.T) {
 				shoot("machines")
 
 				if size.mobile {
-					if err := chromedp.Do(ctx, chromedp.Click(`.tab-item[aria-haspopup]`)); err != nil {
+					if err := chromedp.Do(ctx, clickButton(`.tab-item[aria-haspopup]`)); err != nil {
 						t.Fatal(err)
 					}
 					waitFor(`document.querySelector('.sheet-account a.version')`)

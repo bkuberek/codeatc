@@ -76,22 +76,22 @@ func TestRadarRolesAndProjectTeamColors(t *testing.T) {
       proto.arc=function(x,y,r,...args){if(main(this))__roleArcs.push({x,y,r});return arc.call(this,x,y,r,...args);};
       return 'ok';
     })()`)
-				p.read(`String(document.querySelector('[data-view="radar"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-view="radar"]')))`)
 				p.waitFor(`document.querySelectorAll('.radar-scope [role=option]').length===4`)
-				p.read(`(()=>{document.querySelector('.radar-toolbar-toggle').click();const details=document.querySelector('.radar-panel-toggle');if(details.getAttribute('aria-expanded')==='false')details.click();document.querySelector('[data-display="teams"]').click();document.querySelector('[data-sectors="projects"]').click();return 'ok';})()`)
+				p.read(`(()=>{__browserClick(document.querySelector('.radar-toolbar-toggle'));const details=document.querySelector('.radar-panel-toggle');if(details.getAttribute('aria-expanded')==='false')__browserClick(details);__browserClick(document.querySelector('[data-display="teams"]'));__browserClick(document.querySelector('[data-sectors="projects"]'));return 'ok';})()`)
 				p.waitFor(`__roleFrames.some(c=>c.text==='P') && __roleFrames.some(c=>c.text==='R') && __roleFrames.some(c=>c.text.includes('example-coordinator')) && __roleStrokes.some(s=>s.color==='#a855f7' && s.alpha===.22 && s.dash===0)`)
 				p.waitFor(`__roleArcs.some(a=>a.r===13) && __roleArcs.some(a=>a.r===17)`)
 				p.waitFor(`['Coordinator','Planner','Reviewer','Worker'].every(role=>[...document.querySelectorAll('.radar-scope [role=option]')].some(o=>o.textContent.includes(role)))`)
 				p.waitFor(`document.querySelector('.radar-legend').textContent.includes('Planner: P') && document.querySelector('.radar-legend').textContent.includes('Reviewer: R')`)
 				// The coordinator always has a label, even with ordinary titles disabled.
-				p.read(`String(document.querySelector('[data-display="titles"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-display="titles"]')))`)
 				p.waitFor(`__roleFrames.some(c=>c.text.includes('example-coordinator')) && !__roleFrames.some(c=>c.text.includes('example-planner')||c.text.includes('example-reviewer')||c.text.includes('example-worker'))`)
-				p.read(`String(document.querySelector('[data-display="titles"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-display="titles"]')))`)
 				p.waitFor(`__roleFrames.some(c=>c.text==='P') && __roleFrames.some(c=>c.text==='R')`)
-				p.read(`String(document.querySelector('.radar-toolbar-toggle').click())`)
+				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
 				p.shoot("roles-project-links")
-				p.read(`String([...document.querySelectorAll('.radar-item')].find(row=>row.textContent.includes('example-coordinator')).click())`)
+				p.read(`String(__browserClick([...document.querySelectorAll('.radar-item')].find(row=>row.textContent.includes('example-coordinator'))))`)
 				p.waitFor(`document.querySelector('.radar-card').textContent.includes('Coordinator')`)
 				p.shoot("coordinator-card")
 				p.read(`(()=>{const source=__roleData.blips.find(b=>b.roleInfo.coordinator),sectors=__roleData.sectors;

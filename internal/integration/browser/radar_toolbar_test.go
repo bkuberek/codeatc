@@ -70,30 +70,30 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 					}
 					p.navigate(url)
 					p.waitFor(`document.querySelector('` + mode + `')`)
-					p.read(`String(document.querySelector('` + mode + `').click())`)
+					p.read(`String(__browserClick(document.querySelector('` + mode + `')))`)
 					p.waitFor(`document.querySelector('.radar-scope [role=option]')`)
 					for _, full := range []bool{false, true} {
 						state := "normal"
 						if full {
 							state = "full"
-							p.read(`String(document.querySelector('.radar-full').click())`)
+							p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 							p.waitFor(`document.querySelector('.radar-max')`)
 						}
 						p.waitFor(controlsOnScope)
 						p.waitFor(scopeReclaimsControlRow)
 						p.shoot(page + "-" + state + "-collapsed")
-						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')panel.click();
-       const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')toolbar.click();
+						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
+       const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
 						p.waitFor(toolbarClearOfCaption)
 						p.shoot(page + "-" + state)
 						// Closing or reopening filters leaves the square unchanged and the caption clear.
-						p.read(`window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width; document.querySelector('.radar-toolbar-toggle').click(); 'ok'`)
+						p.read(`window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width; __browserClick(document.querySelector('.radar-toolbar-toggle')); 'ok'`)
 						p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
-						p.read(`String(document.querySelector('.radar-toolbar-toggle').click())`)
+						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 						p.waitFor(toolbarClearOfCaption)
 					}
-					p.read(`String(document.querySelector('.radar-full').click())`)
+					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)
 				}
 				if errs := p.errs(); len(errs) > 0 {

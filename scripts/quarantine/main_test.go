@@ -271,3 +271,14 @@ func TestWorkflowKeepsQuarantineNonRequiredAndLedgerRecognizesIt(t *testing.T) {
 		t.Fatal("ledger misses quarantine")
 	}
 }
+
+func TestRequiredCombinesShardAndQuarantineSkips(t *testing.T) {
+	for _, flags := range [][]string{{"-skip", "^(TestTwo)$"}, {"-skip=^(TestTwo)$"}} {
+		var calls [][]string
+		r := recordingRunner(t, &calls)
+		command := append([]string{"go", "test", "-run", "^Test"}, flags...)
+		_, err := r.required([]entry{{browser, "TestOne", "123"}}, command, []string{"./" + browser})
+		equal(t, err, nil)
+		equal(t, calls, [][]string{{"go", "test", "-run", "^Test", "-skip", "^(TestTwo)$|^(TestOne)$", "./" + browser}})
+	}
+}

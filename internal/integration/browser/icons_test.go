@@ -54,16 +54,11 @@ func TestConsoleIconActions(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			shot := func(name string) {
 				t.Helper()
 				if dir := os.Getenv(EnvShots); dir != "" {
@@ -101,14 +96,14 @@ func TestConsoleIconActions(t *testing.T) {
 				if page.name == "repositories" || page.name == "folders" {
 					wait(`document.querySelector('.settings-nav [aria-current]')?.dataset.section === '` + page.name + `'`)
 				}
-				ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Array.from(document.querySelectorAll('.icon-btn')).every(b => b.getAttribute('aria-label') && b.title && b.querySelector('svg[aria-hidden="true"] > *') && !b.textContent.trim() && (!b.getClientRects().length || (b.getBoundingClientRect().width >= (matchMedia('(pointer: coarse)').matches ? 44 : 38) && b.getBoundingClientRect().height >= (matchMedia('(pointer: coarse)').matches ? 44 : 38)))) && document.documentElement.scrollWidth <= innerWidth`))
+				ok, err := chromedp.Run(ctx, evaluate[bool](`Array.from(document.querySelectorAll('.icon-btn')).every(b => b.getAttribute('aria-label') && b.title && b.querySelector('svg[aria-hidden="true"] > *') && !b.textContent.trim() && (!b.getClientRects().length || (b.getBoundingClientRect().width >= (matchMedia('(pointer: coarse)').matches ? 44 : 38) && b.getBoundingClientRect().height >= (matchMedia('(pointer: coarse)').matches ? 44 : 38)))) && document.documentElement.scrollWidth <= innerWidth`))
 				if err != nil || !ok {
 					t.Fatalf("%s: icon names, drawings, target sizes, or overflow: %v, %v", page.name, ok, err)
 				}
 				if page.name == "project" {
 					wait(`!!document.querySelector('.icon-btn[aria-label="Pause"] svg.icon-pause path[d="M9 5v14M15 5v14"]')`)
 					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
-					clean, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('main .error')`))
+					clean, err := chromedp.Run(ctx, evaluate[bool](`!document.querySelector('main .error')`))
 					if err != nil || !clean {
 						var missing []string
 						for _, request := range w.rec.since(0) {
@@ -124,20 +119,20 @@ func TestConsoleIconActions(t *testing.T) {
 					wait(`!!document.querySelector('#settings-general')`)
 					eval(`location.hash = '` + project + `'`)
 					wait(`!!document.querySelector('.icon-btn[aria-label="Stop workers"]')`)
-					eval(`document.querySelector('.icon-btn[aria-label="Stop workers"]').click()`)
+					eval(`__browserClick(document.querySelector('.icon-btn[aria-label="Stop workers"]'))`)
 					wait(`!!document.querySelector('dialog.modal[open] button[type="submit"].danger')`)
 					eval(`document.querySelector('dialog.modal').close(); document.querySelector('.stats-panel').scrollIntoView({block:'start'})`)
 					wait(`!!document.querySelector('.icon-btn[aria-label="Edit repositories"]') && !!document.querySelector('.icon-btn[aria-label="Edit folders"]') && document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications') && !document.querySelector('main .error') && !document.querySelector('.stats-loading')`)
 					eval(`window.scrollTo(0,0)`)
 				}
 				if page.name == "repositories" {
-					eval(`document.querySelector('#settings-repositories .icon-btn[aria-label="Edit"]').click()`)
+					eval(`__browserClick(document.querySelector('#settings-repositories .icon-btn[aria-label="Edit"]'))`)
 					wait(`!!document.querySelector('dialog.modal form [name="repo_url"]')`)
 					eval(`document.querySelector('dialog.modal').close()`)
 				}
 				shot(page.name)
 				if page.name == "sessions" {
-					eval(`document.querySelector('table.rows td.main a[href^="#/sessions/"]').click()`)
+					eval(`__browserClick(document.querySelector('table.rows td.main a[href^="#/sessions/"]'))`)
 					wait(`!!document.querySelector('.page-head .icon-btn[aria-label="Rename"]')`)
 					shot("session")
 				}

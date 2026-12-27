@@ -63,16 +63,11 @@ func TestGitHubSettingsAndWorkInBrowser(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			shot := func(part string) {
 				t.Helper()
 				dir := os.Getenv(EnvShots)
@@ -97,10 +92,10 @@ func TestGitHubSettingsAndWorkInBrowser(t *testing.T) {
 			}
 			wait(`document.querySelector('[aria-label="Tracker"]')?.value==='github' && !!document.querySelector('.tracker-github')`)
 			wait(`document.querySelector('[aria-label="GitHub repository or project"]').value==='example/repo' && document.querySelector('[aria-label="GitHub project"]').value==='orgs/example/projects/1'`)
-			eval(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Test connection').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Test connection'))`)
 			wait(`document.querySelector('.tracker-test')?.textContent.includes('5 items') && document.querySelector('.tracker-test')?.textContent.includes('Unused')`)
-			eval(`Array.from(document.querySelectorAll('.tracker-seen li')).find(li=>li.textContent.startsWith('Unused')).querySelector('button').click()`)
-			eval(`var row=Array.from(document.querySelectorAll('.tracker-map-row')).find(r=>r.querySelector('input').value==='unused');var category=row.querySelector('select');category.value='backlog';category.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.tracker-seen li')).find(li=>li.textContent.startsWith('Unused')).querySelector('button'))`)
+			eval(`var row=Array.from(document.querySelectorAll('.tracker-map-row')).find(r=>r.querySelector('input').value==='unused');var category=row.querySelector('select');category.value='backlog';category.dispatchEvent(new Event('change',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && Array.from(document.querySelectorAll('.tracker-map-row')).some(r=>r.querySelector('input').value==='unused' && r.querySelector('select').value==='backlog')`)
 			saved, err := w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil {

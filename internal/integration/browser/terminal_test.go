@@ -154,7 +154,7 @@ func (p *terminalPage) navigate(url string) {
 
 func (p *terminalPage) read(js string) string {
 	p.t.Helper()
-	out, err := chromedp.Run(p.ctx, chromedp.Evaluate[string](js))
+	out, err := chromedp.Run(p.ctx, evaluate[string](js))
 	if err != nil {
 		p.t.Fatalf("%s: %v", js, err)
 	}
@@ -163,13 +163,7 @@ func (p *terminalPage) read(js string) string {
 
 func (p *terminalPage) waitFor(js string) {
 	p.t.Helper()
-	deadline := time.Now().Add(20 * time.Second)
-	for p.read(`String(Boolean(`+js+`))`) != "true" {
-		if time.Now().After(deadline) {
-			p.t.Fatalf("waiting for %s", js)
-		}
-		time.Sleep(100 * time.Millisecond)
-	}
+	checkPoll(p.ctx, p.t, js)
 }
 
 func (p *terminalPage) shoot(name string) {

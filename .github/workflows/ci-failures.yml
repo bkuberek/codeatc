@@ -125,7 +125,7 @@ jobs:
             job_id=$(jq -r '.id' <<<"$job")
             job_name=$(jq -r '.name' <<<"$job")
             [[ $job_id =~ ^[0-9]{1,20}$ ]] || continue
-            if ! [[ $job_name =~ ^(unit|system|browser|quarantine)\ \((no database|sqlite|postgres)\)$ ]]; then
+            if ! [[ $job_name =~ ^(unit|system|browser|quarantine)\ \((no database|sqlite|postgres)(,\ shard\ [12])?\)$ ]]; then
               if [[ $job_name =~ ^[a-z-]{1,40}$ ]]; then
                 summary "- \`$job_name\` failed; it is not a test job."
               else
@@ -135,9 +135,15 @@ jobs:
             fi
             group=${BASH_REMATCH[1]}
             backend=${BASH_REMATCH[2]}
+            shard=${BASH_REMATCH[3]}
+            if [[ -n $shard && $group != browser ]]; then
+              continue
+            fi
             database=$backend
             [[ $backend == "no database" ]] && database=none
-            artifact="go-test-json-$group-$database-attempt-$RUN_ATTEMPT"
+            suffix=""
+            [[ -n $shard ]] && suffix="-shard-${shard##* }"
+            artifact="go-test-json-$group-$database$suffix-attempt-$RUN_ATTEMPT"
             found=$(jq -c --arg name "$artifact" 'first(.[] | select(.name == $name and (.expired | not))) // empty' artifacts.json)
             if [[ -z $found ]]; then
               summary "- \`$job_name\` failed without a test report (\`$artifact\`)."

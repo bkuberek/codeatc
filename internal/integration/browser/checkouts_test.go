@@ -189,22 +189,13 @@ func TestTheCheckoutsInABrowser(t *testing.T) {
 				defer cancel()
 				read := func(js string) string {
 					t.Helper()
-					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					out, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatalf("%s: %v", js, err)
 					}
 					return out
 				}
-				waitFor := func(js string) {
-					t.Helper()
-					deadline := time.Now().Add(30 * time.Second)
-					for read(`String(Boolean(`+js+`))`) != "true" {
-						if time.Now().After(deadline) {
-							t.Fatalf("waiting for %s; the page: %q", js, read(`document.body.innerText.slice(0, 4000)`))
-						}
-						time.Sleep(50 * time.Millisecond)
-					}
-				}
+				waitFor := bindPoll(ctx, t)
 				shot := func(step string) {
 					t.Helper()
 					if shots == "" {
@@ -256,26 +247,11 @@ func TestTheCheckoutsInABrowser(t *testing.T) {
 				}
 				shot("settings")
 
-				// Clone here: atcd's handler clones the bare remote into beta's path, and the row says so. The trusted
-				// click waits until the button is centred and is what the page hits at its centre (no sticky bar over
-				// it, no scroll under way), and is pressed again only while the page shows no clone yet.
+				// Resolve and activate the current ready button once; a live
+				// checkout refresh cannot invalidate a cached protocol node.
 				const cloneButton = `button[aria-label="Clone here on beta"]`
-				hit := `(b => { if (!b || b.disabled) return false; const r = b.getBoundingClientRect();
-					return r.width > 0 && document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2) === b; })(document.querySelector('` + cloneButton + `'))`
-				started := `!document.querySelector('` + cloneButton + `') || document.querySelector('` + cloneButton + `').disabled ||
-					[...document.querySelectorAll('.checkout-clone')].some(e => e.textContent !== '')`
-				deadline := time.Now().Add(30 * time.Second)
-				for read(`String(Boolean(`+started+`))`) != "true" {
-					if time.Now().After(deadline) {
-						t.Fatal("Clone here never took the click")
-					}
-					read(`(b => { if (b) b.scrollIntoView({block: 'center'}); return ''; })(document.querySelector('` + cloneButton + `'))`)
-					if read(`String(Boolean(`+hit+`))`) == "true" {
-						if err := chromedp.Do(ctx, chromedp.Click(cloneButton)); err != nil {
-							t.Fatal(err)
-						}
-					}
-					time.Sleep(100 * time.Millisecond)
+				if err := chromedp.Do(ctx, clickButton(cloneButton)); err != nil {
+					t.Fatal(err)
 				}
 				waitFor(`[...document.querySelectorAll('.checkout-clone')].some(e => e.textContent === 'Cloned.')`)
 				if got := read(`String(document.querySelectorAll('button[aria-label^="Clone here"]').length)`); got != "0" {

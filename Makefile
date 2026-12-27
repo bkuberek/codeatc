@@ -40,8 +40,25 @@ test-group:
 		echo "$(GROUP) ($(DATABASE)):" $$pkgs && $(TESTREPORT) go run ./scripts/quarantine required $$pkgs -- $(GOTEST) -race -timeout 20m
 
 # The browser tests, behind the build tag browser (CONTRIBUTING.md, "Browser tests").
+# A stable name hash balances the discovered inventory without moving existing tests when a test is added.
+BROWSER_SHARD ?=
+
 test-browser:
-	$(TESTREPORT) go run ./scripts/quarantine required ./internal/integration/browser/ -- $(GOTEST) -race -timeout 20m -tags browser
+	@if [ -z "$(BROWSER_SHARD)" ]; then \
+		$(TESTREPORT) go run ./scripts/quarantine required ./internal/integration/browser/ -- $(GOTEST) -race -timeout 20m -tags browser; \
+	else \
+		case "$(BROWSER_SHARD)" in 1|2) ;; *) echo 'BROWSER_SHARD must be 1 or 2' >&2; exit 2 ;; esac; \
+		names=$$(go test -race -tags browser ./internal/integration/browser/ -list '^Test' | \
+			awk '/^Test/ { score=0; \
+				for (i=1;i<=length($$0);i++) score=(score*33+index("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_",substr($$0,i,1)))%65521; \
+				if (score%2 == 1) { printf "%s%s", sep, $$0; sep="|" } }'); \
+		test -n "$$names" || exit 1; \
+		if [ "$(BROWSER_SHARD)" = 1 ]; then \
+			$(TESTREPORT) go run ./scripts/quarantine required ./internal/integration/browser/ -- $(GOTEST) -race -timeout 20m -tags browser -skip "^($$names)$$"; \
+		else \
+			$(TESTREPORT) go run ./scripts/quarantine required ./internal/integration/browser/ -- $(GOTEST) -race -timeout 20m -tags browser -run "^($$names)$$"; \
+		fi; \
+	fi
 
 QUARANTINE_BACKEND ?= sqlite
 

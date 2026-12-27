@@ -69,22 +69,14 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				c, cancel := context.WithTimeout(ctx, 15*time.Second)
-				defer cancel()
-				if err := waitPredicate(c, js, 15*time.Second); err != nil {
-					body, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body.innerText`))
-					t.Fatalf("wait %s: %v\n%s", js, err, body)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			click := func(text string) {
 				t.Helper()
-				eval(`Array.from((document.querySelector('dialog[open]')||document).querySelectorAll('button')).find(b=>b.textContent.trim()===` + jsString(text) + `).click()`)
+				eval(`__browserClick(Array.from((document.querySelector('dialog[open]')||document).querySelectorAll('button')).find(b=>b.textContent.trim()===` + jsString(text) + `))`)
 			}
 			change := func(name, value string) {
 				t.Helper()
@@ -99,7 +91,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
 					t.Fatal(err)
 				}
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.getAnimations().every(a=>a.playState!=='running')`)); err != nil {
+				if err := chromedp.Do(ctx, poll(`document.getAnimations().every(a=>a.playState!=='running')`)); err != nil {
 					t.Fatal(err)
 				}
 				png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())
@@ -127,7 +119,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			click("Start a new coordinator")
 			wait(`document.querySelector('dialog [name="directory"]')?.placeholder==='/srv/example'`)
 			wait(`document.querySelector('dialog [name="effort"]')?.value==='ultra'`)
-			if required, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.querySelector('dialog [name="directory"]').required`)); err != nil || required {
+			if required, err := chromedp.Run(ctx, evaluate[bool](`document.querySelector('dialog [name="directory"]').required`)); err != nil || required {
 				t.Fatalf("directory required: %v %v", required, err)
 			}
 			change("provider", "claude")
@@ -221,7 +213,7 @@ func TestLaunchEffortAndCoordinatorDirectoryInBrowser(t *testing.T) {
 			click("Cancel")
 			wait(`!document.querySelector('dialog')`)
 			// Existing role edit uses the same controls.
-			eval(`Array.from(document.querySelectorAll('.role-card button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Edit')?.click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.role-card button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Edit'),true)`)
 			wait(`document.querySelector('dialog [name="effort"]')`)
 			change("provider", "codex")
 			wait(`Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='ultra') && !Array.from(document.querySelector('dialog [name="effort"]').options).some(o=>o.value==='persistent')`)

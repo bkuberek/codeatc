@@ -12,7 +12,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
@@ -135,35 +134,21 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			wait := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
-					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
-					mu.Lock()
-					t.Fatalf("waiting for %s: %v\npage: %s\nerrors: %q", sel, err, text, errs)
-				}
+				checkPoll(ctx, t, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0 && getComputedStyle(document.querySelector(`+jsString(sel)+`)).visibility !== 'hidden'`)
 			}
 			gone := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitNotPresent(chromedp.CSS(sel))); err != nil {
-					t.Fatalf("waiting for %s to go: %v", sel, err)
-				}
+				checkPoll(ctx, t, `!document.querySelector(`+jsString(sel)+`)`)
 			}
 			settle := func() {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.Poll[chromedp.Void](`document.getAnimations().every(function (a) { return a.playState !== 'running'; })`)); err != nil {
-					t.Fatal(err)
-				}
+				checkPoll(ctx, t, `document.getAnimations().every(a => a.playState !== "running" || a.effect?.getComputedTiming().iterations === Infinity)`)
 			}
 			shot := func(name string) {
 				t.Helper()
@@ -188,7 +173,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			}
 			click := func(scope, text string) {
 				t.Helper()
-				eval(`(function(){ var b = [].filter.call(document.querySelectorAll(` + jsString(scope+" button") + `), function (b) { return (b.getAttribute('aria-label') || b.textContent) === ` + jsString(text) + `; })[0]; b.scrollIntoView({block: 'center'}); b.click(); })()`)
+				eval(`(function(){ var b = [].filter.call(document.querySelectorAll(` + jsString(scope+" button") + `), function (b) { return (b.getAttribute('aria-label') || b.textContent) === ` + jsString(text) + `; })[0]; b.scrollIntoView({block: 'center'}); __browserClick(b); })()`)
 			}
 
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID)); err != nil {
@@ -202,7 +187,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 				Sideways bool     `json:"sideways"`
 				Narrow   bool     `json:"narrow"`
 			}
-			got, err := chromedp.Run(ctx, chromedp.Evaluate[panel](`(function(){
+			got, err := chromedp.Run(ctx, evaluate[panel](`(function(){
 				function texts(sel) { return [].map.call(document.querySelectorAll(sel), function (n) { return (n.getAttribute('aria-label') || n.textContent).trim().replace(/\s+/g, ' '); }); }
 				var se = document.scrollingElement;
 				var cards = document.querySelectorAll('.role-card');
@@ -228,10 +213,10 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			click(".roles-panel .panel-head", "Add role")
 			wait("dialog.modal form")
 			eval(`(function(){ var s = document.querySelector('dialog.modal [name="template"]'); s.value = 'manager'; })()`)
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			wait(`dialog.modal [name="manages"]`)
 			eval(`(function(){ var d = document.querySelector('dialog.modal'); var n = d.querySelector('[name="slug"]'); n.value = ` + jsString(slug) + `; })()`)
-			choice, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var s=document.querySelector('dialog.modal [name="machine"]'); return s.options[0].value === '' && s.options[1].value === 'choose' && s.options[1].textContent === 'Coordinator chooses'; })()`))
+			choice, err := chromedp.Run(ctx, evaluate[bool](`(function(){ var s=document.querySelector('dialog.modal [name="machine"]'); return s.options[0].value === '' && s.options[1].value === 'choose' && s.options[1].textContent === 'Coordinator chooses'; })()`))
 			if err != nil || !choice {
 				t.Fatalf("machine choices = %v, %v", choice, err)
 			}
@@ -239,7 +224,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			shot("dialog")
 			eval(`document.querySelector('dialog.modal [name="machine"]').scrollIntoView({block:"center"})`)
 			shot("machine-choice")
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			wait(`.role-card[data-role="` + slug + `"]`)
 			role, err := w.st.FindRole(t.Context(), w.project.ID, slug)
 			if err != nil || role.HomeKind != protocol.HomeFolder || role.Mode != protocol.ModeDirectory || role.Lifecycle != protocol.LifecycleStanding || role.MachineChoice != "choose" || role.MachineID != nil {
@@ -254,66 +239,56 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			click(`.role-card[data-role="`+slug+`"]`, "Edit")
 			wait("dialog.modal form")
 			eval(`(function(){ var n = document.querySelector('dialog.modal [name="description"]'); n.value = 'Keeps the data folder committed.'; })()`)
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			gone("dialog.modal")
-			wctx, cancelWait := context.WithTimeout(ctx, 10*time.Second)
-			if err := chromedp.Do(wctx, chromedp.Poll[chromedp.Void](`(function(){ var c = document.querySelector('.role-card[data-role="`+slug+`"]'); return !!c && c.textContent.indexOf('Keeps the data folder committed.') >= 0; })()`)); err != nil {
-				cancelWait()
+			if err := chromedp.Do(ctx, poll(`(function(){ var c = document.querySelector('.role-card[data-role="`+slug+`"]'); return !!c && c.textContent.indexOf('Keeps the data folder committed.') >= 0; })()`)); err != nil {
 				t.Fatalf("the edit did not show: %v", err)
 			}
-			cancelWait()
 
 			// Provider choice is editable on a phone as well as a desk, and only on-demand roles show delegation.
 			click(`.role-card[data-role="`+slug+`"]`, "Edit")
 			wait(`dialog.modal [name="provider"]`)
-			hidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`!document.querySelector('dialog.modal [name="provider"] option[value="coordinator"]')`))
+			hidden, err := chromedp.Run(ctx, evaluate[bool](`!document.querySelector('dialog.modal [name="provider"] option[value="coordinator"]')`))
 			if err != nil || !hidden {
 				t.Fatalf("a standing role offers Coordinator chooses: %v %v", hidden, err)
 			}
 			eval(`(function(){ var d = document.querySelector('dialog.modal'); var lifecycle = d.querySelector('[name="lifecycle"]'); lifecycle.value = 'on_demand'; lifecycle.dispatchEvent(new Event('change')); var p = d.querySelector('[name="provider"]'); p.value = 'coordinator'; p.dispatchEvent(new Event('change')); })()`)
 			func() {
-				pctx, cancelPoll := context.WithTimeout(ctx, 10*time.Second)
-				defer cancelPoll()
-				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](`!!document.querySelector('dialog.modal [name="provider"] option[value="coordinator"]')`)); err != nil {
+				if err := chromedp.Do(ctx, poll(`!!document.querySelector('dialog.modal [name="provider"] option[value="coordinator"]')`)); err != nil {
 					t.Fatalf("waiting for !!document.querySelector('dialog.modal [name=\"provider\"] option[value=\"coordinator\"]'): %v", err)
 				}
 			}()
-			modelHidden, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var m = document.querySelector('dialog.modal [name="model"]'); var f = m.closest('.field'); return m.getClientRects().length === 0 && (!f || f.getClientRects().length === 0); })()`))
+			modelHidden, err := chromedp.Run(ctx, evaluate[bool](`(function(){ var m = document.querySelector('dialog.modal [name="model"]'); var f = m.closest('.field'); return m.getClientRects().length === 0 && (!f || f.getClientRects().length === 0); })()`))
 			if err != nil || !modelHidden {
 				t.Fatalf("the model field shows under Coordinator chooses: %v %v", modelHidden, err)
 			}
 			eval(`document.querySelector('dialog.modal [name="provider"]').scrollIntoView({block: 'center'})`)
-			narrowChoice, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var d = document.querySelector('dialog.modal'); return d.scrollWidth <= d.clientWidth + 1; })()`))
+			narrowChoice, err := chromedp.Run(ctx, evaluate[bool](`(function(){ var d = document.querySelector('dialog.modal'); return d.scrollWidth <= d.clientWidth + 1; })()`))
 			if err != nil || !narrowChoice {
 				t.Fatalf("role dialog overflows: %v %v", narrowChoice, err)
 			}
 			shot("provider-choice")
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			gone("dialog.modal")
-			choiceCtx, cancelChoice := context.WithTimeout(ctx, 10*time.Second)
-			if err := chromedp.Do(choiceCtx, chromedp.Poll[chromedp.Void](`document.querySelector('.role-card[data-role="`+slug+`"]').textContent.includes('The coordinator chooses the provider and model')`)); err != nil {
-				cancelChoice()
+			if err := chromedp.Do(ctx, poll(`document.querySelector('.role-card[data-role="`+slug+`"]').textContent.includes('The coordinator chooses the provider and model')`)); err != nil {
 				t.Fatal(err)
 			}
-			cancelChoice()
 			role, err = w.st.FindRole(t.Context(), w.project.ID, slug)
 			if err != nil || !role.CoordinatorChooses || role.Provider != "other" || role.Model != "" {
 				t.Fatalf("provider choice = %+v %v", role, err)
 			}
 			click(`.role-card[data-role="`+slug+`"]`, "Edit")
 			func() {
-				pctx, cancelPoll := context.WithTimeout(ctx, 10*time.Second)
-				defer cancelPoll()
-				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](`document.querySelector('dialog.modal [name="provider"]') && document.querySelector('dialog.modal [name="provider"]').value === 'coordinator'`)); err != nil {
+				if err := chromedp.Do(ctx, poll(`document.querySelector('dialog.modal [name="provider"]') && document.querySelector('dialog.modal [name="provider"]').value === 'coordinator'`)); err != nil {
 					t.Fatalf("waiting for document.querySelector('dialog.modal [name=\"provider\"]') && document.querySelector('dialog.modal [name=\"provider\"]').value === 'coordinator': %v", err)
 				}
 			}()
 			eval(`(function(){ var s = document.querySelector('dialog.modal [name="lifecycle"]'); s.value = 'standing'; s.dispatchEvent(new Event('change')); })()`)
-			hidden, err = chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){ var p = document.querySelector('dialog.modal [name="provider"]'); return !p.querySelector('option[value="coordinator"]') && p.value === 'claude' && document.querySelector('dialog.modal [name="model"]').getClientRects().length > 0; })()`))
+			hidden, err = chromedp.Run(ctx, evaluate[bool](`(function(){ var p = document.querySelector('dialog.modal [name="provider"]'); return !p.querySelector('option[value="coordinator"]') && p.value === 'claude' && document.querySelector('dialog.modal [name="model"]').getClientRects().length > 0; })()`))
 			if err != nil || !hidden {
 				t.Fatalf("standing did not clear Coordinator chooses: %v %v", hidden, err)
 			}
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			gone("dialog.modal")
 			role, err = w.st.FindRole(t.Context(), w.project.ID, slug)
 			if err != nil || role.CoordinatorChooses || !role.Standing() {
@@ -323,7 +298,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			// The launch dialog of the reviewer offers the sessions it may serve.
 			click(`.role-card[data-role="reviewer"]`, "Launch")
 			wait(`dialog.modal [name="for_lane"]`)
-			options, err := chromedp.Run(ctx, chromedp.Evaluate[[]string](`[].map.call(document.querySelectorAll('dialog.modal [name="for_lane"] option'), function (o) { return o.textContent; })`))
+			options, err := chromedp.Run(ctx, evaluate[[]string](`[].map.call(document.querySelectorAll('dialog.modal [name="for_lane"] option'), function (o) { return o.textContent; })`))
 			if err != nil || len(options) < 3 {
 				t.Errorf("for_lane options = %q, %v", options, err)
 			}
@@ -334,7 +309,7 @@ func TestTheRolesPanelInABrowser(t *testing.T) {
 			// Delete the new role.
 			click(`.role-card[data-role="`+slug+`"]`, "Delete")
 			wait("dialog.modal form")
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			gone(`.role-card[data-role="` + slug + `"]`)
 
 			mu.Lock()

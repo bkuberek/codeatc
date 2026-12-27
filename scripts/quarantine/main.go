@@ -321,7 +321,21 @@ func (r runner) required(rows []entry, command, pkgs []string) (int, error) {
 	for _, group := range groups {
 		args := slices.Clone(command)
 		if group.skip != "" {
-			args = append(args, "-skip", group.skip)
+			var skip []string
+			var filtered []string
+			for i := 0; i < len(args); i++ {
+				switch {
+				case args[i] == "-skip" && i+1 < len(args):
+					i++
+					skip = append(skip, args[i])
+				case strings.HasPrefix(args[i], "-skip="):
+					skip = append(skip, strings.TrimPrefix(args[i], "-skip="))
+				default:
+					filtered = append(filtered, args[i])
+				}
+			}
+			skip = append(skip, group.skip)
+			args = append(filtered, "-skip", strings.Join(skip, "|"))
 		}
 		code, err := r.call(append(args, group.pkgs...))
 		if err != nil {

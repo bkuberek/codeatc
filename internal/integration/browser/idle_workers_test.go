@@ -41,20 +41,15 @@ func TestProjectIdleWorkerSettings(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			wait(`!!document.querySelector('[name="stop_idle_workers_after_minutes"]') && document.querySelector('.settings-nav [aria-current]')?.dataset.section==='limits'`)
 			wait(`document.querySelector('[name="stop_idle_workers_after_minutes"]').value==='30'`)
 			for _, value := range []string{"45", "0"} {
-				eval(`var input=document.querySelector('[name="stop_idle_workers_after_minutes"]');input.value='` + value + `';input.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+				eval(`var input=document.querySelector('[name="stop_idle_workers_after_minutes"]');input.value='` + value + `';input.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 				wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="stop_idle_workers_after_minutes"]').value==='` + value + `'`)
 				saved, err := w.st.GetProject(t.Context(), w.project.ID)
 				if err != nil || saved.StopIdleWorkersAfterMinutes != map[string]int{"45": 45, "0": 0}[value] {

@@ -5,9 +5,12 @@ package browser
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,24 +20,73 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// waitPredicate starts a fresh poll after navigation replaces its execution
-// context. The same deadline covers every attempt.
-func waitPredicate(ctx context.Context, expression string, timeout time.Duration) error {
-	ctx, cancel := context.WithTimeout(ctx, timeout)
-	defer cancel()
-	for {
-		err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](expression, chromedp.WithPollingTimeout(0)))
-		if !navigationContextError(err) {
-			return err
+var pollSequence atomic.Uint64
+
+// poll waits for an app signal, when supplied, before the DOM predicate. One
+// guard covers both phases and every execution-context replacement.
+func poll(expression string, signals ...string) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(parent context.Context, _ *chromedp.Target) error {
+		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
+		defer cancel()
+		key := fmt.Sprintf("poll%d", pollSequence.Add(1))
+		conditions := append(append([]string{}, signals...), expression)
+		for phase := 0; phase < len(conditions); {
+			condition := conditions[phase]
+			// Retain the value and exception in the page, so a failure explains what
+			// happened without evaluating a potentially side-effecting predicate twice.
+			script := `(() => { ` + buttonRuntimeJS + ` const state = (window.__browserPollValues ||= {})["` + key + `"] ||= {}; if (state.done) return true; try { const value = (` + condition + `); state.last = String(value); return Boolean(value); } catch (error) { state.last = String(error); throw error; } })()`
+			attempt, stopAttempt := context.WithCancel(ctx)
+			var navigated atomic.Bool
+			if err := chromedp.Listen(attempt, func(event any) {
+				if event, ok := event.(*page.EventFrameNavigated); ok && event.Frame.ParentID == "" {
+					navigated.Store(true)
+					stopAttempt()
+				}
+			}); err != nil {
+				stopAttempt()
+				return err
+			}
+			err := chromedp.Do(attempt, chromedp.Poll[chromedp.Void](script, chromedp.WithPollingTimeout(0)))
+			stopAttempt()
+			if err == nil {
+				phase++
+				continue
+			}
+			if !navigated.Load() && !navigationContextError(err) || ctx.Err() != nil {
+				diagnostic, stop := context.WithTimeout(parent, 2*time.Second)
+				defer stop()
+				state, stateErr := chromedp.Run(diagnostic, evaluate[string](`JSON.stringify({hash:location.hash,last:window.__browserPollValues?.["`+key+`"]?.last,ready:document.readyState,live:window.LabLive?.status(),current:document.querySelector('.settings-nav [aria-current]')?.textContent,scroll:scrollY,kept:window.keptScroll,dialogs:[...document.querySelectorAll('dialog[open]')].map(d=>d.innerText.slice(0,1500)),panels:[...document.querySelectorAll('.project-settings-form .panel')].map(p=>({id:p.id,top:p.getBoundingClientRect().top})),dom:(document.querySelector('main')||document.body)?.innerText.slice(0,4000)})`))
+				// A canceled protocol call can leave its page-side RAF loop alive.
+				// Stop that loop without overwriting another wait's diagnostic.
+				_, _ = chromedp.Run(diagnostic, evaluate[any](`if (window.__browserPollValues?.["`+key+`"]) window.__browserPollValues["`+key+`"].done = true`))
+				if stateErr != nil {
+					state = fmt.Sprintf("%s (diagnostic unavailable: %s)", state, stateErr.Error())
+				}
+				return fmt.Errorf("condition %s (target %s): %w; page: %s", condition, expression, err, state)
+			}
+			// Signals observed in the previous document do not establish readiness
+			// in the replacement document. Start both phases again.
+			phase = 0
+			timer := time.NewTimer(10 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+			case <-timer.C:
+			}
 		}
-		timer := time.NewTimer(10 * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return ctx.Err()
-		case <-timer.C:
-		}
+		return nil
+	})
+}
+
+func checkPoll(ctx context.Context, t *testing.T, expression string, signals ...string) {
+	t.Helper()
+	if err := chromedp.Do(ctx, poll(expression, signals...)); err != nil {
+		t.Fatal(err)
 	}
+}
+
+func bindPoll(ctx context.Context, t *testing.T) func(string) {
+	return func(expression string) { t.Helper(); checkPoll(ctx, t, expression) }
 }
 
 func navigationContextError(err error) bool {
@@ -64,7 +116,7 @@ func reloadPage(ctx context.Context, t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := waitPredicate(ctx, `document.readyState === 'complete'`, 60*time.Second); err != nil {
+	if err := chromedp.Do(ctx, poll(`document.readyState === 'complete'`)); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -103,25 +155,35 @@ func TestBrowserWaitAcrossNavigation(t *testing.T) {
 	defer stopAlloc()
 	ctx, stop := chromedp.NewContext(alloc)
 	defer stop()
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	if err := chromedp.Do(ctx, chromedp.Navigate(server.URL+"/before")); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitPredicate(ctx, `location.pathname === '/after' || (location.replace('/after'), false)`, 10*time.Second); err != nil {
+	if err := chromedp.Do(ctx, poll(`location.pathname === '/after' ? window.documentSignal === true : (window.navigationStarted || (window.navigationStarted = true, location.replace('/after')), false)`, `(window.documentSignal = true)`)); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](`window.oldDocument = true`)); err != nil {
+	if _, err := chromedp.Run(ctx, evaluate[any](`window.oldDocument = true`)); err != nil {
 		t.Fatal(err)
 	}
 	reloadPage(ctx, t)
-	if err := waitPredicate(ctx, `typeof window.oldDocument === 'undefined' && location.pathname === '/after'`, time.Second); err != nil {
+	if err := chromedp.Do(ctx, poll(`typeof window.oldDocument === 'undefined' && location.pathname === '/after'`)); err != nil {
 		t.Fatal(err)
 	}
-	if err := waitPredicate(ctx, `false`, 50*time.Millisecond); !errors.Is(err, context.DeadlineExceeded) {
+	short, stopShort := context.WithCancel(ctx)
+	stopShort()
+	if err := chromedp.Do(short, poll(`false`)); !errors.Is(err, context.Canceled) {
 		t.Fatalf("false predicate: %v", err)
 	}
-	if err := waitPredicate(ctx, `missingBrowserWaitFunction()`, time.Second); err == nil || errors.Is(err, context.DeadlineExceeded) {
+	if err := chromedp.Do(ctx, poll(`missingBrowserWaitFunction()`)); err == nil || errors.Is(err, context.DeadlineExceeded) {
 		t.Fatalf("JavaScript error: %v", err)
+	} else {
+		for _, want := range []string{"missingBrowserWaitFunction", `"hash":""`, `"last":"ReferenceError:`, `"dom":"Ready"`} {
+			if !strings.Contains(err.Error(), want) {
+				t.Fatalf("missing %q in diagnostic: %v", want, err)
+			}
+		}
+	}
+	// The target must not run before its signal, even if the target is truthy.
+	if err := chromedp.Do(ctx, poll(`window.signalWasRead === true`, `(window.signalWasRead = true)`)); err != nil {
+		t.Fatal(err)
 	}
 }

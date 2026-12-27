@@ -40,22 +40,17 @@ func TestYouTrackSettings(t *testing.T) {
 			}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/settings?section=tracker")); err != nil {
 				t.Fatal(err)
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := waitPredicate(ctx, js, 30*time.Second); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			wait(`!!document.querySelector('#settings-tracker select[aria-label="Tracker"]')`)
 			eval(`var kind=document.querySelector('select[aria-label="Tracker"]');kind.value='youtrack';kind.dispatchEvent(new Event('change',{bubbles:true}));for(var entry of [['YouTrack project','PRJ'],['YouTrack instance URL','https://tracker.example.com/youtrack'],['YouTrack token file','/config/youtrack.toml']]){var field=document.querySelector('[aria-label="'+entry[0]+'"]');field.value=entry[1];field.dispatchEvent(new Event('input',{bubbles:true}));}`)
 			wait(`!document.querySelector('.tracker-youtrack').classList.contains('hidden') && document.querySelector('.tracker-files').classList.contains('hidden') && document.querySelector('.tracker-youtrack').textContent.includes('read-only account')`)
-			eval(`document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('select[aria-label="Tracker"]').value==='youtrack'`)
 			saved, err := w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil {
