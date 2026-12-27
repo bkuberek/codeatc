@@ -60,7 +60,7 @@ func parseDurations(data []byte, selected []test) (map[test]int, error) {
 		}
 		for _, t := range selected {
 			if e.Test == t.Name && e.Package == "github.com/bkuberek/codeatc"+strings.TrimPrefix(t.Package, ".") {
-				result[t] = max(result[t], int(math.Ceil(e.Elapsed*1.5)))
+				result[t] = max(result[t], int(math.Ceil(e.Elapsed*loadFactor(t))))
 			}
 		}
 	}
@@ -195,4 +195,15 @@ func mainDurations(selected []test) map[test]int {
 	}
 	fmt.Fprintf(os.Stderr, "stress: duration source main push run %d; measured %d selected tests\n", run.ID, len(result))
 	return result
+}
+
+// loadFactor turns an unloaded CI duration into a planning estimate for a run under the stress gate's CPU load and
+// race detector. Browser tests slow down most: on SQLite they took about twice their unloaded time (X54), so they
+// plan at 2.5. Go tests finished at 15 to 75% of 1.5 times their duration from CI jobs where packages already
+// compete for the CPU, so they plan at 1.0.
+func loadFactor(t test) float64 {
+	if browser(t.Tags) {
+		return 2.5
+	}
+	return 1
 }
