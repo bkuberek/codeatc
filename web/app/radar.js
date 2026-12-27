@@ -235,6 +235,17 @@
     return v || fallback;
   }
 
+  // fitLabel reuses fitted text and its width until the source, canvas font, or available width changes.
+  function fitLabel(ctx, text, limit, cached) {
+    if (cached && cached.source === text && cached.font === ctx.font && cached.limit === limit) return cached;
+    var fitted = text, width = fitted ? ctx.measureText(fitted).width : 0;
+    while (fitted.length > 1 && width > limit) {
+      fitted = fitted.slice(0, -2) + '…';
+      width = ctx.measureText(fitted).width;
+    }
+    return { source: text, font: ctx.font, limit: limit, text: fitted, width: width };
+  }
+
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip)}. Its
   // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, shape ('circle', 'diamond' or 'square', a Work page's owner item), ring (a colour or ''), marks (colours), size, label, sub, text (what
@@ -488,6 +499,7 @@
     var W = 0, dpr = 1, R = 0, C = 0, T = 0;
     var secs = [], secByKey = {};
     var blips = [], byId = {}, order = [];
+    var labelMetrics = Object.create(null);
     var state = {};
     var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', pinned = false, touchMode = false;
@@ -521,7 +533,7 @@
       if (toolbarControls.hidden) return;
       var vv = root.visualViewport;
       var bottom = vv ? vv.offsetTop + vv.height : root.innerHeight;
-      var room = Math.max(120, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
+      var room = Math.max(0, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
       toolbarControls.style.setProperty('--radar-toolbar-room', room + 'px');
     }
     function fitLayout() {
@@ -594,6 +606,7 @@
       if (w < 64) return false;
       if (w === W && dpr === Math.min(2, root.devicePixelRatio || 1)) return false;
       W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
+      labelMetrics = Object.create(null);
       [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
       canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
       C = W / 2; R = C - (W < 420 ? 20 : 26);
@@ -882,12 +895,15 @@
         var sub = display.details && b.sub;
         if (st.al < 0.3 && b.id !== lit && !mandatory) continue;
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        var title = b.label;
-        while (title.length > 1 && ctx.measureText(title).width > W - 12) title = title.slice(0, -2) + '…';
-        var tw = ctx.measureText(title).width;
+        var metrics = labelMetrics[b.id] || (labelMetrics[b.id] = {});
+        metrics.title = fitLabel(ctx, b.label, W - 12, metrics.title);
+        var title = metrics.title.text, tw = metrics.title.width;
         ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        while (sub && sub.length > 1 && ctx.measureText(sub).width > W - 12) sub = sub.slice(0, -2) + '…';
-        var sw = sub ? ctx.measureText(sub).width : 0;
+        var sw = 0;
+        if (sub) {
+          metrics.sub = fitLabel(ctx, sub, W - 12, metrics.sub);
+          sub = metrics.sub.text; sw = metrics.sub.width;
+        }
         var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
         var gap = mandatory ? 22 : 12;
         var left = st.x + gap + w > W - 4;
@@ -1242,6 +1258,7 @@
       byId = {};
       blips.forEach(function (b) { b.angle = angleIn(secByKey[b.sector], b.id); byId[b.id] = b; });
       Object.keys(state).forEach(function (id) { if (!byId[id]) delete state[id]; });
+      Object.keys(labelMetrics).forEach(function (id) { if (!byId[id]) delete labelMetrics[id]; });
       // The keyboard's order: sector by sector, clockwise, and outside in within a sector.
       var secIndex = {};
       secs.forEach(function (s, i) { secIndex[s.key] = i; });
@@ -1291,6 +1308,9 @@
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
     if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); }
     function onResize() { if (resize()) redraw(); }
+    function onFonts() { labelMetrics = Object.create(null); if (W) drawStatic(); redraw(); }
+    var fonts = root.document.fonts;
+    if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', onFonts);
     root.addEventListener('resize', onResize);
     root.addEventListener('scroll', fitToolbar, { passive: true });
     if (root.visualViewport) root.visualViewport.addEventListener('resize', onResize);
@@ -1325,6 +1345,7 @@
         if (isFull()) { if (root.document.fullscreenElement === frameEl && root.document.exitFullscreen) root.document.exitFullscreen().catch(function () {}); setFull(false); }
         restoreControls();
         root.removeEventListener('resize', onResize);
+        if (fonts && fonts.removeEventListener) fonts.removeEventListener('loadingdone', onFonts);
         root.removeEventListener('scroll', fitToolbar);
         if (root.visualViewport) root.visualViewport.removeEventListener('resize', onResize);
         root.document.removeEventListener('fullscreenchange', onFullscreenChange);
@@ -1341,7 +1362,7 @@
   var Radar = {
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    layoutHeight: layoutHeight, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
+    fitLabel: fitLabel, layoutHeight: layoutHeight, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

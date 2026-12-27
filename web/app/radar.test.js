@@ -6,6 +6,39 @@ const R = require('./radar.js');
 const MIN = 60 * 1000;
 const NOW = 1_800_000_000_000;
 
+test('fitted labels reuse measurements across frames and preserve ellipsis bounds', () => {
+  let calls = 0;
+  const ctx = { font: 'mono', measureText(text) { calls++; return { width: text.length }; } };
+  const fitted = R.fitLabel(ctx, 'abcdef', 4);
+  assert.strictEqual(fitted.text, 'abc…');
+  assert.strictEqual(fitted.width, 4);
+  const measured = calls;
+  for (let frame = 0; frame < 5; frame++) assert.strictEqual(R.fitLabel(ctx, 'abcdef', 4, fitted), fitted);
+  assert.strictEqual(calls, measured, 'unchanged animation frames must not measure the label again');
+});
+
+test('fitted labels invalidate measurements when width, font, or source text changes', () => {
+  const ctx = { font: 'mono', measureText(text) { return { width: text.length * (this.font === 'wide' ? 2 : 1) }; } };
+  const narrow = R.fitLabel(ctx, 'abcdef', 4);
+  const wider = R.fitLabel(ctx, 'abcdef', 10, narrow);
+  assert.strictEqual(wider.text, 'abcdef');
+  assert.strictEqual(wider.width, 6);
+  ctx.font = 'wide';
+  const font = R.fitLabel(ctx, 'abcdef', 10, wider);
+  assert.strictEqual(font.text, 'abcd…');
+  assert.strictEqual(font.width, 10);
+  const renamed = R.fitLabel(ctx, 'xy', 10, font);
+  assert.strictEqual(renamed.text, 'xy');
+  assert.strictEqual(renamed.width, 4);
+});
+
+test('empty fitted labels require no canvas measurement', () => {
+  const ctx = { font: 'mono', measureText() { assert.fail('an empty label needs no measurement'); } };
+  const fitted = R.fitLabel(ctx, '', 10);
+  assert.strictEqual(fitted.text, '');
+  assert.strictEqual(fitted.width, 0);
+});
+
 function session(extra) {
   return Object.assign({ lane_id: '01JTESTLANE0000000000000001', machine_id: 'm1', machine_name: 'alpha', state: 'working', started_at: NOW - 10 * MIN, state_at: NOW - MIN }, extra || {});
 }

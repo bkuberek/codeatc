@@ -1393,7 +1393,7 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 .radar-toolbar .toolbar .filter-row, .radar-toolbar .work-filters { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 8px; overflow: visible; margin: 0; padding: 0; max-width: 100%; }
 .radar-toolbar .toolbar .filter-row > *, .radar-toolbar .work-filters > * { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .radar-toolbar .toolbar select, .radar-toolbar .work-filters select { flex: 1 1 6.5rem; width: auto; min-width: 0; max-width: 100%; }
-.radar-toolbar .work-filters input[type=search] { flex: 1 1 100%; max-width: 100%; }
+.radar-toolbar .work-filters input[type=search] { flex: 1 1 100%; min-width: 0; max-width: 100%; }
 .radar-toolbar .chips, .radar-toolbar .radar-display-controls { flex-wrap: wrap; overflow: visible; max-width: 100%; padding-bottom: 0; }
 .radar-toolbar .chips > *, .radar-toolbar .radar-display-controls > * { flex-shrink: 1; max-width: 100%; }
 
@@ -1404,7 +1404,7 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 /* A short phone keeps the controls in their own row, not in the plotting square. */
 .radar-frame.radar-short { padding-top: var(--radar-control-row); }
 .radar-short .radar-actions { top: 4px; left: 4px; right: auto; }
-.radar-short .radar-toolbar-controls { top: var(--radar-control-row); }
+.radar-frame.radar-short .radar-toolbar-controls { top: var(--radar-control-row); max-height: min(var(--radar-toolbar-room, 100dvh), max(0px, calc(var(--radar-size) - 12px))); }
 @media (orientation: landscape) and (max-height: 500px) {
   html:has(.radar-short) { --topbar-h: 44px; }
   body:has(.radar-short) .topbar { min-height: calc(44px + var(--safe-top)); }
