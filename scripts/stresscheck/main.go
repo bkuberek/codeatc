@@ -115,7 +115,6 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 		}
 		for _, t := range selected {
 			for range rounds(t.Tags) {
-				index := slices.Index(costs, slices.Min(costs))
 				cost := 10
 				if browser(t.Tags) {
 					cost = 240
@@ -123,17 +122,33 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 				if measured := durations[t]; measured > 0 {
 					cost = measured
 				}
-				built := false
-				for other := range chunks[index] {
-					if other.Package == t.Package && other.Tags == t.Tags {
-						built = true
-						break
+				// Each package and tag set costs a build in every chunk that runs it, so a run goes where its package
+				// is already built if it fits there, else to the fitting chunk that ends cheapest, else to the cheapest.
+				index, bestRank, bestTotal := 0, 3, 0
+				for i := range chunks {
+					built := false
+					for other := range chunks[i] {
+						if other.Package == t.Package && other.Tags == t.Tags {
+							built = true
+							break
+						}
+					}
+					total := costs[i] + cost
+					if !built {
+						total += 120
+					}
+					rank := 2
+					if total <= planTarget {
+						rank = 1
+						if built {
+							rank = 0
+						}
+					}
+					if rank < bestRank || rank == bestRank && total < bestTotal {
+						index, bestRank, bestTotal = i, rank, total
 					}
 				}
-				if !built {
-					cost += 120
-				}
-				costs[index] += cost
+				costs[index] = bestTotal
 				chunks[index][t]++
 			}
 		}
