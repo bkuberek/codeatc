@@ -15,6 +15,8 @@ import (
 	"strings"
 )
 
+const planTarget = 1100
+
 type test struct{ Package, Tags, Name string }
 type job struct {
 	Chunk   int    `json:"chunk"`
@@ -84,7 +86,8 @@ func formatChunk(selected map[test]int) string {
 	}
 	return strings.Join(lines, "\n")
 }
-func planMatrix(plan string) (matrix, error) {
+func planMatrix(plan string) (matrix, error) { return measuredMatrix(plan, nil) }
+func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 	selected, err := parsePlan(plan)
 	if err != nil {
 		return matrix{}, err
@@ -110,9 +113,12 @@ func planMatrix(plan string) (matrix, error) {
 		for _, t := range selected {
 			for range rounds(t.Tags) {
 				index := slices.Index(costs, slices.Min(costs))
-				cost := 1
+				cost := 10
 				if browser(t.Tags) {
 					cost = 240
+				}
+				if measured := durations[t]; measured > 0 {
+					cost = measured
 				}
 				built := false
 				for other := range chunks[index] {
@@ -128,7 +134,7 @@ func planMatrix(plan string) (matrix, error) {
 				chunks[index][t]++
 			}
 		}
-		if slices.Max(costs) > 1320 {
+		if slices.Max(costs) > planTarget {
 			continue
 		}
 		m := matrix{Include: []job{}}
@@ -136,6 +142,7 @@ func planMatrix(plan string) (matrix, error) {
 			if len(chunk) == 0 {
 				continue
 			}
+			fmt.Fprintf(os.Stderr, "stress: chunk %d estimated %d seconds (target %d)\n", i, costs[i], planTarget)
 			for _, backend := range []string{"sqlite", "postgres"} {
 				m.Include = append(m.Include, job{i, backend, formatChunk(chunk)})
 			}
@@ -216,6 +223,80 @@ func verify(plan string, rows []result) error {
 	return errors.Join(problems...)
 }
 func readResults(directory string) ([]result, error) {
+	data, err := os.ReadFile(filepath.Join(directory, "attempt"))
+	if err != nil {
+		return nil, err
+	}
+	p, err := strconv.Atoi(strings.TrimSpace(string(data)))
+	if err != nil || p < 1 {
+		return nil, errors.New("invalid planning attempt")
+	}
+	data, err = os.ReadFile(filepath.Join(directory, "matrix.json"))
+	if err != nil {
+		return nil, err
+	}
+	var m matrix
+	if err := json.Unmarshal(data, &m); err != nil {
+		return nil, err
+	}
+	planned := map[string]bool{}
+	for _, j := range m.Include {
+		planned[fmt.Sprintf("%s-%d", j.Backend, j.Chunk)] = true
+	}
+	entries, err := os.ReadDir(directory)
+	if err != nil {
+		return nil, err
+	}
+	pattern := regexp.MustCompile(`^stress-results-attempt-([1-9][0-9]*)-(sqlite|postgres)-(0|[1-9][0-9]*)$`)
+	latest := map[string]int{}
+	chosen := map[string][]result{}
+	for _, entry := range entries {
+		if !entry.IsDir() {
+			continue
+		}
+		match := pattern.FindStringSubmatch(entry.Name())
+		if match == nil {
+			return nil, fmt.Errorf("malformed result directory: %s", entry.Name())
+		}
+		n, err := strconv.Atoi(match[1])
+		if err != nil {
+			return nil, err
+		}
+		key := match[2] + "-" + match[3]
+		path := filepath.Join(directory, entry.Name())
+		files, err := os.ReadDir(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.IsDir() || file.Name() != "results-"+key+".jsonl" {
+				return nil, fmt.Errorf("result file disagrees with directory: %s", file.Name())
+			}
+		}
+		rows, err := readChunkResults(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.Backend != match[2] {
+				return nil, errors.New("result backend disagrees with directory")
+			}
+		}
+		if n >= p && planned[key] && n > latest[key] {
+			latest[key] = n
+			chosen[key] = rows
+		}
+	}
+	var rows []result
+	for key := range planned {
+		if latest[key] == 0 {
+			return nil, fmt.Errorf("missing planned chunk: %s", key)
+		}
+		rows = append(rows, chosen[key]...)
+	}
+	return rows, nil
+}
+func readChunkResults(directory string) ([]result, error) {
 	var rows []result
 	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
@@ -260,7 +341,11 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		m, err := planMatrix(string(data))
+		selected, err := parsePlan(string(data))
+		if err != nil {
+			return err
+		}
+		m, err := measuredMatrix(string(data), loadDurations(selected))
 		if err != nil {
 			return err
 		}
@@ -272,6 +357,13 @@ func run(args []string) error {
 		data, err := os.ReadFile(args[1])
 		if err != nil {
 			return err
+		}
+		selected, err := parsePlan(string(data))
+		if err != nil {
+			return err
+		}
+		if len(selected) == 0 {
+			return nil
 		}
 		rows, err := readResults(args[2])
 		if err != nil {

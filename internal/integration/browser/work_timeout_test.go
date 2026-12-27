@@ -15,7 +15,11 @@ import (
 
 func TestWorkShowsASilentTrackersFailure(t *testing.T) {
 	path := chromium(t)
-	w := newWorkWorldWithOptions(t, []work.Option{work.WithReadWait(500 * time.Millisecond)})
+	timers := make(chan func(), 8)
+	w := newWorkWorldWithOptions(t, []work.Option{work.WithFirstAnswerTimer(func(_ time.Duration, expire func()) func() {
+		timers <- expire
+		return func() {}
+	})})
 	w.seed(t.TempDir())
 	cookie := w.signIn()
 	p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, "desk", "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
@@ -57,6 +61,12 @@ func TestWorkShowsASilentTrackersFailure(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); _, _, _ = conn.Read(ctx) }()
 	defer func() { cancel(); <-done }()
+	select {
+	case expire := <-timers:
+		expire()
+	case <-deadline.C:
+		t.Fatal("the relay did not start its first-answer timer")
+	}
 	p.waitFor(`document.querySelector('.work-error[role="alert"]')?.textContent.includes("alpha did not send the tracker's first answer in time")`)
 	if text := p.read(`document.body.innerText`); strings.Contains(text, "Reading the tracker…") {
 		t.Fatal("the failed tracker still says it is reading")

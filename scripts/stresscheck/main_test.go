@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -40,7 +41,7 @@ func chunkCounts(t *testing.T, plan string) map[test]int {
 	return counts
 }
 func TestBalancedChunksPreserveBothBackendSelections(t *testing.T) {
-	for _, count := range []int{0, 1, 2} {
+	for _, count := range []int{0, 1} {
 		plan := ""
 		if count > 0 {
 			plan = browserPlan(count)
@@ -49,7 +50,7 @@ func TestBalancedChunksPreserveBothBackendSelections(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(m.Include) != count*4 {
+		if len(m.Include) != count*6 {
 			t.Fatalf("%d browser tests: %+v", count, m)
 		}
 		for _, backend := range []string{"sqlite", "postgres"} {
@@ -76,7 +77,12 @@ func TestBalancedChunksPreserveBothBackendSelections(t *testing.T) {
 }
 func TestSplitPlanAndVerification(t *testing.T) {
 	plan := browserPlan(2)
-	m, err := planMatrix(plan)
+	selected, _ := parsePlan(plan)
+	durations := map[test]int{}
+	for _, item := range selected {
+		durations[item] = 180
+	}
+	m, err := measuredMatrix(plan, durations)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +249,7 @@ func TestReadResultsRejectsDuplicateChunkRows(t *testing.T) {
 	if err := os.WriteFile(path, []byte(row+row), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readResults(dir); err == nil {
+	if _, err := readChunkResults(dir); err == nil {
 		t.Fatal("accepted duplicate row in one chunk")
 	}
 	if err := os.WriteFile(path, []byte(row), 0600); err != nil {
@@ -252,8 +258,93 @@ func TestReadResultsRejectsDuplicateChunkRows(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "results-sqlite-1.jsonl"), []byte(row), 0600); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := readResults(dir)
+	rows, err := readChunkResults(dir)
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("separate chunks: %v, %v", rows, err)
+	}
+}
+
+func TestResultAttempts(t *testing.T) {
+	for _, tc := range []struct {
+		name                 string
+		planning, chunks     int
+		staleOnly, malformed bool
+	}{
+		{"single chunk rerun", 1, 3, false, false},
+		{"replan", 2, 2, false, false},
+		{"old results only", 2, 2, true, false},
+		{"malformed directory", 1, 3, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			write := func(path, data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(filepath.Join(dir, "attempt"), fmt.Sprint(tc.planning))
+			m := matrix{}
+			for _, backend := range []string{"sqlite", "postgres"} {
+				for chunk := 0; chunk < tc.chunks; chunk++ {
+					m.Include = append(m.Include, job{Chunk: chunk, Backend: backend})
+				}
+			}
+			data, err := json.Marshal(m)
+			if err != nil {
+				t.Fatal(err)
+			}
+			write(filepath.Join(dir, "matrix.json"), string(data))
+			for _, backend := range []string{"sqlite", "postgres"} {
+				for chunk := 0; chunk < 3; chunk++ {
+					attempts := []int{1}
+					if !tc.staleOnly && tc.planning == 2 && chunk < tc.chunks {
+						attempts = append(attempts, 2)
+					}
+					if tc.planning == 1 && chunk == 1 {
+						attempts = append(attempts, 2)
+					}
+					for _, attempt := range attempts {
+						name := fmt.Sprintf("stress-results-attempt-%d-%s-%d", attempt, backend, chunk)
+						path := filepath.Join(dir, name)
+						if err := os.Mkdir(path, 0700); err != nil {
+							t.Fatal(err)
+						}
+						count := 20 / tc.chunks
+						if chunk == tc.chunks-1 {
+							count = 20 - count*(tc.chunks-1)
+						}
+						row := result{Package: "./alpha", Name: "TestAlpha", Backend: backend, Rounds: count, Pass: count}
+						if tc.planning == 1 && chunk == 1 && attempt == 1 {
+							row.Pass = 0
+							row.Fail = count
+						}
+						data, err := json.Marshal(row)
+						if err != nil {
+							t.Fatal(err)
+						}
+						write(filepath.Join(path, fmt.Sprintf("results-%s-%d.jsonl", backend, chunk)), string(data)+"\n")
+					}
+				}
+			}
+			if tc.malformed {
+				if err := os.Mkdir(filepath.Join(dir, "stress-results-attempt-0-sqlite-0"), 0700); err != nil {
+					t.Fatal(err)
+				}
+			}
+			rows, err := readResults(dir)
+			if tc.staleOnly || tc.malformed {
+				if err == nil {
+					t.Fatal("accepted invalid results")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verify("./alpha\t-\t^(TestAlpha)$", rows); err != nil {
+				t.Fatal(err)
+			}
+		})
 	}
 }

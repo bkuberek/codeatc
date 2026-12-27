@@ -142,10 +142,10 @@ func (r *relay) read(firstWait time.Duration, handle func(protocol.Frame) bool) 
 	conn := r.conn
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	var first *time.Timer
+	var stopFirst func()
 	if firstWait > 0 {
-		first = time.AfterFunc(firstWait, func() { cancel(errFirstRead) })
-		defer first.Stop()
+		stopFirst = r.m.opts.firstAnswerTimer(firstWait, func() { cancel(errFirstRead) })
+		defer stopFirst()
 	}
 	answered := false
 	go func() {
@@ -182,8 +182,8 @@ func (r *relay) read(firstWait time.Duration, handle func(protocol.Frame) bool) 
 				answered = true
 			}
 		}
-		if answered && first != nil {
-			first.Stop()
+		if answered && stopFirst != nil {
+			stopFirst()
 		}
 		if handle(frame) {
 			break
