@@ -721,7 +721,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 				defer cancel()
 				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({hash:location.hash, panels:[...document.querySelectorAll('.project-settings-form .panel')].map(p=>({id:p.id,top:p.getBoundingClientRect().top})), current:document.querySelector('.settings-nav [aria-current]')?.textContent})`))
+					state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({scroll:scrollY,kept:window.keptScroll,hash:location.hash, panels:[...document.querySelectorAll('.project-settings-form .panel')].map(p=>({id:p.id,top:p.getBoundingClientRect().top})), current:document.querySelector('.settings-nav [aria-current]')?.textContent})`))
 					t.Fatalf("condition %s: %v; settings: %s", js, err, state)
 				}
 			}
@@ -779,9 +779,18 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			// settled from the last rebuild when a section of its navigation is current.
 			poll(`document.querySelector('.settings-nav a[aria-current]') !== null`)
 			eval(`window.scrollTo(0, document.querySelector('#settings-workers').getBoundingClientRect().top + scrollY + 60);
-			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form'); window.settingsRefresh()`)
+			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form');
+			window.refreshFonts = new Promise(function(resolve){window.releaseRefreshFonts=resolve;});
+			Object.defineProperty(document.fonts,'ready',{configurable:true,get:function(){return window.refreshFonts;}});
+			window.settingsRefresh()`)
+			poll(`document.querySelector('.project-settings-form') !== window.formBefore`)
+			eval(`window.refreshFrames=0; requestAnimationFrame(function frame(){window.refreshFrames++;if(window.refreshFrames<4)requestAnimationFrame(frame);});`)
+			poll(`window.refreshFrames === 4`)
+			poll(`document.querySelector('.settings-nav a[aria-current]') === null`)
+			eval(`document.querySelector('#settings-coordinator').style.paddingBottom='400px'; window.releaseRefreshFonts()`)
 			poll(`document.querySelector('.project-settings-form') !== window.formBefore && document.querySelector('.settings-nav a[aria-current]') !== null`)
 			poll(`Math.abs(scrollY - window.keptScroll) <= 1`)
+			eval(`delete document.fonts.ready; document.querySelector('#settings-coordinator').style.removeProperty('padding-bottom')`)
 			eval(`window.scrollTo(0, 0)`)
 			poll(`scrollY === 0`)
 			settingsShot("")
