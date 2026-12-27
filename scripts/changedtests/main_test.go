@@ -8,6 +8,7 @@ import (
 )
 
 func TestParseDiffKeepsTheNewSideOfEachHunk(t *testing.T) {
+	t.Log("dispatch stress proof")
 	diff := strings.Join([]string{
 		"diff --git a/pkg/a_test.go b/pkg/a_test.go",
 		"--- a/pkg/a_test.go",
