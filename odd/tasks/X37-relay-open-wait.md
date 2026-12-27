@@ -29,3 +29,9 @@ The store ordering regression failed before the fix in all four cases. The accou
 The silent-open Work regression failed against the original relay implementation and passed with the deadline. Both that test and the first-answer silence regression passed 20 consecutive race-enabled runs on a loaded CPU, on SQLite and Postgres. A browser regression verifies that the visible failure replaces the reading indicator.
 
 The complete `internal/console/logins` and `internal/console/work` packages passed with `-race` on SQLite and Postgres. All 330 `node --test web/app/*.test.js` tests passed. `mise x golangci-lint@2.15.0 -- make lint` reported zero issues, and `make hygiene` passed with the private denylist. Full store and browser package runs are delegated to CI; interrupted local attempts are not counted as test results.
+
+## Missing-secret recovery coverage
+
+Detection and usage attribution are tested with a previously unseen key after the existing secret is deleted, both standalone and inside an upload-style transaction. All four cases refuse the key, retain the original key, and leave the secret table empty. Each case passed 20 loaded race-enabled runs on SQLite and Postgres.
+
+The data model now states the operational consequence: a nonempty-key upload in this state fails as a whole, so its machine cannot advance the event stream until the backup is restored. This fail-closed behavior is intentional. Metrics and sign-in documentation link to that authoritative invariant instead of repeating it.

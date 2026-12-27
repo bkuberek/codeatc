@@ -87,3 +87,44 @@ func TestADesiredReadSeesAConcurrentFirstSubscriptionReport(t *testing.T) {
 		t.Fatal("desired read did not finish")
 	}
 }
+
+func TestMissingSubscriptionSecretRefusesNewKeys(t *testing.T) {
+	for _, mode := range []string{"detection", "usage", "uploaded_detection", "uploaded_usage"} {
+		t.Run(mode, func(t *testing.T) {
+			f := newFixture(t)
+			alpha := f.machine(t, "alpha")
+			if err := f.DetectSubscription(f.ctx, alpha.ID, "codex", strings.Repeat("ab", 32), "pro", ""); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.RawExec(f.ctx, `DELETE FROM subscription_secrets`); err != nil {
+				t.Fatal(err)
+			}
+			record := func(q *store.Queries) error {
+				if strings.HasSuffix(mode, "usage") {
+					_, err := q.ResolveSubscription(f.ctx, alpha.ID, "codex", strings.Repeat("cd", 32), "pro")
+					return err
+				}
+				return q.DetectSubscription(f.ctx, alpha.ID, "codex", strings.Repeat("cd", 32), "pro", "")
+			}
+			var err error
+			if strings.HasPrefix(mode, "uploaded_") {
+				err = f.InTx(f.ctx, func(tx *store.Tx) error { return record(tx.Queries) })
+			} else {
+				err = record(f.Queries)
+			}
+			if err == nil {
+				t.Fatal("a new key was accepted after losing the console secret")
+			}
+			var secrets, keys int
+			if err := f.RawQueryRow(f.ctx, `SELECT count(*) FROM subscription_secrets`).Scan(&secrets); err != nil {
+				t.Fatal(err)
+			}
+			if err := f.RawQueryRow(f.ctx, `SELECT count(*) FROM subscription_keys`).Scan(&keys); err != nil {
+				t.Fatal(err)
+			}
+			if secrets != 0 || keys != 1 {
+				t.Fatalf("recovery guard changed stored rows: secrets=%d, keys=%d", secrets, keys)
+			}
+		})
+	}
+}

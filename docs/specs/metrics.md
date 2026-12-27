@@ -224,7 +224,7 @@ Subscription limits belong to a subscription, not a session or provider. A provi
 
 The console sends a random 256-bit per-console `subscription_hmac_secret` in authenticated desired state, never in owner or agent APIs, events, or logs. `atcd` keeps it only in memory. It derives a lowercase hexadecimal HMAC-SHA-256 over the UTF-8 JSON array `["codeatc-subscription-v1", provider, account, organization]`. Plan is metadata, not part of the identity: a plan change keeps the subscription. The console receives the digest, an allowlisted plan type, and the signed-in account's email as the provider's CLI reports it. No other account data leaves the machine, and none enters telemetry.
 
-The store initializes the subscription secret in the same transaction before accepting a first nonempty subscription key, whether from detection or usage attribution. An authenticated event upload may arrive before the machine first reads desired state; it must not make later desired-state reads fail. Existing keys with a missing secret still require restoring the backup; the console must never silently replace that secret.
+[Subscription initialization and recovery](./data-model.md#subscriptions) are enforced by the store, including reports received before the first desired-state read.
 
 Verified locally on December 25, 2026, without recording values:
 
