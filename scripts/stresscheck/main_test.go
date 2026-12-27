@@ -96,7 +96,7 @@ func TestSplitPlanAndVerification(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(shares, []int{3, 3, 2, 2}) {
+	if len(shares) != 2 || shares[0]+shares[1] != 10 {
 		t.Fatalf("shares = %v", shares)
 	}
 	if err := verify(plan, rows); err != nil {
@@ -129,11 +129,10 @@ func TestSplitPlanAndVerification(t *testing.T) {
 					bad[i].Pass = 0
 				}
 			case "mixed backends":
+				// Every share skips one round, so neither backend passes every round of any test.
 				for i := range bad {
-					if (bad[i].Backend == "sqlite" && i < len(bad)/2) || (bad[i].Backend == "postgres" && i >= len(bad)/2) {
-						bad[i].Pass--
-						bad[i].Skip++
-					}
+					bad[i].Pass--
+					bad[i].Skip++
 				}
 			}
 			if err := verify(plan, bad); err == nil {
@@ -361,5 +360,54 @@ func TestResultAttempts(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// The radar command center's selection (X52): five packages, ten browser tests and 27 Go tests, with estimates from
+// its CI run. Spreading every package over every chunk cost a build each and left it over eight chunks.
+func TestManyPackagesFitByGroupingRunsWherePackagesAreBuilt(t *testing.T) {
+	browserCosts := []int{185, 36, 17, 17, 10, 9, 8, 7, 7, 6}
+	var names []string
+	for i := range browserCosts {
+		names = append(names, fmt.Sprintf("TestRadar%d", i))
+	}
+	var goNames []string
+	for i := range 24 {
+		goNames = append(goNames, fmt.Sprintf("TestBroadcast%d", i))
+	}
+	plan := "./cmd/atc\t-\t^(TestCommand)$\n" +
+		"./internal/console/messaging\t-\t^(" + strings.Join(goNames, "|") + ")$\n" +
+		"./internal/console/webui\t-\t^(TestScripts)$\n" +
+		"./internal/daemon\t-\t^(TestSocket)$\n" +
+		"./internal/integration/browser\tbrowser\t^(" + strings.Join(names, "|") + ")$"
+	selected, err := parsePlan(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	durations := map[test]int{}
+	for _, item := range selected {
+		durations[item] = 3
+		for i, name := range names {
+			if item.Name == name {
+				durations[item] = browserCosts[i]
+			}
+		}
+		switch item.Name {
+		case "TestBroadcast0":
+			durations[item] = 16
+		case "TestBroadcast1":
+			durations[item] = 14
+		}
+	}
+	m, err := measuredMatrix(plan, durations)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := map[int]bool{}
+	for _, j := range m.Include {
+		chunks[j.Chunk] = true
+	}
+	if len(chunks) > maxChunks {
+		t.Fatalf("chunks = %d", len(chunks))
 	}
 }
