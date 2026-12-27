@@ -537,13 +537,17 @@
       var measured = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
       var height = layoutHeight(typing, lastLayout, width, measured);
       if (height === measured) lastLayout = { width: width, height: height };
-      var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
+      var coarse = root.matchMedia && root.matchMedia('(pointer: coarse)').matches;
+      var controlRow = coarse ? 58 : 52;
+      var short = !isFull() && coarse && root.innerWidth > root.innerHeight && root.innerHeight <= 500;
+      frameEl.classList.toggle('radar-short', short);
+      var plotHeight = Math.max(64, height - (short ? controlRow : 0));
       frameEl.style.setProperty('--radar-content-top', top + 'px');
       frameEl.style.setProperty('--radar-inset', left + 'px');
       var portrait = height - 16 - 160 >= width;
       var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
       var landscapeFull = isFull() && root.innerWidth > root.innerHeight;
-      var beside = !portrait && (landscapeFull ? width - height >= panelWidth : width >= 1100);
+      var beside = !portrait && (landscapeFull || short ? width - plotHeight >= panelWidth : width >= 1100);
       frameEl.classList.toggle('radar-below', portrait);
       frameEl.classList.toggle('radar-beside', beside);
       frameEl.classList.toggle('radar-drawer', !portrait && !beside);
@@ -553,16 +557,16 @@
         display.panel = panelVisible;
         syncPanel();
       }
-      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height, width - (beside && panelVisible ? panelWidth : 0))));
+      var side = Math.floor(Math.max(Math.min(short ? 64 : 240, width), portrait ? width : Math.min(plotHeight, width - (beside && panelVisible ? panelWidth : 0))));
       frameEl.style.setProperty('--radar-size', side + 'px');
       // Where the right corner's group of controls would reach the circle, Filters goes alone to the left corner.
       var btn = (fullButton.getBoundingClientRect().width) || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 44 : 38);
       var count = actions.children.length, mid = side / 2, rim0 = mid - (side < 420 ? 20 : 26);
       var groupWidth = count * btn + (count - 1) * 6;
       var nearX = Math.max(side - 4 - groupWidth - 4, Math.min(mid, side)), nearY = Math.min(mid, 4 + btn + 4);
-      var split = count > 2 && Math.hypot(mid - nearX, mid - nearY) - 8 < rim0;
+      var split = !short && count > 2 && Math.hypot(mid - nearX, mid - nearY) - 8 < rim0;
       frameEl.classList.toggle('radar-controls-split', split);
-      frameEl.style.setProperty('--radar-height', Math.max(height, side) + 'px');
+      frameEl.style.setProperty('--radar-height', Math.max(height, side + (short ? controlRow : 0)) + 'px');
       frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - side - 16) + 'px');
       fitToolbar();
       var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
@@ -651,7 +655,7 @@
         var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
         while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '…';
         var angle = s.mid, turn, labelBox;
-        var textWidth = g.measureText(name).width, textHeight = W < 420 ? 12 : 14;
+        var textWidth = g.measureText(name).width + (s.color ? 14 : 0), textHeight = W < 420 ? 12 : 14;
         for (var attempt = 0; attempt <= 8; attempt++) {
           angle = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
           turn = angle + Math.PI / 2;
@@ -662,11 +666,13 @@
           if (!overlapsControls(labelBox)) break;
         }
         if (overlapsControls(labelBox)) labelBox.y = controlsBottom() + 4;
+        labelBox.x = Math.max(4, Math.min(W - labelBox.w - 4, labelBox.x));
+        labelBox.y = Math.max(4, Math.min(W - labelBox.h - 4, labelBox.y));
         g.save();
         g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
         g.rotate(turn);
         if (s.color) {
-          g.fillStyle = s.color; g.beginPath(); g.arc(-textWidth / 2 - 7, 0, 3, 0, TAU); g.fill();
+          g.fillStyle = s.color; g.beginPath(); g.arc(-g.measureText(name).width / 2 - 7, 0, 3, 0, TAU); g.fill();
           g.fillStyle = col.label;
         }
         g.fillText(name, 0, 0);
@@ -876,14 +882,19 @@
         var sub = display.details && b.sub;
         if (st.al < 0.3 && b.id !== lit && !mandatory) continue;
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        var tw = ctx.measureText(b.label).width;
+        var title = b.label;
+        while (title.length > 1 && ctx.measureText(title).width > W - 12) title = title.slice(0, -2) + '…';
+        var tw = ctx.measureText(title).width;
         ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
+        while (sub && sub.length > 1 && ctx.measureText(sub).width > W - 12) sub = sub.slice(0, -2) + '…';
         var sw = sub ? ctx.measureText(sub).width : 0;
         var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
         var gap = mandatory ? 22 : 12;
         var left = st.x + gap + w > W - 4;
         var bx = { x: left ? st.x - gap - w : st.x + gap, y: st.y - hgt / 2, w: w, h: hgt };
         if (overlapsControls(bx)) bx.y = controlsBottom() + 4;
+        bx.x = Math.max(4, Math.min(W - w - 4, bx.x));
+        bx.y = Math.max(4, Math.min(W - hgt - 4, bx.y));
         function occupied(rect) { return overlapsControls(rect) || boxes.some(function (o) { return rect.x < o.x + o.w + 6 && o.x < rect.x + rect.w + 6 && rect.y < o.y + o.h + 2 && o.y < rect.y + rect.h + 2; }); }
         if (mandatory && occupied(bx)) {
           var found = false;
@@ -899,7 +910,7 @@
         ctx.globalAlpha = Math.max(0.75, st.al);
         ctx.textAlign = 'left';
         ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        ctx.fillStyle = col.text; ctx.fillText(b.label, bx.x, sub ? bx.y + hgt / 2 - 6 : bx.y + hgt / 2);
+        ctx.fillStyle = col.text; ctx.fillText(title, bx.x, sub ? bx.y + hgt / 2 - 6 : bx.y + hgt / 2);
         if (sub) {
           ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
           ctx.fillStyle = col.label; ctx.fillText(sub, bx.x, bx.y + hgt / 2 + 7);

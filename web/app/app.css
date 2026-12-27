@@ -1400,6 +1400,19 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 /* Where the controls in the scope's top-right corner would reach the circle, Filters sits alone in the top-left corner
    (radar.js, `radar-controls-split`): the circle's own bound keeps its rim clear of both groups. */
 .radar-frame.radar-controls-split .radar-actions .radar-toolbar-toggle { position: absolute; top: 0; left: calc(100% - var(--radar-size) + 8px); }
+
+/* A short phone keeps the controls in their own row, not in the plotting square. */
+.radar-frame.radar-short { padding-top: var(--radar-control-row); }
+.radar-short .radar-actions { top: 4px; left: 4px; right: auto; }
+.radar-short .radar-toolbar-controls { top: var(--radar-control-row); }
+@media (orientation: landscape) and (max-height: 500px) {
+  html:has(.radar-short) { --topbar-h: 44px; }
+  body:has(.radar-short) .topbar { min-height: calc(44px + var(--safe-top)); }
+  .view:has(.radar-short) { padding-top: 6px; padding-bottom: 12px; }
+  .view:has(.radar-short) .page-head { margin-bottom: 6px; gap: 6px; }
+  .view:has(.radar-short) .page-head h1 { font-size: 18px; }
+  .view:has(.radar-short) .work-head { margin-bottom: 6px; }
+}
 /* Checkouts (console-api.md, "Checkouts in the UI"): a repository on each machine, its state, and Clone here. */
 .checkouts { display: grid; gap: 6px; min-width: 0; }
 .checkout-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
