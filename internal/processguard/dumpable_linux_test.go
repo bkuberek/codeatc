@@ -27,6 +27,9 @@ func TestLinuxNonDumpableProcess(t *testing.T) {
 		_, _ = io.Copy(io.Discard, os.Stdin)
 		os.Exit(0)
 	}
+	if os.Geteuid() == 0 {
+		t.Skip("root may read a non-dumpable process with CAP_SYS_PTRACE")
+	}
 	cmd := exec.CommandContext(t.Context(), os.Args[0], "-test.run=^TestLinuxNonDumpableProcess$")
 	cmd.Env = []string{"HOME=" + t.TempDir(), "ATC_PROCESS_GUARD_HELPER=1"}
 	stdin, err := cmd.StdinPipe()

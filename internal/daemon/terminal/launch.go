@@ -83,7 +83,7 @@ func (h *Handler) launch(item protocol.LaunchItem) {
 		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "the environment of the session cannot be built: %v", err))
 		return
 	}
-	ws, failed := h.prepareWorkspace(ctx, item, vars.list())
+	ws, failed := h.prepareWorkspace(ctx, item)
 	if failed != nil {
 		h.failLaunch(item, failed)
 		return

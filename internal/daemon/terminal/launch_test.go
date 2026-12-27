@@ -3,6 +3,7 @@ package terminal_test
 import (
 	"context"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -590,5 +591,59 @@ func TestADirectoryLaunchRunsWhereItSays(t *testing.T) {
 	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
 	if failed.Code != protocol.LaunchCheckoutMissing || !strings.Contains(failed.Detail, "nowhere") {
 		t.Errorf("launch_failed = %+v", failed)
+	}
+}
+
+func TestDaemonCloneAndFetchKeepSSHAgentButSessionDropsIt(t *testing.T) {
+	r := newRig(t, func(o *rigOptions) { o.noBind = true })
+	rp := r.newRepo("example")
+	if err := os.RemoveAll(rp.checkout); err != nil {
+		t.Fatal(err)
+	}
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gitPath := filepath.Join(r.bin, "git")
+	if err := os.Remove(gitPath); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(r.home, "git-calls")
+	script := `#!/bin/sh
+[ "$SSH_AUTH_SOCK" = /tmp/alpha.sock ] || exit 91
+[ "$ATC_TEST_DAEMON" = alpha ] || exit 92
+printf '%s\n' "$1" >> '` + calls + `'
+exec '` + realGit + `' "$@"
+`
+	if err := os.WriteFile(gitPath, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	own := r.cfg.Environ()
+	r.cfg.Environ = func() []string {
+		return append(append([]string(nil), own...), "SSH_AUTH_SOCK=/tmp/alpha.sock", "ATC_TEST_DAEMON=alpha")
+	}
+	r.handler = terminal.New(r.cfg)
+	if err := r.handler.Bind(r.ctx, r.host); err != nil {
+		t.Fatal(err)
+	}
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "feature/alpha")
+	r.applyLaunch(item)
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 1))
+	if len(started.Warnings) != 0 {
+		t.Fatal("daemon fetch did not retain its credentials")
+	}
+	rec := r.record()
+	if rec.Env["SSH_AUTH_SOCK"] != "" || rec.Env["ATC_TEST_DAEMON"] != "" {
+		t.Fatal("session inherited daemon environment")
+	}
+	data, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, command := range []string{"clone", "fetch"} {
+		if !slices.Contains(strings.Fields(string(data)), command) {
+			t.Fatalf("daemon did not run %s", command)
+		}
 	}
 }

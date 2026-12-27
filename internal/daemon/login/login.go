@@ -295,7 +295,7 @@ func (h *Handler) run(ctx context.Context, req protocol.LoginRequest, frames <-c
 	if !ok {
 		return failed(protocol.LoginReasonCLIMissing, "The "+req.Provider+" CLI is not installed on this machine.")
 	}
-	env, err := environment(h.cfg.Env)
+	env, err := environment(ctx, h.cfg.Env)
 	if err != nil {
 		// The error names the file's mode, never a value.
 		h.cfg.Logger.Warn("a provider sign-in did not start: the env file was refused", "provider", req.Provider, "error", err)

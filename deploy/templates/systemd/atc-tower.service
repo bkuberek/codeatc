@@ -13,7 +13,7 @@ StartLimitBurst=30
 
 [Service]
 Type=simple
-# The console reads its configuration from the environment only; this file holds it.
+# Nonsecret settings, including the path of the private secrets file, come from this file.
 EnvironmentFile={{.EnvFile}}
 Environment={{.Path}}
 ExecStart={{.Binary}} serve

@@ -48,7 +48,7 @@ func TestProviderEnvironmentCannotEnableSSHAgentFromFile(t *testing.T) {
 			}
 			return env
 		}}
-		env, err := p.Environment()
+		env, err := p.Environment(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -58,5 +58,23 @@ func TestProviderEnvironmentCannotEnableSSHAgentFromFile(t *testing.T) {
 		if agentenv.Lookup(env, "GPG_AGENT_INFO") != "" {
 			t.Fatal("other agent inherited")
 		}
+	}
+}
+
+func TestProviderEnvironmentCancelsSSHAgentLookup(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "launchctl"), []byte("#!/bin/sh\nprintf /tmp/alpha.sock\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	p := agentenv.Policy{Home: t.TempDir(), GOOS: "darwin", Environ: func() []string { return []string{"ATCD_PASS_SSH_AGENT=1"} }}
+	env, err := p.Environment(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agentenv.Lookup(env, "SSH_AUTH_SOCK") != "" {
+		t.Fatal("canceled lookup ran launchctl")
 	}
 }

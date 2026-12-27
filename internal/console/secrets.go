@@ -81,6 +81,9 @@ func LoadStartupConfig(getenv func(string) string) (Config, error) {
 		}
 		read, err := ReadSecretsFile(path)
 		if err != nil && (explicit || !errors.Is(err, os.ErrNotExist)) {
+			if errors.Is(err, ErrConfig) {
+				return Config{}, err
+			}
 			return Config{}, fmt.Errorf("%w: %s could not be loaded: %w", ErrConfig, EnvSecretsFile, err)
 		}
 		if err == nil {

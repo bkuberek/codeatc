@@ -508,7 +508,7 @@ func newEmailRig(t *testing.T) *emailRig {
 	logs := &bytes.Buffer{}
 	r := newRig(t, func(o *Options) {
 		o.Home = home
-		o.Env = func() ([]string, error) { return []string{"HOME=" + home}, nil }
+		o.Env = func(context.Context) ([]string, error) { return []string{"HOME=" + home}, nil }
 	})
 	r.host.logger = slog.New(slog.NewTextHandler(&lockedWriter{w: logs}, &slog.HandlerOptions{Level: slog.LevelDebug}))
 	e := &emailRig{rig: r, logs: logs, secret: strings.Repeat("ab", 32)}

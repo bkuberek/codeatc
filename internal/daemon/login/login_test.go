@@ -490,7 +490,7 @@ func TestASignInUsesTheAgentsCredentialRoot(t *testing.T) {
 	}
 	// A check in atcd's own environment, which has no CODEX_HOME, reads the default root and sees no sign-in: the
 	// mismatch the policy prevents.
-	own := &daemon.Prober{Dirs: r.h.cfg.Prober.Dirs, Env: func() ([]string, error) { return logintest.Environ(r.dir)(), nil }}
+	own := &daemon.Prober{Dirs: r.h.cfg.Prober.Dirs, Env: func(context.Context) ([]string, error) { return logintest.Environ(r.dir)(), nil }}
 	if got := own.Provider(t.Context(), protocol.ProviderCodex).SignIn; got != protocol.SignedOut {
 		t.Errorf("the default root reads %s", got)
 	}

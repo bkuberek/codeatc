@@ -48,6 +48,8 @@ func TestStartupSecretsFileAndEnvironmentMigration(t *testing.T) {
 	}
 	if _, err := console.LoadStartupConfig(lookup(env)); err == nil {
 		t.Fatal("unsafe default file fell back to environment secrets")
+	} else if strings.Count(err.Error(), "configuration error:") != 1 {
+		t.Fatal("configuration error prefix must appear exactly once")
 	}
 	if err := os.Chmod(path, 0o600); err != nil {
 		t.Fatal(err)

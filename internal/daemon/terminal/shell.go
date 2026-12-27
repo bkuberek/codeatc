@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon/agentenv"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
@@ -74,11 +75,11 @@ func (h *Handler) openShell(item protocol.TerminalItem) {
 	}
 	s, err := h.shellSession(h.ctx, id)
 	cwd := cmp.Or(item.CWD, h.cfg.Home)
-	vars := h.baseEnvironment(h.ctx, true)
+	vars := h.baseEnvironment(h.ctx, false)
 	shell := h.loginShell(h.ctx, vars.values["SHELL"])
 	if errors.Is(err, tmux.ErrNotFound) {
 		s.Name = "term-" + strings.ToLower(id)
-		if code := h.startShell(s.Name, id, cwd, shell, vars); code != "" {
+		if code := h.startShell(s.Name, id, cwd, shell); code != "" {
 			fail(code)
 			return
 		}
@@ -105,24 +106,16 @@ func (h *Handler) openShell(item protocol.TerminalItem) {
 	}
 }
 
-func (h *Handler) startShell(name, id, cwd, shell string, vars *variables) string {
+func (h *Handler) startShell(name, id, cwd, shell string) string {
 	if st, err := os.Stat(cwd); err != nil || !st.IsDir() {
 		return protocol.TerminalCWDMissing
 	}
 	if st, err := os.Stat(shell); err != nil || !st.Mode().IsRegular() || st.Mode().Perm()&0111 == 0 {
 		return protocol.TerminalShellMissing
 	}
-	pairs, err := h.readEnvFile()
+	vars, err := h.shellEnvironment(h.ctx)
 	if err != nil {
 		return protocol.TerminalSpawnFailed
-	}
-	for _, pair := range pairs {
-		switch pair[0] {
-		case "ATC_LANE_ID", "ATC_HANDLE", "ATC_ROLE", "ATC_PROJECT", "ATC_LAUNCH_ID", "ATC_GENERATION", "ATC_COORDINATOR_LANE_ID",
-			"LAB_LANE_ID", "LAB_HANDLE", "LAB_ROLE", "LAB_PROJECT", "LAB_LAUNCH_ID", "LAB_GENERATION", "LAB_COORDINATOR_LANE_ID":
-			continue
-		}
-		vars.set(pair[0], pair[1])
 	}
 	vars.setSession("ATC_MACHINE", h.host.MachineName())
 	vars.setSession("ATC_TERMINAL_ID", id)
@@ -135,4 +128,26 @@ func (h *Handler) startShell(name, id, cwd, shell string, vars *variables) strin
 		return protocol.TerminalSpawnFailed
 	}
 	return ""
+}
+
+// shellEnvironment composes the owner’s terminal environment, which keeps the SSH agent.
+func (h *Handler) shellEnvironment(ctx context.Context) (*variables, error) {
+	vars := h.baseEnvironment(ctx, false)
+	own := map[string]string{agentenv.PassSSHAgent: "1", "SSH_AUTH_SOCK": agentenv.Lookup(h.cfg.Environ(), "SSH_AUTH_SOCK")}
+	if sock := h.sshAuthSock(ctx, own); sock != "" {
+		vars.set("SSH_AUTH_SOCK", sock)
+	}
+	pairs, err := agentenv.ReadFile(h.cfg.EnvFile)
+	if err != nil {
+		return nil, err
+	}
+	for _, pair := range pairs {
+		switch pair[0] {
+		case "ATC_LANE_ID", "ATC_HANDLE", "ATC_ROLE", "ATC_PROJECT", "ATC_LAUNCH_ID", "ATC_GENERATION", "ATC_COORDINATOR_LANE_ID",
+			"LAB_LANE_ID", "LAB_HANDLE", "LAB_ROLE", "LAB_PROJECT", "LAB_LAUNCH_ID", "LAB_GENERATION", "LAB_COORDINATOR_LANE_ID":
+			continue
+		}
+		vars.set(pair[0], pair[1])
+	}
+	return vars, nil
 }

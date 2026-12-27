@@ -65,7 +65,7 @@ func (h *Handler) cleanWorktree(ctx context.Context, laneID string) *protocol.Wo
 func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.WorktreeOutcome) {
 	h.worktreeMu.Lock()
 	defer h.worktreeMu.Unlock()
-	env := h.baseEnvironment(ctx, true).list()
+	env := h.cfg.Environ()
 	out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeRemoved}
 
 	kept := func(reason, detail string) {

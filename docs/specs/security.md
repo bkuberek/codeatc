@@ -10,7 +10,7 @@ The owner decided that every session runs as the owner's own OS user, including 
 - Account boundaries don't contain a misbehaving agent. Rules, limits, review, and kill switches do.
 - Anyone who controls the console, or a daemon credential, can run commands on that machine as the owner's user.
 
-Console bootstrap secrets live in a regular, console-user-owned 0600 secrets file, not its service environment. For one release environment secrets still work with a startup warning; file values take precedence. Linux daemons disable dumpability before dispatch, blocking same-user `/proc/<pid>/environ`, memory inspection, ptrace, and core dumps. SSH-agent forwarding requires `ATCD_PASS_SSH_AGENT=1` in the daemon service environment for sessions, provider sign-ins, and machine terminals. These guardrails reduce accidental disclosure; sessions can still read the same user's files. A dedicated console OS user is deferred.
+Console bootstrap secrets live in a regular, console-user-owned 0600 secrets file, not its service environment. For one release environment secrets still work with a startup warning; file values take precedence. Linux daemons disable dumpability before dispatch, blocking same-user `/proc/<pid>/environ`, memory inspection, ptrace, and core dumps. SSH-agent forwarding requires `ATCD_PASS_SSH_AGENT=1` in the daemon service environment for sessions and provider sign-ins; the owner’s machine terminals and daemon-owned Git operations keep the SSH agent. These guardrails reduce accidental disclosure; sessions can still read the same user's files. A dedicated console OS user is deferred.
 
 The design keeps the console and its credentials as hard to reach as an SSH key to every machine.
 

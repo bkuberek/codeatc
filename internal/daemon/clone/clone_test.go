@@ -291,3 +291,31 @@ func TestAClosedRelayStopsTheClone(t *testing.T) {
 		t.Errorf("a stopped clone left %s", e.Name())
 	}
 }
+
+func TestCloneHereKeepsDaemonSSHAgent(t *testing.T) {
+	env := append(gitEnv(t), "SSH_AUTH_SOCK=/tmp/alpha.sock", "ATC_TEST_DAEMON=alpha")
+	remote := bareRemote(t, env)
+	realGit, err := exec.LookPath("git")
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrapper := filepath.Join(t.TempDir(), "git")
+	script := `#!/bin/sh
+[ "$SSH_AUTH_SOCK" = /tmp/alpha.sock ] || exit 91
+[ "$ATC_TEST_DAEMON" = alpha ] || exit 92
+exec '` + realGit + `' "$@"
+`
+	if err := os.WriteFile(wrapper, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	project, repo := protocol.NewULID(), protocol.NewULID()
+	path := filepath.Join(t.TempDir(), "example", "repo")
+	r := newRig(t, wrapper, env, registry(project, repo, remote, path))
+	r.clone(project, repo)
+	if res := r.waitResult(); res.Outcome != protocol.CloneCloned {
+		t.Fatalf("daemon clone lost its own environment: %s", res.Outcome)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatal("daemon did not clone the repository")
+	}
+}

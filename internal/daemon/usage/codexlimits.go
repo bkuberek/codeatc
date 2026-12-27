@@ -72,7 +72,7 @@ func (p *codexProbe) maybe(ctx context.Context) {
 			p.c.log().Debug("the Codex rate limit probe has no codex command to run")
 			return
 		}
-		env, err := p.c.opts.Env()
+		env, err := p.c.opts.Env(ctx)
 		if err != nil {
 			p.c.log().Debug("the Codex rate limit probe waits for the env file")
 			return

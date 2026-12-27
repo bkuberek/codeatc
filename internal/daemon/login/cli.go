@@ -35,8 +35,8 @@ func args(req protocol.LoginRequest) []string {
 // variables, the PATH of a launched session and the env file, so the CLI writes the credential root the agents
 // read), a terminal type, and a browser that opens nothing. Nothing else of atcd's own environment reaches it: no
 // display, no console or atcd setting. A refused env file is an error and nothing runs.
-func environment(policy agentenv.Policy) ([]string, error) {
-	env, err := policy.Environment()
+func environment(ctx context.Context, policy agentenv.Policy) ([]string, error) {
+	env, err := policy.Environment(ctx)
 	if err != nil {
 		return nil, err
 	}

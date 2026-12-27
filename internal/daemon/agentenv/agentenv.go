@@ -133,7 +133,7 @@ func ReadFile(path string) ([][2]string, error) {
 // session, then the env file, a later step overriding an earlier one. It is the whole environment of a CLI that
 // atcd runs outside a launch (a sign-in, a sign-in check, subscription detection); a launch adds its own variables
 // to the same steps. A refused env file is an error, and nothing runs with a partial environment.
-func (p Policy) Environment() ([]string, error) {
+func (p Policy) Environment(ctx context.Context) ([]string, error) {
 	pairs, err := ReadFile(p.file())
 	if err != nil {
 		return nil, err
@@ -154,7 +154,7 @@ func (p Policy) Environment() ([]string, error) {
 	}
 	vars.set("LANG", lang)
 	vars.set("PATH", PathList(p.Home, p.GOOS))
-	if sock := SSHAuthSock(context.Background(), own, p.GOOS, nil); sock != "" {
+	if sock := SSHAuthSock(ctx, own, p.GOOS, nil); sock != "" {
 		vars.set("SSH_AUTH_SOCK", sock)
 	}
 	for _, pair := range pairs {

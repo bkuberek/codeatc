@@ -55,18 +55,18 @@ type Prober struct {
 	// Env is the environment of a sign-in check, before PATH is set to Dirs: the agents' policy (agentenv), so the
 	// check reads the credential root the agents use. An error (a refused env file) runs nothing, and the sign-in is
 	// unknown. Nil is atcd's own environment (tests). Version and tmux checks always run in atcd's own.
-	Env func() ([]string, error)
+	Env func(context.Context) ([]string, error)
 
 	found toolpath.Cache
 }
 
 // EnvRefused says the agents' environment cannot be built: atcd refuses the env file. A prober with no Env of its
 // own has nothing to refuse.
-func (p *Prober) EnvRefused() bool {
+func (p *Prober) EnvRefused(ctx context.Context) bool {
 	if p.Env == nil {
 		return false
 	}
-	_, err := p.Env()
+	_, err := p.Env(ctx)
 	return err != nil
 }
 
@@ -94,7 +94,7 @@ func (p *Prober) runIn(ctx context.Context, agent bool, path string, args ...str
 	env := os.Environ()
 	if agent && p.Env != nil {
 		var err error
-		if env, err = p.Env(); err != nil {
+		if env, err = p.Env(ctx); err != nil {
 			return RunResult{}, err
 		}
 	}
