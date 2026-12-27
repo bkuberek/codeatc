@@ -414,12 +414,12 @@
     var radar = null, radarBox = null, viewButtons = {};
     // The radar's command center: the chosen sessions (at most 50 lane IDs, in memory while the page lives), what is
     // known of each, and the broadcast composer while it is open in the panel.
-    var chosen = [], chosenInfo = {}, composer = null, previewIds = [];
+    var chosen = [], chosenInfo = {}, composer = null, previewIds = [], opener = null;
     var sort = U.sortChoice(stored(key + '-sort', {}));
     var ctx = cfg.ctx || { machines: [], projects: [], projectsById: {} };
     var sessions = [];
     var failure = null;
-    var loaded = false;
+    var loaded = false, staleRead = false;
     var controls = h('div', { class: 'toolbar' });
     var summary = h('div', { class: 'chips' });
     var list = h('div');
@@ -631,22 +631,30 @@
 
     function openComposer(source) {
       if (composer || view !== 'radar' || !radar) return;
+      // A row of Items is no opener: focusing a row pins its session.
+      var held = root.document.activeElement;
+      opener = held && held !== root.document.body && !held.closest('.radar-item') ? held : null;
       composer = root.LabBroadcast.composer({
         mode: 'panel', source: source || (chosen.length ? 'chosen' : 'filter'), data: composerData, shown: shownLanes,
         chosen: { ids: function () { return chosen; }, known: function (id) { return chosenInfo[id]; }, remove: removeChosen, clear: clearChosen },
         onPreview: function (ids) { previewIds = ids; syncMarks(); },
-        onClose: closeComposer,
+        onClose: function () { closeComposer(true); },
         onSent: function (sent) { if (sent.select.lanes) { chosen = []; chosenChanged(); } },
       });
       radar.setComposer({ form: composer.form, recipients: composer.recipients });
       syncMarks();
     }
-    function closeComposer() {
+    // closeComposer closes the composer; with returnFocus (its own Close button) the focus goes back to what opened it.
+    function closeComposer(returnFocus) {
       if (!composer) return;
-      var c = composer;
-      composer = null; previewIds = [];
+      var c = composer, back = opener;
+      composer = null; previewIds = []; opener = null;
       c.stop();
       if (radar) { radar.setComposer(null); syncMarks(); }
+      if (returnFocus === true) {
+        if (back && back.isConnected && !back.disabled) back.focus({ preventScroll: true });
+        else if (radar) radar.focusMessageControl();
+      }
     }
     function toggleComposer() { if (composer) closeComposer(); else openComposer(); }
 
@@ -687,7 +695,14 @@
       var params = { limit: 1000, live: opts.ended ? '0' : '1' };
       if (opts.machine) params.machine = opts.machine;
       if (cfg.project) params.project = cfg.project;
-      return API.sessions(params).then(function (r) { sessions = r.sessions || []; failure = null; }, function (e) { failure = e; })
+      return API.sessions(params).then(function (r) { sessions = r.sessions || []; failure = null; staleRead = false; }, function (e) {
+        // A radar that shows sessions keeps them, and the composer with its text, through a read that fails (offline, a
+        // restart): the error shows as a toast, once for each run of failures.
+        if (loaded && view === 'radar' && !failure) {
+          if (!staleRead) UI.toast(UI.messageOf(e), 'error');
+          staleRead = true;
+        } else failure = e;
+      })
         .then(function () { return cfg.views ? upkeepChosen() : null; })
         .then(function () { loaded = true; draw(); });
     }

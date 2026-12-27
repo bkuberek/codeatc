@@ -141,17 +141,26 @@ func (r reply) code() string {
 
 func (b *browser) send(method, path string, body any) reply {
 	b.r.t.Helper()
+	got, err := b.do(method, path, body)
+	if err != nil {
+		b.r.t.Fatal(err)
+	}
+	return got
+}
+
+// do is send for a goroutine of a test, which cannot end the test: it answers the error instead.
+func (b *browser) do(method, path string, body any) (reply, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			b.r.t.Fatal(err)
+			return reply{}, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(b.r.ctx(), method, b.r.srv.URL+path, reader)
 	if err != nil {
-		b.r.t.Fatal(err)
+		return reply{}, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", protocol.MediaJSON)
@@ -165,14 +174,14 @@ func (b *browser) send(method, path string, body any) reply {
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {
-		b.r.t.Fatal(err)
+		return reply{}, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		b.r.t.Fatal(err)
+		return reply{}, err
 	}
-	return reply{Response: resp, Body: raw}
+	return reply{Response: resp, Body: raw}, nil
 }
 
 func (b *browser) get(path string) reply { b.r.t.Helper(); return b.send(http.MethodGet, path, nil) }

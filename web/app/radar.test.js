@@ -248,10 +248,12 @@ test('team line colour follows the source project, destination project or neutra
   assert.strictEqual(R.teamColor(null,null),'');
 });
 
-test('while a text field of the panel has the focus the frame keeps the height of its last layout', () => {
+test('while a text field of the panel has the focus a shorter viewport leaves the height of the last layout', () => {
   const last = { width: 390, height: 700 };
   assert.strictEqual(R.layoutHeight(true, last, 390, 420), 700, 'the keyboard shrank the viewport: the layout stays');
   assert.strictEqual(R.layoutHeight(false, last, 390, 420), 420, 'with no field focused the layout follows the viewport');
   assert.strictEqual(R.layoutHeight(true, last, 844, 390), 390, 'a change of width lays out again');
   assert.strictEqual(R.layoutHeight(true, null, 390, 420), 420, 'with no layout yet there is nothing to keep');
+  assert.strictEqual(R.layoutHeight(true, last, 390, 700), 700, 'a viewport as tall as the layout was laid out for is laid out');
+  assert.strictEqual(R.layoutHeight(true, last, 390, 760), 760, 'the keyboard closed while the field kept the focus: the layout follows the taller viewport');
 });

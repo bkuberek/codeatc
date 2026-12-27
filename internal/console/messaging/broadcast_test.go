@@ -234,12 +234,17 @@ func TestBroadcastAndConversationRoutesAreOwnerOnly(t *testing.T) {
 			t.Errorf("POST %s = %d %s, want no such route", path, got.StatusCode, got.Body)
 		}
 	}
-	// A send through the machine's own route is a single message: a selection is not part of it.
+	// A send through the machine's own route takes one address and no selection. A project message of the owner is
+	// the one that reaches many sessions, so the console limits it as a broadcast and lists it with the owner's.
 	if _, err := f.alpha.asOwner(protocol.SendBody{To: "project:demo", Body: "hi"}); err != nil {
 		t.Fatal(err)
 	}
-	if got := r.owner.get(protocol.PathBroadcasts); got.StatusCode != http.StatusOK || strings.Contains(string(got.Body), "demo") {
-		t.Errorf("the owner's list holds what a machine sent: %d %s", got.StatusCode, got.Body)
+	var list struct {
+		Broadcasts []messaging.BroadcastSummary `json:"broadcasts"`
+	}
+	r.owner.get(protocol.PathBroadcasts).json(t, &list)
+	if len(list.Broadcasts) != 1 || list.Broadcasts[0].Select == nil || list.Broadcasts[0].Select.Project != "demo" || list.Broadcasts[0].Select.Lanes != nil {
+		t.Errorf("the owner's list = %+v", list.Broadcasts)
 	}
 }
 
@@ -639,6 +644,10 @@ func TestBroadcastRateIsThirtyAnHourOnTheStoreClock(t *testing.T) {
 	if p := r.mustPreview(sel); p.Rate.Used != 30 || p.Rate.Max != 30 || p.Rate.RetryAfterMs != wait.Milliseconds() {
 		t.Errorf("rate = %+v", p.Rate)
 	}
+	// The rate is checked before the selection: a selection that names no project is limit_reached at the limit.
+	if got := r.post(confirmed(protocol.BroadcastSelect{Project: "no-such-project"}, preview, "no such project")); got.StatusCode != http.StatusTooManyRequests {
+		t.Errorf("an unknown project at the limit = %d %s", got.StatusCode, got.Body)
+	}
 	if n := len(r.eventsOf(protocol.EventMessageBroadcastSent)); n != 30 {
 		t.Errorf("events = %d", n)
 	}
@@ -715,6 +724,59 @@ func TestBroadcastRetryAndIDsInUse(t *testing.T) {
 	}
 }
 
+// A retry with the id of a stored broadcast answers what was stored, whatever else it says: another body, kind, expiry,
+// selection or recipients change nothing. The size of the body is checked before the id, so a body over the limit is
+// too_large for any id, and an id that another sender used is invalid only for a body that fits.
+func TestBroadcastRetryWithAnotherBodyAnswersWhatWasStored(t *testing.T) {
+	r := newRig(t)
+	f := r.fleet()
+	sel := protocol.BroadcastSelect{Role: "coordinators"}
+	req := confirmed(sel, r.mustPreview(sel), "the first body")
+	var created protocol.BroadcastReply
+	first := r.post(req)
+	first.json(t, &created)
+	if first.StatusCode != http.StatusCreated || len(created.Messages) != 1 {
+		t.Fatalf("first = %d %s", first.StatusCode, first.Body)
+	}
+
+	other := req
+	other.Body, other.Kind, other.ExpiresInMs = "another body entirely", protocol.MessageNotice, 3600*1000
+	other.Select = protocol.BroadcastSelect{Role: "workers", Project: "demo"}
+	other.Recipients = []string{f.by["demo-worker-a"].LaneID, f.by["demo-worker-b"].LaneID}
+	retry := r.post(other)
+	var again protocol.BroadcastReply
+	retry.json(t, &again)
+	if retry.StatusCode != http.StatusOK || !again.Duplicate || again.BroadcastID != req.ID || !slices.Equal(again.Messages, created.Messages) {
+		t.Fatalf("retry = %d %s", retry.StatusCode, retry.Body)
+	}
+	rows := r.rows(req.ID)
+	if len(rows) != 1 || rows[0].Body != "the first body" || rows[0].Kind != protocol.MessageInstruction || *rows[0].ToLaneID != f.by["demo-coordinator"].LaneID {
+		t.Errorf("rows = %+v", rows)
+	}
+	if n := len(r.eventsOf(protocol.EventMessageBroadcastSent)); n != 1 {
+		t.Errorf("broadcast events = %d", n)
+	}
+
+	big := strings.Repeat("x", protocol.MaxMessageBody+1)
+	other.Body = big
+	if got := r.post(other); got.StatusCode != http.StatusRequestEntityTooLarge || got.code() != protocol.CodeTooLarge {
+		t.Errorf("a retry with a body over the limit = %d %s", got.StatusCode, got.Body)
+	}
+	sent, err := f.alpha.as(f.by["demo-coordinator"].LaneID, protocol.SendBody{ID: protocol.NewULID(), To: "owner", Body: "mine"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	used := other
+	used.ID, used.Body = sent.Messages[0].ID, "fits"
+	if got := r.post(used); got.StatusCode != http.StatusBadRequest || got.code() != protocol.CodeInvalid {
+		t.Errorf("an ID in use with a body that fits = %d %s", got.StatusCode, got.Body)
+	}
+	used.Body = big
+	if got := r.post(used); got.StatusCode != http.StatusRequestEntityTooLarge || got.code() != protocol.CodeTooLarge {
+		t.Errorf("an ID in use with a body over the limit = %d %s", got.StatusCode, got.Body)
+	}
+}
+
 // --- confirmation ---
 
 // A session that starts, ends or loses its route between the preview and the send makes the send 409
@@ -762,6 +824,94 @@ func TestBroadcastRefusesRecipientsThatChanged(t *testing.T) {
 	req = confirmed(sel, r.mustPreview(sel), "to the workers")
 	if got := r.post(req); got.StatusCode != http.StatusCreated {
 		t.Fatalf("after the new confirmation = %d %s", got.StatusCode, got.Body)
+	}
+}
+
+// A set of the same size with other members is as changed as one of another size: a session that ends and another
+// that starts between the preview and the send leave the count as it was, and the send is refused.
+func TestBroadcastRefusesRecipientsOfTheSameSizeWithOtherMembers(t *testing.T) {
+	r := newRig(t)
+	f := r.fleet()
+	sel := protocol.BroadcastSelect{Role: "workers", Project: "demo"}
+	req := confirmed(sel, r.mustPreview(sel), "to the workers")
+	if want := []string{f.by["demo-worker-a"].LaneID, f.by["demo-worker-b"].LaneID}; len(req.Recipients) != 2 || !slices.Equal(slices.Sorted(slices.Values(req.Recipients)), slices.Sorted(slices.Values(want))) {
+		t.Fatalf("confirmed = %v", req.Recipients)
+	}
+
+	if _, _, err := r.st.EndSession(r.ctx(), f.by["demo-worker-b"].LaneID, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	late := r.session(f.beta, seat{name: "late", role: store.RoleWorker, project: f.demo.ID, socket: "/tmp/cc-socks/late.sock"})
+	f.names[late.LaneID] = "late"
+	if now := r.mustPreview(sel); now.Count != len(req.Recipients) {
+		t.Fatalf("the sets differ in size: %d and %d", now.Count, len(req.Recipients))
+	}
+
+	got := r.post(req)
+	var body struct {
+		Error   protocol.ErrorDetail      `json:"error"`
+		Preview protocol.BroadcastPreview `json:"preview"`
+	}
+	got.json(t, &body)
+	if got.StatusCode != http.StatusConflict || body.Error.Code != protocol.CodeRecipientsChanged || !slices.Equal(f.namesOf(body.Preview), []string{"demo-worker-a", "late"}) {
+		t.Fatalf("send = %d %s", got.StatusCode, got.Body)
+	}
+	if len(r.rows(req.ID)) != 0 || len(r.eventsOf(protocol.EventMessageBroadcastSent)) != 0 {
+		t.Error("the refusal stored rows or an event")
+	}
+	if rate := r.mustPreview(sel).Rate; rate.Used != 0 {
+		t.Errorf("the refusal was counted: %+v", rate)
+	}
+	if got := r.post(confirmed(sel, body.Preview, "to the workers")); got.StatusCode != http.StatusCreated {
+		t.Errorf("after the new confirmation = %d %s", got.StatusCode, got.Body)
+	}
+}
+
+// Chosen sessions name each session once: its lane ID and its handle are two names of one session, and a selection
+// that holds both is invalid, in the preview and in the send, whether the session is live or has ended.
+func TestBroadcastRefusesAChosenSessionNamedTwice(t *testing.T) {
+	r := newRig(t)
+	f := r.fleet()
+	worker := f.by["demo-worker-a"]
+	gone := r.claude(f.alpha, "gone")
+	if _, _, err := r.st.EndSession(r.ctx(), gone.LaneID, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	for name, lanes := range map[string][]string{
+		"a lane ID and its handle":       {worker.LaneID, worker.Handle},
+		"a handle and its lane ID":       {worker.Handle, worker.LaneID},
+		"a handle in two cases":          {worker.Handle, strings.ToUpper(worker.Handle)},
+		"an ended session by both names": {gone.LaneID, gone.Handle},
+	} {
+		sel := protocol.BroadcastSelect{Lanes: lanes}
+		if _, got := r.preview(sel); got.StatusCode != http.StatusBadRequest || got.code() != protocol.CodeInvalid {
+			t.Errorf("preview of %s = %d %s", name, got.StatusCode, got.Body)
+		}
+		req := protocol.BroadcastRequest{ID: protocol.NewULID(), Select: sel, Recipients: []string{worker.LaneID}, Body: "twice"}
+		if got := r.post(req); got.StatusCode != http.StatusBadRequest || got.code() != protocol.CodeInvalid {
+			t.Errorf("send to %s = %d %s", name, got.StatusCode, got.Body)
+		}
+		if len(r.rows(req.ID)) != 0 {
+			t.Errorf("the refused send to %s stored rows", name)
+		}
+	}
+	if n := len(r.eventsOf(protocol.EventMessageBroadcastSent)); n != 0 {
+		t.Errorf("a refusal wrote %d events", n)
+	}
+	if rate := r.mustPreview(protocol.BroadcastSelect{}).Rate; rate.Used != 0 {
+		t.Errorf("a refusal was counted: %+v", rate)
+	}
+
+	// A session named once, by either name, is one recipient, and each name that finds none is a skip of its own,
+	// listed in the order the owner named them with the text given.
+	for _, name := range []string{worker.LaneID, worker.Handle} {
+		p := r.mustPreview(protocol.BroadcastSelect{Lanes: []string{"no-such-one", name, gone.Handle, "no-such-two"}})
+		if p.Count != 1 || p.Recipients[0].LaneID != worker.LaneID || len(p.Skipped) != 3 ||
+			p.Skipped[0].Code != protocol.SkipNotFound || p.Skipped[0].LaneID != "no-such-one" ||
+			p.Skipped[1].Code != protocol.SkipEnded || p.Skipped[1].LaneID != gone.LaneID ||
+			p.Skipped[2].Code != protocol.SkipNotFound || p.Skipped[2].LaneID != "no-such-two" {
+			t.Errorf("preview naming the worker by %q = %+v", name, p)
+		}
 	}
 }
 
@@ -1079,6 +1229,51 @@ func TestBroadcastWhoseRowsAreGoneShowsItsEvent(t *testing.T) {
 	}
 	r.owner.get(protocol.PathBroadcasts).json(t, &list)
 	if len(list.Broadcasts) != 1 || list.Broadcasts[0].Kept || list.Broadcasts[0].Body != "" || list.Broadcasts[0].Counts.Recipients != 2 {
+		t.Errorf("list = %+v", list.Broadcasts)
+	}
+}
+
+// A broadcast whose rows retention deleted in part stays kept: its page lists the rows that remain, its body is read
+// from them, and its counts say how many sessions it messaged and how many rows are gone.
+func TestBroadcastWhoseRowsAreGoneInPartShowsTheRest(t *testing.T) {
+	r := newRig(t)
+	f := r.fleet()
+	sent := r.broadcast(protocol.BroadcastSelect{Role: "workers", Project: "demo"}, "status please")
+	if len(sent.Messages) != 2 {
+		t.Fatalf("messages = %d", len(sent.Messages))
+	}
+	first, second := sent.Messages[0], sent.Messages[1]
+	machineOf := map[string]*machine{f.by["demo-worker-a"].LaneID: f.alpha, f.by["demo-worker-b"].LaneID: f.beta}
+
+	// The first row settles at once, when its session takes the message; the second waits a day and expires, so it
+	// settles a day later and message retention takes it later.
+	machineOf[first.LaneID].report(protocol.MessageReport{MessageID: first.ID, State: protocol.MessageAtWorker},
+		protocol.MessageReport{MessageID: first.ID, State: protocol.MessageAdmitted, DeliveredVia: protocol.ViaClaudeSocket})
+	r.clock.Advance(25 * time.Hour)
+	r.sweep()
+	r.clock.Advance(89*24*time.Hour + time.Hour)
+	if _, err := r.st.ChangeSettings(r.ctx(), map[string]any{store.SettingTimeZone: "UTC"}, ownerLogin, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.RunRetention(r.ctx()); err != nil {
+		t.Fatal(err)
+	}
+	if rows := r.rows(sent.BroadcastID); len(rows) != 1 || rows[0].ID != second.ID {
+		t.Fatalf("retention left %d rows, want only the second", len(r.rows(sent.BroadcastID)))
+	}
+	r.owner.signIn()
+
+	want := messaging.BroadcastCounts{Recipients: 2, Failed: 1, Purged: 1}
+	v := r.broadcastView(sent.BroadcastID)
+	if !v.Kept || v.Body != "status please" || v.Select == nil || v.Select.Project != "demo" || v.Counts != want ||
+		len(v.Recipients) != 1 || v.Recipients[0].Message.ID != second.ID || v.Recipients[0].Session.ID != second.LaneID {
+		t.Fatalf("broadcast = %+v", v)
+	}
+	var list struct {
+		Broadcasts []messaging.BroadcastSummary `json:"broadcasts"`
+	}
+	r.owner.get(protocol.PathBroadcasts).json(t, &list)
+	if len(list.Broadcasts) != 1 || !list.Broadcasts[0].Kept || list.Broadcasts[0].Body != "status please" || list.Broadcasts[0].Counts != want {
 		t.Errorf("list = %+v", list.Broadcasts)
 	}
 }

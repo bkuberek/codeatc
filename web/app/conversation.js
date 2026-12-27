@@ -61,6 +61,13 @@
     return { scroll: wasAtBottom ? 'bottom' : 'keep', notice: !wasAtBottom && result.added.length > 0 };
   }
 
+  // tickets numbers the reads of one kind so that only the newest answer is applied: take starts one, live says whether a
+  // ticket is still the newest, and drop makes every ticket taken so far stale.
+  function tickets() {
+    var n = 0;
+    return { take: function () { return ++n; }, live: function (t) { return t === n; }, drop: function () { n++; } };
+  }
+
   // anchoredTop is the scroll position that keeps what the owner was looking at in place when older messages take
   // room above it: the list was `before` tall and is `after` tall now.
   function anchoredTop(top, before, after) { return top + (after - before); }
@@ -118,6 +125,23 @@
   function needsMore(body) {
     var text = String(body || '');
     return text.split('\n').length > LINES || text.length > LINES * 80;
+  }
+
+  // announcement is what a screen reader hears of the messages a refresh added: those of the session, never the owner's
+  // own, one line for one message and a count for several, or '' when there are none.
+  function announcement(handle, added) {
+    var theirs = (added || []).filter(function (m) { return !isOwner(m); });
+    if (!theirs.length) return '';
+    if (theirs.length > 1) return theirs.length + ' new messages from ' + handle;
+    var chars = Array.from(oneLine(theirs[0].body));
+    return handle + ': ' + (chars.length > QUOTE_CHARS ? chars.slice(0, QUOTE_CHARS).join('') + '…' : chars.join(''));
+  }
+
+  // sameDraft says whether the composer still holds what a send took: the same text and the same files. A send that
+  // finds the draft changed leaves it, since the owner went on typing while it was in flight.
+  function sameDraft(sent, now) {
+    var a = sent.files || [], b = now.files || [];
+    return sent.body === now.body && a.length === b.length && a.every(function (f, i) { return f === b[i]; });
   }
 
   function unreadIds(messages) { return (messages || []).filter(function (m) { return m.unread; }).map(function (m) { return m.id; }); }
@@ -185,16 +209,19 @@
     var lane = session.lane_id;
     var handle = session.handle || U.sessionName(session);
     var messages = [], next = '', info = null, loaded = false, failed = null;
-    var replyOn = true, sending = false, started = false, seq = 0, marked = Object.create(null);
+    var replyOn = true, sending = false, started = false, reads = tickets(), olders = tickets(), loadingOlder = false, marked = Object.create(null);
     var settle = null, stopWatch = null, nodes = Object.create(null);
 
     var heading = h('div', { class: 'conv-head' }, h('h2', { text: 'Conversation' }),
       h('a', { class: 'conv-inbox', href: '#/inbox?lane=' + encodeURIComponent(lane), text: 'Open in Inbox', onclick: function () { if (opts.onNavigate) opts.onNavigate(); } }));
-    var list = h('div', { class: 'conv-list', role: 'log', 'aria-label': 'Messages with ' + handle, tabindex: '0' });
+    // The list is a log that announces nothing of its own: a page of messages added at once, the first read or an older
+    // page, would be read out whole. The live region beside it says what a refresh added of the session's.
+    var list = h('div', { class: 'conv-list', role: 'log', 'aria-live': 'off', 'aria-label': 'Messages with ' + handle, tabindex: '0' });
+    var announced = h('div', { class: 'sr-only conv-announce', role: 'status', 'aria-live': 'polite' });
     var olderButton = h('button', { type: 'button', class: 'btn small conv-older hidden', text: 'Older messages', onclick: loadOlder });
     var fresh = h('button', { type: 'button', class: 'btn small primary conv-new hidden', text: 'New messages', onclick: function () { toBottom(); fresh.classList.add('hidden'); } });
     var status = h('div', { class: 'conv-status' });
-    var wrap = h('div', { class: 'conv-list-wrap' }, olderButton, list, fresh);
+    var wrap = h('div', { class: 'conv-list-wrap' }, olderButton, list, fresh, announced);
     list.addEventListener('scroll', function () { if (atBottom(list)) fresh.classList.add('hidden'); });
 
     // --- the composer ---
@@ -242,10 +269,14 @@
       var state = composerState(info, session.state === 'ended', sending, textarea.value);
       if (!state.canSend) return;
       var args = sendArgs(lane, textarea.value, target(), replyOn);
+      var picked = files.files();
       sending = true; errorLine.textContent = ''; syncComposer();
-      M.uploadAll(files.files()).then(function (ids) { return API.send(args.to, args.body, args.replyTo, null, ids); }).then(function () {
+      M.uploadAll(picked).then(function (ids) { return API.send(args.to, args.body, args.replyTo, null, ids); }).then(function () {
         sending = false; replyOn = true;
-        textarea.value = ''; DRAFTS.set(lane, ''); files.clear(); grow();
+        // What the owner typed while the send was in flight stays.
+        if (sameDraft({ body: args.body, files: picked }, { body: textarea.value, files: files.files() })) {
+          textarea.value = ''; DRAFTS.set(lane, ''); files.clear(); grow();
+        }
         return read({ bottom: true });
       }, function (err) {
         sending = false; errorLine.textContent = UI.messageOf(err); syncComposer();
@@ -332,10 +363,10 @@
     // read reads the newest messages, as many as are loaded, and applies them. opts.bottom puts the list at its foot.
     function read(o) {
       o = o || {};
-      var mine = ++seq;
+      var mine = reads.take();
       return API.conversation(lane, { limit: limitFor(messages.length) }).then(function (r) {
-        if (mine !== seq) return;
-        var stay = !loaded || o.bottom || atBottom(list);
+        if (!reads.live(mine)) return;
+        var wasLoaded = loaded, stay = !loaded || o.bottom || atBottom(list);
         var result = merge(messages, r.messages, !!r.next);
         messages = result.messages;
         // The cursor of the newest read pages past what it read; when the list holds older pages as well, theirs stays.
@@ -347,28 +378,31 @@
         draw();
         if (plan.scroll === 'bottom') toBottom();
         if (plan.notice) fresh.classList.remove('hidden');
+        if (wasLoaded) announced.textContent = announcement(handle, result.messages.filter(function (m) { return result.added.indexOf(m.id) >= 0; }));
         markRead();
       }, function (err) {
-        if (mine !== seq) return;
+        if (!reads.live(mine)) return;
         failed = err;
         if (!loaded) draw();
       });
     }
 
+    // loadOlder reads the page before the oldest message loaded. It has its own tickets: a refresh that starts meanwhile
+    // does not cancel it, and its page is applied only while the cursor it read from is still the list's.
     function loadOlder() {
-      if (!next) return;
-      var cursor = next, mine = ++seq;
-      olderButton.disabled = true;
+      if (!next || loadingOlder) return;
+      var cursor = next, mine = olders.take();
+      loadingOlder = true; olderButton.disabled = true;
       API.conversation(lane, { limit: PAGE, cursor: cursor }).then(function (r) {
-        olderButton.disabled = false;
-        if (mine !== seq) return;
+        loadingOlder = false; olderButton.disabled = false;
+        if (!olders.live(mine) || next !== cursor) return;
         var before = list.scrollHeight, top = list.scrollTop;
         messages = prepend(messages, r.messages);
         next = r.next || '';
         draw();
         list.scrollTop = anchoredTop(top, before, list.scrollHeight);
         markRead();
-      }, function (err) { olderButton.disabled = false; UI.toast(UI.messageOf(err), 'error'); });
+      }, function (err) { loadingOlder = false; olderButton.disabled = false; if (olders.live(mine)) UI.toast(UI.messageOf(err), 'error'); });
     }
 
     function begin() {
@@ -390,7 +424,7 @@
         settle = root.setTimeout(function () { settle = null; if (!started) return; read({ bottom: !loaded }); begin(); }, loaded ? 0 : SETTLE_MS);
       },
       stop: function () {
-        started = false; seq++;
+        started = false; reads.drop(); olders.drop();
         root.clearTimeout(settle); settle = null;
         if (stopWatch) { stopWatch(); stopWatch = null; }
       },
@@ -400,6 +434,7 @@
   var C = {
     PAGE: PAGE, MOST: MOST, BOTTOM_SLACK: BOTTOM_SLACK, SETTLE_MS: SETTLE_MS, LINES: LINES, QUOTE_CHARS: QUOTE_CHARS,
     oldestFirst: oldestFirst, merge: merge, prepend: prepend, limitFor: limitFor, atBottom: atBottom, refreshPlan: refreshPlan, anchoredTop: anchoredTop,
+    tickets: tickets, announcement: announcement, sameDraft: sameDraft,
     isOwner: isOwner, timeLabel: timeLabel, statusOf: statusOf, tagsOf: tagsOf, approvalLink: approvalLink, needsMore: needsMore, unreadIds: unreadIds,
     matches: matches, replyTarget: replyTarget, replyLine: replyLine, composerState: composerState, sendArgs: sendArgs, drafts: drafts, panel: panel,
   };

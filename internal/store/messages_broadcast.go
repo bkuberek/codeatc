@@ -25,12 +25,29 @@ SELECT `+cols+` FROM (
 ORDER BY created_at DESC, id DESC LIMIT $4`, laneID, after.At, after.ID, clampLimit(limit))
 }
 
-// MessagesByIDs returns the messages the IDs name, in no order. An ID with no message is left out.
-func (q *Queries) MessagesByIDs(ctx context.Context, ids []string) ([]Message, error) {
-	if len(ids) == 0 {
-		return nil, nil
+// BroadcastBodies returns the body of each broadcast the IDs name, read from the rows that remain: the rows of a
+// broadcast share one body, so any of them holds it, and a broadcast whose rows retention has deleted in part still
+// has its body. A broadcast whose rows are all gone has no entry.
+func (q *Queries) BroadcastBodies(ctx context.Context, broadcastIDs []string) (map[string]string, error) {
+	out := make(map[string]string, len(broadcastIDs))
+	if len(broadcastIDs) == 0 {
+		return out, nil
 	}
-	return queryAll[Message](ctx, q.db, "SELECT "+messageCols+" FROM messages WHERE id = ANY($1::text[])", ids)
+	rows, err := queryAll[broadcastBody](ctx, q.db, `
+SELECT broadcast_id, max(body) AS body FROM messages
+WHERE broadcast_id = ANY($1::text[]) GROUP BY broadcast_id`, broadcastIDs)
+	if err != nil {
+		return nil, fmt.Errorf("store: broadcast bodies: %w", err)
+	}
+	for _, r := range rows {
+		out[r.BroadcastID] = r.Body
+	}
+	return out, nil
+}
+
+type broadcastBody struct {
+	BroadcastID string `db:"broadcast_id"`
+	Body        string `db:"body"`
 }
 
 // BroadcastStateCounts counts the rows of each broadcast by state, for the broadcasts the IDs name. A broadcast

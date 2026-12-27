@@ -179,3 +179,39 @@ test('the text of an unsent message is kept for each lane', () => {
   assert.strictEqual(d.get('L1'), '', 'a sent message leaves nothing behind');
   assert.strictEqual(d.get('L2'), 'another');
 });
+
+test('only the newest ticket of a kind of read is live, and a dropped one leaves none', () => {
+  const t = C.tickets();
+  const a = t.take(), b = t.take();
+  assert.strictEqual(t.live(a), false, 'a read that started before another is stale');
+  assert.strictEqual(t.live(b), true);
+  t.drop();
+  assert.strictEqual(t.live(b), false, 'a stop makes the reads in flight stale');
+  assert.strictEqual(t.live(t.take()), true);
+});
+
+test('tickets of two kinds of read do not cancel each other', () => {
+  const reads = C.tickets(), olders = C.tickets();
+  const older = olders.take();
+  reads.take();
+  assert.strictEqual(olders.live(older), true, 'a refresh that starts while an older page is read leaves that page live');
+});
+
+test('a screen reader hears the messages of the session that a refresh added, and never the owner\'s', () => {
+  assert.strictEqual(C.announcement('demo-worker-1', []), '');
+  assert.strictEqual(C.announcement('demo-worker-1', undefined), '');
+  assert.strictEqual(C.announcement('demo-worker-1', [mine('m1', 1)]), '', 'the owner\'s own message is not announced');
+  assert.strictEqual(C.announcement('demo-worker-1', [msg('m2', 2, { body: 'Done\n  with   it' })]), 'demo-worker-1: Done with it');
+  assert.strictEqual(C.announcement('demo-worker-1', [msg('a', 3), mine('b', 4), msg('c', 5)]), '2 new messages from demo-worker-1');
+  const long = C.announcement('demo-worker-1', [msg('m6', 6, { body: 'x'.repeat(100) })]);
+  assert.strictEqual(long, 'demo-worker-1: ' + 'x'.repeat(C.QUOTE_CHARS) + '…', 'a long message is cut');
+});
+
+test('a send clears the composer only when the draft is what it sent', () => {
+  const f1 = { name: 'a.png' }, f2 = { name: 'b.png' };
+  assert.strictEqual(C.sameDraft({ body: 'hi', files: [f1] }, { body: 'hi', files: [f1] }), true);
+  assert.strictEqual(C.sameDraft({ body: 'hi', files: [] }, { body: 'hi' }), true, 'no files either way');
+  assert.strictEqual(C.sameDraft({ body: 'hi', files: [] }, { body: 'hi there', files: [] }), false, 'the owner went on typing');
+  assert.strictEqual(C.sameDraft({ body: 'hi', files: [f1] }, { body: 'hi', files: [f1, f2] }), false, 'a file was added');
+  assert.strictEqual(C.sameDraft({ body: 'hi', files: [f1] }, { body: 'hi', files: [f2] }), false, 'a file was swapped');
+});

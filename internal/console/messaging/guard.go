@@ -14,15 +14,22 @@ import (
 const noticeEvery = 10 * time.Minute
 
 // guard enforces the limits of messaging.md, "Guards", before a message is routed. They are against loops and
-// misuse by sessions, so they bind session senders only: the owner types at human speed, and the console's own
-// notices are its own. A refusal comes back as a *limited, which the transaction rolls back on. What the guard
-// lets through but holds back is returned as notices, raised after the commit.
+// misuse by sessions, so they bind session senders: the owner types at human speed, and the console's own notices
+// are its own. The one limit on the owner's messages is the owner broadcast's, on a project message that arrives
+// through a machine's route, where an agent can pass for the owner (limitedAsBroadcast). A refusal comes back as a
+// *limited, which the transaction rolls back on. What the guard lets through but holds back is returned as notices,
+// raised after the commit.
 //
 // It may drop recipients of a broadcast that are over their own limit; they are named in the answer.
 func (m *Module) guard(ctx context.Context, q *store.Queries, b *book, from sender, address string, t *target) ([]string, error) {
 	now := q.Now().UnixMilli()
-	if from.kind == protocol.FromSession {
+	switch {
+	case from.kind == protocol.FromSession:
 		if err := m.guardSender(ctx, q, b, from, address, t, now); err != nil {
+			return nil, err
+		}
+	case t.broadcast && limitedAsBroadcast(from):
+		if err := guardOwnerBroadcast(ctx, q, t); err != nil {
 			return nil, err
 		}
 	}
@@ -30,6 +37,24 @@ func (m *Module) guard(ctx context.Context, q *store.Queries, b *book, from send
 		return nil, nil
 	}
 	return m.holdProject(ctx, q, b, t, now)
+}
+
+// limitedAsBroadcast says a project message of this sender is an owner broadcast: the cap on its recipients, the
+// owner's hourly rate and the event that records it. It is the owner's message through a machine's route, which an
+// agent can fake at the local socket. The browser's own project messages are the owner's, and are not.
+func limitedAsBroadcast(from sender) bool { return from.kind == protocol.FromOwner && from.viaMachine }
+
+// guardOwnerBroadcast applies the limits of an owner broadcast to a project message of the owner at a shell: the
+// owner's rate, shared with the browser's broadcasts, and the cap on the sessions it reaches.
+func guardOwnerBroadcast(ctx context.Context, q *store.Queries, t *target) error {
+	rate, err := rateOf(ctx, q)
+	if err != nil {
+		return err
+	}
+	if err := rateRefusal(rate); err != nil {
+		return err
+	}
+	return capRefusal(len(t.sessions), fmt.Sprintf("send to the sessions of %s one at a time, or use the console's Broadcast form", t.project.Slug))
 }
 
 // guardSender applies the limits on what one session sends: its broadcasts, and its messages to one target.

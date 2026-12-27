@@ -132,7 +132,7 @@ func (m *Module) postSend(w http.ResponseWriter, r *http.Request, machine store.
 // senderOf checks the identity a daemon names.
 func (m *Module) senderOf(ctx context.Context, machine store.Machine, from protocol.SendFrom) (sender, error) {
 	if from.Kind == protocol.FromOwner {
-		return sender{kind: protocol.FromOwner, id: m.owner}, nil
+		return sender{kind: protocol.FromOwner, id: m.owner, viaMachine: true}, nil
 	}
 	s, err := m.st.GetSession(ctx, from.LaneID)
 	switch {

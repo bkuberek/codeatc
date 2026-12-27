@@ -13,7 +13,7 @@ The owner can message a session from the Sessions radar but cannot see its answe
 - **Storage.** No migration; the event `message.broadcast_sent` records each broadcast.
 - **Frame controls.** The radar's options fit the frame and the visible viewport (selects and chips wrap, the options scroll inside, bounded by the scope and the room in view), and where the right corner's controls would reach the circle, Filters stands alone in the top-left corner and the circle's radius keeps its rim clear of every group of controls.
 
-Agents' `project:` messages, the inbox's existing flows and the daemon's send route are unchanged.
+Agents' `project:` messages, the inbox's existing flows and the daemon's send route are unchanged. An owner `project:` message that reaches the console through a machine route (the local socket or `atc`) takes the broadcast's cap and rate, as the first decision below under "Review fixes" says.
 
 ## Decisions
 
@@ -33,6 +33,27 @@ Agents' `project:` messages, the inbox's existing flows and the daemon's send ro
 - **Multi-select gesture:** modifier clicks and Space choose at any time without moving the pin; on touch, the composer's Chosen mode turns taps into toggles. The set lives in memory, at most 50, and drops sessions that end.
 - **Entry points:** a fourth frame control, Message sessions (with M), on Sessions Radar only, beside the Sessions page's Broadcast button, so the composer is reachable in full screen, where the page header is hidden.
 
+## Review fixes
+
+The review of the first version changed these things.
+
+Messaging and specs:
+
+- **Owner `project:` messages through a machine route are capped.** The local socket and `atc` cannot tell the owner from an agent that passes for the owner, so a `project:` message that arrives that way takes the broadcast cap (50 recipients) and the owner's 30 an hour, shared with browser broadcasts. It writes `message.broadcast_sent`, so it appears in `GET /v1/broadcasts`. A browser `POST /v1/messages` with a `project:` address and schedules are not capped. What remains is stated in messaging.md and security.md: a caller that passes for the owner at the local socket can send unlimited single messages, held only by a project's 300 an hour.
+- **One path for both sends.** `sendIn` and `broadcastIn` share `outgoing`, `createRows`, `appendBroadcastSent`, `rateRefusal` and `capRefusal`, so the two cannot drift apart on the cap, the rate or the event.
+- **Concurrent and repeated sends store once.** Broadcasts with one ID sent at once store one set of rows, and broadcasts racing for the last rate slot store exactly one. A retry with another body answers what was stored. A refusal for size (413) comes before the check for a reused ID.
+- **Selection checks.** Recipients of the same size as a broadcast's other members are refused when the members differ, and a chosen session named twice is refused.
+- **Partly purged broadcasts.** A broadcast whose rows are gone in part lists the bodies that remain, with `counts.purged` for the rest. Chosen sessions that were skipped are listed in the order the owner named them, and duplicate answers follow event order.
+- **Spec text.** console-api.md documents `lanes` and `not_found`, the sort order and the order of refusals. messaging.md lists the `MessagesByBroadcast` partial index as an open question.
+
+Web UI:
+
+- A failed sessions read keeps the composer open and shows a toast. Send waits for the preview of a changed selection, and chosen rows and the source buttons update in place; Close returns the focus.
+- Toasts mount inside the fullscreen element, so they show in full screen.
+- The conversation stops watching the last message when the pin changes. A send in flight survives a cancel, text typed during a send is kept, and `loadOlder` uses tickets so a late page cannot replace a newer one.
+- The message list is `role=log` without a live region of its own; a separate announce region speaks new messages. Send stays off until `retry_after_ms` passes after a rate refusal.
+- `layoutHeight` freezes only while the viewport is shorter than before, so a phone's keyboard does not flip the layout and a taller viewport still relayouts.
+
 ## Tests
 
 The task lands when these pass:
@@ -40,6 +61,10 @@ The task lands when these pass:
 - `go test -race ./...`, with the messaging module's broadcast and conversation tests and the store's migration tests on SQLite and Postgres ([messaging.md, "Tests"](../../docs/specs/messaging.md#tests)).
 - `node --test web/app/*.test.js`, with `conversation.test.js` and `broadcast.test.js`.
 - `go test -tags browser ./internal/integration/browser/ -run 'TestRadarCommandCenter|TestRadarOptionsFitTheScreen|TestRadarControlsClearTheCircle|TestTheSessionsRadarInABrowser|TestRadarPhoneLandscape|TestRadarOperations'`, with screenshots in light and dark, desk and phone, normal and full screen. The browser tests run in the headless shell and in Chrome stable.
+- The review fixes add or change these tests:
+  - Go, in the messaging module: `TestOwnerProjectMessageFromAShellIsCappedAtFiftyRecipients`, `TestOwnerProjectMessagesFromAShellShareTheBroadcastRate`, `TestBroadcastAndConversationRoutesAreOwnerOnly` (changed), `TestBroadcastsWithOneIDSentAtOnceStoreOnce`, `TestBroadcastsRacingForTheLastRateSlotStoreExactlyOne`, `TestBroadcastRefusesRecipientsOfTheSameSizeWithOtherMembers`, `TestBroadcastRefusesAChosenSessionNamedTwice`, `TestBroadcastRetryWithAnotherBodyAnswersWhatWasStored`, `TestBroadcastWhoseRowsAreGoneInPartShowsTheRest`, `TestBroadcastRateIsThirtyAnHourOnTheStoreClock` (changed).
+  - Browser, in `internal/integration/browser/radar_refusals_test.go`: `TestRadarKeepsTheComposerThroughAFailedRead`, `TestRadarBroadcastGuards`, `TestRadarComposerKeepsTheFocus`, `TestRadarToastsShowInFullScreen`, `TestRadarShowsHostileMarkupAsText`. `TestRadarCommandCenter` changed: it no longer retries a press.
+  - Node: `web/app/toasts.test.js`, with additions to `broadcast.test.js`, `conversation.test.js` and `radar.test.js`.
 - `make hygiene`.
 
 The specification step ran `make hygiene`, which passed.
@@ -49,5 +74,6 @@ The specification step ran `make hygiene`, which passed.
 - A provider filter and a "No project" filter for broadcasts: the request named role, project, machine and state.
 - Choosing several sessions in the Sessions list view: the list's dialog offers the filter only.
 - A kind or expiry choice in the composer: the routes take them, and the UI sends an instruction with the default expiry.
-- The owner's `project:` messages from the New message dialog stay single sends of their own and are not listed on the Broadcasts page; their rows still share a `broadcast_id`, and `GET /v1/broadcasts/{id}` shows them.
+- The owner's `project:` messages from the browser's New message dialog stay single sends of their own, not capped and not listed on the Broadcasts page; their rows still share a `broadcast_id`, and `GET /v1/broadcasts/{id}` shows them. Only `project:` messages that arrive through a machine route are counted as broadcasts.
+- A caller that passes for the owner at the local socket can still send unlimited single messages, held only by a project's 300 an hour ([security.md](../../docs/specs/security.md)).
 - A partial index on `messages (broadcast_id, created_at) WHERE broadcast_id IS NOT NULL`, for the broadcast pages and the retry check of every send. It goes in a later migration, once the pending migrations 0039 and 0040 have landed; this task ships no migration.

@@ -1024,6 +1024,9 @@ a.version:hover { color: var(--ink); }
 .radar-frame.radar-max .radar-scope { width: var(--radar-size); border: 0; }
 .radar-frame.radar-max .radar-scope:focus-visible { box-shadow: none; }
 html.radar-maxed, html.radar-maxed body { overflow: hidden; }
+/* The toasts show above a full-screen radar: inside the frame in native full screen, above its fixed cover otherwise. */
+html.radar-maxed .toasts { z-index: 1100; }
+.radar-frame .toasts { bottom: max(16px, env(safe-area-inset-bottom)); }
 .radar-scope { position: relative; aspect-ratio: 1 / 1; width: 100%; border-radius: var(--radius); background: var(--night); border: 1px solid var(--ink-700); outline: none; touch-action: manipulation; }
 .radar-scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .radar-scope:focus-visible { box-shadow: 0 0 0 3px var(--focus); }

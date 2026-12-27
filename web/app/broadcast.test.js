@@ -139,6 +139,7 @@ test('Send names the count and is on only when a broadcast can go', () => {
   assert.strictEqual(B.sendState(Object.assign({}, ok, { reading: true })).enabled, false);
   assert.strictEqual(B.sendState(Object.assign({}, ok, { failed: new Error('x') })).enabled, false);
   assert.strictEqual(B.sendState(Object.assign({}, ok, { sending: true })).enabled, false);
+  assert.strictEqual(B.sendState(Object.assign({}, ok, { pending: true })).enabled, false, 'the selection changed and its preview is not asked for yet');
   assert.strictEqual(B.sendState(Object.assign({}, ok, { rate: undefined })).enabled, true, 'a preview with no rate is not at the limit');
 });
 
@@ -201,4 +202,14 @@ test('a recipient\'s newest reply is the last of its replies, which come oldest 
   assert.strictEqual(B.newestReply({ replies: [{ id: 'a' }, { id: 'b' }] }).id, 'b');
   assert.strictEqual(B.newestReply({ replies: [] }), null);
   assert.strictEqual(B.newestReply({}), null);
+});
+
+test('a rate limit leaves its wait, less what has passed since the rate was read', () => {
+  const rate = { used: 30, max: 30, retry_after_ms: 90000 };
+  assert.strictEqual(B.rateWait(rate, 0), 90000);
+  assert.strictEqual(B.rateWait(rate, 30000), 60000);
+  assert.strictEqual(B.rateWait(rate, 95000), 0, 'the wait is over');
+  assert.strictEqual(B.rateWait({ used: 29, max: 30, retry_after_ms: 90000 }, 0), 0, 'under the limit there is nothing to wait for');
+  assert.strictEqual(B.rateWait({ used: 30, max: 30 }, 0), 0, 'a rate that names no wait is not waited for');
+  assert.strictEqual(B.rateWait(undefined, 0), 0);
 });

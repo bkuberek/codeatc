@@ -103,7 +103,9 @@ func roleMatches(s store.Session, role, slug string) bool {
 }
 
 // resolveChosen reads the sessions a selection names. A session that is gone, ended or cannot receive is skipped
-// with its code, in the order the owner named them.
+// with its code, in the order the owner named them; the sessions that receive are in the order of every selection. The
+// record keeps each session's lane ID, and the text given for a name that finds no session. Two names of one session
+// (its lane ID and its handle) are invalid.
 func resolveChosen(ctx context.Context, q *store.Queries, b *book, sel protocol.BroadcastSelect) (resolved, error) {
 	res := resolved{}
 	live := make(map[string]store.Session, len(b.sessions))
@@ -111,7 +113,6 @@ func resolveChosen(ctx context.Context, q *store.Queries, b *book, sel protocol.
 		live[s.LaneID] = s
 	}
 	seen := make(map[string]bool, len(sel.Lanes))
-	var chosen []store.Session
 	for _, text := range sel.Lanes {
 		lane, err := q.ResolveLaneID(ctx, text)
 		if err != nil {
@@ -138,9 +139,6 @@ func resolveChosen(ctx context.Context, q *store.Queries, b *book, sel protocol.
 		}
 		seen[lane] = true
 		res.record.Lanes = append(res.record.Lanes, lane)
-		chosen = append(chosen, s)
-	}
-	for _, s := range chosen {
 		if skip, ok := b.skipOf(s); ok {
 			res.skipped = append(res.skipped, skip)
 			continue
@@ -372,73 +370,97 @@ func (m *Module) broadcastIn(ctx context.Context, tx *store.Tx, in protocol.Broa
 	if err != nil {
 		return protocol.BroadcastReply{}, nil, err
 	}
-	if rate.Used >= rate.Max {
-		return protocol.BroadcastReply{}, nil, protocol.NewError(protocol.CodeLimitReached,
-			"you sent %d broadcasts in the last hour, and the limit is %d: wait", rate.Used, rate.Max).
-			WaitFor(time.Duration(rate.RetryAfterMs) * time.Millisecond)
+	if err := rateRefusal(rate); err != nil {
+		return protocol.BroadcastReply{}, nil, err
 	}
 	res, b, preview, err := m.preview(ctx, tx.Queries, in.Select)
 	if err != nil {
 		return protocol.BroadcastReply{}, nil, err
 	}
+	if err := capRefusal(preview.Count, "narrow it"); err != nil {
+		return protocol.BroadcastReply{}, nil, err
+	}
 	switch {
-	case preview.OverCap:
-		return protocol.BroadcastReply{}, nil, protocol.Invalid("a broadcast reaches at most %d sessions, and this one matches %d: narrow it",
-			protocol.MaxBroadcastRecipients, preview.Count)
 	case preview.Count == 0:
 		return protocol.BroadcastReply{}, nil, protocol.NewError(protocol.CodeNotFound, "no matching session can receive a message")
 	case !sameLanes(res.recipients, in.Recipients):
 		return protocol.BroadcastReply{}, nil, &recipientsChanged{preview: preview}
 	}
 
-	now := tx.Now().UnixMilli()
 	from := sender{kind: protocol.FromOwner, id: m.owner}
-	notes, err := m.holdProjects(ctx, tx.Queries, b, res.recipients, now)
+	notes, err := m.holdProjects(ctx, tx.Queries, b, res.recipients, tx.Now().UnixMilli())
 	if err != nil {
 		return protocol.BroadcastReply{}, nil, err
 	}
-	seq, err := tx.NextSenderSeq(ctx, from.kind, from.id)
+	base, err := outgoing(ctx, tx, from, protocol.SendBody{Kind: in.Kind, ExpiresInMs: in.ExpiresInMs}, body)
 	if err != nil {
 		return protocol.BroadcastReply{}, nil, err
 	}
-	kind := in.Kind
-	if kind == "" {
-		kind = protocol.MessageInstruction
-	}
-	stale, expires := lifetime(now, in.ExpiresInMs)
-	base := store.NewMessage{
-		BroadcastID: in.ID, FromKind: from.kind, FromID: from.id, SenderSeq: seq, Kind: kind, Body: body,
-		StaleAt: stale, ExpiresAt: expires, Actor: from.actor(),
-	}
-	stored := make([]store.Message, 0, len(res.recipients))
-	for _, s := range res.recipients {
-		row := base
-		row.Address, row.ToLaneID, row.ToGeneration = protocol.AddressLane+s.LaneID, s.LaneID, &s.Generation
-		msg, _, err := tx.CreateMessage(ctx, row)
-		if err != nil {
-			return protocol.BroadcastReply{}, nil, err
-		}
-		stored = append(stored, msg)
+	base.BroadcastID = in.ID
+	stored, err := createRows(ctx, tx, base, res.recipients, true)
+	if err != nil {
+		return protocol.BroadcastReply{}, nil, err
 	}
 	if err := m.attach(ctx, tx, from, in.Attachments, stored); err != nil {
 		return protocol.BroadcastReply{}, nil, err
 	}
-
 	sent := protocol.BroadcastSent{
-		Select: res.record, Recipients: make([]string, len(stored)), MessageIDs: make([]string, len(stored)), Skipped: res.skipped,
-		Kind: kind, BodyBytes: len(body), Attached: len(in.Attachments), Redacted: redacted, ExpiresAt: expires,
+		Select: res.record, Skipped: res.skipped, Kind: base.Kind, BodyBytes: len(body), Attached: len(in.Attachments),
+		Redacted: redacted, ExpiresAt: base.ExpiresAt,
 	}
-	for i, msg := range stored {
-		sent.Recipients[i], sent.MessageIDs[i] = *msg.ToLaneID, msg.ID
-	}
-	if _, err := tx.AppendEvent(ctx, store.NewEvent{
-		Type: protocol.EventMessageBroadcastSent, Actor: from.actor(), Subject: store.Subject{Kind: store.SubjectMessage, ID: in.ID}, Data: sent,
-	}); err != nil {
+	if err := appendBroadcastSent(ctx, tx, from, in.ID, sent, stored); err != nil {
 		return protocol.BroadcastReply{}, nil, err
 	}
 	return protocol.BroadcastReply{
 		BroadcastID: in.ID, Messages: sentMessages(stored), Skipped: res.skipped, Redacted: redacted, Attached: len(in.Attachments),
 	}, notes, nil
+}
+
+// rateRefusal is the refusal of a broadcast sent while the owner is at the limit of the hour, and nil below it.
+func rateRefusal(rate protocol.BroadcastRate) error {
+	if rate.Used < rate.Max {
+		return nil
+	}
+	return protocol.NewError(protocol.CodeLimitReached,
+		"you sent %d broadcasts in the last hour, and the limit is %d: wait", rate.Used, rate.Max).
+		WaitFor(time.Duration(rate.RetryAfterMs) * time.Millisecond)
+}
+
+// capRefusal is the refusal of a broadcast that reaches more sessions than one may, and nil within the cap. hint says
+// what the owner can do about it.
+func capRefusal(count int, hint string) error {
+	if count <= protocol.MaxBroadcastRecipients {
+		return nil
+	}
+	return protocol.Invalid("a broadcast reaches at most %d sessions, and this one matches %d: %s", protocol.MaxBroadcastRecipients, count, hint)
+}
+
+// appendBroadcastSent writes the event of an owner broadcast that has been stored: sent holds the selection and the
+// sizes, and the rows give the recipients and their IDs, in the order they were stored. The event is what the rate
+// of the owner's broadcasts counts.
+func appendBroadcastSent(ctx context.Context, tx *store.Tx, from sender, id string, sent protocol.BroadcastSent, rows []store.Message) error {
+	sent.Recipients, sent.MessageIDs = make([]string, len(rows)), make([]string, len(rows))
+	for i, row := range rows {
+		sent.Recipients[i], sent.MessageIDs[i] = *row.ToLaneID, row.ID
+	}
+	_, err := tx.AppendEvent(ctx, store.NewEvent{
+		Type: protocol.EventMessageBroadcastSent, Actor: from.actor(), Subject: store.Subject{Kind: store.SubjectMessage, ID: id}, Data: sent,
+	})
+	return err
+}
+
+// broadcastSkipped names the sessions a project message left out as a broadcast's record does: none can receive, so
+// each has the code no_route.
+func (b *book) broadcastSkipped(skipped []protocol.SkippedRecipient) []protocol.BroadcastSkipped {
+	var out []protocol.BroadcastSkipped
+	for _, s := range skipped {
+		skip := protocol.BroadcastSkipped{LaneID: s.LaneID, Code: protocol.SkipNoRoute, Reason: s.Reason}
+		if i := slices.IndexFunc(b.sessions, func(live store.Session) bool { return live.LaneID == s.LaneID }); i >= 0 {
+			skip.Handle = b.sessions[i].Handle
+		}
+		out = append(out, skip)
+	}
+	return out
 }
 
 // sameLanes says whether the sessions are exactly the lanes, as sets.
@@ -518,9 +540,27 @@ func (m *Module) retriedBroadcast(ctx context.Context, tx *store.Tx, id string) 
 	if err != nil {
 		return protocol.BroadcastReply{}, false, err
 	}
+	inEventOrder(rows, sent)
 	return protocol.BroadcastReply{
 		BroadcastID: id, Messages: sentMessages(rows), Skipped: sent.Skipped, Redacted: sent.Redacted, Attached: sent.Attached, Duplicate: true,
 	}, true, nil
+}
+
+// inEventOrder puts the rows of a broadcast in the order its event recorded them, the order of its recipients. The
+// store cannot say it: the rows of one transaction share their creation time, and their IDs are not monotonic.
+// Rows the event does not name come last.
+func inEventOrder(rows []store.Message, sent protocol.BroadcastSent) {
+	position := make(map[string]int, len(sent.MessageIDs))
+	for i, id := range sent.MessageIDs {
+		position[id] = i
+	}
+	at := func(m store.Message) int {
+		if i, ok := position[m.ID]; ok {
+			return i
+		}
+		return len(position)
+	}
+	slices.SortStableFunc(rows, func(a, b store.Message) int { return cmp.Compare(at(a), at(b)) })
 }
 
 // sentOf reads what a message.broadcast_sent event recorded.

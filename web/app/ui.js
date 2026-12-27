@@ -7,13 +7,25 @@
   // --- toasts ---
 
   var toastHost = null;
+
+  // toastParent is the element the toasts live in: the full-screen element while one is showing, since only it and its
+  // descendants are drawn then, and the body otherwise.
+  function toastParent(doc) { return doc.fullscreenElement || doc.body; }
+
+  // placeToasts puts the toast host where it is seen, and leaves it when it is there.
+  function placeToasts(host, doc) {
+    var parent = toastParent(doc);
+    if (host.parentNode !== parent) parent.appendChild(host);
+  }
+
   // toast shows a short message. link, when given, is {text, href}: a link after the message, which keeps the toast
   // for longer so that it can be reached.
   function toast(message, kind, link) {
     if (!toastHost) {
       toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
-      document.body.appendChild(toastHost);
+      document.addEventListener('fullscreenchange', function () { placeToasts(toastHost, document); });
     }
+    placeToasts(toastHost, document);
     var node = h('div', { class: 'toast ' + (kind || '') }, message, link ? [' ', h('a', { class: 'toast-link', href: link.href, text: link.text })] : null);
     toastHost.appendChild(node);
     root.setTimeout(function () { node.remove(); }, kind === 'error' || link ? 8000 : 4000);
@@ -536,7 +548,7 @@
 
   root.LabUI = {
     action: action, setAction: setAction, clearInputDialog: clearInputDialog, clearInputMessage: clearInputMessage,
-    toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
+    toast: toast, toastParent: toastParent, placeToasts: placeToasts, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };

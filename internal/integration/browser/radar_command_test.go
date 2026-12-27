@@ -41,6 +41,7 @@ type commandWorld struct {
 	live    int
 	stamp   time.Time
 	ids     int
+	late    int // the sessions seated after the world was made
 }
 
 func newCommandWorld(t *testing.T) *commandWorld {
@@ -277,20 +278,25 @@ func (p *terminalPage) decode(expr string, into any) {
 	}
 }
 
-// pointOf scrolls the element an expression answers into view, and answers where its centre is once it has stopped
-// moving and is the topmost element there.
+// pointOf answers where the centre of the element an expression answers is, once it has stopped moving and is the
+// topmost element there. It scrolls the element to the middle of the screen only when it cannot be pressed where it is:
+// the radar's frame is sized from the room below its top, so a scroll that is not needed changes the layout at the next
+// redraw, under the press.
 func (p *terminalPage) pointOf(expr string) (x, y float64) {
 	p.t.Helper()
 	pt, err := chromedp.Run(p.ctx, chromedp.PollFunction[struct{ X, Y float64 }](`(state) => {
         const el = `+expr+`;
         if (!el) { state.box = null; return false; }
-        el.scrollIntoView({block: 'center', inline: 'nearest'});
-        const r = el.getBoundingClientRect(), box = [r.x, r.y, r.width, r.height];
-        const x = r.x + r.width / 2, y = r.y + r.height / 2;
-        const hit = document.elementFromPoint(x, y);
+        const measure = () => {
+          const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, hit = document.elementFromPoint(x, y);
+          return { r: r, x: x, y: y, ok: r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight && !!hit && el.contains(hit) };
+        };
+        let m = measure();
+        if (!m.ok) { el.scrollIntoView({block: 'center', inline: 'nearest'}); m = measure(); }
+        const box = [m.r.x, m.r.y, m.r.width, m.r.height];
         const same = state.el === el && state.box && box.every((v, i) => v === state.box[i]);
         state.el = el; state.box = box; state.stable = same ? state.stable + 1 : 0;
-        return state.stable >= 2 && r.width > 0 && r.height > 0 && x >= 0 && y >= 0 && x <= innerWidth && y <= innerHeight && hit && el.contains(hit) ? {X: x, Y: y} : false;
+        return state.stable >= 2 && m.ok ? {X: m.x, Y: m.y} : false;
     }`, chromedp.WithPollingArgs(map[string]any{}), chromedp.WithPollingTimeout(20*time.Second)))
 	if err != nil {
 		p.t.Fatalf("waiting for %s to be where it can be pressed: %v", expr, err)
@@ -389,13 +395,7 @@ func TestRadarCommandCenter(t *testing.T) {
 	path := chromium(t)
 	for _, c := range commandCases() {
 		t.Run(c.name, func(t *testing.T) {
-			w := newCommandWorld(t)
-			p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, map[bool]string{false: "desk", true: "phone"}[c.mobile], c.scheme,
-				&network.Cookie{Name: w.cookie.Name, Value: w.cookie.Value})
-			p.prefix = "radar-command-" + c.name
-			r := &commandRun{t: t, c: c, w: w, p: p}
-			r.emulate(c.height)
-			r.mark = w.rec.count()
+			r := startCommandRun(t, path, newCommandWorld(t), c)
 			r.openRadar()
 			r.hover()
 			r.openIcon()
@@ -409,11 +409,23 @@ func TestRadarCommandCenter(t *testing.T) {
 			if !c.mobile && c.mode == "normal" {
 				r.listDialog()
 			}
-			if errs := p.errs(); len(errs) > 0 {
+			if errs := r.p.errs(); len(errs) > 0 {
 				t.Fatal(errs)
 			}
 		})
 	}
+}
+
+// startCommandRun opens a browser, signed in, at the size and in the scheme of the case, on the world's console.
+func startCommandRun(t *testing.T, path string, w *commandWorld, c commandCase) *commandRun {
+	t.Helper()
+	p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, map[bool]string{false: "desk", true: "phone"}[c.mobile], c.scheme,
+		&network.Cookie{Name: w.cookie.Name, Value: w.cookie.Value})
+	p.prefix = "radar-command-" + c.name
+	r := &commandRun{t: t, c: c, w: w, p: p}
+	r.emulate(c.height)
+	r.mark = w.rec.count()
+	return r
 }
 
 // emulate sets the size, with the height given, and the scheme with reduced motion, so that the radar's frame holds still.
@@ -440,10 +452,26 @@ func (r *commandRun) shoot(name string) {
 	r.p.shoot(name)
 }
 
-// press presses an element: a tap on a phone, a click at a desk.
+// press presses an element: a tap on a phone, a click at a desk. The point is measured once the element has stopped
+// moving and again at the last moment, and the press goes only where the element still is: the panel's recipients,
+// previews and live redraws change its height, and its scroll position with it, and a press that lands after such a
+// change hits whatever the change put there.
 func (r *commandRun) press(selector string, mods ...chromedp.Modifier) {
 	r.t.Helper()
 	x, y := r.p.pointAt(selector)
+	for range 20 {
+		var now struct {
+			X, Y float64
+			Hit  bool
+		}
+		r.p.decode(`(() => { const el = document.querySelector(`+js(selector)+`); if (!el) return { x: 0, y: 0, hit: false };
+	      const b = el.getBoundingClientRect(), x = b.x + b.width / 2, y = b.y + b.height / 2, hit = document.elementFromPoint(x, y);
+	      return { x: x, y: y, hit: !!hit && el.contains(hit) }; })()`, &now)
+		if now.Hit && now.X == x && now.Y == y {
+			break
+		}
+		x, y = r.p.pointAt(selector)
+	}
 	if r.c.mobile {
 		r.p.tapAt(x, y)
 	} else {
@@ -459,6 +487,7 @@ func (r *commandRun) pin(key string) {
 	// A text field that has the focus holds the frame's layout, which is laid out again when the field blurs, in the
 	// middle of the tap. The owner leaves the field before tapping a row, as a person who is done typing does.
 	r.p.read(`(() => { const a = document.activeElement; if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) a.blur(); return ''; })()`)
+	r.conversationSettled()
 	r.press(r.item(key))
 	r.p.until("the pin of "+key, func() bool {
 		return r.p.read(fmt.Sprintf(`String(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') === __blips.find((b) => b.id === %s).optionId)`, js(lane))) == "true"
@@ -470,21 +499,24 @@ func (r *commandRun) pin(key string) {
 	}
 }
 
-// pressUntil presses an element until what it does shows. A redraw between measuring an element and pressing it can
-// swallow the press, so a press that shows nothing within three seconds is measured and made again.
-func (r *commandRun) pressUntil(selector, what, done string, mods ...chromedp.Modifier) {
+// focusField presses a text field of the panel and waits for it to take the focus. On a touch screen the panel then
+// scrolls the field into view, which moves whatever is under it, so the next press waits for that scroll.
+func (r *commandRun) focusField(selector string) {
 	r.t.Helper()
-	for attempt := 1; ; attempt++ {
-		r.press(selector, mods...)
-		_, err := chromedp.Run(r.p.ctx, chromedp.Poll[chromedp.Void](done, chromedp.WithPollingTimeout(3*time.Second)))
-		if err == nil {
-			return
-		}
-		if attempt == 3 {
-			r.t.Fatalf("waiting for %s after %d presses: %v", what, attempt, err)
-		}
-		r.t.Logf("press %d of %s did not show %s; %s", attempt, selector, what, r.p.read(`JSON.stringify({active: document.querySelector('.radar-scope')?.getAttribute('aria-activedescendant'), focus: document.activeElement && (document.activeElement.tagName + '.' + document.activeElement.className), hash: location.hash, composing: !!document.querySelector('.radar-composing'), panel: !document.querySelector('.radar-panel')?.hidden})`))
+	before := r.p.read(`String(window.__fieldScrolls)`)
+	r.pressAndWait(selector, "the field to take the focus", `document.activeElement === document.querySelector(`+js(selector)+`)`)
+	if r.c.mobile {
+		r.p.waitFor(`String(window.__fieldScrolls) !== ` + js(before))
 	}
+}
+
+// pressAndWait presses an element once and waits for what it does to show.
+func (r *commandRun) pressAndWait(selector, what, done string, mods ...chromedp.Modifier) {
+	r.t.Helper()
+	r.press(selector, mods...)
+	r.p.until(what, func() bool { return r.p.read(`String(Boolean(`+done+`))`) == "true" }, func() string {
+		return r.p.read(`JSON.stringify({active: document.querySelector('.radar-scope')?.getAttribute('aria-activedescendant'), focus: document.activeElement && (document.activeElement.tagName + '.' + document.activeElement.className), hash: location.hash, composing: !!document.querySelector('.radar-composing'), panel: !document.querySelector('.radar-panel')?.hidden})`)
+	})
 }
 
 func (r *commandRun) pressExpr(expr string) {
@@ -530,6 +562,13 @@ const installProbes = `(() => {
   CanvasRenderingContext2D.prototype.clearRect = function (...args) {
     if (!this.canvas.isConnected) window.__rim = null;
     return clear.apply(this, args);
+  };
+  // The panel scrolls a text field that takes the focus into view a moment later on a touch screen; the tests wait for it.
+  window.__fieldScrolls = 0;
+  const scrollIntoView = Element.prototype.scrollIntoView;
+  Element.prototype.scrollIntoView = function (o) {
+    if (o && o.block === 'nearest' && /^(TEXTAREA|INPUT)$/.test(this.tagName)) window.__fieldScrolls++;
+    return scrollIntoView.apply(this, arguments);
   };
   window.__point = function (id) {
     const canvas = document.querySelector('.radar-scope canvas'), box = canvas.getBoundingClientRect(), rim = window.__rim;
@@ -604,6 +643,15 @@ func (r *commandRun) openRadar() {
 	p.read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); document.querySelector('.radar-items').open = true; return ''; })()`)
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.radar-item').length === %d && !document.querySelector('.radar-panel').hidden`, r.w.live))
 	r.geometry("the radar")
+	r.conversationSettled()
+}
+
+// conversationSettled waits for the conversation under the card of a pinned session to have loaded. Focusing the scope,
+// as entering full screen does, pins its first session, and the conversation that loads under its card moves the rows
+// of Items below it; a row is pressed where it stands once that is over.
+func (r *commandRun) conversationSettled() {
+	r.t.Helper()
+	r.p.waitFor(`!document.querySelector('.conv .skeleton')`)
 }
 
 // clear says which of these sessions have a blip that stands apart on the canvas, with nothing over it, as lane IDs
@@ -722,7 +770,7 @@ func (r *commandRun) pinAndConversation() {
 	// The text of an unsent message waits for the owner's return; another session's conversation has its own, and pages.
 	reply := fmt.Sprintf("Use release/%s.", strings.ReplaceAll(r.c.name, "-", "."))
 	p.waitFor(`document.querySelector('.conv-composer .btn.primary').disabled`)
-	r.pressUntil(".conv-text", "the composer to take the focus", `document.activeElement === document.querySelector('.conv-text')`)
+	r.focusField(".conv-text")
 	p.keys(reply)
 	p.waitFor(fmt.Sprintf(`document.querySelector('.conv-text').value === %s && !document.querySelector('.conv-composer .btn.primary').disabled`, js(reply)))
 	if r.c.mobile && r.c.size == "phone" {
@@ -739,7 +787,7 @@ func (r *commandRun) pinAndConversation() {
 	if got := p.read(`document.querySelector('.conv-reply button').getAttribute('aria-label') + '|' + document.querySelector('.conv-reply button').classList.contains('icon-btn')`); got != "Send as a new message|true" {
 		r.t.Errorf("the reply line's button = %s", got)
 	}
-	r.pressUntil(".conv-text", "the composer to take the focus", `document.activeElement === document.querySelector('.conv-text')`)
+	r.focusField(".conv-text")
 	r.sendWithKeys()
 	p.waitFor(fmt.Sprintf(`document.querySelector('.conv-text').value === '' && document.querySelector('.conv-msg.mine:last-child')?.textContent.includes(%s)`, js(reply)))
 	p.waitFor(`document.querySelector('.conv-msg.mine:last-child .badge')?.textContent === 'Queued' && !document.querySelector('.conv-msg.theirs .badge')`)
@@ -785,7 +833,7 @@ func (r *commandRun) blipPoint(key string) (float64, float64) {
 func (r *commandRun) sendWithKeys() {
 	r.t.Helper()
 	if r.c.mobile {
-		r.pressUntil(".conv-composer .btn.primary", "the message to go", `document.querySelector('.conv-text').value === ''`)
+		r.pressAndWait(".conv-composer .btn.primary", "the message to go", `document.querySelector('.conv-text').value === ''`)
 		return
 	}
 	r.p.keys(kb.Enter, chromedp.ModifierCtrl)
@@ -807,7 +855,7 @@ func (r *commandRun) paging() {
 			Top float64
 		}
 		p.decode(`(() => { const l = document.querySelector('.conv-list'), m = l.querySelector('.conv-msg'); return { id: m.dataset.id, top: m.getBoundingClientRect().top - l.getBoundingClientRect().top }; })()`, &before)
-		r.pressUntil(".conv-older", "an older page", fmt.Sprintf(`document.querySelectorAll('.conv-msg').length === %d`, loaded))
+		r.pressAndWait(".conv-older", "an older page", fmt.Sprintf(`document.querySelectorAll('.conv-msg').length === %d`, loaded))
 		p.waitFor(fmt.Sprintf(`document.querySelectorAll('.conv-msg').length === %d`, loaded))
 		var after struct{ Top float64 }
 		p.decode(`(() => { const l = document.querySelector('.conv-list'), m = l.querySelector('.conv-msg[data-id=`+js(before.ID)+`]'); return { top: m.getBoundingClientRect().top - l.getBoundingClientRect().top }; })()`, &after)
@@ -832,7 +880,7 @@ func (r *commandRun) paging() {
 	if got := p.read(`String(document.querySelector('.conv-list').scrollTop)`); got != "0" {
 		r.t.Errorf("a new message moved a list the owner was reading to %s", got)
 	}
-	r.pressUntil(".conv-new", "New messages to take the owner down", `document.querySelector('.conv-new').classList.contains('hidden')`)
+	r.pressAndWait(".conv-new", "New messages to take the owner down", `document.querySelector('.conv-new').classList.contains('hidden')`)
 	p.waitFor(`(() => { const l = document.querySelector('.conv-list'); return l.scrollHeight - l.scrollTop - l.clientHeight <= 24 && document.querySelector('.conv-new').classList.contains('hidden'); })()`)
 }
 
@@ -885,6 +933,9 @@ func (r *commandRun) chosen(keys ...string) {
 	p := r.p
 	want := len(keys)
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.bc-chosen-list .bc-row').length === %d && document.querySelector('.bc-source [data-source=chosen]').textContent === 'Chosen (%d)'`, want, want))
+	// The recipients of the preview are marked on the Items too, so the marks are those of the chosen set once the
+	// preview of that set has been read.
+	p.waitFor(fmt.Sprintf(`document.querySelector('.bc-count').textContent === %s`, js(fmt.Sprintf("%d session%s", want, map[bool]string{true: "", false: "s"}[want == 1]))))
 	var m marks
 	p.decode(`(() => {
       const out = { badge: document.querySelector('.radar-chosen-count').classList.contains('hidden') ? '' : document.querySelector('.radar-chosen-count').textContent,
@@ -937,9 +988,9 @@ func (r *commandRun) chosenSessions() {
 	var picks []string
 	if r.c.mobile {
 		// The composer opens on By filter with nothing chosen; Chosen turns taps into toggles.
-		r.pressUntil(".radar-message-toggle", "the composer to open", `document.querySelector('.radar-panel.radar-composing')`)
+		r.pressAndWait(".radar-message-toggle", "the composer to open", `document.querySelector('.radar-panel.radar-composing')`)
 		p.waitFor(`document.querySelector('.radar-message-toggle[aria-expanded=true]') && document.querySelector('.radar-panel.radar-composing') && document.querySelector('.bc-source [data-source=filter][aria-pressed=true]')`)
-		r.pressUntil(".bc-source [data-source=chosen]", "Chosen to be pressed", `document.querySelector('.bc-source [data-source=chosen][aria-pressed=true]')`)
+		r.pressAndWait(".bc-source [data-source=chosen]", "Chosen to be pressed", `document.querySelector('.bc-source [data-source=chosen][aria-pressed=true]')`)
 		p.waitFor(`document.querySelector('.bc-source [data-source=chosen][aria-pressed=true]') && document.querySelector('.bc-chosen').textContent.includes('Tap sessions on the radar to choose them.')`)
 		picks = r.clear("workerA", "workerB", "reviewer", "coordinator", "own")
 		if len(picks) < 3 {
@@ -996,16 +1047,16 @@ func (r *commandRun) chosenSessions() {
 	if got := p.read(`JSON.stringify([...document.querySelectorAll('.bc-chosen-list .bc-row button')].map((b) => b.getAttribute('aria-label')))`); !strings.Contains(got, "Remove "+w.fleet["workerA"].Handle) {
 		r.t.Errorf("the chosen list's buttons = %s", got)
 	}
-	r.pressUntil(".bc-text", "the message to take the focus", `document.activeElement === document.querySelector('.bc-text')`)
+	r.focusField(".bc-text")
 	p.keys("Check in with a one-line status.")
 	p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 3' && !document.querySelector('.bc-send').disabled`)
 	r.shoot("chosen")
-	r.pressUntil(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
+	r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 	p.waitFor(`document.querySelector('dialog.bc-confirm[open]')`)
 	if got := p.read(`JSON.stringify([document.querySelector('dialog.bc-confirm h2').textContent, ...[...document.querySelectorAll('dialog.bc-confirm .bc-confirm-lines p')].map((n) => n.textContent), document.querySelector('dialog.bc-confirm button[type=submit]').textContent])`); got != `["Send to 3 sessions?","3 chosen sessions","Each session gets this message as its own copy.","Send to 3"]` {
 		r.t.Errorf("the confirmation = %s", got)
 	}
-	r.pressUntil("dialog.bc-confirm button[type=submit]", "the confirmation to close", `!document.querySelector('dialog.bc-confirm[open]')`)
+	r.pressAndWait("dialog.bc-confirm button[type=submit]", "the confirmation to close", `!document.querySelector('dialog.bc-confirm[open]')`)
 	id := r.sentBroadcast("Sent to 3 sessions.")
 	b := w.broadcast(id)
 	r.checkRows(b, picks, "Check in with a one-line status.")
@@ -1097,7 +1148,7 @@ func mustJSON(v any) string {
 // Project roles and Idle list who they should and skip who cannot receive, and My own sessions lists them.
 func (r *commandRun) composerByFilter() {
 	p := r.p
-	r.pressUntil(".bc-source [data-source=filter]", "By filter to be pressed", `document.querySelector('.bc-source [data-source=filter][aria-pressed=true]')`)
+	r.pressAndWait(".bc-source [data-source=filter]", "By filter to be pressed", `document.querySelector('.bc-source [data-source=filter][aria-pressed=true]')`)
 	p.waitFor(`document.querySelector('.bc-source [data-source=filter][aria-pressed=true]') && document.querySelector('.bc-role-hint')?.textContent === 'All roles leaves out your own sessions.'`)
 	if got := p.read(`document.querySelector('.bc-source').getAttribute('role') + '|' + [...document.querySelectorAll('.bc-source button')].map((b) => b.textContent).join(',')`); got != "group|By filter,Chosen (0)" {
 		r.t.Errorf("the source buttons = %s", got)
@@ -1106,7 +1157,7 @@ func (r *commandRun) composerByFilter() {
 	// The default: every role but the owner's own, with a pending launch and a session with no route skipped.
 	r.recipients(4, r.w.ordered("coordinator", "reviewer", "workerA", "workerB"), []string{noRoute, pending})
 	r.geometry("the composer by filter")
-	r.pressUntil(".bc-text", "the message to take the focus", `document.activeElement === document.querySelector('.bc-text')`)
+	r.focusField(".bc-text")
 	p.keys("Report what you are blocked on.")
 	p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
 	p.read(`document.querySelector('.bc-recipients').scrollIntoView({block: 'nearest'}), ''`)
@@ -1122,7 +1173,7 @@ func (r *commandRun) composerByFilter() {
 	}
 	r.setRole("all")
 	r.recipients(4, r.w.ordered("coordinator", "reviewer", "workerA", "workerB"), []string{noRoute, pending})
-	r.pressUntil(".bc-states [data-state=idle]", "the Idle chip to press", `document.querySelector('.bc-states [data-state=idle][aria-pressed=true]')`)
+	r.pressAndWait(".bc-states [data-state=idle]", "the Idle chip to press", `document.querySelector('.bc-states [data-state=idle][aria-pressed=true]')`)
 	r.recipients(1, []string{"workerB"}, []string{noRoute})
 	r.press(".bc-states [data-state=idle]")
 	p.waitFor(`document.querySelector('.bc-states [data-state=idle][aria-pressed=false]')`)
@@ -1139,13 +1190,13 @@ func (r *commandRun) composerByFilter() {
 func (r *commandRun) sendByFilter() {
 	p, w := r.p, r.w
 	p.waitFor(`document.querySelector('.bc-text').value === 'Report what you are blocked on.' && document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
-	r.pressUntil(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
+	r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 	p.waitFor(`document.querySelector('dialog.bc-confirm[open]')`)
 	want := `["Send to 4 sessions?","All sessions","Each session gets this message as its own copy.","2 matching sessions cannot receive and are skipped.","Send to 4"]`
 	if got := p.read(`JSON.stringify([document.querySelector('dialog.bc-confirm h2').textContent, ...[...document.querySelectorAll('dialog.bc-confirm .bc-confirm-lines p')].map((n) => n.textContent), document.querySelector('dialog.bc-confirm button[type=submit]').textContent])`); got != want {
 		r.t.Errorf("the confirmation = %s", got)
 	}
-	r.pressUntil("dialog.bc-confirm button[type=submit]", "the confirmation to close", `!document.querySelector('dialog.bc-confirm[open]')`)
+	r.pressAndWait("dialog.bc-confirm button[type=submit]", "the confirmation to close", `!document.querySelector('dialog.bc-confirm[open]')`)
 	id := r.sentBroadcast("Sent to 4 sessions.")
 	b := w.broadcast(id)
 	keys := []string{"coordinator", "reviewer", "workerA", "workerB"}
@@ -1170,7 +1221,7 @@ func (r *commandRun) sendByFilter() {
 	p.waitFor(`document.querySelector('.bc-last')?.textContent === 'Last broadcast: 4 sent · 0 replied · 4 waiting'`)
 	r.closeWithButton()
 	// The Message sessions control closes the composer, and the card, the conversation and the rest come back.
-	r.pressUntil(".radar-message-toggle", "the composer to close", `!document.querySelector('.radar-panel.radar-composing')`)
+	r.pressAndWait(".radar-message-toggle", "the composer to close", `!document.querySelector('.radar-panel.radar-composing')`)
 	p.waitFor(`!document.querySelector('.radar-panel.radar-composing') && document.querySelector('.radar-message-toggle[aria-expanded=false]')`)
 	r.geometry("the panel after the composer")
 }
@@ -1184,10 +1235,10 @@ func (r *commandRun) closeWithButton() {
 	if got := p.read(`(() => { const b = document.querySelector('.radar-composer .bc-head button'); return [document.querySelector('.radar-composer .bc-head h2').textContent, b.getAttribute('aria-label'), b.title, b.className, !!b.querySelector('svg')].join('|'); })()`); got != "Broadcast|Close|Close|btn small icon-btn|true" {
 		r.t.Errorf("the composer's head = %s", got)
 	}
-	r.pressUntil(".radar-composer .bc-head button", "the Close button to close the composer", `!document.querySelector('.radar-panel.radar-composing')`)
+	r.pressAndWait(".radar-composer .bc-head button", "the Close button to close the composer", `!document.querySelector('.radar-panel.radar-composing')`)
 	p.waitFor(fmt.Sprintf(`document.querySelector('.radar-message-toggle[aria-expanded=false]') && !document.querySelector('.radar-card').classList.contains('hidden') && document.querySelector('.radar-card .rc-name').textContent === %s && getComputedStyle(document.querySelector('.radar-card')).display !== 'none' && document.querySelectorAll('.radar-conversation-slot .conv-msg').length > 0 && getComputedStyle(document.querySelector('.radar-conversation-slot')).display !== 'none' && getComputedStyle(document.querySelector('.radar-composer')).display === 'none'`, js(card)))
 	r.geometry("the panel after Close")
-	r.pressUntil(".radar-message-toggle", "the composer to open again", `document.querySelector('.radar-panel.radar-composing') && document.querySelector('.bc-head')`)
+	r.pressAndWait(".radar-message-toggle", "the composer to open again", `document.querySelector('.radar-panel.radar-composing') && document.querySelector('.bc-head')`)
 }
 
 // repliesToTheBroadcast follows a recipient's delivery and reply in the conversation: the owner's row carries a
@@ -1227,7 +1278,7 @@ func (r *commandRun) repliesToTheBroadcast() {
 // leavingTheRadar follows the link to the inbox, which leaves full screen first, and Open, which opens the session.
 func (r *commandRun) leavingTheRadar() {
 	p := r.p
-	r.pressUntil(".conv-inbox", "the inbox to open", `location.hash.startsWith('#/inbox')`)
+	r.pressAndWait(".conv-inbox", "the inbox to open", `location.hash.startsWith('#/inbox')`)
 	p.waitFor(fmt.Sprintf(`location.hash === '#/inbox?lane=%s' && !document.querySelector('.radar-max') && !document.fullscreenElement`, r.lane("coordinator")))
 	p.navigate(r.w.base + "/#/")
 	p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.querySelector('.view-toggle [data-view=radar][aria-pressed=true]')`)
@@ -1238,7 +1289,7 @@ func (r *commandRun) leavingTheRadar() {
 	p.read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); document.querySelector('.radar-items').open = true; return ''; })()`)
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.radar-item').length === %d && !document.querySelector('.radar-panel').hidden`, r.w.live))
 	r.pin("workerB")
-	r.pressUntil(".radar-open", "Open to open the session", `location.hash.startsWith('#/sessions/') && !document.querySelector('.radar-scope') && !document.fullscreenElement`)
+	r.pressAndWait(".radar-open", "Open to open the session", `location.hash.startsWith('#/sessions/') && !document.querySelector('.radar-scope') && !document.fullscreenElement`)
 }
 
 // broadcastPages reads the page of the broadcast the coordinator answered, and the list of broadcasts.
@@ -1279,7 +1330,7 @@ func (r *commandRun) listDialog() {
 	p := r.p
 	p.navigate(r.w.base + "/#/")
 	p.waitFor(`document.querySelector('.view-toggle [data-view=list]')`)
-	r.pressUntil(`.view-toggle [data-view=list]`, "List to be pressed", `document.querySelector('.view-toggle [data-view=list][aria-pressed=true]')`)
+	r.pressAndWait(`.view-toggle [data-view=list]`, "List to be pressed", `document.querySelector('.view-toggle [data-view=list][aria-pressed=true]')`)
 	p.waitFor(`document.querySelector('.view-toggle [data-view=list][aria-pressed=true]') && document.querySelector('.session-rows')`)
 	r.pressExpr(`[...document.querySelectorAll('.page-head-actions .btn')].find((b) => b.textContent === 'Broadcast')`)
 	p.waitFor(`document.querySelector('dialog.modal.broadcast-dialog[open]') && document.querySelector('dialog.broadcast-dialog .bc-count')?.textContent === '4 sessions'`)
@@ -1287,6 +1338,6 @@ func (r *commandRun) listDialog() {
       return [!!d.querySelector('.bc-source'), l.top >= f.bottom - 1, [...d.querySelectorAll('.bc-actions button')].map((b) => b.textContent).join(',')].join('|'); })()`); got != "false|true|Cancel,Send to 4" {
 		r.t.Errorf("the dialog = %s", got)
 	}
-	r.pressUntil(`dialog.broadcast-dialog .bc-actions button`, "the dialog to close", `!document.querySelector('dialog.broadcast-dialog')`)
+	r.pressAndWait(`dialog.broadcast-dialog .bc-actions button`, "the dialog to close", `!document.querySelector('dialog.broadcast-dialog')`)
 	p.waitFor(`!document.querySelector('dialog.broadcast-dialog')`)
 }

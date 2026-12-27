@@ -35,13 +35,13 @@ func (m *Module) SendTarget(ctx context.Context, tx *store.Tx, owner, address st
 // for any message. It returns the stored messages' IDs, and what to do once the transaction is over: the owner
 // notices a guard raised, which a send writes in a transaction of its own.
 func (m *Module) SendScheduled(ctx context.Context, tx *store.Tx, owner, scheduleID string, in protocol.SendBody) ([]string, func(context.Context), error) {
-	body, _ := Redact(in.Body)
+	body, redacted := Redact(in.Body)
 	if len(body) > protocol.MaxMessageBody {
 		return nil, nil, protocol.NewError(protocol.CodeTooLarge,
 			"the body is at most %d bytes, and is %d after credentials are taken out", protocol.MaxMessageBody, len(body))
 	}
 	from := sender{kind: protocol.FromOwner, id: owner, scheduleID: scheduleID}
-	reply, notes, err := m.sendIn(ctx, tx, from, in, body, nil)
+	reply, notes, err := m.sendIn(ctx, tx, from, in, body, redacted, nil)
 	var refused *limited
 	if errors.As(err, &refused) {
 		return nil, func(ctx context.Context) { m.notify(ctx, refused.noticeKey, refused.notice) }, refused.err

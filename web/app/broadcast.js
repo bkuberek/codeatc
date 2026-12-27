@@ -11,6 +11,7 @@
   var FILTER_KEY = 'lab-ui-broadcast-filter';
   var PREVIEW_DELAY = 300;            // after a change of the selection
   var LIVE_DELAY = 1000;              // after a session, project, machine or hands-off event, and after a message event
+  var RATE_SLACK = 250;               // past the end of a rate limit's wait, before the preview is read again
   var ROLES = [['all', 'All roles'], ['coordinators', 'Coordinators'], ['workers', 'Workers'], ['roles', 'Project roles'], ['driven', 'My own sessions']];
   var STATES = [['starting', 'Starting'], ['working', 'Working'], ['waiting_for_input', 'Waiting for input'], ['idle', 'Idle']];
   var ROLE_WORDS = { all: 'All sessions', coordinators: 'Coordinators', workers: 'Workers', roles: 'Project roles', driven: 'My own sessions' };
@@ -111,6 +112,13 @@
 
   function atLimit(rate) { return !!rate && typeof rate.max === 'number' && rate.used >= rate.max; }
 
+  // rateWait is how many milliseconds of a rate limit's wait are left, elapsed after the rate was read: 0 while the owner
+  // is under the limit or the rate names no wait.
+  function rateWait(rate, elapsed) {
+    if (!atLimit(rate) || !(rate.retry_after_ms > 0)) return 0;
+    return Math.max(0, rate.retry_after_ms - (elapsed || 0));
+  }
+
   // rateLine is the sentence of the rate limit, or '' while the owner is under it.
   function rateLine(rate, now) {
     if (!atLimit(rate)) return '';
@@ -142,10 +150,11 @@
   }
 
   // sendState says what the Send button is: "Send to <n>" ("Send" while there is none), and on only with recipients
-  // that are within the cap, under the rate limit, with text, and a preview that is read and has not failed.
+  // that are within the cap, under the rate limit, with text, and a preview that is read (reading: there is none yet),
+  // is not of a selection that has changed since (pending) and has not failed.
   function sendState(s) {
     var n = s.count || 0;
-    var enabled = n > 0 && !s.over_cap && !atLimit(s.rate) && String(s.body || '').trim() !== '' && !s.reading && !s.failed && !s.sending;
+    var enabled = n > 0 && !s.over_cap && !atLimit(s.rate) && String(s.body || '').trim() !== '' && !s.reading && !s.pending && !s.failed && !s.sending;
     return { label: n ? 'Send to ' + n : 'Send', enabled: enabled };
   }
 
@@ -224,9 +233,9 @@
     var panel = opts.mode !== 'dialog';
     var filter = stored();
     var source = panel && opts.source === 'chosen' ? 'chosen' : 'filter';
-    var preview = null, failed = null, reading = false, seq = 0, sending = false, rateOverride = null, sendError = '';
+    var preview = null, failed = null, reading = false, pending = false, seq = 0, selection = 0, sending = false, rateOverride = null, rateRead = 0, sendError = '';
     var keeper = idKeeper(U.ulid), uploaded = null, last = null;
-    var timer = null, stopLast = null, stopped = false;
+    var timer = null, rateTimer = null, stopLast = null, stopped = false;
 
     // --- the recipients ---
     var countNode = h('p', { class: 'bc-count', role: 'status', 'aria-live': 'polite' });
@@ -242,9 +251,9 @@
       var data = opts.data();
       var byProject = {};
       (data.projects || []).forEach(function (p) { byProject[p.slug] = p; });
-      var notes = previewNotes(preview && Object.assign({}, preview, rateOverride ? { rate: rateOverride } : {}), opts.shown ? opts.shown() : null, Date.now());
+      var notes = previewNotes(preview && Object.assign({}, preview, rateOverride ? { rate: rateOverride } : {}), opts.shown ? opts.shown() : null, rateRead || Date.now());
       var hasPreview = !!preview;
-      countNode.textContent = hasPreview ? notes.count : (reading ? 'Reading…' : '');
+      countNode.textContent = hasPreview ? notes.count : (reading || pending ? 'Reading…' : '');
       flagsNode.textContent = notes.flags;
       flagsNode.classList.toggle('hidden', !notes.flags);
       U.clear(infoNode);
@@ -327,33 +336,80 @@
       if (fixed) keep(filter);
     }
 
+    // The chosen sessions and the source buttons are built once and updated in place, so that a refresh keeps the focus
+    // and the press that is under way on the button it lands on.
+    var chosenList = h('ul', { class: 'bc-chosen-list' });
+    var chosenClear = h('button', { type: 'button', class: 'btn small', text: 'Clear', onclick: function () { opts.chosen.clear(); } });
+    var chosenHint = h('p', { class: 'note' });
+    var chosenRowsById = Object.create(null);
+    if (panel && opts.chosen) {
+      chosenBox.appendChild(chosenList);
+      chosenBox.appendChild(h('div', { class: 'btn-row' }, chosenClear));
+      chosenBox.appendChild(chosenHint);
+    }
+    var sourceButtons = Object.create(null);
+    if (sourceGroup) {
+      [['filter', 'By filter'], ['chosen', 'Chosen']].forEach(function (s) {
+        sourceButtons[s[0]] = h('button', { type: 'button', class: 'seg-btn', 'data-source': s[0], onclick: function () { setSource(s[0]); } });
+        sourceGroup.appendChild(sourceButtons[s[0]]);
+      });
+    }
+
+    // fillRow shows what is known of a chosen session in its row, in front of the row's button, which stays as it is.
+    function fillRow(entry, r, byProject) {
+      Array.prototype.slice.call(entry.li.children).forEach(function (c) { if (c !== entry.button) c.remove(); });
+      [h('span', { class: 'handle', text: r.handle }),
+        r.project ? UI.projectChip(byProject[r.project] || { slug: r.project }) : null,
+        r.state ? UI.stateBadge(r.state) : null,
+        r.hidden ? h('span', { class: 'sub', text: 'hidden by filters' }) : null].forEach(function (n) { if (n) entry.li.insertBefore(n, entry.button); });
+      entry.button.setAttribute('aria-label', 'Remove ' + r.handle);
+      entry.button.setAttribute('title', 'Remove ' + r.handle);
+    }
+
     function drawChosen() {
-      U.clear(chosenBox);
       if (!panel || !opts.chosen) return;
-      var known = {};
-      chosenIds().forEach(function (id) { known[id] = opts.chosen.known(id); });
-      var rows = chosenRows(chosenIds(), known, opts.shown ? opts.shown() : null);
+      var ids = chosenIds(), known = {};
+      ids.forEach(function (id) { known[id] = opts.chosen.known(id); });
+      var rows = chosenRows(ids, known, opts.shown ? opts.shown() : null);
       var data = opts.data(), byProject = {};
       (data.projects || []).forEach(function (p) { byProject[p.slug] = p; });
       var coarse = root.matchMedia && root.matchMedia('(pointer: coarse)').matches;
-      var list = h('ul', { class: 'bc-chosen-list' }, rows.map(function (r) {
-        return h('li', { class: 'bc-row' },
-          h('span', { class: 'handle', text: r.handle }),
-          r.project ? UI.projectChip(byProject[r.project] || { slug: r.project }) : null,
-          r.state ? UI.stateBadge(r.state) : null,
-          r.hidden ? h('span', { class: 'sub', text: 'hidden by filters' }) : null,
-          UI.action('button', { type: 'button', class: 'btn small', text: 'Close', 'aria-label': 'Remove ' + r.handle, onclick: function () { opts.chosen.remove(r.id); } }));
-      }));
-      chosenBox.appendChild(list);
-      chosenBox.appendChild(h('div', { class: 'btn-row' }, h('button', { type: 'button', class: 'btn small', text: 'Clear', disabled: !rows.length, onclick: function () { opts.chosen.clear(); } })));
-      chosenBox.appendChild(h('p', { class: 'note', text: coarse ? 'Tap sessions on the radar to choose them.' : 'Click sessions on the radar to choose them. Shift-click works any time.' }));
+      var active = root.document.activeElement, held = -1, wanted = {};
+      rows.forEach(function (r) { wanted[r.id] = true; });
+      // Rows of sessions that are no longer chosen leave; the focus they held goes to the row after (or before) them.
+      Object.keys(chosenRowsById).forEach(function (id) {
+        var entry = chosenRowsById[id];
+        if (wanted[id]) return;
+        if (active && entry.li.contains(active)) held = Array.prototype.indexOf.call(chosenList.children, entry.li);
+        entry.li.remove();
+        delete chosenRowsById[id];
+      });
+      rows.forEach(function (r, i) {
+        var entry = chosenRowsById[r.id];
+        if (!entry) {
+          var button = UI.action('button', { type: 'button', class: 'btn small', text: 'Close', onclick: function () { opts.chosen.remove(r.id); } });
+          entry = chosenRowsById[r.id] = { li: h('li', { class: 'bc-row' }, button), button: button, sig: '' };
+        }
+        var sig = [r.handle, r.project, r.state, r.hidden, byProject[r.project] ? byProject[r.project].color || '' : ''].join('|');
+        if (entry.sig !== sig) { fillRow(entry, r, byProject); entry.sig = sig; }
+        if (chosenList.children[i] !== entry.li) chosenList.insertBefore(entry.li, chosenList.children[i] || null);
+      });
+      if (held >= 0) {
+        var near = chosenList.children[Math.min(held, chosenList.children.length - 1)];
+        var target = near ? near.querySelector('button') : sourceButtons.chosen;
+        if (target) target.focus({ preventScroll: true });
+      }
+      chosenClear.disabled = !rows.length;
+      chosenHint.textContent = coarse ? 'Tap sessions on the radar to choose them.' : 'Click sessions on the radar to choose them. Shift-click works any time.';
     }
 
     function drawSource() {
       if (sourceGroup) {
-        U.clear(sourceGroup);
         [['filter', 'By filter'], ['chosen', 'Chosen (' + chosenIds().length + ')']].forEach(function (s) {
-          sourceGroup.appendChild(h('button', { type: 'button', class: 'seg-btn' + (source === s[0] ? ' active' : ''), 'data-source': s[0], 'aria-pressed': String(source === s[0]), text: s[1], onclick: function () { setSource(s[0]); } }));
+          var b = sourceButtons[s[0]];
+          b.classList.toggle('active', source === s[0]);
+          b.setAttribute('aria-pressed', String(source === s[0]));
+          if (b.textContent !== s[1]) b.textContent = s[1];
         });
       }
       filterBox.classList.toggle('hidden', source !== 'filter');
@@ -369,33 +425,49 @@
 
     // --- the preview ---
 
-    function schedule(delay) {
+    // schedule asks for the preview of the selection after delay. A change of the selection (the default) leaves the
+    // preview that shows as one of a selection the owner has left: Send waits until the preview of the new one has been
+    // read. A refresh (refresh: true) asks for the same selection again, on the live feed's word, and leaves Send as it is.
+    function schedule(delay, refresh) {
       root.clearTimeout(timer);
       if (stopped) return;
+      if (!refresh) { pending = true; selection++; }
+      syncSend();
       timer = root.setTimeout(readPreview, delay);
     }
 
-    // readPreview reads the preview of the selection; only the newest answer is applied.
+    // readPreview reads the preview of the selection; only the newest answer is applied, and none of a selection that
+    // has changed since.
     function readPreview() {
       var select = currentSelect();
-      var mine = ++seq;
+      var mine = ++seq, of = selection;
       if (source === 'chosen' && !select.lanes.length) {
         preview = { recipients: [], skipped: [], count: 0, cap: CAP, over_cap: false, hands_off: false, rate: preview && preview.rate };
-        reading = false; failed = null; applied(); return;
+        reading = false; pending = false; failed = null; applied(); return;
       }
       reading = true; syncSend();
       API.broadcastPreview(select).then(function (r) {
-        if (mine !== seq || stopped) return;
-        preview = r; reading = false; failed = null; rateOverride = null; applied();
+        if (mine !== seq || of !== selection || stopped) return;
+        preview = r; reading = false; pending = false; failed = null; rateOverride = null; applied();
       }, function (err) {
-        if (mine !== seq || stopped) return;
-        reading = false; failed = err; preview = null; applied();
+        if (mine !== seq || of !== selection || stopped) return;
+        reading = false; pending = false; failed = err; preview = null; applied();
       });
     }
 
     function applied() {
+      rateRead = Date.now();
+      watchRate();
       drawRecipients(); syncSend();
       if (opts.onPreview) opts.onPreview(((preview && preview.recipients) || []).map(function (r) { return r.lane_id; }));
+    }
+
+    // watchRate reads the preview again once the wait of a rate limit has passed, so that Send comes back by itself.
+    function watchRate() {
+      root.clearTimeout(rateTimer); rateTimer = null;
+      if (stopped) return;
+      var wait = rateWait(rateOverride || (preview && preview.rate), Date.now() - rateRead);
+      if (wait > 0) rateTimer = root.setTimeout(function () { rateTimer = null; rateOverride = null; schedule(0, true); }, Math.min(wait + RATE_SLACK, 2147483647));
     }
 
     // --- the message and Send ---
@@ -421,7 +493,7 @@
 
     function syncSend() {
       var rate = rateOverride || (preview && preview.rate);
-      var state = sendState({ count: preview ? preview.count : 0, over_cap: preview && preview.over_cap, rate: rate, body: textarea.value, reading: reading, failed: failed, sending: sending });
+      var state = sendState({ count: preview ? preview.count : 0, over_cap: preview && preview.over_cap, rate: rate, body: textarea.value, reading: reading && !preview, pending: pending, failed: failed, sending: sending });
       send.textContent = state.label;
       send.disabled = !state.enabled;
       errorLine.textContent = sendError;
@@ -429,7 +501,7 @@
 
     function confirmSend() {
       var select = currentSelect();
-      var state = sendState({ count: preview ? preview.count : 0, over_cap: preview && preview.over_cap, rate: rateOverride || (preview && preview.rate), body: textarea.value, reading: reading, failed: failed, sending: sending });
+      var state = sendState({ count: preview ? preview.count : 0, over_cap: preview && preview.over_cap, rate: rateOverride || (preview && preview.rate), body: textarea.value, reading: reading && !preview, pending: pending, failed: failed, sending: sending });
       if (!state.enabled) return;
       var text = confirmText(preview, select);
       var recipientIds = preview.recipients.map(function (r) { return r.lane_id; });
@@ -442,6 +514,8 @@
       }).then(function (ok) { if (ok) doSend(select, recipientIds, sig); });
     }
 
+    // doSend sends the confirmed broadcast. The composer may close while it is in flight (Cancel, Close, leaving the
+    // radar): the send still completes, and says how it went in a toast, since the form is gone.
     function doSend(select, recipientIds, sig) {
       var body = textarea.value, picked = files.files();
       sending = true; sendError = ''; syncSend();
@@ -454,23 +528,33 @@
         sending = false;
         var n = (result.messages || []).length;
         UI.toast('Sent to ' + sessionsWord(n) + '.', '', { text: 'View', href: '#/broadcasts/' + encodeURIComponent(result.broadcast_id) });
-        textarea.value = ''; files.clear(); keeper.reset(); uploaded = null;
-        last = { id: result.broadcast_id, broadcast: null, n: n };
-        readLast(); watchLast();
+        keeper.reset(); uploaded = null;
+        if (!stopped) {
+          // What the owner typed while the send was in flight stays.
+          if (Conv.sameDraft({ body: body, files: picked }, { body: textarea.value, files: files.files() })) { textarea.value = ''; files.clear(); }
+          last = { id: result.broadcast_id, broadcast: null, n: n };
+          readLast(); watchLast();
+        }
         if (opts.onSent) opts.onSent({ select: select, result: result });
-        syncSend(); schedule(0);
+        if (!stopped) { syncSend(); schedule(0, true); }
       }, function (err) {
         sending = false;
+        if (stopped) { UI.toast(UI.messageOf(err), 'error'); return; }
         if (err && err.code === 'recipients_changed') {
           var fresh = (err.body && err.body.preview) || (err.detail && err.detail.preview);
-          if (fresh) { preview = fresh; reading = false; failed = null; applied(); }
+          if (fresh) { seq++; preview = fresh; reading = false; failed = null; applied(); }
           sendError = 'The recipients changed. Check them and send again.';
         } else if (err && err.code === 'limit_reached') {
           var wait = err.detail && err.detail.retry_after_ms || err.body && err.body.retry_after_ms || 0;
           var max = preview && preview.rate ? preview.rate.max : 30;
-          rateOverride = { used: max, max: max, retry_after_ms: wait };
-          drawRecipients();
-          sendError = rateLine(rateOverride, Date.now());
+          if (wait > 0) {
+            rateOverride = { used: max, max: max, retry_after_ms: wait };
+            rateRead = Date.now();
+            watchRate(); drawRecipients();
+            sendError = rateLine(rateOverride, rateRead);
+          } else {
+            sendError = UI.messageOf(err); schedule(0, true);
+          }
         } else {
           if (err && err.code === 'invalid') uploaded = null;
           sendError = UI.messageOf(err);
@@ -498,12 +582,12 @@
       lastNode.appendChild(h('a', { href: '#/broadcasts/' + encodeURIComponent(last.id), text: lastLine(b) }));
     }
     function watchLast() {
-      if (stopLast) return;
+      if (stopLast || stopped) return;
       stopLast = Live.watch({ types: ['message.'], delay: LIVE_DELAY }, readLast);
     }
 
     // --- start ---
-    var stopLive = Live.watch({ types: ['session.', 'project.', 'machine.', 'console.hands_off_changed'], delay: LIVE_DELAY }, function () { syncFilter(); schedule(0); });
+    var stopLive = Live.watch({ types: ['session.', 'project.', 'machine.', 'console.hands_off_changed'], delay: LIVE_DELAY }, function () { syncFilter(); schedule(0, true); });
     syncFilter(); drawSource(); drawChosen(); drawRecipients(); syncSend();
     readPreview();
 
@@ -519,7 +603,7 @@
       focus: function () { textarea.focus({ preventScroll: true }); },
       stop: function () {
         stopped = true; seq++;
-        root.clearTimeout(timer);
+        root.clearTimeout(timer); root.clearTimeout(rateTimer);
         stopLive();
         if (stopLast) { stopLast(); stopLast = null; }
         if (opts.onPreview) opts.onPreview([]);
@@ -664,7 +748,7 @@
     CAP: CAP, FILTER_KEY: FILTER_KEY, ROLES: ROLES, STATES: STATES,
     defaultFilter: defaultFilter, normalizeFilter: normalizeFilter, selectionOf: selectionOf, lanesSelection: lanesSelection, describe: describe,
     roleSlugs: roleSlugs, isLive: isLive, toggleChosen: toggleChosen, pruneChosen: pruneChosen, chosenWords: chosenWords, chosenRows: chosenRows,
-    atLimit: atLimit, rateLine: rateLine, previewNotes: previewNotes, sendState: sendState, confirmText: confirmText, skippedText: skippedText,
+    atLimit: atLimit, rateWait: rateWait, rateLine: rateLine, previewNotes: previewNotes, sendState: sendState, confirmText: confirmText, skippedText: skippedText,
     idKeeper: idKeeper, signature: signature, countParts: countParts, countsText: countsText, lastLine: lastLine, cutText: cutText, newestReply: newestReply,
     composer: composer, dialog: dialog, listView: listView, detailView: detailView,
   };

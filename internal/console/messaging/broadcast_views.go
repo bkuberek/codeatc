@@ -23,6 +23,9 @@ type BroadcastCounts struct {
 	Failed    int `json:"failed"`
 	// Skipped is the sessions the broadcast did not message, from its event.
 	Skipped int `json:"skipped"`
+	// Purged counts the rows that message retention has deleted. Recipients counts the sessions the event says were
+	// messaged, and the other counts read the rows that remain.
+	Purged int `json:"purged,omitempty"`
 }
 
 // BroadcastSummary is a broadcast in a list.
@@ -72,6 +75,13 @@ func countsOf(byState map[string]int, skipped int) BroadcastCounts {
 	return c
 }
 
+// messaged sets the recipients of counts that read the rows to the number of sessions the broadcast's event says it
+// messaged, and the rows that retention has deleted are the ones missing from the count.
+func (c BroadcastCounts) messaged(recipients int) BroadcastCounts {
+	c.Purged, c.Recipients = max(recipients-c.Recipients, 0), recipients
+	return c
+}
+
 // selectOf is the selection of an event as the owner reads it, nil when it names nothing.
 func selectOf(r protocol.BroadcastSelectRecord) *protocol.BroadcastSelect {
 	sel := r.Select()
@@ -94,31 +104,23 @@ func (m *Module) getBroadcasts(w http.ResponseWriter, r *http.Request, _ console
 	}
 	ids := make([]string, len(events))
 	sents := make([]protocol.BroadcastSent, len(events))
-	var first []string
 	for i, e := range events {
 		ids[i] = e.SubjectID
 		if sents[i], err = sentOf(e); err != nil {
 			return err
-		}
-		if len(sents[i].MessageIDs) > 0 {
-			first = append(first, sents[i].MessageIDs[0])
 		}
 	}
 	counts, err := m.st.BroadcastStateCounts(r.Context(), ids)
 	if err != nil {
 		return err
 	}
-	rows, err := m.st.MessagesByIDs(r.Context(), first)
+	bodies, err := m.st.BroadcastBodies(r.Context(), ids)
 	if err != nil {
 		return err
 	}
-	bodies := make(map[string]string, len(rows))
-	for _, row := range rows {
-		bodies[row.ID] = row.Body
-	}
 	out := make([]BroadcastSummary, 0, len(events))
 	for i, e := range events {
-		out = append(out, summaryOf(e, sents[i], counts[e.SubjectID], bodies))
+		out = append(out, summaryOf(e, sents[i], counts[e.SubjectID], bodies[e.SubjectID]))
 	}
 	answer := map[string]any{"broadcasts": out}
 	if n := len(events); n > 0 && n == limit {
@@ -128,18 +130,16 @@ func (m *Module) getBroadcasts(w http.ResponseWriter, r *http.Request, _ console
 	return nil
 }
 
-// summaryOf describes a broadcast from its event, its rows' states and the body of its first row.
-func summaryOf(e store.Event, sent protocol.BroadcastSent, byState map[string]int, bodies map[string]string) BroadcastSummary {
+// summaryOf describes a broadcast from its event, its rows' states and the body of the rows that remain. Rows that
+// retention has deleted in part leave the broadcast kept, with the counts of the rows that remain.
+func summaryOf(e store.Event, sent protocol.BroadcastSent, byState map[string]int, body string) BroadcastSummary {
 	s := BroadcastSummary{ID: e.SubjectID, CreatedAt: e.RecordedAt, Kind: sent.Kind, Select: selectOf(sent.Select)}
 	s.Counts = countsOf(byState, len(sent.Skipped))
 	s.Kept = s.Counts.Recipients > 0
 	if s.Kept {
-		if len(sent.MessageIDs) > 0 {
-			s.Body = preview(bodies[sent.MessageIDs[0]])
-		}
-	} else {
-		s.Counts.Recipients = len(sent.Recipients)
+		s.Body = preview(body)
 	}
+	s.Counts = s.Counts.messaged(len(sent.Recipients))
 	return s
 }
 
@@ -192,11 +192,7 @@ func (m *Module) broadcastView(ctx context.Context, id string) (BroadcastView, e
 		return BroadcastView{}, store.ErrNotFound
 	}
 	if sent != nil {
-		position := make(map[string]int, len(sent.MessageIDs))
-		for i, mid := range sent.MessageIDs {
-			position[mid] = i
-		}
-		slices.SortStableFunc(rows, func(a, b store.Message) int { return position[a.ID] - position[b.ID] })
+		inEventOrder(rows, *sent)
 	}
 
 	threads := make([]string, len(rows))
@@ -245,7 +241,7 @@ func (m *Module) broadcastView(ctx context.Context, id string) (BroadcastView, e
 	switch {
 	case sent != nil:
 		out.CreatedAt, out.Kind, out.Select, out.Skipped = event.RecordedAt, sent.Kind, selectOf(sent.Select), sent.Skipped
-		out.Counts = countsOf(states, len(sent.Skipped))
+		out.Counts = countsOf(states, len(sent.Skipped)).messaged(len(sent.Recipients))
 	default:
 		out.CreatedAt, out.Kind = rows[0].CreatedAt, rows[0].Kind
 		out.Counts = countsOf(states, 0)
@@ -253,8 +249,6 @@ func (m *Module) broadcastView(ctx context.Context, id string) (BroadcastView, e
 	if out.Kept = len(rows) > 0; out.Kept {
 		out.Body = rows[0].Body
 		out.Attachments = rowViews[0].Attachments
-	} else {
-		out.Counts.Recipients = len(sent.Recipients)
 	}
 	return out, nil
 }

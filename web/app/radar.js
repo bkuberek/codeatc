@@ -217,10 +217,11 @@
 
   // layoutHeight is the height the frame lays out against. While the owner types in a text field of the panel the
   // height of the viewport shrinks (a phone's keyboard), and the layout would flip between beneath, beside and drawer;
-  // so while a field has the focus and the width is the one of the last layout, that layout's height stays. last is
-  // {width, height} of the last layout that was not frozen, or null.
+  // so while a field has the focus and the width is the one of the last layout, a shorter viewport leaves that layout's
+  // height as it was. A taller one (the keyboard closed while the field kept the focus) is laid out at once. last is
+  // {width, height} of the last layout that was not kept, or null.
   function layoutHeight(typing, last, width, measured) {
-    if (typing && last && last.width === width) return last.height;
+    if (typing && last && last.width === width && measured < last.height) return last.height;
     return measured;
   }
 
@@ -533,8 +534,9 @@
       var bottom = isFull() ? parseFloat(style.paddingBottom) || 0 : 0;
       var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var height = layoutHeight(typing, lastLayout, width, Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24)));
-      if (!typing) lastLayout = { width: width, height: height };
+      var measured = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
+      var height = layoutHeight(typing, lastLayout, width, measured);
+      if (height === measured) lastLayout = { width: width, height: height };
       var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
       frameEl.style.setProperty('--radar-content-top', top + 'px');
       frameEl.style.setProperty('--radar-inset', left + 'px');
@@ -1304,6 +1306,8 @@
       // suspend ends what the panel keeps running (the conversation's reads) while the radar is not on its page.
       suspend: function () { suspended = true; syncConversation(); },
       setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
+      // focusMessageControl puts the focus on the Message sessions control, where a composer that closes sends it back to a page that has no other opener.
+      focusMessageControl: function () { if (messageButton && messageButton.isConnected) messageButton.focus({ preventScroll: true }); },
       stop: function () {
         stopped = true; pause(); root.clearTimeout(radioTimer);
         if (conv) { conv.stop(); conv = null; convFor = ''; }
