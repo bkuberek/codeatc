@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -84,13 +85,22 @@ func waitHealthy(t *testing.T, addr string) {
 
 func TestServeMigratesListensAndStopsOnItsContext(t *testing.T) {
 	dbURL := storetest.DatabaseURL(t)
-	addr := freeAddr(t)
+	addr := "127.0.0.1:0"
 	ctx, cancel := context.WithCancel(t.Context())
 	logs := &logBuffer{}
 	r := &running{cancel: cancel, done: make(chan error, 1), addr: addr}
+	bound := make(chan string, 1)
 	go func() {
-		r.done <- console.Serve(ctx, serveConfig(t, dbURL, addr), console.WithLogger(testLogger(logs)))
+		r.done <- console.Serve(ctx, serveConfig(t, dbURL, addr), console.WithLogger(testLogger(logs)), console.WithBoundListener(func(addr string) { bound <- addr }))
 	}()
+	select {
+	case addr = <-bound:
+		r.addr = addr
+	case err := <-r.done:
+		t.Fatalf("Serve stopped before binding: %v", err)
+	case <-t.Context().Done():
+		t.Fatal(t.Context().Err())
+	}
 	waitHealthy(t, addr)
 
 	// A second console on the same SQLite file stops at once: the first holds the file's lock.
@@ -368,5 +378,25 @@ func TestRetentionCopiesASQLiteDatabase(t *testing.T) {
 	copied := strings.Contains(h.log.String(), "the database was copied") && strings.Contains(h.log.String(), "backups/atc-tower-")
 	if copied != (storetest.Backend() == "sqlite") {
 		t.Errorf("copied = %v on %s: %s", copied, storetest.Backend(), h.log.String())
+	}
+}
+
+// A foreign responder must never make a migrating Serve instance appear ready.
+func TestServeReadinessRefusesForeignHTTPServer(t *testing.T) {
+	foreign := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) }))
+	defer foreign.Close()
+	addr := strings.TrimPrefix(foreign.URL, "http://")
+	if !answers(addr) {
+		t.Fatal("old HTTP readiness check did not accept the foreign server")
+	}
+	bound := make(chan string, 1)
+	err := console.Serve(t.Context(), serveConfig(t, storetest.DatabaseURL(t), addr), console.WithBoundListener(func(addr string) { bound <- addr }))
+	if err == nil || !strings.Contains(err.Error(), "listen on") {
+		t.Fatalf("Serve = %v, want bind failure", err)
+	}
+	select {
+	case addr := <-bound:
+		t.Fatalf("foreign listener reported as owned: %s", addr)
+	default:
 	}
 }

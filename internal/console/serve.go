@@ -59,6 +59,9 @@ func Serve(ctx context.Context, cfg Config, opts ...Option) error {
 	if err != nil {
 		return fmt.Errorf("listen on %s: %w", cfg.Listen, err)
 	}
+	if o.boundListener != nil {
+		o.boundListener(ln.Addr().String())
+	}
 	for _, warning := range cfg.Warnings {
 		o.logger.Warn(warning)
 	}

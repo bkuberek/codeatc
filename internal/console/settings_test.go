@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -32,10 +31,10 @@ func TestLoadConfigReadsTheTimeZone(t *testing.T) {
 	}
 }
 
-// serveOnce starts Serve on a database and returns once it answers, or with Serve's error when it stopped at start.
+// serveOnce starts Serve on a database and returns once this instance binds its listener, or with Serve's error when it stopped at start.
 func serveOnce(t *testing.T, dbURL string, vars map[string]string, opts ...console.Option) (*running, error) {
 	t.Helper()
-	addr := freeAddr(t)
+	addr := "127.0.0.1:0"
 	extra := map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr}
 	for k, v := range vars {
 		extra[k] = v
@@ -46,21 +45,20 @@ func serveOnce(t *testing.T, dbURL string, vars map[string]string, opts ...conso
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	r := &running{cancel: cancel, done: make(chan error, 1), addr: addr}
+	bound := make(chan string, 1)
+	opts = append(opts, console.WithBoundListener(func(addr string) { bound <- addr }))
 	go func() { r.done <- console.Serve(ctx, cfg, opts...) }()
-	for range 500 {
-		select {
-		case err := <-r.done:
-			cancel()
-			return nil, err
-		default:
-		}
-		if answers(addr) {
-			return r, nil
-		}
-		time.Sleep(20 * time.Millisecond)
+	select {
+	case err := <-r.done:
+		cancel()
+		return nil, err
+	case r.addr = <-bound:
+		return r, nil
+	case <-t.Context().Done():
+		cancel()
+		t.Fatal("the console neither started nor stopped")
+		return nil, t.Context().Err()
 	}
-	t.Fatal("the console neither started nor stopped")
-	return nil, nil
 }
 
 func storedZone(t *testing.T, dbURL string) (string, string) {
