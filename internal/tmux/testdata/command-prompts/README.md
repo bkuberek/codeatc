@@ -73,3 +73,12 @@ Styled `tmux capture-pane -p -e` captures of a live Codex CLI 0.172.0 session in
 
 - `codex-0.172.0-real-compact-popup-under-output.ansi`: after `/compact` was typed: the highlighted `› /compact` row (SGR `0;1;7`) sits directly under the dim `Worked for …` line that ended the last turn, with no blank row between, then one blank row, the composer `› /compact`, a blank row and the metadata line, and no footer.
 - `codex-0.172.0-real-slash-popup-under-output.ansi`: after `/` alone: eight popup rows with `› /model` highlighted, the top one directly under a dim line of command output, then one blank row, the composer `› /`, a blank row and the metadata line.
+
+## X29 prompt suggestion captures
+
+Styled `tmux capture-pane -e -p` captures of Claude Code 2.1.353 in a disposable server and scratch directory, after a trivial tool-free turn with prompt suggestions enabled. Only the bottom input frame and idle footer are retained; account information, session metadata, and paths are omitted. The suggestion concerns an invented example app.
+
+- `claude-2.1.353-real-prompt-suggestion.ansi`: the predicted next prompt after `❯` and its nonbreaking-space separator; SGR `2` enables dim text and SGR `0` resets it.
+- `claude-2.1.353-real-suggestion-typed-draft.ansi`: the same composer after literal draft text was typed. The suggestion disappears and the draft has no dim attribute.
+
+The tests derive mixed draft/suggestion and unstyled cases from these captures and label them as derived. The existing `codex-0.172.0-real-idle-placeholder.ansi` provides the real Codex hint contrast. An unstyled suggestion remains input: its wording cannot distinguish it from a draft. These captures confirm the existing styled reader's behavior; they do not establish the cause of the reported field blockage.
