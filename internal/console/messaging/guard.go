@@ -13,20 +13,27 @@ import (
 // hundred times is one notice in the owner's inbox, not a hundred.
 const noticeEvery = 10 * time.Minute
 
+// ownerNotice is a notice of the console to the owner that a guard raises: its text, the session it is about (empty
+// for none), and key, what makes two notices one.
+type ownerNotice struct {
+	key, about, text string
+}
+
 // guard enforces the limits of messaging.md, "Guards", before a message is routed. They are against loops and
 // misuse by sessions, so they bind session senders only: the owner types at human speed, and the console's own
 // notices are its own. A refusal comes back as a *limited, which the transaction rolls back on. What the guard
-// lets through but holds back is returned as notices, raised after the commit.
+// lets through but holds back is returned as notices, raised after the commit. A message to the owner or to the
+// console reaches no session, and no project holds it.
 //
 // It may drop recipients of a broadcast that are over their own limit; they are named in the answer.
-func (m *Module) guard(ctx context.Context, q *store.Queries, b *book, from sender, address string, t *target) ([]string, error) {
+func (m *Module) guard(ctx context.Context, q *store.Queries, b *book, from sender, address string, t *target) ([]ownerNotice, error) {
 	now := q.Now().UnixMilli()
 	if from.kind == protocol.FromSession {
 		if err := m.guardSender(ctx, q, b, from, address, t, now); err != nil {
 			return nil, err
 		}
 	}
-	if t.owner {
+	if t.owner || t.console {
 		return nil, nil
 	}
 	return m.holdProject(ctx, q, b, t, now)
@@ -46,7 +53,7 @@ func (m *Module) guardSender(ctx context.Context, q *store.Queries, b *book, fro
 				"you sent %d project broadcasts in the last hour, and the limit is %d: wait, or ask the owner", n, store.BroadcastLimit).WaitFor(wait)}
 		}
 	}
-	if t.owner {
+	if t.owner || t.console {
 		return nil
 	}
 
@@ -75,9 +82,9 @@ func (m *Module) guardSender(ctx context.Context, q *store.Queries, b *book, fro
 			err: protocol.NewError(protocol.CodeLimitReached,
 				"you sent %d messages to %s in the last %s, and the limit is %d: wait, or ask the owner",
 				store.SenderTargetLimit, address, store.SenderTargetWindow, store.SenderTargetLimit).WaitFor(wait),
-			noticeKey: "target|" + from.id + "|" + tripped.LaneID,
-			notice: fmt.Sprintf("%s sent more than %d messages to %s in %s. The last one was refused; check that the two are not in a loop.",
-				b.describeSender(from), store.SenderTargetLimit, b.describeLane(tripped.LaneID), store.SenderTargetWindow),
+			notice: ownerNotice{key: "target|" + from.id + "|" + tripped.LaneID, about: from.id,
+				text: fmt.Sprintf("%s sent more than %d messages to %s in %s. The last one was refused; check that the two are not in a loop.",
+					b.describeSender(from), store.SenderTargetLimit, b.describeLane(tripped.LaneID), store.SenderTargetWindow)},
 		}
 	}
 	t.sessions = kept
@@ -87,7 +94,7 @@ func (m *Module) guardSender(ctx context.Context, q *store.Queries, b *book, fro
 // holdProject says when the project of the recipients is at its hourly limit. The limit refuses nothing: the
 // messages are stored, queued, and held back from desired state until the hour has room (store.DesiredMessages).
 // The owner is told once.
-func (m *Module) holdProject(ctx context.Context, q *store.Queries, b *book, t *target, now int64) ([]string, error) {
+func (m *Module) holdProject(ctx context.Context, q *store.Queries, b *book, t *target, now int64) ([]ownerNotice, error) {
 	project := t.project
 	if project == nil && len(t.sessions) == 1 && t.sessions[0].ProjectID != nil {
 		if p, ok := b.projects[*t.sessions[0].ProjectID]; ok {
@@ -104,9 +111,9 @@ func (m *Module) holdProject(ctx context.Context, q *store.Queries, b *book, t *
 	if n+len(t.sessions) <= store.ProjectMessageLimit {
 		return nil, nil
 	}
-	return []string{"project|" + project.ID + "\x00" + fmt.Sprintf(
+	return []ownerNotice{{key: "project|" + project.ID, text: fmt.Sprintf(
 		"Project %s has had %d messages in the last hour, and the limit is %d. New messages wait, queued, until the hour has room.",
-		project.Slug, n+len(t.sessions), store.ProjectMessageLimit)}, nil
+		project.Slug, n+len(t.sessions), store.ProjectMessageLimit)}}, nil
 }
 
 // untilRoom is how long until the oldest message of a window leaves it, which is when the sender may send again.
@@ -159,10 +166,10 @@ func (m *Module) noticeDue(key string) bool {
 	return true
 }
 
-// notify puts a notice of the console in the owner's inbox (messaging.md, "Guards"). A notice that cannot be
-// written is logged: the guard has already done its work.
-func (m *Module) notify(ctx context.Context, key, text string) {
-	if text == "" || !m.noticeDue(key) {
+// notify puts a notice of the console in the owner's inbox (messaging.md, "Guards"), naming the session it is about. A
+// notice that cannot be written is logged: the guard has already done its work.
+func (m *Module) notify(ctx context.Context, n ownerNotice) {
+	if n.text == "" || !m.noticeDue(n.key) {
 		return
 	}
 	err := m.st.InTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
@@ -172,7 +179,7 @@ func (m *Module) notify(ctx context.Context, key, text string) {
 		}
 		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq,
-			Kind: store.MsgNotice, Body: text,
+			Kind: store.MsgNotice, Body: n.text, AboutLaneID: n.about,
 		})
 		return err
 	})

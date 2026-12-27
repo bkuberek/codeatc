@@ -84,7 +84,7 @@ func (a *applier) tellUnrequestedEnd(ctx context.Context, tx *store.Tx, s store.
 	case err != nil && !errors.Is(err, store.ErrNotFound):
 		return err
 	}
-	msg, err := a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressOwner}, facts)
+	msg, err := a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: s.LaneID}, facts)
 	if err != nil {
 		return err
 	}

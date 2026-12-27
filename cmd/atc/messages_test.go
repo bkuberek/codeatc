@@ -442,3 +442,18 @@ func TestMCPTakesNoArguments(t *testing.T) {
 		t.Fatalf("status %d, stderr %q", status, stderr)
 	}
 }
+
+func TestConsoleRepliesExplainWhereTheyAreRecorded(t *testing.T) {
+	sent := protocol.SendReply{Messages: []protocol.SentMessage{{ID: protocol.NewULID(), To: protocol.AddressConsole, State: "admitted"}}}
+	text := sentText(sent)
+	for _, phrase := range []string{"Recorded with the console, not the owner's inbox", "Only acknowledgement notices", "send without --reply", "omit reply_to"} {
+		if !strings.Contains(text, phrase) {
+			t.Fatalf("send output %q lacks %q", text, phrase)
+		}
+	}
+	for _, doc := range []string{sendUsage, instructions, sendSchema} {
+		if !strings.Contains(doc, "acknowledgement") || !strings.Contains(doc, "owner") {
+			t.Fatalf("routing rule absent from %q", doc)
+		}
+	}
+}

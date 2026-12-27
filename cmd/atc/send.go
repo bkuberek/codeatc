@@ -23,6 +23,11 @@ const sendUsage = `usage: atc send --to <address> [--reply <message-id>] [--kind
        atc send --reply <message-id> <body>       answers the sender of that message
        atc send --to <address> -                  reads the body from standard input
 
+A reply to a notice of the console goes to the console when a session sends it, and, when the owner sends it, to the
+session the console names for the notice, with the notice quoted. A session's --to owner --reply stays in the owner's
+inbox except on notices explicitly marked as asking for acknowledgement (such as the idle-worker grace warning).
+Those replies are recorded with the console, not the owner's inbox; to reach the owner, send without --reply.
+
 --attach adds a file to the message, up to 5 of 10 MiB each: a PNG, JPEG, WebP, GIF or HEIC image, a plain text,
 markdown or HTML file, or a PDF. The recipient gets each as a path on its own machine. Files in ~/.ssh, ~/.config,
 ~/.claude, ~/.codex and the other credential directories, and .env*, *.key, *.pem, auth.json and id_* files, are
@@ -165,6 +170,9 @@ func sentText(sent protocol.SendReply) string {
 	var b strings.Builder
 	for _, m := range sent.Messages {
 		fmt.Fprintf(&b, "sent %s to %s (%s)\n", m.ID, m.To, m.State)
+		if m.To == protocol.AddressConsole {
+			b.WriteString("Recorded with the console, not the owner's inbox. Only acknowledgement notices redirect an explicit owner address here; other notices keep replies addressed to owner in its inbox. To reach the owner, send without --reply (MCP: omit reply_to).\n")
+		}
 	}
 	if len(sent.Messages) > 0 {
 		fmt.Fprintf(&b, "thread %s\n", sent.ThreadID)

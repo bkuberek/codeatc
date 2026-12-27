@@ -321,6 +321,9 @@ func TestAnAnswerToSeveralMessagesIsRefusedWhole(t *testing.T) {
 	changed := len(r.eventsOf(protocol.EventMessageChanged))
 	for _, tt := range tests {
 		got := r.owner.send(http.MethodPost, protocol.PathInboxReply, tt.in)
+		if tt.name == "a notice of the console" && !strings.Contains(string(got.Body), "which takes its own Reply, not an answer together") {
+			t.Errorf("notice refusal = %s", got.Body)
+		}
 		if got.StatusCode != tt.status || got.code() != tt.code {
 			t.Errorf("%s = %d %s, want %d %s", tt.name, got.StatusCode, got.Body, tt.status, tt.code)
 		}

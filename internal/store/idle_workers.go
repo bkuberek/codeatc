@@ -111,7 +111,7 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 			return false, nil
 		}
 		notice, err := q.idleWorkerNotice(ctx, *p.CoordinatorLaneID, fmt.Sprintf(
-			"Worker lane:%s has been idle with no pending message for %d minutes. Assign its next task or stop it now. If it is waiting on review or CI it will act on, reply in this notice's thread to keep it for another idle interval. Otherwise the console will stop it after a five-minute grace period once this notice is admitted.", s.LaneID, p.StopIdleWorkersAfterMinutes), true)
+			"Worker lane:%s has been idle with no pending message for %d minutes. Assign its next task or stop it now. If it is waiting on review or CI it will act on, reply to this notice to keep it for another idle interval. Otherwise the console will stop it after a five-minute grace period once this notice is admitted.", s.LaneID, p.StopIdleWorkersAfterMinutes), true)
 		if err != nil {
 			return false, err
 		}
@@ -173,12 +173,14 @@ func (q *Queries) idleWorkerNotice(ctx context.Context, lane, body string, ackno
 		return Message{}, err
 	}
 	id := q.newID()
+	noticeKind := ""
 	if acknowledge {
-		body += fmt.Sprintf(" To acknowledge: atc send --to owner --reply %s <reason>", id)
+		noticeKind = NoticeAcknowledgement
+		body += fmt.Sprintf(" To keep it: atc send --reply %s \"<reason>\" (or atc_send with reply_to). The reply goes to the console, which records it in this thread.", id)
 	}
 	msg, _, err := q.CreateMessage(ctx, NewMessage{ID: id, Address: protocol.AddressLane + lane,
 		ToLaneID: lane, ToGeneration: &s.Generation, FromKind: FromSystem, FromID: SystemActor.ID,
-		SenderSeq: seq, Kind: MsgNotice, Body: body})
+		SenderSeq: seq, Kind: MsgNotice, Body: body, NoticeKind: noticeKind})
 	return msg, err
 }
 

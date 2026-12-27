@@ -152,6 +152,9 @@ const (
 	AddressCoordinator = "coordinator:"
 	AddressProject     = "project:"
 	AddressOwner       = "owner"
+	// AddressConsole is the console itself, which a session's reply to a notice of the console reaches (messaging.md,
+	// "Replies to notices of the console"). It is where such a reply is stored, never an address a sender writes.
+	AddressConsole = "console"
 )
 
 // SendBody is what a sender says: the part of a send that no sender identity changes. The local socket takes
@@ -160,7 +163,8 @@ type SendBody struct {
 	// ID is a ULID the sender generates, so that a retry sends once. The console makes one when it is absent.
 	ID string `json:"id,omitempty"`
 	// To is exactly one address. It may be empty only with ReplyTo, which then names the sender of the message
-	// replied to.
+	// replied to; a reply to a notice of the console goes to the console from a session, and to the session the notice
+	// is about from the owner (messaging.md, "Replies to notices of the console").
 	To string `json:"to,omitempty"`
 	// Body is plain text of 1 to MaxMessageBody bytes.
 	Body string `json:"body"`
@@ -291,11 +295,11 @@ func (r SendRequest) Validate() error {
 // SentMessage is one stored message of a send: one recipient.
 type SentMessage struct {
 	ID string `json:"id"`
-	// To is the recipient as an address: lane:<id>, or owner.
+	// To is the recipient as an address: lane:<id>, owner, or console for a reply to a notice of the console.
 	To     string `json:"to"`
 	LaneID string `json:"lane_id,omitempty"`
 	State  string `json:"state"`
-	// ExpiresAt is epoch milliseconds, 0 for a message to the owner, which never expires.
+	// ExpiresAt is epoch milliseconds, 0 for a message to the owner or the console, which never expires.
 	ExpiresAt int64 `json:"expires_at,omitempty"`
 }
 
