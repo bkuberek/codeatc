@@ -207,6 +207,10 @@ func (h *hub) start(ctx context.Context) {
 		return
 	}
 	h.rel, h.reading, h.lastHints = rel, true, ""
+	if h.retry != nil {
+		h.retry.Stop()
+		h.retry = nil
+	}
 	h.mu.Unlock()
 	h.broadcast()
 	if err := h.m.poke(context.WithoutCancel(ctx), t.machine.ID); err != nil {
@@ -231,7 +235,7 @@ func (h *hub) run(rel *relay, t target) {
 		h.fail(rel, protocol.CodeMachineUnreachable, t.machine.Name+" did not open the relay: is its atcd running?")
 		return
 	}
-	rel.read(func(f protocol.Frame) bool {
+	timedOut := rel.read(h.m.opts.readWait, func(f protocol.Frame) bool {
 		switch f := f.(type) {
 		case protocol.WorkSnapshot:
 			h.mu.Lock()
@@ -257,6 +261,10 @@ func (h *hub) run(rel *relay, t target) {
 		}
 		return false
 	})
+	if timedOut {
+		h.fail(rel, protocol.CodeMachineUnreachable, t.machine.Name+" did not send the tracker's first answer in time: check its atcd and try Refresh")
+		return
+	}
 	h.fail(rel, protocol.CodeMachineUnreachable, "the relay to "+t.machine.Name+" ended")
 }
 
@@ -283,12 +291,19 @@ func (h *hub) fail(rel *relay, code, message string) {
 	}
 }
 
-// refresh asks atcd to read now. It says whether a relay was open.
+// refresh asks atcd to read now, requesting a new relay after a failure.
 func (h *hub) refresh(ctx context.Context) bool {
 	h.mu.Lock()
 	rel := h.rel
 	h.mu.Unlock()
-	if rel == nil || !rel.isOpen() {
+	if rel == nil {
+		h.start(ctx)
+		h.mu.Lock()
+		requested := h.rel != nil
+		h.mu.Unlock()
+		return requested
+	}
+	if !rel.isOpen() {
 		return false
 	}
 	frame := protocol.NewRefresh()
