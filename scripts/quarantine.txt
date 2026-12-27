@@ -1,0 +1,4 @@
+# Quarantined top-level tests: package TestName issue-number owner expiry-UTC
+# Module-relative package; exact test name, not a pattern or a whole package.
+# Only issues labeled flake (not bug); expiry today through seven days ahead.
+# See CONTRIBUTING.md, "Quarantining a flake". Leave empty until triage permits an entry.

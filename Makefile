@@ -9,7 +9,7 @@ LDFLAGS := -s -w \
 
 CMDS := atc-tower atcd atc
 
-.PHONY: build test test-group test-browser stress lint fmt tidy clean snapshot hygiene
+.PHONY: build test test-group test-browser test-quarantine stress lint fmt tidy clean snapshot hygiene
 
 build:
 	@mkdir -p bin
@@ -27,7 +27,8 @@ test:
 # and in $GITHUB_STEP_SUMMARY (deployment.md, "Continuous integration").
 TEST_JSON ?=
 TEST_TITLE ?= Tests
-GOTEST = $(if $(TEST_JSON),go run ./scripts/testreport -json '$(TEST_JSON)' -title '$(TEST_TITLE)' -- go test -json,go test)
+TESTREPORT = $(if $(TEST_JSON),go run ./scripts/testreport -json '$(TEST_JSON)' -title '$(TEST_TITLE)' --,)
+GOTEST = go test $(if $(TEST_JSON),-json,)
 
 # The packages of one CI job (CONTRIBUTING.md, "CI jobs"): GROUP is unit or system, DATABASE is db (the store's tests,
 # on the database ATC_TEST_DATABASE_URL names, SQLite when it is empty) or none.
@@ -36,11 +37,16 @@ DATABASE ?= none
 
 test-group:
 	@pkgs=$$(scripts/test-packages.sh $(GROUP) $(DATABASE)) && test -n "$$pkgs" && \
-		echo "$(GROUP) ($(DATABASE)):" $$pkgs && $(GOTEST) -race -timeout 20m $$pkgs
+		echo "$(GROUP) ($(DATABASE)):" $$pkgs && $(TESTREPORT) go run ./scripts/quarantine required $$pkgs -- $(GOTEST) -race -timeout 20m
 
 # The browser tests, behind the build tag browser (CONTRIBUTING.md, "Browser tests").
 test-browser:
-	$(GOTEST) -race -timeout 20m -tags browser ./internal/integration/browser/
+	$(TESTREPORT) go run ./scripts/quarantine required ./internal/integration/browser/ -- $(GOTEST) -race -timeout 20m -tags browser
+
+QUARANTINE_BACKEND ?= sqlite
+
+test-quarantine:
+	$(TESTREPORT) go run ./scripts/quarantine run $(QUARANTINE_BACKEND) -- $(GOTEST) -race -timeout 20m
 
 # The stress gate (CONTRIBUTING.md, "Stress gate"): the tests this branch added or changed, 20 times in a row under
 # CPU load. STRESS_ARGS passes options to scripts/stress.sh, such as STRESS_ARGS='-n 50'.
@@ -48,6 +54,7 @@ stress:
 	scripts/stress.sh $(STRESS_ARGS)
 
 lint:
+	scripts/test-packages.sh check
 	golangci-lint run ./...
 
 # The hygiene check over the whole tree (deployment.md, "Hygiene check"), with the private denylist when one is

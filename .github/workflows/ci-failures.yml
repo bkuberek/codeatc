@@ -125,7 +125,7 @@ jobs:
             job_id=$(jq -r '.id' <<<"$job")
             job_name=$(jq -r '.name' <<<"$job")
             [[ $job_id =~ ^[0-9]{1,20}$ ]] || continue
-            if ! [[ $job_name =~ ^(unit|system|browser)\ \((no database|sqlite|postgres)\)$ ]]; then
+            if ! [[ $job_name =~ ^(unit|system|browser|quarantine)\ \((no database|sqlite|postgres)\)$ ]]; then
               if [[ $job_name =~ ^[a-z-]{1,40}$ ]]; then
                 summary "- \`$job_name\` failed; it is not a test job."
               else
