@@ -1,6 +1,6 @@
 // Command atc-tower is the CodeATC server.
 //
-//	atc-tower serve                      run the console; it reads its configuration from the environment
+//	atc-tower serve                      run the console; configuration comes from the environment and a secrets file
 //	atc-tower setup local|console ...    install and start the console's user service (and atcd's, for local)
 //	atc-tower teardown [--purge]         stop and remove them
 //	atc-tower db copy --from URL --to URL
@@ -26,6 +26,7 @@ import (
 	"syscall"
 
 	"github.com/bkuberek/codeatc/internal/compat"
+	"github.com/bkuberek/codeatc/internal/processguard"
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/checkouts"
@@ -63,7 +64,7 @@ const usage = `usage: atc-tower serve | version | db copy --from URL --to URL
        atc-tower teardown [--purge]
 
 setup local installs the console and atcd on this machine as user services (systemd on Linux, launchd on macOS):
-it writes ~/.config/atc-tower/env with a new owner token's digest, prepares the database, starts the console,
+it writes ~/.config/atc-tower/secrets with a new owner token's digest, prepares the database, starts the console,
 runs atcd setup, and prints the owner token once and the address to sign in at. Run again, it repairs what is
 missing and changes nothing that works; --new-token makes a new owner token. setup console installs the console
 half of a fleet and, with --base-url, prints a join string for the first machine (--machine, the short host name
@@ -79,7 +80,11 @@ db copy copies the console's database to another backend, or to another database
 console stopped. Each URL is a postgres:// URL or sqlite:///absolute/path. The destination must hold no row.
 Copy notification-keys.json separately with mode 0600 to restore encrypted notification credentials.
 
-serve reads its configuration from the environment:
+serve reads nonsecret settings from the environment and secrets directly from a private file:
+  ATC_TOWER_SECRETS_FILE     regular file owned by the console user, mode 0600
+                                (default ~/.config/atc-tower/secrets)
+  The file holds KEY='value' lines for the database URL and owner-token hash below.
+  Environment secrets are supported for one release with a startup warning.
   ATC_TOWER_MODE              fleet or local; picks the defaults below (default fleet)
   ATC_TOWER_DATABASE_URL      a postgres:// URL, or sqlite:///absolute/path (default: SQLite in
                                 atc-tower.db of ATC_TOWER_DATA_DIR)
@@ -104,6 +109,10 @@ func main() {
 	// The demo's fake agents are links to this binary under names of their own (demo.md, "Agent actors").
 	if actor.Is(os.Args[0]) {
 		os.Exit(actor.Main(os.Args[0], os.Args[1:]))
+	}
+	if err := processguard.Harden(); err != nil {
+		fmt.Fprintf(os.Stderr, "atc-tower: %v\n", err)
+		os.Exit(exitFatal)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	code := run(ctx, os.Args[1:], os.Getenv, os.Stdout, os.Stderr)
@@ -172,7 +181,7 @@ func moveOldDirs(getenv func(string) string, stderr io.Writer) error {
 // serve runs the console until ctx ends. Its errors are written to stderr and never hold a secret: the
 // configuration errors name the variable and not its value.
 func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, opts []console.Option, migrate func() error) int {
-	if _, err := console.LoadConfig(getenv); err != nil {
+	if _, err := console.LoadStartupConfig(getenv); err != nil {
 		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
 		return exitUsage
 	}
@@ -180,7 +189,7 @@ func serve(ctx context.Context, getenv func(string) string, stderr io.Writer, op
 		return exitFatal
 	}
 	// Read again after the move: the default SQLite file is found in the data directory, which may have just moved.
-	cfg, err := console.LoadConfig(getenv)
+	cfg, err := console.LoadStartupConfig(getenv)
 	if err != nil {
 		fmt.Fprintf(stderr, "atc-tower: %v\n", err)
 		return exitUsage

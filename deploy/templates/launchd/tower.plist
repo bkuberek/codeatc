@@ -3,7 +3,7 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
   launchd has no environment file, so a shell loads the console's (the first argument after the script) and executes
-  the binary (the second) with no flags: the console reads only its environment. launchd expands neither ~ nor $HOME,
+  the binary (the second) with no flags: the console reads secrets directly from the private file named in its nonsecret environment. launchd expands neither ~ nor $HOME,
   so every path is absolute.
 -->
 <plist version="1.0">

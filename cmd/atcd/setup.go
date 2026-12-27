@@ -24,7 +24,7 @@ import (
 var serviceEnvKeys = []string{
 	localapi.EnvStateDir, envOTLPAddr, envLogLevel, "ATCD_CCUSAGE", "ATCD_OTLP_FORWARD_ENDPOINT",
 	"ATCD_OTLP_FORWARD_PASS_HEADERS", "ATCD_OTLP_FORWARD_REQUIRE_HEADER", "ATCD_OTLP_FORWARD_LABELS",
-	"ATCD_CODEX_RATE_LIMIT_PROBE",
+	"ATCD_CODEX_RATE_LIMIT_PROBE", "ATCD_PASS_SSH_AGENT",
 }
 
 // selfPath is the path atcd was started as, which its unit runs. Tests replace it.

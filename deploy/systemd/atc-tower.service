@@ -1,18 +1,8 @@
 # Reference unit of the console, for a Linux host. Copy it to ~/.config/systemd/user/atc-tower.service; nothing in
 # this repository installs it.
 #
-# The console reads its configuration from the environment and nothing else. Where the secrets live in a
-# shell file, such as ~/.config/zsh/secrets.zsh, the unit starts a wrapper script that sources that file and then execs
-# `%h/.local/share/mise/shims/atc-tower serve` with no flags. The environment holds:
-#
-#   ATC_TOWER_DATABASE_URL       postgres://atc_tower:<url-encoded password>@db.example:5432/atc_tower?sslmode=prefer
-#   ATC_TOWER_OWNER_TOKEN_HASH   the SHA-256 of the owner token, as lowercase hex
-#   ATC_TOWER_OWNER_LOGIN        the owner's Tailscale login name, in email format
-#
-# and may hold ATC_TOWER_BASE_URL (for example https://console.example.ts.net); unset, the console takes its address from
-# each request's Host and X-Forwarded-Proto, which tailscale serve sends. The console listens on 127.0.0.1:8741,
-# which `tailscale serve` publishes over HTTPS on the tailnet.
-#
+# The console reads nonsecret settings from env and secrets directly from the console-user-owned
+# mode 0600 secrets file. Never source that secrets file into the service environment.
 # docs/specs/deployment.md, "Service units" and "Commands and defaults", says what each line is for.
 
 [Unit]
@@ -27,7 +17,9 @@ StartLimitBurst=30
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/atc-tower-serve
+EnvironmentFile=%h/.config/atc-tower/env
+Environment="ATC_TOWER_SECRETS_FILE=%h/.config/atc-tower/secrets"
+ExecStart=%h/.local/share/mise/shims/atc-tower serve
 Restart=always
 RestartSec=5
 

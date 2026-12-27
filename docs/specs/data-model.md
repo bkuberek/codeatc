@@ -211,7 +211,7 @@ A row is written only when its summary or error code changes ([work.md](./work.m
 
 ### Settings
 
-The runtime settings are the owner's, not the host's: rows of `console_settings`, so they survive a reinstall of the console and change without a restart ([proposal 0001](../proposals/0001-portable-deployments.md#configuration)). The settings the console reads before it can reach its database are environment variables instead ([deployment.md](./deployment.md#atc-tower-serve)).
+The runtime settings are the owner's, not the host's: rows of `console_settings`, so they survive a reinstall of the console and change without a restart ([proposal 0001](../proposals/0001-portable-deployments.md#configuration)). The settings the console reads before it can reach its database come from nonsecret environment variables and its private bootstrap secrets file instead ([deployment.md](./deployment.md#atc-tower-serve)).
 
 | Key | Value | No row means | Read by |
 |---|---|---|---|

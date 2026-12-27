@@ -95,19 +95,30 @@ func (h *Handler) baseEnvironment(ctx context.Context, agent bool) *variables {
 // sshAuthSock is the agent socket of a launched session. On macOS it is read from launchd at each launch,
 // because it changes after a graphical session restarts; elsewhere it is atcd's own.
 func (h *Handler) sshAuthSock(ctx context.Context, own map[string]string) string {
-	if runtime.GOOS != "darwin" {
-		return own["SSH_AUTH_SOCK"]
-	}
-	out, err := h.cfg.Run(ctx, "launchctl", "getenv", "SSH_AUTH_SOCK")
-	if err != nil {
-		return ""
-	}
-	return strings.TrimSpace(string(out))
+	return agentenv.SSHAuthSock(ctx, own, runtime.GOOS, h.cfg.Run)
 }
 
 // readEnvFile reads ~/.config/atcd/env with agentenv.ReadFile: a file its group or others can read is refused
 // (agentenv.ErrLooseFile), and no value is ever logged.
-func (h *Handler) readEnvFile() ([][2]string, error) { return agentenv.ReadFile(h.cfg.EnvFile) }
+func (h *Handler) readEnvFile() ([][2]string, error) {
+	pairs, err := agentenv.ReadFile(h.cfg.EnvFile)
+	if err != nil {
+		return nil, err
+	}
+	environ := h.cfg.Environ
+	if environ == nil {
+		environ = os.Environ
+	}
+	pass := agentenv.Lookup(environ(), agentenv.PassSSHAgent) == "1"
+	filtered := pairs[:0]
+	for _, pair := range pairs {
+		if pair[0] == "SSH_AUTH_SOCK" && !pass {
+			continue
+		}
+		filtered = append(filtered, pair)
+	}
+	return filtered, nil
+}
 
 // launchEnvironment is the whole environment of one launch: the base, the env file, and the launch's own
 // variables, each step overriding the one before (terminal.md, "Environment").
@@ -290,10 +301,10 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 	return args, nil
 }
 
-// paneCommand is the command of the tmux pane: /usr/bin/env, every variable, the CLI's absolute path and its
+// paneCommand clears a stale SSH agent from tmux before applying the launch variables and CLI's path and
 // arguments. env replaces itself with the CLI, so the pane's process is the CLI's.
 func paneCommand(vars *variables, cli string, args []string) []string {
-	command := []string{envBinary}
+	command := []string{envBinary, "-u", "SSH_AUTH_SOCK"}
 	command = append(command, vars.list()...)
 	command = append(command, cli)
 	return append(command, args...)

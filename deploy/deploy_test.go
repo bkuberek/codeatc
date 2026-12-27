@@ -79,7 +79,7 @@ func TestLabdServiceKeepsTmuxAliveAndRestarts(t *testing.T) {
 
 func TestConsoleServiceRestartsAndNeedsNoKillMode(t *testing.T) {
 	u := readUnit(t, "systemd/atc-tower.service")
-	for _, setting := range []string{"Restart=always", "RestartSec=5", "ExecStart=%h/.local/bin/atc-tower-serve"} {
+	for _, setting := range []string{"Restart=always", "RestartSec=5", "EnvironmentFile=%h/.config/atc-tower/env", `Environment="ATC_TOWER_SECRETS_FILE=%h/.config/atc-tower/secrets"`, "ExecStart=%h/.local/share/mise/shims/atc-tower serve"} {
 		if !u.has("Service", setting) {
 			t.Errorf("atc-tower.service lacks %q", setting)
 		}

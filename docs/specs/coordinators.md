@@ -159,6 +159,8 @@ The console tracks uninterrupted eligibility conservatively from its first obser
 
 ## The brief
 
+The core brief includes: "Never read other processes' environments or print environment values, `/proc/*/environ`, `ps e` output, or credential files; list variable names only." Project instructions must carry the same rule.
+
 Without pull requests, the project's AGENTS.md, goal, or owner must authorize that workflow. The reviewer's opening prompt states the reply format `[review approve] <branch>@<sha>` or `[review changes] <branch>@<sha>` and the reply address `coordinator:<project>`. The coordinator verifies the assigned reviewer's identity and compliance with the selected review policy and that the current branch head equals the approved SHA. A changed head requires a new review. An authorized coordinator merge fast-forwards the default branch to the approved SHA; if it cannot fast-forward, it requests review again after the branch is updated. Under `owner-merges`, it reports that exact reviewed target to the owner and never merges.
 
 On-demand role launches bind provider and model to the role unless `coordinator_chooses` is true. The Roles brief names this choice and its fallbacks; `random` resolves uniformly at launch. See [roles.md](./roles.md#atc_launch-role).
