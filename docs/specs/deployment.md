@@ -75,6 +75,8 @@ At start the console does these things in this order, and each failure ends the 
    The last two cases are one transaction (`store.SettleTimeZoneByDefault`): under the time zone's lock it reads the stored zone, checks for a `rollup` row, and stores the zone only when none is stored, so two consoles starting at once store one zone, and a start with a stored zone writes nothing. No case refuses to start: the time zone needs no variable.
 5. It listens on `ATC_TOWER_LISTEN`, logs one line with the address, the version, the mode and the access provider, and serves. Background jobs start with it: the expiry sweep every 5 seconds (machines whose heartbeat is older than 30 seconds, launches no machine took, messages and approvals nobody answered), the retention job every night at 03:30 in the console's time zone ([data-model.md](./data-model.md#retention)), and the sweep of attachments every 10 minutes.
 
+Tests of startup wait for a bound-listener signal from the Serve instance before probing HTTP. A response from a previously released port does not establish that this instance finished its migrations or started listening.
+
 Step 1 also applies the access provider's own checks, and a failure is a configuration error (exit status 2) that names the variable: the `tailscale` provider needs `ATC_TOWER_OWNER_LOGIN`, and the `local` provider needs a loopback host in `ATC_TOWER_BASE_URL` ([security.md](./security.md#what-refuses-startup)).
 
 ### The time zone

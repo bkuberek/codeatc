@@ -73,6 +73,7 @@ type Console struct {
 
 // options holds what Option can change.
 type options struct {
+	boundListener   func(string)
 	logger          *slog.Logger
 	modules         []Module
 	watchPoll       time.Duration
