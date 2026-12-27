@@ -37,6 +37,8 @@
     { re: /^inbox$/, nav: 'inbox', view: function (el, m, q) { return root.LabMessages.inboxView(el, q); } },
     { re: /^threads$/, nav: 'inbox', more: 'threads', view: function (el, m, q) { return root.LabMessages.threadsView(el, q); } },
     { re: /^threads\/([^/]+)$/, nav: 'inbox', title: 'Thread', up: '#/threads', view: function (el, m) { return root.LabMessages.threadView(el, { id: m[1] }); } },
+    { re: /^broadcasts$/, nav: 'inbox', title: 'Broadcasts', up: '#/inbox', view: function (el) { return root.LabBroadcast.listView(el); } },
+    { re: /^broadcasts\/([^/]+)$/, nav: 'inbox', title: 'Broadcast', up: '#/broadcasts', view: function (el, m) { return root.LabBroadcast.detailView(el, { id: m[1] }); } },
     { re: /^approvals$/, nav: 'approvals', view: function (el, m, q) { return root.LabControl.approvalsPage(el, q); } },
     { re: /^schedules$/, nav: 'schedules', view: function (el) { return root.LabSchedules.schedulesView(el); } },
     { re: /^schedules\/([^/]+)$/, nav: 'schedules', title: 'Schedule', up: '#/schedules', view: function (el, m) { return root.LabSchedules.scheduleView(el, { name: m[1] }); } },

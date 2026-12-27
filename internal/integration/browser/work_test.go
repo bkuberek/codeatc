@@ -351,9 +351,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				href != "#/projects/"+w.project.ID+"/work true" {
 				t.Errorf("the Work page = %q, %v", href, err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			waitFor(`document.querySelectorAll('.work-card .work-id, .work-list tbody .work-id').length === ` + fmt.Sprint(len(taskFiles)))
 			type page struct {
 				Mode     string   `json:"mode"`
 				Cards    []string `json:"cards"`
@@ -507,7 +505,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelector('.radar-panel-wide') ? document.querySelector('.radar-items').open && getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2 : !document.querySelector('.radar-items').open`)
 
 			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
-			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true }))`)
+			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
 			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
 			eval(`document.querySelector('.radar-scope').focus()`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
@@ -582,15 +580,11 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			wait("dialog.work-sheet")
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 			eval(`__browserClick(document.querySelector('.page-head [data-mode="` + other + `"]'))`)
-			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			waitFor(`document.querySelector('.work-board, .work-list') && !document.querySelector('.radar-scope')`)
 
 			// A filter: ready only.
 			eval(`__browserClick(document.getElementById('work-ready-only'))`)
-			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			waitFor(`document.querySelectorAll('.work-card .work-id, .work-list tbody .work-id').length === 2`)
 			if filtered := read(); len(filtered.Cards) != 2 {
 				t.Errorf("ready only shows %q", filtered.Cards)
 			}

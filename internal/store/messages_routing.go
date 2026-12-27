@@ -20,7 +20,10 @@ func (q *Queries) NextSenderSeq(ctx context.Context, fromKind, fromID string) (i
 	return n, nil
 }
 
-// MessagesByBroadcast returns the rows of one project broadcast, oldest first.
+// MessagesByBroadcast returns the rows of one broadcast, a project message's or an owner broadcast's, oldest first.
+// The retry check of every send that names an ID reads it, and so do the owner's broadcast pages. No index serves
+// broadcast_id yet: the follow-up is a partial index on (broadcast_id, created_at) where broadcast_id is not null
+// (messaging.md, "Open questions").
 func (q *Queries) MessagesByBroadcast(ctx context.Context, broadcastID string) ([]Message, error) {
 	return queryAll[Message](ctx, q.db,
 		"SELECT "+messageCols+" FROM messages WHERE broadcast_id = $1 ORDER BY created_at, id", broadcastID)
