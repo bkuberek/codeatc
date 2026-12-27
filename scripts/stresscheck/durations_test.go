@@ -21,7 +21,7 @@ func TestRunArtifactSuppliesUnmeasuredTest(t *testing.T) {
 	}
 	t.Setenv("STRESS_DURATION_FILES", path+"\n"+path+"-missing")
 	got := loadDurations(selected)
-	if got[selected[0]] != 18 {
+	if got[selected[0]] != 30 {
 		t.Fatalf("current-run fallback = %v", got)
 	}
 	m, err := measuredMatrix("./internal/alpha\tbrowser\t^(TestAlpha)$", got)
@@ -42,7 +42,7 @@ func TestMeasuredDurations(t *testing.T) {
 	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}}
 	data := []byte(`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":2.1}`)
 	got, err := parseDurations(data, selected)
-	if err != nil || got[selected[0]] != 4 {
+	if err != nil || got[selected[0]] != 6 {
 		t.Fatalf("durations %v: %v", got, err)
 	}
 	for _, input := range []string{`{`, strings.Repeat("x", 1<<20)} {
@@ -113,7 +113,7 @@ func TestMainDurationArtifacts(t *testing.T) {
 		member  string
 		want    int
 	}{
-		{"valid", 2, false, 100, "go-test.json", 3},
+		{"valid", 2, false, 100, "go-test.json", 2},
 		{"wrong attempt", 1, false, 100, "go-test.json", 0},
 		{"expired", 2, true, 100, "go-test.json", 0},
 		{"oversized", 2, false, durationLimit + 1, "go-test.json", 0},
@@ -164,5 +164,16 @@ func TestDurationPackageIdentity(t *testing.T) {
 	values, err := parseDurations([]byte(`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":2}`), []test{item})
 	if err != nil || len(values) != 0 {
 		t.Fatalf("accepted other module: %v %v", values, err)
+	}
+}
+
+// Browser runs plan at 2.5 times their unloaded duration and Go runs at 1.0 (X54).
+func TestLoadFactorsByKind(t *testing.T) {
+	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}, {"./internal/alpha", "-", "TestBeta"}}
+	data := []byte(`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":10}
+{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestBeta","Elapsed":10}`)
+	got, err := parseDurations(data, selected)
+	if err != nil || got[selected[0]] != 25 || got[selected[1]] != 10 {
+		t.Fatalf("durations %v: %v", got, err)
 	}
 }
