@@ -2,6 +2,7 @@ package logins_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,7 +64,11 @@ type rig struct {
 
 func newRig(t *testing.T, opts ...logins.Option) *rig {
 	t.Helper()
-	st := storetest.New(t)
+	return newRigWithStore(t, storetest.New(t), opts...)
+}
+
+func newRigWithStore(t *testing.T, st *store.Store, opts ...logins.Option) *rig {
+	t.Helper()
 	vars := map[string]string{
 		console.EnvDatabaseURL: "postgres://atc_tower@localhost/atc_tower", console.EnvOwnerTokenHash: protocol.Digest(ownerToken),
 		console.EnvOwnerLogin: ownerLogin, console.EnvBaseURL: baseURL,
@@ -267,7 +273,20 @@ func (r *rig) requireNoCode(m *machine, codes ...string) {
 // A sign-in through the console: the link comes from atcd, the code goes through once, the provider signs in,
 // and nothing records the code.
 func TestASignInThroughTheConsoleSignsTheProviderIn(t *testing.T) {
-	r := newRig(t)
+	// Postgres permits the next login's start transaction to overtake a finish
+	// that has published its terminal state but has not begun its event write.
+	var delayFinish atomic.Bool
+	finishing, release := make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	st := storetest.New(t, store.WithQueryHook(func(_ context.Context, query string, _ []any) {
+		if query == "begin" && delayFinish.CompareAndSwap(true, false) {
+			close(finishing)
+			<-release
+		}
+	}))
+	r := newRigWithStore(t, st)
+	t.Cleanup(unblock)
 	m := r.machine("alpha", protocol.FeatureProviderLogin)
 	m.beat(signedOut(protocol.ProviderClaude), signedOut(protocol.ProviderCodex))
 	m.serve(login.Timing{TypePause: 20 * time.Millisecond})
@@ -292,6 +311,9 @@ func TestASignInThroughTheConsoleSignsTheProviderIn(t *testing.T) {
 		t.Errorf("second start = %d %s", status, body)
 	}
 
+	// SQLite serializes writers before the query hook, so this barrier is
+	// Postgres-only; both backends use the same per-login event assertions.
+	delayFinish.Store(storetest.Backend() == "postgres")
 	status, body = r.do(http.MethodPost, "/v1/machines/alpha/logins/"+started.ID+"/code", map[string]string{"code": "  " + logintest.GoodCode + "\n"})
 	if status != http.StatusAccepted || strings.Contains(body, logintest.GoodCode) {
 		t.Fatalf("code = %d %s", status, body)
@@ -303,6 +325,13 @@ func TestASignInThroughTheConsoleSignsTheProviderIn(t *testing.T) {
 	// The code goes once.
 	if status, body := r.do(http.MethodPost, "/v1/machines/alpha/logins/"+started.ID+"/code", map[string]string{"code": logintest.BadCode}); status != http.StatusConflict || !strings.Contains(body, protocol.CodeLoginNotWaiting) || strings.Contains(body, logintest.BadCode) {
 		t.Errorf("second code = %d %s", status, body)
+	}
+	if storetest.Backend() == "postgres" {
+		select {
+		case <-finishing:
+		case <-time.After(30 * time.Second):
+			t.Fatal("the first login did not begin writing its finished event")
+		}
 	}
 	done := m.waitState(started.ID, protocol.LoginSignedIn, protocol.LoginFailed)
 	if done.State != protocol.LoginSignedIn || done.SignIn != protocol.SignedIn || done.URL != "" || done.FinishedAt == nil {
@@ -326,27 +355,74 @@ func TestASignInThroughTheConsoleSignsTheProviderIn(t *testing.T) {
 	}
 
 	// A new sign-in may start once the last one finished.
+	var again logins.View
 	if status, body := r.do(http.MethodPost, "/v1/machines/alpha/logins", map[string]any{"provider": "claude", "method": "console", "confirm": true}); status != http.StatusCreated {
 		t.Errorf("restart = %d %s", status, body)
 	} else {
-		again := decodeLogin(t, body)
+		again = decodeLogin(t, body)
+		unblock()
 		m.waitState(again.ID, logins.StateWaitingForCode)
 		r.do(http.MethodPost, "/v1/machines/alpha/logins/"+again.ID+"/cancel", nil)
 	}
 
-	var types []string
-	events, err := r.st.EventsAfter(t.Context(), 0, 1000)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range events {
-		if strings.HasPrefix(e.Type, "provider.") {
+	unblock()
+	// A terminal view is not a journal barrier. Wait for both finishes, then
+	// require exactly one start and finish for each ID, including their data.
+	deadline := time.NewTimer(30 * time.Second)
+	defer deadline.Stop()
+	poll := time.NewTicker(20 * time.Millisecond)
+	defer poll.Stop()
+	for {
+		events, err := r.st.EventsAfter(t.Context(), 0, 1000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		byLogin := map[string][]string{}
+		finished := 0
+		var types []string
+		for _, e := range events {
+			if !strings.HasPrefix(e.Type, "provider.") {
+				continue
+			}
+			var data protocol.ProviderLoginFinished
+			if err := json.Unmarshal(e.Data, &data); err != nil {
+				t.Fatal(err)
+			}
+			byLogin[data.LoginID] = append(byLogin[data.LoginID], e.Type)
 			types = append(types, e.Type)
+			if e.Type == protocol.EventProviderLoginFinished {
+				finished++
+			}
+			wantMethod, wantOutcome := protocol.LoginMethodClaudeAI, protocol.LoginSignedIn
+			if data.LoginID == again.ID {
+				wantMethod, wantOutcome = protocol.LoginMethodConsole, protocol.LoginCanceled
+			}
+			if data.Provider != protocol.ProviderClaude || data.Method != wantMethod ||
+				(e.Type == protocol.EventProviderLoginFinished && data.Outcome != wantOutcome) {
+				t.Errorf("event data = %+v", data)
+			}
+		}
+		if finished >= 2 {
+			if len(byLogin) != 2 {
+				t.Errorf("events by login = %v", byLogin)
+			}
+			for _, id := range []string{started.ID, again.ID} {
+				if strings.Join(byLogin[id], " ") != "provider.login_started provider.login_finished" {
+					t.Errorf("login %s events = %v", id, byLogin[id])
+				}
+			}
+			if storetest.Backend() == "postgres" && strings.Join(types[:2], " ") != "provider.login_started provider.login_started" {
+				t.Errorf("the barrier did not force interleaving: %v", types)
+			}
+			break
+		}
+		select {
+		case <-poll.C:
+		case <-deadline.C:
+			t.Fatalf("login events did not finish: %v", byLogin)
 		}
 	}
-	if strings.Join(types, " ") != "provider.login_started provider.login_finished provider.login_started provider.login_finished" {
-		t.Errorf("events = %v", types)
-	}
+
 	r.requireNoCode(m, logintest.GoodCode, logintest.BadCode, "GOODCODE", "BADCODE")
 }
 
