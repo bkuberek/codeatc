@@ -99,7 +99,7 @@ func Check(ctx context.Context, git Git, repoURL, path string, nested []string) 
 	if timedOut {
 		return protocol.CheckoutUnknown
 	}
-	if err == nil && samePath(strings.TrimSpace(top), path) {
+	if err == nil && SameDirectory(strings.TrimSpace(top), path) {
 		return checkRemote(ctx, git, repoURL, path)
 	}
 	room, err := Placeholder(path, nested)
@@ -115,7 +115,7 @@ func Check(ctx context.Context, git Git, repoURL, path string, nested []string) 
 // IsTopLevel says whether path is the top of a Git work tree. A Git that does not answer says no.
 func IsTopLevel(ctx context.Context, git Git, path string) bool {
 	top, _, err := git.run(ctx, "-C", path, "rev-parse", "--show-toplevel")
-	return err == nil && samePath(strings.TrimSpace(top), path)
+	return err == nil && SameDirectory(strings.TrimSpace(top), path)
 }
 
 // checkRemote is the state of the work tree at path: ready when one of its remotes names the repository.
@@ -137,17 +137,11 @@ func checkRemote(ctx context.Context, git Git, repoURL, path string) string {
 	return protocol.CheckoutDifferentRemote
 }
 
-// samePath says whether two paths name one directory, through links.
-func samePath(a, b string) bool {
-	if a == "" {
-		return false
-	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
-	if errA != nil || errB != nil {
-		return filepath.Clean(a) == filepath.Clean(b)
-	}
-	return ra == rb
+// SameDirectory says whether two existing paths name the same directory, through links and case aliases.
+func SameDirectory(a, b string) bool {
+	infoA, errA := os.Stat(a)
+	infoB, errB := os.Stat(b)
+	return errA == nil && errB == nil && infoA.IsDir() && infoB.IsDir() && os.SameFile(infoA, infoB)
 }
 
 // Placeholder says whether the directory at path holds nothing but other checkouts of the registry nested below it,

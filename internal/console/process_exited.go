@@ -57,6 +57,25 @@ func redactTail(tail string) string {
 	return out
 }
 
+func (a *applier) tellLaunchFailure(ctx context.Context, tx *store.Tx, s store.Session, p *protocol.LaunchFailed) error {
+	if s.CoordinatorLaneID == nil || *s.CoordinatorLaneID == s.LaneID || s.Role == store.RoleCoordinator {
+		return nil
+	}
+	coordinator, err := tx.GetSession(ctx, *s.CoordinatorLaneID)
+	if errors.Is(err, store.ErrNotFound) {
+		return nil
+	}
+	if err != nil || !coordinator.Live() {
+		return err
+	}
+	body := fmt.Sprintf("Worker %s (lane:%s) on %s failed to launch: %s", s.Handle, s.LaneID, a.machine.Name, p.Code)
+	if p.Detail != "" {
+		body += ": " + p.Detail
+	}
+	_, err = a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID}, body)
+	return err
+}
+
 // unrequestedEnd says a lane is a worker a coordinator launched that ended on its own: no stop was asked of it, and it
 // ended as exited or process_gone.
 func unrequestedEnd(s store.Session) bool {
