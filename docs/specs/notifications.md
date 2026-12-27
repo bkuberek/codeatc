@@ -79,3 +79,5 @@ Enable on this device is a user gesture requesting Notification permission and s
 ## Verification
 
 Use local HTTP test servers for every sender, a fake push service, and SQLite and Postgres for durable behavior. Cover enqueue, collection, retry, read suppression, duplicate events, quiet hours including DST, retention, key loss/rotation/restore, owner/Origin guards, redirect and address validation, and secret-free responses. Browser tests cover desktop/phone Settings, synthetic Test against a fake destination, and device lists, waiting on conditions. Real mobile/provider acceptance checks require separately authorized destinations and remain release verification, never development traffic.
+
+Collection tests use the same injected console clock for enqueue and dispatch, check the persisted 15-second deadline, and prove no delivery just before it and delivery at it. A fake webhook counts only decodable deliveries to its unique destination path: unrelated requests, including a readiness `GET /healthz` after loopback port reuse, are not notifications and must not advance its delivery or retry counters.
