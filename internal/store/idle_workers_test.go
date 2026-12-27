@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
@@ -61,6 +62,9 @@ func (r *idleRig) warning(t *testing.T) store.Message {
 	}
 	for _, m := range msgs {
 		if strings.Contains(m.Body, "five-minute grace") {
+			if m.NoticeKind != store.NoticeAcknowledgement {
+				t.Fatalf("warning kind = %q", m.NoticeKind)
+			}
 			return m
 		}
 	}
@@ -126,11 +130,23 @@ func TestIdleWorkerCoordinatorReplyDefers(t *testing.T) {
 	r.clock.Advance(30 * time.Minute)
 	r.tick(t)
 	warning := r.warning(t)
+	if !strings.Contains(warning.Body, "atc send --reply "+warning.ID+` "<reason>"`) || strings.Contains(warning.Body, "--to owner") {
+		t.Fatalf("the warning does not ask for a reply to the console: %s", warning.Body)
+	}
 	r.admit(t, warning)
-	_, _, err := r.CreateMessage(r.ctx, store.NewMessage{FromKind: store.FromSession, FromID: r.coord.LaneID,
-		SenderSeq: 1, Kind: store.MsgAnswer, Address: "owner", ReplyTo: warning.ID, Body: "Waiting for CI."})
+	reply, _, err := r.CreateMessage(r.ctx, store.NewMessage{FromKind: store.FromSession, FromID: r.coord.LaneID,
+		SenderSeq: 1, Kind: store.MsgAnswer, Address: protocol.AddressConsole, ReplyTo: warning.ID, Body: "Waiting for CI."})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if inbox, err := r.ListInbox(r.ctx, 100); err != nil || len(inbox) != 0 {
+		t.Fatalf("the inbox holds the reply to the console: %+v, %v", inbox, err)
+	}
+	if n, err := r.CountInboxUnread(r.ctx); err != nil || n != 0 {
+		t.Fatalf("unread = %d, %v; a reply to the console is no message of the inbox", n, err)
+	}
+	if thread, err := r.ListThread(r.ctx, warning.ThreadID); err != nil || len(thread) != 2 || thread[1].ID != reply.ID {
+		t.Fatalf("the warning's thread = %+v, %v; want the warning and the reply", thread, err)
 	}
 	r.clock.Advance(store.IdleWorkerGrace)
 	r.tick(t)
@@ -143,6 +159,41 @@ func TestIdleWorkerCoordinatorReplyDefers(t *testing.T) {
 	if r.warning(t).ID == warning.ID {
 		t.Fatal("warning was not renewed")
 	}
+}
+
+// A keep is one more idle interval, however often the coordinator says it: a second reply in the thread of an
+// answered warning moves nothing, and the next warning comes one interval after the first keep.
+func TestIdleWorkerRepeatedKeepsExtendOnce(t *testing.T) {
+	r := newIdleRig(t)
+	r.tick(t)
+	r.clock.Advance(30 * time.Minute)
+	r.tick(t)
+	warning := r.warning(t)
+	r.admit(t, warning)
+	keep := func(seq int64, body string) {
+		t.Helper()
+		if _, _, err := r.CreateMessage(r.ctx, store.NewMessage{FromKind: store.FromSession, FromID: r.coord.LaneID,
+			SenderSeq: seq, Kind: store.MsgAnswer, Address: protocol.AddressConsole, ReplyTo: warning.ID, Body: body}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	keep(1, "Waiting for CI.")
+	keep(2, "Still waiting for CI.")
+	r.tick(t)
+	r.clock.Advance(20 * time.Minute)
+	keep(3, "CI is slow today.")
+	r.tick(t)
+	r.clock.Advance(10*time.Minute - time.Millisecond)
+	r.tick(t)
+	if msgs, _ := r.ListOpenMessages(r.ctx, r.coord.LaneID); len(msgs) != 0 {
+		t.Fatalf("warned again before one interval after the keep: %+v", msgs)
+	}
+	r.clock.Advance(time.Millisecond)
+	r.tick(t)
+	if again := r.warning(t); again.ID == warning.ID || again.ThreadID == warning.ThreadID {
+		t.Fatal("the later replies extended the keep: no new warning one interval after the first")
+	}
+	r.stopped(t, false)
 }
 
 func TestIdleWorkerExemptionsAndCancellation(t *testing.T) {

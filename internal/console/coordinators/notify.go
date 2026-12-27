@@ -7,10 +7,11 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// notifyOwner puts a notice of the console in the owner's inbox. A notice that cannot be written is logged: what it
+// notifyOwner puts a notice of the console in the owner's inbox, naming the session it is about, which the owner's reply
+// to it reaches (messaging.md, "Replies to notices of the console"). A notice that cannot be written is logged: what it
 // reports has happened anyway.
-func (m *Module) notifyOwner(ctx context.Context, text string) {
-	m.notice(ctx, store.NewMessage{Address: protocol.AddressOwner}, text)
+func (m *Module) notifyOwner(ctx context.Context, about, text string) {
+	m.notice(ctx, store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: about}, text)
 }
 
 // notifyLane sends a notice of the console to a live session. Its machine delivers it as any message; a kill switch
@@ -107,7 +108,8 @@ func (m *Module) notifyOwnerOperational(ctx context.Context, s store.Session, te
 		if err != nil {
 			return err
 		}
-		msg, _, err := tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq, Kind: store.MsgNotice, Body: text})
+		msg, _, err := tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID,
+			SenderSeq: seq, Kind: store.MsgNotice, Body: text, AboutLaneID: s.LaneID})
 		if err != nil {
 			return err
 		}

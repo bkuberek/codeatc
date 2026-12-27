@@ -167,9 +167,9 @@ func (m *Module) noticeDue(key string) bool {
 	return true
 }
 
-// notifyOwner puts a notice of the console in the owner's inbox. A notice that cannot be written is logged: the
-// refusal it reports has been answered anyway.
-func (m *Module) notifyOwner(ctx context.Context, text string) {
+// notifyOwner puts a notice of the console in the owner's inbox, naming the session it is about. A notice that cannot
+// be written is logged: the refusal it reports has been answered anyway.
+func (m *Module) notifyOwner(ctx context.Context, about, text string) {
 	err := m.st.InTx(context.WithoutCancel(ctx), func(tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
@@ -177,7 +177,7 @@ func (m *Module) notifyOwner(ctx context.Context, text string) {
 		}
 		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			Address: protocol.AddressOwner, FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq,
-			Kind: store.MsgNotice, Body: text,
+			Kind: store.MsgNotice, Body: text, AboutLaneID: about,
 		})
 		return err
 	})

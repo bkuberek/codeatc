@@ -45,7 +45,7 @@ type InboxMark struct {
 // awaitsOwner says whether a message of the inbox waits for the owner: a session sent it and nothing has answered
 // it. The request of a pending approval is one too, but only its decision answers it (PendingApprovals).
 func awaitsOwner(m Message) bool {
-	return m.ToLaneID == nil && m.FromKind == FromSession && m.State == MsgAdmitted
+	return m.ToLaneID == nil && m.Address == protocol.AddressOwner && m.FromKind == FromSession && m.State == MsgAdmitted
 }
 
 // MarkInbox closes messages of the owner's inbox without a reply: as InboxAnswered when the owner answered
@@ -157,7 +157,7 @@ func (q *Queries) InboxMessages(ctx context.Context, ids []string) ([]Message, e
 		return nil, nil
 	}
 	return queryAll[Message](ctx, q.db, `SELECT `+messageCols+` FROM messages
-		WHERE id = ANY($1) AND to_lane_id IS NULL ORDER BY created_at, id`, ids)
+		WHERE id = ANY($1) AND to_lane_id IS NULL AND address = 'owner' ORDER BY created_at, id`, ids)
 }
 
 // PendingApprovals says which of the IDs name an approval that is still pending. The request of an approval is the

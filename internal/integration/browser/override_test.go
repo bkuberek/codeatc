@@ -73,7 +73,7 @@ func (w *world) beat(m store.Machine, freeBytes int64, capacity bool) {
 
 // The owner's relaunch on a machine short of memory, in a real browser: the console refuses it naming the safety, a
 // dialog over the form says so with "Relaunch anyway", and that sends it again over the safety. And the inbox: a
-// notice of the console has no Reply, a session's message has, and a refresh keeps the older pages loaded.
+// notice of the console has Reply off, a session's message has, and a refresh keeps the older pages loaded.
 func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
@@ -150,6 +150,11 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		send(store.FromSession, asker[0].LaneID, fmt.Sprintf("question %02d from the session", i))
 	}
 	send(store.FromSystem, store.SystemActor.ID, "a notice of the console")
+	// An hour old, each card says "1h" ago through every redraw below, so a card whose message did not change is not
+	// drawn again only because a second passed between two reads.
+	if err := w.st.RawExec(ctx, "UPDATE messages SET created_at = created_at - 3600000"); err != nil {
+		t.Fatal(err)
+	}
 
 	opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox, chromedp.WindowSize(1280, 1000))
 	alloc, cancelAlloc := chromedp.NewExecAllocator(ctx, opts...)
@@ -236,15 +241,16 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		t.Error("the session's history does not say what the relaunch went over")
 	}
 
-	// The inbox: Reply on a session's message, none on the console's notice.
+	// The inbox: Reply on a session's message; on the console's notice, which names no session, Reply is off.
 	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/inbox"), chromedp.WaitVisible(chromedp.CSS("article.message"))); err != nil {
 		t.Fatal(err)
 	}
 	replies := `(function(){var out=[];[].forEach.call(document.querySelectorAll('article.message'),function(a){
-		var r=[].some.call(a.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Reply';});
+		var b=[].filter.call(a.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Reply';})[0];
+		var r=!b?'none':b.disabled?'off':'on';
 		if(a.textContent.indexOf('a notice of the console')>=0)out.push('notice:'+r);
 		if(a.textContent.indexOf('question 59 from the session')>=0)out.push('session:'+r);});return out.join(',');})()`
-	if got := eval(replies); got != "session:true,notice:false" && got != "notice:false,session:true" {
+	if got := eval(replies); got != "session:on,notice:off" && got != "notice:off,session:on" {
 		t.Errorf("Reply on the inbox's cards = %q", got)
 	}
 	count := `String(document.querySelectorAll('article.message').length)`
@@ -282,7 +288,13 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
-	time.Sleep(500 * time.Millisecond)
+	// The redraw after the read itself: the title no longer counts new messages.
+	for i := 0; eval(`String(!/ new\)/.test(document.querySelector('.page-head h1').textContent))`) != "true"; i++ {
+		if i == 100 {
+			t.Fatal("the inbox was not drawn again after Mark all read")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
 	if got := eval(count); !refreshed || got != "62" {
 		t.Errorf("after a refresh the inbox holds %s messages (refreshed %t), want 62", got, refreshed)
 	}

@@ -89,6 +89,14 @@ test('resolutionLabel names how the owner closed a message without a reply', () 
   assert.strictEqual(S.resolutionLabel(undefined), '');
 });
 
+test('replyText drops the quote of a reply to a notice of the console, and nothing else', () => {
+  const n = '01JF4ABCDEFGHJKMNPQRSTVWXY';
+  assert.strictEqual(S.replyText('Re: the console\'s notice ' + n + ' to the owner\n> Worker w-1 ended.\n> \n> Branch: x.\n\nPick it up.'), 'Pick it up.');
+  assert.strictEqual(S.replyText('Re: the console\'s notice ' + n + ' to the owner\n> Worker w-1 ended.\n\nPick it up.\n> not a quote'), 'Pick it up.\n> not a quote');
+  assert.strictEqual(S.replyText('Re: the console\'s notice 123 to the owner\n> x\n\ny'), 'Re: the console\'s notice 123 to the owner\n> x\n\ny');
+  assert.strictEqual(S.replyText('Pick it up.\nRe: the console\'s notice ' + n + ' to the owner\n> x\n\ny'), 'Pick it up.\nRe: the console\'s notice ' + n + ' to the owner\n> x\n\ny');
+});
+
 test('replyText drops the line of an answer to several messages, and nothing else', () => {
   const a = '01MAD2YPT62K4QPNWVM3Q7G4JM', b = '01MAD2YPTHZ979PM4510TN5JMN';
   assert.strictEqual(S.replyText('Answers ' + a + ', ' + b + '\n\nuse main'), 'use main');
@@ -121,13 +129,31 @@ test('the message of an open owner request is not selected, marked or dismissed:
   assert.strictEqual(S.summary({ a: true }, [m]).count, 0);
 });
 
-test('canReply is a session\'s message to the owner: a notice of the console has nobody to answer it', () => {
+test('canReply is a session\'s message to the owner: a notice of the console has a reply of its own', () => {
   assert.strictEqual(S.canReply(msg('a', worker)), true);
   assert.strictEqual(S.canReply(msg('a', worker, { state: 'replied' })), true, 'a message answered already can be answered again');
   assert.strictEqual(S.canReply(msg('a', boss, { approval_pending: true })), true, 'a pending approval\'s request reaches its coordinator');
   assert.strictEqual(S.canReply(msg('a', { kind: 'system', id: 'console', name: 'console' }, { kind: 'notice' })), false);
   assert.strictEqual(S.canReply(msg('a', owner, { to: worker, state: 'queued' })), false, 'the owner\'s own message');
   assert.strictEqual(S.canReply(null), false);
+});
+
+test('noticeReply goes where the console names for a notice, or says why it takes none', () => {
+  const console0 = { kind: 'system', id: 'console', name: 'the console' };
+  const to = { kind: 'session', id: 'LANE-B', name: 'boss', address: 'coordinator:demo' };
+  assert.deepStrictEqual(S.noticeReply(msg('a', console0, { kind: 'notice', notice_reply: { to: to } })), { to: to, why: '' });
+  assert.deepStrictEqual(S.noticeReply(msg('a', console0, { kind: 'notice', state: 'replied', notice_reply: { to: to } })), { to: to, why: '' },
+    'a notice replied already can be replied to again');
+  const none = S.noticeReply(msg('a', console0, { kind: 'notice', notice_reply: { unavailable: 'No session is linked to this notice, so a reply has nowhere to go.' } }));
+  assert.strictEqual(none.to, null);
+  assert.strictEqual(none.why, 'No session is linked to this notice, so a reply has nowhere to go.');
+  const ended = S.noticeReply(msg('a', console0, { kind: 'notice', notice_reply: { unavailable: 'The coordinator of demo-worker-1, demo-coordinator-1, has ended, so it cannot get a reply.' } }));
+  assert.strictEqual(ended.to, null);
+  assert.match(ended.why, /has ended/);
+  assert.match(S.noticeReply(msg('a', console0, { kind: 'notice' })).why, /nowhere to go/, 'a console that names nothing gives a reason too');
+  assert.strictEqual(S.noticeReply(msg('a', worker)), null, 'a session\'s message is answered as its sender\'s');
+  assert.strictEqual(S.noticeReply(msg('a', console0, { to: worker, kind: 'notice' })), null, 'a notice to a session is not the owner\'s');
+  assert.strictEqual(S.noticeReply(null), null);
 });
 
 test('a refresh of the inbox asks for every message loaded, the older pages too, within the route\'s limit', () => {

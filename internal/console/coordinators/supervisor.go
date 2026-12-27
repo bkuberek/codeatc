@@ -388,7 +388,7 @@ func (m *Module) cannotStart(ctx context.Context, spec standing, current store.S
 		return
 	}
 	m.log.Warn("standing session not restarted: its launch cannot succeed", "role", spec.slug(), "lane", current.LaneID, "code", failure.Code)
-	m.notifyOwner(ctx, fmt.Sprintf("%s (lane:%s) failed to launch (%s), and a restart would fail the same way, "+
+	m.notifyOwner(ctx, current.LaneID, fmt.Sprintf("%s (lane:%s) failed to launch (%s), and a restart would fail the same way, "+
 		"so the console did not restart it. Fix the cause, then restart it from the project page.",
 		spec.title(), current.LaneID, describeFailure(failure)))
 }

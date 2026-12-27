@@ -22,10 +22,20 @@
     return !!m && !!m.request_id && (m.request_state === 'at_owner' || m.request_state === 'at_coordinator');
   }
 
-  // canReply says whether the owner can reply to a message of the inbox: a session sent it to the owner. A notice of
-  // the console has nobody to answer it (messaging.md, "Owner inbox").
+  // canReply says whether the owner can reply to a message of the inbox as to its sender: a session sent it to the
+  // owner. A notice of the console has a reply of its own (noticeReply).
   function canReply(m) {
     return !!m && !!m.to && m.to.kind === 'owner' && !!m.from && m.from.kind === 'session';
+  }
+
+  // noticeReply says where the owner's reply to a notice of the console goes (messaging.md, "Replies to notices of the
+  // console"), as the console's notice_reply names it: {to, why}, with to the session that gets the reply, or null and
+  // why in words when the notice takes no reply. It is null for any other message.
+  function noticeReply(m) {
+    if (!m || !m.to || m.to.kind !== 'owner' || !m.from || m.from.kind !== 'system') return null;
+    var r = m.notice_reply || {};
+    if (r.to) return { to: r.to, why: '' };
+    return { to: null, why: r.unavailable || 'No session is linked to this notice, so a reply has nowhere to go.' };
   }
 
   // refreshLimit is how many messages a live refresh of the inbox asks for: every message the view has loaded,
@@ -80,10 +90,13 @@
 
   // ANSWERS_LINE is the first line of the owner's one answer to several messages, which names them by ID.
   var ANSWERS_LINE = /^Answers [0-9A-HJKMNP-TV-Z]{26}(, [0-9A-HJKMNP-TV-Z]{26})*\n\n/;
+  // NOTICE_QUOTE is the head of the owner's reply to a notice of the console: the line that names the notice and the
+  // notice's text quoted, then a blank line (messaging.md, "Replies to notices of the console").
+  var NOTICE_QUOTE = /^Re: the console's notice [0-9A-HJKMNP-TV-Z]{26} to the owner\n(?:> .*\n)*\n/;
 
-  // replyText is a message's reply as the inbox shows it: an answer to several messages without its first line,
-  // since the message it shows is one of those it names.
-  function replyText(reply) { return String(reply || '').replace(ANSWERS_LINE, ''); }
+  // replyText is a message's reply as the inbox shows it: an answer to several messages without its first line, and
+  // a reply to a notice of the console without the notice's quote, since the message it shows is the one they name.
+  function replyText(reply) { return String(reply || '').replace(ANSWERS_LINE, '').replace(NOTICE_QUOTE, ''); }
 
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
 
@@ -103,7 +116,7 @@
 
   var S = {
     MAX_MARK: MAX_MARK, MAX_ANSWER: MAX_ANSWER, awaiting: awaiting, openRequest: openRequest, prune: prune, summary: summary, resolutionLabel: resolutionLabel,
-    replyText: replyText, markOutcome: markOutcome, canReply: canReply, refreshLimit: refreshLimit,
+    replyText: replyText, markOutcome: markOutcome, canReply: canReply, noticeReply: noticeReply, refreshLimit: refreshLimit,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = S; else root.LabSelection = S;
 })(typeof window !== 'undefined' ? window : globalThis);
