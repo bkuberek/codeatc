@@ -1051,9 +1051,25 @@
         Promise.all(ready).then(function () {
           if (gone || form !== renderedForm || root.location.hash.split('?')[0] !== base) return;
           if (pendingSection !== null) { positionSection(pendingSection); return; }
-          root.scrollTo(0, keptScroll);
-          selectSection(activeSection, false);
-          positioning = false;
+          var version = sectionScrollVersion;
+          function current() { return !gone && form === renderedForm && version === sectionScrollVersion && root.location.hash === currentHash; }
+          // Restoring before layout settles lets font loading and scroll anchoring move the viewport afterward.
+          // Keep the navigation unselected until the same readiness conditions as a section link have been met.
+          Promise.resolve(document.fonts ? document.fonts.ready : null).then(function () {
+            var previous = '', stable = 0;
+            function restoreScroll() {
+              if (!current()) return;
+              var rect = renderedForm.getBoundingClientRect();
+              var layout = [rect.top + root.scrollY, rect.height, document.documentElement.scrollHeight, root.innerWidth, root.innerHeight].join(',');
+              stable = layout === previous ? stable + 1 : 0;
+              previous = layout;
+              if (stable < 2) { positionFrame = root.requestAnimationFrame(restoreScroll); return; }
+              root.scrollTo(0, keptScroll);
+              selectSection(activeSection, false);
+              positioning = false;
+            }
+            if (current()) positionFrame = root.requestAnimationFrame(restoreScroll);
+          });
         });
         observer = new root.IntersectionObserver(function () {
           if (gone || form !== renderedForm || positioning || root.location.hash !== currentHash) return;
