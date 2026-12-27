@@ -185,6 +185,8 @@ An `error` without `req_id` is a failed read; the console keeps the last good sn
 
 The console waits 10 seconds for the socket to open (`machine_unreachable`), then 45 seconds for its first snapshot or error without `req_id`. A silent open relay is closed, the view stops reading and shows `machine_unreachable` with a message naming the tracker machine and the missing answer; the normal retry applies. Refresh after a failure immediately requests a new relay instead of waiting for the retry interval. The initial-answer deadline applies only to the live Work hub; folder checks and one-shot reads retain their own request deadlines. An answer already accepted is not relabeled as an initial-answer timeout if the timer fired concurrently. After that first answer, unchanged trackers may remain silent indefinitely. An `atcd` that knows no `work` relay ignores the item until it expires: the view then says the tracker machine's `atcd` must be upgraded (`atcd` names `work` in its manifest's `features`, and the console asks only a machine whose current session names it).
 
+Tests inject the first-answer timer and fire it after observing an open silent relay. Each refreshed relay gets its own timer; a served read never depends on a short real deadline. Tests observe timer cancellation after a snapshot or unscoped error instead of waiting for elapsed time. The production deadline remains 45 seconds.
+
 ### The reader interface
 
 `internal/daemon/work` is a `daemon.DesiredHandler` that serves the `work` relays, with one `Reader` per kind:
