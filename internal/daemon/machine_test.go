@@ -241,7 +241,7 @@ func TestFactsReplaceWhatTheManifestSaysOfTheHost(t *testing.T) {
 // once the file is fixed: the sign-in checks and subscription detection stop, and the owner sees why.
 func TestARefusedEnvFileIsAMachineWarning(t *testing.T) {
 	refused := true
-	p := &Prober{Dirs: []string{t.TempDir()}, Env: func() ([]string, error) {
+	p := &Prober{Dirs: []string{t.TempDir()}, Env: func(context.Context) ([]string, error) {
 		if refused {
 			return nil, errors.New("the env file can be read by its group or by others")
 		}

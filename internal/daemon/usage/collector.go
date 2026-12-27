@@ -61,7 +61,7 @@ type Options struct {
 	StateDir string
 	// Env is the agents' environment (agentenv): subscription detection reads Claude Code's metadata under its
 	// CLAUDE_CONFIG_DIR and runs Codex with its CODEX_HOME, as the agents do. The default is the policy of Home.
-	Env func() ([]string, error)
+	Env func(context.Context) ([]string, error)
 	// Prices is the price table. The default is pricing.Default().
 	Prices *pricing.Table
 	// Now is the clock. The default is time.Now.

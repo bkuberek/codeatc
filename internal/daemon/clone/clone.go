@@ -29,10 +29,10 @@ const progressEvery = 500 * time.Millisecond
 // Config is the handler's.
 type Config struct {
 	Logger *slog.Logger
-	// Home is the user's home directory, whose agents' environment Git runs in.
+	// Home is the user's home directory.
 	Home string
-	// Env is the agents' environment policy, which Git runs in, so it finds the owner's configuration, credential
-	// helper and SSH agent as the agents do. The default is that of Home.
+	// Env supplies the daemon's own environment through Environ, never the session env file.
+	// Git keeps the daemon's credential helper and SSH agent regardless of the session opt-in.
 	Env agentenv.Policy
 	// Git is the path of git; "" looks it up on PATH.
 	Git string
@@ -163,11 +163,11 @@ func (h *Handler) clone(ctx context.Context, conn *websocket.Conn, item protocol
 		return protocol.NewCloneResult(protocol.CloneRefused, protocol.CloneReasonNotRegistered,
 			"this machine has no path for the repository yet: its registry is read again at the next desired state")
 	}
-	env, err := h.cfg.Env.Environment()
-	if err != nil {
-		// The agents' env file is refused: Git still runs in atcd's own environment, as a launch's Git does.
-		env = os.Environ()
+	environ := h.cfg.Env.Environ
+	if environ == nil {
+		environ = os.Environ
 	}
+	env := environ()
 	var last time.Time
 	progress := func(phase string, pct int) {
 		if now := time.Now(); now.Sub(last) >= progressEvery || pct == 100 {
@@ -179,7 +179,7 @@ func (h *Handler) clone(ctx context.Context, conn *websocket.Conn, item protocol
 		}
 	}
 	h.cfg.Logger.Info("cloning a repository", "project", item.ProjectID, "repository", item.RepositoryID, "path", repo.CheckoutPath)
-	err = checkout.Clone(ctx, checkout.Git{Path: h.cfg.Git, Env: env}, repo.RepoURL, repo.CheckoutPath, protocol.RegistryCheckoutPaths(h.host.Projects()), progress)
+	err := checkout.Clone(ctx, checkout.Git{Path: h.cfg.Git, Env: env}, repo.RepoURL, repo.CheckoutPath, protocol.RegistryCheckoutPaths(h.host.Projects()), progress)
 	var refusal *checkout.Refusal
 	var failure *checkout.Failure
 	switch {

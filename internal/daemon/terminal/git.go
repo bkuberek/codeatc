@@ -85,7 +85,9 @@ type workspace struct {
 
 // prepareWorkspace makes the directory of a launch: the checkout for mode "checkout", or a worktree for mode
 // "worktree" (terminal.md, "Worktrees"). A checkout that is not there is cloned for either mode.
-func (h *Handler) prepareWorkspace(ctx context.Context, item protocol.LaunchItem, env []string) (workspace, *failure) {
+func (h *Handler) prepareWorkspace(ctx context.Context, item protocol.LaunchItem) (workspace, *failure) {
+	// Repository maintenance is the daemon’s work, not an agent session.
+	env := h.cfg.Environ()
 	if item.Mode == protocol.ModeDirectory {
 		// A directory launch runs where the launch says, as it is: atcd clones nothing and adds no worktree.
 		ws := workspace{dir: item.Directory, checkout: item.Directory}

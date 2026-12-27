@@ -20,7 +20,7 @@ func TestTheEnvironmentIsTheBaseThePathAndTheEnvFile(t *testing.T) {
 	p := agentenv.Policy{Home: home, File: file, GOOS: "linux", Environ: func() []string {
 		return []string{"HOME=" + home, "USER=alpha", "ATC_TOWER_DATABASE_URL=sentinel-db", "DISPLAY=:1", "PATH=/sentinel/bin"}
 	}}
-	env, err := p.Environment()
+	env, err := p.Environment(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,14 +58,14 @@ func TestALooseEnvFileIsRefusedWithoutItsValues(t *testing.T) {
 	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	_, err := agentenv.Policy{Home: home, File: file}.Environment()
+	_, err := agentenv.Policy{Home: home, File: file}.Environment(t.Context())
 	if !errors.Is(err, agentenv.ErrLooseFile) || strings.Contains(err.Error(), "sentinel") {
 		t.Fatalf("err = %v", err)
 	}
 	if err := os.WriteFile(file, []byte("not a pair sentinel-line\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := (agentenv.Policy{Home: home, File: file}).Environment(); err == nil || strings.Contains(err.Error(), "sentinel") {
+	if _, err := (agentenv.Policy{Home: home, File: file}).Environment(t.Context()); err == nil || strings.Contains(err.Error(), "sentinel") {
 		t.Fatalf("err = %v", err)
 	}
 }

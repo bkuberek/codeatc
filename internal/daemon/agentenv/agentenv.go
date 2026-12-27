@@ -1,5 +1,5 @@
 // Package agentenv is the environment policy of the provider CLIs that atcd runs (terminal.md, "Environment"): the
-// base variables copied from atcd's own environment, the PATH of a launched session, and ~/.config/atcd/env, which
+// base variables copied from atcd's own environment, the explicitly opted-in SSH agent, the launch PATH, and ~/.config/atcd/env, which
 // atcd refuses when its group or others can read it. Managed launches, provider sign-in, the sign-in checks and
 // subscription detection all build the CLI's environment from it, so they read and write the same credential
 // roots (CLAUDE_CONFIG_DIR, CODEX_HOME) as the agents do. Nothing else of atcd's own environment reaches a CLI.
@@ -7,6 +7,7 @@ package agentenv
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -128,11 +129,11 @@ func ReadFile(path string) ([][2]string, error) {
 	return pairs, nil
 }
 
-// Environment is steps 1, 3 and 4 of terminal.md, "Environment": the base variables, LANG, the PATH of a launched
+// Environment is steps 1 to 4 of terminal.md, "Environment": the base variables, LANG, the opted-in SSH agent, and the PATH of a launched
 // session, then the env file, a later step overriding an earlier one. It is the whole environment of a CLI that
 // atcd runs outside a launch (a sign-in, a sign-in check, subscription detection); a launch adds its own variables
 // to the same steps. A refused env file is an error, and nothing runs with a partial environment.
-func (p Policy) Environment() ([]string, error) {
+func (p Policy) Environment(ctx context.Context) ([]string, error) {
 	pairs, err := ReadFile(p.file())
 	if err != nil {
 		return nil, err
@@ -153,7 +154,13 @@ func (p Policy) Environment() ([]string, error) {
 	}
 	vars.set("LANG", lang)
 	vars.set("PATH", PathList(p.Home, p.GOOS))
+	if sock := SSHAuthSock(ctx, own, p.GOOS, nil); sock != "" {
+		vars.set("SSH_AUTH_SOCK", sock)
+	}
 	for _, pair := range pairs {
+		if pair[0] == "SSH_AUTH_SOCK" && own[PassSSHAgent] != "1" {
+			continue
+		}
 		vars.set(pair[0], pair[1])
 	}
 	return vars.list(), nil

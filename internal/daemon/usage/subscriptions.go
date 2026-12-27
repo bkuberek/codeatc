@@ -205,7 +205,7 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	if secret == "" {
 		return
 	}
-	env, err := c.opts.Env()
+	env, err := c.opts.Env(ctx)
 	if err != nil {
 		// A refused env file detects nothing rather than reading another credential root than the agents'. The error
 		// names the file's mode, never a value.

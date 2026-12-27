@@ -31,6 +31,7 @@ system=(
 	internal/discovery/tmux
 	internal/fakeagent
 	internal/integration
+	internal/processguard
 	internal/setup
 	internal/setup/setuptest
 	internal/tmux

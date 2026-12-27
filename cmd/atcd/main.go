@@ -26,6 +26,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/localapi"
 
 	"github.com/bkuberek/codeatc/internal/compat"
+	"github.com/bkuberek/codeatc/internal/processguard"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/browse"
@@ -65,6 +66,10 @@ const usage = `usage:
 `
 
 func main() {
+	if err := processguard.Harden(); err != nil {
+		fmt.Fprintf(os.Stderr, "atcd: %v\n", err)
+		os.Exit(daemon.ExitFailure)
+	}
 	// The service manager stops atcd with SIGTERM, and a terminal with SIGINT. Either ends it cleanly, and
 	// neither touches the tmux sessions it started.
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

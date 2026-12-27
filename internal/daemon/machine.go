@@ -109,7 +109,7 @@ func (m *Machine) probe(ctx context.Context, maxAge time.Duration) {
 		m.prober.Provider(ctx, protocol.ProviderClaude),
 		m.prober.Provider(ctx, protocol.ProviderCodex),
 	}
-	m.SetWarning(protocol.WarnEnvRefused, m.prober.EnvRefused())
+	m.SetWarning(protocol.WarnEnvRefused, m.prober.EnvRefused(ctx))
 	m.mu.Lock()
 	m.tmux, m.providers, m.probedAt, m.checkedAt = tmux, providers, m.now(), m.now()
 	if m.osVersionIs == "" {
@@ -125,7 +125,7 @@ func (m *Machine) Recheck(ctx context.Context) []protocol.ProviderInfo {
 		m.prober.Provider(ctx, protocol.ProviderClaude),
 		m.prober.Provider(ctx, protocol.ProviderCodex),
 	}
-	m.SetWarning(protocol.WarnEnvRefused, m.prober.EnvRefused())
+	m.SetWarning(protocol.WarnEnvRefused, m.prober.EnvRefused(ctx))
 	m.mu.Lock()
 	m.providers, m.checkedAt = providers, m.now()
 	m.mu.Unlock()
