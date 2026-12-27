@@ -507,10 +507,11 @@ func TestAHandleFlippedBackAndForthEndsWithTheNewestName(t *testing.T) {
 	if got := r.sessionNames(); len(got) != 1 || got[0] != "lab-b" {
 		t.Errorf("sessions = %v, want lab-b", got)
 	}
+	// atcd renames the session before it persists the ledger and journals the outcome (rename.go), so the name is
+	// visible before the journal entry: wait for each entry instead of reading it once.
 	for i := range 4 {
-		if r.host.outcome("rename:"+item.LaneID+":"+strconv.Itoa(1000+i)) == "" {
-			t.Errorf("request %d is not journaled", i+1)
-		}
+		key := "rename:" + item.LaneID + ":" + strconv.Itoa(1000+i)
+		waitFor(t, fmt.Sprintf("request %d journaled", i+1), func() bool { return r.host.outcome(key) != "" })
 	}
 }
 
