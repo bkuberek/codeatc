@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -56,13 +57,17 @@ func (h *Handler) serveAttach(ctx context.Context, item protocol.RelayItem, conn
 		h.finish(ctx, conn, protocol.ExitError, "atcd cannot start a tmux client for this session")
 		return
 	}
-	defer ptmx.Close()
+	// The window follower and the input reader set the PTY's size through the raw descriptor, which Close releases:
+	// sizer orders the two, so no resize runs during or after Close. Byte reads and writes go through the file,
+	// which Close interrupts safely, so no goroutine is waited for here (a write blocked on a full PTY would hang it).
+	sizer := &ptySizer{f: ptmx}
+	defer func() { _ = sizer.Close() }()
 
 	waited := make(chan error, 1)
 	go func() { waited <- client.cmd.Wait() }()
 	if item.ReadOnly {
 		h.sendWindowSize(ctx, conn, int(size.Cols), int(size.Rows))
-		go h.followWindowSize(ctx, conn, ptmx, client.windowSize, size)
+		go h.followWindowSize(ctx, conn, sizer, client.windowSize, size)
 	}
 	outDone := make(chan struct{})
 	go func() {
@@ -70,7 +75,7 @@ func (h *Handler) serveAttach(ctx context.Context, item protocol.RelayItem, conn
 		h.pumpOutput(ctx, conn, ptmx)
 	}()
 	inErr := make(chan error, 1)
-	go func() { inErr <- h.pumpInput(ctx, conn, ptmx, item.ReadOnly) }()
+	go func() { inErr <- h.pumpInput(ctx, conn, ptmx, sizer, item.ReadOnly) }()
 
 	select {
 	case err := <-waited:
@@ -181,7 +186,7 @@ func (h *Handler) sendWindowSize(ctx context.Context, conn *websocket.Conn, cols
 
 // followWindowSize keeps a read-only client's PTY at the size of the session's window, which another client (the
 // owner's desktop, or a browser that took control) can change, and tells the browser each time it does.
-func (h *Handler) followWindowSize(ctx context.Context, conn *websocket.Conn, ptmx *os.File, read func(context.Context) (int, int, error), last pty.Winsize) {
+func (h *Handler) followWindowSize(ctx context.Context, conn *websocket.Conn, sizer *ptySizer, read func(context.Context) (int, int, error), last pty.Winsize) {
 	ticker := time.NewTicker(h.cfg.Timing.WindowPoll)
 	defer ticker.Stop()
 	for {
@@ -196,7 +201,7 @@ func (h *Handler) followWindowSize(ctx context.Context, conn *websocket.Conn, pt
 		}
 		last = pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)}
 		h.sendWindowSize(ctx, conn, cols, rows)
-		if err := pty.Setsize(ptmx, &last); err != nil {
+		if err := sizer.Setsize(&last); err != nil {
 			h.cfg.Logger.Debug("the PTY could not follow the window", "error", err)
 		}
 	}
@@ -279,7 +284,7 @@ func (h *Handler) writeOutput(ctx context.Context, conn *websocket.Conn, frame [
 // pumpInput reads the console's frames: binary frames are keystrokes for the PTY (dropped for a read-only attach,
 // where tmux's -r ignores them too), and a resize frame sets the PTY's size (not for a read-only attach, whose PTY
 // follows the session's window).
-func (h *Handler) pumpInput(ctx context.Context, conn *websocket.Conn, ptmx *os.File, readOnly bool) error {
+func (h *Handler) pumpInput(ctx context.Context, conn *websocket.Conn, ptmx *os.File, sizer *ptySizer, readOnly bool) error {
 	for {
 		kind, data, err := conn.Read(ctx)
 		if err != nil {
@@ -301,10 +306,39 @@ func (h *Handler) pumpInput(ctx context.Context, conn *websocket.Conn, ptmx *os.
 			}
 			// A read-only client does not size the window, and its PTY follows the window instead.
 			if resize, ok := frame.(protocol.Resize); ok && !readOnly {
-				if err := pty.Setsize(ptmx, &pty.Winsize{Cols: uint16(resize.Cols), Rows: uint16(resize.Rows)}); err != nil {
+				if err := sizer.Setsize(&pty.Winsize{Cols: uint16(resize.Cols), Rows: uint16(resize.Rows)}); err != nil {
 					h.cfg.Logger.Debug("the PTY could not be resized", "error", err)
 				}
 			}
 		}
 	}
+}
+
+// ptySizer sets an attach PTY's window size and closes it, one at a time: pty.Setsize reads the file's raw
+// descriptor, which Close releases, so a resize racing the close could reach a closed or reused descriptor.
+type ptySizer struct {
+	mu     sync.Mutex
+	f      *os.File
+	closed bool
+}
+
+// Setsize sets the PTY's window size, or reports os.ErrClosed once the PTY is closed.
+func (s *ptySizer) Setsize(size *pty.Winsize) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return os.ErrClosed
+	}
+	return pty.Setsize(s.f, size)
+}
+
+// Close closes the PTY once; later calls return nil.
+func (s *ptySizer) Close() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.closed {
+		return nil
+	}
+	s.closed = true
+	return s.f.Close()
 }
