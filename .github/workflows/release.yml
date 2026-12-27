@@ -10,55 +10,31 @@ name: Release
 # 3. homebrew: renders Formula/codeatc.rb from the release's checksums.txt and commits it to
 #    the tap, homebrew-tap in this repository's owner.
 #
-# A release is cut only after CI passes on the commit it releases. The workflow runs when a run
-# of ci.yml completes on main, and the version job goes on only when that run succeeded, was for
-# a push, and its commit is still the tip of main. A job that ci.yml skips does not fail the run.
-#
-# Release and homebrew run for the tag this run created on main. A manual run on main publishes
-# the newest tag reachable from it instead, so it repairs a failed or missing publish. It cuts a
-# release first only when CI passed on a push of the commit it runs on. Both jobs skip what is
-# already done: a release that has its files keeps them, and an unchanged formula is not
-# committed.
-#
-# The tag is pushed with GITHUB_TOKEN, never a personal access token. Events caused by
-# GITHUB_TOKEN do not start new workflow runs (workflow_dispatch and repository_dispatch
-# excepted), so the tag starts no run of this workflow or of any other, and no loop is possible:
-# https://docs.github.com/en/actions/concepts/security/github_token
-# For the same reason a workflow triggered by the tag or the release would never run, so
-# publishing is part of this workflow. Only the homebrew and website jobs are in the production environment,
-# which holds HOMEBREW_TAP_GITHUB_TOKEN, the one secret that can push to the tap, and
-# WEBSITE_DEPLOY_HOOK_URL, and allows
-# deployments from main only.
-#
-# A workflow_run run uses this file as it is on the default branch and gets the write
-# permissions below whatever started it, so it must never check out or run code from a fork or
-# a pull request. `branches: [main]` keeps out CI runs of other branches, and the version job's
-# `event == 'push'` keeps out those of pull requests, a fork's branch named main included: a push
-# to main is the only CI run that leads here, and it is of this repository's main.
-# https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_run
-
+# Candidate selection and the failure ledger gate are defined in docs/specs/versioning.md.
+# Tag pushes use GITHUB_TOKEN; publishing stays in this workflow. Only the Homebrew and website
+# jobs use production and its existing secrets.
 on:
-  workflow_run:
-    workflows: [CI]
-    types: [completed]
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      ignore_issues:
+        description: 'Comma-separated issue numbers to bypass (recorded in release notes)'
+        type: string
+        default: ''
+      rerun_reason:
+        description: 'Explicit reason to override earlier failed jobs without flake ledger evidence'
+        type: string
+        default: ''
+      dry_run:
+        description: 'Preview candidate and blockers without tagging or publishing'
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 6 * * *'
 
 permissions: {}
 
-# A run that can release waits for the one in progress instead of cancelling it, so two runs
-# never race on the tag. A workflow_run run's github.ref is the default branch, so it shares the
-# group with a manual run on main. GitHub keeps one pending run per group and cancels the pending
-# one when another arrives, so a run the version job's condition rules out (a failed CI run, a
-# pull request's) gets a group of its own and never displaces one that can release. The
-# condition here is the version job's.
 concurrency:
-  group: >-
-    ${{ (github.event_name == 'workflow_dispatch'
-    || (github.event.workflow_run.conclusion == 'success'
-    && github.event.workflow_run.event == 'push'))
-    && format('release-{0}', github.ref)
-    || format('release-skip-{0}', github.run_id) }}
+  group: ${{ github.ref == 'refs/heads/main' && inputs.dry_run != true && 'release-main' || format('release-preview-{0}', github.run_id) }}
   cancel-in-progress: false
 
 defaults:
@@ -67,66 +43,41 @@ defaults:
 
 jobs:
   version:
-    # A CI run that passed on a push to main, or a manual run. A failed, cancelled or pull
-    # request CI run versions nothing.
-    if: >-
-      github.event_name == 'workflow_dispatch'
-      || (github.event.workflow_run.conclusion == 'success'
-      && github.event.workflow_run.event == 'push')
+    # Dry runs on feature branches are read-only; publication is restricted to main.
+    if: github.ref == 'refs/heads/main' || inputs.dry_run == true
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
-      actions: read # to list the CI runs of a commit, on a manual run
+      actions: read # CI runs and historical attempts
+      issues: read # ledger bodies and recurrence comments
       contents: write # the tag
     outputs:
       tag: ${{ steps.publish.outputs.tag }}
     steps:
-      # The branch, not a detached commit, so that a manual run on another branch is recognised
-      # as one. In a workflow_run run, github.ref_name is the default branch. The credentials
-      # stay for the tag's push, which is this job's only write.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           ref: ${{ github.ref_name }}
 
-      # The commit CI passed on is versioned only while it is the tip of the branch. When main
-      # has moved past it, this run versions nothing: the newer commit's own CI run versions
-      # both once it passes, since the next version counts every commit since the last tag.
-      # A manual run versions the commit it was started on, whatever reached the branch while it
-      # was queued, and bumps only when a CI run of a push of that commit to the branch passed.
-      # Otherwise it only publishes the newest tag, which repairs a publish.
-      - name: Pin the branch to the commit this run is for
+      # Keep the selector from the workflow checkout, then inspect this repository's main.
+      - name: Select the newest green main commit and check the ledger
         id: pin
         env:
-          EVENT: ${{ github.event_name }}
-          CI_SHA: ${{ github.event.workflow_run.head_sha }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
+          RERUN_REASON: ${{ inputs.rerun_reason }}
+          IGNORE_ISSUES: ${{ inputs.ignore_issues }}
+          DRY_RUN: ${{ inputs.dry_run }}
+          RELEASE_NOTES: ${{ runner.temp }}/release-overrides.md
         run: |
-          if [ "$EVENT" = workflow_run ]; then
-            tip=$(git rev-parse HEAD)
-            if [ "$tip" != "$CI_SHA" ]; then
-              echo "CI passed on $CI_SHA, but the branch is at $tip now: its CI run versions it"
-              echo "current=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-            bump=true
-          else
-            git reset --hard "$GITHUB_SHA"
-            passed='any(.[]; .conclusion == "success")'
-            if ci=$(gh run list --workflow ci.yml --commit "$GITHUB_SHA" --branch "$GITHUB_REF_NAME" \
-                --event push --limit 100 --json conclusion --jq "$passed") && [ "$ci" = true ]; then
-              bump=true
-            else
-              echo "CI has not passed on $GITHUB_SHA: no new release, the newest tag is published"
-              bump=false
-            fi
-          fi
-          echo "current=true" >> "$GITHUB_OUTPUT"
-          echo "bump=$bump" >> "$GITHUB_OUTPUT"
+          node --test scripts/release-candidate.test.cjs
+          cp scripts/release-candidate.cjs "$RUNNER_TEMP/release-candidate.cjs"
+          git fetch origin main --tags
+          git checkout --detach origin/main
+          node "$RUNNER_TEMP/release-candidate.cjs"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        if: steps.pin.outputs.bump == 'true'
+        if: steps.pin.outputs.bump == 'true' && inputs.dry_run != true
         with:
           go-version-file: go.mod
           cache: false
@@ -138,9 +89,14 @@ jobs:
       # no tag at all, the first release is v0.3.0. The module is pinned by version, and go
       # checks its hash against the checksum database.
       - name: Tag the commit when one since the last tag warrants a release
-        if: steps.pin.outputs.bump == 'true' && github.ref == 'refs/heads/main'
+        if: steps.pin.outputs.bump == 'true' && inputs.dry_run != true && github.ref == 'refs/heads/main'
+        id: tag
+        env:
+          CANDIDATE: ${{ steps.pin.outputs.candidate }}
+          RELEASE_CURRENT: ${{ steps.pin.outputs.current }}
         run: |
-          current=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
+          git checkout --detach "$CANDIDATE"
+          current=$RELEASE_CURRENT
           if [ -z "$current" ]; then
             next=v0.3.0
           else
@@ -152,27 +108,23 @@ jobs:
             exit 0
           fi
           echo "$current -> $next"
+          { printf '%s\n\n' "$next"; cat "$RUNNER_TEMP/release-overrides.md"; } > "$RUNNER_TEMP/release-tag-message"
           git -c user.name="github-actions[bot]" \
             -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-            tag --annotate --message "$next" "$next" HEAD
+            tag --annotate --file "$RUNNER_TEMP/release-tag-message" "$next" HEAD
           git push origin "refs/tags/$next"
+          echo "tag=$next" >> "$GITHUB_OUTPUT"
 
-      # An empty tag publishes nothing. After a tag was made, it points at HEAD; a run on a
-      # commit that is tagged already, such as a rerun, publishes that tag again, and the jobs
-      # below skip what is done.
       - name: Choose the tag to publish
         id: publish
-        if: steps.pin.outputs.current == 'true' && github.ref == 'refs/heads/main'
+        if: inputs.dry_run != true && github.ref == 'refs/heads/main' && (steps.tag.outputs.tag != '' || github.event_name == 'workflow_dispatch')
         env:
-          EVENT: ${{ github.event_name }}
+          TAG: ${{ steps.tag.outputs.tag }}
         run: |
-          if [ "$EVENT" = workflow_dispatch ]; then
-            tag=$(git describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)
-          else
-            tag=$(git tag --points-at HEAD --list 'v[0-9]*' --sort=-version:refname | head -n 1)
+          if [ -z "$TAG" ]; then
+            TAG=$(git describe --tags --abbrev=0 --match 'v[0-9]*' origin/main 2>/dev/null || true)
           fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          echo "Tag to publish: ${tag:-none}"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
 
   release:
     needs: version
@@ -214,13 +166,19 @@ jobs:
       # GoReleaser builds every archive from the tag, creates the GitHub release with notes from
       # the commits since the previous tag, grouped by type, and uploads the archives and
       # checksums.txt (.goreleaser.yaml).
+      - name: Read owner overrides from the tag annotation
+        if: steps.state.outputs.complete != 'true'
+        run: |
+          git for-each-ref --format='%(contents)' "refs/tags/$TAG" |
+            sed -n '/^## Release gate overrides/,$p' > "$RUNNER_TEMP/release-overrides.md"
+
       - name: Build the release and upload its files with GoReleaser
         if: steps.state.outputs.complete != 'true'
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           distribution: goreleaser
           version: v2.20.6
-          args: release --clean
+          args: release --clean --release-footer=${{ runner.temp }}/release-overrides.md
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GORELEASER_CURRENT_TAG: ${{ needs.version.outputs.tag }}
@@ -236,9 +194,10 @@ jobs:
     env:
       TAG: ${{ needs.version.outputs.tag }}
     steps:
-      # The formula's template and script come from the commit this run is for.
+      # The formula's template and script come from the released tag.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: refs/tags/${{ needs.version.outputs.tag }}
           persist-credentials: false
 
       # The formula hashes the archives the release serves, not a rebuild of them.
