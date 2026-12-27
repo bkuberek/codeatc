@@ -18,8 +18,14 @@ The store enforces the invariant: no subscription key is committed without the c
 
 The account fixture regression retains the early report ordering to verify the server fix. Production and browser sign-in keep the existing 10-second relay-open limit.
 
+The Work view uses a `work` relay even when its tracker is a file such as `lanes.md`; this is separate from the Files browser's `files` relay. The Files relay already bounds opening and individual answers. The Work hub lacked a deadline after its socket opened: a daemon that answered WebSocket pings but sent no tracker snapshot could leave the page reading forever. The console now requires a first snapshot or unscoped tracker error within 45 seconds after opening, matching its existing one-shot read allowance and allowing the daemon's 30-second read deadline plus transport margin. It closes a silent relay, publishes an actionable machine-unreachable error, clears the reading indicator, and uses its normal retry. Item answers and keepalive traffic do not satisfy that deadline. An unchanged tracker can remain silent after its first answer.
+
 The subscription invariant and Work deadline are separate commits for independent review.
 
 ## Validation
 
 The store ordering regression failed before the fix in all four cases. The account fixture regression failed before initialization was enforced. The watch-delivery test passed 20 consecutive runs with the race detector, on one loaded CPU, on SQLite and Postgres. The first-key ordering and concurrent desired-state read regressions each passed 20 consecutive runs with the race detector on one CPU beside a CPU loader, on both SQLite and Postgres. The existing missing-secret recovery guard remains covered.
+
+The silent-open Work regression failed against the original relay implementation and passed with the deadline. Both that test and the first-answer silence regression passed 20 consecutive race-enabled runs on a loaded CPU, on SQLite and Postgres. A browser regression verifies that the visible failure replaces the reading indicator.
+
+The complete `internal/console/logins` and `internal/console/work` packages passed with `-race` on SQLite and Postgres. All 330 `node --test web/app/*.test.js` tests passed. `mise x golangci-lint@2.15.0 -- make lint` reported zero issues, and `make hygiene` passed with the private denylist. Full store and browser package runs are delegated to CI; interrupted local attempts are not counted as test results.

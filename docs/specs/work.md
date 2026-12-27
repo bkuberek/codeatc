@@ -183,7 +183,7 @@ Frames, besides the relay's common `ack`, `error` and `exit`:
 
 An `error` without `req_id` is a failed read; the console keeps the last good snapshot and shows the error beside it. `atcd` sends an error frame, like a snapshot, only when it differs from the last one sent. The codes: `bd_missing`, `bd_failed`, `database_not_found`, `checkout_missing`, `glob_matched_nothing`, `file_refused` (a match the path check refuses, with the file's path relative to the checkout), `parse_failed` (with the file), `too_many_files`, `not_found` (an item), `invalid`.
 
-The console's side waits 10 seconds for the socket to open (`machine_unreachable`), and an `atcd` that knows no `work` relay ignores the item until it expires: the view then says the tracker machine's `atcd` must be upgraded (`atcd` names `work` in its manifest's `features`, and the console asks only a machine whose current session names it).
+The console waits 10 seconds for the socket to open (`machine_unreachable`), then 45 seconds for its first snapshot or error without `req_id`. A silent open relay is closed, the view stops reading and shows `machine_unreachable` with a message naming the tracker machine and the missing answer; the normal retry applies. After that first answer, unchanged trackers may remain silent indefinitely. An `atcd` that knows no `work` relay ignores the item until it expires: the view then says the tracker machine's `atcd` must be upgraded (`atcd` names `work` in its manifest's `features`, and the console asks only a machine whose current session names it).
 
 ### The reader interface
 

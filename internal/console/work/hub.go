@@ -231,7 +231,7 @@ func (h *hub) run(rel *relay, t target) {
 		h.fail(rel, protocol.CodeMachineUnreachable, t.machine.Name+" did not open the relay: is its atcd running?")
 		return
 	}
-	rel.read(func(f protocol.Frame) bool {
+	timedOut := rel.read(func(f protocol.Frame) bool {
 		switch f := f.(type) {
 		case protocol.WorkSnapshot:
 			h.mu.Lock()
@@ -257,6 +257,10 @@ func (h *hub) run(rel *relay, t target) {
 		}
 		return false
 	})
+	if timedOut {
+		h.fail(rel, protocol.CodeMachineUnreachable, t.machine.Name+" did not send the tracker's first answer in time: check its atcd and try Refresh")
+		return
+	}
 	h.fail(rel, protocol.CodeMachineUnreachable, "the relay to "+t.machine.Name+" ended")
 }
 

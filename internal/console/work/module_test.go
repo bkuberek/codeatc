@@ -44,7 +44,7 @@ type rig struct {
 	ckie *http.Cookie
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T, opts ...work.Option) *rig {
 	t.Helper()
 	st := storetest.New(t)
 	vars := map[string]string{
@@ -58,7 +58,7 @@ func newRig(t *testing.T) *rig {
 	term := terminal.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 		console.WithModules(term, messaging.New(messaging.WithAttachmentSweepEvery(0)), coordinators.New(term),
-			work.New(work.WithTiming(2*time.Second, 500*time.Millisecond, 0))))
+			work.New(append([]work.Option{work.WithTiming(2*time.Second, 500*time.Millisecond, 0)}, opts...)...)))
 	if err != nil {
 		t.Fatal(err)
 	}

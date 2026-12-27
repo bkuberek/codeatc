@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -134,11 +135,15 @@ func (r *relay) waitOpen(ctx context.Context) bool {
 	return false
 }
 
-// read reads atcd's frames until the relay ends, handing each to handle. It keeps the socket alive meanwhile.
-func (r *relay) read(handle func(protocol.Frame) bool) {
+var errFirstRead = errors.New("the tracker did not send its first answer in time")
+
+// read returns whether the initial read timed out. An unchanged tracker may stay silent after its first answer.
+func (r *relay) read(handle func(protocol.Frame) bool) bool {
 	conn := r.conn
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	first := time.AfterFunc(r.m.opts.readWait, func() { cancel(errFirstRead) })
+	defer first.Stop()
 	go func() {
 		if err := link.KeepAlive(ctx, conn); err != nil && ctx.Err() == nil {
 			r.finish("atcd stopped answering")
@@ -165,11 +170,20 @@ func (r *relay) read(handle func(protocol.Frame) bool) {
 			r.m.log.Debug("atcd sent a work frame the console does not understand", "error", err)
 			continue
 		}
+		switch f := frame.(type) {
+		case protocol.WorkSnapshot:
+			first.Stop()
+		case protocol.ErrorFrame:
+			if f.ReqID == "" {
+				first.Stop()
+			}
+		}
 		if handle(frame) {
 			break
 		}
 	}
 	r.finish("the relay ended")
+	return errors.Is(context.Cause(ctx), errFirstRead)
 }
 
 // once runs one read of a target through a relay of its own (Test connection, the list's Refresh): it answers the
