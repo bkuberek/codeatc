@@ -16,6 +16,7 @@ import (
 // They must wait in the same writer queue as daemon uploads rather than race them
 // for SQLite's lock. A zero busy timeout makes that race fail deterministically.
 func TestPauseWritesWaitForSQLiteWriter(t *testing.T) {
+	t.Log("X41 SQLite-only backend coverage proof")
 	if storetest.Backend() != "sqlite" {
 		t.Skip("SQLite writer contention")
 	}
