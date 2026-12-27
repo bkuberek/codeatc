@@ -57,7 +57,7 @@ func TestLaunchInTheCheckoutOnTheManagedSocket(t *testing.T) {
 		t.Errorf("bound = %+v", bound)
 	}
 	name := "demo-worker-" + strings.ToLower(item.LaneID[len(item.LaneID)-6:])
-	wantArgs := []string{"--session-id", bound.ProviderSessionID, "--name", name, "--remote-control", name,
+	wantArgs := []string{"--session-id", bound.ProviderSessionID, "--name", name, "--remote-control", name, "--settings", `{"promptSuggestionEnabled":false}`,
 		"--model", "opus", "--permission-mode", "plan", "fix the bug"}
 	if !slices.Equal(rec.Args, wantArgs) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, wantArgs)
