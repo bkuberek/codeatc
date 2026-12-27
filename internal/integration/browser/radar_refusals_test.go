@@ -116,7 +116,7 @@ func TestRadarBroadcastGuards(t *testing.T) {
       const s = document.querySelector('.bc-filter select[aria-label=Role]');
       s.value = 'coordinators'; s.dispatchEvent(new Event('change'));
       const b = document.querySelector('.bc-send'), disabled = b.disabled;
-      b.click(); document.querySelector('.bc-form').requestSubmit();
+      __browserClick(b); document.querySelector('.bc-form').requestSubmit();
       return { disabled: disabled, label: b.textContent, confirm: !!document.querySelector('dialog.bc-confirm[open]') };
     })()`, &got)
 		if !got.Disabled || got.Confirm {

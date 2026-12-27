@@ -92,6 +92,9 @@ type Tx struct {
 // multi-statement method in its own transaction; one from a Tx joins the Tx.
 type Queries struct {
 	beats *sync.Map // machine ID to immutable heartbeatState, shared with transactions
+	// pinned holds "<machine ID>/<repository ID>" for each pair known to have a row of its own, so a report that says
+	// a checkout is ready costs no read once its pair is pinned (checkouts.go, PinReadyCheckouts).
+	pinned *sync.Map
 	// settings is the memory copy of the runtime settings, shared with transactions (settings.go).
 	settings *settingsCache
 	// stats holds RolledThrough and the resource ring, in memory and shared with transactions (stats.go, ring.go).
@@ -192,7 +195,7 @@ func Open(ctx context.Context, url string, opts ...Option) (*Store, error) {
 		url:        url,
 		started:    o.now().UnixMilli(),
 		Queries: &Queries{
-			beats: new(sync.Map), settings: new(settingsCache), stats: newStatsState(),
+			beats: new(sync.Map), pinned: new(sync.Map), settings: new(settingsCache), stats: newStatsState(),
 			db: conn{r: pool, d: d, hook: o.hook}, begin: begin, dialect: d,
 			now: o.now, newID: o.newID,
 		},
@@ -234,7 +237,7 @@ type Row interface {
 // RawExec runs a statement written for Postgres, as the store runs its own: the dialect rewrites it for SQLite. It is
 // for tests and for tools that work on every table, such as db copy, not for the console's features.
 func (q *Queries) RawExec(ctx context.Context, query string, args ...any) error {
-	_, err := q.db.Exec(ctx, query, args...)
+	_, err := q.exec(ctx, query, args...)
 	return err
 }
 
@@ -284,6 +287,8 @@ func (s *Store) Ping(ctx context.Context) error { return s.pool.PingContext(ctx)
 
 // InTx runs fn in one transaction and commits when fn returns nil. Like every
 // write transaction of the store it takes the events lock first (see atomic).
+// The callback must write only through tx. On SQLite, a write through the outer
+// Store waits for the callback's own writer admission and self-deadlocks.
 func (s *Store) InTx(ctx context.Context, fn func(tx *Tx) error) error {
 	return s.begin.run(ctx, func(t conn) error {
 		q := s.txQueries(t, nil, 0)
@@ -340,12 +345,14 @@ func (q *Queries) txQueries(t conn, evLock *bool, depth int) *Queries {
 		evLock = new(bool)
 	}
 	return &Queries{
-		beats: q.beats, settings: q.settings, stats: q.stats, db: t, dialect: q.dialect, now: q.now, newID: q.newID,
+		beats: q.beats, pinned: q.pinned, settings: q.settings, stats: q.stats, db: t, dialect: q.dialect, now: q.now, newID: q.newID,
 		evLock: evLock, inScope: true, depth: depth,
 	}
 }
 
 // atomic runs fn inside a transaction: the caller's, or a new one.
+// The callback must write only through its q handle. On SQLite, a write through
+// the outer Store waits for the callback's own admission and self-deadlocks.
 //
 // A new transaction takes the events lock before anything else, as data-model.md
 // says of every transaction that appends an event. The lock is what orders
@@ -368,6 +375,8 @@ func (q *Queries) atomic(ctx context.Context, fn func(q *Queries) error) error {
 
 // serialized holds SQLite's writer slot without opening a transaction. A
 // transaction scope already owns the slot; Postgres needs no admission here.
+// Transaction callbacks must write only through their transaction handle: a
+// write through the outer Store waits for its own admission and self-deadlocks.
 func (q *Queries) serialized(ctx context.Context, fn func() error) error {
 	if !q.inScope && q.begin.writer != nil {
 		select {
@@ -391,3 +400,13 @@ func (q *Queries) Now() time.Time { return q.now() }
 
 // NewID returns a fresh 26-character ULID.
 func (q *Queries) NewID() string { return q.newID() }
+
+// exec admits a standalone mutation to SQLite's writer queue. Transaction
+// scopes already hold admission; Postgres executes the statement directly.
+func (q *Queries) exec(ctx context.Context, query string, args ...any) (result execResult, err error) {
+	err = q.serialized(ctx, func() error {
+		result, err = q.db.Exec(ctx, query, args...)
+		return err
+	})
+	return result, err
+}

@@ -640,6 +640,10 @@ INSERT INTO session_generations (lane_id, generation, start_reason, started_at) 
 		if _, err := q.bumpDesiredRev(ctx, r.MachineID); err != nil {
 			return err
 		}
+		// The first launch into a checkout pins it to the machine (data-model.md, "Checkout paths").
+		if err := q.pinLaunchCheckout(ctx, r); err != nil {
+			return err
+		}
 		return q.emit(ctx, r.RequestedBy, "session.launch_requested", Subject{SubjectSession, laneID},
 			launchRequestedData(r, handle))
 	})
@@ -1354,7 +1358,7 @@ func (q *Queries) WorktreeOutcome(ctx context.Context, laneID string, removed bo
 	if removed {
 		state = WorktreeRemoved
 	}
-	tag, err := q.db.Exec(ctx, "UPDATE sessions SET worktree_state = $2, updated_at = $3 WHERE lane_id = $1",
+	tag, err := q.exec(ctx, "UPDATE sessions SET worktree_state = $2, updated_at = $3 WHERE lane_id = $1",
 		laneID, state, q.nowMs())
 	if err != nil {
 		return fmt.Errorf("store: worktree outcome: %w", mapErr(err))

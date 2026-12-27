@@ -284,8 +284,9 @@ func (p *terminalPage) decode(expr string, into any) {
 // redraw, under the press.
 func (p *terminalPage) pointOf(expr string) (x, y float64) {
 	p.t.Helper()
-	pt, err := chromedp.Run(p.ctx, chromedp.PollFunction[struct{ X, Y float64 }](`(state) => {
-        const el = `+expr+`;
+	p.read(`window.__pointWait = {}, ''`)
+	p.waitFor(`(() => { const state = window.__pointWait;
+        const el = ` + expr + `;
         if (!el) { state.box = null; return false; }
         const measure = () => {
           const r = el.getBoundingClientRect(), x = r.x + r.width / 2, y = r.y + r.height / 2, hit = document.elementFromPoint(x, y);
@@ -296,11 +297,10 @@ func (p *terminalPage) pointOf(expr string) (x, y float64) {
         const box = [m.r.x, m.r.y, m.r.width, m.r.height];
         const same = state.el === el && state.box && box.every((v, i) => v === state.box[i]);
         state.el = el; state.box = box; state.stable = same ? state.stable + 1 : 0;
-        return state.stable >= 2 && m.ok ? {X: m.x, Y: m.y} : false;
-    }`, chromedp.WithPollingArgs(map[string]any{}), chromedp.WithPollingTimeout(20*time.Second)))
-	if err != nil {
-		p.t.Fatalf("waiting for %s to be where it can be pressed: %v", expr, err)
-	}
+        if (state.stable >= 2 && m.ok) { window.__pointResult = {X: m.x, Y: m.y}; return true; } return false;
+    })()`)
+	var pt struct{ X, Y float64 }
+	p.decode(`window.__pointResult`, &pt)
 	return pt.X, pt.Y
 }
 
@@ -458,6 +458,10 @@ func (r *commandRun) shoot(name string) {
 // change hits whatever the change put there.
 func (r *commandRun) press(selector string, mods ...chromedp.Modifier) {
 	r.t.Helper()
+	if len(mods) == 0 && selector != ".radar-full" && r.p.read(`String(document.querySelector(`+js(selector)+`)?.matches('button, a'))`) == "true" {
+		r.p.do(clickButton(selector))
+		return
+	}
 	x, y := r.p.pointAt(selector)
 	for range 20 {
 		var now struct {
@@ -489,11 +493,7 @@ func (r *commandRun) pin(key string) {
 	r.p.read(`(() => { const a = document.activeElement; if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) a.blur(); return ''; })()`)
 	r.conversationSettled()
 	r.press(r.item(key))
-	r.p.until("the pin of "+key, func() bool {
-		return r.p.read(fmt.Sprintf(`String(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') === __blips.find((b) => b.id === %s).optionId)`, js(lane))) == "true"
-	}, func() string {
-		return r.p.read(fmt.Sprintf(`(() => { const row = document.querySelector(%s), r = row.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); return JSON.stringify({active: document.querySelector('.radar-scope').getAttribute('aria-activedescendant'), pressed: [...document.querySelectorAll('.radar-item[aria-pressed=true]')].map((n) => n.getAttribute('data-blip')), rect: [r.x, r.y, r.width, r.height], hit: hit && (hit.tagName + '.' + hit.className), panelTop: document.querySelector('.radar-panel').scrollTop, bodyTop: document.querySelector('.radar-panel-body').scrollTop, focus: document.activeElement && (document.activeElement.tagName + '.' + document.activeElement.className)}); })()`, js(r.item(key))))
-	})
+	r.p.waitFor(fmt.Sprintf(`document.querySelector('.radar-scope').getAttribute('aria-activedescendant') === __blips.find((b) => b.id === %s).optionId`, js(lane)))
 	if got := r.p.read(`JSON.stringify([...document.querySelectorAll('.radar-item[aria-pressed=true]')].map((n) => n.getAttribute('data-blip')))`); got != mustJSON([]string{lane}) {
 		r.t.Errorf("one press on the row of %s pinned %s, want [%s]", key, got, lane)
 	}
@@ -514,19 +514,12 @@ func (r *commandRun) focusField(selector string) {
 func (r *commandRun) pressAndWait(selector, what, done string, mods ...chromedp.Modifier) {
 	r.t.Helper()
 	r.press(selector, mods...)
-	r.p.until(what, func() bool { return r.p.read(`String(Boolean(`+done+`))`) == "true" }, func() string {
-		return r.p.read(`JSON.stringify({active: document.querySelector('.radar-scope')?.getAttribute('aria-activedescendant'), focus: document.activeElement && (document.activeElement.tagName + '.' + document.activeElement.className), hash: location.hash, composing: !!document.querySelector('.radar-composing'), panel: !document.querySelector('.radar-panel')?.hidden})`)
-	})
+	r.p.waitFor(done)
 }
 
 func (r *commandRun) pressExpr(expr string) {
 	r.t.Helper()
-	x, y := r.p.pointOf(expr)
-	if r.c.mobile {
-		r.p.tapAt(x, y)
-	} else {
-		r.p.clickAt(x, y)
-	}
+	r.p.do(poll(`__browserClick(` + expr + `, true, true)`))
 }
 
 func (r *commandRun) lane(key string) string { return r.w.fleet[key].LaneID }
@@ -616,11 +609,7 @@ func (r *commandRun) geometry(what string) {
 	if !r.c.mobile || r.c.size == "landscape" {
 		want = "radar-beside"
 	}
-	r.p.until("the panel to leave the scope's square: "+what, func() bool { return r.p.read(`String(`+clearOfScope+`)`) == "true" },
-		func() string {
-			return r.p.read(`JSON.stringify((() => { const box = (q) => { const n = document.querySelector(q); if (!n) return null; const b = n.getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.right), Math.round(b.bottom)]; };
-              return { scope: box('.radar-scope'), panel: box('.radar-panel'), conv: box('.conv'), card: box('.radar-card'), composer: box('.radar-composer'), frame: document.querySelector('.radar-frame').className, vw: innerWidth, vh: innerHeight, hidden: document.querySelector('.radar-panel').hidden }; })())`)
-		})
+	r.p.waitFor(clearOfScope)
 	if got := r.layout(); got.Layout != want {
 		r.t.Errorf("%s: the layout is %q, want %q", what, got.Layout, want)
 	}
@@ -632,7 +621,7 @@ func (r *commandRun) openRadar() {
 	p.navigate(r.w.base + "/#/")
 	p.waitFor(`document.querySelector('.view-toggle [data-view=list][aria-pressed=true]') && document.querySelector('.session-rows')`)
 	p.read(installProbes)
-	p.read(`document.querySelector('.view-toggle [data-view=radar]').click(), ''`)
+	p.read(`__browserClick(document.querySelector('.view-toggle [data-view=radar]')), ''`)
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.radar-scope [role=option]').length === %d && document.fonts.status === 'loaded'`, r.w.live))
 	if r.c.mode == "full" {
 		p.read(`window.__rim = null, ''`)
@@ -640,7 +629,7 @@ func (r *commandRun) openRadar() {
 		p.waitFor(`document.querySelector('.radar-max')`)
 	}
 	p.waitFor(`window.__rim && window.__blips`)
-	p.read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); document.querySelector('.radar-items').open = true; return ''; })()`)
+	p.read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') __browserClick(b); document.querySelector('.radar-items').open = true; return ''; })()`)
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.radar-item').length === %d && !document.querySelector('.radar-panel').hidden`, r.w.live))
 	r.geometry("the radar")
 	r.conversationSettled()
@@ -814,18 +803,17 @@ func (r *commandRun) pinAndConversation() {
 // blipPoint answers where the blip of a session is on the canvas, once it stands still and nothing is over it.
 func (r *commandRun) blipPoint(key string) (float64, float64) {
 	r.t.Helper()
-	pt, err := chromedp.Run(r.p.ctx, chromedp.PollFunction[struct{ X, Y float64 }](`(state) => {
+	r.p.read(`window.__blipWait = {}, ''`)
+	r.p.waitFor(`(() => { const state = window.__blipWait;
         document.querySelector('.radar-scope').scrollIntoView({block: 'center'});
-        const p = window.__point(`+js(r.lane(key))+`);
+        const p = window.__point(` + js(r.lane(key)) + `);
         if (!p || !p.ok) { state.n = 0; return false; }
         state.n = Math.abs(state.x - p.x) < 1 && Math.abs(state.y - p.y) < 1 ? state.n + 1 : 0;
         state.x = p.x; state.y = p.y;
-        return state.n >= 2 ? {X: p.x, Y: p.y} : false;
-    }`, chromedp.WithPollingArgs(map[string]any{}), chromedp.WithPollingTimeout(20*time.Second)))
-	if err != nil {
-		r.t.Fatalf("waiting for the blip of %s to be clear on the canvas: %v; %s", key, err, r.p.read(`JSON.stringify((() => { const p = window.__point(`+js(r.lane(key))+`), hit = p && document.elementFromPoint(p.x, p.y);
-          return { point: p, rim: window.__rim, blips: (window.__blips || []).length, hit: hit ? hit.tagName + '.' + hit.className : null, canvas: document.querySelector('.radar-scope canvas').getBoundingClientRect() }; })())`))
-	}
+        if (state.n >= 2) { window.__blipResult = {X: p.x, Y: p.y}; return true; } return false;
+    })()`)
+	var pt struct{ X, Y float64 }
+	r.p.decode(`window.__blipResult`, &pt)
 	return pt.X, pt.Y
 }
 
@@ -1286,7 +1274,7 @@ func (r *commandRun) leavingTheRadar() {
 		p.enterRadarFullscreen(false)
 		p.waitFor(`document.querySelector('.radar-max')`)
 	}
-	p.read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); document.querySelector('.radar-items').open = true; return ''; })()`)
+	p.read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') __browserClick(b); document.querySelector('.radar-items').open = true; return ''; })()`)
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.radar-item').length === %d && !document.querySelector('.radar-panel').hidden`, r.w.live))
 	r.pin("workerB")
 	r.pressAndWait(".radar-open", "Open to open the session", `location.hash.startsWith('#/sessions/') && !document.querySelector('.radar-scope') && !document.fullscreenElement`)

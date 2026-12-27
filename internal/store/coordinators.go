@@ -16,7 +16,7 @@ func (q *Queries) BumpAllDesiredRevs(ctx context.Context) error {
 }
 
 func (q *Queries) bumpAllDesiredRevs(ctx context.Context) error {
-	_, err := q.db.Exec(ctx,
+	_, err := q.exec(ctx,
 		"UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $1 WHERE revoked_at IS NULL", q.nowMs())
 	if err != nil {
 		return fmt.Errorf("store: bump every desired rev: %w", mapErr(err))

@@ -2,8 +2,8 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
+    types: [opened, synchronize, reopened, edited]
   # A run on any branch, by hand: gh workflow run ci.yml --ref <branch>. The release workflow versions only CI runs of
   # pushes to main, so a manual run releases nothing.
   workflow_dispatch:
@@ -46,17 +46,33 @@ jobs:
       # A missing database fails the tests instead of skipping them.
       ATC_TEST_REQUIRE_DATABASE: "1"
     steps:
+      # These jobs upload an artifact, so the checkout keeps no token in .git/config.
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       # The tmux adapter's tests run against real tmux on a disposable socket.
       - run: sudo apt-get update && sudo apt-get install -y tmux
+      # The job's go test -json stream is an artifact for the CI failure ledger (ci-failures.yml), named for the job
+      # and the attempt; the log keeps go test's usual output, and the job summary lists the failed and the 10 slowest
+      # tests (deployment.md, "Continuous integration").
       - name: make test-group
         env:
           GROUP: ${{ matrix.group }}
           DATABASE: ${{ matrix.backend == 'no database' && 'none' || 'db' }}
-        run: make test-group GROUP="$GROUP" DATABASE="$DATABASE"
+          TEST_JSON: ${{ runner.temp }}/go-test.json
+          TEST_TITLE: ${{ matrix.group }} (${{ matrix.backend }})
+        run: make test-group GROUP="$GROUP" DATABASE="$DATABASE" TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
+      - name: upload the go test -json stream
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-test-json-${{ matrix.group }}-${{ matrix.backend == 'no database' && 'none' || matrix.backend }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-test.json
+          if-no-files-found: ignore
+          retention-days: 30
 
   # The browser tests (console-api.md, "Tests of the UI") drive headless Chrome against a console on each backend. They
   # do not wait for the Go jobs, so a failure there does not hide them. ATC_BROWSER_TESTS=1 makes a missing browser
@@ -66,7 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         backend: [sqlite, postgres]
-    name: browser (${{ matrix.backend }})
+        shard: [1, 2]
+    name: browser (${{ matrix.backend }}, shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -86,31 +103,151 @@ jobs:
       ATC_TEST_REQUIRE_DATABASE: "1"
     steps:
       - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - uses: browser-actions/setup-chrome@v2
         id: chromium
-      - run: make test-browser
+      - run: make test-browser BROWSER_SHARD=${{ matrix.shard }} TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
         env:
           ATC_BROWSER_TESTS: "1"
           ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
+          TEST_JSON: ${{ runner.temp }}/go-test.json
+          TEST_TITLE: browser (${{ matrix.backend }}, shard ${{ matrix.shard }})
+      - name: upload the go test -json stream
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-test-json-browser-${{ matrix.backend }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-test.json
+          if-no-files-found: ignore
+          retention-days: 30
 
-  # One check for branch protection, whatever the jobs above are: it passes when each of them passed. A rerun of a
-  # failed job reruns this one too.
+  # Not required by tests; do not continue-on-error, so failures reach the CI1 ledger.
+  quarantine:
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [sqlite, postgres]
+    name: quarantine (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16-alpine' || '' }}
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ATC_TEST_DATABASE_URL: ${{ matrix.backend == 'postgres' && 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' || '' }}
+      ATC_TEST_REQUIRE_DATABASE: "1"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update && sudo apt-get install -y tmux
+      - uses: browser-actions/setup-chrome@v2
+        id: chromium
+      - run: make test-quarantine QUARANTINE_BACKEND="$QUARANTINE_BACKEND" TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
+        env:
+          QUARANTINE_BACKEND: ${{ matrix.backend }}
+          ATC_BROWSER_TESTS: "1"
+          ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
+          TEST_JSON: ${{ runner.temp }}/go-test.json
+          TEST_TITLE: quarantine (${{ matrix.backend }})
+      - name: upload the go test -json stream
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: go-test-json-quarantine-${{ matrix.backend }}-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/go-test.json
+          if-no-files-found: ignore
+          retention-days: 30
+
+  stress:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ATC_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      ATC_TEST_REQUIRE_DATABASE: "1"
+      STRESS_CI: "1"
+      # Untrusted description is data only. The selector validates each exact test name.
+      STRESS_PR_BODY: ${{ github.event.pull_request.body }}
+      STRESS_BASE: origin/${{ github.base_ref }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: select before installing test dependencies
+        id: selection
+        run: |
+          echo "STRESS_DEADLINE=$(($(date +%s) + 1320))" >> "$GITHUB_ENV"
+          scripts/stress.sh -direct -b "$STRESS_BASE" -list > "$RUNNER_TEMP/stress-plan"
+          cat "$RUNNER_TEMP/stress-plan"
+          if [ -n "$(cat "$RUNNER_TEMP/stress-plan")" ]; then
+            echo "selected=true" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.selection.outputs.selected == 'true'
+        run: sudo apt-get update && sudo apt-get install -y tmux
+      - uses: browser-actions/setup-chrome@v2
+        if: steps.selection.outputs.selected == 'true'
+        id: chromium
+        with:
+          chrome-version: stable
+      - name: stress changed and explicitly named tests
+        if: steps.selection.outputs.selected == 'true'
+        env:
+          ATC_BROWSER_TESTS: "1"
+          ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
+        run: scripts/stress.sh -direct -b "$STRESS_BASE"
+
+  # One check for required Go, browser and pull-request stress jobs; quarantine is deliberately excluded. A rerun of a
+  # failed required job reruns this one too.
   tests:
     if: always()
-    needs: [go, browser]
+    needs: [go, browser, stress]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
       - env:
           GO: ${{ needs.go.result }}
           BROWSER: ${{ needs.browser.result }}
+          STRESS: ${{ needs.stress.result }}
+          EVENT: ${{ github.event_name }}
         run: |
-          echo "Go jobs: $GO; browser jobs: $BROWSER"
-          [ "$GO" = success ] && [ "$BROWSER" = success ]
+          echo "Go jobs: $GO; browser jobs: $BROWSER; stress: $STRESS"
+          [ "$GO" = success ] && [ "$BROWSER" = success ] || exit 1
+          [ "$STRESS" = success ] || { [ "$EVENT" != pull_request ] && [ "$STRESS" = skipped ]; }
 
   setup-local:
     # atc-tower setup local against a real systemd user manager, with the fake agent CLI (deployment.md, "Setup and
@@ -126,7 +263,8 @@ jobs:
         run: |
           # Lingering starts the runner user's systemd manager without a login session.
           sudo loginctl enable-linger "$USER"
-          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          export XDG_RUNTIME_DIR
           scripts/ci-setup-local.sh
 
   hygiene:
@@ -148,6 +286,9 @@ jobs:
           make hygiene
 
   lint:
+    permissions:
+      contents: read
+      issues: read
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -159,3 +300,7 @@ jobs:
           version: v2.15
       # Each package of the module is in exactly one group of the test jobs above.
       - run: scripts/test-packages.sh check
+      - name: quarantine issues are triaged flakes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: go run ./scripts/quarantine check --labels

@@ -250,6 +250,9 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 		}
 		name := claudeName(item)
 		args = append(args, "--name", name, "--remote-control", name)
+		// Suggestions are display-only text, but without terminal styling they
+		// cannot be distinguished safely from an owner's unsent draft.
+		args = append(args, "--settings", `{"promptSuggestionEnabled":false}`)
 		if item.Model != "" {
 			args = append(args, "--model", item.Model)
 		}

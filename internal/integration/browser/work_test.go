@@ -55,7 +55,7 @@ type workWorld struct {
 
 func newWorkWorld(t *testing.T, opts ...store.Option) *workWorld {
 	t.Helper()
-	st := storetest.New(t, opts...)
+	st := storetest.New(t, append([]store.Option{store.WithIDGenerator(fixedIDs())}, opts...)...)
 	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -293,7 +293,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval := func(js string) {
 				t.Helper()
 				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-					_, err := chromedp.Evaluate[any](js)(ctx, tg)
+					_, err := evaluate[any](js)(ctx, tg)
 					return err
 				})); err != nil {
 					t.Fatal(err)
@@ -302,51 +302,13 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			// wait waits for a selector, and on a timeout says what the page shows instead.
 			wait := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
-					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
-					var paths []string
-					for _, r := range w.rec.since(0) {
-						if strings.Contains(r.Path, "/work") {
-							paths = append(paths, fmt.Sprintf("%s %s %d", r.Method, r.Path, r.Status))
-						}
-					}
-					mu.Lock()
-					t.Fatalf("waiting for %s: %v\npage: %s\nwork requests: %q\nerrors: %q", sel, err, text, paths, errs)
-				}
+				checkPoll(ctx, t, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0 && getComputedStyle(document.querySelector(`+jsString(sel)+`)).visibility !== 'hidden'`)
 			}
-			waitFor := func(js string) {
-				t.Helper()
-				deadline := time.Now().Add(20 * time.Second)
-				for {
-					ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool]("Boolean("+js+")"))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if ok {
-						return
-					}
-					if time.Now().After(deadline) {
-						t.Fatalf("waiting for %s", js)
-					}
-					time.Sleep(50 * time.Millisecond)
-				}
-			}
+			waitFor := bindPoll(ctx, t)
 			// settle waits until no animation runs, so a shot never catches a dialog mid-transition.
 			settle := func() {
 				t.Helper()
-				for range 50 {
-					n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.getAnimations().filter(function (a) { return a.playState === 'running'; }).length`))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if n == 0 {
-						return
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
-				}
-				t.Fatal("animations kept running")
+				checkPoll(ctx, t, `document.getAnimations().every(a => a.playState !== "running" || a.effect?.getComputedTiming().iterations === Infinity)`)
 			}
 			shot := func(name string) {
 				t.Helper()
@@ -371,22 +333,20 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(".ptabs")
-			eval(`document.querySelector('.ptabs [data-tab="work"]').click()`)
+			eval(`__browserClick(document.querySelector('.ptabs [data-tab="work"]'))`)
 			// A manual project's ready queue is a strip, closed until opened, with a launch per item.
 			wait("details.work-ready > summary")
-			if strip, err := chromedp.Run(ctx, chromedp.Evaluate[string](`(function(){ var d = document.querySelector('details.work-ready');
+			if strip, err := chromedp.Run(ctx, evaluate[string](`(function(){ var d = document.querySelector('details.work-ready');
 				return d.open + ' ' + d.querySelector('summary').textContent; })()`)); err != nil || strip != "false Ready (2)" {
 				t.Errorf("the ready strip = %q, %v", strip, err)
 			}
-			eval(`document.querySelector('details.work-ready > summary').click()`)
+			eval(`__browserClick(document.querySelector('details.work-ready > summary'))`)
 			wait(".work-ready-list li")
-			if href, err := chromedp.Run(ctx, chromedp.Evaluate[string](`location.hash + ' ' + document.querySelector('main').classList.contains('wide')`)); err != nil ||
+			if href, err := chromedp.Run(ctx, evaluate[string](`location.hash + ' ' + document.querySelector('main').classList.contains('wide')`)); err != nil ||
 				href != "#/projects/"+w.project.ID+"/work true" {
 				t.Errorf("the Work page = %q, %v", href, err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Sleep(500*time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			waitFor(`document.querySelectorAll('.work-card .work-id, .work-list tbody .work-id').length === ` + fmt.Sprint(len(taskFiles)))
 			type page struct {
 				Mode     string   `json:"mode"`
 				Cards    []string `json:"cards"`
@@ -399,7 +359,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			read := func() page {
 				t.Helper()
-				got, err := chromedp.Run(ctx, chromedp.Evaluate[page](`(function(){
+				got, err := chromedp.Run(ctx, evaluate[page](`(function(){
 					var se = document.scrollingElement;
 					function texts(sel) { return [].map.call(document.querySelectorAll(sel), function (n) { return n.textContent.trim(); }); }
 					return {
@@ -447,7 +407,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					Title             string
 					Overflow, Visible bool
 				}
-				look, err := chromedp.Run(ctx, chromedp.Evaluate[chipLook](`(function(){
+				look, err := chromedp.Run(ctx, evaluate[chipLook](`(function(){
 					var b = document.querySelector('.work-board');
 					var a = b.querySelector('.work-chip-name');
 					var chip = a.closest('.work-chip');
@@ -474,7 +434,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if got.Mode == "list" {
 				other = "board"
 			}
-			eval(`document.querySelector('.page-head [data-mode="` + other + `"]').click()`)
+			eval(`__browserClick(document.querySelector('.page-head [data-mode="` + other + `"]'))`)
 			if other == "board" {
 				wait(".work-board")
 			} else {
@@ -508,14 +468,14 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			shot(other)
 
 			// The radar: an option per item the columns show, a caption, the keyboard's card, and Enter for the sheet.
-			eval(`document.querySelector('.page-head [data-mode="radar"]').click()`)
+			eval(`__browserClick(document.querySelector('.page-head [data-mode="radar"]'))`)
 			wait(".work .radar-scope canvas")
 			type radarLook struct {
 				Options        int
 				Caption, First string
 				Pressed        bool
 			}
-			rl, err := chromedp.Run(ctx, chromedp.Evaluate[radarLook](`(function(){
+			rl, err := chromedp.Run(ctx, evaluate[radarLook](`(function(){
 				var o = document.querySelectorAll('.work .radar-scope [role=option]');
 				return { Options: o.length, Caption: document.querySelector('.work figcaption').textContent, First: o.length ? o[0].textContent : '',
 					Pressed: document.querySelector('.page-head [data-mode="radar"]').getAttribute('aria-pressed') === 'true' };
@@ -532,7 +492,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.work-head').getBoundingClientRect().height < 180`)
 			}
 
-			if groups, err := chromedp.Run(ctx, chromedp.Evaluate[string](`Array.from(document.querySelectorAll('.radar-item-group')).map(g => g.dataset.state).join(',')`)); err != nil || groups != "in_review,in_progress,blocked,todo,backlog,done,unknown" {
+			if groups, err := chromedp.Run(ctx, evaluate[string](`Array.from(document.querySelectorAll('.radar-item-group')).map(g => g.dataset.state).join(',')`)); err != nil || groups != "in_review,in_progress,blocked,todo,backlog,done,unknown" {
 				t.Errorf("Items state order = %q, %v", groups, err)
 			}
 			waitFor(`document.querySelector('.radar-item [role=progressbar]') && document.querySelector('.radar-item-session')`)
@@ -548,10 +508,10 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-scope [aria-selected=true]').textContent.split(',')[0]`)
 			shot("radar-collapsed")
-			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
+			eval(`__browserClick(document.querySelector('.radar-toolbar-toggle'))`)
 			wait(".radar-toolbar-controls .work-filters")
 			shot("radar-open")
-			wide, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`Boolean(document.querySelector('.radar-panel-wide'))`))
+			wide, err := chromedp.Run(ctx, evaluate[bool](`Boolean(document.querySelector('.radar-panel-wide'))`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -568,17 +528,17 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-label') === 'Filters, 1 active'`)
 			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
-			eval(`document.querySelector('.radar-full').click()`)
+			eval(`__browserClick(document.querySelector('.radar-full'))`)
 			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
 			waitFor(controlsOnScope)
 			if size.mobile {
-				eval(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') b.click(); })()`)
+				eval(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') __browserClick(b); })()`)
 				waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.top >= s.bottom && p.height > 0 && p.bottom <= innerHeight; })()`)
 				shot("radar-full-panel")
-				eval(`document.querySelector('.radar-panel-toggle').click()`)
+				eval(`__browserClick(document.querySelector('.radar-panel-toggle'))`)
 			}
 			shot("radar-full-collapsed")
-			eval(`document.querySelector('.radar-toolbar-toggle').click()`)
+			eval(`__browserClick(document.querySelector('.radar-toolbar-toggle'))`)
 			wait(".radar-max .work-filters")
 			shot("radar-full-open")
 			// Rebuilding page content replaces the filter nodes while the lifted frame stays connected.
@@ -586,13 +546,13 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelector('.radar-max .work-filters') && document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=true]') && document.activeElement.getAttribute('data-focus-key') === 'work-state' && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
 			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
-			eval(`document.querySelector('.radar-full').click()`)
+			eval(`__browserClick(document.querySelector('.radar-full'))`)
 			waitFor(`!document.querySelector('.radar-max') && document.querySelector('.work .radar-frame')`)
 			eval(`document.querySelector('.radar-panel').open = true`)
 			if size.mobile {
 				wait(".radar-panel-body")
 			}
-			if got, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(() => { var b = document.querySelector('.radar-attention-item'); if (!b) return false; b.click(); return document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !document.querySelector('.radar-card').classList.contains('hidden'); })()`)); err != nil || !got {
+			if got, err := chromedp.Run(ctx, evaluate[bool](`(() => { var b = document.querySelector('.radar-attention-item'); if (!b) return false; __browserClick(b); return document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !document.querySelector('.radar-card').classList.contains('hidden'); })()`)); err != nil || !got {
 				t.Errorf("attention selection = %v, %v", got, err)
 			}
 			if shots != "" {
@@ -614,30 +574,26 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 			wait("dialog.work-sheet")
 			eval(`document.querySelector('dialog.work-sheet').close()`)
-			eval(`document.querySelector('.page-head [data-mode="` + other + `"]').click()`)
-			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			eval(`__browserClick(document.querySelector('.page-head [data-mode="` + other + `"]'))`)
+			waitFor(`document.querySelector('.work-board, .work-list') && !document.querySelector('.radar-scope')`)
 
 			// A filter: ready only.
-			eval(`document.getElementById('work-ready-only').click()`)
-			if err := chromedp.Do(ctx, chromedp.Sleep(300*time.Millisecond)); err != nil {
-				t.Fatal(err)
-			}
+			eval(`__browserClick(document.getElementById('work-ready-only'))`)
+			waitFor(`document.querySelectorAll('.work-card .work-id, .work-list tbody .work-id').length === 2`)
 			if filtered := read(); len(filtered.Cards) != 2 {
 				t.Errorf("ready only shows %q", filtered.Cards)
 			}
-			eval(`document.getElementById('work-ready-only').click()`)
+			eval(`__browserClick(document.getElementById('work-ready-only'))`)
 
 			// The hostile item's sheet: its body is text, its javascript: link no link, its image no image.
-			eval(`(function(){ var c = [].filter.call(document.querySelectorAll('.work-card, .work-list tbody tr'), function (n) { return n.textContent.indexOf('A6-review') >= 0; })[0]; (c.querySelector('td.main') || c).click(); })()`)
+			eval(`(function(){ var c = [].filter.call(document.querySelectorAll('.work-card, .work-list tbody tr'), function (n) { return n.textContent.indexOf('A6-review') >= 0; })[0]; __browserClick(c.querySelector('td.main') || c); })()`)
 			wait("dialog.work-sheet .md")
 			type sheet struct {
 				Scripts, Images int
 				Hrefs           []string
 				Title, Body     string
 			}
-			s, err := chromedp.Run(ctx, chromedp.Evaluate[sheet](`(function(){
+			s, err := chromedp.Run(ctx, evaluate[sheet](`(function(){
 				var d = document.querySelector('dialog.work-sheet');
 				return { Scripts: d.querySelectorAll('script').length, Images: d.querySelectorAll('img').length,
 					Hrefs: [].map.call(d.querySelectorAll('.md a'), function (a) { return a.getAttribute('href'); }), Title: document.title, Body: d.querySelector('.md').textContent };
@@ -666,20 +622,20 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(".work-filters")
-			if n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.querySelectorAll('.work-ready, .work-ready-list').length`)); err != nil || n != 0 {
+			if n, err := chromedp.Run(ctx, evaluate[int](`document.querySelectorAll('.work-ready, .work-ready-list').length`)); err != nil || n != 0 {
 				t.Errorf("a supervised project shows %d ready blocks, %v", n, err)
 			}
 			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
 				t.Fatal(err)
 			}
-			waitFor(`window.projectEvents === 2`)
+			checkPoll(ctx, t, `document.querySelector('.work-filters')`, `window.projectEvents === 2`)
 
 			// The project list: the summary the views stored.
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects")); err != nil {
 				t.Fatal(err)
 			}
 			wait(".work-summary")
-			summary, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.work-summary').textContent`))
+			summary, err := chromedp.Run(ctx, evaluate[string](`document.querySelector('.work-summary').textContent`))
 			if err != nil || !strings.Contains(summary, "1 in progress") || !strings.Contains(summary, "2 ready") {
 				t.Errorf("the list's summary = %q, %v", summary, err)
 			}
@@ -695,11 +651,11 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			return window.originalWatch(opts, fn); };
 			window.originalFetch = fetch; window.settingsPatches = [];
 			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); return window.originalFetch(url, options); };`)
-			eval(`[].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0].click()`)
+			eval(`__browserClick([].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0])`)
 			wait(".tracker-field")
-			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); b.click(); })()`)
+			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); __browserClick(b); })()`)
 			wait(".tracker-seen")
-			result, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.tracker-test').textContent`))
+			result, err := chromedp.Run(ctx, evaluate[string](`document.querySelector('.tracker-test').textContent`))
 			if err != nil || !strings.Contains(result, "9 items on alpha") {
 				t.Errorf("Test connection = %q, %v", result, err)
 			}
@@ -716,15 +672,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 
 			// Settings page saves only changed keys, discards edits, and guards navigation on both sizes.
-			poll := func(js string) {
-				t.Helper()
-				pctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(pctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({hash:location.hash, panels:[...document.querySelectorAll('.project-settings-form .panel')].map(p=>({id:p.id,top:p.getBoundingClientRect().top})), current:document.querySelector('.settings-nav [aria-current]')?.textContent})`))
-					t.Fatalf("condition %s: %v; settings: %s", js, err, state)
-				}
-			}
+			poll := bindPoll(ctx, t)
 			poll(`document.querySelector('#settings-repositories') && document.querySelector('#settings-folders') && [...document.querySelectorAll('.project-settings-form > .panel')].slice(0,3).map(p=>p.id).join(',') === 'settings-general,settings-repositories,settings-folders'`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden') && getComputedStyle(document.querySelector('.settings-save')).display === 'none'`)
 			eval(`location.hash = '#/projects/` + w.project.ID + `/settings?section=tracker'`)
@@ -740,24 +688,24 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`window.confirm = function(){ window.guardAsked = true; return false; }; location.hash = '#/projects'`)
 			poll(`window.guardAsked && location.hash.includes('/settings')`)
 			// A section link retains the draft.
-			eval(`document.querySelector('.settings-nav a[data-section="limits"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-nav a[data-section="limits"]'))`)
 			poll(`document.querySelector('[name="max_workers"]').value === String(Number(window.settingsOriginal) + 1) && document.querySelector('.settings-nav a[data-section="limits"][aria-current]') !== null`)
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			poll(`document.querySelector('[name="max_workers"]').value === window.settingsOriginal && document.querySelector('.settings-save button[type="submit"]').disabled`)
 			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value) + 1;
-			input.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('.settings-save button[type="submit"]').click()`)
+			input.dispatchEvent(new Event('input', {bubbles:true})); __browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
 			poll(`window.settingsPatches.length === 1 && Object.keys(window.settingsPatches[0]).join(',') === 'max_workers'`)
 			// UTF-8 byte counts and field errors stay with the prompt editor.
 			eval(`var text = document.querySelector('[name="worker_prompt"]'); text.value = 'é'.repeat(32769); text.dispatchEvent(new Event('input', {bubbles:true}));`)
 			poll(`!document.querySelector('[name="worker_prompt"]').checkValidity() && document.querySelector('[name="worker_prompt"]').nextElementSibling.textContent.includes('65,538')`)
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			eval(`var input = document.querySelector('[aria-label="Colour as #rrggbb"]'); input.value = 'invalid'; input.dispatchEvent(new Event('input', {bubbles:true})); document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`var input = document.querySelector('[aria-label="Colour as #rrggbb"]'); input.value = 'invalid'; input.dispatchEvent(new Event('input', {bubbles:true})); __browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(".color-field + .field-error")
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			layoutOK, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 10 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
+			layoutOK, err := chromedp.Run(ctx, evaluate[bool](`document.documentElement.scrollWidth <= innerWidth && document.querySelectorAll('.project-settings-form .panel').length === 10 && (innerWidth <= 720 ? document.querySelector('.page-head h1').innerText === 'Lab Console' && document.querySelector('.settings-phone-crumb').innerText === 'Settings' : document.querySelector('[name="name"]').closest('.field').getBoundingClientRect().top === document.querySelector('[name="home_repository"]').closest('.field').getBoundingClientRect().top)`))
 			if err != nil || !layoutOK {
 				t.Errorf("settings layout = %v, %v", layoutOK, err)
 			}
@@ -779,9 +727,18 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			// settled from the last rebuild when a section of its navigation is current.
 			poll(`document.querySelector('.settings-nav a[aria-current]') !== null`)
 			eval(`window.scrollTo(0, document.querySelector('#settings-workers').getBoundingClientRect().top + scrollY + 60);
-			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form'); window.settingsRefresh()`)
+			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form');
+			window.refreshFonts = new Promise(function(resolve){window.releaseRefreshFonts=resolve;});
+			Object.defineProperty(document.fonts,'ready',{configurable:true,get:function(){return window.refreshFonts;}});
+			window.settingsRefresh()`)
+			poll(`document.querySelector('.project-settings-form') !== window.formBefore`)
+			eval(`window.refreshFrames=0; requestAnimationFrame(function frame(){window.refreshFrames++;if(window.refreshFrames<4)requestAnimationFrame(frame);});`)
+			poll(`window.refreshFrames === 4`)
+			poll(`document.querySelector('.settings-nav a[aria-current]') === null`)
+			eval(`document.querySelector('#settings-coordinator').style.paddingBottom='400px'; window.releaseRefreshFonts()`)
 			poll(`document.querySelector('.project-settings-form') !== window.formBefore && document.querySelector('.settings-nav a[aria-current]') !== null`)
-			poll(`Math.abs(scrollY - window.keptScroll) <= 1`)
+			checkPoll(ctx, t, `Math.abs(scrollY - window.keptScroll) <= 1`, `document.querySelector('.settings-nav a[aria-current]') !== null`)
+			eval(`delete document.fonts.ready; document.querySelector('#settings-coordinator').style.removeProperty('padding-bottom')`)
 			eval(`window.scrollTo(0, 0)`)
 			poll(`scrollY === 0`)
 			settingsShot("")
@@ -792,7 +749,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			settingsShot("-dirty")
 			eval(`var input = document.querySelector('[name="max_workers"]'); input.value = Number(input.value)+1; input.dispatchEvent(new Event('input',{bubbles:true})); window.scrollTo(0,document.documentElement.scrollHeight)`)
 			poll(`document.querySelector('.settings-save [role="status"]').textContent === '2 unsaved changes' && document.querySelector('#settings-memory select').getBoundingClientRect().bottom <= document.querySelector('.settings-save').getBoundingClientRect().top`)
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			poll(`document.querySelector('.settings-save').classList.contains('hidden')`)
 			if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/settings?section=tracker")); err != nil {
 				t.Fatal(err)

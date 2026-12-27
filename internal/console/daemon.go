@@ -152,6 +152,13 @@ func (c *Console) heartbeat(w http.ResponseWriter, r *http.Request, m store.Mach
 	if err != nil {
 		return err
 	}
+	// A checkout the report says is ready is pinned to the machine on first use (data-model.md, "Checkout paths"). A
+	// failure is logged: it never fails the heartbeat, and the next report tries again.
+	if report != nil && len(report.Checkouts) > 0 {
+		if err := c.st.PinReadyCheckouts(r.Context(), res.Machine); err != nil {
+			c.log.Warn("checkouts could not be pinned", "machine", m.Name, "error", err)
+		}
+	}
 	rev := res.Machine.DesiredRev
 	if res.BecameReachable {
 		c.log.Info("machine reachable", "machine", m.Name)

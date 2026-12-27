@@ -54,6 +54,14 @@ Web UI:
 - The message list is `role=log` without a live region of its own; a separate announce region speaks new messages. Send stays off until `retry_after_ms` passes after a rate refusal.
 - `layoutHeight` freezes only while the viewport is shorter than before, so a phone's keyboard does not flip the layout and a taller viewport still relayouts.
 
+## Integration with current main
+
+Branch `g18-integrate` merges current `main` into the command-center feature without rewriting its history. The integration keeps both sides of the radar-selection test: G18's captured canvas rim and CI6's atomic button activation. Protocol errors retain both recipient-change and checkout-clone refusals. Styles and embedded assets retain the command center and repository checkouts.
+
+The command-center and refusal tests, including fullscreen toasts, use CI6's shared predicate and atomic button helpers. Geometry predicates wait through navigation, while canvas selection, modifier clicks, touch gestures, and native fullscreen activation keep their input semantics. The Work view waits for its rendered cards and selected view instead of fixed sleeps. Existing seeded browser worlds and stable-name shards remain in use.
+
+The owner's `project:` sends from a shell remain visible in `GET /v1/broadcasts`. G18 introduces no migration; main's SQLite baseline and subsequent migrations and all Postgres migrations remain unchanged.
+
 ## Tests
 
 The task lands when these pass:
@@ -69,6 +77,18 @@ The task lands when these pass:
 
 The specification step ran `make hygiene`, which passed.
 
+### Integration checks
+
+The integration verified the affected packages rather than running the full Go suite:
+
+- `scripts/test-packages.sh check`: 79 packages classified exactly once.
+- `mise x golangci-lint@2.15.0 -- make lint`: no issues.
+- `node --test web/app/*.test.js`: all 382 tests passed.
+- `go test -race` for `cmd/atc`, `internal/console/messaging`, `internal/console/coordinators`, `internal/console/webui`, `internal/daemon`, and `internal/store`: passed on SQLite and Postgres. Protocol tests also passed on SQLite; the embedded web assets package compiled.
+- The whole `internal/integration/browser` package with `-race -tags browser`: passed on SQLite with the headless shell and on Postgres with Chrome stable. All ten changed browser tests also passed on SQLite with Chrome stable. Screenshots cover command-center layouts, broadcast pages, and fullscreen toasts.
+- All ten changed browser tests passed ten loaded repetitions each on Postgres with Chrome stable and `-race`, pinned to CPUs 0 and 1 beside two busy loops: 100 top-level passes, no failures or skips. When the browser gate was reduced from 20 to 10 repetitions, one complete passing round was preserved and followed by a successful nine-round invocation of `scripts/stress.sh`.
+- Postgres used a disposable tmpfs container. Go tests used temporary home directories. SQLite migrations remain contiguous from the baseline 0020 through 0041, and Postgres migrations from 0001 through 0041; neither backend has migration changes from G18.
+
 ## Not done
 
 - A provider filter and a "No project" filter for broadcasts: the request named role, project, machine and state.
@@ -76,4 +96,4 @@ The specification step ran `make hygiene`, which passed.
 - A kind or expiry choice in the composer: the routes take them, and the UI sends an instruction with the default expiry.
 - The owner's `project:` messages from the browser's New message dialog stay single sends of their own, not capped and not listed on the Broadcasts page; their rows still share a `broadcast_id`, and `GET /v1/broadcasts/{id}` shows them. Only `project:` messages that arrive through a machine route are counted as broadcasts.
 - A caller that passes for the owner at the local socket can still send unlimited single messages, held only by a project's 300 an hour ([security.md](../../docs/specs/security.md)).
-- A partial index on `messages (broadcast_id, created_at) WHERE broadcast_id IS NOT NULL`, for the broadcast pages and the retry check of every send. It goes in a later migration, once the pending migrations 0039 and 0040 have landed; this task ships no migration.
+- A partial index on `messages (broadcast_id, created_at) WHERE broadcast_id IS NOT NULL`, for the broadcast pages and the retry check of every send. It goes in a later migration; this task ships no migration.

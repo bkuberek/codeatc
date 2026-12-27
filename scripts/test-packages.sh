@@ -2,7 +2,7 @@
 # The Go packages of each CI test job (CONTRIBUTING.md, "CI jobs").
 #
 #   scripts/test-packages.sh GROUP DATABASE   the packages of one job, one per line
-#   scripts/test-packages.sh check            every package with its job; fails unless each is in exactly one job
+#   scripts/test-packages.sh check            every package with its job; validates group membership and test quarantine
 #
 # GROUP is unit or system. System packages start real processes: tmux servers, the fake agent CLIs and the fake
 # sign-in CLIs, atcd and the console, the demo. They are listed below. Every other package is a unit package.
@@ -77,6 +77,7 @@ unit | system)
 	done
 	;;
 check)
+	go run ./scripts/quarantine check
 	listed=$(go list ./...)
 	status=0
 	for s in "${system[@]}"; do

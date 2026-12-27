@@ -111,7 +111,7 @@ func (q *Queries) CheckQueuedLaunch(ctx context.Context, id string, reasons []pr
 	if err != nil {
 		return err
 	}
-	_, err = q.db.Exec(ctx, `UPDATE launch_queue SET last_reasons = $2, last_checked_at = $3 WHERE id = $1 AND state = 'queued'`, id, raw, q.nowMs())
+	_, err = q.exec(ctx, `UPDATE launch_queue SET last_reasons = $2, last_checked_at = $3 WHERE id = $1 AND state = 'queued'`, id, raw, q.nowMs())
 	return err
 }
 

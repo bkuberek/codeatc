@@ -31,6 +31,7 @@ import (
 	"github.com/chromedp/chromedp"
 
 	"github.com/bkuberek/codeatc/internal/console"
+	"github.com/bkuberek/codeatc/internal/console/checkouts"
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/console/metrics"
@@ -218,7 +219,7 @@ type world struct {
 
 func newWorld(t *testing.T, extra ...console.Module) *world {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.New(t, store.WithIDGenerator(fixedIDs()))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -239,8 +240,15 @@ func newWorld(t *testing.T, extra ...console.Module) *world {
 	// The modules of cmd/lab-console, so the page the browser loads is the console's own.
 	term := terminal.New()
 	msgs := messaging.New()
+	// A checkouts module among the extras gives the repository views their clones, as cmd/atc-tower wires it.
+	var coordOpts []coordinators.Option
+	for _, m := range extra {
+		if clones, ok := m.(*checkouts.Module); ok {
+			coordOpts = append(coordOpts, coordinators.WithClones(clones))
+		}
+	}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(append([]console.Module{metrics.New(), term, msgs, coordinators.New(term), requests.New(msgs), webui.New()}, extra...)...))
+		console.WithModules(append([]console.Module{metrics.New(), term, msgs, coordinators.New(term, coordOpts...), requests.New(msgs), webui.New()}, extra...)...))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -463,7 +471,7 @@ func (w *world) frameResults(ctx context.Context) map[string]outcome {
 			cancel()
 			if err == nil {
 				results := decode(t, raw)
-				if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#navigate"), chromedp.FromNode(nodes[0]))); err != nil {
+				if err := chromedp.Do(ctx, nativeButtonClick("#navigate", chromedp.FromNode(nodes[0]))); err != nil {
 					t.Fatal(err)
 				}
 				return results
@@ -488,7 +496,7 @@ func (w *world) readTarget(ctx context.Context, info *target.Info) map[string]ou
 		w.t.Fatalf("read the frame's results: %v", err)
 	}
 	results := decode(w.t, raw)
-	if err := chromedp.Do(frame, chromedp.Click(chromedp.CSS("#navigate"))); err != nil {
+	if err := chromedp.Do(frame, nativeButtonClick("#navigate")); err != nil {
 		w.t.Fatal(err)
 	}
 	return results

@@ -58,7 +58,17 @@ make test-group GROUP=system DATABASE=none   # the system packages without a dat
 scripts/test-packages.sh check               # every package with its group
 ```
 
+In CI each test job runs `go test -json` through `scripts/testreport`, which prints what `go test` would, lists the failed and the 10 slowest tests in the job's summary, and uploads the JSON stream as an artifact. When a CI run fails, the CI failure ledger opens or comments on one GitHub issue per failed test, labeled `ci-failure` ([deployment.md, "CI failure ledger"](docs/specs/deployment.md#ci-failure-ledger)): a rerun that passes does not make the failure go away. To get the same report locally, `make test-group GROUP=unit DATABASE=none TEST_JSON=/tmp/go-test.json`.
+
 A new package needs nothing: it is a unit package, on the backends when its tests use `internal/store/storetest`. One whose tests start real processes belongs in the `system` list of `scripts/test-packages.sh`.
+
+### Quarantining a flake
+
+Only a triaged issue labeled `flake` (never `bug`) permits quarantine. Add one line to `scripts/quarantine.txt`: `package TestName issue-number owner YYYY-MM-DD`. Use a module-relative package, an exact top-level test name, a repository issue number and a GitHub login. The UTC expiry is inclusive, at most seven days ahead; never quarantine a package. Reviewers check the issue's evidence and owner. CI checks its labels with the default read token.
+
+`make test-group` and `make test-browser` skip that test only in its package. The non-required `quarantine` jobs run exactly the list on every CI run and report failures to the ledger. Run `make test-quarantine` locally (SQLite), or `make test-quarantine QUARANTINE_BACKEND=postgres` with the test database configured. An empty list changes no required test selection and runs no quarantine tests.
+
+The stdlib-only Go helper `scripts/quarantine` needs only the existing Go toolchain. `scripts/test-packages.sh check` (also run by `make lint`) refuses expired entries, dates beyond seven days, missing issues or owners, patterns and nonexistent tests. Fix the test before expiry, or delete it with a note in the spec it covered. [deployment.md, "Test quarantine"](docs/specs/deployment.md#test-quarantine) defines the format and release-trigger caveat.
 
 ### Stress gate
 
@@ -72,6 +82,16 @@ scripts/stress.sh -run '^TestAZombieSessionEnds$' ./internal/discovery
 ```
 
 `scripts/stress.sh` compares the working tree with the merge base of `origin/main` and selects each test whose function changed, or that reaches, in its package's test files, a helper that changed; a new test file counts whole. It builds each package's test binary with `-race`, then runs the selected tests with `-count` on two CPUs (`taskset`, `STRESS_CPUS` to choose them) beside one busy loop per CPU, and prints the failures and where it kept their logs. A package whose runs pass no test, because the pattern matches none or every run skips, fails the gate; skipped runs are listed with their reason. Changes outside test files are not traced: name the tests they touch with `-run`. The tests get your environment: set `ATC_TEST_DATABASE_URL` for Postgres, and `ATC_BROWSER_TESTS=1` with `ATC_BROWSER_PATH` for browser tests. Keep `TMPDIR` short, such as `/tmp`: the tests' tmux and `atcd` sockets live under it, and a Unix socket path is at most 108 bytes.
+
+On pull requests, required CI also runs `scripts/stress.sh -direct -b origin/<base>`: only tests whose own lines changed (new files whole), with 20 Go runs or 10 browser runs, `-race`, two loaded CPUs, Postgres and Chrome stable. Quarantined tests are excluded. A docs-only change finishes selection without installing Chrome. Local helper-aware selection stays unchanged.
+
+For a helper or product-code change, add a line to the pull-request description:
+
+```text
+Stress-Tests: TestAlpha TestBeta
+```
+
+Use exact existing top-level test names, separated by spaces or commas; multiple lines combine. No regular expressions, subtest paths or shell syntax. Unknown or invalid names fail safely. These names add to, never replace, changed tests. Reviewers check the selection. CI has a 25-minute job limit (22 minutes for builds and runs); an oversized selection fails with the full list, never a sample. [deployment.md](docs/specs/deployment.md#pull-request-stress-gate) defines the contract.
 
 ### The web UI
 

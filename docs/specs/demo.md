@@ -155,6 +155,8 @@ lanes and stale head, launch queue, and notifications in both themes.
 
 ### History
 
+The history step's standalone writes (provider windows and `RawExec` machine-history updates) wait in the same SQLite writer admission queue as the console's background transactions, rather than timing out on SQLite's busy wait. Bulk history seeding, daily rollup and provider-window recording run sequentially; history seeding remains atomic.
+
 So that the charts have a past, the demo writes 30 days of usage before the sessions start: a `usage_minute` row an hour apart for each machine, provider, model and project the machine holds a checkout of, shaped by the time of day, the weekday and a slow growth, from a generator seeded with `--seed`. It writes the rows, some twenty-four thousand, twenty to a statement (`store.SeedUsageMinutes`, which only the demo calls): one `AddUsageMinute` upsert a row took a minute on the pure-Go SQLite under the race detector. It then runs the daily rollup, which writes `usage_daily` and `usage_daily_project` from those rows as it does every night, so every chart and stats panel reads what the console itself made. It also records each machine's provider windows, sets each machine's `created_at` to the day it "joined", and fills each machine's resource ring with a day of the sampler's measures, a minute apart, CPU use, swap and pressures included (`store.SeedResourceSample`, which only the demo calls; [metrics.md](./metrics.md#resource-ring)).
 
 Every time is relative to the demo's start, so the dates look current in any recording.

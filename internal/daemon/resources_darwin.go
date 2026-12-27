@@ -5,12 +5,21 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
+
+func (systemProbe) Device(path string) (uint64, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return 0, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return uint64(st.Dev), nil
+}
 
 // readLoad reads vm.loadavg: three fixed-point numbers that share a scale.
 func readLoad(context.Context) (l1, l5, l15 float64, err error) {
@@ -53,23 +62,10 @@ func readMemory(ctx context.Context) (memoryReading, error) {
 	return reading, nil
 }
 
-// topCommand gives the CPU use of macOS.
-const topCommand = "/usr/bin/top"
-
-// readCPU runs top for two samples one second apart and reads the idle share of the second. Unverified: the first
-// sample of top -l counts since boot, which is why the second is read.
-func readCPU(ctx context.Context, _ *cpuState) (*float64, error) {
-	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	out, err := exec.CommandContext(ctx, topCommand, "-l", "2", "-n", "0", "-s", "1").Output()
-	if err != nil {
-		return nil, fmt.Errorf("top: %w", err)
-	}
-	pct, err := parseTopCPU(string(out))
-	if err != nil {
-		return nil, err
-	}
-	return &pct, nil
+// readCPU reads the CPU ticks of the Mach host and answers the busy share since the previous call; absent on the first
+// call.
+func readCPU(_ context.Context, st *cpuState) (*float64, error) {
+	return st.stepMach(hostCPUTicks)
 }
 
 // readPressures answers none: macOS has only the memory level.

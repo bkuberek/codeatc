@@ -44,24 +44,35 @@ type Machine struct {
 	CreatedAt          int64           `db:"created_at"`
 	UpdatedAt          int64           `db:"updated_at"`
 	RevokedAt          *int64          `db:"revoked_at"`
+	// HomeDir is the last home directory a report named (migration 0041): a report that names none keeps it.
+	HomeDir *string `db:"home"`
 }
 
 const machineCols = `id, name, credential_digest, credential_issued_at, epoch, protocol, labd_version, os, arch,
   manifest, last_report, reported_at, last_beat_at, reachable, capacity_available, allow_workers,
-  worker_cap, desired_rev, events_high_water, created_at, updated_at, revoked_at`
+  worker_cap, desired_rev, events_high_water, created_at, updated_at, revoked_at, home`
 
 // Revoked reports whether the machine was revoked.
 func (m Machine) Revoked() bool { return m.RevokedAt != nil }
 
-// Home is the path of the machine's home volume in its last resource report, or "" before it reported one. Default
-// checkout paths and worktrees are placed below it.
+// Home is the machine's home directory: the last one a report named (HomeDir), or "" before any did. A report whose
+// disk part did not finish names none, and the home stays (data-model.md, "Checkout paths"). Default checkout paths
+// and worktrees are placed below it.
 func (m Machine) Home() string {
+	if m.HomeDir != nil && *m.HomeDir != "" {
+		return *m.HomeDir
+	}
+	return reportHome(m.LastReport)
+}
+
+// reportHome is the path of the home volume of a resource report, or "" when it names none.
+func reportHome(report json.RawMessage) string {
 	var parsed struct {
 		Machine struct {
 			Volumes []protocol.Volume `json:"volumes"`
 		} `json:"machine"`
 	}
-	if len(m.LastReport) == 0 || json.Unmarshal(m.LastReport, &parsed) != nil {
+	if len(report) == 0 || json.Unmarshal(report, &parsed) != nil {
 		return ""
 	}
 	for _, v := range parsed.Machine.Volumes {
@@ -491,8 +502,13 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 		return HeartbeatResult{}, err
 	}
 	now := s.nowMs()
+	// A report that names another home than the one the machine has moves every machine's checkout paths, which
+	// the registry holds (data-model.md, "Checkout paths"), so it is written at once. A report that names none keeps
+	// the home the machine has.
+	nextHome := reportHome(h.Report)
+	homeMoved := func(m Machine) bool { return nextHome != "" && nextHome != m.Home() }
 	needsWrite := func(m Machine) bool {
-		return !m.Reachable || m.LastBeatAt == nil || now-*m.LastBeatAt > heartbeatCheckpoint.Milliseconds() ||
+		return homeMoved(m) || !m.Reachable || m.LastBeatAt == nil || now-*m.LastBeatAt > heartbeatCheckpoint.Milliseconds() ||
 			(h.CapacityAvailable != nil && *h.CapacityAvailable != m.CapacityAvailable)
 	}
 	var res HeartbeatResult
@@ -518,6 +534,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 				return err
 			}
 			res.BecameReachable = !locked.Reachable
+			moved := homeMoved(locked)
 			m := prepare(locked)
 			if !needsWrite(locked) {
 				res.Machine = m
@@ -525,11 +542,19 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 			}
 			res.Machine, err = queryOne[Machine](ctx, q.db, `
 UPDATE machines SET last_beat_at = $2, reachable = true, updated_at = $2,
-  last_report = $3, reported_at = $4, capacity_available = $5,
+  last_report = $3, reported_at = $4, capacity_available = $5, home = coalesce($6, home),
   desired_rev = CASE WHEN capacity_available <> $5 THEN nextval('desired_rev_seq') ELSE desired_rev END
-WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m.ReportedAt, m.CapacityAvailable)
+WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m.ReportedAt, m.CapacityAvailable, nullString(nextHome))
 			if err != nil {
 				return fmt.Errorf("store: record heartbeat: %w", err)
+			}
+			if moved {
+				if err := q.bumpAllDesiredRevs(ctx); err != nil {
+					return err
+				}
+				if err := q.db.QueryRow(ctx, "SELECT desired_rev FROM machines WHERE id = $1", machineID).Scan(&res.Machine.DesiredRev); err != nil {
+					return fmt.Errorf("store: record heartbeat: %w", mapErr(err))
+				}
 			}
 			if res.BecameReachable {
 				return q.emit(ctx, SystemActor, "machine.reachable", Subject{SubjectMachine, machineID}, map[string]any{"last_beat_at": now})
@@ -552,7 +577,7 @@ WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m
 // SetCapacityAvailable applies a machine.availability_changed fact.
 func (q *Queries) SetCapacityAvailable(ctx context.Context, machineID string, available bool) error {
 	// An unchanged value writes nothing.
-	tag, err := q.db.Exec(ctx,
+	tag, err := q.exec(ctx,
 		"UPDATE machines SET capacity_available = $2, updated_at = $3 WHERE id = $1 AND capacity_available IS DISTINCT FROM $2",
 		machineID, available, q.nowMs())
 	if err != nil {
@@ -629,7 +654,7 @@ func (s *Store) MarkUnreachable(ctx context.Context, staleAfter time.Duration) (
 		for _, id := range stale {
 			value, _ := s.beats.Load(id)
 			beat := value.(heartbeatState)
-			tag, err := q.db.Exec(ctx, `
+			tag, err := q.exec(ctx, `
 UPDATE machines SET reachable = false, updated_at = $2, last_beat_at = $3, last_report = $4, reported_at = $5
 WHERE id = $1 AND reachable AND revoked_at IS NULL AND (last_beat_at IS NULL OR last_beat_at < $6)`,
 				id, now, beat.at, nullJSON(beat.report), beat.reportedAt, cutoff)
@@ -696,6 +721,10 @@ UPDATE machines SET credential_digest = NULL, revoked_at = $2, reachable = false
 			return err
 		}
 		if err := q.pauseSchedulesOfMachine(ctx, machineID); err != nil {
+			return err
+		}
+		// A revoked machine no longer gives a project's checkout layout (data-model.md, "Checkout paths").
+		if err := q.bumpAllDesiredRevs(ctx); err != nil {
 			return err
 		}
 		return q.emit(ctx, OwnerActor(by), "machine.revoked", Subject{SubjectMachine, machineID}, nil)
@@ -766,9 +795,15 @@ func (q *Queries) BumpDesiredRev(ctx context.Context, machineID string) (int64, 
 
 func (q *Queries) bumpDesiredRev(ctx context.Context, machineID string) (int64, error) {
 	var rev int64
-	err := q.db.QueryRow(ctx,
-		"UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $2 WHERE id = $1 RETURNING desired_rev",
-		machineID, q.nowMs()).Scan(&rev)
+	err := q.serialized(ctx, func() error {
+		err := q.db.QueryRow(ctx,
+			"UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $2 WHERE id = $1 RETURNING desired_rev",
+			machineID, q.nowMs()).Scan(&rev)
+		if err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, fmt.Errorf("store: bump desired rev: %w", mapErr(err))
 	}
@@ -779,7 +814,10 @@ func (q *Queries) bumpDesiredRev(ctx context.Context, machineID string) (int64, 
 // touching a machine; relays, which live in memory, use it.
 func (q *Queries) NextDesiredRev(ctx context.Context) (int64, error) {
 	var rev int64
-	if err := q.db.QueryRow(ctx, "SELECT nextval('desired_rev_seq')").Scan(&rev); err != nil {
+	err := q.serialized(ctx, func() error {
+		return q.db.QueryRow(ctx, "SELECT nextval('desired_rev_seq')").Scan(&rev)
+	})
+	if err != nil {
 		return 0, fmt.Errorf("store: next desired rev: %w", mapErr(err))
 	}
 	return rev, nil
@@ -789,9 +827,15 @@ func (q *Queries) NextDesiredRev(ctx context.Context) (int64, error) {
 // event sequences to through and returns the stored value. It never lowers it.
 func (q *Queries) AdvanceEventsHighWater(ctx context.Context, machineID string, through int64) (int64, error) {
 	var hw int64
-	err := q.db.QueryRow(ctx, `
+	err := q.serialized(ctx, func() error {
+		err := q.db.QueryRow(ctx, `
 UPDATE machines SET events_high_water = greatest(events_high_water, $2) WHERE id = $1 RETURNING events_high_water`,
-		machineID, through).Scan(&hw)
+			machineID, through).Scan(&hw)
+		if err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, fmt.Errorf("store: advance high water: %w", mapErr(err))
 	}

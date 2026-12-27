@@ -72,30 +72,30 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 					}
 					p.navigate(url)
 					p.waitFor(`document.querySelector('` + mode + `')`)
-					p.read(`String(document.querySelector('` + mode + `').click())`)
+					p.read(`String(__browserClick(document.querySelector('` + mode + `')))`)
 					p.waitFor(`document.querySelector('.radar-scope [role=option]')`)
 					for _, full := range []bool{false, true} {
 						state := "normal"
 						if full {
 							state = "full"
-							p.read(`String(document.querySelector('.radar-full').click())`)
+							p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 							p.waitFor(`document.querySelector('.radar-max')`)
 						}
 						p.waitFor(controlsOnScope)
 						p.waitFor(scopeReclaimsControlRow)
 						p.shoot(page + "-" + state + "-collapsed")
-						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')panel.click();
-       const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')toolbar.click();
+						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
+       const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
 						p.waitFor(toolbarClearOfCaption)
 						p.shoot(page + "-" + state)
 						// Closing or reopening filters leaves the square unchanged and the caption clear.
-						p.read(`window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width; document.querySelector('.radar-toolbar-toggle').click(); 'ok'`)
+						p.read(`window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width; __browserClick(document.querySelector('.radar-toolbar-toggle')); 'ok'`)
 						p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
-						p.read(`String(document.querySelector('.radar-toolbar-toggle').click())`)
+						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 						p.waitFor(toolbarClearOfCaption)
 					}
-					p.read(`String(document.querySelector('.radar-full').click())`)
+					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)
 				}
 				if errs := p.errs(); len(errs) > 0 {
@@ -206,7 +206,7 @@ func TestRadarOptionsFitTheScreen(t *testing.T) {
 					}
 					p.navigate(url)
 					p.waitFor(`document.querySelector('` + mode + `')`)
-					p.read(`String(document.querySelector('` + mode + `').click())`)
+					p.read(`String(__browserClick(document.querySelector('` + mode + `')))`)
 					p.waitFor(`document.querySelector('.radar-scope [role=option]')`)
 					for _, full := range []bool{false, true} {
 						state := "normal"
@@ -215,20 +215,18 @@ func TestRadarOptionsFitTheScreen(t *testing.T) {
 							p.enterRadarFullscreen(false)
 							p.waitFor(`document.querySelector('.radar-max')`)
 						}
-						p.read(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') === 'false') t.click(); return ''; })()`)
+						p.read(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') === 'false') __browserClick(t); return ''; })()`)
 						p.waitFor(`document.querySelector('.radar-toolbar-controls') && !document.querySelector('.radar-toolbar-controls').hidden`)
 						var got struct {
 							Bad     []string
 							Scrolls bool
 						}
-						p.until(fmt.Sprintf("the options to fit (%s, %s, %s)", page, state, size.name), func() bool {
-							p.decode(optionsFit, &got)
-							return len(got.Bad) == 0
-						}, func() string { return fmt.Sprint(got.Bad) })
+						p.waitFor(`(` + optionsFit + `).bad.length === 0`)
+						p.decode(optionsFit, &got)
 						p.read(`document.querySelector('.radar-toolbar-controls').scrollTop = 0, window.scrollTo(0, 0), ''`)
 						p.shoot(page + "-" + state)
 						if full {
-							p.read(`String(document.querySelector('.radar-full').click())`)
+							p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 							p.waitFor(`!document.querySelector('.radar-max')`)
 						}
 					}
@@ -309,7 +307,7 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 					p.navigate(url)
 					p.waitFor(`document.querySelector('` + mode + `')`)
 					p.read(installRim)
-					p.read(`String(document.querySelector('` + mode + `').click())`)
+					p.read(`String(__browserClick(document.querySelector('` + mode + `')))`)
 					p.waitFor(`document.querySelector('.radar-scope [role=option]') && window.__rim`)
 					for _, full := range []bool{false, true} {
 						state := "normal"
@@ -324,7 +322,7 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							if open {
 								want = "open"
 							}
-							p.read(fmt.Sprintf(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') !== %q) t.click(); return ''; })()`, fmt.Sprint(open)))
+							p.read(fmt.Sprintf(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') !== %q) __browserClick(t); return ''; })()`, fmt.Sprint(open)))
 							p.waitFor(fmt.Sprintf(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === '%v'`, open))
 							var got struct {
 								Bad          []string
@@ -332,10 +330,8 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 								FiltersAlone bool
 								Order        []string
 							}
-							p.until(fmt.Sprintf("the controls to clear the circle (%s, %s, options %s)", page, state, want), func() bool {
-								p.decode(controlsAndCircle, &got)
-								return len(got.Bad) == 0
-							}, func() string { return fmt.Sprint(got.Bad) })
+							p.waitFor(`(` + controlsAndCircle + `).bad.length === 0`)
+							p.decode(controlsAndCircle, &got)
 							if got.Split != size.split || (got.Split && !got.FiltersAlone) {
 								t.Errorf("%s %s options %s: split %v (want %v), Filters alone on the left %v", page, state, want, got.Split, size.split, got.FiltersAlone)
 							}
@@ -346,7 +342,7 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							p.shoot(page + "-" + state + "-" + want)
 						}
 						if full {
-							p.read(`String(document.querySelector('.radar-full').click())`)
+							p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 							p.waitFor(`!document.querySelector('.radar-max')`)
 						}
 					}

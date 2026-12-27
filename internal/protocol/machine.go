@@ -176,7 +176,7 @@ const (
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin}
+var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin, FeatureCheckouts}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32
@@ -410,6 +410,8 @@ type ResourceReport struct {
 	Warnings []string `json:"warnings,omitempty"`
 	// ParseRejects is how many records discovery rejected in the last hour, for the Fleet chart.
 	ParseRejects int `json:"parse_rejects_1h,omitempty"`
+	// Checkouts is what is at each repository's path of the registry (feature checkouts), absent from an older atcd.
+	Checkouts []CheckoutStatus `json:"checkouts,omitempty"`
 }
 
 // Validate checks the report.
@@ -436,6 +438,14 @@ func (r ResourceReport) Validate() error {
 	for _, w := range r.Warnings {
 		if !ValidWarning(w) {
 			return errors.New("warnings hold a malformed code")
+		}
+	}
+	if len(r.Checkouts) > MaxCheckouts {
+		return fmt.Errorf("checkouts holds at most %d", MaxCheckouts)
+	}
+	for _, c := range r.Checkouts {
+		if err := c.Validate(); err != nil {
+			return fmt.Errorf("report checkouts: %w", err)
 		}
 	}
 	return nil

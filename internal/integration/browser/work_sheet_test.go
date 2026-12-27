@@ -106,23 +106,13 @@ func TestTheWorkSheetRendersMarkdown(t *testing.T) {
 				}
 				read := func(js string) string {
 					t.Helper()
-					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					out, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatalf("%s: %v", js, err)
 					}
 					return out
 				}
-				waitFor := func(js string) {
-					t.Helper()
-					deadline := time.Now().Add(20 * time.Second)
-					for read(`String(Boolean(`+js+`))`) != "true" {
-						if time.Now().After(deadline) {
-							mu.Lock()
-							t.Fatalf("waiting for %s; errors %q; page %s", js, errs, read(`document.body.innerText.slice(0, 1500)`))
-						}
-						time.Sleep(100 * time.Millisecond)
-					}
-				}
+				waitFor := bindPoll(ctx, t)
 				shoot := func(name string) {
 					t.Helper()
 					if shots == "" {
@@ -144,11 +134,11 @@ func TestTheWorkSheetRendersMarkdown(t *testing.T) {
 						t.Fatal(err)
 					}
 					waitFor(`document.querySelector('.page-head [data-mode="list"]')`)
-					read(`document.querySelector('.page-head [data-mode="list"]').click(), ''`)
+					read(`__browserClick(document.querySelector('.page-head [data-mode="list"]')), ''`)
 					// The row whose ID is the item: another row may name it, as a blocker it waits on.
 					row := `[...document.querySelectorAll('.work-list tbody tr')].filter((r) => (r.querySelector('.work-id') || {}).textContent === '` + item + `')`
 					waitFor(row + `.length > 0`)
-					read(row + `[0].querySelector('td.main').click(), ''`)
+					read("__browserClick(" + row + `[0].querySelector('td.main')), ''`)
 					waitFor(`document.querySelector('dialog.work-sheet[open] .work-detail-body')`)
 				}
 
@@ -162,7 +152,7 @@ func TestTheWorkSheetRendersMarkdown(t *testing.T) {
 					Front                                     bool
 				}
 				var got look
-				got, err := chromedp.Run(ctx, chromedp.Evaluate[look](`(function(){
+				got, err := chromedp.Run(ctx, evaluate[look](`(function(){
 					var d = document.querySelector('dialog.work-sheet .md');
 					return { H4: d.querySelectorAll('h4').length, H5: d.querySelectorAll('h5').length, Tables: d.querySelectorAll('table').length,
 						Checks: d.querySelectorAll('ul.md-tasks .md-check[role=img]').length, Pre: d.querySelectorAll('pre').length,
@@ -189,7 +179,7 @@ func TestTheWorkSheetRendersMarkdown(t *testing.T) {
 					Code, Strong, Tables int
 					Links                []string
 				}
-				f, err := chromedp.Run(ctx, chromedp.Evaluate[fields](`(function(){
+				f, err := chromedp.Run(ctx, evaluate[fields](`(function(){
 					var dl = document.querySelector('dialog.work-sheet .work-fields');
 					return { Names: [...dl.querySelectorAll('dt')].map((d) => d.textContent), Code: dl.querySelectorAll('dd code').length,
 						Strong: dl.querySelectorAll('dd strong').length, Tables: document.querySelectorAll('dialog.work-sheet .md table').length,

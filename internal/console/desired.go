@@ -80,8 +80,8 @@ func (c *Console) buildDesired(ctx context.Context, m store.Machine) (protocol.D
 }
 
 // desiredProjects lists the registry as atcd needs it: every project, oldest first, with each of its repositories and
-// the repository's checkout path on the machine, which is the one stored for the machine or, failing that, the default
-// below the machine's home directory, which the machine's own report names, and its folders with a path on the
+// the repository's checkout path on the machine, which is the one stored for the machine or, failing that, the
+// repository's project path below the machine's home directory, which the machine's own report names, and its folders with a path on the
 // machine (folders.md, "Project resolution"). A repository whose path the console cannot work out yet is left out,
 // and so is a project with no repository and no folder left. The flat fields of an entry name its home repository,
 // or the oldest one with a path here when the home has none.
@@ -105,17 +105,26 @@ func (c *Console) desiredProjects(ctx context.Context, m store.Machine) ([]proto
 		folders[f.ProjectID] = append(folders[f.ProjectID], protocol.FolderPlace{ID: f.ID, Slug: f.Slug, Path: f.Path, Access: f.Access})
 	}
 	home := m.Home()
+	own, err := c.st.MachineCheckoutRows(ctx, m.ID)
+	if err != nil {
+		return nil, err
+	}
 	refs := make([]protocol.ProjectRef, 0, len(projects))
 	for _, p := range projects {
 		repos, err := c.st.ListRepositories(ctx, p.ID)
 		if err != nil {
 			return nil, err
 		}
+		paths, err := c.st.ProjectCheckoutPaths(ctx, p.ID)
+		if err != nil {
+			return nil, err
+		}
 		ref := protocol.ProjectRef{ID: p.ID, Slug: p.Slug}
 		for _, r := range repos {
-			checkout, ok, err := c.st.RepositoryCheckoutPath(ctx, r, m.ID, home)
-			if err != nil {
-				return nil, err
+			// The machine's own path, else the project path below its home (data-model.md, "Checkout paths").
+			checkout, ok := own[r.ID], true
+			if checkout == "" {
+				checkout, ok = store.ExpandCheckoutPath(paths[r.ID].Path, home)
 			}
 			if !ok {
 				continue

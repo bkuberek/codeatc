@@ -239,7 +239,7 @@ func Run(ctx context.Context, cfg Config) error {
 		log: d.log, timing: cfg.Timing, now: cfg.Now, paths: cfg.Paths, version: cfg.Version,
 		link: client, identity: identity, credential: credential,
 		journal: d.journal, queue: d.queue, machine: d.machine, source: cfg.Source, handler: cfg.Handler,
-		state: d.state, wake: wake,
+		state: d.state, wake: wake, registry: make(chan struct{}, 1),
 	}
 
 	// The default sampler looks at the volumes of the project registry, which the loop keeps.
@@ -273,6 +273,11 @@ func Run(ctx context.Context, cfg Config) error {
 	go func() {
 		defer wg.Done()
 		d.maintain(ctx)
+	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		d.watchCheckouts(ctx)
 	}()
 	if cfg.Metrics != nil {
 		wg.Add(1)

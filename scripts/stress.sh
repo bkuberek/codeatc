@@ -13,6 +13,8 @@
 #   -b BASE     STRESS_BASE     the ref the branch is compared with (default origin/main)
 #   -t TIMEOUT  STRESS_TIMEOUT  the limit of one package's runs together (default 2h)
 #   -direct     STRESS_DIRECT=1 only the tests whose own lines changed, not those that reach a changed helper
+#   -ci         STRESS_CI=1     CI selection, 10 browser runs and a 22-minute execution budget
+#   -list                      print the selected plan without building or running tests
 #   -tags TAGS                  build tags of the packages named with the -run pairs after it
 #
 # The tests get the environment as it is: set ATC_TEST_DATABASE_URL for Postgres, and ATC_BROWSER_TESTS=1 with
@@ -25,6 +27,8 @@ base=${STRESS_BASE:-origin/main}
 timeout=${STRESS_TIMEOUT:-2h}
 tags=-
 direct=${STRESS_DIRECT:-}
+ci=${STRESS_CI:-}
+list=
 explicit=()
 
 usage() {
@@ -40,6 +44,8 @@ while [ $# -gt 0 ]; do
 	-t) timeout=$2; shift 2 ;;
 	-tags) tags=$2; shift 2 ;;
 	-direct) direct=1; shift ;;
+	-ci) ci=1; shift ;;
+	-list) list=1; shift ;;
 	-run)
 		[ $# -ge 3 ] || usage
 		explicit+=("$3"$'\t'"$tags"$'\t'"$2")
@@ -57,12 +63,36 @@ cd "$(git rev-parse --show-toplevel)"
 if [ ${#explicit[@]} -gt 0 ]; then
 	plan=$(printf '%s\n' "${explicit[@]}")
 else
-	plan=$(go run ./scripts/changedtests -base "$base" ${direct:+-direct})
+	plan=$(go run ./scripts/changedtests -base "$base" ${direct:+-direct} ${ci:+-ci})
+fi
+if [ -n "$list" ]; then
+	printf '%s\n' "$plan"
+	exit 0
 fi
 if [ -z "$plan" ]; then
 	echo "stress: no Go test was added or changed since $(git merge-base "$base" HEAD | cut -c1-12) ($base)"
 	exit 0
 fi
+
+echo "stress: complete selection (package, tags, -run):"
+printf '%s\n' "$plan"
+deadline=0
+if [ -n "$ci" ]; then
+	deadline=${STRESS_DEADLINE:-$(($(date +%s) + ${STRESS_BUDGET_SECONDS:-1320}))}
+fi
+budget_exceeded() {
+	echo "stress: FAILED: selection exceeds the execution budget; complete selection:" >&2
+	printf '%s\n' "$plan" >&2
+	exit 1
+}
+# GNU timeout also bounds compilation; the job has a separate hard 25-minute cap.
+bounded() {
+	if [ "$deadline" -eq 0 ]; then "$@"; return; fi
+	local remaining
+	remaining=$((deadline - $(date +%s)))
+	[ "$remaining" -gt 0 ] || budget_exceeded
+	timeout --signal=TERM --kill-after=5 "$remaining" "$@"
+}
 
 pin=()
 if command -v taskset >/dev/null 2>&1; then
@@ -113,14 +143,20 @@ while IFS=$'\t' read -r dir pkgtags pattern; do
 	binary="$work/$n.test"
 	echo "stress: $dir $pattern${tagflag[*]+ (${tagflag[*]})}"
 	# The binary is built before the loaders start: only the runs are under load.
-	go test -race ${tagflag[@]+"${tagflag[@]}"} -c -o "$binary" "$dir"
+	bounded go test -race ${tagflag[@]+"${tagflag[@]}"} -c -o "$binary" "$dir" || {
+		[ "$deadline" -eq 0 ] || [ "$(date +%s)" -lt "$deadline" ] || budget_exceeded
+		exit 1
+	}
 	for _ in $(seq "$loaders"); do
 		${pin[@]+"${pin[@]}"} sh -c 'while :; do :; done' &
 		loader_pids+=($!)
 	done
+	runs=$count
+	if [ -n "$ci" ] && [[ ",$pkgtags," == *,browser,* ]]; then runs=10; fi
+	echo "stress: running $runs times"
 	log="$work/$n.log"
 	started=$(date +%s)
-	if (cd "$dir" && ${pin[@]+"${pin[@]}"} "$binary" -test.run "$pattern" -test.count "$count" -test.timeout "$timeout" -test.v) >"$log" 2>&1; then
+	if (cd "$dir" && bounded ${pin[@]+"${pin[@]}"} "$binary" -test.run "$pattern" -test.count "$runs" -test.timeout "$timeout" -test.v) >"$log" 2>&1; then
 		passed=$(grep -c -- '^--- PASS' "$log" || true)
 		skipped=$(grep -c -- '^--- SKIP' "$log" || true)
 		if [ "$skipped" -gt 0 ]; then
@@ -146,6 +182,7 @@ while IFS=$'\t' read -r dir pkgtags pattern; do
 		grep -E -B 15 -m 3 -- '^\s*--- FAIL|^panic:|WARNING: DATA RACE' "$log" || tail -n 40 "$log"
 	fi
 	stop_loaders
+	[ "$deadline" -eq 0 ] || [ "$(date +%s)" -lt "$deadline" ] || budget_exceeded
 done <<<"$plan"
 
 exit $failed

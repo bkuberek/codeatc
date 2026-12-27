@@ -101,16 +101,11 @@ func TestGitLabSettingsAndWorkInBrowser(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			shot := func(part string) {
 				t.Helper()
 				dir := os.Getenv(EnvShots)
@@ -135,10 +130,10 @@ func TestGitLabSettingsAndWorkInBrowser(t *testing.T) {
 			}
 			wait(`document.querySelector('[aria-label="Tracker"]')?.value==='gitlab' && !!document.querySelector('.tracker-gitlab')`)
 			wait(`document.querySelector('[aria-label="GitLab project"]').value==='example/repo' && document.querySelector('[aria-label="GitLab board"]').value==='1'`)
-			eval(`Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Test connection').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('button')).find(b=>b.textContent==='Test connection'))`)
 			wait(`document.querySelector('.tracker-test')?.textContent.includes('4 items') && document.querySelector('.tracker-test')?.textContent.includes('Unused')`)
-			eval(`Array.from(document.querySelectorAll('.tracker-seen li')).find(li=>li.textContent.startsWith('Unused')).querySelector('button').click()`)
-			eval(`var row=Array.from(document.querySelectorAll('.tracker-map-row')).find(r=>r.querySelector('input').value==='unused');var category=row.querySelector('select');category.value='backlog';category.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.tracker-seen li')).find(li=>li.textContent.startsWith('Unused')).querySelector('button'))`)
+			eval(`var row=Array.from(document.querySelectorAll('.tracker-map-row')).find(r=>r.querySelector('input').value==='unused');var category=row.querySelector('select');category.value='backlog';category.dispatchEvent(new Event('change',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && Array.from(document.querySelectorAll('.tracker-map-row')).some(r=>r.querySelector('input').value==='unused' && r.querySelector('select').value==='backlog')`)
 			saved, err := w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil {
@@ -154,7 +149,7 @@ func TestGitLabSettingsAndWorkInBrowser(t *testing.T) {
 			wait(`document.querySelector('.work')?.textContent.includes('#1') && document.querySelector('.work')?.textContent.includes('Add retry support')`)
 			wait(`document.documentElement.scrollWidth<=innerWidth`)
 			shot("work")
-			eval(`Array.from(document.querySelectorAll('.work-card, .work tbody tr')).find(c=>c.textContent.includes('Add retry support')).click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.work-card, .work tbody tr')).find(c=>c.textContent.includes('Add retry support')))`)
 			wait(`document.querySelector('.work-sheet')?.textContent.includes('A safe fixture detail.')`)
 			shot("detail")
 		})

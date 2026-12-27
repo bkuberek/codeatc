@@ -29,6 +29,7 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/browse"
+	"github.com/bkuberek/codeatc/internal/daemon/clone"
 	"github.com/bkuberek/codeatc/internal/daemon/discover"
 	"github.com/bkuberek/codeatc/internal/daemon/login"
 	"github.com/bkuberek/codeatc/internal/daemon/terminal"
@@ -178,7 +179,7 @@ func runDaemon(ctx context.Context, args []string, stdout, stderr io.Writer, adj
 	if cfg.Handler == nil {
 		home, _ := os.UserHomeDir()
 		cfg.Handler = daemon.Handlers{terminalHandler(logger, launches), work.New(work.Config{Logger: logger, Home: home}), browse.New(browse.Config{Logger: logger, Home: home}),
-			login.New(login.Config{Logger: logger, Home: home})}
+			login.New(login.Config{Logger: logger, Home: home}), clone.New(clone.Config{Logger: logger, Home: home})}
 	}
 	if detector, ok := cfg.Metrics.(daemon.DesiredHandler); ok {
 		cfg.Handler = daemon.Handlers{cfg.Handler, detector}
