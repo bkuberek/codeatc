@@ -538,7 +538,8 @@ func (r *commandRun) requests(key string) int {
 	return n
 }
 
-// installProbes lets the test find a blip on the canvas: the blips the page gives the scope, and the radius of its rim.
+// installProbes lets the test find a blip on the canvas: the blips the page gives the scope, and the radius of its rim,
+// its largest full circle (the runways outside it are arcs).
 const installProbes = `(() => {
   const create = LabRadar.scope;
   LabRadar.scope = function (opts) {
@@ -548,7 +549,7 @@ const installProbes = `(() => {
   };
   const arc = CanvasRenderingContext2D.prototype.arc, clear = CanvasRenderingContext2D.prototype.clearRect;
   CanvasRenderingContext2D.prototype.arc = function (x, y, r, ...rest) {
-    if (x === y && x > 30 && r > 30 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
+    if (x === y && x > 30 && r > 30 && rest[1] - rest[0] >= 6.28 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
     return arc.call(this, x, y, r, ...rest);
   };
   // The rings are drawn again on a layer of their own that is not in the page; its clearing starts a new rim.
