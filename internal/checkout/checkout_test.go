@@ -215,3 +215,47 @@ func TestLockWaits(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckoutDirectoryIdentity(t *testing.T) {
+	g := gitEnv(t)
+	root := t.TempDir()
+	parent := filepath.Join(root, "Development")
+	repo := filepath.Join(parent, "repo")
+	if err := os.MkdirAll(repo, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	run(t, g, repo, "init", "-q")
+	run(t, g, repo, "remote", "add", "origin", "https://example.com/example/repo.git")
+	linked := filepath.Join(root, "linked")
+	if err := os.Symlink(parent, linked); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(root, "development")
+	t.Run("native case alias", func(t *testing.T) {
+		if _, err := os.Stat(alias); os.IsNotExist(err) {
+			t.Skip("filesystem is case-sensitive")
+		}
+		if !checkout.IsTopLevel(t.Context(), g, filepath.Join(alias, "repo")) {
+			t.Error("native case alias was not recognized as toplevel")
+		}
+	})
+	if _, err := os.Stat(alias); os.IsNotExist(err) {
+		if err := os.Symlink(parent, alias); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{repo, filepath.Join(linked, "repo"), filepath.Join(alias, "repo")} {
+		if !checkout.IsTopLevel(t.Context(), g, path) {
+			t.Errorf("not recognized as toplevel: %s", path)
+		}
+		if got := checkout.Check(t.Context(), g, "https://example.com/example/repo.git", path, nil); got != protocol.CheckoutReady {
+			t.Errorf("Check(%s) = %s", path, got)
+		}
+	}
+	other := t.TempDir()
+	for _, pair := range [][2]string{{repo, other}, {repo, filepath.Join(root, "missing")}, {"", ""}, {filepath.Join(repo, ".git", "config"), filepath.Join(repo, ".git", "config")}} {
+		if checkout.SameDirectory(pair[0], pair[1]) {
+			t.Errorf("unexpected same directory: %v", pair)
+		}
+	}
+}

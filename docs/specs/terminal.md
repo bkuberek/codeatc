@@ -495,6 +495,10 @@ A stop of a session that already ended changes nothing. Stopping all workers of 
 
 Each failure below ends in a recorded event, so the console always shows why a launch or attach did not happen.
 
+Checkout toplevel and registered worktree paths are compared by filesystem identity (`os.Stat` and `os.SameFile`), including symlinked parents and case variants on case-insensitive filesystems. Distinct directories remain distinct even when their spellings differ only in case.
+
+When a daemon's `session.launch_failed` ends a worker lane, the console sends its live launching coordinator one notice with the lane, failure code, and redacted detail. This includes failures before a pane exists. Replayed reports and reports that do not end the current launch send no notice. The lane retains `end_reason: launch_failed` and the recorded failure event.
+
 | Case | Detection | Result |
 |---|---|---|
 | Machine asleep or offline at launch | No heartbeat for 30 seconds | The owner's browser routes refuse the launch with `409 machine_unreachable` ([Owner override](#owner-override)). A launch from any other path, or one accepted before the machine went away, stays in desired state, and the session shows `pending` until `launch_expires_at` (10 minutes by default; a launch request may ask for up to 24 hours). Then the console writes `session.launch_failed` with `launch_expired` as actor `system` and ends the session. |

@@ -173,9 +173,16 @@ func TestAWorktreeLaunchSurvivesAFailedFetchAndReusesAWorktree(t *testing.T) {
 	}
 	again := item
 	again.LaunchID, again.Generation = protocol.NewULID(), 2
+	alias := filepath.Join(t.TempDir(), "Worktrees")
+	if err := os.Symlink(filepath.Dir(item.Worktree.Path), alias); err != nil {
+		t.Fatal(err)
+	}
+	worktree := *item.Worktree
+	worktree.Path = filepath.Join(alias, filepath.Base(item.Worktree.Path))
+	again.Worktree = &worktree
 	r.applyLaunch(again)
 	second := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 2))
-	if second.WorktreePath != item.Worktree.Path {
+	if second.WorktreePath != again.Worktree.Path {
 		t.Errorf("the second launch used %q", second.WorktreePath)
 	}
 }

@@ -200,10 +200,9 @@ func (h *Handler) isWorktreeOf(ctx context.Context, env []string, checkout, path
 	if err != nil {
 		return false
 	}
-	resolved := resolvePath(path)
 	listed := false
 	for line := range strings.SplitSeq(out, "\n") {
-		if rest, ok := strings.CutPrefix(line, "worktree "); ok && resolvePath(rest) == resolved {
+		if rest, ok := strings.CutPrefix(line, "worktree "); ok && clonelock.SameDirectory(rest, path) {
 			listed = true
 		}
 	}

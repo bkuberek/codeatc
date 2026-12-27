@@ -39,6 +39,8 @@ The directory lists, for each live session, its `handle` and the addresses that 
 
 ## Sending
 
+A daemon-reported launch failure that ends a worker sends its live launching coordinator a console notice containing the lane, failure code, and redacted detail, even when no agent process or pane started. The notice is stored atomically with the failure; replaying the report does not duplicate it.
+
 Every entry point sends through the local `atcd`, which identifies the sender:
 
 - **Agents:** the MCP tool `atc_send {to, body, reply_to?, expires_in?, kind?, attachments?}` or the shell command `atc send --to <address> [--reply <message-id>] [--kind instruction|notice|answer] [--expires-in <duration>] [--attach <file>]... [--json] <body>`. `attachments` and `--attach` name files by path ([Attachments](#attachments)). `to` is required unless `reply_to` is set, and then the reply goes to the sender of the message it answers; a reply to a notice of the console goes where [Replies to notices of the console](#replies-to-notices-of-the-console) says. `kind` defaults to `answer` for a reply and `instruction` otherwise. `expires_in` is a duration such as `30m` or `2h`, from 1 minute to 7 days (`168h`), 24 hours by default. A body of `-` makes `atc send` read it from standard input. `atc sessions [--json]` and `atc_sessions` list the addresses.
