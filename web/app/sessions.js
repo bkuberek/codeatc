@@ -643,12 +643,14 @@
       });
       radar.setComposer({ form: composer.form, recipients: composer.recipients });
       syncMarks();
+      if (cfg.onComposer) cfg.onComposer(true);
     }
     // closeComposer closes the composer; with returnFocus (its own Close button) the focus goes back to what opened it.
     function closeComposer(returnFocus) {
       if (!composer) return;
       var c = composer, back = opener;
       composer = null; previewIds = []; opener = null;
+      if (cfg.onComposer) cfg.onComposer(false);
       c.stop();
       if (radar) { radar.setComposer(null); syncMarks(); }
       if (returnFocus === true) {
@@ -656,11 +658,15 @@
         else if (radar) radar.focusMessageControl();
       }
     }
+    function composerEscape(e) {
+      if (e.key === 'Escape' && composer && !root.document.fullscreenElement && !root.document.querySelector('dialog[open]')) { e.preventDefault(); closeComposer(true); }
+    }
+    root.document.addEventListener('keydown', composerEscape);
     function toggleComposer() { if (composer) closeComposer(); else openComposer(); }
 
     // broadcast opens the composer where the page shows it: in the radar's panel, or as a dialog over the list.
     function broadcast() {
-      if (view === 'radar' && radar && loaded && !failure) { if (!composer) openComposer(); else composer.focus(); return; }
+      if (view === 'radar' && radar && loaded && !failure) { if (!composer) openComposer(); else closeComposer(true); return; }
       root.LabBroadcast.dialog({ data: composerData });
     }
 
@@ -722,17 +728,18 @@
       reload: load,
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
-      stop: function () { gone = true; closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
+      stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
   }
 
   function sessionsView(host) {
     var ctx = { machines: [], projects: [], projectsById: {} };
     var notices = h('div');
-    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true });
+    var broadcastButton = h('button', { class: 'btn', type: 'button', text: 'Broadcast', 'aria-pressed': 'false', onclick: function () { sessionsList.broadcast(); } });
+    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); } });
     host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
       h('div', { class: 'page-head-actions' }, sessionsList.viewControls,
-        h('button', { class: 'btn', type: 'button', text: 'Broadcast', onclick: function () { sessionsList.broadcast(); } }),
+        broadcastButton,
         h('button', { class: 'btn primary', type: 'button', text: 'Launch', onclick: function () { launchDialog(ctx); } }))));
     host.appendChild(notices);
     host.appendChild(sessionsList.node);
