@@ -1,6 +1,6 @@
 # X28 Testing, CI and releases: a design
 
-Branch `design/test-ci`. Proposal: [testing-and-ci.md](../../docs/proposals/testing-and-ci.md). Specs: none changed; the proposal lists the specs each rollout step changes.
+Branch `design/test-ci`. Proposal: [testing-and-ci.md](../../docs/proposals/0008-testing-and-ci.md). Specs: none changed; the proposal lists the specs each rollout step changes.
 
 ## Scope
 

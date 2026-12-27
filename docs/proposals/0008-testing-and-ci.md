@@ -198,6 +198,8 @@ Each step is one small pull request, in this order. The ledger comes first, beca
 
 ## Decisions for the owner
 
+Accepted on 2026-12-26, all four as recommended.
+
 1. Up-to-date branches now, and no move to an organization for a merge queue.
 2. Releases on demand and daily instead of on every push.
 3. The ledger as GitHub issues, read into the Work view by the GitHub tracker.
