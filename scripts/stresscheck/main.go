@@ -15,6 +15,9 @@ import (
 	"strings"
 )
 
+// maxChunks is the most stress chunks per backend (proposal 0008, raised from four by the owner on 2026-12-27).
+const maxChunks = 8
+
 const planTarget = 1100
 
 type test struct{ Package, Tags, Name string }
@@ -104,7 +107,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 	if len(selected) == 0 {
 		return matrix{Include: []job{}}, nil
 	}
-	for count := 1; count <= 4; count++ {
+	for count := 1; count <= maxChunks; count++ {
 		chunks := make([]map[test]int, count)
 		costs := make([]int, count)
 		for i := range chunks {
@@ -149,7 +152,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 		}
 		return m, nil
 	}
-	return matrix{}, fmt.Errorf("selection exceeds four chunks per backend; complete selection:\n%s", plan)
+	return matrix{}, fmt.Errorf("selection exceeds eight chunks per backend; complete selection:\n%s", plan)
 }
 func record(output, plan, backend string, count int) ([]result, error) {
 	if backend != "sqlite" && backend != "postgres" {

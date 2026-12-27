@@ -36,6 +36,28 @@ const scopeReclaimsControlRow = `(() => {
  return s.width>=oldSide+row-2 && s.top<=r.top+inset+1;
 })()`
 
+// A Work redraw measures once before moving its replacement filters into the
+// overlay, then fits again on RAF. Caption separation alone accepts that first
+// fit. Sample unchanged geometry over consecutive frames before asserting it.
+func (p *terminalPage) waitForToolbarLayout(condition string) {
+	p.t.Helper()
+	p.read(`window.__toolbarLayout = {}; 'ok'`)
+	const settled = `(() => {
+  const state=window.__toolbarLayout,frame=document.querySelector('.radar-frame'),scope=document.querySelector('.radar-scope');
+  if(!frame || !scope) return false;
+  const f=frame.getBoundingClientRect(),s=scope.getBoundingClientRect(),toolbar=document.querySelector('.radar-toolbar-controls');
+  const box=[innerWidth,innerHeight,f.x,f.y,f.width,f.height,s.x,s.y,s.width,s.height];
+  const same=state.frame===frame && state.scope===scope && state.box && box.every((value,i)=>value===state.box[i]);
+  state.samples=(state.samples||0)+1; state.previous=state.box;
+  state.stable=same ? state.stable+1 : 0; state.frame=frame; state.scope=scope; state.box=box;
+  state.last={hidden:toolbar.hidden,baseline:window.__scopeSide,width:s.width,height:s.height,frame:f,viewport:[innerWidth,innerHeight],fonts:document.fonts.status,stable:state.stable,samples:state.samples,previous:state.previous,box};
+  return document.fonts.status==='loaded' && s.width>0 && state.stable>=2;
+ })()`
+	if err := chromedp.Do(p.ctx, poll("("+settled+") && ("+condition+")")); err != nil {
+		p.t.Fatal(err, "toolbar layout:", p.read(`JSON.stringify(window.__toolbarLayout.last)`))
+	}
+}
+
 func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 	path := chromium(t)
 	w := newWorkWorld(t)
@@ -87,13 +109,21 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
        const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
-						p.waitFor(toolbarClearOfCaption)
+						p.waitForToolbarLayout(toolbarClearOfCaption)
 						p.shoot(page + "-" + state)
 						// Closing or reopening filters leaves the square unchanged and the caption clear.
-						p.read(`window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width; __browserClick(document.querySelector('.radar-toolbar-toggle')); 'ok'`)
-						p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
+						// Exercise the same pending fit as a Work snapshot without relying on its arrival time.
+						if page == "work" && !full {
+							p.read(`__browserClick(document.querySelector('[data-mode="radar"]')); 'ok'`)
+						}
+						// Capture and activate atomically, so a redraw cannot fall between them.
+						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && (() => {
+                            window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width;
+                            __browserClick(document.querySelector('.radar-toolbar-toggle')); return true;
+                        })()`)
+						p.waitForToolbarLayout(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
 						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-						p.waitFor(toolbarClearOfCaption)
+						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
 					}
 					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)

@@ -143,10 +143,25 @@ func TestSplitPlanAndVerification(t *testing.T) {
 	}
 }
 func TestOversizedSelectionFailsWithCompleteList(t *testing.T) {
-	plan := browserPlan(3)
+	plan := browserPlan(5)
 	_, err := planMatrix(plan)
 	if err == nil || !strings.Contains(err.Error(), plan) {
 		t.Fatalf("error = %v", err)
+	}
+}
+
+// Three unmeasured browser tests (30 runs at 240 s) no longer fit four chunks, and fit eight.
+func TestASelectionBeyondFourChunksUsesUpToEight(t *testing.T) {
+	m, err := planMatrix(browserPlan(3))
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunks := map[int]bool{}
+	for _, j := range m.Include {
+		chunks[j.Chunk] = true
+	}
+	if len(chunks) <= 4 || len(chunks) > maxChunks {
+		t.Fatalf("chunks = %d", len(chunks))
 	}
 }
 func TestCoverageRequiresCompleteBackendPassAndNoFailures(t *testing.T) {
