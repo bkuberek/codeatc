@@ -107,7 +107,7 @@ func (m *Module) checkOne(ctx context.Context, projectID string, machine store.M
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		rel.read(func(f protocol.Frame) bool {
+		rel.read(0, func(f protocol.Frame) bool {
 			switch f := f.(type) {
 			case protocol.FolderCheck:
 				fill(out, f)
