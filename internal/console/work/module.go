@@ -23,7 +23,7 @@ import (
 const (
 	// OpenWait is how long atcd has to open a relay.
 	OpenWait = 10 * time.Second
-	// ReadWait bounds the first snapshot or failed read after the relay opens.
+	// ReadWait bounds the live Work hub's first snapshot or failed read after opening.
 	ReadWait = 45 * time.Second
 	// IdleClose closes a project's relay after its last viewer left.
 	IdleClose = 30 * time.Second
@@ -49,7 +49,7 @@ func WithTiming(openWait, idleClose, sessionsEvery time.Duration) Option {
 	return func(o *options) { o.openWait, o.idleClose, o.sessionsEvery = openWait, idleClose, sessionsEvery }
 }
 
-// WithReadWait adjusts the initial read deadline for tests.
+// WithReadWait adjusts the live Work hub's initial read deadline for tests.
 func WithReadWait(wait time.Duration) Option {
 	return func(o *options) { o.readWait = wait }
 }

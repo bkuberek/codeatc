@@ -137,13 +137,17 @@ func (r *relay) waitOpen(ctx context.Context) bool {
 
 var errFirstRead = errors.New("the tracker did not send its first answer in time")
 
-// read returns whether the initial read timed out. An unchanged tracker may stay silent after its first answer.
-func (r *relay) read(handle func(protocol.Frame) bool) bool {
+// read returns whether a positive firstWait expired before an answer. Zero leaves the deadline to the caller.
+func (r *relay) read(firstWait time.Duration, handle func(protocol.Frame) bool) bool {
 	conn := r.conn
 	ctx, cancel := context.WithCancelCause(context.Background())
 	defer cancel(nil)
-	first := time.AfterFunc(r.m.opts.readWait, func() { cancel(errFirstRead) })
-	defer first.Stop()
+	var first *time.Timer
+	if firstWait > 0 {
+		first = time.AfterFunc(firstWait, func() { cancel(errFirstRead) })
+		defer first.Stop()
+	}
+	answered := false
 	go func() {
 		if err := link.KeepAlive(ctx, conn); err != nil && ctx.Err() == nil {
 			r.finish("atcd stopped answering")
@@ -172,18 +176,21 @@ func (r *relay) read(handle func(protocol.Frame) bool) bool {
 		}
 		switch f := frame.(type) {
 		case protocol.WorkSnapshot:
-			first.Stop()
+			answered = true
 		case protocol.ErrorFrame:
 			if f.ReqID == "" {
-				first.Stop()
+				answered = true
 			}
+		}
+		if answered && first != nil {
+			first.Stop()
 		}
 		if handle(frame) {
 			break
 		}
 	}
 	r.finish("the relay ended")
-	return errors.Is(context.Cause(ctx), errFirstRead)
+	return !answered && errors.Is(context.Cause(ctx), errFirstRead)
 }
 
 // once runs one read of a target through a relay of its own (Test connection, the list's Refresh): it answers the
@@ -205,7 +212,7 @@ func (m *Module) once(ctx context.Context, t target, projectID string) (protocol
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		rel.read(func(f protocol.Frame) bool {
+		rel.read(0, func(f protocol.Frame) bool {
 			switch f := f.(type) {
 			case protocol.WorkSnapshot:
 				snap = &f

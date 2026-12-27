@@ -407,7 +407,8 @@ func TestTheWorkViewReadsTheTrackerWhileSomeoneLooks(t *testing.T) {
 
 // Test connection reads the dialog's settings once, and says what failed when nothing matches.
 func TestTestConnection(t *testing.T) {
-	r := newRig(t)
+	// One-shot reads retain their own request deadline.
+	r := newRig(t, work.WithReadWait(time.Nanosecond))
 	m := r.machine("alpha", protocol.FeatureWork)
 	checkout := t.TempDir()
 	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n| **U1** One | — | queued |\n| **U2** Two | U1 | simmering |\n")

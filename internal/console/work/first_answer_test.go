@@ -2,6 +2,8 @@ package work_test
 
 import (
 	"context"
+	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -94,5 +96,46 @@ func TestTheFirstTrackerAnswerAllowsAnUnchangedTrackerToStaySilent(t *testing.T)
 				}
 			}
 		})
+	}
+}
+
+func TestRefreshRestartsATrackerAfterItsFirstAnswerFails(t *testing.T) {
+	r := newRig(t, work.WithReadWait(100*time.Millisecond), work.WithTiming(2*time.Second, time.Hour, 0))
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "odd", "tasks", "T1.md"), "# First task\n")
+	r.project(m, checkout)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	until(t, views, "reading", func(v work.View) bool { return v.Reading })
+	var first protocol.RelayItem
+	eventually(t, "the initial relay", func() bool {
+		items := m.workRelays()
+		if len(items) == 0 {
+			return false
+		}
+		first = items[0]
+		return true
+	})
+	conn, err := m.client.DialRelay(ctx, m.epoch, first.RelayID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.CloseNow() }()
+	ended := make(chan struct{})
+	go func() { defer close(ended); _, _, _ = conn.Read(ctx) }()
+	defer func() { cancel(); <-ended }()
+	until(t, views, "the first-answer failure", func(v work.View) bool { return v.Error != nil && !v.Reading })
+	status, body := r.do(http.MethodPost, "/v1/projects/demo/work/refresh", nil)
+	if status != http.StatusOK || !strings.Contains(body, `"refreshed":true`) {
+		t.Fatalf("refresh after failure = %d %s", status, body)
+	}
+	until(t, views, "a new read", func(v work.View) bool { return v.Reading })
+	served := m.serve(ctx)
+	defer func() { cancel(); <-served }()
+	v := until(t, views, "the refreshed tracker", func(v work.View) bool { return len(v.Items) == 1 && !v.Reading })
+	if v.Error != nil || v.Items[0].ID != "T1" {
+		t.Fatalf("refreshed view = %+v", v)
 	}
 }
