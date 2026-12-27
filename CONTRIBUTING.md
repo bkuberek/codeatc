@@ -83,6 +83,16 @@ scripts/stress.sh -run '^TestAZombieSessionEnds$' ./internal/discovery
 
 `scripts/stress.sh` compares the working tree with the merge base of `origin/main` and selects each test whose function changed, or that reaches, in its package's test files, a helper that changed; a new test file counts whole. It builds each package's test binary with `-race`, then runs the selected tests with `-count` on two CPUs (`taskset`, `STRESS_CPUS` to choose them) beside one busy loop per CPU, and prints the failures and where it kept their logs. A package whose runs pass no test, because the pattern matches none or every run skips, fails the gate; skipped runs are listed with their reason. Changes outside test files are not traced: name the tests they touch with `-run`. The tests get your environment: set `ATC_TEST_DATABASE_URL` for Postgres, and `ATC_BROWSER_TESTS=1` with `ATC_BROWSER_PATH` for browser tests. Keep `TMPDIR` short, such as `/tmp`: the tests' tmux and `atcd` sockets live under it, and a Unix socket path is at most 108 bytes.
 
+On pull requests, required CI also runs `scripts/stress.sh -direct -b origin/<base>`: only tests whose own lines changed (new files whole), with 20 Go runs or 10 browser runs, `-race`, two loaded CPUs, Postgres and Chrome stable. Quarantined tests are excluded. A docs-only change finishes selection without installing Chrome. Local helper-aware selection stays unchanged.
+
+For a helper or product-code change, add a line to the pull-request description:
+
+```text
+Stress-Tests: TestAlpha TestBeta
+```
+
+Use exact existing top-level test names, separated by spaces or commas; multiple lines combine. No regular expressions, subtest paths or shell syntax. Unknown or invalid names fail safely. These names add to, never replace, changed tests. Reviewers check the selection. CI has a 25-minute job limit (22 minutes for builds and runs); an oversized selection fails with the full list, never a sample. [deployment.md](docs/specs/deployment.md#pull-request-stress-gate) defines the contract.
+
 ### The web UI
 
 ```bash

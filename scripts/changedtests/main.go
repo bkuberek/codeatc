@@ -32,15 +32,16 @@ import (
 
 func main() {
 	base := flag.String("base", "origin/main", "the ref the branch is compared with")
+	ci := flag.Bool("ci", false, "add STRESS_PR_BODY names and exclude quarantined tests")
 	direct := flag.Bool("direct", false, "only the tests whose own lines changed, not those that reach a changed helper")
 	flag.Parse()
-	if err := run(*base, *direct); err != nil {
+	if err := run(*base, *direct, *ci); err != nil {
 		fmt.Fprintln(os.Stderr, "changedtests:", err)
 		os.Exit(1)
 	}
 }
 
-func run(base string, direct bool) error {
+func run(base string, direct, ci bool) error {
 	mergeBase, err := git("merge-base", base, "HEAD")
 	if err != nil {
 		return err
@@ -57,7 +58,34 @@ func run(base string, direct bool) error {
 	for _, path := range strings.Fields(untracked) {
 		changed[path] = wholeFile
 	}
-	for _, pkg := range selectTests(changed, os.ReadFile, listTestFiles, direct) {
+	selected := selectTests(changed, os.ReadFile, listTestFiles, direct)
+	if ci {
+		names, err := trailerNames(os.Getenv("STRESS_PR_BODY"))
+		if err != nil {
+			return err
+		}
+		var available []testPackage
+		if len(names) > 0 {
+			tracked, err := git("ls-files", "--", "*_test.go")
+			if err != nil {
+				return err
+			}
+			all := map[string]lineSet{}
+			for _, path := range strings.Split(strings.TrimSpace(tracked), "\n") {
+				all[path] = wholeFile
+			}
+			available = selectTests(all, os.ReadFile, listTestFiles, true)
+		}
+		quarantine, err := os.ReadFile("scripts/quarantine.txt")
+		if err != nil {
+			return err
+		}
+		selected, err = ciSelection(selected, available, names, string(quarantine))
+		if err != nil {
+			return err
+		}
+	}
+	for _, pkg := range selected {
 		tags := strings.Join(pkg.Tags, ",")
 		if tags == "" {
 			tags = "-"
@@ -371,4 +399,82 @@ func implicitTag(tag string) bool {
 		return true
 	}
 	return strings.HasPrefix(tag, "go1.")
+}
+
+// trailerNames accepts data, never regular expressions or executable shell fragments.
+func trailerNames(body string) ([]string, error) {
+	var names []string
+	valid := regexp.MustCompile(`^Test[A-Z0-9_][A-Za-z0-9_]*$`)
+	for _, line := range strings.Split(body, "\n") {
+		value, ok := strings.CutPrefix(strings.TrimSpace(line), "Stress-Tests:")
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(strings.ReplaceAll(value, ",", " "))
+		if len(fields) == 0 {
+			return nil, fmt.Errorf("empty Stress-Tests trailer")
+		}
+		for _, name := range fields {
+			if !valid.MatchString(name) {
+				return nil, fmt.Errorf("invalid Stress-Tests name (expected an exact Go test name)")
+			}
+			if !slices.Contains(names, name) {
+				names = append(names, name)
+			}
+		}
+	}
+	return names, nil
+}
+
+// ciSelection unions explicit additions with changed tests, then removes quarantined package/test pairs.
+// The quarantine command in lint owns validation of the dated five-field format and issue labels.
+func ciSelection(changed, available []testPackage, names []string, quarantine string) ([]testPackage, error) {
+	selected := map[string]*testPackage{}
+	add := func(pkg testPackage, test string) {
+		key := pkg.Dir + "\t" + strings.Join(pkg.Tags, ",")
+		if selected[key] == nil {
+			selected[key] = &testPackage{Dir: pkg.Dir, Tags: pkg.Tags}
+		}
+		if !slices.Contains(selected[key].Tests, test) {
+			selected[key].Tests = append(selected[key].Tests, test)
+		}
+	}
+	for _, pkg := range changed {
+		for _, test := range pkg.Tests {
+			add(pkg, test)
+		}
+	}
+	for _, name := range names {
+		found := false
+		for _, pkg := range available {
+			if slices.Contains(pkg.Tests, name) {
+				add(pkg, name)
+				found = true
+			}
+		}
+		if !found {
+			return nil, fmt.Errorf("Stress-Tests: no existing test %s", name)
+		}
+	}
+	skipped := map[string]bool{}
+	for _, line := range strings.Split(quarantine, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		if len(fields) != 5 {
+			return nil, fmt.Errorf("invalid quarantine entry: expected five fields")
+		}
+		skipped[fields[0]+"\t"+fields[1]] = true
+	}
+	var result []testPackage
+	for _, key := range slices.Sorted(maps.Keys(selected)) {
+		pkg := selected[key]
+		pkg.Tests = slices.DeleteFunc(pkg.Tests, func(test string) bool { return skipped[pkg.Dir+"\t"+test] })
+		slices.Sort(pkg.Tests)
+		if len(pkg.Tests) > 0 {
+			result = append(result, *pkg)
+		}
+	}
+	return result, nil
 }
