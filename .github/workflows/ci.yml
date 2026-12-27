@@ -192,7 +192,6 @@ jobs:
 
   select:
     permissions:
-      actions: read
       contents: read
       pull-requests: read
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -229,9 +228,6 @@ jobs:
           git fetch origin "refs/heads/$base:refs/remotes/origin/$base"
           echo "STRESS_BASE=origin/$base" >> "$GITHUB_ENV"
       - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
         run: |
           if [ -f "$RUNNER_TEMP/pr-body" ]; then STRESS_PR_BODY=$(cat "$RUNNER_TEMP/pr-body"); export STRESS_PR_BODY; fi
           if [ -n "$STRESS_DISPATCH_TESTS" ]; then
@@ -245,6 +241,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: stress-plan
+          overwrite: true
           path: ${{ runner.temp }}/stress-plan
 
   plan:
@@ -345,7 +342,7 @@ jobs:
       - uses: actions/upload-artifact@v7
         if: always()
         with:
-          name: stress-results-${{ matrix.backend }}-${{ matrix.chunk }}
+          name: stress-results-attempt-${{ github.run_attempt }}-${{ matrix.backend }}-${{ matrix.chunk }}
           overwrite: true
           path: ${{ env.STRESS_RESULTS }}
           if-no-files-found: error
@@ -368,8 +365,13 @@ jobs:
       - uses: actions/download-artifact@v8
         if: needs.select.result == 'success'
         with:
-          pattern: stress-*
+          pattern: stress-results-attempt-${{ github.run_attempt }}-*
           merge-multiple: true
+          path: ${{ runner.temp }}/stress
+      - uses: actions/download-artifact@v8
+        if: needs.select.result == 'success'
+        with:
+          name: stress-plan
           path: ${{ runner.temp }}/stress
       - name: verify both backend results
         if: needs.select.result == 'success'

@@ -42,7 +42,7 @@ func parsePlan(plan string) ([]test, error) {
 		if strings.TrimSpace(line) == "" {
 			continue
 		}
-		fields := strings.Split(line, "	")
+		fields := strings.Split(line, "\t")
 		if len(fields) != 3 || !packagePattern.MatchString(fields[0]) || !tagsPattern.MatchString(fields[1]) || !strings.HasPrefix(fields[2], "^(") || !strings.HasSuffix(fields[2], ")$") {
 			return nil, fmt.Errorf("invalid plan: %s", line)
 		}
@@ -70,7 +70,7 @@ func rounds(tags string) int {
 func formatChunk(selected map[test]int) string {
 	groups := map[string][]string{}
 	for t, count := range selected {
-		key := t.Package + "	" + t.Tags + "	" + strconv.Itoa(count)
+		key := t.Package + "\t" + t.Tags + "\t" + strconv.Itoa(count)
 		groups[key] = append(groups[key], t.Name)
 	}
 	keys := make([]string, 0, len(groups))
@@ -80,9 +80,9 @@ func formatChunk(selected map[test]int) string {
 	slices.Sort(keys)
 	var lines []string
 	for _, key := range keys {
-		fields := strings.Split(key, "	")
+		fields := strings.Split(key, "\t")
 		slices.Sort(groups[key])
-		lines = append(lines, fields[0]+"	"+fields[1]+"	^("+strings.Join(groups[key], "|")+")$	"+fields[2])
+		lines = append(lines, fields[0]+"\t"+fields[1]+"\t^("+strings.Join(groups[key], "|")+")$\t"+fields[2])
 	}
 	return strings.Join(lines, "\n")
 }
@@ -99,7 +99,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 			}
 			return 1
 		}
-		return strings.Compare(a.Package+"	"+a.Tags+"	"+a.Name, b.Package+"	"+b.Tags+"	"+b.Name)
+		return strings.Compare(a.Package+"\t"+a.Tags+"\t"+a.Name, b.Package+"\t"+b.Tags+"\t"+b.Name)
 	})
 	if len(selected) == 0 {
 		return matrix{Include: []job{}}, nil
@@ -246,7 +246,7 @@ func readResults(directory string) ([]result, error) {
 			if !strings.HasPrefix(filepath.Base(path), "results-"+r.Backend+"-") {
 				return fmt.Errorf("result backend disagrees with filename: %s", filepath.Base(path))
 			}
-			key := r.Package + "	" + r.Name
+			key := r.Package + "\t" + r.Name
 			if seen[key] {
 				return fmt.Errorf("duplicate test result in chunk: %s %s", r.Package, r.Name)
 			}
@@ -305,7 +305,7 @@ func run(args []string) error {
 		if err != nil || count < 1 {
 			return errors.New("invalid round count")
 		}
-		rows, err := record(string(data), strings.Join(args[2:5], "	"), args[7], count)
+		rows, err := record(string(data), strings.Join(args[2:5], "\t"), args[7], count)
 		if err != nil {
 			return err
 		}

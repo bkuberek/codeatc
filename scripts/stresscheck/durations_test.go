@@ -1,6 +1,11 @@
 package main
 
 import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,7 +16,7 @@ func TestRunArtifactSuppliesUnmeasuredTest(t *testing.T) {
 	t.Setenv("GH_REPO", "")
 	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}}
 	path := filepath.Join(t.TempDir(), "go-test.json")
-	if err := os.WriteFile(path, []byte(`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":12}`), 0600); err != nil {
+	if err := os.WriteFile(path, []byte(`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":12}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("STRESS_DURATION_FILES", path+"\n"+path+"-missing")
@@ -35,7 +40,7 @@ func TestPlanLeavesRuntimeMargin(t *testing.T) {
 
 func TestMeasuredDurations(t *testing.T) {
 	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}}
-	data := []byte(`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":2.1}`)
+	data := []byte(`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":2.1}`)
 	got, err := parseDurations(data, selected)
 	if err != nil || got[selected[0]] != 4 {
 		t.Fatalf("durations %v: %v", got, err)
@@ -46,10 +51,10 @@ func TestMeasuredDurations(t *testing.T) {
 		}
 	}
 	for _, input := range []string{
-		`{"Action":"skip","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":2}`,
-		`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestUnknown","Elapsed":2}`,
-		`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":-2}`,
-		`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":999999}`,
+		`{"Action":"skip","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":2}`,
+		`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestUnknown","Elapsed":2}`,
+		`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":-2}`,
+		`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":999999}`,
 	} {
 		got, err := parseDurations([]byte(input), selected)
 		if err != nil || len(got) != 0 {
@@ -81,5 +86,83 @@ func TestArtifactDurationNames(t *testing.T) {
 		if len(match) != 6 || match[5] != "2" {
 			t.Fatalf("invalid capture: %v", match)
 		}
+	}
+}
+
+func TestMainDurationRunValidation(t *testing.T) {
+	t.Setenv("GH_REPO", "example/repo")
+	original := durationAPI
+	t.Cleanup(func() { durationAPI = original })
+	for _, response := range []string{`{`, `{"workflow_runs":[]}`, `{"workflow_runs":[{"id":1,"run_attempt":1,"event":"pull_request","head_branch":"main","conclusion":"success"}]}`} {
+		durationAPI = func(context.Context, string) ([]byte, error) { return []byte(response), nil }
+		if got := mainDurations([]test{{".", "", "TestAlpha"}}); len(got) != 0 {
+			t.Fatalf("accepted invalid run: %v", got)
+		}
+	}
+}
+
+func TestMainDurationArtifacts(t *testing.T) {
+	t.Setenv("GH_REPO", "example/repo")
+	original := durationAPI
+	t.Cleanup(func() { durationAPI = original })
+	for _, tc := range []struct {
+		name    string
+		attempt int
+		expired bool
+		size    int64
+		member  string
+		want    int
+	}{
+		{"valid", 2, false, 100, "go-test.json", 3},
+		{"wrong attempt", 1, false, 100, "go-test.json", 0},
+		{"expired", 2, true, 100, "go-test.json", 0},
+		{"oversized", 2, false, durationLimit + 1, "go-test.json", 0},
+		{"negative size", 2, false, -1, "go-test.json", 0},
+		{"nested", 2, false, 100, "nested/go-test.json", 0},
+		{"traversal", 2, false, 100, "../go-test.json", 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			writer := zip.NewWriter(&buffer)
+			for _, member := range []string{tc.member, "decoy.json"} {
+				f, err := writer.Create(member)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err = io.WriteString(f, `{"Action":"pass","Package":"github.com/bkuberek/codeatc","Test":"TestAlpha","Elapsed":2}`); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := writer.Close(); err != nil {
+				t.Fatal(err)
+			}
+			calls := 0
+			durationAPI = func(_ context.Context, path string) ([]byte, error) {
+				calls++
+				switch calls {
+				case 1:
+					return []byte(`{"workflow_runs":[{"id":7,"run_attempt":2,"event":"push","head_branch":"main","conclusion":"success"}]}`), nil
+				case 2:
+					return []byte(fmt.Sprintf(`{"artifacts":[{"id":8,"name":"go-test-json-unit-none-attempt-%d","expired":%t,"size_in_bytes":%d}]}`, tc.attempt, tc.expired, tc.size)), nil
+				case 3:
+					return buffer.Bytes(), nil
+				default:
+					t.Fatalf("unexpected API request %s", path)
+					return nil, nil
+				}
+			}
+			item := test{".", "", "TestAlpha"}
+			if got := mainDurations([]test{item})[item]; got != tc.want {
+				t.Fatalf("got %d want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestDurationPackageIdentity(t *testing.T) {
+	item := test{"./internal/alpha", "", "TestAlpha"}
+	values, err := parseDurations([]byte(`{"Action":"pass","Package":"example/repo/internal/alpha","Test":"TestAlpha","Elapsed":2}`), []test{item})
+	if err != nil || len(values) != 0 {
+		t.Fatalf("accepted other module: %v %v", values, err)
 	}
 }

@@ -30,15 +30,18 @@ func (b *boundedOutput) Write(p []byte) (int, error) {
 	}
 	return b.Buffer.Write(p)
 }
-func durationAPI(ctx context.Context, path string) ([]byte, error) {
+
+var durationAPI = func(ctx context.Context, path string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, "gh", "api", path)
 	var out boundedOutput
 	cmd.Stdout = &out
 	if err := cmd.Run(); err != nil {
+		fmt.Fprintln(os.Stderr, "stress: duration API request failed")
 		return nil, err
 	}
 	return out.Bytes(), nil
 }
+
 func parseDurations(data []byte, selected []test) (map[test]int, error) {
 	result := map[test]int{}
 	scanner := bufio.NewScanner(bytes.NewReader(data))
@@ -49,13 +52,14 @@ func parseDurations(data []byte, selected []test) (map[test]int, error) {
 			Elapsed               float64
 		}
 		if err := json.Unmarshal(scanner.Bytes(), &e); err != nil {
+			fmt.Fprintln(os.Stderr, "stress: invalid duration report JSON")
 			return nil, err
 		}
 		if e.Action != "pass" || e.Elapsed <= 0 || e.Elapsed > 1320 || math.IsNaN(e.Elapsed) || math.IsInf(e.Elapsed, 0) {
 			continue
 		}
 		for _, t := range selected {
-			if e.Test == t.Name && strings.HasSuffix(e.Package, "/"+strings.TrimPrefix(t.Package, "./")) {
+			if e.Test == t.Name && e.Package == "github.com/bkuberek/codeatc"+strings.TrimPrefix(t.Package, ".") {
 				result[t] = max(result[t], int(math.Ceil(e.Elapsed*1.5)))
 			}
 		}
@@ -81,6 +85,7 @@ func runDurations(selected []test) map[test]int {
 		}
 		f, err := os.Open(path)
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 			continue
 		}
 		data, err := io.ReadAll(io.LimitReader(f, durationLimit+1))
@@ -90,6 +95,7 @@ func runDurations(selected []test) map[test]int {
 		}
 		values, err := parseDurations(data, selected)
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 			continue
 		}
 		for t, v := range values {
@@ -110,6 +116,7 @@ func mainDurations(selected []test) map[test]int {
 	defer cancel()
 	data, err := durationAPI(ctx, "repos/"+repo+"/actions/workflows/ci.yml/runs?event=push&branch=main&status=success&per_page=1")
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 		return result
 	}
 	// Explicit wire fields keep verification independent of the API's query filters.
@@ -123,14 +130,16 @@ func mainDurations(selected []test) map[test]int {
 		} `json:"workflow_runs"`
 	}
 	if json.Unmarshal(data, &wire) != nil || len(wire.Runs) != 1 {
+		fmt.Fprintln(os.Stderr, "stress: invalid duration run response")
 		return result
 	}
 	run := wire.Runs[0]
-	if run.ID <= 0 || run.Event != "push" || run.Branch != "main" || run.Conclusion != "success" {
+	if run.Attempt <= 0 || run.ID <= 0 || run.Event != "push" || run.Branch != "main" || run.Conclusion != "success" {
 		return result
 	}
 	data, err = durationAPI(ctx, fmt.Sprintf("repos/%s/actions/runs/%d/artifacts?per_page=100", repo, run.ID))
 	if err != nil {
+		fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 		return result
 	}
 	var artifacts struct {
@@ -142,6 +151,7 @@ func mainDurations(selected []test) map[test]int {
 		}
 	}
 	if json.Unmarshal(data, &artifacts) != nil {
+		fmt.Fprintln(os.Stderr, "stress: invalid duration artifact response")
 		return result
 	}
 	for _, a := range artifacts.Artifacts {
@@ -151,10 +161,12 @@ func mainDurations(selected []test) map[test]int {
 		}
 		data, err = durationAPI(ctx, fmt.Sprintf("repos/%s/actions/artifacts/%d/zip", repo, a.ID))
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 			continue
 		}
 		archive, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 		if err != nil {
+			fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 			continue
 		}
 		for _, f := range archive.File {
@@ -163,6 +175,7 @@ func mainDurations(selected []test) map[test]int {
 			}
 			reader, err := f.Open()
 			if err != nil {
+				fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 				continue
 			}
 			stream, err := io.ReadAll(io.LimitReader(reader, durationLimit+1))
@@ -172,6 +185,7 @@ func mainDurations(selected []test) map[test]int {
 			}
 			values, err := parseDurations(stream, selected)
 			if err != nil {
+				fmt.Fprintln(os.Stderr, "stress: duration source unavailable or invalid")
 				continue
 			}
 			for t, v := range values {

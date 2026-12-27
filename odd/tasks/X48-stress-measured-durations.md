@@ -19,3 +19,11 @@ Bound API responses and decompressed reports to 64 MiB, bound lines to 1 MiB, ac
 Keep selection early and plan only after the Go and browser jobs publish their reports. Tests without main measurements use this run's reports, with the same bounds and safety factor; main remains authoritative. Missing measurements in both sources retain defaults. Target 1100 estimated seconds per chunk, leaving margin within the unchanged 1320-second runtime deadline. Estimates cannot bypass the deadline or repetition verification.
 
 The package race tests cover a current-run artifact for an unmeasured browser test and splitting a 1220-second estimate below the new target. CI proof dispatch results and planned versus actual durations are reported to the coordinator.
+
+## Review fixes
+
+Scope stress result artifact names and downloads to the workflow attempt so a replanned full rerun cannot count stale chunks. Overwrite the selection artifact on reruns. Remove Actions read permission and planning token variables from selection. Match duration reports against the exact module package, including the root package, and emit bounded, token-free diagnostics for unavailable or malformed duration sources. Restore escaped tabs in string literals and document the conservative default's four-chunk limit.
+
+Fake API tests cover run wire validation, attempt, expiry and size filters, exact ZIP report member selection with decoys, and module identity. The new tests use in-memory data without processes or timing waits.
+
+Validation: `go test -race ./scripts/...`, `actionlint`, and `make lint` passed; the final duration parser changes also passed the stresscheck package race tests. Hygiene passed before commit and is repeated after commit. The initial scripts run failed because a temporary HOME selected a mise shim; rerunning with the installed shellcheck binary passed.
