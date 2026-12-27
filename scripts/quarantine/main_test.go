@@ -255,7 +255,7 @@ func TestWorkflowKeepsQuarantineNonRequiredAndLedgerRecognizesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := string(data)
-	for _, want := range []string{"needs: [go, browser, stress]", "name: quarantine (${{ matrix.backend }})", "go-test-json-quarantine-${{ matrix.backend }}-attempt-", "go run ./scripts/quarantine check --labels"} {
+	for _, want := range []string{"needs: [go, browser, select, stress]", "name: quarantine (${{ matrix.backend }})", "go-test-json-quarantine-${{ matrix.backend }}-attempt-", "go run ./scripts/quarantine check --labels"} {
 		if !strings.Contains(ci, want) {
 			t.Fatalf("workflow missing %q", want)
 		}
