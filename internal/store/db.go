@@ -358,3 +358,21 @@ func queryAll[T any](ctx context.Context, db dbtx, query string, args ...any) ([
 	v, err := collect(rs, scanStruct[T])
 	return v, mapErr(err)
 }
+
+// writeOne scans a standalone mutation before releasing SQLite writer admission.
+func writeOne[T any](ctx context.Context, q *Queries, query string, args ...any) (out T, err error) {
+	err = q.serialized(ctx, func() error {
+		out, err = queryOne[T](ctx, q.db, query, args...)
+		return err
+	})
+	return out, err
+}
+
+// writeAll drains a mutation's returned rows while it owns writer admission.
+func writeAll[T any](ctx context.Context, q *Queries, query string, args ...any) (out []T, err error) {
+	err = q.serialized(ctx, func() error {
+		out, err = queryAll[T](ctx, q.db, query, args...)
+		return err
+	})
+	return out, err
+}

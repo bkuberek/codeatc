@@ -577,7 +577,7 @@ WHERE id = $1 RETURNING `+machineCols, machineID, now, nullJSON(m.LastReport), m
 // SetCapacityAvailable applies a machine.availability_changed fact.
 func (q *Queries) SetCapacityAvailable(ctx context.Context, machineID string, available bool) error {
 	// An unchanged value writes nothing.
-	tag, err := q.db.Exec(ctx,
+	tag, err := q.exec(ctx,
 		"UPDATE machines SET capacity_available = $2, updated_at = $3 WHERE id = $1 AND capacity_available IS DISTINCT FROM $2",
 		machineID, available, q.nowMs())
 	if err != nil {
@@ -654,7 +654,7 @@ func (s *Store) MarkUnreachable(ctx context.Context, staleAfter time.Duration) (
 		for _, id := range stale {
 			value, _ := s.beats.Load(id)
 			beat := value.(heartbeatState)
-			tag, err := q.db.Exec(ctx, `
+			tag, err := q.exec(ctx, `
 UPDATE machines SET reachable = false, updated_at = $2, last_beat_at = $3, last_report = $4, reported_at = $5
 WHERE id = $1 AND reachable AND revoked_at IS NULL AND (last_beat_at IS NULL OR last_beat_at < $6)`,
 				id, now, beat.at, nullJSON(beat.report), beat.reportedAt, cutoff)
@@ -795,9 +795,15 @@ func (q *Queries) BumpDesiredRev(ctx context.Context, machineID string) (int64, 
 
 func (q *Queries) bumpDesiredRev(ctx context.Context, machineID string) (int64, error) {
 	var rev int64
-	err := q.db.QueryRow(ctx,
-		"UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $2 WHERE id = $1 RETURNING desired_rev",
-		machineID, q.nowMs()).Scan(&rev)
+	err := q.serialized(ctx, func() error {
+		err := q.db.QueryRow(ctx,
+			"UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $2 WHERE id = $1 RETURNING desired_rev",
+			machineID, q.nowMs()).Scan(&rev)
+		if err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, fmt.Errorf("store: bump desired rev: %w", mapErr(err))
 	}
@@ -808,7 +814,10 @@ func (q *Queries) bumpDesiredRev(ctx context.Context, machineID string) (int64, 
 // touching a machine; relays, which live in memory, use it.
 func (q *Queries) NextDesiredRev(ctx context.Context) (int64, error) {
 	var rev int64
-	if err := q.db.QueryRow(ctx, "SELECT nextval('desired_rev_seq')").Scan(&rev); err != nil {
+	err := q.serialized(ctx, func() error {
+		return q.db.QueryRow(ctx, "SELECT nextval('desired_rev_seq')").Scan(&rev)
+	})
+	if err != nil {
 		return 0, fmt.Errorf("store: next desired rev: %w", mapErr(err))
 	}
 	return rev, nil
@@ -818,9 +827,15 @@ func (q *Queries) NextDesiredRev(ctx context.Context) (int64, error) {
 // event sequences to through and returns the stored value. It never lowers it.
 func (q *Queries) AdvanceEventsHighWater(ctx context.Context, machineID string, through int64) (int64, error) {
 	var hw int64
-	err := q.db.QueryRow(ctx, `
+	err := q.serialized(ctx, func() error {
+		err := q.db.QueryRow(ctx, `
 UPDATE machines SET events_high_water = greatest(events_high_water, $2) WHERE id = $1 RETURNING events_high_water`,
-		machineID, through).Scan(&hw)
+			machineID, through).Scan(&hw)
+		if err != nil {
+			return err
+		}
+		return nil
+	})
 	if err != nil {
 		return 0, fmt.Errorf("store: advance high water: %w", mapErr(err))
 	}

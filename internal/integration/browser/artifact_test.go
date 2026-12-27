@@ -219,7 +219,7 @@ type world struct {
 
 func newWorld(t *testing.T, extra ...console.Module) *world {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.New(t, store.WithIDGenerator(fixedIDs()))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -471,7 +471,7 @@ func (w *world) frameResults(ctx context.Context) map[string]outcome {
 			cancel()
 			if err == nil {
 				results := decode(t, raw)
-				if err := chromedp.Do(ctx, chromedp.Click(chromedp.CSS("#navigate"), chromedp.FromNode(nodes[0]))); err != nil {
+				if err := chromedp.Do(ctx, nativeButtonClick("#navigate", chromedp.FromNode(nodes[0]))); err != nil {
 					t.Fatal(err)
 				}
 				return results
@@ -496,7 +496,7 @@ func (w *world) readTarget(ctx context.Context, info *target.Info) map[string]ou
 		w.t.Fatalf("read the frame's results: %v", err)
 	}
 	results := decode(w.t, raw)
-	if err := chromedp.Do(frame, chromedp.Click(chromedp.CSS("#navigate"))); err != nil {
+	if err := chromedp.Do(frame, nativeButtonClick("#navigate")); err != nil {
 		w.t.Fatal(err)
 	}
 	return results

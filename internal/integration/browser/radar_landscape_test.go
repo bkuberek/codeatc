@@ -3,10 +3,8 @@
 package browser
 
 import (
-	"errors"
 	"fmt"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
@@ -36,7 +34,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						}
 						p.navigate(url)
 						p.waitFor(`document.querySelector('` + toggle + `')`)
-						p.read(`document.querySelector('` + toggle + `').click(); 'ok'`)
+						p.read(`__browserClick(document.querySelector('` + toggle + `')); 'ok'`)
 						p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.fonts.status==='loaded'`)
 						p.read(`window.__landscapeRim=null; (()=>{const arc=CanvasRenderingContext2D.prototype.arc; CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(x===y && x>100 && r>100 && (!window.__landscapeRim || r>window.__landscapeRim.r))window.__landscapeRim={x,y,r};return arc.call(this,x,y,r,...rest);};})(); 'ok'`)
 						if fallback {
@@ -51,7 +49,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 							p.waitFor(`document.fullscreenElement===document.querySelector('.radar-max')`)
 						}
 						for _, details := range []bool{false, true} {
-							p.read(fmt.Sprintf(`(()=>{const b=document.querySelector('.radar-panel-toggle');if(b.getAttribute('aria-expanded')!==%q)b.click();document.querySelector('.radar-scope').focus();return 'ok';})()`, fmt.Sprint(details)))
+							p.read(fmt.Sprintf(`(()=>{const b=document.querySelector('.radar-panel-toggle');if(b.getAttribute('aria-expanded')!==%q)__browserClick(b);document.querySelector('.radar-scope').focus();return 'ok';})()`, fmt.Sprint(details)))
 							p.waitFor(fmt.Sprintf(`document.querySelector('.radar-panel').hidden===%t`, !details))
 							p.waitFor(controlsOnScope)
 							p.waitFor(`(() => {const rim=window.__landscapeRim,s=document.querySelector('.radar-scope').getBoundingClientRect(),c=document.querySelector('.radar-actions').getBoundingClientRect();if(!rim)return false;const x=s.left+rim.x,y=s.top+rim.y,dx=Math.max(c.left-x,0,x-c.right),dy=Math.max(c.top-y,0,y-c.bottom);return Math.hypot(dx,dy)-rim.r>=8;})()`)
@@ -78,7 +76,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						p.read(`document.querySelector('.radar-frame').style.padding='8px 24px 12px 20px'; dispatchEvent(new Event('resize')); 'ok'`)
 						p.waitFor(`(() => {const r=document.querySelector('.radar-scope').getBoundingClientRect();return r.left===20 && r.top===8 && r.height===370;})()`)
 						p.waitFor(controlsOnScope)
-						p.read(`document.querySelector('.radar-frame').style.padding=''; document.querySelector('.radar-full').click(); 'ok'`)
+						p.read(`document.querySelector('.radar-frame').style.padding=''; __browserClick(document.querySelector('.radar-full')); 'ok'`)
 						p.waitFor(`!document.querySelector('.radar-max')`)
 						if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(frame.width, frame.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
 							t.Fatal(err)
@@ -86,7 +84,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						if page == "work" && frame.width == 844 && scheme == "light" && !fallback {
 							p.enterRadarFullscreen(true)
 							p.waitFor(`document.fullscreenElement===document.querySelector('.radar-max')`)
-							p.read(`document.querySelector('.radar-full').click(); 'ok'`)
+							p.read(`__browserClick(document.querySelector('.radar-full')); 'ok'`)
 							p.waitFor(`!document.querySelector('.radar-max') && !document.fullscreenElement`)
 						}
 					}
@@ -106,42 +104,31 @@ func (p *terminalPage) enterRadarFullscreen(keyboard bool) {
 	// lift() replaces the frame with a placeholder before requestFullscreen
 	// settles. Treat that as started too, so a late success cannot be toggled off.
 	const started = `!!document.querySelector('.radar-max') || document.querySelector('.radar-frame')?.parentElement === document.body || !!document.fullscreenElement`
-	for attempt := 0; attempt < 2; attempt++ {
-		if p.read(`String(`+started+`)`) == "true" {
-			return
-		}
-		point, err := chromedp.Run(p.ctx, chromedp.PollFunction[struct{ X, Y float64 }](`(state) => {
-            const b = document.querySelector('.radar-full');
-            if (!b || b.disabled) { state.box = null; return false; }
-            const r = b.getBoundingClientRect(), box = [r.x, r.y, r.width, r.height];
-            const x = r.x + r.width/2, y = r.y + r.height/2;
-            const hit = document.elementFromPoint(x, y);
-            const same = state.button === b && state.box && box.every((v,i) => v === state.box[i]);
-            state.button = b; state.box = box;
-            state.stable = same ? state.stable + 1 : 0;
-            return state.stable >= 2 && r.width > 0 && r.height > 0 && hit && b.contains(hit) ? {X:x, Y:y} : false;
-        }`, chromedp.WithPollingArgs(map[string]any{}), chromedp.WithPollingTimeout(20*time.Second)))
-		if err != nil {
-			p.t.Fatalf("waiting for stable, hittable Full screen button: %v", err)
-		}
-		if keyboard {
-			err = chromedp.Do(p.ctx, chromedp.Focus(`.radar-full`), chromedp.KeyEvent(kb.Enter))
-		} else {
-			err = chromedp.Do(p.ctx, chromedp.MouseClickXY(point.X, point.Y))
-		}
-		if err != nil {
-			p.t.Fatal(err)
-		}
-		// Retry only a missed activation, never a rejected native-fullscreen
-		// request: the caller retains the native and fallback assertions.
-		_, err = chromedp.Run(p.ctx, chromedp.Poll[bool](started, chromedp.WithPollingTimeout(time.Second)))
-		if err == nil {
-			return
-		}
-		if !errors.Is(err, chromedp.ErrPollingTimeout) {
-			p.t.Fatal(err)
-		}
-		p.t.Logf("Full screen input attempt %d did not start entry", attempt+1)
+	if p.read(`String(`+started+`)`) == "true" {
+		return
 	}
-	p.t.Fatal("Full screen did not start after two trusted input attempts")
+	p.read(`String(window.__fullscreenProbe = {})`)
+	p.waitFor(`(() => {
+  const state = window.__fullscreenProbe, b = document.querySelector('.radar-full');
+  if (!b || b.disabled) { state.box = null; return false; }
+  const r = b.getBoundingClientRect(), box = [r.x, r.y, r.width, r.height];
+  const x = r.x+r.width/2, y = r.y+r.height/2, hit = document.elementFromPoint(x,y);
+  const same = state.button === b && state.box && box.every((v,i) => v === state.box[i]);
+  state.button = b; state.box = box; state.stable = same ? state.stable+1 : 0;
+  state.point = {X:x,Y:y};
+  return state.stable >= 2 && r.width > 0 && r.height > 0 && hit && b.contains(hit);
+ })()`)
+	point, err := chromedp.Run(p.ctx, evaluate[struct{ X, Y float64 }](`window.__fullscreenProbe.point`))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	if keyboard {
+		err = chromedp.Do(p.ctx, chromedp.Focus(`.radar-full`), chromedp.KeyEvent(kb.Enter))
+	} else {
+		err = chromedp.Do(p.ctx, nativeButtonClickAt(point.X, point.Y))
+	}
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.waitFor(started)
 }

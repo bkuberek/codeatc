@@ -112,6 +112,18 @@ func (s *Store) embeddedMigrations() ([]migration, error) {
 }
 
 func (s *Store) migrate(ctx context.Context, migs []migration) error {
+	admitted := false
+	err := s.serialized(ctx, func() error {
+		admitted = true
+		return s.migrateAdmitted(ctx, migs)
+	})
+	if err != nil && !admitted {
+		return fmt.Errorf("store: migrate: acquire connection: %w", err)
+	}
+	return err
+}
+
+func (s *Store) migrateAdmitted(ctx context.Context, migs []migration) error {
 	raw, err := s.pool.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("store: migrate: acquire connection: %w", err)

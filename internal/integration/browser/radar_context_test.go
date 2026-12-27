@@ -57,14 +57,14 @@ func TestRadarContextAndActions(t *testing.T) {
 				p.prefix = "radar-context-" + size + "-" + scheme
 				p.navigate(w.base + "/#/")
 				p.waitFor(`document.querySelector('[data-view="radar"]')`)
-				p.read(`String(document.querySelector('[data-view="radar"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-view="radar"]')))`)
 				p.waitFor(`document.querySelector('.radar-options')?.textContent.includes('context 80%')`)
 				p.read(`(()=>{window.clearInputAPI=LabAPI.clearInput;delete LabAPI.clearInput;return 'ok';})()`)
 				selectItem := func(id string) {
 					t.Helper()
-					p.read(`String(document.querySelector('.radar-item[data-blip="` + id + `"]').click())`)
+					p.read(`String(__browserClick(document.querySelector('.radar-item[data-blip="` + id + `"]')))`)
 					p.waitFor(`document.querySelector('.radar-card:not(.hidden)')`)
-					p.read(`(()=>{const toggle=document.querySelector('.radar-panel-toggle');if(toggle.getAttribute('aria-expanded')==='false')toggle.click();return 'ok';})()`)
+					p.read(`(()=>{const toggle=document.querySelector('.radar-panel-toggle');if(toggle.getAttribute('aria-expanded')==='false')__browserClick(toggle);return 'ok';})()`)
 				}
 				selectItem(idle.LaneID)
 				p.waitFor(`document.querySelector('.radar-card').textContent.includes('80%')`)
@@ -103,7 +103,7 @@ func TestRadarContextAndActions(t *testing.T) {
 					p.waitFor(`!document.querySelector('dialog.modal')`)
 					selectItem(id)
 					p.waitFor(`document.querySelector('.radar-card [aria-label="Clear input"] svg')`)
-					p.read(`String(document.querySelector('.radar-card [aria-label="Clear input"]').click())`)
+					p.read(`String(__browserClick(document.querySelector('.radar-card [aria-label="Clear input"]')))`)
 					p.waitFor(`document.querySelector('` + clearDialog + `')`)
 				}
 				submitClear := func() {

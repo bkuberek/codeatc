@@ -358,14 +358,6 @@ type fsProbe interface {
 // systemProbe asks the operating system.
 type systemProbe struct{}
 
-func (systemProbe) Device(path string) (uint64, error) {
-	var st syscall.Stat_t
-	if err := syscall.Stat(path, &st); err != nil {
-		return 0, fmt.Errorf("stat %s: %w", path, err)
-	}
-	return uint64(st.Dev), nil //nolint:unconvert // int32 on macOS, uint64 on Linux
-}
-
 func (systemProbe) Space(path string) (free, total int64, err error) {
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(path, &fs); err != nil {

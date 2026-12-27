@@ -115,7 +115,7 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 		if err != nil {
 			return false, err
 		}
-		_, err = q.db.Exec(ctx, "UPDATE idle_worker_watches SET notice_id = $2 WHERE lane_id = $1", s.LaneID, notice.ID)
+		_, err = q.exec(ctx, "UPDATE idle_worker_watches SET notice_id = $2 WHERE lane_id = $1", s.LaneID, notice.ID)
 		return true, err
 	}
 	notice, err := q.GetMessage(ctx, *w.NoticeID)
@@ -130,11 +130,11 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 		return false, err
 	}
 	if answered.Answered {
-		_, err = q.db.Exec(ctx, "UPDATE idle_worker_watches SET idle_since = $2, notice_id = NULL, grace_since = NULL WHERE lane_id = $1", s.LaneID, q.nowMs())
+		_, err = q.exec(ctx, "UPDATE idle_worker_watches SET idle_since = $2, notice_id = NULL, grace_since = NULL WHERE lane_id = $1", s.LaneID, q.nowMs())
 		return false, err
 	}
 	if notice.State == MsgRefused || notice.State == MsgExpired {
-		_, err = q.db.Exec(ctx, "UPDATE idle_worker_watches SET idle_since = $2, notice_id = NULL, grace_since = NULL WHERE lane_id = $1", s.LaneID, q.nowMs())
+		_, err = q.exec(ctx, "UPDATE idle_worker_watches SET idle_since = $2, notice_id = NULL, grace_since = NULL WHERE lane_id = $1", s.LaneID, q.nowMs())
 		return false, err
 	}
 	// A queued, refused, expired, or undeliverable warning cannot authorize a stop.
@@ -142,7 +142,7 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 		return false, nil
 	}
 	if w.GraceSince == nil {
-		_, err := q.db.Exec(ctx, "UPDATE idle_worker_watches SET grace_since = $2 WHERE lane_id = $1", s.LaneID, q.nowMs())
+		_, err := q.exec(ctx, "UPDATE idle_worker_watches SET grace_since = $2 WHERE lane_id = $1", s.LaneID, q.nowMs())
 		return false, err
 	}
 	if q.nowMs()-*w.GraceSince < IdleWorkerGrace.Milliseconds() {
@@ -159,7 +159,7 @@ func (q *Queries) superviseIdleWorker(ctx context.Context, p Project, s Session,
 			return false, err
 		}
 	}
-	_, err = q.db.Exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id = $1", s.LaneID)
+	_, err = q.exec(ctx, "DELETE FROM idle_worker_watches WHERE lane_id = $1", s.LaneID)
 	return changed, err
 }
 

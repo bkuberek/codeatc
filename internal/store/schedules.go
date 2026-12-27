@@ -285,7 +285,7 @@ func (q *Queries) InsertScheduleRuns(ctx context.Context, runs []ScheduleRun) er
 		args = append(args, r.ID, r.ScheduleID, r.Trigger, r.DueAt, r.FiredAt, r.Outcome, r.Reason, r.Detail, r.LaneID,
 			r.LaunchID, r.MessageIDs)
 	}
-	tag, err := q.db.Exec(ctx, `
+	tag, err := q.exec(ctx, `
 INSERT INTO schedule_runs (`+scheduleRunCols+`) VALUES `+values.String()+`
 ON CONFLICT (schedule_id, trigger, due_at) DO NOTHING`, args...)
 	if err != nil {
@@ -324,7 +324,7 @@ WHERE schedule_id = $1 AND (due_at, id) < ($3, $4) ORDER BY due_at DESC, id DESC
 // AdvanceSchedule records a firing on its locked row: the next slot (nil when there is none), and the latest slot
 // with its outcome.
 func (q *Queries) AdvanceSchedule(ctx context.Context, id string, next *int64, lastRunAt int64, lastOutcome string) error {
-	if _, err := q.db.Exec(ctx, `
+	if _, err := q.exec(ctx, `
 UPDATE schedules SET next_run_at = $2, last_run_at = $3, last_outcome = $4, updated_at = $5 WHERE id = $1`,
 		id, next, lastRunAt, lastOutcome, q.nowMs()); err != nil {
 		return fmt.Errorf("store: advance schedule: %w", mapErr(err))
@@ -345,7 +345,7 @@ func (q *Queries) CronSchedulesRunning(ctx context.Context) ([]Schedule, error) 
 
 // SetScheduleNext sets next_run_at alone: the settings hook's recomputation in a new zone.
 func (q *Queries) SetScheduleNext(ctx context.Context, id string, next *int64) error {
-	if _, err := q.db.Exec(ctx, "UPDATE schedules SET next_run_at = $2, updated_at = $3 WHERE id = $1 AND NOT paused",
+	if _, err := q.exec(ctx, "UPDATE schedules SET next_run_at = $2, updated_at = $3 WHERE id = $1 AND NOT paused",
 		id, next, q.nowMs()); err != nil {
 		return fmt.Errorf("store: set schedule next run: %w", mapErr(err))
 	}

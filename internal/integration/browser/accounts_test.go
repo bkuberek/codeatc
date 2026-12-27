@@ -170,28 +170,19 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 				defer cancel()
 				read := func(js string) string {
 					t.Helper()
-					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					out, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatalf("%s: %v", js, err)
 					}
 					return out
 				}
-				waitFor := func(js string) {
-					t.Helper()
-					deadline := time.Now().Add(30 * time.Second)
-					for read(`String(Boolean(`+js+`))`) != "true" {
-						if time.Now().After(deadline) {
-							t.Fatalf("waiting for %s; the dialog: %q; atcd: %s", js, read(`(document.querySelector('dialog.login-dialog') || {}).innerText || 'none'`), atcdLog.String())
-						}
-						time.Sleep(50 * time.Millisecond)
-					}
-				}
+				waitFor := bindPoll(ctx, t)
 				// click presses a control of the dialog once its animations ended, so a trusted click lands where the
 				// control stays.
 				click := func(sel string) {
 					t.Helper()
 					waitFor(`(d => d && d.getAnimations({subtree: true}).every(a => a.playState !== 'running') && document.querySelector('` + sel + `'))(document.querySelector('dialog.login-dialog'))`)
-					if err := chromedp.Do(ctx, chromedp.Click(sel)); err != nil {
+					if err := chromedp.Do(ctx, clickButton(sel)); err != nil {
 						t.Fatal(err)
 					}
 				}
@@ -254,7 +245,7 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 				read(`(() => { window.scrollTo(0, 0); return 'ok' })()`)
 
 				// Confirm: the warning names the session that uses Claude Code on beta.
-				if err := chromedp.Do(ctx, chromedp.Click(claude+` button[data-provider]`)); err != nil {
+				if err := chromedp.Do(ctx, clickButton(claude+` button[data-provider]`)); err != nil {
 					t.Fatal(err)
 				}
 				waitFor(`document.querySelector('dialog.login-dialog[open] #login-method')`)
@@ -324,7 +315,7 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 				waitFor(`(document.querySelector('` + claude + ` .account-login') || {}).textContent === 'Sign-in: Claude Code on beta is signed in.'`)
 
 				// Codex shows its device code; Cancel stops the CLI.
-				if err := chromedp.Do(ctx, chromedp.Click(codex+` button[data-provider]`)); err != nil {
+				if err := chromedp.Do(ctx, clickButton(codex+` button[data-provider]`)); err != nil {
 					t.Fatal(err)
 				}
 				click(`dialog.login-dialog[open] .actions .btn.primary`)

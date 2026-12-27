@@ -43,7 +43,7 @@ func (q *Queries) PutProjectWork(ctx context.Context, w ProjectWork) (ProjectWor
 		w.ChangedAt = q.nowMs()
 	}
 	args := []any{w.ProjectID, w.MachineID, []byte(w.Summary), w.ErrorCode, w.ChangedAt}
-	out, err := queryOne[ProjectWork](ctx, q.db, `UPDATE project_work SET machine_id = $2, summary = $3, error_code = $4,
+	out, err := writeOne[ProjectWork](ctx, q, `UPDATE project_work SET machine_id = $2, summary = $3, error_code = $4,
   changed_at = $5 WHERE project_id = $1 AND (summary IS DISTINCT FROM $3::jsonb OR error_code IS DISTINCT FROM $4)
 RETURNING `+projectWorkCols, args...)
 	if err == nil {
@@ -52,7 +52,7 @@ RETURNING `+projectWorkCols, args...)
 	if !errors.Is(err, ErrNotFound) {
 		return ProjectWork{}, false, fmt.Errorf("store: put project work: %w", err)
 	}
-	out, err = queryOne[ProjectWork](ctx, q.db, `INSERT INTO project_work (project_id, machine_id, summary, error_code, changed_at)
+	out, err = writeOne[ProjectWork](ctx, q, `INSERT INTO project_work (project_id, machine_id, summary, error_code, changed_at)
 VALUES ($1, $2, $3, $4, $5) ON CONFLICT (project_id) DO NOTHING RETURNING `+projectWorkCols, args...)
 	switch {
 	case err == nil:

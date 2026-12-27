@@ -56,19 +56,13 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					body, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body.innerText`))
-					t.Fatalf("%v\n%s", err, body)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			// Fill the public typed form and send Test to the local fake destination only.
-			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Add destination').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Add destination'))`)
 			wait(`!!document.querySelector('.notification-editor') && !Array.from(document.querySelectorAll('.notification-editor label')).find(l=>l.textContent==='Include console link').querySelector('input').checked && document.querySelector('.notification-editor').textContent.includes('shares its hostname')`)
 			secret := make([]byte, 32)
 			if _, err := rand.Read(secret); err != nil {
@@ -76,7 +70,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			}
 			eval(fmt.Sprintf(`(()=>{const f=document.querySelector('.notification-editor');f.querySelector('[aria-label="Destination label"]').value='Example bridge';const p=f.querySelector('select');p.value='webhook';p.dispatchEvent(new Event('change'));f.querySelector('[aria-label="Destination URL"]').value=%q;f.querySelector('[aria-label="Signing secret"]').value=%q;Array.from(f.querySelectorAll('label')).find(l=>l.textContent.includes('Allow this host')).querySelector('input').checked=true;f.requestSubmit()})()`, fake.URL, base64.RawURLEncoding.EncodeToString(secret)))
 			wait(`Array.from(document.querySelectorAll('.notification-destination h3')).some(e=>e.textContent==='Example bridge')`)
-			eval(`document.querySelector('.notification-destination').scrollIntoView({block:'center'});Array.from(document.querySelectorAll('.notification-destination button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Test').click()`)
+			eval(`document.querySelector('.notification-destination').scrollIntoView({block:'center'});__browserClick(Array.from(document.querySelectorAll('.notification-destination button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Test'))`)
 			wait(`document.body.innerText.includes('Test accepted by provider')`)
 			if deliveries.Load() != 1 {
 				t.Fatalf("fake deliveries=%d", deliveries.Load())
@@ -118,7 +112,7 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
 			shot("settings", ".notifications")
 			shot("devices", ".notification-devices")
 			for _, provider := range []string{"pushover", "gotify", "matrix", "email"} {
-				eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Add destination').click()`)
+				eval(`__browserClick(Array.from(document.querySelectorAll('.notifications button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Add destination'))`)
 				eval(fmt.Sprintf(`(()=>{const f=document.querySelector('.notification-editor'),p=f.querySelector('select'); p.value=%q;p.dispatchEvent(new Event('change'));f.querySelector('[aria-label="Destination label"]').value='Example '+p.value;})()`, provider))
 				wait(`!!document.querySelector('.notification-editor [role="status"]') && document.documentElement.scrollWidth<=innerWidth+1 && Array.from(document.querySelectorAll('.notification-editor [hidden]')).every(e=>getComputedStyle(e).display==='none')`)
 				shot(provider+"-editor", ".notification-editor")
@@ -130,23 +124,23 @@ func TestNotificationsSettingsAndDevices(t *testing.T) {
                 f.requestSubmit()})()`, fake.URL, provider, provider, provider, provider))
 				wait(fmt.Sprintf(`!document.querySelector('.notification-editor') && Array.from(document.querySelectorAll('.notification-destination h3')).some(e=>e.textContent===%q)`, "Example "+provider))
 				if provider == "gotify" || provider == "matrix" {
-					eval(fmt.Sprintf(`(()=>{const article=Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q);article.scrollIntoView({block:'center'});Array.from(article.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Test').click()})()`, "Example "+provider))
+					eval(fmt.Sprintf(`(()=>{const article=Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q);article.scrollIntoView({block:'center'});__browserClick(Array.from(article.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Test'))})()`, "Example "+provider))
 					wait(fmt.Sprintf(`Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q).innerText.includes('Last result: accepted')`, "Example "+provider))
 				}
-				eval(fmt.Sprintf(`(()=>{const article=Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q);Array.from(article.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Edit').click()})()`, "Example "+provider))
+				eval(fmt.Sprintf(`(()=>{const article=Array.from(document.querySelectorAll('.notification-destination')).find(a=>a.querySelector('h3').textContent===%q);__browserClick(Array.from(article.querySelectorAll('button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Edit'))})()`, "Example "+provider))
 				wait(`Array.from(document.querySelectorAll('.notification-editor input[type="password"]')).every(i=>i.value==='')`)
-				eval(`Array.from(document.querySelectorAll('.notification-editor button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Cancel').click()`)
+				eval(`__browserClick(Array.from(document.querySelectorAll('.notification-editor button')).find(b=>(b.getAttribute('aria-label')||b.textContent)==='Cancel'))`)
 			}
 			shot("channels", ".notifications")
-			eval(`Array.from(document.querySelectorAll('.notification-device button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Revoke device').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.notification-device button')).find(b=>(b.getAttribute('aria-label') || b.textContent)==='Revoke device'))`)
 			wait(`document.body.innerText.includes('No devices registered.')`)
 			// Exercise recovery presentation and both confirmation outcomes without touching real services.
 			eval(`window.originalNotificationRequest=LabAPI.notificationRequest;window.resetCalls=0;window.confirmReset=false;window.confirm=()=>window.confirmReset;LabAPI.notificationRequest=function(method,suffix,body){if(suffix==='/reset'){if(body.confirm!==true)throw new Error('confirmation missing');window.resetCalls++;return Promise.resolve({})}return window.originalNotificationRequest(method,suffix,body).then(state=>{if(method==='GET'&&suffix==='')state.key_unavailable=window.resetCalls===0;return state})};var panel=document.querySelector('.notifications'),parent=panel.parentElement;panel.remove();LabNotifications.render(parent)`)
 			wait(`document.querySelector('.notifications [role="alert"]')?.textContent.includes('key_unavailable') && !document.querySelector('.notification-editor')`)
 			shot("key-unavailable", ".notifications")
-			eval(`Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Reset notifications').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Reset notifications'))`)
 			wait(`window.resetCalls===0 && document.querySelector('.notifications [role="alert"]')?.textContent.includes('key_unavailable')`)
-			eval(`window.confirmReset=true;Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Reset notifications').click()`)
+			eval(`window.confirmReset=true;__browserClick(Array.from(document.querySelectorAll('.notifications button')).find(b=>b.textContent==='Reset notifications'))`)
 			wait(`window.resetCalls===1 && !document.querySelector('.notifications [role="alert"]') && Array.from(document.querySelectorAll('.notifications button')).some(b=>(b.getAttribute('aria-label')||b.textContent)==='Add destination')`)
 
 		})

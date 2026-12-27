@@ -61,7 +61,7 @@ func newStatsWorld(t *testing.T) *statsWorld {
 func newMetricsWorld(t *testing.T, extra ...console.Module) *statsWorld {
 	t.Helper()
 	url := storetest.DatabaseURL(t)
-	st, err := store.Open(t.Context(), url, store.WithMaxConns(4))
+	st, err := store.Open(t.Context(), url, store.WithMaxConns(4), store.WithIDGenerator(fixedIDs()))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,7 +271,7 @@ func (w *statsWorld) seedStats(url string) {
 func (w *statsWorld) panelShot(ctx context.Context, name string) {
 	bars := func(v string) chromedp.Action[chromedp.Void] {
 		return chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-			_, err := chromedp.Evaluate[any](`document.querySelectorAll('.topbar, .nav, .tabbar').forEach(function (e) { e.style.visibility = '`+v+`'; })`)(ctx, t)
+			_, err := evaluate[any](`document.querySelectorAll('.topbar, .nav, .tabbar').forEach(function (e) { e.style.visibility = '`+v+`'; })`)(ctx, t)
 			return err
 		})
 	}
@@ -364,7 +364,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					chromedp.Sleep(1500*time.Millisecond)); err != nil {
 					t.Fatalf("%s page: %v", pg.name, err)
 				}
-				inView, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(function(){var r=document.querySelector('.stats-panel').getBoundingClientRect();return r.top < innerHeight;})()`))
+				inView, err := chromedp.Run(ctx, evaluate[bool](`(function(){var r=document.querySelector('.stats-panel').getBoundingClientRect();return r.top < innerHeight;})()`))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -386,7 +386,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					Blocks   []string `json:"blocks"`
 					Ranges   int      `json:"ranges"`
 				}
-				check, err := chromedp.Run(ctx, chromedp.Evaluate[checked](`(function(){
+				check, err := chromedp.Run(ctx, evaluate[checked](`(function(){
 					var se = document.scrollingElement;
 					return {
 						sideways: se.scrollWidth > se.clientWidth + 1,
@@ -416,7 +416,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 				if shots != "" {
 					// From the top, so the sticky bars sit where they belong; and without them for the panel's own shot.
 					if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-						_, err := chromedp.Evaluate[any](`window.scrollTo(0, 0)`)(ctx, t)
+						_, err := evaluate[any](`window.scrollTo(0, 0)`)(ctx, t)
 						return err
 					}), chromedp.Sleep(300*time.Millisecond)); err != nil {
 						t.Fatal(err)
@@ -437,7 +437,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 			mark := w.rec.count()
 			// A script's click: the sticky top bar may cover the button where the panel scrolled to.
 			if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
-				_, err := chromedp.Evaluate[any](`document.querySelector('.stats-ranges .tab[data-range="30d"]').click()`)(ctx, t)
+				_, err := evaluate[any](`__browserClick(document.querySelector('.stats-ranges .tab[data-range="30d"]'))`)(ctx, t)
 				return err
 			}),
 				chromedp.WaitVisible(chromedp.CSS(".stats-panel .stats-block table")), chromedp.Sleep(time.Second)); err != nil {

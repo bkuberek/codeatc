@@ -318,8 +318,8 @@ func TestATestServersPanesCarryTheTestRunMarker(t *testing.T) {
 	if !ok {
 		t.Skip("this platform's process source reads no environment")
 	}
-	// The pane process may still be in the middle of execve, whose environment reads empty until the new program's is
-	// in place: wait for a read that decides, never for a time.
+	// A pane may still be tmux's forked child, or in execve with an empty environment. Neither read decides:
+	// wait for the program's environment, never for a time.
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		test, err := marker.TestProcess(t.Context(), pane)

@@ -652,7 +652,7 @@ func (q *Queries) SetSetting(ctx context.Context, key string, value any, by stri
 	if err != nil {
 		return err
 	}
-	_, err = q.db.Exec(ctx, `
+	_, err = q.exec(ctx, `
 INSERT INTO console_settings (key, value, updated_at, updated_by) VALUES ($1, $2, $3, $4)
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = EXCLUDED.updated_at, updated_by = EXCLUDED.updated_by`,
 		key, b, q.nowMs(), by)

@@ -62,7 +62,7 @@ type filesWorld struct {
 
 func newFilesWorld(t *testing.T) *filesWorld {
 	t.Helper()
-	st := storetest.New(t)
+	st := storetest.New(t, store.WithIDGenerator(fixedIDs()))
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -339,7 +339,7 @@ func TestTheFilesTabInABrowser(t *testing.T) {
 			eval := func(js string) {
 				t.Helper()
 				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-					_, err := chromedp.Evaluate[any](js)(ctx, tg)
+					_, err := evaluate[any](js)(ctx, tg)
 					return err
 				})); err != nil {
 					t.Fatal(err)
@@ -347,7 +347,7 @@ func TestTheFilesTabInABrowser(t *testing.T) {
 			}
 			text := func(js string) string {
 				t.Helper()
-				s, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+				s, err := chromedp.Run(ctx, evaluate[string](js))
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -355,33 +355,11 @@ func TestTheFilesTabInABrowser(t *testing.T) {
 			}
 			wait := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
-					page, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
-					var paths []string
-					for _, r := range w.rec.since(0) {
-						if strings.Contains(r.Path, "/files") {
-							paths = append(paths, fmt.Sprintf("%s %s %d", r.Method, r.Path, r.Status))
-						}
-					}
-					mu.Lock()
-					t.Fatalf("waiting for %s: %v\npage: %s\nfiles requests: %q\nerrors: %q", sel, err, page, paths, errs)
-				}
+				checkPoll(ctx, t, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0 && getComputedStyle(document.querySelector(`+jsString(sel)+`)).visibility !== 'hidden'`)
 			}
 			settle := func() {
 				t.Helper()
-				for range 60 {
-					n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.getAnimations().filter(function (a) { return a.playState === 'running'; }).length`))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if n == 0 {
-						return
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
-				}
-				t.Fatal("animations kept running")
+				checkPoll(ctx, t, `document.getAnimations().every(a => a.playState !== "running" || a.effect?.getComputedTiming().iterations === Infinity)`)
 			}
 			shot := func(name string) {
 				t.Helper()
@@ -401,10 +379,8 @@ func TestTheFilesTabInABrowser(t *testing.T) {
 			// click waits for and activates the first element whose accessible name starts with name.
 			click := func(sel, name string) {
 				t.Helper()
-				js := fmt.Sprintf(`(function () { var el = Array.prototype.filter.call(document.querySelectorAll(%q), function (e) { return (e.getAttribute('aria-label') || e.textContent).trim().indexOf(%q) === 0; })[0]; if (!el) return 'missing'; el.scrollIntoView({block: 'center'}); el.click(); return 'ok'; })()`, sel, name)
-				waitCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(waitCtx, chromedp.Poll[chromedp.Void](`(`+js+`) === 'ok'`)); err != nil {
+				js := fmt.Sprintf(`(function () { var el = Array.prototype.filter.call(document.querySelectorAll(%q), function (e) { return (e.getAttribute('aria-label') || e.textContent).trim().indexOf(%q) === 0; })[0]; if (!el) return 'missing'; el.scrollIntoView({block: 'center'}); __browserClick(el); return 'ok'; })()`, sel, name)
+				if err := chromedp.Do(ctx, poll(`(`+js+`) === 'ok'`)); err != nil {
 					t.Fatalf("no %s named %q: %v", sel, name, err)
 				}
 			}
@@ -498,7 +474,7 @@ func TestTheFilesTabInABrowser(t *testing.T) {
 				t.Errorf("path links in the request = %s, want 2", n)
 			}
 			shot("request")
-			eval(`document.querySelector('.req-detail a.path-link').click()`)
+			eval(`__browserClick(document.querySelector('.req-detail a.path-link'))`)
 			wait("iframe.browse-frame")
 			if loc := text(`location.hash`); !strings.Contains(loc, "path=docs/design.html") {
 				t.Errorf("the request's link went to %s", loc)

@@ -42,25 +42,17 @@ func TestLinearTrackerSettings(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				poll, stop := context.WithTimeout(ctx, 15*time.Second)
-				defer stop()
-				if err := waitPredicate(poll, js, 15*time.Second); err != nil {
-					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`document.body.innerText`))
-					t.Fatalf("%s: %v; %s", js, err, text)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			wait(`!!document.querySelector('#settings-tracker [aria-label="Tracker"]')`)
 			eval(`var k=document.querySelector('#settings-tracker [aria-label="Tracker"]');k.value='linear';k.dispatchEvent(new Event('change',{bubbles:true}));`)
 			wait(`!document.querySelector('.tracker-linear').classList.contains('hidden')`)
 			eval(`function setLinear(label,value){let n=document.querySelector('[aria-label="'+label+'"]');n.value=value;n.dispatchEvent(new Event('input',{bubbles:true}));}setLinear('Linear team key','ENG');setLinear('Linear project UUID (optional)','00000000-0000-4000-8000-000000000001');setLinear('Linear key file on tracker machine','/srv/credentials/linear.toml');`)
 			wait(`!document.querySelector('.settings-save').classList.contains('hidden')`)
-			eval(`document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[aria-label="Tracker"]').value==='linear'`)
 			saved, err := w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil {

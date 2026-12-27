@@ -145,15 +145,10 @@ func TestANoticeOfTheConsoleTakesAReplyInTheInbox(t *testing.T) {
 					}), chromedp.Navigate(w.base+"/#/inbox")); err != nil {
 						t.Fatal(err)
 					}
-					wait := func(js string) {
-						t.Helper()
-						if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-							t.Fatalf("waiting for %s: %v", js, err)
-						}
-					}
+					wait := bindPoll(ctx, t)
 					eval := func(js string) {
 						t.Helper()
-						if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+						if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 							t.Fatalf("%s: %v", js, err)
 						}
 					}
@@ -193,14 +188,19 @@ func TestANoticeOfTheConsoleTakesAReplyInTheInbox(t *testing.T) {
 					eval(ended + `.scrollIntoView({block:'center',behavior:'instant'})`)
 					shot("inbox")
 
-					eval(ended + `.querySelector('footer button[aria-label="Reply"]').click()`)
+					if err := chromedp.Do(ctx, clickButton(`article.message:has(a[href="#/threads/`+w.ended.ID+`"]) footer button[aria-label="Reply"]`)); err != nil {
+						t.Fatal(err)
+					}
 					wait(`(()=>{const d=document.querySelector('dialog.modal[open]'); return !!d && d.querySelector('h2').textContent===` + jsQuoted("Reply to "+label) + ` &&
 					d.querySelector('blockquote.quote').textContent.startsWith('Worker ` + w.worker.Handle + ` (lane:` + w.worker.LaneID + `) on alpha ended without a stop request') &&
 					d.querySelector('p.note').textContent===` + jsQuoted(note+"This goes to "+label+" as a message from you, with the notice quoted above your text.") + ` &&
 					d.getBoundingClientRect().right<=innerWidth && d.querySelector('blockquote.quote').scrollWidth<=d.querySelector('blockquote.quote').clientWidth})()`)
 					shot("dialog")
 					eval(`(()=>{const d=document.querySelector('dialog.modal[open]'), area=d.querySelector('textarea'); area.value='Pick up its worktree and finish the branch.';
-					area.dispatchEvent(new Event('input',{bubbles:true})); d.querySelector('button[type="submit"]').click()})()`)
+					area.dispatchEvent(new Event('input',{bubbles:true}));})()`)
+					if err := chromedp.Do(ctx, clickButton(`dialog.modal[open] button[type="submit"]`)); err != nil {
+						t.Fatal(err)
+					}
 					wait(`!document.querySelector('dialog.modal[open]') && [...document.querySelectorAll('.toast')].some(n=>n.textContent===` + jsQuoted("Reply sent to "+label+".") + `)`)
 					// The replied notice shows the owner's text, not the quote of itself, and still takes a reply.
 					wait(ended + `?.querySelector('p.note')?.textContent==='Reply: Pick up its worktree and finish the branch.' && !!` + ended + `.querySelector('footer button[aria-label="Reply"]:not([disabled])')`)

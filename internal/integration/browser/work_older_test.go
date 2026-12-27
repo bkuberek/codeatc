@@ -34,7 +34,7 @@ func TestWorkOlderItems(t *testing.T) {
 				p.navigate(w.base + "/#/projects/" + w.project.ID + "/work")
 				p.waitFor(`document.querySelector('#work-show-older')`)
 				for _, mode := range []string{"list", "board", "radar"} {
-					p.read(`String(document.querySelector('[data-mode="` + mode + `"]').click())`)
+					p.read(`String(__browserClick(document.querySelector('[data-mode="` + mode + `"]')))`)
 					shown := `document.querySelector('` + map[string]string{"list": ".work-list .work-id", "board": ".work-card[data-item=\"G3-old\"]", "radar": ".radar-options [role=option]"}[mode] + `')`
 					if mode == "list" {
 						shown = `[...document.querySelectorAll('.work-list .work-id')].some(n=>n.textContent==='G3-old')`
@@ -44,13 +44,13 @@ func TestWorkOlderItems(t *testing.T) {
 					}
 					p.waitFor(`!(` + shown + `)`)
 					p.shoot(mode + "-recent")
-					p.read(`String(document.querySelector('#work-show-older').click())`)
+					p.read(`String(__browserClick(document.querySelector('#work-show-older')))`)
 					p.waitFor(shown)
 					p.shoot(mode + "-all")
-					p.read(`String(document.querySelector('#work-show-older').click())`)
+					p.read(`String(__browserClick(document.querySelector('#work-show-older')))`)
 					p.waitFor(`!(` + shown + `)`)
 				}
-				p.read(`String(document.querySelector('#work-show-older').click())`)
+				p.read(`String(__browserClick(document.querySelector('#work-show-older')))`)
 				p.navigate(w.base + "/#/projects/" + w.project.ID + "/work")
 				p.waitFor(`document.querySelector('#work-show-older')?.checked`)
 				if errs := p.errs(); len(errs) > 0 {

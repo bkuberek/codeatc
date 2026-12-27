@@ -41,19 +41,14 @@ func TestProjectGoalAndBriefSettings(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 
 			wait(`!!document.querySelector('#settings-general [name="coordinator_brief"]') && document.querySelector('.settings-nav [aria-current]')?.dataset.section==='general'`)
-			eval(`var goal=document.querySelector('[name="coordinator_brief"]');goal.value='Help teams plan work. Focus on reliable handoffs.';goal.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`var goal=document.querySelector('[name="coordinator_brief"]');goal.value='Help teams plan work. Focus on reliable handoffs.';goal.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="coordinator_brief"]').value==='Help teams plan work. Focus on reliable handoffs.'`)
 			saved, err := w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil || saved.CoordinatorBrief != "Help teams plan work. Focus on reliable handoffs." {
@@ -75,36 +70,36 @@ func TestProjectGoalAndBriefSettings(t *testing.T) {
 					}
 				}
 			}
-			eval(`var goal=document.querySelector('[name="coordinator_brief"]');goal.value='';goal.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`var goal=document.querySelector('[name="coordinator_brief"]');goal.value='';goal.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="coordinator_brief"]').value===''`)
 			saved, err = w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil || saved.CoordinatorBrief != "" {
 				t.Fatalf("goal not cleared: %v", err)
 			}
-			eval(`var goal=document.querySelector('[name="coordinator_brief"]');goal.value='Help teams plan work. Focus on reliable handoffs.';goal.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`var goal=document.querySelector('[name="coordinator_brief"]');goal.value='Help teams plan work. Focus on reliable handoffs.';goal.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="coordinator_brief"]').value==='Help teams plan work. Focus on reliable handoffs.'`)
 			shot("general")
 			if size.name == "phone" {
 				wait(`(()=>{let field=document.querySelector('[name="coordinator_brief"]');field.scrollIntoView({block:'center',behavior:'instant'});let r=field.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight})()`)
 				shot("general-goal")
 			}
-			eval(`document.querySelector('.settings-nav [data-section="coordinator"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-nav [data-section="coordinator"]'))`)
 			wait(`document.querySelector('.settings-nav [aria-current]')?.dataset.section==='coordinator'`)
 			wait(`document.querySelector('#settings-coordinator').textContent.includes('The goal and rules are not sent.') && !!document.querySelector('[aria-label="Custom opening prompt (replaces the brief)"]')`)
-			eval(`var prompt=document.querySelector('[aria-label="Custom opening prompt (replaces the brief)"]');prompt.value='Use this custom opening.';prompt.dispatchEvent(new Event('input',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`var prompt=document.querySelector('[aria-label="Custom opening prompt (replaces the brief)"]');prompt.value='Use this custom opening.';prompt.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[aria-label="Custom opening prompt (replaces the brief)"]').value==='Use this custom opening.'`)
 			wait(`(()=>{let field=document.querySelector('[aria-label="Custom opening prompt (replaces the brief)"]');field.scrollIntoView({block:'center',behavior:'instant'});let r=field.getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight})()`)
 			wait(`(()=>{let field=document.querySelector('[aria-describedby="custom-opening-prompt-warning"]');return field?.tagName==='TEXTAREA' && document.getElementById(field.getAttribute('aria-describedby')).textContent.includes('The goal and rules are not sent.')})()`)
 			shot("coordinator")
-			eval(`window.originalProjectBrief=LabAPI.projectBrief;LabAPI.projectBrief=function(){return Promise.reject(new Error('Preview unavailable'))};Array.from(document.querySelectorAll('#settings-coordinator button')).find(b=>b.textContent==='Preview brief').click()`)
+			eval(`window.originalProjectBrief=LabAPI.projectBrief;LabAPI.projectBrief=function(){return Promise.reject(new Error('Preview unavailable'))};__browserClick(Array.from(document.querySelectorAll('#settings-coordinator button')).find(b=>b.textContent==='Preview brief'))`)
 			wait(`document.querySelector('.toast')?.textContent==='The brief could not be loaded.' && !document.querySelector('dialog[open]') && !!document.querySelector('#settings-coordinator')`)
 			eval(`LabAPI.projectBrief=window.originalProjectBrief`)
-			eval(`Array.from(document.querySelectorAll('#settings-coordinator button')).find(b=>b.textContent==='Preview brief').click()`)
+			eval(`__browserClick(Array.from(document.querySelectorAll('#settings-coordinator button')).find(b=>b.textContent==='Preview brief'))`)
 			wait(`!!document.querySelector('dialog[open][aria-label="Brief preview"] .md') && document.querySelector('dialog[open]').textContent.includes('Help teams plan work. Focus on reliable handoffs.')`)
 			wait(`!document.querySelector('dialog[open] .md').textContent.includes('Use this custom opening.') && document.documentElement.scrollWidth<=innerWidth`)
 			wait(`document.querySelector('dialog[open]').textContent.includes('Save changes first') && document.querySelector('dialog[open]').scrollTop===0 && document.querySelector('dialog[open] h2').getBoundingClientRect().top>=0`)
 			shot("brief-preview")
-			eval(`document.querySelector('dialog[open] button').click();location.hash='#/projects/` + w.project.ID + `'`)
+			eval(`__browserClick(document.querySelector('dialog[open] button'));location.hash='#/projects/` + w.project.ID + `'`)
 			wait(`Array.from(document.querySelectorAll('.panel')).some(p=>p.querySelector('h2')?.textContent==='Settings' && p.textContent.includes('Help teams plan work. Focus on reliable handoffs.'))`)
 		})
 	}

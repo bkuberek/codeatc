@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
@@ -42,22 +41,13 @@ func TestTheHeaderIsOneRowOnADesk(t *testing.T) {
 				defer cancel()
 				read := func(js string) string {
 					t.Helper()
-					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					out, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatalf("%s: %v", js, err)
 					}
 					return out
 				}
-				waitFor := func(js string) {
-					t.Helper()
-					deadline := time.Now().Add(20 * time.Second)
-					for read(`String(Boolean(`+js+`))`) != "true" {
-						if time.Now().After(deadline) {
-							t.Fatalf("waiting for %s", js)
-						}
-						time.Sleep(100 * time.Millisecond)
-					}
-				}
+				waitFor := bindPoll(ctx, t)
 				httpOnly := true
 				if err := chromedp.Do(ctx, chromedp.EmulateViewport(width, 700), chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
 					if _, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{

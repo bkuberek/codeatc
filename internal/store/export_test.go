@@ -401,3 +401,10 @@ func (d ownerAdmissionDB) Query(ctx context.Context, query string, args ...any) 
 	}
 	return d.dbtx.Query(ctx, query, args...)
 }
+
+// DisableSQLiteBusyWait configures the unoccupied pooled connection while a
+// test holds writer admission on another connection. It changes no table data.
+func (s *Store) DisableSQLiteBusyWait(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, "PRAGMA busy_timeout=0")
+	return err
+}

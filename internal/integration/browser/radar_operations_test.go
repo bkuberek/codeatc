@@ -57,14 +57,14 @@ func TestRadarOperations(t *testing.T) {
 				p.waitFor(`document.querySelector('main')`)
 
 				p.waitFor(`document.querySelector('[data-view="radar"]')`)
-				p.read(`String(document.querySelector('[data-view="radar"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-view="radar"]')))`)
 				p.waitFor(`document.querySelector('.radar-sectors')?.textContent.includes('workers')`)
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLinks==='0'`)
-				p.read(`String(document.querySelector('.radar-item[data-blip="` + worker.LaneID + `"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('.radar-item[data-blip="` + worker.LaneID + `"]')))`)
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLinks==='1'`)
-				p.read(`String(document.querySelector('.radar-toolbar-toggle').click())`)
+				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('[data-display="radio"]').getAttribute('aria-pressed')==='true' && document.querySelector('[data-display="teams"]').getAttribute('aria-pressed')==='false'`)
-				p.read(`String(document.querySelector('[data-display="teams"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-display="teams"]')))`)
 				// Send through the owner API: the normal live SSE feed supplies only message metadata to the scope.
 				p.read(`(()=>{LabAPI.send('lane:` + worker.LaneID + `','Radio test body stays outside radar').then(()=>window.radioSent=true);return 'sending';})()`)
 				p.waitFor(`window.radioSent && document.querySelector('.radar-radio-log [data-radio]')`)
@@ -74,9 +74,9 @@ func TestRadarOperations(t *testing.T) {
 				p.read(`(()=>{LabAPI.send('project:harbor','Broadcast radio check');return 'sending';})()`)
 				p.waitFor(`document.querySelectorAll('.radar-radio-log [data-radio]').length>=2`)
 				p.shoot("broadcast")
-				p.read(`String(document.querySelector('[data-display="radio"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-display="radio"]')))`)
 				p.waitFor(`document.querySelector('.radar-radio-log').textContent===''`)
-				p.read(`String(document.querySelector('[data-display="radio"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-display="radio"]')))`)
 				if err := chromedp.Do(p.ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
 					_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{{Name: "prefers-color-scheme", Value: scheme}, {Name: "prefers-reduced-motion", Value: "reduce"}}})
 					return err
