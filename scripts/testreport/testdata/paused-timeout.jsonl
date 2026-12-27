@@ -1,0 +1,78 @@
+{"Action":"start","Package":"example.com/tr"}
+{"Action":"run","Package":"example.com/tr","Test":"TestP1"}
+{"Action":"output","Package":"example.com/tr","Test":"TestP1","Output":"=== RUN   TestP1\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestP1","Output":"=== PAUSE TestP1\n"}
+{"Action":"pause","Package":"example.com/tr","Test":"TestP1"}
+{"Action":"run","Package":"example.com/tr","Test":"TestP2"}
+{"Action":"output","Package":"example.com/tr","Test":"TestP2","Output":"=== RUN   TestP2\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestP2","Output":"=== PAUSE TestP2\n"}
+{"Action":"pause","Package":"example.com/tr","Test":"TestP2"}
+{"Action":"run","Package":"example.com/tr","Test":"TestHang"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"=== RUN   TestHang\n"}
+{"Action":"run","Package":"example.com/tr","Test":"TestHang/paused"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang/paused","Output":"=== RUN   TestHang/paused\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang/paused","Output":"=== PAUSE TestHang/paused\n"}
+{"Action":"pause","Package":"example.com/tr","Test":"TestHang/paused"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"panic: test timed out after 1s\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\trunning tests:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t\tTestHang (1s)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"goroutine 11 [running]:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.(*M).startAlarm.func1()\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2802 +0x2cc\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"created by time.goFunc\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/time/sleep.go:215 +0x38\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"goroutine 1 [chan receive]:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.(*T).Run(0x61680bd60008, {0x100fbb229?, 0xc4c7000f76de0?}, 0x101113ef8)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2109 +0x3bc\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.runTests.func1(0x61680bd60008)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2585 +0x40\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.tRunner(0x61680bd60008, 0x61680bd30c48)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2036 +0xc4\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.runTests({0x100fbcbac, 0xe}, {0x100fbcbac, 0xe}, 0x61680bca6030, {0x101139ca0, 0x3, 0x3}, {0x8080808000255a3f?, 0x100fbd01c?, ...})\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2583 +0x3f0\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.(*M).Run(0x61680bd34140)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2443 +0x578\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"main.main()\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t_testmain.go:50 +0x80\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"goroutine 7 [chan receive]:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.(*T).Parallel(0x61680bd60248)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:1803 +0x194\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"example.com/tr.TestP1(0x61680bd60248?)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/fixture/timeout_test.go:3 +0x1c\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.tRunner(0x61680bd60248, 0x101113f00)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2036 +0xc4\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2101 +0x3a8\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"goroutine 8 [chan receive]:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.(*T).Parallel(0x61680bd60488)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:1803 +0x194\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"example.com/tr.TestP2(0x61680bd60488?)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/fixture/timeout_test.go:4 +0x1c\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.tRunner(0x61680bd60488, 0x101113f08)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2036 +0xc4\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2101 +0x3a8\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"goroutine 9 [select (no cases)]:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"example.com/tr.TestHang(0x61680bd606c8?)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/fixture/timeout_test.go:5 +0x34\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.tRunner(0x61680bd606c8, 0x101113ef8)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2036 +0xc4\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"created by testing.(*T).Run in goroutine 1\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2101 +0x3a8\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"goroutine 10 [chan receive]:\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.(*T).Parallel(0x61680bd60908)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:1803 +0x194\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"example.com/tr.TestHang.func1(0x61680bd60908?)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/fixture/timeout_test.go:5 +0x1c\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"testing.tRunner(0x61680bd60908, 0x101113f90)\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2036 +0xc4\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"created by testing.(*T).Run in goroutine 9\n"}
+{"Action":"output","Package":"example.com/tr","Test":"TestHang","Output":"\t/home/user/.local/share/mise/installs/go/1.26.12/src/testing/testing.go:2101 +0x3a8\n"}
+{"Action":"output","Package":"example.com/tr","Output":"FAIL\texample.com/tr\t1.287s\n"}
+{"Action":"fail","Package":"example.com/tr","Elapsed":1.288}
