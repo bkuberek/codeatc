@@ -863,10 +863,17 @@ func (r *commandRun) paging() {
 	}
 	// Away from the newest messages, a reply offers the button.
 	p.read(`document.querySelector('.conv-list').scrollTop = 100, ''`)
+	var anchor struct {
+		ID  string
+		Top float64
+	}
+	p.decode(`(() => { const l = document.querySelector('.conv-list'), m = [...l.querySelectorAll('.conv-msg')].find(m => m.getBoundingClientRect().bottom > l.getBoundingClientRect().top); return {id:m.dataset.id, top:m.getBoundingClientRect().top-l.getBoundingClientRect().top}; })()`, &anchor)
 	w.fromSession(w.fleet["workerA"], store.MsgNotice, "Worker note 46", "")
 	p.waitFor(`document.querySelectorAll('.conv-msg').length === 46 && !document.querySelector('.conv-new').classList.contains('hidden')`)
-	if got := p.read(`String(document.querySelector('.conv-list').scrollTop >= 100)`); got != "true" {
-		r.t.Errorf("a new message moved a list the owner was reading to %s", got)
+	var after struct{ Top float64 }
+	p.decode(`(() => { const l = document.querySelector('.conv-list'), m = [...l.querySelectorAll('.conv-msg')].find(m => m.dataset.id === `+js(anchor.ID)+`); return {top:m.getBoundingClientRect().top-l.getBoundingClientRect().top}; })()`, &after)
+	if d := after.Top - anchor.Top; d < -2 || d > 2 {
+		r.t.Errorf("live arrival moved the visible message by %.1f px", d)
 	}
 	r.pressAndWait(".conv-new", "New messages to take the owner down", `document.querySelector('.conv-new').classList.contains('hidden')`)
 	p.waitFor(`(() => { const l = document.querySelector('.conv-list'); return l.scrollTop <= 24 && document.querySelector('.conv-new').classList.contains('hidden'); })()`)

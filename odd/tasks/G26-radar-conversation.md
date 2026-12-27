@@ -23,10 +23,13 @@ Validation covers desktop and phone layouts, actual document reload, expansion c
 - `mise x golangci-lint@2.15.0 -- golangci-lint run`: zero issues.
 - `make hygiene`: passed with the configured private denylist.
 
-- `scripts/stress.sh -tags browser -run '^TestRadarConversationDisclosure
+- Original disclosure stress: 20 consecutive rounds with race detection and CPU load.
 
-The full browser package and full Go suite are left to CI, as requested. No production store code changed. This task does not fix the baseline broadcast selection failure.
- ./internal/integration/browser`: passed 20 consecutive rounds in 779 seconds with `-race`, Chrome stable, desktop and phone, and two CPU loaders (macOS has no `taskset`).
+## Review fixes
+
+Discard disconnected cached ranges and stale cursors on refresh. The same-panel regression adds 105 messages while collapsed and pages through all 150 exactly once in newest-first order. Live arrivals now assert the visible message identity and offset within two pixels.
+
+Review validation: web unit tests, lint, and hygiene passed. Chrome stable reached the known broadcast-selection failure after passing the updated paging assertion. The corrected area suite and disclosure-only 20-run stress gate were still running at the coordinator checkpoint; no passing result is claimed for them.
 
 ## Not done
 

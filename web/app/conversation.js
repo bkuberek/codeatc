@@ -393,7 +393,16 @@
         if (!reads.live(mine)) return;
         var previousHeight = list.scrollHeight, previousTop = list.scrollTop;
         var wasLoaded = loaded, stay = !loaded || o.bottom || atLatest();
-        var result = merge(messages, r.messages, !!r.next);
+        var incoming = r.messages || [];
+        var overlaps = incoming.some(function (m) { return messages.some(function (cached) { return cached.id === m.id; }); });
+        if (messages.length && incoming.length && r.next && !overlaps) {
+          messages = [];
+          next = '';
+          loaded = false;
+          stay = true;
+          olders.take();
+        }
+        var result = merge(messages, incoming, !!r.next);
         messages = result.messages;
         // The cursor of the newest read pages past what it read; when the list holds older pages as well, theirs stays.
         if (!r.next) next = '';
