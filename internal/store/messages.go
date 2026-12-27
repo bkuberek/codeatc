@@ -237,7 +237,7 @@ RETURNING `+messageCols,
 		if err := q.InvalidateIdleWorker(ctx, m.ToLaneID); err != nil {
 			return Message{}, false, err
 		}
-		if _, err := q.db.Exec(ctx, `
+		if _, err := q.exec(ctx, `
 UPDATE machines SET desired_rev = nextval('desired_rev_seq'), updated_at = $2
 WHERE id = (SELECT machine_id FROM sessions WHERE lane_id = $1)`, m.ToLaneID, now); err != nil {
 			return Message{}, false, fmt.Errorf("store: create message: %w", mapErr(err))

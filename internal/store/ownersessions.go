@@ -26,7 +26,7 @@ func (q *Queries) CreateOwnerSession(ctx context.Context, tokenDigest, login str
 		return OwnerSession{}, invalid("owner session needs a token digest, a login and a positive lifetime")
 	}
 	now := q.nowMs()
-	s, err := queryOne[OwnerSession](ctx, q.db, `
+	s, err := writeOne[OwnerSession](ctx, q, `
 INSERT INTO owner_sessions (token_digest, login, created_at, expires_at, last_seen_at)
 VALUES ($1, $2, $3, $4, $3) RETURNING `+ownerSessionCols,
 		tokenDigest, login, now, now+ttl.Milliseconds())
@@ -82,7 +82,7 @@ SELECT `+ownerSessionCols+` FROM owner_sessions WHERE token_digest = $1 AND expi
 // DeleteOwnerSession signs a session out. Deleting a missing session is not an
 // error.
 func (q *Queries) DeleteOwnerSession(ctx context.Context, tokenDigest string) error {
-	if _, err := q.db.Exec(ctx, "DELETE FROM owner_sessions WHERE token_digest = $1", tokenDigest); err != nil {
+	if _, err := q.exec(ctx, "DELETE FROM owner_sessions WHERE token_digest = $1", tokenDigest); err != nil {
 		return fmt.Errorf("store: delete owner session: %w", mapErr(err))
 	}
 	return nil

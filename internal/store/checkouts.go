@@ -324,7 +324,7 @@ func (q *Queries) pinCheckout(ctx context.Context, repositoryID, machineID, path
 	if !strings.HasPrefix(path, "/") || ValidateCheckoutPath(path) != nil {
 		return false, nil
 	}
-	tag, err := q.db.Exec(ctx, `
+	tag, err := q.exec(ctx, `
 INSERT INTO repository_checkouts (repository_id, machine_id, path)
 SELECT $1, $2, $3 WHERE EXISTS (SELECT 1 FROM repositories WHERE id = $1)
   AND EXISTS (SELECT 1 FROM machines WHERE id = $2 AND revoked_at IS NULL)

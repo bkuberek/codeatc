@@ -1358,7 +1358,7 @@ func (q *Queries) WorktreeOutcome(ctx context.Context, laneID string, removed bo
 	if removed {
 		state = WorktreeRemoved
 	}
-	tag, err := q.db.Exec(ctx, "UPDATE sessions SET worktree_state = $2, updated_at = $3 WHERE lane_id = $1",
+	tag, err := q.exec(ctx, "UPDATE sessions SET worktree_state = $2, updated_at = $3 WHERE lane_id = $1",
 		laneID, state, q.nowMs())
 	if err != nil {
 		return fmt.Errorf("store: worktree outcome: %w", mapErr(err))

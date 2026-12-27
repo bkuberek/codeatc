@@ -156,7 +156,7 @@ func (q *Queries) CloseTerminal(ctx context.Context, id string, by Actor) (Termi
 }
 
 func (q *Queries) finishTerminal(ctx context.Context, t Terminal, by Actor, reason string) error {
-	if _, err := q.db.Exec(ctx, "UPDATE terminals SET state='closed',closed_at=$2,updated_at=$2,close_reason=$3 WHERE id=$1", t.ID, q.nowMs(), reason); err != nil {
+	if _, err := q.exec(ctx, "UPDATE terminals SET state='closed',closed_at=$2,updated_at=$2,close_reason=$3 WHERE id=$1", t.ID, q.nowMs(), reason); err != nil {
 		return err
 	}
 	if reason == protocol.TerminalOpenExpired {
@@ -211,13 +211,13 @@ func (q *Queries) ApplyTerminalFact(ctx context.Context, machine string, fact pr
 		if t.State == "open" || t.Stray || (t.PID != nil && *t.PID == p.PID && t.ProcessStartedAt != nil && *t.ProcessStartedAt == p.ProcessStartedAt) {
 			return nil
 		}
-		_, err = q.db.Exec(ctx, `UPDATE terminals SET state=CASE WHEN state='closed' THEN 'closed' ELSE 'open' END,
+		_, err = q.exec(ctx, `UPDATE terminals SET state=CASE WHEN state='closed' THEN 'closed' ELSE 'open' END,
  stray=(state='closed'),pid=$2,process_started_at=$3,tmux_target=$4,shell=$5,cwd=$6,opened_at=$7,updated_at=$7 WHERE id=$1`, t.ID, p.PID, p.ProcessStartedAt, p.TmuxTarget, p.Shell, p.CWD, now)
 	case *protocol.TerminalClosed:
 		if t.State == "closed" && !t.Stray {
 			return nil
 		}
-		_, err = q.db.Exec(ctx, `UPDATE terminals SET state='closed',stray=false,closed_at=coalesce(closed_at,$2),updated_at=$2,
+		_, err = q.exec(ctx, `UPDATE terminals SET state='closed',stray=false,closed_at=coalesce(closed_at,$2),updated_at=$2,
  close_reason=coalesce(close_reason,$3) WHERE id=$1`, t.ID, now, p.Reason)
 	case *protocol.TerminalOpenFailed:
 		if t.State == "closed" {
@@ -227,7 +227,7 @@ func (q *Queries) ApplyTerminalFact(ctx context.Context, machine string, fact pr
 		if p.Code == protocol.TerminalOpenExpired {
 			reason = p.Code
 		}
-		_, err = q.db.Exec(ctx, "UPDATE terminals SET state='closed',closed_at=$2,updated_at=$2,close_reason=$3 WHERE id=$1", t.ID, now, reason)
+		_, err = q.exec(ctx, "UPDATE terminals SET state='closed',closed_at=$2,updated_at=$2,close_reason=$3 WHERE id=$1", t.ID, now, reason)
 	default:
 		return ErrNotFound
 	}
