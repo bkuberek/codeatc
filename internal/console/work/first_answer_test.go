@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -15,7 +16,8 @@ import (
 )
 
 func TestASilentOpenTrackerFailsTheWorkView(t *testing.T) {
-	r := newRig(t, work.WithReadWait(100*time.Millisecond))
+	timers, option := firstAnswerTimers(t)
+	r := newRig(t, option)
 	m := r.machine("alpha", protocol.FeatureWork)
 	r.project(m, t.TempDir())
 	ctx, cancel := context.WithCancel(t.Context())
@@ -40,6 +42,7 @@ func TestASilentOpenTrackerFailsTheWorkView(t *testing.T) {
 	done := make(chan struct{})
 	go func() { defer close(done); _, _, _ = conn.Read(ctx) }()
 	defer func() { cancel(); <-done }()
+	nextFirstAnswerTimer(t, timers).expire()
 	failed := until(t, views, "the bounded first-answer failure", func(v work.View) bool { return v.Error != nil && !v.Reading })
 	if failed.Error.Code != protocol.CodeMachineUnreachable || !strings.Contains(failed.Error.Message, "alpha did not send the tracker's first answer in time") {
 		t.Fatalf("failure = %+v", failed.Error)
@@ -49,7 +52,8 @@ func TestASilentOpenTrackerFailsTheWorkView(t *testing.T) {
 func TestTheFirstTrackerAnswerAllowsAnUnchangedTrackerToStaySilent(t *testing.T) {
 	for _, kind := range []string{"snapshot", "error"} {
 		t.Run(kind, func(t *testing.T) {
-			r := newRig(t, work.WithReadWait(100*time.Millisecond))
+			timers, option := firstAnswerTimers(t)
+			r := newRig(t, option)
 			m := r.machine("alpha", protocol.FeatureWork)
 			r.project(m, t.TempDir())
 			ctx, cancel := context.WithCancel(t.Context())
@@ -82,25 +86,20 @@ func TestTheFirstTrackerAnswerAllowsAnUnchangedTrackerToStaySilent(t *testing.T)
 				t.Fatal(err)
 			}
 			until(t, views, "the first answer", func(v work.View) bool { return !v.Reading })
-			// Silence is valid after an answer. Observe past the initial deadline; an erroneous deadline would publish a failure.
-			deadline := time.NewTimer(300 * time.Millisecond)
-			defer deadline.Stop()
-			for {
-				select {
-				case v := <-views:
-					if v.Error != nil && v.Error.Code == protocol.CodeMachineUnreachable {
-						t.Fatalf("a quiet tracker failed: %+v", v.Error)
-					}
-				case <-deadline.C:
-					return
-				}
+			// An accepted answer stops the deadline without an elapsed-time wait.
+			timer := nextFirstAnswerTimer(t, timers)
+			select {
+			case <-timer.stopped:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the first answer did not stop its timer")
 			}
 		})
 	}
 }
 
 func TestRefreshRestartsATrackerAfterItsFirstAnswerFails(t *testing.T) {
-	r := newRig(t, work.WithReadWait(100*time.Millisecond), work.WithTiming(2*time.Second, time.Hour, 0))
+	timers, option := firstAnswerTimers(t)
+	r := newRig(t, option, work.WithTiming(2*time.Second, time.Hour, 0))
 	m := r.machine("alpha", protocol.FeatureWork)
 	checkout := t.TempDir()
 	write(t, filepath.Join(checkout, "odd", "tasks", "T1.md"), "# First task\n")
@@ -126,6 +125,7 @@ func TestRefreshRestartsATrackerAfterItsFirstAnswerFails(t *testing.T) {
 	ended := make(chan struct{})
 	go func() { defer close(ended); _, _, _ = conn.Read(ctx) }()
 	defer func() { cancel(); <-ended }()
+	nextFirstAnswerTimer(t, timers).expire()
 	until(t, views, "the first-answer failure", func(v work.View) bool { return v.Error != nil && !v.Reading })
 	status, body := r.do(http.MethodPost, "/v1/projects/demo/work/refresh", nil)
 	if status != http.StatusOK || !strings.Contains(body, `"refreshed":true`) {
@@ -135,7 +135,39 @@ func TestRefreshRestartsATrackerAfterItsFirstAnswerFails(t *testing.T) {
 	served := m.serve(ctx)
 	defer func() { cancel(); <-served }()
 	v := until(t, views, "the refreshed tracker", func(v work.View) bool { return len(v.Items) == 1 && !v.Reading })
+	nextFirstAnswerTimer(t, timers) // The refreshed read owns a separate, unfired timer.
 	if v.Error != nil || v.Items[0].ID != "T1" {
 		t.Fatalf("refreshed view = %+v", v)
 	}
+}
+
+// Each relay owns a manual deadline. Channel handoff waits until read installed it.
+type firstAnswerTimer struct {
+	expire  func()
+	stopped chan struct{}
+}
+
+func firstAnswerTimers(t *testing.T) (<-chan firstAnswerTimer, work.Option) {
+	t.Helper()
+	timers := make(chan firstAnswerTimer, 8)
+	return timers, work.WithFirstAnswerTimer(func(wait time.Duration, expire func()) func() {
+		if wait != work.ReadWait {
+			t.Errorf("first-answer deadline = %v, want %v", wait, work.ReadWait)
+		}
+		timer := firstAnswerTimer{expire: expire, stopped: make(chan struct{})}
+		timers <- timer
+		var once sync.Once
+		return func() { once.Do(func() { close(timer.stopped) }) }
+	})
+}
+
+func nextFirstAnswerTimer(t *testing.T, timers <-chan firstAnswerTimer) firstAnswerTimer {
+	t.Helper()
+	select {
+	case timer := <-timers:
+		return timer
+	case <-time.After(5 * time.Second):
+		t.Fatal("the relay did not start its first-answer timer")
+	}
+	return firstAnswerTimer{}
 }

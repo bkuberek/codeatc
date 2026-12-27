@@ -42,6 +42,7 @@ type Option func(*options)
 
 type options struct {
 	openWait, idleClose, sessionsEvery, readWait time.Duration
+	firstAnswerTimer                             func(time.Duration, func()) func()
 }
 
 // WithTiming shortens the module's waits for tests.
@@ -52,6 +53,13 @@ func WithTiming(openWait, idleClose, sessionsEvery time.Duration) Option {
 // WithReadWait adjusts the live Work hub's initial read deadline for tests.
 func WithReadWait(wait time.Duration) Option {
 	return func(o *options) { o.readWait = wait }
+}
+
+// WithFirstAnswerTimer replaces the live hub's initial-answer timer for tests.
+// start schedules expire and returns a function that stops the timer. Each read
+// starts its own timer; stopping must be safe to repeat.
+func WithFirstAnswerTimer(start func(time.Duration, func()) func()) Option {
+	return func(o *options) { o.firstAnswerTimer = start }
 }
 
 // Module is the work feature of the console.
@@ -78,7 +86,10 @@ var (
 
 // New returns the module.
 func New(opts ...Option) *Module {
-	o := options{openWait: OpenWait, idleClose: IdleClose, sessionsEvery: SessionsEvery, readWait: ReadWait}
+	o := options{openWait: OpenWait, idleClose: IdleClose, sessionsEvery: SessionsEvery, readWait: ReadWait, firstAnswerTimer: func(wait time.Duration, expire func()) func() {
+		timer := time.AfterFunc(wait, expire)
+		return func() { timer.Stop() }
+	}}
 	for _, opt := range opts {
 		opt(&o)
 	}
