@@ -20,7 +20,7 @@ SELECT `+cols+` FROM (
 UNION ALL
 SELECT `+cols+` FROM (
   SELECT `+cols+` FROM messages
-  WHERE from_kind = 'session' AND from_id = $1 AND to_lane_id IS NULL AND `+cursor+`
+  WHERE from_kind = 'session' AND from_id = $1 AND to_lane_id IS NULL AND address = 'owner' AND `+cursor+`
   ORDER BY created_at DESC, id DESC LIMIT $4) AS from_session
 ORDER BY created_at DESC, id DESC LIMIT $4`, laneID, after.At, after.ID, clampLimit(limit))
 }
@@ -108,7 +108,7 @@ func (q *Queries) OwnerMessagesInThreads(ctx context.Context, threadIDs []string
 		return nil, nil
 	}
 	return queryAll[Message](ctx, q.db, `SELECT `+messageCols+` FROM messages
-WHERE thread_id = ANY($1::text[]) AND to_lane_id IS NULL ORDER BY created_at, id`, threadIDs)
+WHERE thread_id = ANY($1::text[]) AND to_lane_id IS NULL AND address = 'owner' ORDER BY created_at, id`, threadIDs)
 }
 
 // RecentEventsOfType returns up to limit events of one type, newest first, with a rev below before when it is

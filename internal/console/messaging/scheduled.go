@@ -3,7 +3,6 @@ package messaging
 import (
 	"context"
 	"errors"
-	"strings"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -44,7 +43,7 @@ func (m *Module) SendScheduled(ctx context.Context, tx *store.Tx, owner, schedul
 	reply, notes, err := m.sendIn(ctx, tx, from, in, body, redacted, nil)
 	var refused *limited
 	if errors.As(err, &refused) {
-		return nil, func(ctx context.Context) { m.notify(ctx, refused.noticeKey, refused.notice) }, refused.err
+		return nil, func(ctx context.Context) { m.notify(ctx, refused.notice) }, refused.err
 	}
 	if err != nil {
 		return nil, nil, err
@@ -55,8 +54,7 @@ func (m *Module) SendScheduled(ctx context.Context, tx *store.Tx, owner, schedul
 	}
 	after := func(ctx context.Context) {
 		for _, n := range notes {
-			key, text, _ := strings.Cut(n, "\x00")
-			m.notify(ctx, key, text)
+			m.notify(ctx, n)
 		}
 	}
 	return ids, after, nil

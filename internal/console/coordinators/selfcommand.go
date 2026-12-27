@@ -97,7 +97,7 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 			if errors.Is(err, terminal.ErrCommandDispatched) && m.dropSelfCommand(lane, sc) {
 				toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.command, "", s, s)
 				m.notifyLane(ctx, s, toCoordinator)
-				m.notifyOwner(ctx, toOwner)
+				m.notifyOwner(ctx, s.LaneID, toOwner)
 			}
 			m.log.Warn("a coordinator's command for itself could not be typed yet", "lane", lane, "command", sc.command, "error", err)
 			continue

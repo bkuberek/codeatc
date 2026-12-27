@@ -89,6 +89,22 @@ The integration verified the affected packages rather than running the full Go s
 - All ten changed browser tests passed ten loaded repetitions each on Postgres with Chrome stable and `-race`, pinned to CPUs 0 and 1 beside two busy loops: 100 top-level passes, no failures or skips. When the browser gate was reduced from 20 to 10 repetitions, one complete passing round was preserved and followed by a successful nine-round invocation of `scripts/stress.sh`.
 - Postgres used a disposable tmpfs container. Go tests used temporary home directories. SQLite migrations remain contiguous from the baseline 0020 through 0041, and Postgres migrations from 0001 through 0041; neither backend has migration changes from G18.
 
+## Integration with notice replies
+
+Merged current main into `feat/radar-command-center`, retaining G18's owner-only broadcast routes, cap of 50 recipients, shared budget of 30 broadcasts per hour, broadcast IDs, and audit events for owner `project:` sends from a shell. The four conflicted specs combine the broadcast and notice contracts. The messaging guard and send path retain structured owner notices and the console destination while sharing G18's message-row creation and broadcast recording. The broadcast path also uses structured owner notices when a project holds its messages.
+
+G22's acknowledgement replies still go to the console, and owner replies to notices retain the same-project live-coordinator fallback. The interaction exposed two queries that treated every lane-less message as owner mail. Conversation and broadcast-reply queries now require `address = 'owner'`, so console acknowledgements stay in their threads without appearing in the owner's conversation or a broadcast's replies. The messaging spec states both exclusions. No migration is added; main's migration 0042 remains intact.
+
+`TestBroadcastAndNoticeRepliesStayInTheirOwnDestinations` sends a broadcast reply and an acknowledgement reply in one thread. It checks their destinations, the inbox, broadcast grouping, the session conversation, and that the thread retains both replies.
+
+Integration validation:
+
+- Whole packages `internal/console/messaging`, `internal/store`, and `cmd/atc` passed with `go test -race` on SQLite and on a disposable tmpfs Postgres 16 database, under temporary home directories with Go 1.26.12.
+- `TestRadarCommandCenter`, `TestRadarOptionsFitTheScreen`, and `TestANoticeOfTheConsoleTakesAReplyInTheInbox` passed once each with `-race -tags browser` on SQLite and Chromium headless shell. No browser test changed during this integration; no new screenshots were captured.
+- The new interaction test passed 20 consecutive repetitions on each database with `-race`, pinned to CPU 0 beside a CPU loader, using `scripts/stress.sh`.
+- `node --test web/app/*.test.js`: 384 passed. `mise x golangci-lint@2.15.0 -- make lint`: no issues. `make hygiene`: passed with the configured private denylist, also checked after the merge commit.
+- The full Go suite was left to CI. The separate CI stress chunk budget fix is outside this merge.
+
 ## Not done
 
 - A provider filter and a "No project" filter for broadcasts: the request named role, project, machine and state.

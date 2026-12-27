@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console"
@@ -346,7 +345,7 @@ func (m *Module) broadcast(ctx context.Context, in protocol.BroadcastRequest) (p
 			"the body is at most %d bytes, and is %d after credentials are taken out", protocol.MaxMessageBody, len(body))
 	}
 	var reply protocol.BroadcastReply
-	var notes []string
+	var notes []ownerNotice
 	err := m.st.InTx(ctx, func(tx *store.Tx) error {
 		var err error
 		reply, notes, err = m.broadcastIn(ctx, tx, in, body, redacted)
@@ -356,13 +355,12 @@ func (m *Module) broadcast(ctx context.Context, in protocol.BroadcastRequest) (p
 		return protocol.BroadcastReply{}, err
 	}
 	for _, n := range notes {
-		key, text, _ := strings.Cut(n, "\x00")
-		m.notify(ctx, key, text)
+		m.notify(ctx, n)
 	}
 	return reply, nil
 }
 
-func (m *Module) broadcastIn(ctx context.Context, tx *store.Tx, in protocol.BroadcastRequest, body string, redacted bool) (protocol.BroadcastReply, []string, error) {
+func (m *Module) broadcastIn(ctx context.Context, tx *store.Tx, in protocol.BroadcastRequest, body string, redacted bool) (protocol.BroadcastReply, []ownerNotice, error) {
 	if dup, ok, err := m.retriedBroadcast(ctx, tx, in.ID); err != nil || ok {
 		return dup, nil, err
 	}
@@ -483,7 +481,7 @@ func sameLanes(sessions []store.Session, lanes []string) bool {
 // holdProjects applies the hourly limit of each project the recipients belong to, as the owner's send to one of its
 // sessions does: the rows are stored all the same, and wait, queued, until the hour has room. It returns the
 // notices to raise once the transaction commits.
-func (m *Module) holdProjects(ctx context.Context, q *store.Queries, b *book, sessions []store.Session, now int64) ([]string, error) {
+func (m *Module) holdProjects(ctx context.Context, q *store.Queries, b *book, sessions []store.Session, now int64) ([]ownerNotice, error) {
 	byProject := map[string][]store.Session{}
 	var order []string
 	for _, s := range sessions {
@@ -495,7 +493,7 @@ func (m *Module) holdProjects(ctx context.Context, q *store.Queries, b *book, se
 		}
 		byProject[*s.ProjectID] = append(byProject[*s.ProjectID], s)
 	}
-	var notes []string
+	var notes []ownerNotice
 	for _, id := range order {
 		p, ok := b.projects[id]
 		if !ok {

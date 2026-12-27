@@ -67,6 +67,17 @@ type MessageView struct {
 	// now (owner-requests.md): the inbox links an open request's message to its card on the Approvals page.
 	RequestID    string `json:"request_id,omitempty"`
 	RequestState string `json:"request_state,omitempty"`
+	// NoticeReply says where the owner's reply to a notice of the console in the inbox goes (messaging.md, "Replies to
+	// notices of the console"). It is left out for any other message.
+	NoticeReply *NoticeReplyView `json:"notice_reply,omitempty"`
+}
+
+// NoticeReplyView is where the owner's reply to a notice of the console goes: To, the session the console names, or
+// Unavailable, why the notice takes no reply, in words the inbox shows.
+type NoticeReplyView struct {
+	To          *Party `json:"to,omitempty"`
+	Unavailable string `json:"unavailable,omitempty"`
+	Note        string `json:"note,omitempty"`
 }
 
 // AttachmentView is a file of a message as the owner's browser reads it, with the route that serves its bytes.
@@ -148,10 +159,13 @@ func (v *viewer) view(m store.Message) (MessageView, error) {
 		return MessageView{}, err
 	}
 	to := Party{Kind: store.FromOwner, ID: m.Address, Name: "owner", Address: protocol.AddressOwner}
-	if m.ToLaneID != nil {
+	switch {
+	case m.ToLaneID != nil:
 		if to, err = v.party(store.FromSession, *m.ToLaneID); err != nil {
 			return MessageView{}, err
 		}
+	case m.Address == protocol.AddressConsole:
+		to = Party{Kind: store.FromSystem, ID: store.SystemActor.ID, Name: "the console"}
 	}
 	out := MessageView{
 		ID: m.ID, ThreadID: m.ThreadID, Address: m.Address, From: from, To: to, Kind: m.Kind, Body: m.Body, State: m.State,
@@ -179,13 +193,46 @@ func (v *viewer) view(m store.Message) (MessageView, error) {
 	if m.RequestID != nil {
 		out.RequestID = *m.RequestID
 	}
-	out.Unread = m.ToLaneID == nil && m.ReadAt == nil
-	if m.ToLaneID == nil && m.Kind == store.MsgInstruction && m.State == store.MsgAdmitted && m.FromKind == store.FromSession {
+	inbox := m.ToLaneID == nil && m.Address == protocol.AddressOwner
+	out.Unread = inbox && m.ReadAt == nil
+	if inbox && m.Kind == store.MsgInstruction && m.State == store.MsgAdmitted && m.FromKind == store.FromSession {
 		if s, err := v.session(m.FromID); err == nil && s != nil && s.Role == store.RoleCoordinator {
 			out.NeedsAnswer = true
 		}
 	}
+	if ownerNoticeOf(m) {
+		if out.NoticeReply, err = v.noticeReply(m); err != nil {
+			return MessageView{}, err
+		}
+	}
 	return out, nil
+}
+
+// noticeReply says where the owner's reply to a notice of the console goes, as a send of it would decide
+// (noticeRecipient), or why it takes none. Only a failure of the store is an error.
+func (v *viewer) noticeReply(m store.Message) (*NoticeReplyView, error) {
+	recipient, err := noticeRecipient(m, v.session, v.book.projects)
+	var refusal *protocol.Error
+	if errors.As(err, &refusal) {
+		return &NoticeReplyView{Unavailable: upperFirst(refusal.Detail.Message) + "."}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	to, err := v.party(store.FromSession, recipient.session.LaneID)
+	if err != nil {
+		return nil, err
+	}
+	return &NoticeReplyView{To: &to, Note: recipient.note}, nil
+}
+
+// upperFirst gives a sentence its capital.
+func upperFirst(s string) string {
+	r, size := utf8.DecodeRuneInString(s)
+	if r == utf8.RuneError {
+		return s
+	}
+	return strings.ToUpper(string(r)) + s[size:]
 }
 
 func (v *viewer) views(messages []store.Message) ([]MessageView, error) {

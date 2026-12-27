@@ -40,9 +40,8 @@ func (s sender) actor() store.Actor {
 // transaction back, so the notice is written after it, on its own.
 type limited struct {
 	err *protocol.Error
-	// notice is the text of the owner's notice, empty when the guard raises none, and noticeKey what makes two
-	// notices one.
-	notice, noticeKey string
+	// notice is the owner's notice, with an empty text when the guard raises none.
+	notice ownerNotice
 }
 
 func (l *limited) Error() string { return l.err.Error() }
@@ -61,7 +60,7 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 			"the body is at most %d bytes, and is %d after credentials are taken out", protocol.MaxMessageBody, len(body))
 	}
 	var reply protocol.SendReply
-	var notes []string // owner notices to raise once the transaction is over, "key\x00text"
+	var notes []ownerNotice // owner notices to raise once the transaction is over
 	err := m.st.InTx(ctx, func(tx *store.Tx) error {
 		var err error
 		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers)
@@ -69,22 +68,21 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 	})
 	var refused *limited
 	if errors.As(err, &refused) {
-		m.notify(ctx, refused.noticeKey, refused.notice)
+		m.notify(ctx, refused.notice)
 		return protocol.SendReply{}, refused.err
 	}
 	if err != nil {
 		return protocol.SendReply{}, err
 	}
 	for _, n := range notes {
-		key, text, _ := strings.Cut(n, "\x00")
-		m.notify(ctx, key, text)
+		m.notify(ctx, n)
 	}
 	reply.Redacted = redacted
 	return reply, nil
 }
 
 // sendIn is the transaction of a send. body is the redacted body, and redacted says the redaction changed it.
-func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string) (protocol.SendReply, []string, error) {
+func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string) (protocol.SendReply, []ownerNotice, error) {
 	if dup, ok, err := m.retried(ctx, tx, from, in.ID); err != nil || ok {
 		return dup, nil, err
 	}
@@ -92,20 +90,32 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 	if err != nil {
 		return protocol.SendReply{}, nil, err
 	}
-	// A bare handle is stored as the handle: address it reads as.
-	address := protocol.NormalizeAddress(in.To)
-	if address == "" {
-		if address, err = answerAddress(parent); err != nil {
-			return protocol.SendReply{}, nil, err
-		}
-	}
 	b, err := loadBook(ctx, tx.Queries)
 	if err != nil {
 		return protocol.SendReply{}, nil, err
 	}
-	t, err := b.resolve(ctx, tx.Queries, from, address)
-	if err != nil {
-		return protocol.SendReply{}, nil, err
+	// A bare handle is stored as the handle: address it reads as.
+	address := protocol.NormalizeAddress(in.To)
+	var t target
+	routed := false
+	if parent != nil && parent.FromKind == store.FromSystem {
+		var r noticeRoute
+		if r, routed, err = routeNoticeReply(ctx, tx.Queries, from, *parent, address, body, b.projects); err != nil {
+			return protocol.SendReply{}, nil, err
+		}
+		if routed {
+			address, body, t = r.address, r.body, r.target
+		}
+	}
+	if !routed {
+		if address == "" {
+			if address, err = answerAddress(parent); err != nil {
+				return protocol.SendReply{}, nil, err
+			}
+		}
+		if t, err = b.resolve(ctx, tx.Queries, from, address); err != nil {
+			return protocol.SendReply{}, nil, err
+		}
 	}
 	if in.ReplyTo != "" && t.broadcast {
 		return protocol.SendReply{}, nil, protocol.Invalid("a reply goes to one recipient, not to a project")
@@ -121,7 +131,7 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 	}
 	base.Address = address
 	var stored []store.Message
-	if t.owner {
+	if t.owner || t.console {
 		msg, _, err := tx.CreateMessage(ctx, base)
 		if err != nil {
 			return protocol.SendReply{}, nil, err
@@ -281,7 +291,7 @@ func replyOf(stored []store.Message, skipped []protocol.SkippedRecipient) protoc
 func sentMessages(stored []store.Message) []protocol.SentMessage {
 	out := make([]protocol.SentMessage, 0, len(stored))
 	for _, s := range stored {
-		sent := protocol.SentMessage{ID: s.ID, To: protocol.AddressOwner, State: s.State}
+		sent := protocol.SentMessage{ID: s.ID, To: s.Address, State: s.State}
 		if s.ToLaneID != nil {
 			sent.To, sent.LaneID, sent.ExpiresAt = protocol.AddressLane+*s.ToLaneID, *s.ToLaneID, s.ExpiresAt
 		}
@@ -291,7 +301,8 @@ func sentMessages(stored []store.Message) []protocol.SentMessage {
 }
 
 // parentOf reads the message that a reply answers, and checks that the sender is the one it was sent to: a reply
-// is the recipient's answer, and moves the message it answers to replied.
+// is the recipient's answer, and moves the message it answers to replied. A reply to the console has the console as
+// its recipient, so nobody replies to it.
 func (m *Module) parentOf(ctx context.Context, tx *store.Tx, from sender, id string) (*store.Message, error) {
 	if id == "" {
 		return nil, nil
@@ -303,14 +314,21 @@ func (m *Module) parentOf(ctx context.Context, tx *store.Tx, from sender, id str
 	if err != nil {
 		return nil, err
 	}
-	toOwner := parent.ToLaneID == nil
-	if toOwner && from.kind != protocol.FromOwner || !toOwner && (from.kind != protocol.FromSession || from.id != *parent.ToLaneID) {
+	var recipient bool
+	switch {
+	case parent.ToLaneID != nil:
+		recipient = from.kind == protocol.FromSession && from.id == *parent.ToLaneID
+	case parent.Address == protocol.AddressOwner:
+		recipient = from.kind == protocol.FromOwner
+	}
+	if !recipient {
 		return nil, protocol.NewError(protocol.CodeForbidden, "only the recipient of a message can reply to it")
 	}
 	return &parent, nil
 }
 
-// answerAddress is where a reply with no address goes: back to the sender of the message it answers.
+// answerAddress is where a reply with no address goes: back to the sender of the message it answers. A reply to a
+// notice of the console goes where routeNoticeReply sends it.
 func answerAddress(parent *store.Message) (string, error) {
 	switch parent.FromKind {
 	case store.FromSession:
@@ -318,12 +336,15 @@ func answerAddress(parent *store.Message) (string, error) {
 	case store.FromOwner:
 		return protocol.AddressOwner, nil
 	}
-	return "", protocol.Invalid("the console sent this message, and nobody can answer it")
+	// System parents are handled by routeNoticeReply before answerAddress is called.
+	return "", protocol.Invalid("unknown message sender")
 }
 
-// target is the recipients an address names.
+// target is the recipients an address names. console is the console itself, which only a session's reply to one of
+// its notices reaches.
 type target struct {
 	owner     bool
+	console   bool
 	broadcast bool
 	project   *store.Project
 	sessions  []store.Session
