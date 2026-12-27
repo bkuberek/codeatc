@@ -10,6 +10,11 @@ on:
   # A run on any branch, by hand: gh workflow run ci.yml --ref <branch>. The release workflow versions only CI runs of
   # pushes to main, so a manual run releases nothing.
   workflow_dispatch:
+    inputs:
+      stress_tests:
+        description: Additional exact stress test names (spaces or commas)
+        type: string
+        required: false
 
 permissions:
   contents: read
@@ -198,6 +203,7 @@ jobs:
     env:
       STRESS_CI: "1"
       STRESS_PR_BODY: ${{ github.event.pull_request.body }}
+      STRESS_DISPATCH_TESTS: ${{ inputs.stress_tests }}
       STRESS_BASE: origin/${{ github.base_ref || 'main' }}
     steps:
       - uses: actions/checkout@v7
@@ -225,6 +231,9 @@ jobs:
       - id: plan
         run: |
           if [ -f "$RUNNER_TEMP/pr-body" ]; then STRESS_PR_BODY=$(cat "$RUNNER_TEMP/pr-body"); export STRESS_PR_BODY; fi
+          if [ -n "$STRESS_DISPATCH_TESTS" ]; then
+            STRESS_PR_BODY=$(printf '%s\nStress-Tests: %s\n' "$STRESS_PR_BODY" "$STRESS_DISPATCH_TESTS"); export STRESS_PR_BODY
+          fi
           scripts/stress.sh -direct -b "$STRESS_BASE" -list > "$RUNNER_TEMP/stress-plan"
           cat "$RUNNER_TEMP/stress-plan"
           matrix=$(go run ./scripts/stresscheck plan "$RUNNER_TEMP/stress-plan")

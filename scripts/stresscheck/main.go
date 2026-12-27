@@ -63,10 +63,12 @@ func rounds(tags string) int {
 	}
 	return 20
 }
-func formatPlan(selected []test) string {
+
+// formatChunk groups tests only when their assigned repetition counts agree.
+func formatChunk(selected map[test]int) string {
 	groups := map[string][]string{}
-	for _, t := range selected {
-		key := t.Package + "\t" + t.Tags
+	for t, count := range selected {
+		key := t.Package + "\t" + t.Tags + "\t" + strconv.Itoa(count)
 		groups[key] = append(groups[key], t.Name)
 	}
 	keys := make([]string, 0, len(groups))
@@ -76,8 +78,9 @@ func formatPlan(selected []test) string {
 	slices.Sort(keys)
 	var lines []string
 	for _, key := range keys {
+		fields := strings.Split(key, "\t")
 		slices.Sort(groups[key])
-		lines = append(lines, key+"\t^("+strings.Join(groups[key], "|")+")$")
+		lines = append(lines, fields[0]+"\t"+fields[1]+"\t^("+strings.Join(groups[key], "|")+")$\t"+fields[2])
 	}
 	return strings.Join(lines, "\n")
 }
@@ -95,37 +98,51 @@ func planMatrix(plan string) (matrix, error) {
 		}
 		return strings.Compare(a.Package+"\t"+a.Tags+"\t"+a.Name, b.Package+"\t"+b.Tags+"\t"+b.Name)
 	})
-	for count := 1; count <= min(4, len(selected)); count++ {
-		chunks := make([][]test, count)
+	if len(selected) == 0 {
+		return matrix{Include: []job{}}, nil
+	}
+	for count := 1; count <= 4; count++ {
+		chunks := make([]map[test]int, count)
 		costs := make([]int, count)
+		for i := range chunks {
+			chunks[i] = map[test]int{}
+		}
 		for _, t := range selected {
-			index := slices.Index(costs, slices.Min(costs))
-			cost := 20
-			if browser(t.Tags) {
-				cost = 240
+			for range rounds(t.Tags) {
+				index := slices.Index(costs, slices.Min(costs))
+				cost := 1
+				if browser(t.Tags) {
+					cost = 240
+				}
+				built := false
+				for other := range chunks[index] {
+					if other.Package == t.Package && other.Tags == t.Tags {
+						built = true
+						break
+					}
+				}
+				if !built {
+					cost += 120
+				}
+				costs[index] += cost
+				chunks[index][t]++
 			}
-			built := slices.ContainsFunc(chunks[index], func(other test) bool { return other.Package == t.Package && other.Tags == t.Tags })
-			if !built {
-				cost += 120
-			}
-			costs[index] += cost
-			chunks[index] = append(chunks[index], t)
 		}
 		if slices.Max(costs) > 1320 {
 			continue
 		}
 		m := matrix{Include: []job{}}
 		for i, chunk := range chunks {
+			if len(chunk) == 0 {
+				continue
+			}
 			for _, backend := range []string{"sqlite", "postgres"} {
-				m.Include = append(m.Include, job{i, backend, formatPlan(chunk)})
+				m.Include = append(m.Include, job{i, backend, formatChunk(chunk)})
 			}
 		}
 		return m, nil
 	}
-	if len(selected) > 0 {
-		return matrix{}, fmt.Errorf("selection exceeds four chunks per backend; complete selection:\n%s", plan)
-	}
-	return matrix{Include: []job{}}, nil
+	return matrix{}, fmt.Errorf("selection exceeds four chunks per backend; complete selection:\n%s", plan)
 }
 func record(output, plan, backend string, count int) ([]result, error) {
 	if backend != "sqlite" && backend != "postgres" {
@@ -160,27 +177,32 @@ func verify(plan string, rows []result) error {
 	}
 	var problems []error
 	for _, t := range selected {
-		seen := map[string]bool{}
-		passed := false
+		totals := map[string]result{}
 		complete := true
 		failed := false
 		for _, r := range rows {
 			if r.Package != t.Package || r.Name != t.Name {
 				continue
 			}
-			if seen[r.Backend] || (r.Backend != "sqlite" && r.Backend != "postgres") {
+			if (r.Backend != "sqlite" && r.Backend != "postgres") || r.Rounds < 1 || r.Pass < 0 || r.Skip < 0 || r.Fail < 0 || r.Rounds > rounds(t.Tags) || r.Pass > r.Rounds || r.Skip > r.Rounds || r.Fail > r.Rounds || r.Pass+r.Skip+r.Fail != r.Rounds {
 				complete = false
+				continue
 			}
-			seen[r.Backend] = true
-			if r.Rounds != rounds(t.Tags) || r.Pass < 0 || r.Skip < 0 || r.Fail < 0 || r.Pass+r.Skip+r.Fail != r.Rounds {
-				complete = false
-			}
-			passed = passed || r.Pass == rounds(t.Tags)
+			total := totals[r.Backend]
+			total.Rounds += r.Rounds
+			total.Pass += r.Pass
+			totals[r.Backend] = total
 			failed = failed || r.Fail > 0
+		}
+		passed := false
+		for _, backend := range []string{"sqlite", "postgres"} {
+			total := totals[backend]
+			complete = complete && total.Rounds == rounds(t.Tags)
+			passed = passed || total.Pass == rounds(t.Tags)
 		}
 		reason := ""
 		switch {
-		case !complete || !seen["sqlite"] || !seen["postgres"]:
+		case !complete:
 			reason = "missing or incomplete backend results"
 		case failed:
 			reason = "failed on a backend"
@@ -207,6 +229,7 @@ func readResults(directory string) ([]result, error) {
 			return err
 		}
 		defer file.Close()
+		seen := map[string]bool{}
 		scanner := bufio.NewScanner(file)
 		for scanner.Scan() {
 			var r result
@@ -216,6 +239,11 @@ func readResults(directory string) ([]result, error) {
 			if !strings.HasPrefix(filepath.Base(path), "results-"+r.Backend+"-") {
 				return fmt.Errorf("result backend disagrees with filename: %s", filepath.Base(path))
 			}
+			key := r.Package + "\t" + r.Name
+			if seen[key] {
+				return fmt.Errorf("duplicate test result in chunk: %s %s", r.Package, r.Name)
+			}
+			seen[key] = true
 			rows = append(rows, r)
 		}
 		return scanner.Err()
