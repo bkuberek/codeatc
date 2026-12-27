@@ -275,6 +275,9 @@ func (p Procfs) TestProcess(ctx context.Context, pid int) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
+	// Snapshot before the environment: exec can replace the executable between these reads. The old tmux
+	// executable still proves that an unmarked environment may belong to the server, not the pane program.
+	exe, exeErr := p.Exe(ctx, pid)
 	data, err := os.ReadFile(filepath.Join(p.Root, strconv.Itoa(pid), "environ"))
 	if err != nil {
 		return false, err
@@ -282,7 +285,37 @@ func (p Procfs) TestProcess(ctx context.Context, pid int) (bool, error) {
 	if len(data) == 0 {
 		return false, ErrEnvironmentPending
 	}
-	return TestEnvironment(string(data)), nil
+	if TestEnvironment(string(data)) {
+		return true, nil
+	}
+	if exeErr != nil {
+		return false, exeErr
+	}
+	if filepath.Base(exe) == "tmux" {
+		return false, p.tmuxChildEnvironment(ctx, pid, exe)
+	}
+	return false, nil
+}
+
+// tmuxChildEnvironment cannot decide from a forked child's inherited environment: tmux supplies its global
+// environment only at exec. A different executable means exec has already happened, even for another tmux binary.
+func (p Procfs) tmuxChildEnvironment(ctx context.Context, pid int, exe string) error {
+	data, err := os.ReadFile(filepath.Join(p.Root, strconv.Itoa(pid), "stat"))
+	if err != nil {
+		return goneOr(err)
+	}
+	stat, err := ParseStat(string(data))
+	if err != nil {
+		return err
+	}
+	parentExe, err := p.Exe(ctx, stat.PPID)
+	if err != nil {
+		return err
+	}
+	if exe == parentExe {
+		return ErrEnvironmentPending
+	}
+	return nil
 }
 
 // LaneEnvironment reads only processes belonging to the daemon's user.

@@ -9,7 +9,8 @@ import (
 	"time"
 )
 
-// ErrEnvironmentPending is the read of an environment that is not in place yet: a process in the middle of execve.
+// ErrEnvironmentPending is an environment that is not in place yet: a forked tmux child or a process in execve.
+// A tmux child has its server's kernel environment until exec supplies the pane's global environment.
 // Linux names the new program in comm before the new environment exists, and /proc/<pid>/environ reads empty until it
 // does. It decides nothing: the filter holds the provider out of the scan and reads it again on the next one, so a
 // test agent caught in that window is never taken for a real one (session-discovery.md, "Test process isolation").
