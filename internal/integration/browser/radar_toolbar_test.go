@@ -9,6 +9,7 @@ import (
 
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 )
 
 // Both overlay layers stay inside the scope; an open panel never intersects the toolbar.
@@ -154,7 +155,7 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  const host=document.createElement('div'); host.id='radar-overlay-probe';host.style.cssText='position:fixed;top:80px;left:0;width:356px;z-index:20';document.body.appendChild(host);
  const original=CanvasRenderingContext2D.prototype.fillText, draws=window.__overlayDraws=[];
  CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
-   if(/^(sector |corner )/.test(text)){
+   if(/^(sector |corner )/i.test(text)){
      const m=this.measureText(text),transform=this.getTransform(),factor=host.querySelector('.radar-scope').getBoundingClientRect().width/this.canvas.width;
      const points=[[x-m.actualBoundingBoxLeft,y-m.actualBoundingBoxAscent],[x+m.actualBoundingBoxRight,y-m.actualBoundingBoxAscent],[x-m.actualBoundingBoxLeft,y+m.actualBoundingBoxDescent],[x+m.actualBoundingBoxRight,y+m.actualBoundingBoxDescent]].map(([px,py])=>({x:(transform.a*px+transform.c*py+transform.e)*factor,y:(transform.b*px+transform.d*py+transform.f)*factor}));
      draws.push({text,left:Math.min(...points.map(p=>p.x)),right:Math.max(...points.map(p=>p.x)),top:Math.min(...points.map(p=>p.y)),bottom:Math.max(...points.map(p=>p.y))});
@@ -170,7 +171,11 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  probe.attached();
  window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;};return 'ok';
 })()`)
-			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>d.text.startsWith('sector ')).length>=8`)
+			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>/^sector /i.test(d.text)).length>=8`)
+			// The sectors' names are drawn in upper case, whatever case the page gives them.
+			if got := p.read(`JSON.stringify(window.__overlayDraws.filter(d=>/^sector /i.test(d.text) && d.text!==d.text.toUpperCase()).map(d=>d.text))`); got != "[]" {
+				t.Fatal("sector names not in upper case:", got)
+			}
 			if got := p.read(`(() => {
  const host=document.querySelector('#radar-overlay-probe'),scope=host.querySelector('.radar-scope').getBoundingClientRect(),controls=host.querySelector('.radar-actions').getBoundingClientRect();
  return String(window.__overlayDraws.every(d=>d.right<=controls.left-scope.left || d.left>=controls.right-scope.left || d.bottom<=controls.top-scope.top || d.top>=controls.bottom-scope.top));
@@ -269,12 +274,12 @@ func TestRadarOptionsFitTheScreen(t *testing.T) {
 	}
 }
 
-// installRim records the circle of the scope: the radius of its largest ring and its centre, which the rings' layer
-// draws again whenever the circle changes.
+// installRim records the circle of the scope: the radius of its largest full circle, the rim (the runways outside
+// it are arcs), and its centre, which the rings' layer draws again whenever the circle changes.
 const installRim = `(() => {
   const arc = CanvasRenderingContext2D.prototype.arc, clear = CanvasRenderingContext2D.prototype.clearRect;
   CanvasRenderingContext2D.prototype.arc = function (x, y, r, ...rest) {
-    if (x === y && x > 30 && r > 30 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
+    if (x === y && x > 30 && r > 30 && rest[1] - rest[0] >= 6.28 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
     return arc.call(this, x, y, r, ...rest);
   };
   CanvasRenderingContext2D.prototype.clearRect = function (...args) {
@@ -290,19 +295,22 @@ const controlsAndCircle = `(() => {
  const rim = window.__rim, canvas = document.querySelector('.radar-scope canvas');
  if (!rim) return {bad: ['the circle is not drawn yet']};
  const box = canvas.getBoundingClientRect(), cx = box.left + rim.x, cy = box.top + rim.x, bad = [];
+ const short = document.querySelector('.radar-frame').classList.contains('radar-short');
  const buttons = [...document.querySelectorAll('.radar-actions button')];
  for (const b of buttons) {
    const r = b.getBoundingClientRect(), nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
+   if (short && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) bad.push((b.getAttribute('aria-label') || b.className) + ' meets the plotting square');
    if (Math.hypot(cx - nx, cy - ny) < rim.r) bad.push((b.getAttribute('aria-label') || b.className) + ' meets the circle');
  }
  const filters = document.querySelector('.radar-toolbar-toggle').getBoundingClientRect(), others = buttons.filter((b) => !b.classList.contains('radar-toolbar-toggle')).map((b) => b.getBoundingClientRect());
- return {bad, split: document.querySelector('.radar-frame').classList.contains('radar-controls-split'),
+ return {bad, short, split: document.querySelector('.radar-frame').classList.contains('radar-controls-split'),
    filtersAlone: others.every((o) => filters.right <= o.left) && filters.right <= cx, order: buttons.map((b) => b.getAttribute('aria-label') || b.className)};
 })()`
 
 // The frame controls keep off the scope's circle: at a desk, phone upright and phone on its side, in normal and full-screen
 // mode, on the Sessions and Work radars, no button's rectangle meets the circle, and where the right corner's group would
-// reach it Filters stands alone in the left corner (the others keep the order of the tab). With ATC_BROWSER_SHOTS set it
+// reach it Filters stands alone in the left corner. In normal short landscape, all controls stay outside the plotting
+// square without a split. The others keep the order of the tab. With ATC_BROWSER_SHOTS set it
 // keeps a screenshot of each, with the options closed and open.
 func TestRadarControlsClearTheCircle(t *testing.T) {
 	path := chromium(t)
@@ -344,7 +352,11 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 						if full {
 							state = "full"
 							p.read(`window.__rim = null, ''`)
-							p.enterRadarFullscreen(false)
+							// Resolve focus in the page so no protocol node ID survives a live redraw.
+							p.read(`document.querySelector('.radar-full').focus(); ''`)
+							if err := chromedp.Do(p.ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+								t.Fatal(err)
+							}
 							p.waitFor(`document.querySelector('.radar-max') && window.__rim`)
 						}
 						for _, open := range []bool{false, true} {
@@ -357,13 +369,19 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							var got struct {
 								Bad          []string
 								Split        bool
+								Short        bool
 								FiltersAlone bool
 								Order        []string
 							}
 							p.waitFor(`(` + controlsAndCircle + `).bad.length === 0`)
 							p.decode(controlsAndCircle, &got)
-							if got.Split != size.split || (got.Split && !got.FiltersAlone) {
-								t.Errorf("%s %s options %s: split %v (want %v), Filters alone on the left %v", page, state, want, got.Split, size.split, got.FiltersAlone)
+							short := size.mobile && size.width > size.height && size.height <= 500 && !full
+							if got.Short != short {
+								t.Errorf("%s %s: short mode %v (want %v)", page, state, got.Short, short)
+							}
+							wantSplit := size.split && !short
+							if got.Split != wantSplit || (got.Split && !got.FiltersAlone) {
+								t.Errorf("%s %s options %s: split %v (want %v), Filters alone on the left %v", page, state, want, got.Split, wantSplit, got.FiltersAlone)
 							}
 							if page == "sessions" && !slices.Equal(got.Order[:3], []string{"Filters", "Message sessions", "Details"}) {
 								t.Errorf("the controls are in the order %v", got.Order)

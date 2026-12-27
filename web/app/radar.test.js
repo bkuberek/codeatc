@@ -6,6 +6,39 @@ const R = require('./radar.js');
 const MIN = 60 * 1000;
 const NOW = 1_800_000_000_000;
 
+test('fitted labels reuse measurements across frames and preserve ellipsis bounds', () => {
+  let calls = 0;
+  const ctx = { font: 'mono', measureText(text) { calls++; return { width: text.length }; } };
+  const fitted = R.fitLabel(ctx, 'abcdef', 4);
+  assert.strictEqual(fitted.text, 'abc…');
+  assert.strictEqual(fitted.width, 4);
+  const measured = calls;
+  for (let frame = 0; frame < 5; frame++) assert.strictEqual(R.fitLabel(ctx, 'abcdef', 4, fitted), fitted);
+  assert.strictEqual(calls, measured, 'unchanged animation frames must not measure the label again');
+});
+
+test('fitted labels invalidate measurements when width, font, or source text changes', () => {
+  const ctx = { font: 'mono', measureText(text) { return { width: text.length * (this.font === 'wide' ? 2 : 1) }; } };
+  const narrow = R.fitLabel(ctx, 'abcdef', 4);
+  const wider = R.fitLabel(ctx, 'abcdef', 10, narrow);
+  assert.strictEqual(wider.text, 'abcdef');
+  assert.strictEqual(wider.width, 6);
+  ctx.font = 'wide';
+  const font = R.fitLabel(ctx, 'abcdef', 10, wider);
+  assert.strictEqual(font.text, 'abcd…');
+  assert.strictEqual(font.width, 10);
+  const renamed = R.fitLabel(ctx, 'xy', 10, font);
+  assert.strictEqual(renamed.text, 'xy');
+  assert.strictEqual(renamed.width, 4);
+});
+
+test('empty fitted labels require no canvas measurement', () => {
+  const ctx = { font: 'mono', measureText() { assert.fail('an empty label needs no measurement'); } };
+  const fitted = R.fitLabel(ctx, '', 10);
+  assert.strictEqual(fitted.text, '');
+  assert.strictEqual(fitted.width, 0);
+});
+
 function session(extra) {
   return Object.assign({ lane_id: '01JTESTLANE0000000000000001', machine_id: 'm1', machine_name: 'alpha', state: 'working', started_at: NOW - 10 * MIN, state_at: NOW - MIN }, extra || {});
 }
@@ -256,4 +289,47 @@ test('while a text field of the panel has the focus a shorter viewport leaves th
   assert.strictEqual(R.layoutHeight(true, null, 390, 420), 420, 'with no layout yet there is nothing to keep');
   assert.strictEqual(R.layoutHeight(true, last, 390, 700), 700, 'a viewport as tall as the layout was laid out for is laid out');
   assert.strictEqual(R.layoutHeight(true, last, 390, 760), 760, 'the keyboard closed while the field kept the focus: the layout follows the taller viewport');
+});
+
+test('sector names offer their units in words first, then a fraction of workers, then the bare counts', () => {
+  const runway = { workers: 2, cap: 6 };
+  assert.deepStrictEqual(R.sectorNames('alpha', 3, runway), ['alpha · 3 sessions · 2 of 6 workers', 'alpha · 3 sessions · 2/6 workers', 'alpha · 3 · 2/6']);
+  assert.deepStrictEqual(R.sectorNames('alpha', 1, { workers: 0, cap: 1 }), ['alpha · 1 session · 0 of 1 workers', 'alpha · 1 session · 0/1 workers', 'alpha · 1 · 0/1']);
+  assert.deepStrictEqual(R.sectorNames('beta', 0, runway), ['beta · 2 of 6 workers', 'beta · 2/6 workers', 'beta · 2/6'], 'a machine with no session leaves out its count');
+  assert.deepStrictEqual(R.sectorNames('example', 4, null), ['example · 4 sessions', 'example · 4'], 'a project has no runway, and equal forms are given once');
+  assert.deepStrictEqual(R.sectorNames('beta', 0, null), ['beta']);
+});
+
+test('the sweep lights what it has just passed and never what is ahead of it', () => {
+  const sweep = 1;
+  assert.strictEqual(R.sweepLight(sweep, sweep), 1);
+  assert.ok(Math.abs(R.sweepLight(sweep, sweep - R.SWEEP_TAIL / 2) - 0.5) < 1e-9);
+  assert.strictEqual(R.sweepLight(sweep, sweep - R.SWEEP_TAIL), 0);
+  assert.strictEqual(R.sweepLight(sweep, sweep + 0.01), 0, 'just ahead of the line is a whole turn behind it');
+  assert.strictEqual(R.sweepLight(sweep + 2 * Math.PI, sweep), 1, 'the angle wraps');
+  for (let a = -7; a < 7; a += 0.1) {
+    const light = R.sweepLight(sweep, a);
+    assert.ok(light >= 0 && light <= 1);
+  }
+});
+
+test('the scope keeps its lines in a hierarchy, with the rim, the 30° ticks and runway tracks at 3:1 on Night', () => {
+  const luminance = (c) => 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+  function channel(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  const contrast = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  // The screen is Night at the rim and a lighter blue at the centre; a line must hold on both.
+  const screens = [[7, 11, 20], [15, 29, 49]];
+  const on = (alpha) => Math.min(...screens.map((bg) => contrast(R.SCOPE_INK.map((v, i) => bg[i] + alpha * (v - bg[i])), bg)));
+  const L = R.SCOPE_LINES;
+  assert.ok(on(L.rim) >= 3, 'rim ' + on(L.rim));
+  assert.ok(on(L.track) >= 3, 'track ' + on(L.track));
+  assert.ok(on(L.ticks[0].alpha) >= 3, '30° ticks ' + on(L.ticks[0].alpha));
+  assert.ok(on(L.idle) >= 2, 'idle ring ' + on(L.idle));
+  assert.ok(on(L.dotted) >= 1.6, 'dotted rings ' + on(L.dotted));
+  assert.ok(L.spoke < L.dotted && L.dotted < L.idle && L.idle < L.rim, 'spokes, dotted rings, the idle ring and the rim grow stronger');
+  assert.deepStrictEqual(L.ticks.map((t) => t.every), [30, 10, 5]);
+  for (let i = 1; i < L.ticks.length; i++) {
+    const [a, b] = [L.ticks[i - 1], L.ticks[i]];
+    assert.ok(a.width > b.width && a.length > b.length && a.alpha > b.alpha, 'ticks at ' + a.every + '° outweigh those at ' + b.every + '°');
+  }
 });
