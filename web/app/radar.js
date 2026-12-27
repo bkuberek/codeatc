@@ -225,6 +225,180 @@
     return measured;
   }
 
+  // --- the blip ---
+  //
+  // A blip says three things at a glance and nothing else: what the session is (its shape: a worker's dot, a project
+  // role's hexagon, a coordinator's station), how it is doing (its colour, whether it is solid or hollow, and how it
+  // moves), and whose it is (the ring in its project's colour, which fills clockwise with its context). The rest is on
+  // its card. The same function draws the scope's blips, the legend and the card's glyph, so they never disagree.
+
+  // blipKind is the shape of a blip: 'station' for a coordinator, 'hex' for a project role (planner, reviewer and the
+  // project's other roles), 'satellite' for a nested session drawn beside its parent, or the blip's own shape.
+  function blipKind(b) {
+    var role = b.roleInfo;
+    if (b.satellite) return 'satellite';
+    if (role && role.coordinator) return 'station';
+    if (role && role.role && role.role !== 'worker') return 'hex';
+    return b.shape || 'circle';
+  }
+
+  // blipSize is the radius of a blip's body in CSS pixels: a coordinator is the anchor of its project, twice a worker.
+  function blipSize(b, many) {
+    var kind = blipKind(b);
+    if (kind === 'station') return many ? 5.5 : 7.5;
+    if (kind === 'satellite') return 2.4;
+    if (kind === 'hex') return many ? 3.6 : 5.2;
+    return b.size && kind !== 'station' ? b.size : many ? 3 : 4.5;
+  }
+
+  function bodyPath(g, kind, x, y, s) {
+    g.beginPath();
+    if (kind === 'hex') {
+      for (var i = 0; i < 6; i++) {
+        var a = -Math.PI / 2 + i * Math.PI / 3, r = s * 1.12;
+        if (i) g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r); else g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
+      }
+      g.closePath();
+    } else if (kind === 'diamond') {
+      var d = s * 1.2;
+      g.moveTo(x, y - d); g.lineTo(x + d, y); g.lineTo(x, y + d); g.lineTo(x - d, y); g.closePath();
+    } else if (kind === 'square') {
+      var q = s * 0.95, k = Math.min(2, q / 2.5);
+      if (g.roundRect) g.roundRect(x - q, y - q, 2 * q, 2 * q, k); else g.rect(x - q, y - q, 2 * q, 2 * q);
+    } else {
+      g.arc(x, y, s, 0, TAU);
+    }
+  }
+
+  // HOLLOW tones have no body yet or any more: a session that is starting, one the console cannot hear, one that is done.
+  var HOLLOW = { info: true, bad: true, done: true };
+
+  // drawBlip draws one blip at (x, y). env: {col (the tones' colours and the screen's), now, moving (animation is on),
+  // many (a crowded scope), alpha (its opacity now), glow (the sweep's light on it), lit (selected or hovered),
+  // marked (chosen, or a recipient of the open composer)}. It answers the radius its marks reach, for the labels.
+  function drawBlip(g, b, x, y, env) {
+    var col = env.col, kind = blipKind(b), s = blipSize(b, env.many), c = col[b.tone] || col.idle;
+    var alpha = env.alpha, lit = alpha * (env.glow === undefined ? 1 : env.glow), now = env.now || 0;
+    var seed = (hash32(b.id) % 1000) / 1000;
+    var ringColor = b.ring || '';
+    var station = kind === 'station';
+    var reach = s;
+    g.save();
+    // A coordinator's territory: a soft light of its project's colour, so a project gathers round its anchor.
+    if (station && !env.many && ringColor && g.createRadialGradient) {
+      var glow = g.createRadialGradient(x, y, s, x, y, s * 5);
+      glow.addColorStop(0, ringColor); glow.addColorStop(1, 'rgba(0,0,0,0)');
+      g.globalAlpha = alpha * 0.16; g.fillStyle = glow;
+      g.beginPath(); g.arc(x, y, s * 5, 0, TAU); g.fill();
+    }
+    // Waiting for input (or blocked): two rings that ping outwards, the strongest motion on the scope. Still with reduced motion.
+    if (b.tone === 'warn') {
+      for (var p = 0; p < 2; p++) {
+        var phase = env.moving ? ((now / 1800 + seed + p / 2) % 1) : 0.45 + p * 0.3;
+        g.strokeStyle = c; g.lineWidth = 1.5; g.globalAlpha = alpha * (1 - phase) * 0.75;
+        g.beginPath(); g.arc(x, y, s + 3 + phase * (station ? 16 : 11), 0, TAU); g.stroke();
+      }
+    }
+    g.globalAlpha = lit;
+    // The body: solid while the session is alive and heard, hollow while it starts, when it is done, or lost.
+    bodyPath(g, kind === 'station' || kind === 'satellite' ? 'circle' : kind, x, y, s);
+    if (HOLLOW[b.tone]) {
+      g.fillStyle = '#0b1424'; g.fill();
+      g.strokeStyle = c; g.lineWidth = kind === 'satellite' ? 1 : 1.75;
+      if (b.tone === 'bad') g.setLineDash([2.5, 2]);
+      g.stroke(); g.setLineDash([]);
+      if (b.tone === 'bad' && kind !== 'satellite') {
+        var m = s * 0.45;
+        g.beginPath(); g.moveTo(x - m, y - m); g.lineTo(x + m, y + m); g.moveTo(x + m, y - m); g.lineTo(x - m, y + m); g.stroke();
+      }
+    } else {
+      g.fillStyle = c; g.fill();
+      if (station) { g.fillStyle = 'rgba(7,11,20,.55)'; g.beginPath(); g.arc(x, y, s * 0.38, 0, TAU); g.fill(); }
+    }
+    // Starting: a short arc that turns round the hollow body, as a scope acquires a target.
+    if (b.tone === 'info' && kind !== 'satellite') {
+      var turn = env.moving ? now / 600 : 0;
+      g.strokeStyle = c; g.lineWidth = 1.5;
+      g.beginPath(); g.arc(x, y, s + 3, turn, turn + 1.4); g.stroke();
+    }
+    if (kind === 'satellite') { g.restore(); return s + 1; }
+    // The project ring, which fills clockwise from the top with the context the session has used.
+    var ring = s + (kind === 'hex' ? 3.4 : 3);
+    if (ringColor) {
+      g.lineWidth = station ? 2.25 : env.many ? 1.25 : 1.75;
+      if (b.context) {
+        g.globalAlpha = alpha * 0.28; g.strokeStyle = ringColor;
+        g.beginPath(); g.arc(x, y, ring, 0, TAU); g.stroke();
+        g.globalAlpha = lit; g.strokeStyle = b.context.hot ? col.warn : ringColor;
+        g.beginPath(); g.arc(x, y, ring, -Math.PI / 2, -Math.PI / 2 + TAU * b.context.fraction); g.stroke();
+      } else {
+        g.strokeStyle = ringColor; g.beginPath(); g.arc(x, y, ring, 0, TAU); g.stroke();
+      }
+      reach = ring + 1;
+    }
+    // A coordinator's beacon: four arcs round the station, which turn while it works.
+    if (station) {
+      var spin = env.moving && b.tone === 'ok' ? now / 4000 : 0, br = s + 7.5;
+      g.strokeStyle = ringColor || c; g.lineWidth = 1.5; g.globalAlpha = lit * 0.85;
+      for (var q = 0; q < 4; q++) {
+        var a0 = spin + q * Math.PI / 2 + 0.28;
+        g.beginPath(); g.arc(x, y, br, a0, a0 + Math.PI / 2 - 0.56); g.stroke();
+      }
+      reach = br + 1;
+    }
+    // The provider: a small dot of its brand on the ring, at the top right.
+    (b.marks || []).slice(0, 3).forEach(function (mark, i) {
+      var a = -Math.PI / 4 + i * 0.5, r = ring + (station ? 0 : 0.5);
+      g.globalAlpha = alpha; g.fillStyle = '#070b14';
+      g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 3, 0, TAU); g.fill();
+      g.fillStyle = mark; g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0, TAU); g.fill();
+    });
+    if (b.paused) {
+      g.strokeStyle = col.warn; g.globalAlpha = Math.max(alpha, 0.2); g.lineWidth = 1.75;
+      // Paused: two bars at the blip's top left, clear of its label at the right.
+      var px0 = x - reach * 0.8 - 5, py0 = y - reach * 0.8 - 4;
+      g.beginPath(); g.moveTo(px0, py0 - 3); g.lineTo(px0, py0 + 3); g.moveTo(px0 + 3.5, py0 - 3); g.lineTo(px0 + 3.5, py0 + 3); g.stroke();
+    }
+    if (env.marked) {
+      // A chosen blip: a dashed Beacon ring outside its own marks.
+      g.globalAlpha = Math.max(0.75, alpha); g.strokeStyle = col.warn; g.lineWidth = 2; g.setLineDash([4, 3]);
+      g.beginPath(); g.arc(x, y, reach + 4, 0, TAU); g.stroke(); g.setLineDash([]);
+      reach += 5;
+    }
+    if (env.lit) {
+      // Selected: a lock-on reticle, four brackets round the blip.
+      var rr = reach + 5, arm = Math.max(4, rr * 0.45);
+      g.globalAlpha = 1; g.strokeStyle = '#ffffff'; g.lineWidth = 1.5;
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(function (k) {
+        g.beginPath(); g.moveTo(x + k[0] * rr, y + k[1] * (rr - arm)); g.lineTo(x + k[0] * rr, y + k[1] * rr); g.lineTo(x + k[0] * (rr - arm), y + k[1] * rr); g.stroke();
+      });
+      reach = rr + 1;
+    }
+    g.restore();
+    return reach;
+  }
+
+  // The screen's colours, the brand's tokens: the scope is Night in both themes, so its blips are too.
+  var SCREEN = { ok: '#4de3c1', warn: '#ffb547', bad: '#ff6b6b', info: '#7aa2ff', idle: '#8d9bb8', done: '#4de3c1', ended: '#5b6b8c', faint: '#5b6b8c' };
+
+  // glyph draws one blip on a small Night tile, for the legend and the card: the same drawing as the scope's.
+  function glyph(b, size) {
+    var doc = root.document, c = doc.createElement('canvas'), dpr = Math.min(3, root.devicePixelRatio || 1);
+    size = size || 32;
+    c.width = c.height = Math.round(size * dpr);
+    c.style.width = c.style.height = size + 'px';
+    c.className = 'radar-glyph';
+    c.setAttribute('aria-hidden', 'true');
+    var g = c.getContext && c.getContext('2d');
+    if (!g) return c;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#070b14';
+    g.beginPath(); if (g.roundRect) g.roundRect(0, 0, size, size, size / 4); else g.rect(0, 0, size, size); g.fill();
+    var faint = b.tone === 'done' || b.tone === 'ended' || b.tone === 'faint';
+    drawBlip(g, b, size / 2, size / 2, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1, glow: 1 });
+    return c;
+  }
+
   // --- the scope ---
 
   var TONE_VAR = { ok: '--radar-400', warn: '--beacon-400', bad: '--red-400', info: '--sky-400', idle: '--ink-300', done: '--radar-400', ended: '--ink-400', faint: '--ink-400' };
@@ -245,7 +419,7 @@
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: true, radio: true, teams: false };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
@@ -290,13 +464,25 @@
       'aria-roledescription': 'radar', 'aria-describedby': null,
     }, canvas, options, sectorText, radioLog);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
-    var caption = h('figcaption', { class: 'radar-caption' });
+    var caption = h('figcaption', { class: 'radar-caption sr-only' });
+    // The panel's head names what the scope shows in a few words; the caption says all of it to a screen reader.
+    var panelTitle = h('h2', { class: 'radar-panel-title' });
+    var panelSub = h('p', { class: 'radar-panel-sub' });
     // Full screen: the frame takes the whole screen through the Fullscreen API, or, where a browser offers it only to
     // video (iOS Safari), covers the window. The button, F on the scope, and Escape (or the browser's own exit) leave it.
     var fullButton = h('button', { class: 'radar-full', type: 'button' });
     box.appendChild(empty);
     var actions = h('div', { class: 'radar-actions', role: 'group', 'aria-label': 'Radar controls' });
-    var frameEl = h('div', { class: 'radar-frame' }, box, actions);
+    // The readout: one live count per state, in the state's colour, which doubles as the key to the colours. A press
+    // spotlights that state on the scope and dims the rest; a second press, or Escape on the scope, ends it.
+    var hud = h('div', { class: 'radar-hud', role: 'group', 'aria-label': 'States on the radar' });
+    var spot = '';
+    // The bar holds the readout and the controls: over the scope's corners where they fit outside the circle (a desk),
+    // and otherwise beside the scope, a row above it (upright) or a rail at its side (on its side), so that the
+    // circle always has the whole square.
+    var bar = h('div', { class: 'radar-bar' }, hud, actions);
+    var stage = h('div', { class: 'radar-stage' }, bar, box);
+    var frameEl = h('div', { class: 'radar-frame' }, stage);
     var toolbarConfig = opts.toolbar || {};
     var savedDisplay;
     try { savedDisplay = JSON.parse(root.localStorage.getItem(toolbarConfig.storageKey) || '{}'); } catch (e) { /* defaults */ }
@@ -306,7 +492,7 @@
     var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'aria-controls': controlsId, onclick: toggleToolbar });
     var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, toolbarControls);
     var node = h('figure', { class: 'radar' }, frameEl);
-    frameEl.appendChild(toolbar);
+    stage.appendChild(toolbar);
     var pageControls = [], controlPlaces = [];
     var displayControls = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Radar display' });
     var legend = toolbarConfig.legend;
@@ -328,7 +514,8 @@
     var convSlot = h('div', { class: 'radar-conversation-slot' });
     var composerForm = h('div', { class: 'radar-composer' });
     var composerList = h('div', { class: 'radar-composer-list' });
-    var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card, convSlot, composerForm,
+    var panelHead = h('header', { class: 'radar-panel-head' }, panelTitle, panelSub, caption);
+    var overview = h('div', { class: 'radar-panel-overview' }, panelHead, prompt, card, convSlot, composerForm,
       h('section', { 'aria-label': 'Needs attention', class: 'radar-needs' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
     var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure, composerList);
     var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
@@ -487,7 +674,7 @@
     var bg = root.document.createElement('canvas');
     var W = 0, dpr = 1, R = 0, C = 0, T = 0;
     var secs = [], secByKey = {};
-    var blips = [], byId = {}, order = [];
+    var blips = [], byId = {}, order = [], drawOrder = [];
     var state = {};
     var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', pinned = false, touchMode = false;
@@ -524,52 +711,75 @@
       var room = Math.max(120, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
       toolbarControls.style.setProperty('--radar-toolbar-room', room + 'px');
     }
+    // fitLayout sizes the frame from the room it has: the measured width W and the height H from its top to the
+    // bottom of the window (all of the window in full screen, and on a phone on its side, whose page scrolls its
+    // head away). Three layouts, one rule each:
+    //  - below: an upright frame (H at least 0.85 W) puts the square at the full width and the panel under it;
+    //  - beside: otherwise, when a square of at least 85% of min(H, 480) fits beside a 22 rem panel, they sit side by side;
+    //  - drawer: otherwise the square takes the room and the panel is a drawer over its right side.
+    // The bar (the readout and the controls) lies over the square's top corners when the square is 640 px or more,
+    // where the corners hold it clear of the circle; on a smaller square it is a row above it (below) or a rail at
+    // its left (beside and drawer), so the circle keeps the whole square.
+    var OVER = 640, immersed = false;
     function fitLayout() {
       if (!frameEl.isConnected) return;
       var rect = frameEl.getBoundingClientRect();
       var style = root.getComputedStyle(frameEl);
-      var left = isFull() ? parseFloat(style.paddingLeft) || 0 : 0;
-      var right = isFull() ? parseFloat(style.paddingRight) || 0 : 0;
-      var top = isFull() ? parseFloat(style.paddingTop) || 0 : 0;
-      var bottom = isFull() ? parseFloat(style.paddingBottom) || 0 : 0;
+      var full = isFull();
+      var left = full ? parseFloat(style.paddingLeft) || 0 : 0;
+      var right = full ? parseFloat(style.paddingRight) || 0 : 0;
+      var top = full ? parseFloat(style.paddingTop) || 0 : 0;
+      var bottom = full ? parseFloat(style.paddingBottom) || 0 : 0;
       var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var measured = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
+      var short = !full && root.innerHeight <= 500 && root.innerWidth > root.innerHeight;
+      frameEl.classList.toggle('radar-immersive', short);
+      // On a phone on its side the page scrolls its head away once, so that the frame fills the screen.
+      if (short && !immersed) { immersed = true; root.requestAnimationFrame(function () { if (frameEl.isConnected && !isFull()) frameEl.scrollIntoView({ block: 'start' }); }); }
+      if (!short) immersed = false;
+      var measured = Math.max(0, root.innerHeight - (short ? 0 : Math.max(0, rect.top)) - (full ? top + bottom : short ? 8 : 20));
       var height = layoutHeight(typing, lastLayout, width, measured);
       if (height === measured) lastLayout = { width: width, height: height };
-      var controlRow = root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 58 : 52;
+      var coarse = root.matchMedia && root.matchMedia('(pointer: coarse)').matches;
+      var barSize = (coarse ? 44 : 36) + 12;
+      var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
+      var panelWidth = 22 * rem + 16;
       frameEl.style.setProperty('--radar-content-top', top + 'px');
       frameEl.style.setProperty('--radar-inset', left + 'px');
-      var portrait = height - 16 - 160 >= width;
-      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
-      var landscapeFull = isFull() && root.innerWidth > root.innerHeight;
-      var beside = !portrait && (landscapeFull ? width - height >= panelWidth : width >= 1100);
-      frameEl.classList.toggle('radar-below', portrait);
-      frameEl.classList.toggle('radar-beside', beside);
-      frameEl.classList.toggle('radar-drawer', !portrait && !beside);
+      var below = height >= 0.85 * width;
+      var dock, side, rail = 0, barTop = 0, beside = false;
+      if (below) {
+        side = width;
+        dock = side >= OVER ? 'over' : 'top';
+        barTop = dock === 'top' ? barSize : 0;
+      } else {
+        var square = Math.min(height, width);
+        dock = square >= OVER ? 'over' : 'side';
+        rail = dock === 'side' ? barSize : 0;
+        beside = width - rail - panelWidth >= 0.85 * Math.min(height, 480);
+        side = Math.min(height, width - rail - (beside && panelVisible ? panelWidth : 0));
+      }
+      side = Math.floor(Math.max(Math.min(240, width), side));
+      ['below', 'beside', 'drawer'].forEach(function (k) { frameEl.classList.toggle('radar-' + k, k === (below ? 'below' : beside ? 'beside' : 'drawer')); });
+      ['over', 'top', 'side'].forEach(function (k) { frameEl.classList.toggle('radar-dock-' + k, k === dock); });
       if (!panelInitialized) {
         panelInitialized = true;
-        panelVisible = portrait || beside;
+        panelVisible = below || beside;
         display.panel = panelVisible;
         syncPanel();
       }
-      var side = Math.floor(Math.max(Math.min(240, width), portrait ? width : Math.min(height, width - (beside && panelVisible ? panelWidth : 0))));
+      var panelHeight = below ? Math.max(height - side - barTop - 16, 20 * rem) : side;
       frameEl.style.setProperty('--radar-size', side + 'px');
-      // Where the right corner's group of controls would reach the circle, Filters goes alone to the left corner.
-      var btn = (fullButton.getBoundingClientRect().width) || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 44 : 38);
-      var count = actions.children.length, mid = side / 2, rim0 = mid - (side < 420 ? 20 : 26);
-      var groupWidth = count * btn + (count - 1) * 6;
-      var nearX = Math.max(side - 4 - groupWidth - 4, Math.min(mid, side)), nearY = Math.min(mid, 4 + btn + 4);
-      var split = count > 2 && Math.hypot(mid - nearX, mid - nearY) - 8 < rim0;
-      frameEl.classList.toggle('radar-controls-split', split);
-      frameEl.style.setProperty('--radar-height', Math.max(height, side) + 'px');
-      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - side - 16) + 'px');
+      frameEl.style.setProperty('--radar-bar', barTop + 'px');
+      frameEl.style.setProperty('--radar-rail', rail + 'px');
+      frameEl.style.setProperty('--radar-height', (below ? barTop + side + 16 + panelHeight : Math.max(height, side)) + 'px');
+      frameEl.style.setProperty('--radar-panel-height', panelHeight + 'px');
       fitToolbar();
-      var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
+      var drawerOffset = (dock === 'over' ? barSize : 0) + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
       frameEl.style.setProperty('--radar-drawer-top', top + drawerOffset + 'px');
       frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
       var scopeRect = box.getBoundingClientRect();
-      controlBounds = (split ? [optionsButton, actions] : [actions]).map(function (n) {
+      controlBounds = dock !== 'over' ? [] : [hud, actions].filter(function (n) { return n.getBoundingClientRect().width > 0; }).map(function (n) {
         var r = n.getBoundingClientRect();
         return { x: r.left - scopeRect.left - 4, y: r.top - scopeRect.top - 4, w: r.width + 8, h: r.height + 8 };
       });
@@ -604,50 +814,61 @@
       return true;
     }
 
-    // drawStatic draws what does not move into bg: the rings, the bearing ticks, the sectors and their names.
+    // drawStatic draws what does not move into bg: the screen, the sectors as alternating bands, the range rings (the
+    // inner ring, the idle ring and the outer ring, where the distance rule puts sessions), the bearing ticks, the
+    // runways (each machine's workers against its cap, an arc just outside the rim) and the sectors' names.
     function drawStatic() {
       var g = bg.getContext('2d');
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, W);
-      var grad = g.createRadialGradient(C, C, 0, C, C, R + 20);
-      grad.addColorStop(0, '#0d1a2b'); grad.addColorStop(1, '#070b14');
+      var grad = g.createRadialGradient(C, C, 0, C, C, R);
+      grad.addColorStop(0, '#0f1d31'); grad.addColorStop(0.7, '#0a1322'); grad.addColorStop(1, '#070b14');
       g.fillStyle = grad; g.beginPath(); g.arc(C, C, R, 0, TAU); g.fill();
-      g.lineWidth = 1;
-      [RING.inner, RING.idle - 0.1, 0.75, 1].forEach(function (r, i) {
-        g.strokeStyle = i === 3 ? col.ring2 : col.ring;
-        g.beginPath(); g.arc(C, C, px(r), 0, TAU); g.stroke();
-      });
-      g.strokeStyle = col.ring;
-      for (var d = 0; d < 360; d += 10) {
-        var a = d * Math.PI / 180, l = d % 30 === 0 ? 7 : 3.5;
-        g.beginPath(); g.moveTo(C + Math.cos(a) * R, C + Math.sin(a) * R);
-        g.lineTo(C + Math.cos(a) * (R - l), C + Math.sin(a) * (R - l)); g.stroke();
-      }
       if (secs.length > 1) {
-        g.setLineDash([2, 5]); g.strokeStyle = col.ring2;
+        secs.forEach(function (s, i) {
+          if (i % 2) return;
+          g.fillStyle = 'rgba(122,162,255,.035)';
+          g.beginPath(); g.moveTo(C, C); g.arc(C, C, R, s.start, s.start + s.width); g.closePath(); g.fill();
+        });
+        g.strokeStyle = 'rgba(141,155,184,.16)'; g.lineWidth = 1;
         secs.forEach(function (s) {
           g.beginPath(); g.moveTo(C + Math.cos(s.start) * T, C + Math.sin(s.start) * T);
           g.lineTo(C + Math.cos(s.start) * R, C + Math.sin(s.start) * R); g.stroke();
         });
-        g.setLineDash([]);
+      }
+      g.lineWidth = 1;
+      [RING.inner, RING.idle, RING.outer].forEach(function (r) {
+        g.strokeStyle = 'rgba(141,155,184,.14)'; g.setLineDash(r === RING.idle ? [] : [2, 4]);
+        g.beginPath(); g.arc(C, C, px(r), 0, TAU); g.stroke();
+      });
+      g.setLineDash([]);
+      g.strokeStyle = col.ring2; g.lineWidth = 1.25;
+      g.beginPath(); g.arc(C, C, R, 0, TAU); g.stroke();
+      g.lineWidth = 1;
+      for (var d = 0; d < 360; d += 5) {
+        var a = d * Math.PI / 180, l = d % 30 === 0 ? 6 : d % 10 === 0 ? 3.5 : 1.75;
+        g.strokeStyle = d % 30 === 0 ? 'rgba(141,155,184,.45)' : 'rgba(141,155,184,.22)';
+        g.beginPath(); g.moveTo(C + Math.cos(a) * R, C + Math.sin(a) * R);
+        g.lineTo(C + Math.cos(a) * (R - l), C + Math.sin(a) * (R - l)); g.stroke();
       }
       secs.forEach(function (sector) {
         if (!sector.runway) return;
-        var runway = sector.runway, pad = Math.min(0.06, sector.width / 8);
-        var start = sector.start + pad, end = sector.start + sector.width - pad;
-        g.lineWidth = 4; g.strokeStyle = col.ring2;
-        g.beginPath(); g.arc(C, C, R - 10, start, end); g.stroke();
-        g.strokeStyle = runway.blocked ? col.bad : col.ok;
-        g.beginPath(); g.arc(C, C, R - 10, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
-        g.lineWidth = 1;
+        var runway = sector.runway, pad = Math.min(0.05, sector.width / 10);
+        var start = sector.start + pad, end = sector.start + sector.width - pad, r = R + 4;
+        g.lineCap = 'round'; g.lineWidth = 3; g.strokeStyle = 'rgba(141,155,184,.18)';
+        g.beginPath(); g.arc(C, C, r, start, end); g.stroke();
+        g.strokeStyle = runway.blocked ? col.bad : col.ok; g.globalAlpha = 0.85;
+        g.beginPath(); g.arc(C, C, r, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
+        g.globalAlpha = 1; g.lineCap = 'butt'; g.lineWidth = 1;
       });
       // Each sector's name sits outside the ring at its middle, along the ring as a bearing is, so that a long name
       // takes no more room at the sides than at the top; names in the lower half turn to read left to right.
-      g.font = '500 ' + (W < 420 ? 9.5 : 11) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
+      g.font = '600 ' + (W < 420 ? 9 : 10.5) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
+      if ('letterSpacing' in g) g.letterSpacing = W < 420 ? '0.5px' : '1px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
       (display.sectors ? secs : []).forEach(function (s) {
-        var at = R + (W < 420 ? 10 : 13);
-        var name = s.name || String(s.key);
+        var at = R + (W < 420 ? 13 : 16);
+        var name = String(s.name || s.key).toUpperCase();
         var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
         while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '…';
         var angle = s.mid, turn, labelBox;
@@ -672,6 +893,7 @@
         g.fillText(name, 0, 0);
         g.restore();
       });
+      if ('letterSpacing' in g) g.letterSpacing = '0px';
     }
 
     // --- motion ---
@@ -698,24 +920,19 @@
         var rr = px(st.r);
         st.x = C + Math.cos(st.a) * rr; st.y = C + Math.sin(st.a) * rr;
       });
+      // A nested session is a satellite of its parent: it keeps a small orbit round it, at an angle its ID fixes.
+      blips.forEach(function (b) {
+        var st = state[b.id], parent = b.satellite && state[b.parent];
+        if (!st || !parent) return;
+        var orbit = blipSize(byId[b.parent], blips.length > 300) + (blipKind(byId[b.parent]) === "station" ? 15 : 10);
+        var angle = (hash32(b.id) / 4294967296) * TAU;
+        st.x = parent.x + Math.cos(angle) * orbit; st.y = parent.y + Math.sin(angle) * orbit;
+      });
       if (blips.length) shown = true;
       return settled;
     }
 
     // --- drawing ---
-
-    function shape(b, x, y, size) {
-      ctx.beginPath();
-      if (b.shape === 'diamond') {
-        var d = size * 1.2;
-        ctx.moveTo(x, y - d); ctx.lineTo(x + d, y); ctx.lineTo(x, y + d); ctx.lineTo(x - d, y); ctx.closePath();
-      } else if (b.shape === 'square') {
-        var q = size * 0.95;
-        ctx.rect(x - q, y - q, 2 * q, 2 * q);
-      } else {
-        ctx.arc(x, y, size, 0, TAU);
-      }
-    }
 
     function draw(now, sweep) {
       ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -728,83 +945,61 @@
         var trail = 1.1;
         var g = ctx.createConicGradient(sweep - trail, C, C);
         g.addColorStop(0, 'rgba(77,227,193,0)');
-        g.addColorStop(trail / TAU, handsOff ? 'rgba(255,107,107,.2)' : 'rgba(77,227,193,.2)');
+        g.addColorStop(trail / TAU, handsOff ? 'rgba(255,107,107,.16)' : 'rgba(77,227,193,.13)');
         g.addColorStop(trail / TAU + 0.0001, 'rgba(77,227,193,0)');
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.moveTo(C, C); ctx.arc(C, C, R, sweep - trail, sweep); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = handsOff ? col.bad : col.sweep; ctx.globalAlpha = 0.8; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = handsOff ? col.bad : col.sweep; ctx.globalAlpha = 0.7; ctx.lineWidth = 1.25;
         ctx.beginPath(); ctx.moveTo(C, C); ctx.lineTo(C + Math.cos(sweep) * R, C + Math.sin(sweep) * R); ctx.stroke();
         ctx.globalAlpha = 1;
       }
-      // the tower
-      ctx.fillStyle = col.tower; ctx.beginPath(); ctx.arc(C, C, 4, 0, TAU); ctx.fill();
-      ctx.strokeStyle = col.tower; ctx.globalAlpha = 0.35; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(C, C, T, 0, TAU); ctx.stroke();
-      ctx.globalAlpha = 1;
+      // The tower, the console, at the centre: a Beacon light in a ring, red while hands-off holds the fleet.
+      var tower = handsOff ? col.bad : col.tower;
+      ctx.strokeStyle = tower; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(C, C, T, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 0.18; ctx.fillStyle = tower; ctx.beginPath(); ctx.arc(C, C, 8, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(C, C, 3.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#070b14'; ctx.beginPath(); ctx.arc(C, C, 1.25, 0, TAU); ctx.fill();
 
       var many = blips.length > 300;
       var lit = activeId();
       drawConnections(now, lit);
-      blips.forEach(function (b) {
+      // Satellites (nested sessions) are drawn after their parents, so that they sit on top; the anchors of the
+      // projects, the coordinators, are drawn last of all.
+      var focus = focusSet(lit);
+      drawOrder.forEach(function (b) {
         var st = state[b.id];
         if (!st) return;
         var a = Math.atan2(st.y - C, st.x - C);
         var behind = ((sweep - a) % TAU + TAU) % TAU;
-        var glow = sweeping ? 0.72 + 0.28 * Math.max(0, 1 - behind / 2.4) : 1;
-        var size = b.size || (many ? 3 : 4.5);
-        var c = col[b.tone] || col.idle;
-        ctx.globalAlpha = st.al * glow;
-        if (b.tone === 'warn') {
-          var phase = moving ? ((now / 1600 + (hash32(b.id) % 100) / 100) % 1) : 0.5;
-          ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.globalAlpha = st.al * (1 - phase) * 0.7;
-          ctx.beginPath(); ctx.arc(st.x, st.y, size + 3 + phase * 9, 0, TAU); ctx.stroke();
-          ctx.globalAlpha = st.al * glow;
+        var glow = sweeping ? 0.7 + 0.3 * Math.max(0, 1 - behind / 2.4) : 1;
+        var dim = (spot && b.tone !== spot) || (focus && !focus.has(b.id)) ? 0.2 : 1;
+        if (b.satellite && state[b.parent]) {
+          var parent = state[b.parent];
+          ctx.globalAlpha = st.al * dim * 0.5; ctx.strokeStyle = col.label; ctx.lineWidth = 0.75;
+          ctx.beginPath(); ctx.moveTo(parent.x, parent.y); ctx.lineTo(st.x, st.y); ctx.stroke();
         }
-        var ringRadius = size + (b.shape === 'diamond' ? 4 : 3);
-        if (b.ring) {
-          ctx.strokeStyle = b.ring; ctx.lineWidth = many ? 1.5 : 2;
-          if (b.context) {
-            ctx.globalAlpha = st.al * 0.25;
-            ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, 0, TAU); ctx.stroke();
-            ctx.globalAlpha = st.al * glow;
-            ctx.strokeStyle = b.context.hot ? col.warn : b.ring;
-            ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, -Math.PI / 2, -Math.PI / 2 + TAU * b.context.fraction); ctx.stroke();
-          } else {
-            ctx.beginPath(); ctx.arc(st.x, st.y, ringRadius, 0, TAU); ctx.stroke();
-          }
-        }
-        ctx.fillStyle = c; shape(b, st.x, st.y, size); ctx.fill();
-        if (b.roleInfo && b.roleInfo.coordinator) {
-          ctx.strokeStyle = c; ctx.lineWidth = 1.5;
-          [size + 6, size + 10].forEach(function (radius) { ctx.beginPath(); ctx.arc(st.x, st.y, radius, 0, TAU); ctx.stroke(); });
-        } else if (b.roleInfo && b.roleInfo.marker) {
-          var badgeX = st.x - size - 7, badgeY = st.y - size - 7;
-          ctx.globalAlpha = 1; ctx.fillStyle = '#10192b'; ctx.beginPath(); ctx.arc(badgeX, badgeY, 7, 0, TAU); ctx.fill();
-          ctx.strokeStyle = c; ctx.lineWidth = 1; ctx.stroke();
-          ctx.fillStyle = '#e8edf7'; ctx.font = '700 10px "JetBrains Mono Variable", monospace'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-          ctx.fillText(b.roleInfo.marker, badgeX, badgeY);
-        }
-        (b.marks || []).slice(0, 3).forEach(function (m, i) {
-          ctx.fillStyle = m; ctx.globalAlpha = st.al;
-          ctx.beginPath(); ctx.arc(st.x + size + 3 + i * 5, st.y - size - 2, 2.2, 0, TAU); ctx.fill();
-        });
-        if (b.paused) {
-          ctx.strokeStyle = col.warn; ctx.globalAlpha = 1; ctx.lineWidth = 2;
-          ctx.beginPath(); ctx.moveTo(st.x + size + 6, st.y + 2); ctx.lineTo(st.x + size + 6, st.y + 8);
-          ctx.moveTo(st.x + size + 10, st.y + 2); ctx.lineTo(st.x + size + 10, st.y + 8); ctx.stroke();
-        }
-        if (chosen.has(b.id) || previewed.has(b.id)) {
-          // A chosen blip: a dashed Beacon ring 4 px outside its project ring, clear of a coordinator's double ring.
-          var outer = Math.max(ringRadius + 4, b.roleInfo && b.roleInfo.coordinator ? size + 14 : 0);
-          ctx.globalAlpha = Math.max(0.75, st.al); ctx.strokeStyle = col.warn; ctx.lineWidth = 2; ctx.setLineDash([4, 3]);
-          ctx.beginPath(); ctx.arc(st.x, st.y, outer, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
-        }
-        if (b.id === lit) {
-          ctx.globalAlpha = 1; ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 1.5;
-          ctx.beginPath(); ctx.arc(st.x, st.y, size + 8, 0, TAU); ctx.stroke();
-        }
+        st.reach = drawBlip(ctx, b, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim, glow: glow,
+          lit: b.id === lit, marked: chosen.has(b.id) || previewed.has(b.id) });
       });
       ctx.globalAlpha = 1;
-      if (display.titles || blips.some(function (b) { return b.roleInfo && b.roleInfo.coordinator; })) drawLabels(lit);
+      drawLabels(lit, focus);
+    }
+
+    // drawRank orders the drawing: ended and done first, then workers, then roles, then coordinators, then satellites.
+    function drawRank(b) {
+      var kind = blipKind(b);
+      return kind === 'satellite' ? 5 : kind === 'station' ? 4 : kind === 'hex' ? 3 : b.tone === 'ended' || b.tone === 'done' ? 0 : 2;
+    }
+
+    // focusSet is the team of the blip under the pointer or pinned, when it is a coordinator: its workers and roles,
+    // so that hovering an anchor lights its project and dims the rest. Null otherwise.
+    function focusSet(id) {
+      var b = byId[id];
+      if (!b || blipKind(b) !== 'station') return null;
+      var set = new Set([id]);
+      blips.forEach(function (o) { if ((o.team || []).indexOf(id) >= 0) { set.add(o.id); } });
+      blips.forEach(function (o) { if (o.satellite && set.has(o.parent)) set.add(o.id); });
+      return set.size > 1 ? set : null;
     }
 
     function drawConnections(now, selected) {
@@ -855,56 +1050,130 @@
       refreshRadio();
     }
 
-    // drawLabels writes the label and sub-line of as many blips as there is room for, the selected one first, then
-    // those that need a person, then the busiest; a label that would cover another is left out.
-    function drawLabels(lit) {
-      var max = W < 420 ? 5 : W < 720 ? 10 : blips.length > 300 ? 14 : 22;
-      var ranked = blips.filter(function (b) { return b.label && state[b.id] && (display.titles || b.roleInfo && b.roleInfo.coordinator); }).sort(function (a, b) {
-        var ac = !!(a.roleInfo && a.roleInfo.coordinator), bc = !!(b.roleInfo && b.roleInfo.coordinator);
-        if (ac !== bc) return ac ? -1 : 1;
+    // drawLabels names as many blips as there is room for, in this order: the coordinators, which are always named,
+    // on a plate of their project's colour; the selected blip; those that need a person; then the most recently active,
+    // up to a cap that the scope's size sets. A label that would cover another or a control is moved along its blip's
+    // column for a coordinator, with a leader line back to it, and left out for anyone else. While a coordinator is
+    // under the pointer or pinned, only its team is named.
+    var MONO = '"JetBrains Mono Variable", ui-monospace, monospace';
+    function clip(text, n) { return text.length > n ? text.slice(0, n - 1) + '\u2026' : text; }
+    function drawLabels(lit, focus) {
+      var cap = W < 420 ? 3 : W < 720 ? 8 : blips.length > 300 ? 12 : 18;
+      var big = W < 420 ? 10 : 11;
+      var ranked = blips.filter(function (b) {
+        if (!b.label || !state[b.id] || b.satellite) return false;
+        if (focus && !focus.has(b.id)) return false;
+        if (spot && b.tone !== spot && b.id !== lit) return false;
+        if ((b.tone === 'done' || b.tone === 'ended') && b.id !== lit) return false;
+        return display.titles || blipKind(b) === 'station' || b.id === lit;
+      }).sort(function (a, b) {
+        var as = blipKind(a) === 'station', bs = blipKind(b) === 'station';
+        if (as !== bs) return as ? -1 : 1;
         if (a.id === lit) return -1;
         if (b.id === lit) return 1;
         return (LABEL_ORDER[a.tone] || 9) - (LABEL_ORDER[b.tone] || 9) || (a.rank || 0) - (b.rank || 0);
       });
-      var boxes = [];
-      var big = W < 420 ? 10 : 11;
+      var boxes = [], ordinary = 0, tries = 0;
       ctx.textBaseline = 'middle';
-      for (var i = 0; i < ranked.length; i++) {
-        var b = ranked[i], st = state[b.id];
-        var mandatory = !!(b.roleInfo && b.roleInfo.coordinator);
-        if (boxes.length >= max && !mandatory) continue;
-        var sub = display.details && b.sub;
-        if (st.al < 0.3 && b.id !== lit && !mandatory) continue;
-        ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        var tw = ctx.measureText(b.label).width;
-        ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        var sw = sub ? ctx.measureText(sub).width : 0;
-        var w = Math.max(tw, sw), hgt = sub ? 26 : 14;
-        var gap = mandatory ? 22 : 12;
-        var left = st.x + gap + w > W - 4;
-        var bx = { x: left ? st.x - gap - w : st.x + gap, y: st.y - hgt / 2, w: w, h: hgt };
-        if (overlapsControls(bx)) bx.y = controlsBottom() + 4;
-        function occupied(rect) { return overlapsControls(rect) || boxes.some(function (o) { return rect.x < o.x + o.w + 6 && o.x < rect.x + rect.w + 6 && rect.y < o.y + o.h + 2 && o.y < rect.y + rect.h + 2; }); }
-        if (mandatory && occupied(bx)) {
-          var found = false;
-          for (var offset = 1; offset < W / (hgt + 4) && !found; offset++) {
-            for (var sign = -1; sign <= 1; sign += 2) {
-              var candidate = { x: Math.max(4, Math.min(W - w - 4, bx.x)), y: st.y - hgt / 2 + sign * offset * (hgt + 4), w: w, h: hgt };
-              if (candidate.y >= 4 && candidate.y + hgt <= W - 4 && !occupied(candidate)) { bx = candidate; found = true; break; }
-            }
+      // Every blip's body is taken, so that no label covers a blip; and so is the band outside the rim, the sectors' names.
+      // The bodies go into a grid of 32 px cells, so that a label checks only the blips near it: a thousand blips
+      // stay cheap.
+      var CELL = 32, grid = new Map();
+      blips.forEach(function (b) {
+        var st = state[b.id];
+        if (!st || b.satellite) return;
+        var r = Math.max(5, (st.reach || 6) - 2), o = { id: b.id, x: st.x - r, y: st.y - r, w: 2 * r, h: 2 * r };
+        for (var cx = Math.floor(o.x / CELL); cx <= Math.floor((o.x + o.w) / CELL); cx++) {
+          for (var cy = Math.floor(o.y / CELL); cy <= Math.floor((o.y + o.h) / CELL); cy++) {
+            var key = cx + ',' + cy;
+            if (!grid.has(key)) grid.set(key, []);
+            grid.get(key).push(o);
           }
         }
-        if (occupied(bx) && !mandatory) continue;
-        boxes.push(bx);
-        ctx.globalAlpha = Math.max(0.75, st.al);
-        ctx.textAlign = 'left';
-        ctx.font = '600 ' + big + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-        ctx.fillStyle = col.text; ctx.fillText(b.label, bx.x, sub ? bx.y + hgt / 2 - 6 : bx.y + hgt / 2);
-        if (sub) {
-          ctx.font = '500 ' + (big - 1) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-          ctx.fillStyle = col.label; ctx.fillText(sub, bx.x, bx.y + hgt / 2 + 7);
+      });
+      function coversBody(rect, id) {
+        for (var cx = Math.floor((rect.x - 1) / CELL); cx <= Math.floor((rect.x + rect.w + 1) / CELL); cx++) {
+          for (var cy = Math.floor((rect.y - 1) / CELL); cy <= Math.floor((rect.y + rect.h + 1) / CELL); cy++) {
+            var cell = grid.get(cx + ',' + cy);
+            if (cell && cell.some(function (o) { return o.id !== id && hits(rect, o, 1, 1); })) return true;
+          }
         }
+        return false;
       }
+      function outsideRim(rect) {
+        return [[rect.x, rect.y], [rect.x + rect.w, rect.y], [rect.x, rect.y + rect.h], [rect.x + rect.w, rect.y + rect.h]].some(function (p) { return Math.hypot(p[0] - C, p[1] - C) > R - 2; });
+      }
+      function hits(rect, o, mx, my) { return rect.x < o.x + o.w + mx && o.x < rect.x + rect.w + mx && rect.y < o.y + o.h + my && o.y < rect.y + rect.h + my; }
+      function occupied(rect, id) {
+        return rect.x < 2 || rect.x + rect.w > W - 2 || rect.y < 2 || rect.y + rect.h > W - 2 || overlapsControls(rect) || outsideRim(rect) ||
+          boxes.some(function (o) { return hits(rect, o, 4, 2); }) || coversBody(rect, id);
+      }
+      ranked.forEach(function (b) {
+        var st = state[b.id], station = blipKind(b) === 'station', selected = b.id === lit;
+        // An ordinary label is tried a bounded number of times: on a crowded scope most find no room.
+        if (!station && !selected && (ordinary >= cap || ++tries > cap * 4)) return;
+        if (st.al < 0.3 && !selected && !station) return;
+        // On a small scope a coordinator's plate names its project, which is what it anchors, and every label is cut.
+        var small = W < 520;
+        var label = station && small && b.anchor ? b.anchor.toUpperCase() : selected && !small ? b.label : clip(b.label, station ? 30 : small ? 20 : 24);
+        var sub = display.details && b.sub && !(station && W < 520 && !selected) ? clip(b.sub, 32) : '';
+        ctx.font = '600 ' + big + 'px ' + MONO;
+        var tw = ctx.measureText(label).width;
+        ctx.font = '500 ' + (big - 1) + 'px ' + MONO;
+        var sw = sub ? ctx.measureText(sub).width : 0;
+        var padX = station ? (W < 520 ? 6 : 8) : 0, padY = station ? (W < 520 ? 2 : 4) : 0;
+        var w = Math.max(tw, sw) + padX * 2 + (station ? 3 : 0), hgt = (sub ? 26 : 14) + padY * 2;
+        var gap = (st.reach || 8) + 5;
+        var right = st.x + gap + w <= W - 4;
+        var bx = { x: right ? st.x + gap : st.x - gap - w, y: st.y - hgt / 2, w: w, h: hgt };
+        var flipped = { x: right ? st.x - gap - w : st.x + gap, y: bx.y, w: w, h: hgt };
+        if (occupied(bx, b.id) && !occupied(flipped, b.id)) { bx = flipped; right = !right; }
+        var moved = false;
+        if (occupied(bx, b.id)) {
+          if (!station && !selected) return;
+          var found = false;
+          for (var step = 1; step < 14 && !found; step++) {
+            for (var sign = -1; sign <= 1 && !found; sign += 2) {
+              var candidate = { x: bx.x, y: bx.y + sign * step * (hgt / 2 + 3), w: w, h: hgt };
+              if (!occupied(candidate, b.id)) { bx = candidate; found = true; }
+            }
+          }
+          moved = found;
+          // A plate with no free place is left out rather than piled on the others at the edge: the station still
+          // stands out by its shape, and the panel names it. Only the selected blip's label is kept, inside the scope.
+          if (!found && !selected) return;
+          if (!found) bx = { x: Math.max(4, Math.min(W - w - 4, bx.x)), y: Math.max(4, Math.min(W - hgt - 4, bx.y)), w: w, h: hgt };
+        }
+        boxes.push(bx);
+        if (!station && !selected) ordinary++;
+        ctx.globalAlpha = Math.max(0.8, st.al);
+        if (moved) {
+          ctx.strokeStyle = b.ring || col.label; ctx.lineWidth = 1; ctx.globalAlpha = 0.6;
+          ctx.beginPath(); ctx.moveTo(st.x, st.y); ctx.lineTo(right ? bx.x : bx.x + bx.w, bx.y + bx.h / 2); ctx.stroke();
+          ctx.globalAlpha = Math.max(0.8, st.al);
+        }
+        var tx = bx.x + padX + (station ? 3 : 0);
+        if (station) {
+          // A coordinator's plate: Night, edged and keyed in its project's colour, so it reads as the project's anchor.
+          ctx.fillStyle = 'rgba(7,11,20,.88)'; ctx.strokeStyle = b.ring || col.label; ctx.lineWidth = 1;
+          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx.x, bx.y, bx.w, bx.h, 6); else ctx.rect(bx.x, bx.y, bx.w, bx.h);
+          ctx.fill(); ctx.globalAlpha = 0.55; ctx.stroke(); ctx.globalAlpha = 1;
+          ctx.fillStyle = b.ring || col.label;
+          ctx.beginPath(); if (ctx.roundRect) ctx.roundRect(bx.x + 3, bx.y + 4, 3, bx.h - 8, 1.5); else ctx.rect(bx.x + 3, bx.y + 4, 3, bx.h - 8); ctx.fill();
+        }
+        // A label at the left of its blip is set flush right, so that its handle sits next to its own blip.
+        var flush = !station && !right;
+        ctx.textAlign = flush ? 'right' : 'left';
+        if (flush) tx = bx.x + bx.w;
+        var mid = bx.y + bx.h / 2;
+        ctx.font = '600 ' + big + 'px ' + MONO;
+        ctx.fillStyle = b.tone === 'warn' ? col.warn : b.tone === 'bad' ? col.bad : col.text;
+        ctx.fillText(label, tx, sub ? mid - 6 : mid);
+        if (sub) {
+          ctx.font = '500 ' + (big - 1) + 'px ' + MONO;
+          ctx.fillStyle = col.label; ctx.fillText(sub, tx, mid + 7);
+        }
+      });
       ctx.globalAlpha = 1;
     }
 
@@ -1004,14 +1273,49 @@
       card.classList.remove('hidden');
     }
 
+    // TONES are the readout's words for each tone, in its order; a page names its own (opts.tones).
+    var TONES = opts.tones || [['warn', 'waiting'], ['bad', 'in trouble'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']];
+    var hudButtons = Object.create(null);
+    function syncHud() {
+      var counts = Object.create(null);
+      blips.forEach(function (b) { counts[b.tone] = (counts[b.tone] || 0) + 1; });
+      if (spot && !counts[spot]) spot = '';
+      TONES.forEach(function (t) {
+        var tone = t[0], n = counts[tone] || 0, button = hudButtons[tone];
+        if (!button) {
+          button = hudButtons[tone] = h('button', { type: 'button', class: 'radar-hud-item', 'data-tone': tone, onclick: function () { spot = spot === tone ? '' : tone; syncHud(); redraw(); } },
+            h('span', { class: 'radar-hud-dot', 'aria-hidden': 'true' }), h('span', { class: 'radar-hud-n' }), h('span', { class: 'radar-hud-word', text: t[1] }));
+          hud.appendChild(button);
+        }
+        button.hidden = !n;
+        button.querySelector('.radar-hud-n').textContent = String(n);
+        button.setAttribute('aria-pressed', String(spot === tone));
+        button.setAttribute('aria-label', (spot === tone ? 'Show all; spotlighting ' : 'Spotlight ') + n + ' ' + t[1]);
+        button.title = spot === tone ? 'Show every blip' : 'Spotlight the ' + t[1] + ' ones';
+      });
+      frameEl.classList.toggle('radar-spotlit', !!spot);
+    }
+
+    // ownerItems are what waits on the owner beyond the scope (messages to answer, launches to approve), which the
+    // page reports and Needs attention lists first, as links: the page's banners fold into the panel.
+    var ownerItems = [];
+    function setOwnerItems(items) { ownerItems = items || []; drawAttention(); }
+
     function drawAttention() {
       U.clear(attention);
+      ownerItems.forEach(function (item) {
+        attention.appendChild(h('a', { class: 'radar-attention-item radar-attention-owner', href: item.href, onclick: function () { leaveFull(); } },
+          h('span', { class: 'badge badge-warn', text: item.badge }), h('span', { class: 'radar-attention-text', text: item.text })));
+      });
       var needs = blips.filter(function (b) { return b.attention; });
+      if (!needs.length && ownerItems.length) return;
       if (!needs.length) { attention.appendChild(h('p', { class: 'note', text: 'Nothing needs attention.' })); return; }
-      needs.forEach(function (b) {
+      // The first 20 are rows; the rest are counted, and the readout and Items show them all.
+      if (needs.length > 20) attention.appendChild(h('p', { class: 'note', text: needs.length + ' need attention; the first 20 are here, and every one is in Items.' }));
+      needs.slice(0, 20).forEach(function (b) {
         attention.appendChild(h('button', { type: 'button', class: 'radar-attention-item', 'data-blip': b.id,
           onclick: function () { select(b.id, true); panel.open = true; } },
-          h('span', { class: 'badge', text: b.attention }), h('span', { text: b.label }), h('span', { class: 'sub', text: b.sub || '' })));
+          glyph(b, 24), h('span', { class: 'radar-attention-text' }, h('strong', { text: b.label }), h('span', { class: 'sub', text: b.sub || '' })), h('span', { class: 'badge', text: b.attention })));
       });
     }
 
@@ -1120,7 +1424,8 @@
           h('h3', { text: group.name + ' · ' + group.blips.length }), group.blips.map(itemRow)));
       });
       if (!groups.length) itemsList.appendChild(h('p', { class: 'note', text: 'No items shown.' }));
-      itemsList.scrollTop = scroll;
+      // Setting the scroll forces a layout of every row, so only a list the owner scrolled gets it back.
+      if (scroll) itemsList.scrollTop = scroll;
       if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
       syncItemSelection();
     }
@@ -1200,7 +1505,7 @@
         // Enter opens on its release, so that the rest of the key does not reach what the opening shows (a dialog's
         // first button would take it and close the dialog).
         case 'Enter': if (byId[active]) { e.preventDefault(); pressed = active; } return;
-        case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
+        case 'Escape': if (spot) { e.preventDefault(); spot = ''; syncHud(); redraw(); return; } if (active) { e.preventDefault(); select('', true); } return;
         case ' ': if (command && byId[active] && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); command.onToggle(active); } return;
         case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
@@ -1230,6 +1535,7 @@
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
       blips.forEach(function (b) { b.angle = angleIn(secByKey[b.sector], b.id); byId[b.id] = b; });
+      drawOrder = blips.slice().sort(function (a, b) { return drawRank(a) - drawRank(b); });
       Object.keys(state).forEach(function (id) { if (!byId[id]) delete state[id]; });
       // The keyboard's order: sector by sector, clockwise, and outside in within a sector.
       var secIndex = {};
@@ -1246,13 +1552,18 @@
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';
+      panelTitle.textContent = environment && environment.title || (blips.length + ' shown');
+      panelSub.textContent = environment && environment.subtitle || '';
+      panelSub.hidden = !panelSub.textContent;
+      syncHud();
       sectorText.setAttribute('aria-label', environment && environment.sectorLabel || 'Machine sectors');
       U.clear(sectorText);
       secs.forEach(function (sector) { if (sector.description) sectorText.appendChild(h('li', { text: sector.description })); });
       box.title = secs.map(function (sector) { return sector.description; }).filter(Boolean).join(' · ');
       empty.classList.toggle('hidden', blips.length > 0);
       box.setAttribute('aria-label', (opts.label || 'Radar') + (blips.length ? '' : ': ' + (opts.empty || 'nothing to show')));
-      readColours();
+      // The screen's colours are the brand's tokens, the same in both themes: read once, and again on a change of scheme.
+      if (!col.ok) readColours();
       if (changedSecs || !W) { W = 0; }
       if (box.isConnected) { resize(); if (changedSecs) drawStatic(); }
       drawItems(); showCard(); drawAttention(); syncConversation(); syncMarks();
@@ -1305,7 +1616,7 @@
       attached: function () { suspended = false; W = 0; resize(); resume(); syncConversation(); },
       // suspend ends what the panel keeps running (the conversation's reads) while the radar is not on its page.
       suspend: function () { suspended = true; syncConversation(); },
-      setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
+      setMarks: setMarks, setComposer: setComposer, setOwnerItems: setOwnerItems, announce: announce, leaveFull: leaveFull,
       // focusMessageControl puts the focus on the Message sessions control, where a composer that closes sends it back to a page that has no other opener.
       focusMessageControl: function () { if (messageButton && messageButton.isConnected) messageButton.focus({ preventScroll: true }); },
       stop: function () {
@@ -1330,7 +1641,7 @@
   var Radar = {
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    layoutHeight: layoutHeight, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
+    layoutHeight: layoutHeight, blipKind: blipKind, blipSize: blipSize, glyph: glyph, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

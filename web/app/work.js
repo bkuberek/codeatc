@@ -814,7 +814,8 @@
       var R = root.LabRadar;
       if (!radar) {
         var legend = workLegend();
-        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
+        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend },
+          tones: [['warn', 'blocked'], ['info', 'in review'], ['ok', 'in progress'], ['idle', 'to do'], ['faint', 'backlog'], ['done', 'done'], ['ended', 'canceled']], label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
       radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.lane, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
@@ -837,22 +838,24 @@
         (groups.sectors.length === 1 ? ' group' : ' groups') + ': ' + words.join(', ') + '. The closer to the centre, the nearer done.' : '';
       caption += ' ' + shown.length + ' of ' + view.items.length + ' shown.';
       if (radarBox.parentNode !== itemsHost) { itemsHost.appendChild(radarBox); radar.attached(); }
-      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption);
+      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption,
+        { title: shown.length + (shown.length === 1 ? ' item' : ' items') + ' · ' + groups.sectors.length + (groups.sectors.length === 1 ? ' group' : ' groups'), subtitle: shown.length + ' of ' + view.items.length + ' shown', sectorLabel: 'Label sectors' });
     }
 
+    // workLegend explains the work radar with its own drawing of each mark.
     function workLegend() {
-      function swatch(cls, text) { return h('li', null, h('span', { class: 'rl-dot ' + cls, 'aria-hidden': 'true' }), text); }
+      var G = root.LabRadar.glyph;
+      function key(blip, text) { return h('li', null, G(Object.assign({ id: text, shape: 'circle' }, blip), 28), h('span', { text: text })); }
       return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
         h('h2', { text: 'Reading the radar' }),
         h('p', { text: 'An item comes in from the edge as it moves on: backlog outside, then to do, in progress (further in as its checklist fills, or its session reports steps), in review, and done at the centre. Each sector is a first label.' }),
-        h('ul', { class: 'rl-list' },
-          swatch('rl-faint', 'Backlog or unknown, the outer ring'), swatch('rl-idle', 'To do'), swatch('rl-ok', 'In progress'),
-          swatch('rl-warn', 'Blocked, held mid-way'), swatch('rl-info', 'In review, near the centre'), swatch('rl-done', 'Done, at the centre')),
-        h('ul', { class: 'rl-list' },
-          h('li', null, h('span', { class: 'rl-shape rl-ring rl-white', 'aria-hidden': 'true' }), 'A session works on it'),
-          h('li', null, h('span', { class: 'rl-shape rl-square', 'aria-hidden': 'true' }), 'An owner item: a decision only you can make'),
-          h('li', null, h('span', { class: 'rl-mark rl-claude', 'aria-hidden': 'true' }), h('span', { class: 'rl-mark rl-codex', 'aria-hidden': 'true' }), 'Its sessions: Claude Code, Codex')),
-        h('p', { class: 'note', text: 'Hover over an item for its card; click to pin it, then use Open or Enter for its sheet. Arrow keys move between items.' }));
+        h('ul', { class: 'rl-keys' },
+          key({ tone: 'faint' }, 'Backlog or unknown, the outer ring'), key({ tone: 'idle' }, 'To do'), key({ tone: 'ok' }, 'In progress'),
+          key({ tone: 'warn' }, 'Blocked, held mid-way: it pings'), key({ tone: 'info' }, 'In review, near the centre'), key({ tone: 'done' }, 'Done, at the centre')),
+        h('ul', { class: 'rl-keys' },
+          key({ tone: 'ok', ring: '#e8edf7', marks: ['#d97757'] }, 'A session works on it; the dot is its provider'),
+          key({ tone: 'warn', shape: 'square' }, 'An owner item: a decision only you can make')),
+        h('p', { class: 'note', text: 'Hover an item for its card; click to pin it, then Open or Enter for its sheet. Arrow keys move between items. The counts above the scope spotlight a state.' }));
     }
 
     var itemsHost = h('div');

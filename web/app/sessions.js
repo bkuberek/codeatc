@@ -292,8 +292,9 @@
       work = h('div', { class: 'rc-work' }, h('div', { text: words }), bar);
     }
     var c = U.contextInfo(s);
+    var blip = { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), shape: 'circle', ring: radarRing(ctx, s.project_id), context: R.contextFill(s), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'] };
     return h('div', { class: 'rc' },
-      h('div', { class: 'rc-head' }, UI.stateBadge(s.state), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
+      h('div', { class: 'rc-head' }, R.glyph(blip, 36), UI.stateBadge(s.state), h('span', { class: 'rc-role', text: R.roleInfo(s.role).label }), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
       h('div', { class: 'rc-name', text: s.handle || U.sessionName(s) }),
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
@@ -339,22 +340,27 @@
     var projects = sectorMode === 'projects';
     var R = root.LabRadar;
     var tones = {};
+    // A nested session whose parent is shown is the parent's satellite; a coordinator counts the team it launched.
+    var shown = new Set(list.map(function (s) { return s.lane_id; }));
+    var team = {};
+    list.forEach(function (s) { if (s.role === 'worker' && s.coordinator_lane_id) team[s.coordinator_lane_id] = (team[s.coordinator_lane_id] || 0) + 1; });
     var blips = list.map(function (s) {
       var tone = R.sessionTone(s);
       tones[tone] = (tones[tone] || 0) + 1;
       var st = R.steps(s);
       var role = R.roleInfo(s.role);
       return {
-        roleInfo: role, size: role.coordinator ? 7 : undefined,
+        roleInfo: role, satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '',
         id: s.lane_id, state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, tone: tone, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
-        shape: s.provider === 'codex' ? 'diamond' : 'circle',
+        shape: 'circle',
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
         team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
         context: R.contextFill(s),
         ring: radarRing(ctx, s.project_id) || (R.contextFill(s) ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
-        label: s.handle || U.sessionName(s),
-        sub: [projectName(ctx, s.project_id), st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
+        label: s.handle || U.sessionName(s), anchor: role.coordinator && s.project_id ? projectName(ctx, s.project_id) : '',
+        sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id),
+          role.coordinator && team[s.lane_id] ? team[s.lane_id] + (team[s.lane_id] === 1 ? ' worker' : ' workers') : '', st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         card: function () { return radarCard(s, ctx); },
@@ -377,24 +383,49 @@
     if (ctx.handsOff) caption += ' Hands off: ground stop.';
     if (paused) caption += ' ' + paused + ' paused project ' + (paused === 1 ? 'session.' : 'sessions.');
     caption += ' ' + sectors.map(function (sector) { return sector.description; }).filter(Boolean).join('. ');
-    return { blips: blips, sectors: sectors, caption: caption };
+    var noun = list.length === 1 ? 'session' : 'sessions';
+    var title = list.length + ' ' + noun + (projects ? ' · ' + sectorCount + (sectorCount === 1 ? ' project' : ' projects') : ' · ' + sectorCount + (sectorCount === 1 ? ' machine' : ' machines'));
+    var coordinators = list.filter(function (s) { return s.role === 'coordinator'; }).length;
+    var subtitle = [coordinators ? coordinators + (coordinators === 1 ? ' coordinator' : ' coordinators') : '', ctx.handsOff ? 'Hands off' : '', paused ? paused + ' paused' : ''].filter(Boolean).join(' · ');
+    return { blips: blips, sectors: sectors, caption: caption, title: title, subtitle: subtitle };
   }
 
-  // radarLegend explains the radar's marks.
+  // radarLegend explains the radar's marks with the radar's own drawing of each: the shapes of the roles, the states,
+  // and the rings.
   function radarLegend(projects) {
-    function swatch(cls, text) { return h('li', null, h('span', { class: 'rl-dot ' + cls, 'aria-hidden': 'true' }), text); }
+    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = '#d97757';
+    function key(blip, text) { return h('li', null, G(Object.assign({ id: text, shape: 'circle', ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
-      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it.' }),
-      h('ul', { class: 'rl-list' },
-        swatch('rl-ok', 'Working, drifting in'), swatch('rl-warn', 'Waiting for input or blocked, held'), swatch('rl-info', 'Starting, at the edge'),
-        swatch('rl-idle', 'Idle, on the middle ring'), swatch('rl-bad', 'Unreachable or stalled'), swatch('rl-done', 'Done, at the centre')),
-      h('ul', { class: 'rl-list' },
-        h('li', null, h('span', { class: 'rl-shape rl-circle', 'aria-hidden': 'true' }), 'Claude Code'),
-        h('li', null, h('span', { class: 'rl-shape rl-diamond', 'aria-hidden': 'true' }), 'Codex'),
-        h('li', null, h('span', { class: 'rl-shape rl-ring', 'aria-hidden': 'true' }), 'Ring: the project\u2019s colour')),
-      h('p', { text: 'Coordinator: larger blip with a double ring and an always visible label. Planner: P badge. Reviewer: R badge. Workers keep the plain provider shape. Team lines use the project’s colour.' }),
-      h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions.' }));
+      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector, with its workers against its cap on the rim.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished.' }),
+      h('h3', { text: 'Who' }),
+      h('ul', { class: 'rl-keys' },
+        key({ tone: 'ok', roleInfo: { role: 'coordinator', coordinator: true } }, 'Coordinator: the anchor of its project, always named'),
+        key({ tone: 'ok', roleInfo: { role: 'reviewer' } }, 'Project role: planner, reviewer'),
+        key({ tone: 'ok', roleInfo: { role: 'worker' } }, 'Worker'),
+        key({ tone: 'ok', roleInfo: { role: 'worker' }, satellite: true, marks: [], ring: '' }, 'Nested session, beside its parent')),
+      h('h3', { text: 'How it is doing' }),
+      h('ul', { class: 'rl-keys' },
+        key({ tone: 'warn' }, 'Waiting for input or blocked: it pings'),
+        key({ tone: 'ok' }, 'Working, drifting in'),
+        key({ tone: 'info' }, 'Starting, at the edge'),
+        key({ tone: 'idle' }, 'Idle, on the middle ring'),
+        key({ tone: 'bad' }, 'Unreachable or stalled'),
+        key({ tone: 'done' }, 'Done, at the centre')),
+      h('h3', { text: 'Whose' }),
+      h('ul', { class: 'rl-keys' },
+        key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
+        key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
+        key({ tone: 'ok', marks: ['#10a37f'] }, 'Dot on the ring: the provider, Claude Code or Codex')),
+      h('p', { class: 'note', text: 'Hover a blip for its card, click to pin it, Enter to open it; arrows move between sessions. Hover a coordinator to light its team. The counts above the scope spotlight a state.' }));
+  }
+
+  // ownerNotices are the page's banners as the radar's owner items.
+  function ownerNotices(awaiting, approvals) {
+    var items = [];
+    if (awaiting > 0) items.push({ badge: 'Inbox', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer' });
+    if (approvals > 0) items.push({ badge: 'Approvals', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval' });
+    return items;
   }
 
   // --- the table ---
@@ -414,7 +445,7 @@
     var radar = null, radarBox = null, viewButtons = {};
     // The radar's command center: the chosen sessions (at most 50 lane IDs, in memory while the page lives), what is
     // known of each, and the broadcast composer while it is open in the panel.
-    var chosen = [], chosenInfo = {}, composer = null, previewIds = [], opener = null;
+    var chosen = [], chosenInfo = {}, composer = null, previewIds = [], opener = null, notices = [];
     var sort = U.sortChoice(stored(key + '-sort', {}));
     var ctx = cfg.ctx || { machines: [], projects: [], projectsById: {} };
     var sessions = [];
@@ -588,7 +619,8 @@
         list.appendChild(radarBox);
         radar.attached();
       }
-      radar.update(data.blips, data.sectors, data.caption, { handsOff: ctx.handsOff, sectorLabel: sectorMode === 'projects' ? 'Project sectors' : 'Machine sectors' });
+      radar.update(data.blips, data.sectors, data.caption, { handsOff: ctx.handsOff, title: data.title, subtitle: data.subtitle, sectorLabel: sectorMode === 'projects' ? 'Project sectors' : 'Machine sectors' });
+      radar.setOwnerItems(notices);
       if (composer) composer.refresh(false);
     }
 
@@ -734,13 +766,15 @@
       reload: load,
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
+      // setNotices gives the radar what waits on the owner beyond the sessions, which its Needs attention lists first.
+      setNotices: function (awaiting, approvals) { notices = ownerNotices(awaiting, approvals); if (radar) radar.setOwnerItems(notices); },
       stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
     };
   }
 
   function sessionsView(host) {
     var ctx = { machines: [], projects: [], projectsById: {} };
-    var notices = h('div');
+    var notices = h('div', { class: 'session-notices' });
     var broadcastButton = h('button', { class: 'btn', type: 'button', text: 'Broadcast', 'aria-pressed': 'false', onclick: function () { sessionsList.broadcast(broadcastButton); } });
     var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); } });
     host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
@@ -753,6 +787,7 @@
 
     function drawNotices(awaiting, approvals) {
       U.clear(notices);
+      sessionsList.setNotices(awaiting, approvals);
       if (awaiting > 0) notices.appendChild(h('a', { class: 'banner', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer.' }));
       if (approvals > 0) notices.appendChild(h('a', { class: 'banner', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval.' }));
     }

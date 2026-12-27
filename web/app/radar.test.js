@@ -122,7 +122,7 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: true, radio: true, teams: false,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
@@ -166,7 +166,8 @@ test('panel grouping retains unknown states, handles an empty radar, and restore
   const groups = R.groupBlips([{ id: 'a' }, { id: 'b', state: 'custom_state' }], [['working', 'Working']]);
   assert.deepStrictEqual(groups.map(g => g.name), ['Unknown', 'custom state']);
   assert.strictEqual(R.displayPrefs({ items: true }, false).items, true);
-  assert.strictEqual(R.displayPrefs({ items: 'true' }, false).items, false);
+  assert.strictEqual(R.displayPrefs({ items: false }, false).items, false);
+  assert.strictEqual(R.displayPrefs({ items: 'false' }, false).items, true, 'Items is open unless the owner closed it');
 });
 
 
