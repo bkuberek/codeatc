@@ -14,6 +14,10 @@
 #   -t TIMEOUT  STRESS_TIMEOUT  the limit of one package's runs together (default 2h)
 #   -direct     STRESS_DIRECT=1 only the tests whose own lines changed, not those that reach a changed helper
 #   -ci         STRESS_CI=1     CI selection, 10 browser runs and a 22-minute execution budget
+#   STRESS_PLAN_FILE             preselected plan (cannot combine with -run)
+#   STRESS_RESULTS               output JSONL result file
+#   STRESS_BACKEND               sqlite or postgres result identity
+#   STRESS_DEADLINE              execution deadline in Unix seconds
 #   -list                      print the selected plan without building or running tests
 #   -tags TAGS                  build tags of the packages named with the -run pairs after it
 #
@@ -60,7 +64,10 @@ case $count in '' | *[!0-9]* | 0) echo "stress: the count must be a positive num
 
 cd "$(git rev-parse --show-toplevel)"
 
-if [ ${#explicit[@]} -gt 0 ]; then
+if [ -n "${STRESS_PLAN_FILE:-}" ]; then
+	[ ${#explicit[@]} -eq 0 ] || { echo "stress: STRESS_PLAN_FILE cannot combine with -run" >&2; exit 2; }
+	plan=$(cat "$STRESS_PLAN_FILE")
+elif [ ${#explicit[@]} -gt 0 ]; then
 	plan=$(printf '%s\n' "${explicit[@]}")
 else
 	plan=$(go run ./scripts/changedtests -base "$base" ${direct:+-direct} ${ci:+-ci})
@@ -133,6 +140,9 @@ trap 'exit 130' INT TERM
 echo "stress: $count runs of each test, with -race, on CPUs ${cpus:-all} beside $loaders busy loops"
 failed=0
 n=0
+if [ -n "${STRESS_RESULTS:-}" ]; then
+	bounded go build -o "$work/stresscheck" ./scripts/stresscheck
+fi
 while IFS=$'\t' read -r dir pkgtags pattern; do
 	[ -n "$dir" ] || continue
 	n=$((n + 1))
@@ -165,7 +175,7 @@ while IFS=$'\t' read -r dir pkgtags pattern; do
 			# Go prints a test's skip reason before its --- SKIP line.
 			grep -E -B 1 -m 1 -- '^--- SKIP' "$log" | head -n 1 || true
 		fi
-		if [ "$passed" -eq 0 ]; then
+		if [ "$passed" -eq 0 ] && [ -z "${STRESS_RESULTS:-}" ]; then
 			# A gate that ran nothing proves nothing: a pattern that matches no test, or tests that all skip.
 			failed=1
 			keep=1
@@ -180,6 +190,9 @@ while IFS=$'\t' read -r dir pkgtags pattern; do
 		grep -E -- '^\s*--- FAIL' "$log" | sed 's/ (.*//' | sort | uniq -c || true
 		# Go prints a test's output before its --- FAIL line; a panic or a race report ends the binary.
 		grep -E -B 15 -m 3 -- '^\s*--- FAIL|^panic:|WARNING: DATA RACE' "$log" || tail -n 40 "$log"
+	fi
+	if [ -n "${STRESS_RESULTS:-}" ]; then
+		"$work/stresscheck" record "$log" "$dir" "$pkgtags" "$pattern" "$runs" "$STRESS_RESULTS" "$STRESS_BACKEND"
 	fi
 	stop_loaders
 	[ "$deadline" -eq 0 ] || [ "$(date +%s)" -lt "$deadline" ] || budget_exceeded
