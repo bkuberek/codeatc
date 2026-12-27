@@ -75,6 +75,9 @@ func (h *Handler) rename(item protocol.TmuxRenameItem) {
 	}
 	fallback := item.Name + "-" + protocol.LaneSuffix(item.LaneID)
 	if lane.Name == item.Name || lane.Name == fallback {
+		if !h.followRename(item.LaneID, lane.Name) {
+			return
+		}
 		h.markApplied(key, "named")
 		return
 	}
@@ -100,9 +103,11 @@ func (h *Handler) rename(item protocol.TmuxRenameItem) {
 		}
 		return
 	}
+	if !h.followRename(item.LaneID, target) {
+		return
+	}
 	h.markApplied(key, "renamed:"+target)
 	h.cfg.Logger.Info("renamed a tmux session", "lane", item.LaneID, "from", lane.Name, "to", target)
-	h.followRename(item.LaneID, target)
 }
 
 // heldByAnother says whether a session other than the one with this ID holds the name.
@@ -117,7 +122,8 @@ func heldByAnother(sessions []tmux.SessionInfo, name, id string) bool {
 
 // followRename keeps the tmux target in the lane's ledger entry in step with the session's name: the entry's target
 // is what the lane's session.ended row names if the session vanishes with its machine.
-func (h *Handler) followRename(laneID, session string) {
+// It returns false if the ledger could not be persisted, so the rename remains retryable.
+func (h *Handler) followRename(laneID, session string) bool {
 	_, err := h.ledger.update(laneID, func(e *entry) {
 		if _, rest, ok := strings.Cut(e.TmuxTarget, ":"); ok {
 			e.TmuxTarget = session + ":" + rest
@@ -125,5 +131,7 @@ func (h *Handler) followRename(laneID, session string) {
 	})
 	if err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+		return false
 	}
+	return true
 }

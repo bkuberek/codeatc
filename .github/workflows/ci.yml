@@ -1,7 +1,10 @@
 name: CI
 
 on:
+  # Pushes to main only: a branch with a pull request is tested by its pull_request run, which runs the stress gate.
+  # A push run on such a branch would skip stress and report a `tests` that branch protection counts (X39).
   push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, edited]
   # A run on any branch, by hand: gh workflow run ci.yml --ref <branch>. The release workflow versions only CI runs of
@@ -176,13 +179,71 @@ jobs:
           if-no-files-found: ignore
           retention-days: 30
 
+  select:
+    permissions:
+      contents: read
+      pull-requests: read
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      matrix: ${{ steps.plan.outputs.matrix }}
+      selected: ${{ steps.plan.outputs.selected }}
+    env:
+      STRESS_CI: "1"
+      STRESS_PR_BODY: ${{ github.event.pull_request.body }}
+      STRESS_BASE: origin/${{ github.base_ref || 'main' }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Resolve dispatched PR context
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.sha }}
+        run: |
+          gh api "repos/$GH_REPO/commits/$HEAD_SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+          jq --arg sha "$HEAD_SHA" '[.[] | select(.state == "open" and .head.sha == $sha)] | if length > 1 then error("multiple open PRs for dispatched head") else .[0] // {} end' "$RUNNER_TEMP/pulls.json" > "$RUNNER_TEMP/pr.json"
+          jq -r '.body // ""' "$RUNNER_TEMP/pr.json" > "$RUNNER_TEMP/pr-body"
+          base=$(jq -r '.base.ref // "main"' "$RUNNER_TEMP/pr.json")
+          git check-ref-format "refs/heads/$base"
+          git fetch origin "refs/heads/$base:refs/remotes/origin/$base"
+          echo "STRESS_BASE=origin/$base" >> "$GITHUB_ENV"
+      - id: plan
+        run: |
+          if [ -f "$RUNNER_TEMP/pr-body" ]; then STRESS_PR_BODY=$(cat "$RUNNER_TEMP/pr-body"); export STRESS_PR_BODY; fi
+          scripts/stress.sh -direct -b "$STRESS_BASE" -list > "$RUNNER_TEMP/stress-plan"
+          cat "$RUNNER_TEMP/stress-plan"
+          matrix=$(go run ./scripts/stresscheck plan "$RUNNER_TEMP/stress-plan")
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          if [ -s "$RUNNER_TEMP/stress-plan" ] && [ -n "$(cat "$RUNNER_TEMP/stress-plan")" ]; then
+            echo "selected=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stress-plan
+          path: ${{ runner.temp }}/stress-plan
+
   stress:
-    if: github.event_name == 'pull_request'
+    needs: select
+    if: needs.select.outputs.selected == 'true'
+    name: stress (${{ matrix.backend }}, chunk ${{ matrix.chunk }})
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix: ${{ fromJSON(needs.select.outputs.matrix) }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
       postgres:
-        image: postgres:16-alpine
+        image: ${{ matrix.backend == 'postgres' && 'postgres:16-alpine' || '' }}
         env:
           POSTGRES_PASSWORD: postgres
         ports:
@@ -193,61 +254,89 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      ATC_TEST_DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable
+      ATC_TEST_DATABASE_URL: ${{ matrix.backend == 'postgres' && 'postgres://postgres:postgres@localhost:5432/postgres?sslmode=disable' || '' }}
       ATC_TEST_REQUIRE_DATABASE: "1"
       STRESS_CI: "1"
-      # Untrusted description is data only. The selector validates each exact test name.
-      STRESS_PR_BODY: ${{ github.event.pull_request.body }}
-      STRESS_BASE: origin/${{ github.base_ref }}
+      STRESS_BACKEND: ${{ matrix.backend }}
+      STRESS_CHUNK: ${{ matrix.chunk }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
-      - name: select before installing test dependencies
-        id: selection
+      - name: prepare chunk
+        env:
+          CHUNK_PLAN: ${{ matrix.plan }}
         run: |
-          echo "STRESS_DEADLINE=$(($(date +%s) + 1320))" >> "$GITHUB_ENV"
-          scripts/stress.sh -direct -b "$STRESS_BASE" -list > "$RUNNER_TEMP/stress-plan"
-          cat "$RUNNER_TEMP/stress-plan"
-          if [ -n "$(cat "$RUNNER_TEMP/stress-plan")" ]; then
-            echo "selected=true" >> "$GITHUB_OUTPUT"
-          fi
-      - if: steps.selection.outputs.selected == 'true'
-        run: sudo apt-get update && sudo apt-get install -y tmux
+          printf '%s\n' "$CHUNK_PLAN" > "$RUNNER_TEMP/stress-chunk"
+          {
+            echo "STRESS_PLAN_FILE=$RUNNER_TEMP/stress-chunk"
+            echo "STRESS_RESULTS=$RUNNER_TEMP/results-$STRESS_BACKEND-$STRESS_CHUNK.jsonl"
+            echo "STRESS_DEADLINE=$(($(date +%s) + 1320))"
+          } >> "$GITHUB_ENV"
+      - run: sudo apt-get update && sudo apt-get install -y tmux
       - uses: browser-actions/setup-chrome@v2
-        if: steps.selection.outputs.selected == 'true'
         id: chromium
         with:
           chrome-version: stable
       - name: stress changed and explicitly named tests
-        if: steps.selection.outputs.selected == 'true'
         env:
           ATC_BROWSER_TESTS: "1"
           ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
-        run: scripts/stress.sh -direct -b "$STRESS_BASE"
+        run: scripts/stress.sh -direct
 
-  # One check for required Go, browser and pull-request stress jobs; quarantine is deliberately excluded. A rerun of a
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: stress-results-${{ matrix.backend }}-${{ matrix.chunk }}
+          overwrite: true
+          path: ${{ env.STRESS_RESULTS }}
+          if-no-files-found: error
+
+  # One check for required Go, browser and stress jobs; quarantine is deliberately excluded. A rerun of a
   # failed required job reruns this one too.
   tests:
     if: always()
-    needs: [go, browser, stress]
+    needs: [go, browser, select, stress]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - uses: actions/download-artifact@v8
+        if: needs.select.result == 'success'
+        with:
+          pattern: stress-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/stress
+      - name: verify both backend results
+        if: needs.select.result == 'success'
+        run: go run ./scripts/stresscheck verify "$RUNNER_TEMP/stress/stress-plan" "$RUNNER_TEMP/stress"
       - env:
           GO: ${{ needs.go.result }}
           BROWSER: ${{ needs.browser.result }}
           STRESS: ${{ needs.stress.result }}
+          SELECT: ${{ needs.select.result }}
+          SELECTED: ${{ needs.select.outputs.selected }}
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           echo "Go jobs: $GO; browser jobs: $BROWSER; stress: $STRESS"
           [ "$GO" = success ] && [ "$BROWSER" = success ] || exit 1
-          [ "$STRESS" = success ] || { [ "$EVENT" != pull_request ] && [ "$STRESS" = skipped ]; }
+          if [ "$SELECT" = success ]; then
+            [ "$STRESS" = success ] || { [ "$SELECTED" != true ] && [ "$STRESS" = skipped ]; }
+          else
+            [ "$SELECT" = skipped ] && [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$STRESS" = skipped ]
+          fi
 
   setup-local:
     # atc-tower setup local against a real systemd user manager, with the fake agent CLI (deployment.md, "Setup and

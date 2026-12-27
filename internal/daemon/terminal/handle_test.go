@@ -16,6 +16,7 @@ import (
 
 	"github.com/creack/pty"
 
+	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
@@ -298,6 +299,115 @@ func TestARenameItemRenamesALabLaneSessionWhileAClientStaysAttached(t *testing.T
 	}
 	if err := json.Unmarshal(raw, &ledger); err != nil || len(ledger.Entries) != 1 || !strings.HasPrefix(ledger.Entries[0].TmuxTarget, "lab-demo-worker-4:") {
 		t.Errorf("launches.json = %s (%v)", raw, err)
+	}
+}
+
+// renameJournalHost checks the ledger at the exact point a rename outcome is recorded.
+type renameJournalHost struct {
+	*fakeHost
+	beforeRenameOutcome func()
+}
+
+func (h *renameJournalHost) MarkApplied(ctx context.Context, key, outcome string) error {
+	if strings.HasPrefix(key, "rename:") {
+		h.beforeRenameOutcome()
+	}
+	return h.fakeHost.MarkApplied(ctx, key, outcome)
+}
+
+var _ daemon.HandlerHost = (*renameJournalHost)(nil)
+
+func assertRenameLedger(t *testing.T, path, laneID, target string) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ledger struct {
+		Entries []struct {
+			LaneID     string `json:"lane_id"`
+			TmuxTarget string `json:"tmux_target"`
+		} `json:"entries"`
+	}
+	if err := json.Unmarshal(raw, &ledger); err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ledger.Entries {
+		if e.LaneID == laneID && e.TmuxTarget == target {
+			return
+		}
+	}
+	t.Errorf("journal completion preceded ledger target %q: %s", target, raw)
+}
+
+// Inspect the persisted file at the journal boundary, so scheduling cannot hide the old ordering.
+func TestARenamePersistsTheLedgerBeforeJournaling(t *testing.T) {
+	r := newRig(t, func(o *rigOptions) { o.noBind = true })
+	journaled := false
+	host := &renameJournalHost{fakeHost: r.host, beforeRenameOutcome: func() {}}
+	if err := r.handler.Bind(r.ctx, host); err != nil {
+		t.Fatal(err)
+	}
+	item := r.legacyItem(r.newRepo("example"))
+	started := r.launchedAs(item, "lab-"+strings.ToLower(item.LaneID))
+	_, pane, _ := strings.Cut(started.TmuxTarget, ":")
+	host.beforeRenameOutcome = func() {
+		journaled = true
+		assertRenameLedger(t, filepath.Join(r.state, "launches.json"), item.LaneID, "lab-alpha:"+pane)
+	}
+	rename := renameItem(item, "lab-alpha")
+	r.handler.WantRenames([]protocol.TmuxRenameItem{rename})
+	r.handler.Rename(rename)
+	if !journaled || r.host.outcome(renameJournalKey(item.LaneID, "lab-alpha")) != "renamed:lab-alpha" {
+		t.Fatal("rename completion was not journaled")
+	}
+}
+
+// A failed ledger write leaves the item retryable even though tmux has already changed its name.
+func TestARenameRetriesTheLedgerBeforeJournalingAnAlreadyNamedSession(t *testing.T) {
+	for _, fallback := range []bool{false, true} {
+		t.Run(fmt.Sprintf("fallback=%t", fallback), func(t *testing.T) {
+			r := newRig(t)
+			item := r.legacyItem(r.newRepo("example"))
+			started := r.launchedAs(item, "lab-"+strings.ToLower(item.LaneID))
+			name := "lab-alpha"
+			if fallback {
+				r.holdName(name, protocol.NewULID())
+				name += "-" + protocol.LaneSuffix(item.LaneID)
+			}
+			path := filepath.Join(r.state, "launches.json")
+			// Replacing the destination with a directory makes the atomic ledger rename fail, even as root.
+			if err := os.Rename(path, path+".saved"); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(path, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			rename := renameItem(item, "lab-alpha")
+			r.handler.WantRenames([]protocol.TmuxRenameItem{rename})
+			r.handler.Rename(rename)
+			if !r.named(item.LaneID, name) {
+				t.Fatal("tmux session was not renamed")
+			}
+			if got := r.host.outcome(renameJournalKey(item.LaneID, "lab-alpha")); got != "" {
+				t.Fatalf("journal outcome after failed ledger write = %q", got)
+			}
+			if err := os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Rename(path+".saved", path); err != nil {
+				t.Fatal(err)
+			}
+			// Restart with the stale on-disk ledger, not the failed write's in-memory entry.
+			r = newRigOn(t, r)
+			r.handler.WantRenames([]protocol.TmuxRenameItem{rename})
+			r.handler.Rename(rename)
+			if got := r.host.outcome(renameJournalKey(item.LaneID, "lab-alpha")); got != "named" {
+				t.Fatalf("journal outcome after ledger repair = %q", got)
+			}
+			_, pane, _ := strings.Cut(started.TmuxTarget, ":")
+			assertRenameLedger(t, path, item.LaneID, name+":"+pane)
+		})
 	}
 }
 

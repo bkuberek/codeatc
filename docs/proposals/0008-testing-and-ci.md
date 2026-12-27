@@ -135,9 +135,9 @@ Rules for every layer:
 
 **Recommendation: run the stress gate in CI on every pull request, as a required check.** Locally it stays as it is.
 
-- **Job.** `stress`, on `pull_request`, with a Postgres service and Chrome stable, runs `scripts/stress.sh -direct -b origin/<base>`: each test whose own lines the pull request added or changed, 20 times with `-race` on two loaded CPUs. Browser tests run 10 times, since each of their runs is long. It counts under `tests`, so branch protection does not change.
+- **Job.** `stress`, on `pull_request`, on SQLite and Postgres with Chrome stable, runs `scripts/stress.sh -direct -b origin/<base>`: each test whose own lines the pull request added or changed, 20 times with `-race` on two loaded CPUs. Browser tests run 10 times, since each of their runs is long. It counts under `tests`, so branch protection does not change.
 - **Selection.** `-direct` in CI keeps the job bounded: release/v0.16.0 selected 85 tests with `-direct` and 361 without. A pull request that changes a shared helper or product code under a test names the tests with a `Stress-Tests:` trailer in its pull-request description, which the job adds with `-run`; the reviewer checks that it is there.
-- **Budget.** 25 minutes. A selection that does not fit fails with the list, and the author splits the pull request or names fewer tests; the gate never samples silently.
+- **Budget.** Up to four balanced chunks per backend, 25 minutes each. A selection that does not fit fails with the list, and the author splits the pull request or names fewer tests; the gate never samples silently.
 - **New tests.** A new test file counts whole, as today, so a new test runs 20 times before it merges.
 - **Nightly soak.** A scheduled run on `main` runs the `system` and `browser` jobs three times each on both backends. It finds the flakes the gate missed (X27's kept-scroll check passed its gate, then failed 2 of the 22 browser jobs that have run it, both on `main`). Failures go to the ledger below like any other.
 
