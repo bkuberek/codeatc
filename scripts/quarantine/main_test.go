@@ -260,8 +260,16 @@ func TestWorkflowKeepsQuarantineNonRequiredAndLedgerRecognizesIt(t *testing.T) {
 			t.Fatalf("workflow missing %q", want)
 		}
 	}
-	if strings.Contains(ci[strings.Index(ci, "  quarantine:"):strings.Index(ci, "  tests:")], "continue-on-error") {
-		t.Fatal("quarantine suppresses failure")
+	// Only the diagnostic upload of the go test -json stream may continue on error (X42); the tests themselves must
+	// fail the job.
+	step := ""
+	for _, line := range strings.Split(ci[strings.Index(ci, "  quarantine:"):strings.Index(ci, "  tests:")], "\n") {
+		if strings.HasPrefix(line, "      - ") {
+			step = line
+		}
+		if strings.Contains(line, "continue-on-error") && step != "      - name: upload the go test -json stream" {
+			t.Fatalf("quarantine suppresses failure in step %q", step)
+		}
 	}
 	data, err = os.ReadFile("../../.github/workflows/ci-failures.yml")
 	if err != nil {
