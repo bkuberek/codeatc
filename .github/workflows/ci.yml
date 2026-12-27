@@ -70,6 +70,8 @@ jobs:
         run: make test-group GROUP="$GROUP" DATABASE="$DATABASE" TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
       - name: upload the go test -json stream
         if: ${{ always() }}
+        # The stream is a diagnostic for the CI-failure ledger; an artifact service outage must not fail the tests.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: go-test-json-${{ matrix.group }}-${{ matrix.backend == 'no database' && 'none' || matrix.backend }}-attempt-${{ github.run_attempt }}
@@ -122,6 +124,8 @@ jobs:
           TEST_TITLE: browser (${{ matrix.backend }}, shard ${{ matrix.shard }})
       - name: upload the go test -json stream
         if: ${{ always() }}
+        # The stream is a diagnostic for the CI-failure ledger; an artifact service outage must not fail the tests.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: go-test-json-browser-${{ matrix.backend }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
@@ -172,6 +176,8 @@ jobs:
           TEST_TITLE: quarantine (${{ matrix.backend }})
       - name: upload the go test -json stream
         if: ${{ always() }}
+        # The stream is a diagnostic for the CI-failure ledger; an artifact service outage must not fail the tests.
+        continue-on-error: true
         uses: actions/upload-artifact@v7
         with:
           name: go-test-json-quarantine-${{ matrix.backend }}-attempt-${{ github.run_attempt }}

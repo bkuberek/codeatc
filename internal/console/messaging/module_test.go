@@ -292,28 +292,6 @@ func TestRepliesJoinThreadsAndSettleTheirParent(t *testing.T) {
 	}
 }
 
-// A message from the console cannot be answered, and a project reply is no reply.
-func TestRepliesToTheConsoleAndToProjectsAreRefused(t *testing.T) {
-	r := newRig(t)
-	alpha := r.machine("alpha")
-	p := r.project("ropeshift")
-	worker := r.session(alpha, seat{name: "worker", role: store.RoleWorker, project: p.ID, socket: "/tmp/cc-socks/w.sock"})
-	other := r.session(alpha, seat{name: "other", role: store.RoleWorker, project: p.ID, socket: "/tmp/cc-socks/o.sock"})
-
-	notice, _, err := r.st.CreateMessage(r.ctx(), store.NewMessage{
-		Address: "lane:" + worker.LaneID, ToLaneID: worker.LaneID, FromKind: store.FromSystem, FromID: "console", SenderSeq: 1,
-		Kind: store.MsgNotice, Body: "stop at a clean point",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = alpha.as(worker.LaneID, protocol.SendBody{ReplyTo: notice.ID, Body: "ok"})
-	refusedWith(t, err, protocol.CodeInvalid)
-	_, err = alpha.as(worker.LaneID, protocol.SendBody{ReplyTo: notice.ID, To: "project:ropeshift", Body: "ok"})
-	refusedWith(t, err, protocol.CodeInvalid)
-	_ = other
-}
-
 // A retry with the ID of a stored message sends once.
 func TestRetriesSendOnce(t *testing.T) {
 	r := newRig(t)
@@ -405,6 +383,9 @@ func TestSenderToTargetGuard(t *testing.T) {
 	if len(notices) != 1 || notices[0].Kind != store.MsgNotice || !strings.Contains(notices[0].Body, "chatty") ||
 		!strings.Contains(notices[0].Body, "target") {
 		t.Fatalf("notices = %+v", notices)
+	}
+	if notices[0].AboutLaneID == nil || *notices[0].AboutLaneID != sender.LaneID {
+		t.Errorf("the notice is about %v, want the sender %s", notices[0].AboutLaneID, sender.LaneID)
 	}
 
 	// The window moves on.
@@ -823,6 +804,9 @@ func TestProjectLimitHoldsMessages(t *testing.T) {
 	if len(notices) != 1 || !strings.Contains(notices[0].Body, "ropeshift") || !strings.Contains(notices[0].Body, "300") {
 		t.Fatalf("notices = %+v", notices)
 	}
+	if notices[0].AboutLaneID != nil {
+		t.Errorf("the project's notice is about %s, want no session", *notices[0].AboutLaneID)
+	}
 
 	// While the project is at its limit its machines are told to read desired state again, which shows that the
 	// module has seen it saturated.
@@ -1210,27 +1194,5 @@ func TestTheSenderIsNamedByHandleOnceEveryLabdKnowsHandles(t *testing.T) {
 	gamma.openWith(protocol.FeatureHandles, protocol.FeatureTmuxRename)
 	if got := sender(); got.Address != "handle:"+driven.Handle {
 		t.Errorf("once every atcd names handles: %+v", got)
-	}
-}
-
-// Idle-worker notices give an explicit owner address because a system sender
-// has no implicit reply destination. The coordinator's reason remains in the thread.
-func TestSystemNoticeAcknowledgementWithExplicitOwner(t *testing.T) {
-	r := newRig(t)
-	alpha := r.machine("alpha")
-	p := r.project("example")
-	coord := r.session(alpha, seat{name: "coordinator", role: store.RoleCoordinator, project: p.ID, socket: "/tmp/cc-socks/c.sock"})
-	notice, _, err := r.st.CreateMessage(r.ctx(), store.NewMessage{
-		Address: "lane:" + coord.LaneID, ToLaneID: coord.LaneID, FromKind: store.FromSystem, FromID: "console", SenderSeq: 1,
-		Kind: store.MsgNotice, Body: "Acknowledge with an explicit owner address."})
-	if err != nil {
-		t.Fatal(err)
-	}
-	reply, err := alpha.as(coord.LaneID, protocol.SendBody{ReplyTo: notice.ID, To: "owner", Body: "Waiting for CI."})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reply.ThreadID != notice.ThreadID || len(reply.Messages) != 1 || reply.Messages[0].To != "owner" {
-		t.Fatalf("reply: %+v", reply)
 	}
 }

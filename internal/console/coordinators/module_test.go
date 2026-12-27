@@ -864,6 +864,23 @@ func (r *rig) launchFailure(slug string) json.RawMessage {
 }
 
 // noticesWith counts the owner's inbox messages that hold a text.
+// noticeAbout is the session the owner's notice that holds the text is about, "" for none (messaging.md, "Replies to
+// notices of the console").
+func (r *rig) noticeAbout(text string) string {
+	r.t.Helper()
+	inbox, err := r.st.ListInbox(r.t.Context(), 100)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	for _, msg := range inbox {
+		if strings.Contains(msg.Body, text) {
+			return deref(msg.AboutLaneID)
+		}
+	}
+	r.t.Fatalf("no notice of the owner holds %q", text)
+	return ""
+}
+
 func (r *rig) noticesWith(text string) int {
 	r.t.Helper()
 	inbox, err := r.st.ListInbox(r.t.Context(), 100)

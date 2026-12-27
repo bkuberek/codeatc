@@ -95,6 +95,9 @@ func TestAWorkerThatEndsUnrequestedIsReportedToItsCoordinatorAndTheOwner(t *test
 	if len(owner) != 1 || strings.Contains(owner[0].Body, "running the tests") || !strings.Contains(owner[0].Body, "uncommitted") {
 		t.Fatalf("owner notices = %+v, want one without the pane's lines", owner)
 	}
+	if deref(owner[0].AboutLaneID) != worker.LaneID {
+		t.Errorf("the owner's notice is about %v, want the worker %s, whose coordinator the owner's reply reaches", owner[0].AboutLaneID, worker.LaneID)
+	}
 	// The pane's lines are redacted where the console keeps them: the coordinator's notice and the stored event.
 	if strings.Contains(body, secret) || !strings.Contains(body, "[redacted:github_token]") {
 		t.Errorf("the coordinator's notice quotes the credential: %s", body)

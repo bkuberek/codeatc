@@ -217,7 +217,7 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		toRequester, toOwner := UnconfirmedCommandNotices(p.Command, p.CommandID, requester, target)
 		for _, notice := range []store.NewMessage{
 			{Address: protocol.AddressLane + pending.QueuedByLaneID, ToLaneID: pending.QueuedByLaneID, Body: toRequester},
-			{Address: protocol.AddressOwner, Body: toOwner},
+			{Address: protocol.AddressOwner, Body: toOwner, AboutLaneID: target.LaneID},
 		} {
 			seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 			if err != nil {
@@ -372,7 +372,7 @@ func (a *applier) messageWaiting(ctx context.Context, tx *store.Tx, p *protocol.
 	var notices []store.NewMessage
 	if p.NewDraft {
 		// Once per unsent input, not per message: an owner typing in that terminal hears of it once.
-		notices = append(notices, store.NewMessage{Address: protocol.AddressOwner, Body: fmt.Sprintf("A message (%s) "+
+		notices = append(notices, store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: target.LaneID, NoticeKind: store.NoticeInputWaiting, Body: fmt.Sprintf("A message (%s) "+
 			"to %s waits: the session's input holds unsent text, and a message typed after it would be submitted "+
 			"with it. Open its terminal and submit or clear that text (Clear input); its messages are delivered once "+
 			"the input is empty, or expire.", m.ID, ref)})

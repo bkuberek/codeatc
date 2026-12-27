@@ -321,6 +321,15 @@ func TestTheLimitsOfALaneAndTheirNotice(t *testing.T) {
 	if n := strings.Count(string(r.owner.get(protocol.PathInbox).Body), "limit of owner requests"); n != 1 {
 		t.Fatalf("owner notices = %d, want 1", n)
 	}
+	inbox, err := r.st.ListInbox(t.Context(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range inbox {
+		if m.FromKind == store.FromSystem && (m.AboutLaneID == nil || *m.AboutLaneID != tm.coordinator.LaneID) {
+			t.Errorf("the limit's notice is about %v, want the asker %s", m.AboutLaneID, tm.coordinator.LaneID)
+		}
+	}
 	for _, id := range ids {
 		if _, err := tm.m.cancel(from, id); err != nil {
 			t.Fatal(err)
