@@ -87,6 +87,13 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("POST "+protocol.PathInboxRead, m.postInboxRead)
 	r.Owner("POST "+protocol.PathInboxMark, m.postInboxMark)
 	r.Owner("POST "+protocol.PathInboxReply, m.postInboxReply)
+	r.Owner("GET "+protocol.PathSessionMessages, m.getConversation)
+
+	// The owner's broadcasts are the browser's alone: no machine route, and nothing of atcd, carries them.
+	r.Owner("POST "+protocol.PathBroadcastPreview, m.postBroadcastPreview)
+	r.Owner("POST "+protocol.PathBroadcasts, m.postBroadcast)
+	r.Owner("GET "+protocol.PathBroadcasts, m.getBroadcasts)
+	r.Owner("GET "+protocol.PathBroadcasts+"/{id}", m.getBroadcast)
 
 	r.Machine(protocol.PatternUploadAttachments, m.postMachineAttachments, console.EpochHeader(), console.Streaming())
 	r.Machine(protocol.PatternDownloadAttachment, m.getMachineAttachment, console.EpochHeader(), console.Streaming())
@@ -125,7 +132,7 @@ func (m *Module) postSend(w http.ResponseWriter, r *http.Request, machine store.
 // senderOf checks the identity a daemon names.
 func (m *Module) senderOf(ctx context.Context, machine store.Machine, from protocol.SendFrom) (sender, error) {
 	if from.Kind == protocol.FromOwner {
-		return sender{kind: protocol.FromOwner, id: m.owner}, nil
+		return sender{kind: protocol.FromOwner, id: m.owner, viaMachine: true}, nil
 	}
 	s, err := m.st.GetSession(ctx, from.LaneID)
 	switch {

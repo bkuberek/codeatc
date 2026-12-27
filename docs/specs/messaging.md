@@ -2,7 +2,7 @@
 
 Agents send messages to other agents by session, role, or project, on any machine and across providers. The console stores and routes every message, and the recipient machine's `atcd` delivers it, waking the recipient if it is idle. This spec defines addressing, the message lifecycle, delivery for each provider, and the guards against loops and misuse. It covers requirements R9 to R12.
 
-The code lives in four places. `internal/console/messaging` is a `console.Module`: it routes a send, applies the guards, redacts the body, stores one message for each recipient and serves the owner's inbox. `internal/daemon/delivery` is `atcd`'s `daemon.Delivery`: it delivers to the sessions of its machine and watches for their admission. `internal/localapi` and `cmd/atc` carry a send from a shell or an agent to `atcd` (`atc send`, `atc sessions`, `atc inbox`), and `internal/mcpserver` with `cmd/atc` serves the same operations as MCP tools (`atc mcp`).
+The code lives in four places. `internal/console/messaging` is a `console.Module`: it routes a send, applies the guards, redacts the body, stores one message for each recipient, serves the owner's inbox and a session's conversation with the owner, and sends the owner's broadcasts. `internal/daemon/delivery` is `atcd`'s `daemon.Delivery`: it delivers to the sessions of its machine and watches for their admission. `internal/localapi` and `cmd/atc` carry a send from a shell or an agent to `atcd` (`atc send`, `atc sessions`, `atc inbox`), and `internal/mcpserver` with `cmd/atc` serves the same operations as MCP tools (`atc mcp`).
 
 ## Addressing
 
@@ -30,7 +30,7 @@ The console resolves an address when it stores the message:
 - **`name:`** matches the session's `title`, which is the provider's name for it (Claude's `name`, Codex's thread name), except for a Codex session the console launched, whose title is the name its launch gave, exactly and then ignoring case. The part after the last `@` is a machine only when it is the name of a machine; otherwise the whole text is the name, so a name may hold an `@`. The sender's own session is never a candidate. No match is `not_found`. More than one is `ambiguous` (409), and the refusal lists `name:<name>@<machine>` and `lane:<id>` for each candidate. A name that two sessions of one machine share stays ambiguous with its machine, and the lane is the way out.
 - **`coordinator:`** names a project by its slug. The recipient is the project's live session with the role `coordinator`: the one the project names as its coordinator when several are live, else the only one. That is a coordinator the console launched or a session the owner adopted as one, wherever it runs; adopting and releasing set the role, which `atcd`'s reports never change ([coordinators.md](./coordinators.md#how-the-console-applies-this)). No live coordinator is `not_found`.
 - **`<role>:`** (release A7) names a role of the project by its slug and the project by its slug: the role's live session, the oldest when several are live. The prefix is taken as a role only when it is none of the other forms; a project with no such role, and a role with no live session, are `not_found`, and a message never starts one ([roles.md](./roles.md#addresses)).
-- **`project:`** names a project by its slug. The recipients are the project's live sessions (not the sender, and not a launch that has not started) that can receive. Each recipient gets a message of its own, and the rows share a `broadcast_id`. A session that cannot receive is skipped, and the answer names it with the reason (`skipped`). A project with no other session that can receive is `not_found`. A reply cannot be a broadcast.
+- **`project:`** names a project by its slug. The recipients are the project's live sessions (not the sender, and not a launch that has not started) that can receive. Each recipient gets a message of its own, and the rows share a `broadcast_id`. A session that cannot receive is skipped, and the answer names it with the reason (`skipped`). A project with no other session that can receive is `not_found`. A reply cannot be a broadcast. A session's `project:` messages have their own limit ([Guards](#guards)); the owner's, from a shell, count as an [owner broadcast](#why-browser-only).
 - **`owner`** has no lane. The owner cannot send to `owner`.
 
 A session can receive when `atcd` has a route into it ([Delivery by provider](#delivery-by-provider)): a Codex session with a thread ID; a Claude Code session with a messaging socket that takes messages, or in a tmux pane. A session that is starting is accepted, and the message waits for its first look. One that cannot receive is refused with `undeliverable` (409). The directory shows the same judgement as `can_receive` and `route`; both are the console's reading of what discovery reported, and the delivery tries the routes again when it delivers.
@@ -42,7 +42,7 @@ The directory lists, for each live session, its `handle` and the addresses that 
 Every entry point sends through the local `atcd`, which identifies the sender:
 
 - **Agents:** the MCP tool `atc_send {to, body, reply_to?, expires_in?, kind?, attachments?}` or the shell command `atc send --to <address> [--reply <message-id>] [--kind instruction|notice|answer] [--expires-in <duration>] [--attach <file>]... [--json] <body>`. `attachments` and `--attach` name files by path ([Attachments](#attachments)). `to` is required unless `reply_to` is set, and then the reply goes to the sender of the message it answers; a reply to a notice of the console goes where [Replies to notices of the console](#replies-to-notices-of-the-console) says. `kind` defaults to `answer` for a reply and `instruction` otherwise. `expires_in` is a duration such as `30m` or `2h`, from 1 minute to 7 days (`168h`), 24 hours by default. A body of `-` makes `atc send` read it from standard input. `atc sessions [--json]` and `atc_sessions` list the addresses.
-- **The owner:** the console UI (`POST /v1/messages`, [console-api.md](./console-api.md#messages)), or `atc send` from any shell with a terminal.
+- **The owner:** the console UI (`POST /v1/messages`, [console-api.md](./console-api.md#messages)), or `atc send` from any shell with a terminal. A message to several sessions chosen by role, project, machine and state, or picked on the radar, is an [owner broadcast](#owner-broadcasts), which only the browser sends. The one send of a shell that reaches many sessions, `project:<slug>`, is limited as an owner broadcast ([Why browser only](#why-browser-only)).
 
 `atcd` identifies the sender from the Unix socket's peer process: `SO_PEERCRED` on Linux, `LOCAL_PEERPID` on macOS. It walks up the process tree to the agent process and maps it to its lane. A request from a process that isn't inside a known session is sent as the owner only when it comes from an interactive shell of the user `atcd` runs as. Otherwise it is refused (`forbidden`). Agents can't choose their sender identity. In `atcd`, "an interactive shell" is a process with a controlling terminal, and the walk, its limits and the PID-reuse guard are in [security.md](./security.md#local-socket); the answer to who is asking is `GET /v1/whoami` on the socket (`internal/localapi`), and every sending route starts from it. A session that the console has not given a lane yet cannot send: `atcd` answers `unavailable` with a wait of 5 seconds.
 
@@ -85,7 +85,7 @@ Desired state offers a machine its messages that are `queued` or `at_worker`, so
 
 Retry tests advance a controlled clock only after observing failed attempts, so scheduling delays cannot consume the entire retry window before the test repairs a route.
 
-The Sessions radar consumes the existing `message.changed` event metadata for temporary radio lines ([console-api.md](./console-api.md#the-radar)). It reads no message body or thread for this feature. Each recipient row of a broadcast supplies one line; the client deduplicates lifecycle updates by message ID and ignores messages created more than four seconds ago.
+The Sessions radar consumes the existing `message.changed` event metadata for temporary radio lines ([console-api.md](./console-api.md#the-radar)). The radio lines read no message body or thread; the radar's conversation panel reads bodies through its own route ([Conversation with a session](#conversation-with-a-session)). Each recipient row of a broadcast supplies one line; the client deduplicates lifecycle updates by message ID and ignores messages created more than four seconds ago.
 
 ## What the recipient sees
 
@@ -200,9 +200,10 @@ The console enforces limits before routing:
 | Messages from one sender to one target | 20 in 10 minutes | Refused with an error to the sender (`limit_reached`, with the time to wait); an owner notice |
 | Messages within one project | 300 per hour | New messages are held as `queued`; an owner notice |
 | Broadcast (`project:`) | 5 per sender per hour | Refused (`limit_reached`, with the time to wait) |
+| [Owner broadcast](#owner-broadcasts) | 30 per rolling hour, one budget for the owner's broadcast route and for `project:` messages that the owner sends through a machine's route; at most 50 recipients each | Over the rate: refused (`limit_reached`, with the time to wait). Over the cap: refused (`invalid`) |
 | Body size | 8 KiB | Refused (`too_large`) |
 
-- **Who is counted.** The first and third limits bind sessions: the owner types at human speed, and the console's own notices are its own. The project limit counts every message to a session of the project.
+- **Who is counted.** The first and third limits bind sessions: the owner types at human speed, and the console's own notices are its own. The owner broadcast limit binds the owner's broadcast route, which sends many messages with one action, and a `project:` message that arrives through a machine's route from the owner at a shell, which an agent can pass for ([Why browser only](#why-browser-only)); a `project:` message from the browser's New message dialog and a message to one session are the owner's, and have neither the cap nor the rate. The project limit counts every message to a session of the project, an owner broadcast's rows included.
 - **A broadcast** is checked against the per-target limit for each recipient: one over its limit is skipped, and named in the answer, and a broadcast whose recipients are all over it is refused.
 - **Held means:** the message is stored and stays `queued`, and desired state leaves it out until the hour has room. A message is held when it ranks past the 300th message of its project within the last hour, oldest first, so held messages are offered in the order they were sent as the hour passes. The console looks every 30 seconds while a project is at its limit, and once more after it is not, and tells the machines that have queued messages in it to read desired state again; at its start it tells every machine with a queued message, because what it held before may have been freed while it was down. A held message that is not freed in time expires like any other.
 - **Owner notices.** A refusal by the per-target limit, and a message that the project limit holds, put a message of the console (`from_kind` `system`, kind `notice`) in the owner's inbox, naming the sender and the target or the project. The same guard raises one notice for the same sender and target (or project) in 10 minutes, however often it trips.
@@ -277,6 +278,114 @@ A mark names up to 100 messages and answers a result for each: `marked`; `unchan
 
 The inbox and the threads filter by project (the messages from or to its sessions, and those addressed to `project:<slug>` or `coordinator:<slug>`), by session (the messages it sent or was sent) and to unread only, in any combination, and page with a cursor. The UI keeps the filter in the page's address (`#/inbox?project=lab&unread=1`), so a filtered view can be linked, and remembers it in `localStorage`. A session's page and a project's page each show their threads with the same filters, and a session's page has a button to message it. [console-api.md](./console-api.md#messages) lists the routes. Open question: whether to push notifications to the owner's phone, and how.
 
+### Conversation with a session
+
+The owner's conversation with a session is every message between the two, both ways, across every generation of the lane:
+
+- **To the session:** `from_kind` `owner` and `to_lane_id` the lane. This holds the browser's messages, the owner's `atc send` from a shell, a schedule's messages, and the session's rows of the owner's broadcasts and `project:` messages.
+- **From the session:** `from_kind` `session`, `from_id` the lane, and `address` `owner` with no `to_lane_id` (the owner's inbox), the messages of owner requests and launch approvals included.
+
+Messages between the session and other sessions, notices of the console, and replies addressed to `console` are not part of it; the threads show them. `GET /v1/sessions/{lane_id}/messages` serves the conversation newest first, 20 to a page by default and at most 100, with a cursor of the last item's `created_at` and ID, as the inbox pages ([console-api.md](./console-api.md#messages)). `messages_to_lane` serves the first half and `messages_from_session` the second, so the route adds no index. The answer also says whether the session can receive now (`can_receive` and `receive_reason`, the judgement of [Addressing](#addressing)). Reading the conversation marks nothing read; the radar's panel marks the inbox messages it shows read with `POST /v1/inbox/read`, as the inbox does.
+
+The radar's panel sends to the session through `POST /v1/messages`, to `lane:<lane id>`. When the conversation shows a message of the session that waits for the owner (`admitted`, sent by the session, neither a pending approval's request nor an open owner request's message), the panel's send is a reply to the newest such message (`reply_to`), so that message moves to `replied` as a Reply from the inbox would move it. The owner can turn the reply off for one send, which then starts a new thread. The panel never replies to a pending approval's request or to an open owner request's message, which only the Approvals page answers.
+
+## Owner broadcasts
+
+The owner sends one message to many sessions with one action: the live sessions that match a filter, or sessions picked on the radar. Each recipient gets a message of its own through the owner's normal send to `lane:<lane id>`: the same redaction, size limit, files, lifecycle, delivery, project hold and expiry. Owner messages need no approval, and a kill switch holds what a project's sessions send, never what the owner sends them ([Guards](#guards)), so a broadcast reaches a paused project's sessions as a single message would. The rows share a `broadcast_id`, which links each recipient's delivery and replies to the broadcast. The routes are in [console-api.md](./console-api.md#broadcasts).
+
+### Selecting the recipients
+
+A selection (`select`) has one of two forms.
+
+**A filter** matches live sessions (not `ended`). Every field is optional, and the fields combine with AND; an empty filter matches every live session except the owner's own (`driven`).
+
+| Field | Value | Matches |
+|---|---|---|
+| `role` | `all` (the default) | `sessions.role` is `coordinator`, `worker` or a project role's slug; never `driven`, the owner's own sessions, which only `driven` or `lanes` select |
+| | `coordinators` | `sessions.role` is `coordinator` |
+| | `workers` | `sessions.role` is `worker` |
+| | `roles` | `sessions.role` is a project role's slug: anything but `coordinator`, `worker` and `driven`, such as a planner, a reviewer or a folder's manager ([roles.md](./roles.md#built-in-roles)) |
+| | `driven` | `sessions.role` is `driven`: the owner's own sessions, discovered or made by Resume here. Only this value and `lanes` select them |
+| `role_slug` | A role's slug, only with `roles` | `sessions.role` is that slug, in any project |
+| `project` | A project's slug or ID | `sessions.project_id` is that project. Absent: every project, and sessions with none |
+| `machine` | A machine's name or ID | `sessions.machine_id` is that machine |
+| `states` | A list of `starting`, `working`, `waiting_for_input` and `idle` | `sessions.state` is one of them. Absent or empty: every live state, `pending` included |
+| `include_nested` | `true` or `false` (the default) | `false` leaves out nested sessions (`parent_lane_id` set), as the Sessions page does unless Show nested is on |
+
+A value outside this table is `400 invalid`: another `role`, `role_slug` without `roles` or outside the role slug pattern ([roles.md](./roles.md#data)), and a state of `pending` or `ended`, which no message can be meant for. An unknown or archived project, and an unknown or revoked machine, are `404 not_found`.
+
+**Chosen sessions:** `lanes`, 1 to 50 lane IDs or handles with no repeats, and no other field (`400 invalid` otherwise). Each names one session.
+
+The console orders the sessions that match, or are chosen, by project slug (sessions with no project last), then by role (`coordinator`, then project roles by slug, `worker`, `driven`), then by handle; chosen sessions are not kept in the order the owner named them. The preview, the send and the broadcast's record keep that order for the recipients and, for a filter, for the skipped sessions. The skipped sessions of chosen sessions are in the order the owner named them.
+
+The record of chosen sessions (`lanes` of the event and of the broadcast's `select`) has the lane ID of each session found, ended or not, and for a name that finds no session, the text the owner gave, which is also the `lane_id` of its `not_found` skip. A lane ID and a handle that name one session are two names of one session: a selection that holds both, or one name in two cases, is `400 invalid`, in the preview and in the send, whether the session is live or ended.
+
+### Who receives, and who is skipped
+
+A matching session receives when it can receive ([Addressing](#addressing)), as the directory's `can_receive` says. Any other is skipped: it gets no message, and the preview, the answer of the send and the broadcast's record list it with a code and a sentence.
+
+| `code` | When | Sentence |
+|---|---|---|
+| `not_started` | The session is `pending`: no machine has started its launch, so no route exists yet. A `project:` message leaves such a session out for the same reason | "the launch has not started" |
+| `no_route` | The session is live and no delivery route reaches it | The reason of `can_receive`, such as "the Claude session has no messaging socket and is not in a tmux pane" |
+| `ended` | Chosen sessions only: the session has ended | "the session has ended" |
+| `not_found` | Chosen sessions only: no session has that lane ID or handle | "no session has this lane ID or handle" |
+
+Three kinds of session receive and are flagged in the preview instead, so the owner sees them before sending: one of a paused project (`paused`; a pause holds what the project's sessions send, not what they are sent), any session while hands-off is on (`hands_off` in the preview), and one whose machine is unreachable (`unreachable`; its message waits in `queued` for the machine until it expires).
+
+### Preview, confirmation and sending
+
+`POST /v1/broadcasts/preview` resolves a selection and stores nothing. The UI shows its recipients and skipped sessions while the owner writes, and reads it again when the selection changes and when the live feed brings a `session.` event.
+
+Sending needs a confirmation that names the count ("Send to 12 sessions?"). `POST /v1/broadcasts` carries the selection and `recipients`, the lane IDs of the preview the owner confirmed. In the send's transaction the console resolves the selection again. When the sessions that would receive now differ from `recipients` as a set, it stores nothing and answers `409 recipients_changed` with the new preview, which the UI shows for the owner to confirm again. The owner therefore never messages a session they did not see listed, and a session that starts between the preview and the send waits for the next broadcast.
+
+The checks, in this order: the request's shape (`400 invalid`); the size of the body, as sent and again once credentials are taken out of it (`413 too_large`, for a body over 8192 bytes); the `id`, which names a broadcast of the owner already stored (`200` with `duplicate` and the stored rows, whatever else the retry says) or is in use by another sender, or names a message that is no broadcast (`400 invalid`); the rate (`429 limit_reached`); the selection (`400 invalid`, `404 not_found`); the cap (`400 invalid`); no session that can receive (`404 not_found`); the recipients (`409 recipients_changed`); the files (`400 invalid`). So a body over the limit is `413` for any `id`, and the `id` is checked only for a body that fits. Any refusal stores nothing.
+
+| Limit | Value |
+|---|---|
+| Recipients of one broadcast | At most 50 sessions that receive; skipped sessions do not count. The preview answers `over_cap: true` past it, and the send is `400 invalid` |
+| Broadcasts of the owner | 30 in any 60 minutes, counted from the newest 31 `message.broadcast_sent` events (`events_type`), so the count reads at most 31 rows. Past it the send is `429 limit_reached`, with `retry_after_ms` and `Retry-After` until the oldest of the 30 is an hour old. A retry of a stored broadcast is not counted. A `project:` message that the owner sends through a machine's route is one of the 30 ([Why browser only](#why-browser-only)); the owner's `project:` messages through `POST /v1/messages` are not counted |
+| Each message | Body 1 to 8192 bytes after redaction; 0 to 5 files; `kind` `instruction` (the default) or `notice`; `expires_in_ms` from 1 minute to 7 days, 24 hours by default; no `reply_to` |
+
+### Storage and audit
+
+The send stores everything in one transaction:
+
+- One `sender_seq` for the broadcast (`NextSenderSeq`), and one row of `messages` per recipient, in the order above. Each row has `broadcast_id` equal to the request's `id` (a ULID the browser makes), its own ID and thread (the row's ID), `address` `lane:<recipient lane id>`, `from_kind` `owner`, `from_id` the owner's login, the recipient's current generation, and the redacted body. The store's unique key `(from_kind, from_id, sender_seq, to_lane_id)` holds because each row has its own lane.
+- The owner's uploads attach to the first row, and every other row gets copies with new IDs and the same bytes, hard-linked (`CopyAttachments`), as a `project:` message does.
+- Each row writes `message.changed`, which the radar's radio draws as one line per recipient.
+- One `message.broadcast_sent` event, with the owner as actor and subject kind `message` with the broadcast's ID as subject ID ([data-model.md](./data-model.md#event-catalog)). It records the selection, the recipients, the rows, the skipped sessions with their codes, and sizes, never the body or a file's name. A `project:` message of the owner through a machine's route writes the same event, with the project as its selection, in the transaction that stores its rows, and its skipped sessions have the code `no_route`; the event is what the rate counts.
+
+A retry with the same `id` answers `200` with `duplicate`, the stored rows in the order of the first answer (the event's), and the skipped sessions read from the event. An `id` that another sender used, or that names a message that is no broadcast, is `400 invalid`.
+
+### Replies, grouped
+
+Only messages addressed to `owner` are grouped as replies on the broadcast page. A reply addressed to `console` stays in its thread and is excluded, even when a notice shares a broadcast row's thread.
+
+A recipient answers its row like any message (`atc send --reply`, `atc_send` with `reply_to`). The answer goes to the owner's inbox in the row's thread and moves the row to `replied`. Every message view of such an answer carries `reply_to_broadcast_id`, the broadcast its parent belongs to, so the inbox, the threads and the radar's conversation link it to the broadcast. `GET /v1/broadcasts/{id}` answers the broadcast with each recipient's row, its delivery state and its replies, and the skipped sessions; `GET /v1/broadcasts` lists the owner's broadcasts newest first. A row expires, is refused or is settled when its session ends exactly as a single message is.
+
+Rows are deleted by message retention (90 days after they settle) and the event by event retention (180 days) ([data-model.md](./data-model.md#retention)). Rows settle at different times, so retention can delete some of a broadcast's rows and keep others. A broadcast with rows that remain stays kept: its page lists the rows that remain, in the order of the event, its body is read from them, its `recipients` count is the number of sessions its event says it messaged, `purged` counts the rows that are gone, and the other counts read the rows that remain. A broadcast whose rows are all gone shows its event's selection, counts and skipped sessions, and says that its messages are no longer kept.
+
+### Why browser only
+
+`atcd`'s local socket takes any process with a controlling terminal and no session among its ancestors for the owner ([security.md](./security.md#local-socket)), and an agent can make such a process, so the console cannot tell that caller from the owner. A broadcast speaks as the owner to every coordinator and worker at once, with one action over a selection, so an agent that could send one would hold the owner's voice across the fleet. The owner token, which only the browser's sign-in takes, is the one proof of the owner the console has. The preview and the send are therefore owner routes of the browser: the session cookie (`HttpOnly`, `SameSite=Strict`), the Origin check on every `POST`, and the access provider's gate ([security.md](./security.md#sign-in-and-sessions)). No `atc` command, MCP tool, route of `atcd`'s local socket or daemon route previews or sends one, and the daemon's send route takes one address and has no selection.
+
+What stays open is what the owner's send does for any caller the console takes for the owner. A caller that passes for the owner at the local socket sends as the owner, and the guards that bind a session do not bind the owner ([Guards](#guards)): it can message any live session by any address, one message at a time, with no limit on the messages to one session or in all, and only a project's 300 messages an hour hold the rest, queued. It cannot select sessions by role, state or machine, or preview and confirm a recipient list, and one message reaches the sessions of one project at most. The `project:` address is the one address of that route that reaches many sessions, so the console limits it as an owner broadcast when it arrives through a machine's route: the sessions that can receive are at most 50 (`400 invalid` over it), the message counts as one of the owner's 30 broadcasts in any 60 minutes with the browser's (`429 limit_reached` over it), and it writes `message.broadcast_sent`, so the owner finds it among the broadcasts ([Storage and audit](#storage-and-audit)). A retry of a stored message is not counted. A session's own `project:` messages keep their limit of 5 an hour, and the owner's `project:` message from the browser's New message dialog (`POST /v1/messages`) has neither the cap nor the rate.
+
+### Tests
+
+The messaging module's tests (`internal/console/messaging`, against SQLite and Postgres as every store test runs) cover:
+
+- **Owner only.** Each broadcast route and the conversation route answer `401 session_required` without the cookie, `403 forbidden` without an `Origin` or with another one on `POST`, and `403 forbidden` past a failing access gate; a machine's credential reaches none of them; no route of `atcd`'s local socket, no `atc` command and no MCP tool names them (the socket's route table and the MCP tool list are read in the test).
+- **Selection.** A table of filters over seeded sessions of every role (`coordinator`, `worker`, `driven`, `planner`, `reviewer`), states, two machines, two projects, a project-less session and a nested one resolves each field and their combinations to the expected recipients in the expected order, `all` leaves out the seeded `driven` session, `driven` selects it, and `lanes` can name it; each invalid value is `400 invalid`, and an unknown or archived project and a revoked machine `404 not_found`. A chosen session named twice, by its lane ID and its handle (live or ended), is `400 invalid` in the preview and in the send; the skipped sessions of chosen sessions are in the order named, each unknown name with the text given.
+- **Skipped.** A pending launch (`not_started`), a session with no route (`no_route`), and with `lanes` an ended session (`ended`) and an unknown lane (`not_found`) are listed in the preview, the answer and the event, and get no row; paused, hands-off and unreachable sessions get rows and their flags.
+- **Limits.** 50 recipients pass and 51 are `400 invalid`; with a controlled clock the 31st broadcast within 60 minutes is `429 limit_reached` with the right `retry_after_ms`, and one passes once the oldest is an hour old; the rate is checked before the selection; a retry with the same `id` is `200` with `duplicate`, whatever body, kind, expiry, selection or recipients it carries, stores nothing and is not counted; a body over the limit is `413` for any `id`, and an `id` that another sender used is `400 invalid` only for a body that fits. Broadcasts that arrive together are decided one by one: eight tries with one `id` store one broadcast (one `201`, seven `200` with `duplicate`), and attempts for the last slot of the hour, from the browser's route, from a shell, or both, store exactly one and refuse the rest with `429`.
+- **The owner at a shell.** With 51 sessions that can receive, a `project:` message of the owner through a machine's route is `400 invalid` and stores nothing, and with 50 it passes, names the session that cannot receive in `skipped`, and writes one `message.broadcast_sent` event (the project as the selection, the recipients, the rows, the skipped code `no_route`, no body) that the list and the page of broadcasts show. The browser's and the shell's broadcasts are one budget of 30: after 15 of each, the 31st through either route is `429 limit_reached` with the right `retry_after_ms`, a retry of a stored project message is `200` with `duplicate` and is not counted, and once the oldest is an hour old the shell sends again. The same message from the browser's dialog (`POST /v1/messages`) to 51 sessions, and at the limit, is `201`, writes no broadcast event and is not counted; so is a message to one session from a shell at the limit.
+- **Confirmation.** A session that starts, or loses its route, between the preview and the send makes the send `409 recipients_changed` with the new preview, and nothing is stored. A session that ends while another starts leaves the count as it was and makes the send `409` all the same.
+- **Storage.** One transaction stores a row per recipient with the shared `broadcast_id`, one `sender_seq`, its own thread and the redacted body; files are copied to every row; one `message.broadcast_sent` event holds the selection, the recipients, the rows and the skipped codes and no body or file name; a refusal stores nothing. A broadcast whose rows retention deleted in part keeps its page, its body and its counts (`recipients` from the event, `purged`), and one whose rows are all gone shows its event.
+- **Delivery.** Each row appears in the desired state of its own session's machine, from the owner, and that machine's reports move it as they move a single message's; a recipient's reply moves its row to `replied`, carries `reply_to_broadcast_id` in the inbox, and is grouped under its recipient by `GET /v1/broadcasts/{id}`. A broadcast row is an ordinary message row, so its routes into a session (socket, queue and tmux pane) are those of the tests of `internal/daemon/delivery`, which run against real tmux in a disposable directory.
+- **Conversation.** `GET /v1/sessions/{lane_id}/messages` returns both directions across generations, leaves out peer messages and console notices, pages with its cursor, takes a handle, and reports `can_receive`.
+
 ## Replies to notices of the console
 
 The console sends notices (`from_kind` `system`, kind `notice`) to sessions and to the owner's inbox. Every message a session receives says "Reply with: atc send --reply <id>" ([What the recipient sees](#what-the-recipient-sees)), and a notice is answered the same way, with no address: who replies decides where the reply goes.
@@ -323,6 +432,7 @@ New owner messages create notification outbox references in their source transac
 
 ## Open questions
 
+- A partial index on `messages (broadcast_id, created_at) WHERE broadcast_id IS NOT NULL`, which a later migration adds, in both dialects, under the next free number. No index serves `broadcast_id` yet, so the retry check of every send that names an `id` (`MessagesByBroadcast`), the owner's broadcast pages and their counts read `messages` without one. No migration ships with the owner's broadcasts ([data-model.md](./data-model.md#migrations)).
 - The `asyncRewake` hook route (above): its `atcd` side is built if the socket route proves unreliable on the real machines.
 - Where Claude Code keeps `crossSessionInbound`, and what a session that holds or refuses does with the line.
 - Whether a Claude Code session that has been handed a message by its socket and does not admit it within a few seconds should get the message again through its pane. The delivery does not do this, because a message that was only slow would arrive twice.

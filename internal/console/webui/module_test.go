@@ -182,7 +182,7 @@ func TestEveryScriptTheUIEmbedsIsLoadedByAPage(t *testing.T) {
 	u := newUI(t)
 	u.signIn()
 	pages := u.get("/").Body + u.get("/terminal").Body
-	for _, name := range []string{"util", "api", "ui", "live", "sessions", "pane", "machines", "projects", "selection", "markdown", "files", "requests", "messages", "control", "settings", "app", "terminal", "work", "folders"} {
+	for _, name := range []string{"util", "api", "ui", "live", "sessions", "pane", "machines", "projects", "selection", "markdown", "files", "requests", "messages", "conversation", "broadcast", "control", "settings", "app", "terminal", "work", "folders"} {
 		if !strings.Contains(pages, "/ui/app/"+name+".js") {
 			t.Errorf("no page loads %s.js", name)
 		}

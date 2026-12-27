@@ -141,17 +141,26 @@ func (r reply) code() string {
 
 func (b *browser) send(method, path string, body any) reply {
 	b.r.t.Helper()
+	got, err := b.do(method, path, body)
+	if err != nil {
+		b.r.t.Fatal(err)
+	}
+	return got
+}
+
+// do is send for a goroutine of a test, which cannot end the test: it answers the error instead.
+func (b *browser) do(method, path string, body any) (reply, error) {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			b.r.t.Fatal(err)
+			return reply{}, err
 		}
 		reader = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(b.r.ctx(), method, b.r.srv.URL+path, reader)
 	if err != nil {
-		b.r.t.Fatal(err)
+		return reply{}, err
 	}
 	if body != nil {
 		req.Header.Set("Content-Type", protocol.MediaJSON)
@@ -165,14 +174,14 @@ func (b *browser) send(method, path string, body any) reply {
 	}
 	resp, err := b.client.Do(req)
 	if err != nil {
-		b.r.t.Fatal(err)
+		return reply{}, err
 	}
 	defer resp.Body.Close()
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		b.r.t.Fatal(err)
+		return reply{}, err
 	}
-	return reply{Response: resp, Body: raw}
+	return reply{Response: resp, Body: raw}, nil
 }
 
 func (b *browser) get(path string) reply { b.r.t.Helper(); return b.send(http.MethodGet, path, nil) }
@@ -201,6 +210,8 @@ type machine struct {
 	id         string
 	client     *link.Client
 	epoch      int64
+	// seq is the sequence number of the last event the machine uploaded.
+	seq int64
 }
 
 // machine registers a machine the way atcd does, and opens its session.
@@ -243,6 +254,23 @@ func (m *machine) open() {
 		m.r.t.Fatalf("open session: %v", err)
 	}
 	m.epoch = opened.Epoch
+}
+
+// report uploads message.report events as atcd's delivery does when it moves a message it holds.
+func (m *machine) report(reports ...protocol.MessageReport) {
+	m.r.t.Helper()
+	events := make([]protocol.Event, 0, len(reports))
+	for _, rep := range reports {
+		m.seq++
+		ev, err := protocol.NewEvent(m.seq, protocol.NewULID(), protocol.EventMessageReport, m.r.clock.Now().UnixMilli(), "", 0, rep)
+		if err != nil {
+			m.r.t.Fatal(err)
+		}
+		events = append(events, ev)
+	}
+	if _, err := m.client.Upload(m.r.ctx(), protocol.UploadRequest{Epoch: m.epoch, Events: events}); err != nil {
+		m.r.t.Fatalf("upload reports: %v", err)
+	}
 }
 
 // as sends a message the way atcd forwards one for a session of this machine.
@@ -301,6 +329,8 @@ type seat struct {
 	tmux   bool
 	// noThread leaves a Codex session without a thread ID.
 	noThread bool
+	// parent is the lane of the session this one is nested in.
+	parent string
 }
 
 var nextPID = 100
@@ -312,7 +342,7 @@ func (r *rig) session(m *machine, s seat) store.Session {
 	pid, started := nextPID, r.clock.Now().UnixMilli()
 	d := store.Discovered{
 		MachineID: m.id, ProjectID: s.project, Provider: s.provider, Role: s.role, State: s.state, StateSource: store.StateSourceRegistry,
-		PID: &pid, ProcessStartedAt: &started, Title: s.name, CWD: "/home/user/repo",
+		PID: &pid, ProcessStartedAt: &started, Title: s.name, CWD: "/home/user/repo", ParentLaneID: s.parent,
 	}
 	if d.Provider == "" {
 		d.Provider = store.ProviderClaude

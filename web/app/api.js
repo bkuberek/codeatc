@@ -5,13 +5,15 @@
   var U = root.LabUtil;
 
   // ApiError is a refusal of the console: the envelope's code and message, the HTTP status, and the envelope's other
-  // fields as detail (such as the blocks and overridable of a launch a machine safety refused).
-  function ApiError(status, code, message, detail) {
+  // fields as detail (such as the blocks and overridable of a launch a machine safety refused), and the answer's body,
+  // for a field beside the envelope (the preview of a refused broadcast).
+  function ApiError(status, code, message, detail, body) {
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.message = message;
     this.detail = detail || {};
+    this.body = body || {};
   }
   ApiError.prototype = Object.create(Error.prototype);
 
@@ -31,7 +33,7 @@
         if (r.ok) return data;
         var err = (data && data.error) || {};
         if (r.status === 401 && err.code === 'session_required') root.location.assign('/sign-in');
-        throw new ApiError(r.status, err.code || 'http_' + r.status, err.message || ('HTTP ' + r.status), err);
+        throw new ApiError(r.status, err.code || 'http_' + r.status, err.message || ('HTTP ' + r.status), err, data);
       });
     });
   }
@@ -45,7 +47,7 @@
         if (r.ok) return data;
         var err = (data && data.error) || {};
         if (r.status === 401 && err.code === 'session_required') root.location.assign('/sign-in');
-        throw new ApiError(r.status, err.code || 'http_' + r.status, err.message || ('HTTP ' + r.status), err);
+        throw new ApiError(r.status, err.code || 'http_' + r.status, err.message || ('HTTP ' + r.status), err, data);
       });
     });
   }
@@ -189,6 +191,16 @@
     threads: function (params) { return get('/v1/threads', params); },
     thread: function (id) { return get('/v1/threads/' + enc(id)); },
     directory: function () { return get('/v1/directory'); },
+    // conversation reads a session's messages with the owner, newest first: {limit, cursor}. The answer is {lane_id,
+    // handle, can_receive, receive_reason, messages, next}. It marks nothing read.
+    conversation: function (lane, params) { return get('/v1/sessions/' + enc(lane) + '/messages', params); },
+    // The owner's broadcasts (console-api.md, "Broadcasts"). select is {role, role_slug, project, machine, states,
+    // include_nested} or {lanes}. broadcastPreview answers {recipients, skipped, count, cap, over_cap, hands_off, rate};
+    // sendBroadcast takes {id, select, recipients, body, kind, expires_in_ms, attachments}.
+    broadcastPreview: function (select) { return post('/v1/broadcasts/preview', { select: select }); },
+    sendBroadcast: function (body) { return post('/v1/broadcasts', body); },
+    broadcasts: function (params) { return get('/v1/broadcasts', params); },     // {"broadcasts", "next"}
+    broadcast: function (id) { return get('/v1/broadcasts/' + enc(id)); },       // {"broadcast"}
     // uploadAttachment uploads one file for a message the owner is about to send, and answers {"attachments": [...]}.
     uploadAttachment: function (file) {
       var form = new root.FormData();

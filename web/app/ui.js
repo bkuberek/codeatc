@@ -7,14 +7,28 @@
   // --- toasts ---
 
   var toastHost = null;
-  function toast(message, kind) {
+
+  // toastParent is the element the toasts live in: the full-screen element while one is showing, since only it and its
+  // descendants are drawn then, and the body otherwise.
+  function toastParent(doc) { return doc.fullscreenElement || doc.body; }
+
+  // placeToasts puts the toast host where it is seen, and leaves it when it is there.
+  function placeToasts(host, doc) {
+    var parent = toastParent(doc);
+    if (host.parentNode !== parent) parent.appendChild(host);
+  }
+
+  // toast shows a short message. link, when given, is {text, href}: a link after the message, which keeps the toast
+  // for longer so that it can be reached.
+  function toast(message, kind, link) {
     if (!toastHost) {
       toastHost = h('div', { class: 'toasts', role: 'status', 'aria-live': 'polite' });
-      document.body.appendChild(toastHost);
+      document.addEventListener('fullscreenchange', function () { placeToasts(toastHost, document); });
     }
-    var node = h('div', { class: 'toast ' + (kind || '') , text: message });
+    placeToasts(toastHost, document);
+    var node = h('div', { class: 'toast ' + (kind || '') }, message, link ? [' ', h('a', { class: 'toast-link', href: link.href, text: link.text })] : null);
     toastHost.appendChild(node);
-    root.setTimeout(function () { node.remove(); }, kind === 'error' ? 8000 : 4000);
+    root.setTimeout(function () { node.remove(); }, kind === 'error' || link ? 8000 : 4000);
   }
 
   function messageOf(err) { return (err && err.message) || String(err); }
@@ -296,6 +310,7 @@
     schedules: 'c12 12 9|pM12 7v5l3.2 2',
     board: 'r3 4 18 16 2.5|pM9 4v16M15 4v16M5.5 8h1.5M11 8h2M11 11.5h2M17 8h1.5M17 11.5h1.5M17 15h1.5',
     stats: 'pM3 20.5h18|pM6.5 17v-4M11 17V8M15.5 17v-6M20 17V5',
+    open: 'pM10 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-4|pM14 4h6v6M20 4l-9 9',
     files: 'pM3 7.5a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8.5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z|pM7 12.5h10M7 15.5h6',
     roles: 'c9 8 3|pM3.5 20a5.5 5.5 0 0 1 11 0|pM15.5 5.2a3 3 0 0 1 0 5.6M17.5 14.2a5.5 5.5 0 0 1 3 5.8',
     terminal: 'r3 4 18 16 2.5|pm7 9 3 3-3 3M12.5 15H17',
@@ -363,7 +378,7 @@
     Settings: 'settings', Edit: 'edit', Rename: 'edit', 'Rename handle': 'edit', Delete: 'trash', Remove: 'trash',
     'Remove worktree': 'trash', 'Clear input': 'trash', Stop: 'stop', 'Stop workers': 'stop', Refresh: 'refresh', 'Refresh work': 'refresh',
     Message: 'inbox', 'Message this session': 'inbox', Terminal: 'terminal', Pane: 'panel', 'Pane view': 'panel',
-    Files: 'files', Browse: 'files', 'Open in Files': 'files', '← Files': 'back', Close: 'close', Back: 'back',
+    Files: 'files', Browse: 'files', Open: 'open', 'Open in Files': 'files', '← Files': 'back', Close: 'close', Back: 'back',
     'Add repository': 'add', 'Add folder': 'add', 'Add role': 'add', 'Add a state': 'add', 'Add a directory': 'add',
     'Add destination': 'add', 'Add photo': 'photo', 'Add file': 'attach', '×': 'close',
     Pause: 'pause', Resume: 'play', 'Run now': 'play', Copy: 'copy', 'Copy all': 'copy', Paste: 'paste',
@@ -533,7 +548,7 @@
 
   root.LabUI = {
     action: action, setAction: setAction, clearInputDialog: clearInputDialog, clearInputMessage: clearInputMessage,
-    toast: toast, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
+    toast: toast, toastParent: toastParent, placeToasts: placeToasts, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };

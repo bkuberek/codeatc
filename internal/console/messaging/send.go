@@ -20,6 +20,10 @@ type sender struct {
 	session *store.Session
 	// scheduleID names the schedule an owner's message comes from (schedules.md, "Actions").
 	scheduleID string
+	// viaMachine says the send came through a machine's route. For the owner, that is a caller at a shell that atcd
+	// took for the owner, which an agent can pass for (security.md, "Local socket"), so a project message from it
+	// is limited as a broadcast (messaging.md, "Why browser only").
+	viaMachine bool
 }
 
 func (s sender) actor() store.Actor {
@@ -59,7 +63,7 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 	var notes []ownerNotice // owner notices to raise once the transaction is over
 	err := m.st.InTx(ctx, func(tx *store.Tx) error {
 		var err error
-		reply, notes, err = m.sendIn(ctx, tx, from, in, body, answers)
+		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers)
 		return err
 	})
 	var refused *limited
@@ -77,8 +81,8 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 	return reply, nil
 }
 
-// sendIn is the transaction of a send.
-func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, answers []string) (protocol.SendReply, []ownerNotice, error) {
+// sendIn is the transaction of a send. body is the redacted body, and redacted says the redaction changed it.
+func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string, redacted bool, answers []string) (protocol.SendReply, []ownerNotice, error) {
 	if dup, ok, err := m.retried(ctx, tx, from, in.ID); err != nil || ok {
 		return dup, nil, err
 	}
@@ -121,59 +125,28 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 		return protocol.SendReply{}, nil, err
 	}
 
-	now := tx.Now().UnixMilli()
-	expiry := protocol.DefaultMessageExpiry
-	if in.ExpiresInMs > 0 {
-		expiry = time.Duration(in.ExpiresInMs) * time.Millisecond
-	}
-	kind := in.Kind
-	if kind == "" {
-		kind = protocol.MessageInstruction
-		if in.ReplyTo != "" {
-			kind = protocol.MessageAnswer
-		}
-	}
-	seq, err := tx.NextSenderSeq(ctx, from.kind, from.id)
+	base, err := outgoing(ctx, tx, from, in, body)
 	if err != nil {
 		return protocol.SendReply{}, nil, err
 	}
-	base := store.NewMessage{
-		ID: in.ID, Address: address, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
-		Body: body, StaleAt: now + min(protocol.MessageStaleAfter, expiry).Milliseconds(), ExpiresAt: now + expiry.Milliseconds(),
-		Actor: from.actor(), ScheduleID: from.scheduleID,
-	}
+	base.Address = address
 	var stored []store.Message
-	switch {
-	case t.owner || t.console:
+	if t.owner || t.console {
 		msg, _, err := tx.CreateMessage(ctx, base)
 		if err != nil {
 			return protocol.SendReply{}, nil, err
 		}
 		stored = []store.Message{msg}
-	case t.broadcast:
-		base.BroadcastID, base.ID = in.ID, ""
-		if base.BroadcastID == "" {
-			base.BroadcastID = tx.NewID()
-		}
-		// One row for each recipient, which names the generation it was addressed to; they share the sender's
-		// sequence number and the broadcast.
-		for _, s := range t.sessions {
-			row := base
-			row.ToLaneID, row.ToGeneration = s.LaneID, &s.Generation
-			msg, _, err := tx.CreateMessage(ctx, row)
-			if err != nil {
-				return protocol.SendReply{}, nil, err
+	} else {
+		if t.broadcast {
+			base.BroadcastID, base.ID = in.ID, ""
+			if base.BroadcastID == "" {
+				base.BroadcastID = tx.NewID()
 			}
-			stored = append(stored, msg)
 		}
-	default:
-		s := t.sessions[0]
-		base.ToLaneID, base.ToGeneration = s.LaneID, &s.Generation
-		msg, _, err := tx.CreateMessage(ctx, base)
-		if err != nil {
+		if stored, err = createRows(ctx, tx, base, t.sessions, false); err != nil {
 			return protocol.SendReply{}, nil, err
 		}
-		stored = []store.Message{msg}
 	}
 	if err := m.attach(ctx, tx, from, in.Attachments, stored); err != nil {
 		return protocol.SendReply{}, nil, err
@@ -183,9 +156,70 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 			return protocol.SendReply{}, nil, err
 		}
 	}
+	if t.broadcast && limitedAsBroadcast(from) {
+		sent := protocol.BroadcastSent{
+			Select: protocol.BroadcastSelectRecord{ProjectID: t.project.ID, Project: t.project.Slug}, Skipped: b.broadcastSkipped(t.skipped),
+			Kind: base.Kind, BodyBytes: len(body), Attached: len(in.Attachments), Redacted: redacted, ExpiresAt: base.ExpiresAt,
+		}
+		if err := appendBroadcastSent(ctx, tx, from, base.BroadcastID, sent, stored); err != nil {
+			return protocol.SendReply{}, nil, err
+		}
+	}
 	reply := replyOf(stored, t.skipped)
 	reply.Attached = len(in.Attachments)
 	return reply, notes, nil
+}
+
+// outgoing is the message a send stores, before its recipient: the sender's next sequence number, the kind (an
+// answer for a reply, an instruction otherwise), the lifetime and the redacted body. Every row of a send, to one
+// session or many, starts from it.
+func outgoing(ctx context.Context, tx *store.Tx, from sender, in protocol.SendBody, body string) (store.NewMessage, error) {
+	seq, err := tx.NextSenderSeq(ctx, from.kind, from.id)
+	if err != nil {
+		return store.NewMessage{}, err
+	}
+	kind := in.Kind
+	if kind == "" {
+		kind = protocol.MessageInstruction
+		if in.ReplyTo != "" {
+			kind = protocol.MessageAnswer
+		}
+	}
+	stale, expires := lifetime(tx.Now().UnixMilli(), in.ExpiresInMs)
+	return store.NewMessage{
+		ID: in.ID, FromKind: from.kind, FromID: from.id, SenderSeq: seq, ReplyTo: in.ReplyTo, Kind: kind,
+		Body: body, StaleAt: stale, ExpiresAt: expires, Actor: from.actor(), ScheduleID: from.scheduleID,
+	}, nil
+}
+
+// createRows stores the message for each session, in order: one row to a lane at the generation the session has now,
+// with an ID and a thread of its own unless base names an ID (a send to one session). The rows share the sender's
+// sequence number and the broadcast. A row's address is base's, or its lane's when toLane is set.
+func createRows(ctx context.Context, tx *store.Tx, base store.NewMessage, sessions []store.Session, toLane bool) ([]store.Message, error) {
+	stored := make([]store.Message, 0, len(sessions))
+	for _, s := range sessions {
+		row := base
+		if toLane {
+			row.Address = protocol.AddressLane + s.LaneID
+		}
+		row.ToLaneID, row.ToGeneration = s.LaneID, &s.Generation
+		msg, _, err := tx.CreateMessage(ctx, row)
+		if err != nil {
+			return nil, err
+		}
+		stored = append(stored, msg)
+	}
+	return stored, nil
+}
+
+// lifetime is the stale time and the expiry of a message sent at now (epoch milliseconds): it waits at most
+// expiresInMs, 24 hours when that is 0, and is flagged stale after ten minutes or its expiry, whichever is first.
+func lifetime(now, expiresInMs int64) (stale, expires int64) {
+	expiry := protocol.DefaultMessageExpiry
+	if expiresInMs > 0 {
+		expiry = time.Duration(expiresInMs) * time.Millisecond
+	}
+	return now + min(protocol.MessageStaleAfter, expiry).Milliseconds(), now + expiry.Milliseconds()
 }
 
 // retried answers a send the console already stored, so that a retry after a lost answer sends once. A message
@@ -202,6 +236,9 @@ func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id stri
 		if stored, err = tx.MessagesByBroadcast(ctx, id); err != nil {
 			return protocol.SendReply{}, false, err
 		}
+		if stored, err = inRecordedOrder(ctx, tx, id, stored); err != nil {
+			return protocol.SendReply{}, false, err
+		}
 	default:
 		return protocol.SendReply{}, false, err
 	}
@@ -216,23 +253,51 @@ func (m *Module) retried(ctx context.Context, tx *store.Tx, from sender, id stri
 	return reply, true, nil
 }
 
+// inRecordedOrder gives the rows of a broadcast the order of its event, when it has one (an owner's project message
+// through a machine's route has), so that a retry answers them as the first answer did. A session's project message
+// has no event, and its rows stay as the store reads them.
+func inRecordedOrder(ctx context.Context, tx *store.Tx, id string, rows []store.Message) ([]store.Message, error) {
+	if len(rows) < 2 {
+		return rows, nil
+	}
+	event, err := tx.EventOfSubject(ctx, protocol.EventMessageBroadcastSent, store.Subject{Kind: store.SubjectMessage, ID: id})
+	if errors.Is(err, store.ErrNotFound) {
+		return rows, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	sent, err := sentOf(event)
+	if err != nil {
+		return nil, err
+	}
+	inEventOrder(rows, sent)
+	return rows, nil
+}
+
 // replyOf describes what was stored.
 func replyOf(stored []store.Message, skipped []protocol.SkippedRecipient) protocol.SendReply {
-	reply := protocol.SendReply{Messages: make([]protocol.SentMessage, 0, len(stored)), Skipped: skipped}
+	reply := protocol.SendReply{Messages: sentMessages(stored), Skipped: skipped}
 	if len(stored) > 0 {
 		reply.ThreadID = stored[0].ThreadID
 		if stored[0].BroadcastID != nil {
 			reply.BroadcastID = *stored[0].BroadcastID
 		}
 	}
+	return reply
+}
+
+// sentMessages describes stored rows as a send's answer lists them.
+func sentMessages(stored []store.Message) []protocol.SentMessage {
+	out := make([]protocol.SentMessage, 0, len(stored))
 	for _, s := range stored {
 		sent := protocol.SentMessage{ID: s.ID, To: s.Address, State: s.State}
 		if s.ToLaneID != nil {
 			sent.To, sent.LaneID, sent.ExpiresAt = protocol.AddressLane+*s.ToLaneID, *s.ToLaneID, s.ExpiresAt
 		}
-		reply.Messages = append(reply.Messages, sent)
+		out = append(out, sent)
 	}
-	return reply
+	return out
 }
 
 // parentOf reads the message that a reply answers, and checks that the sender is the one it was sent to: a reply

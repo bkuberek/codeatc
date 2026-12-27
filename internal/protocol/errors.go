@@ -145,6 +145,7 @@ var statuses = map[string]int{
 	CodeCLIMissing:               http.StatusConflict,
 	CodeLoginInProgress:          http.StatusConflict,
 	CodeLoginNotWaiting:          http.StatusConflict,
+	CodeRecipientsChanged:        http.StatusConflict,
 	CodeCloneUnsupported:         http.StatusConflict,
 	CodeCloneInProgress:          http.StatusConflict,
 }
