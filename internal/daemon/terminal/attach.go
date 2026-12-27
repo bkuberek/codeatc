@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"sync"
 	"time"
 
 	"github.com/coder/websocket"
@@ -56,13 +57,20 @@ func (h *Handler) serveAttach(ctx context.Context, item protocol.RelayItem, conn
 		h.finish(ctx, conn, protocol.ExitError, "atcd cannot start a tmux client for this session")
 		return
 	}
-	defer ptmx.Close()
+	var resizers sync.WaitGroup
+	defer func() {
+		// Both the window follower and the input reader can call Setsize, which
+		// accesses the raw file descriptor. Neither may outlive the PTY.
+		cancel()
+		resizers.Wait()
+		_ = ptmx.Close()
+	}()
 
 	waited := make(chan error, 1)
 	go func() { waited <- client.cmd.Wait() }()
 	if item.ReadOnly {
 		h.sendWindowSize(ctx, conn, int(size.Cols), int(size.Rows))
-		go h.followWindowSize(ctx, conn, ptmx, client.windowSize, size)
+		resizers.Go(func() { h.followWindowSize(ctx, conn, ptmx, client.windowSize, size) })
 	}
 	outDone := make(chan struct{})
 	go func() {
@@ -70,7 +78,7 @@ func (h *Handler) serveAttach(ctx context.Context, item protocol.RelayItem, conn
 		h.pumpOutput(ctx, conn, ptmx)
 	}()
 	inErr := make(chan error, 1)
-	go func() { inErr <- h.pumpInput(ctx, conn, ptmx, item.ReadOnly) }()
+	resizers.Go(func() { inErr <- h.pumpInput(ctx, conn, ptmx, item.ReadOnly) })
 
 	select {
 	case err := <-waited:

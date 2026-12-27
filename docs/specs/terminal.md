@@ -436,6 +436,8 @@ Multiple viewers: each browser gets its own relay and its own tmux client, and t
 
 Detach:
 
+Before closing an attach's PTY, `atcd` cancels and waits for both its input reader (which applies interactive resizes) and its read-only window-size follower to return. No resize may access the PTY after it closes, including a window-size read already in flight when the attach ends.
+
 - Closing the tab closes the browser socket. The console closes the relay with code `1000`, and `atcd` sends `SIGTERM` to its tmux client and `SIGKILL` 2 seconds later, as RopeShift's `detachGrace` does. The session keeps running.
 - The tmux detach key (`Ctrl-b d`) ends the client. `atcd` sends `{"type":"exit","reason":"detached"}`, and the console closes the browser socket with `1000`.
 - When the session ends, `atcd` sends `exit` with `session_ended`, and the console closes with code `4409`. A session whose process died keeps its dead pane, and an attached client keeps showing it; the client ends when the session is closed.
