@@ -1,6 +1,6 @@
-# Proposal: testing, CI and releases
+# Proposal 0008: testing, CI and releases
 
-- **Status:** proposed
+- **Status:** accepted on 2026-12-26; decisions 1 to 4 accepted as recommended
 - **Date:** 2026-12-26
 - **Builds on:** the CI split and stress gate of X22 ([deployment.md, "Continuous integration"](../specs/deployment.md#continuous-integration), [CONTRIBUTING.md, "Stress gate"](../../CONTRIBUTING.md#stress-gate)) and the release workflow ([versioning.md](../specs/versioning.md))
 - **Affects:** [deployment.md](../specs/deployment.md), [versioning.md](../specs/versioning.md), [console-api.md, "Tests of the UI"](../specs/console-api.md#tests-of-the-ui), [CONTRIBUTING.md](../../CONTRIBUTING.md), `.github/workflows/`, `scripts/`
