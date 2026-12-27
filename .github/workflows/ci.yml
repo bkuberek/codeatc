@@ -177,7 +177,7 @@ jobs:
           retention-days: 30
 
   stress:
-    if: github.event_name == 'pull_request'
+    if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     services:
@@ -198,11 +198,11 @@ jobs:
       STRESS_CI: "1"
       # Untrusted description is data only. The selector validates each exact test name.
       STRESS_PR_BODY: ${{ github.event.pull_request.body }}
-      STRESS_BASE: origin/${{ github.base_ref }}
+      STRESS_BASE: origin/${{ github.base_ref || 'main' }}
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-go@v7
@@ -231,7 +231,7 @@ jobs:
           ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
         run: scripts/stress.sh -direct -b "$STRESS_BASE"
 
-  # One check for required Go, browser and pull-request stress jobs; quarantine is deliberately excluded. A rerun of a
+  # One check for required Go, browser and stress jobs; quarantine is deliberately excluded. A rerun of a
   # failed required job reruns this one too.
   tests:
     if: always()
@@ -244,10 +244,11 @@ jobs:
           BROWSER: ${{ needs.browser.result }}
           STRESS: ${{ needs.stress.result }}
           EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
         run: |
           echo "Go jobs: $GO; browser jobs: $BROWSER; stress: $STRESS"
           [ "$GO" = success ] && [ "$BROWSER" = success ] || exit 1
-          [ "$STRESS" = success ] || { [ "$EVENT" != pull_request ] && [ "$STRESS" = skipped ]; }
+          [ "$STRESS" = success ] || { [ "$EVENT" = push ] && [ "$REF" = refs/heads/main ] && [ "$STRESS" = skipped ]; }
 
   setup-local:
     # atc-tower setup local against a real systemd user manager, with the fake agent CLI (deployment.md, "Setup and
