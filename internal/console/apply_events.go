@@ -118,6 +118,7 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		data = *p
 	case *protocol.LaunchFailed:
 		p.ScreenTail = redactTail(p.ScreenTail)
+		p.Detail = redactTail(p.Detail)
 		data = *p
 	}
 	if report, ok := payload.(*protocol.MessageReport); ok {
@@ -150,15 +151,24 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 			return refuse("the launch belongs to another machine")
 		}
 		cur, changed, err := tx.FailLaunch(ctx, p.LaunchID, p.Code, ev.OccurredAt)
-		if err != nil || changed || p.Code != protocol.LaunchExitedAtStart || cur.State == store.StateEnded {
+		if err != nil {
 			return err
+		}
+		if changed {
+			return a.tellLaunchFailure(ctx, tx, cur, p)
+		}
+		if p.Code != protocol.LaunchExitedAtStart || cur.State == store.StateEnded {
+			return nil
 		}
 		// A CLI that exits at start has been reported as started before: atcd reads the pane at 2, 5, 15 and 30
 		// seconds after it. Its process is gone, so the launch ends as failed and not as an exit (terminal.md,
 		// "Failure cases").
-		_, _, err = tx.EndSession(ctx, cur.LaneID, store.EndParams{
+		cur, changed, err = tx.EndSession(ctx, cur.LaneID, store.EndParams{
 			Reason: store.EndLaunchFailed, ExitCode: p.ExitCode, At: ev.OccurredAt, Source: store.StateSourceProcess, Actor: a.actor(),
 		})
+		if err == nil && changed {
+			return a.tellLaunchFailure(ctx, tx, cur, p)
+		}
 		return err
 	case *protocol.ProviderSessionBound:
 		if _, err := a.owned(ctx, tx, string(ev.LaneID)); err != nil {
