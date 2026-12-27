@@ -30,12 +30,8 @@ const subscriptionDisplayName = `CASE WHEN s.owner_named THEN s.name ELSE coales
 
 // SubscriptionSecret returns the console's independent HMAC secret. It is sent only in desired state.
 func (q *Queries) SubscriptionSecret(ctx context.Context) (string, error) {
-	var secret string
-	err := q.db.QueryRow(ctx, `SELECT secret FROM subscription_secrets WHERE id = 1`).Scan(&secret)
+	secret, err := q.readSubscriptionSecret(ctx)
 	if err == nil {
-		if protocol.ValidateSubscription(secret, "") != nil || secret == "" {
-			return "", errors.New("store: invalid subscription secret; restore the console backup")
-		}
 		return secret, nil
 	}
 	if !errors.Is(mapErr(err), ErrNotFound) {
@@ -46,7 +42,12 @@ func (q *Queries) SubscriptionSecret(ctx context.Context) (string, error) {
 		return "", mapErr(err)
 	}
 	if hasKeys {
-		return "", errors.New("store: subscription secret missing; restore the console backup")
+		// A first-key transaction may have committed its secret after our initial read.
+		secret, err = q.readSubscriptionSecret(ctx)
+		if errors.Is(mapErr(err), ErrNotFound) {
+			return "", errors.New("store: subscription secret missing; restore the console backup")
+		}
+		return secret, err
 	}
 	var key [32]byte
 	if _, err := rand.Read(key[:]); err != nil {
@@ -56,8 +57,18 @@ func (q *Queries) SubscriptionSecret(ctx context.Context) (string, error) {
 	if _, err := q.exec(ctx, `INSERT INTO subscription_secrets(id, secret) VALUES (1,$1) ON CONFLICT(id) DO NOTHING`, secret); err != nil {
 		return "", mapErr(err)
 	}
-	err = q.db.QueryRow(ctx, `SELECT secret FROM subscription_secrets WHERE id = 1`).Scan(&secret)
-	return secret, mapErr(err)
+	return q.readSubscriptionSecret(ctx)
+}
+
+func (q *Queries) readSubscriptionSecret(ctx context.Context) (string, error) {
+	var secret string
+	if err := q.db.QueryRow(ctx, `SELECT secret FROM subscription_secrets WHERE id = 1`).Scan(&secret); err != nil {
+		return "", mapErr(err)
+	}
+	if protocol.ValidateSubscription(secret, "") != nil || secret == "" {
+		return "", errors.New("store: invalid subscription secret; restore the console backup")
+	}
+	return secret, nil
 }
 
 // ListSubscriptions returns the display names, plans and emails of the subscriptions, and whether the owner named
@@ -158,6 +169,11 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan,
 	}
 	if key == "" {
 		return nil, nil
+	}
+	// Uploads need not follow a desired-state read. Keep the secret and the first key
+	// in the same transaction so an early report cannot block all later desired state.
+	if _, err := q.SubscriptionSecret(ctx); err != nil {
+		return nil, err
 	}
 	var id string
 	err := q.db.QueryRow(ctx, `SELECT subscription_id FROM subscription_keys WHERE provider=$1 AND subscription_key=$2`, provider, key).Scan(&id)

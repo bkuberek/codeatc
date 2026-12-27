@@ -82,6 +82,7 @@ func newRigWithStore(t *testing.T, st *store.Store, opts ...logins.Option) *rig 
 		opts = []logins.Option{logins.WithTiming(5*time.Second, 20*time.Second, time.Minute, 5*time.Second)}
 	}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug}))),
+		console.WithWatchPoll(time.Hour),
 		console.WithModules(logins.New(opts...)))
 	if err != nil {
 		t.Fatal(err)

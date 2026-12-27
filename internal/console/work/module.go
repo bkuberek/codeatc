@@ -23,6 +23,8 @@ import (
 const (
 	// OpenWait is how long atcd has to open a relay.
 	OpenWait = 10 * time.Second
+	// ReadWait bounds the live Work hub's first snapshot or failed read after opening.
+	ReadWait = 45 * time.Second
 	// IdleClose closes a project's relay after its last viewer left.
 	IdleClose = 30 * time.Second
 	// MaxWorkRelays is how many work relays a machine holds at once.
@@ -39,12 +41,17 @@ const (
 type Option func(*options)
 
 type options struct {
-	openWait, idleClose, sessionsEvery time.Duration
+	openWait, idleClose, sessionsEvery, readWait time.Duration
 }
 
 // WithTiming shortens the module's waits for tests.
 func WithTiming(openWait, idleClose, sessionsEvery time.Duration) Option {
 	return func(o *options) { o.openWait, o.idleClose, o.sessionsEvery = openWait, idleClose, sessionsEvery }
+}
+
+// WithReadWait adjusts the live Work hub's initial read deadline for tests.
+func WithReadWait(wait time.Duration) Option {
+	return func(o *options) { o.readWait = wait }
 }
 
 // Module is the work feature of the console.
@@ -71,7 +78,7 @@ var (
 
 // New returns the module.
 func New(opts ...Option) *Module {
-	o := options{openWait: OpenWait, idleClose: IdleClose, sessionsEvery: SessionsEvery}
+	o := options{openWait: OpenWait, idleClose: IdleClose, sessionsEvery: SessionsEvery, readWait: ReadWait}
 	for _, opt := range opts {
 		opt(&o)
 	}

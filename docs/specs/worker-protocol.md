@@ -570,7 +570,7 @@ A `clone` relay item carries `project_id` and `repository_id` and nothing else, 
 
 Limits and timing:
 
-- The console waits up to 10 seconds for `atcd` to open a requested relay, then fails the viewer with `machine_unreachable`.
+- The console waits up to 10 seconds for `atcd` to open a requested relay, then fails the viewer with `machine_unreachable`. Relay creation bumps desired state and pokes the watch stream immediately; it does not wait for the next heartbeat. After a live Work hub's `work` relay opens, the console requires its first snapshot or unscoped error within 45 seconds, then closes it and reports `machine_unreachable` to the Work view. WebSocket pongs and item answers do not satisfy this deadline.
 - Both ends send a WebSocket ping every 15 seconds and close the socket after 30 seconds without a pong.
 - A message is at most 1 MiB. `atcd` writes terminal output in frames of at most 32 KiB.
 - The console closes a `pane`, `live` or `work` relay 30 seconds after its last viewer leaves, a `files` relay 30 seconds after its last request, and an `attach` relay as soon as its browser socket closes. A `work` relay with `once` is closed by `atcd` after its first snapshot or error.

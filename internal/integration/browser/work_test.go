@@ -54,6 +54,10 @@ type workWorld struct {
 }
 
 func newWorkWorld(t *testing.T, opts ...store.Option) *workWorld {
+	return newWorkWorldWithOptions(t, nil, opts...)
+}
+
+func newWorkWorldWithOptions(t *testing.T, workOpts []work.Option, opts ...store.Option) *workWorld {
 	t.Helper()
 	st := storetest.New(t, append([]store.Option{store.WithIDGenerator(fixedIDs())}, opts...)...)
 	storetest.SetTimeZone(t, st, storetest.TestTimeZone)
@@ -74,7 +78,8 @@ func newWorkWorld(t *testing.T, opts ...store.Option) *workWorld {
 	term := terminal.New()
 	msgs := messaging.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
-		console.WithModules(metrics.New(), notifications.New(), term, msgs, coordinators.New(term), requests.New(msgs), work.New(work.WithTiming(10*time.Second, 2*time.Second, time.Second)), webui.New()))
+		console.WithModules(metrics.New(), notifications.New(), term, msgs, coordinators.New(term), requests.New(msgs),
+			work.New(append([]work.Option{work.WithTiming(10*time.Second, 2*time.Second, time.Second)}, workOpts...)...), webui.New()))
 	if err != nil {
 		t.Fatal(err)
 	}

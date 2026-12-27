@@ -259,12 +259,20 @@ func TestBatchRetryAndSuppressionAfterRead(t *testing.T) {
 	must(t, err)
 	m := &Module{st: st, v: v, now: clock.Now, base: "https://console.example.ts.net"}
 	must(t, m.loadKeys(t.Context()))
+	endpointPath := "/notifications/" + st.NewID()
 	var calls atomic.Int32
-	var deliveredCount atomic.Int32
+	var delivered atomic.Pointer[envelope]
 	fake := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != endpointPath {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
 		var payload envelope
-		_ = json.NewDecoder(r.Body).Decode(&payload)
-		deliveredCount.Store(int32(payload.Count))
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		delivered.Store(&payload)
 		if calls.Add(1) <= 2 {
 			w.WriteHeader(503)
 		} else {
@@ -272,7 +280,7 @@ func TestBatchRetryAndSuppressionAfterRead(t *testing.T) {
 		}
 	}))
 	defer fake.Close()
-	c := credentials{URL: fake.URL, SigningSecret: testSecret(t)}
+	c := credentials{URL: fake.URL + endpointPath, SigningSecret: testSecret(t)}
 	raw, _ := json.Marshal(c)
 	id := st.NewID()
 	secret, err := v.seal(id, "webhook", raw)
@@ -283,14 +291,46 @@ func TestBatchRetryAndSuppressionAfterRead(t *testing.T) {
 	if !created {
 		t.Fatal("message not created")
 	}
+	var createdAt, dueAt int64
+	must(t, st.RawQueryRow(t.Context(), "SELECT created_at,due_at FROM notification_jobs WHERE source_id=$1", msg.ID).Scan(&createdAt, &dueAt))
+	if createdAt != clock.Now().UnixMilli() || dueAt != createdAt+15000 || !m.now().Equal(st.Now()) {
+		t.Fatalf("collection clocks: module=%s store=%s created=%d due=%d", m.now(), st.Now(), createdAt, dueAt)
+	}
+	// A readiness probe of a released port can reach this server from another
+	// package. Neither it nor a foreign webhook may count as this destination.
+	for _, foreign := range []struct {
+		method, path, body string
+		status             int
+	}{
+		{http.MethodGet, "/healthz", "", http.StatusNotFound},
+		{http.MethodPost, "/notifications/foreign", `{"version":1,"id":"foreign","count":1}`, http.StatusNotFound},
+		{http.MethodPost, endpointPath, "not JSON", http.StatusBadRequest},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), foreign.method, fake.URL+foreign.path, strings.NewReader(foreign.body))
+		must(t, err)
+		response, err := fake.Client().Do(req)
+		must(t, err)
+		must(t, response.Body.Close())
+		if response.StatusCode != foreign.status {
+			t.Fatalf("foreign request %s %s: status %d, want %d", foreign.method, foreign.path, response.StatusCode, foreign.status)
+		}
+	}
 	must(t, m.dispatch(t.Context()))
 	if calls.Load() != 0 {
-		t.Fatal("collection window skipped")
+		t.Fatalf("collection window skipped: payload=%+v", delivered.Load())
 	}
-	clock.Advance(15 * time.Second)
+	clock.Advance(15*time.Second - time.Millisecond)
+	must(t, m.dispatch(t.Context()))
+	if calls.Load() != 0 {
+		t.Fatalf("collection window ended early: payload=%+v", delivered.Load())
+	}
+	clock.Advance(time.Millisecond)
 	must(t, m.dispatch(t.Context()))
 	if calls.Load() != 1 {
 		t.Fatal("batch not sent")
+	}
+	if payload := delivered.Load(); payload.Kind != "message" || payload.Count != 1 || payload.OccurredAt != dueAt || !strings.Contains(payload.Body, msg.Body) {
+		t.Fatalf("unexpected batch at collection deadline: %+v", payload)
 	}
 	entries, err := st.NotificationLog(t.Context(), "retrying", "", id)
 	must(t, err)
@@ -343,7 +383,7 @@ func TestBatchRetryAndSuppressionAfterRead(t *testing.T) {
 	must(t, err)
 	clock.Advance(time.Hour)
 	must(t, m.dispatch(t.Context()))
-	if calls.Load() != 3 || deliveredCount.Load() != 2 {
+	if calls.Load() != 3 || delivered.Load().Count != 2 {
 		t.Fatal("quiet digest did not contain exactly two unseen sources")
 	}
 	accepted, err := st.NotificationLog(t.Context(), "accepted", "", id)

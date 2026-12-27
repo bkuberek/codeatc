@@ -14,7 +14,7 @@
 #   -t TIMEOUT  STRESS_TIMEOUT  the limit of one package's runs together (default 2h)
 #   -direct     STRESS_DIRECT=1 only the tests whose own lines changed, not those that reach a changed helper
 #   -ci         STRESS_CI=1     CI selection, 10 browser runs and a 22-minute execution budget
-#   STRESS_PLAN_FILE             preselected plan (cannot combine with -run)
+#   STRESS_PLAN_FILE             preselected plan, optional fourth field: runs (cannot combine with -run)
 #   STRESS_RESULTS               output JSONL result file
 #   STRESS_BACKEND               sqlite or postgres result identity
 #   STRESS_DEADLINE              execution deadline in Unix seconds
@@ -143,7 +143,7 @@ n=0
 if [ -n "${STRESS_RESULTS:-}" ]; then
 	bounded go build -o "$work/stresscheck" ./scripts/stresscheck
 fi
-while IFS=$'\t' read -r dir pkgtags pattern; do
+while IFS=$'\t' read -r dir pkgtags pattern assigned_runs; do
 	[ -n "$dir" ] || continue
 	n=$((n + 1))
 	tagflag=()
@@ -163,6 +163,11 @@ while IFS=$'\t' read -r dir pkgtags pattern; do
 	done
 	runs=$count
 	if [ -n "$ci" ] && [[ ",$pkgtags," == *,browser,* ]]; then runs=10; fi
+	if [ -n "$assigned_runs" ]; then
+		case $assigned_runs in '' | *[!0-9]* | 0) echo "stress: invalid assigned run count" >&2; exit 2 ;; esac
+		[ "$assigned_runs" -le "$runs" ] || { echo "stress: assigned runs exceed repetition count" >&2; exit 2; }
+		runs=$assigned_runs
+	fi
 	echo "stress: running $runs times"
 	log="$work/$n.log"
 	started=$(date +%s)
