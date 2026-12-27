@@ -59,7 +59,7 @@ const sessionUsageCols = `lane_id, generation, taken_at, provider, machine_id, p
 // RecordSessionUsage stores one usage.session snapshot. It is idempotent: a
 // snapshot with the same lane, generation and time is not stored twice.
 func (q *Queries) RecordSessionUsage(ctx context.Context, u SessionUsage) (bool, error) {
-	tag, err := q.db.Exec(ctx, `
+	tag, err := q.exec(ctx, `
 INSERT INTO session_usage (`+sessionUsageCols+`)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
 ON CONFLICT (lane_id, generation, taken_at) DO NOTHING`,
@@ -155,7 +155,7 @@ func (q *Queries) RecordProviderWindow(ctx context.Context, w ProviderWindow) (b
 	if !windowNamePattern.MatchString(w.WindowName) {
 		return false, invalid("window name %q does not match %s", w.WindowName, windowNamePattern)
 	}
-	tag, err := q.db.Exec(ctx, `
+	tag, err := q.exec(ctx, `
 INSERT INTO provider_windows (`+providerWindowCols+`)
 SELECT $1::text, $2::text, $3::bigint, $4::text, $5::numeric, $6::bigint, $7::int, $8::text, $9::text, $11::text
 WHERE NOT EXISTS (
@@ -369,7 +369,7 @@ WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model =
 	if err != nil {
 		return err
 	}
-	if _, err := q.db.Exec(ctx, `
+	if _, err := q.exec(ctx, `
 UPDATE usage_minute SET detail = $6
 WHERE machine_id = $1 AND provider = $2 AND provider_session_id = $3 AND model = $4 AND minute_at = $5 AND subscription_bucket=$7`,
 		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, []byte(merged), u.SubscriptionBucket); err != nil {
@@ -507,7 +507,7 @@ func (q *Queries) UpsertUsageDaily(ctx context.Context, u UsageDaily) error {
 	if (u.Source == SourceCcusage) != (u.CcusageVersion != nil) {
 		return invalid("usage_daily needs a ccusage version exactly when its source is ccusage")
 	}
-	_, err := q.db.Exec(ctx, `
+	_, err := q.exec(ctx, `
 INSERT INTO usage_daily (machine_id, provider, day, model, source, input_tokens, output_tokens, cache_read_tokens,
   cache_creation_tokens, cost_estimate_usd, ccusage_version, updated_at)
 VALUES ($1, $2, $3::date, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -591,7 +591,7 @@ func (q *Queries) UpsertUsageSession(ctx context.Context, u UsageSessionTotal) e
 	if u.CcusageVersion == "" {
 		return invalid("usage_session needs a ccusage version")
 	}
-	_, err := q.db.Exec(ctx, `
+	_, err := q.exec(ctx, `
 INSERT INTO usage_session (`+usageSessionCols+`)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
 ON CONFLICT (machine_id, provider, provider_session_id) DO UPDATE SET
@@ -713,15 +713,15 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 		if err != nil || days == "" {
 			return err
 		}
-		tag, err := q.db.Exec(ctx, days+rollupUsageDaily, args...)
+		tag, err := q.exec(ctx, days+rollupUsageDaily, args...)
 		if err != nil {
 			return fmt.Errorf("store: rollup usage daily: %w", mapErr(err))
 		}
 		rows = tag.RowsAffected()
-		if _, err := q.db.Exec(ctx, days+rollupSubscriptionDaily, args...); err != nil {
+		if _, err := q.exec(ctx, days+rollupSubscriptionDaily, args...); err != nil {
 			return fmt.Errorf("store: rollup subscriptions: %w", mapErr(err))
 		}
-		if _, err := q.db.Exec(ctx, days+rollupUsageDailyProject, args...); err != nil {
+		if _, err := q.exec(ctx, days+rollupUsageDailyProject, args...); err != nil {
 			return fmt.Errorf("store: rollup usage daily per project: %w", mapErr(err))
 		}
 		return nil

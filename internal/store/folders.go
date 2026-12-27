@@ -195,7 +195,7 @@ func (q *Queries) putFolderPath(ctx context.Context, f Folder, machineID, path s
 			return err
 		}
 	}
-	_, err := q.db.Exec(ctx, `
+	_, err := q.exec(ctx, `
 INSERT INTO folder_paths (folder_id, machine_id, path) VALUES ($1, $2, $3)
 ON CONFLICT (folder_id, machine_id) DO UPDATE SET path = EXCLUDED.path`, f.ID, machineID, path)
 	if err != nil {
@@ -439,7 +439,7 @@ func (q *Queries) DeleteFolderPath(ctx context.Context, folderID, machineID, by 
 }
 
 func (q *Queries) folderPathChanged(ctx context.Context, f Folder, machineID string, path *string, by string) error {
-	if _, err := q.db.Exec(ctx, "UPDATE folders SET updated_at = $2 WHERE id = $1", f.ID, q.nowMs()); err != nil {
+	if _, err := q.exec(ctx, "UPDATE folders SET updated_at = $2 WHERE id = $1", f.ID, q.nowMs()); err != nil {
 		return fmt.Errorf("store: folder path: %w", mapErr(err))
 	}
 	data := map[string]any{"folder_id": f.ID, "slug": f.Slug, "fields": []string{"path"},

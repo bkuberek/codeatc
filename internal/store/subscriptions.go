@@ -53,7 +53,7 @@ func (q *Queries) SubscriptionSecret(ctx context.Context) (string, error) {
 		return "", err
 	}
 	secret = hex.EncodeToString(key[:])
-	if _, err := q.db.Exec(ctx, `INSERT INTO subscription_secrets(id, secret) VALUES (1,$1) ON CONFLICT(id) DO NOTHING`, secret); err != nil {
+	if _, err := q.exec(ctx, `INSERT INTO subscription_secrets(id, secret) VALUES (1,$1) ON CONFLICT(id) DO NOTHING`, secret); err != nil {
 		return "", mapErr(err)
 	}
 	err = q.db.QueryRow(ctx, `SELECT secret FROM subscription_secrets WHERE id = 1`).Scan(&secret)
@@ -78,7 +78,7 @@ func (q *Queries) createSubscription(ctx context.Context, provider, name string,
 		return Subscription{}, invalid("provider and a name of 1 to 80 characters are required")
 	}
 	s := Subscription{ID: protocol.NewULID(), Provider: provider, Name: name, OwnerNamed: ownerNamed, CreatedAt: q.nowMs()}
-	_, err := q.db.Exec(ctx, `INSERT INTO subscriptions(id,provider,name,owner_named,created_at) VALUES($1,$2,$3,$4,$5)`, s.ID, s.Provider, s.Name, s.OwnerNamed, s.CreatedAt)
+	_, err := q.exec(ctx, `INSERT INTO subscriptions(id,provider,name,owner_named,created_at) VALUES($1,$2,$3,$4,$5)`, s.ID, s.Provider, s.Name, s.OwnerNamed, s.CreatedAt)
 	return s, mapErr(err)
 }
 
@@ -93,7 +93,7 @@ func (q *Queries) RenameSubscription(ctx context.Context, id, name string) error
 	if utf8.RuneCountInString(name) > 80 || strings.ContainsAny(name, "\r\n\x00") {
 		return invalid("name is at most 80 characters on one line")
 	}
-	tag, err := q.db.Exec(ctx, `UPDATE subscriptions SET name=$2, owner_named=TRUE WHERE id=$1`, id, name)
+	tag, err := q.exec(ctx, `UPDATE subscriptions SET name=$2, owner_named=TRUE WHERE id=$1`, id, name)
 	if err != nil {
 		return mapErr(err)
 	}
@@ -174,18 +174,18 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan,
 			return nil, err
 		}
 		id = s.ID
-		if _, err := q.db.Exec(ctx, `INSERT INTO subscription_keys(provider,subscription_key,subscription_id) VALUES($1,$2,$3)`, provider, key, id); err != nil {
+		if _, err := q.exec(ctx, `INSERT INTO subscription_keys(provider,subscription_key,subscription_id) VALUES($1,$2,$3)`, provider, key, id); err != nil {
 			return nil, mapErr(err)
 		}
 	}
 	if plan != "" {
-		if _, err := q.db.Exec(ctx, `UPDATE subscriptions SET plan_type=$2 WHERE id=$1`, id, plan); err != nil {
+		if _, err := q.exec(ctx, `UPDATE subscriptions SET plan_type=$2 WHERE id=$1`, id, plan); err != nil {
 			return nil, mapErr(err)
 		}
 	}
 	// The newest email of a fingerprint replaces the stored one; no email never clears it.
 	if email != "" {
-		if _, err := q.db.Exec(ctx, `UPDATE subscriptions SET email=$2 WHERE id=$1`, id, email); err != nil {
+		if _, err := q.exec(ctx, `UPDATE subscriptions SET email=$2 WHERE id=$1`, id, email); err != nil {
 			return nil, mapErr(err)
 		}
 	}
