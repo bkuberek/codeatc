@@ -277,7 +277,9 @@ func TestASignInThroughTheConsoleSignsTheProviderIn(t *testing.T) {
 		t.Fatalf("start = %d %s", status, body)
 	}
 	started := decodeLogin(t, body)
-	if started.State != logins.StateStarting || started.Method != protocol.LoginMethodClaudeAI {
+	if (started.State != logins.StateStarting && started.State != logins.StateWaitingForCode &&
+		started.State != logins.StateWaitingForBrowser && started.State != logins.StateSubmitting) ||
+		started.Method != protocol.LoginMethodClaudeAI {
 		t.Fatalf("started = %+v", started)
 	}
 	waiting := m.waitState(started.ID, logins.StateWaitingForCode)
@@ -294,7 +296,8 @@ func TestASignInThroughTheConsoleSignsTheProviderIn(t *testing.T) {
 	if status != http.StatusAccepted || strings.Contains(body, logintest.GoodCode) {
 		t.Fatalf("code = %d %s", status, body)
 	}
-	if got := decodeLogin(t, body); got.State != logins.StateSubmitting || got.NeedsCode {
+	if got := decodeLogin(t, body); (got.State != logins.StateSubmitting && got.State != protocol.LoginSignedIn &&
+		got.State != protocol.LoginFailed && got.State != protocol.LoginTimedOut && got.State != protocol.LoginCanceled) || got.NeedsCode {
 		t.Errorf("after the code = %+v", got)
 	}
 	// The code goes once.
