@@ -50,7 +50,7 @@ func TestWorkLanes(t *testing.T) {
 				p.navigate(w.base + "/#/projects/" + w.project.ID + "/work")
 				p.waitFor(`document.querySelector('[aria-label="Any lane"]')`)
 				for _, mode := range []string{"board", "list"} {
-					p.read(`String(document.querySelector('[data-mode="` + mode + `"]').click())`)
+					p.read(`String(__browserClick(document.querySelector('[data-mode="` + mode + `"]')))`)
 					p.waitFor(`document.querySelectorAll('.work-lane').length===3`)
 					p.waitFor(`document.querySelector('[data-lane="assigned:alpha"] .work-lane-counts').textContent==='1 in progress · 1 in review · 1 blocked'`)
 					p.waitFor(`document.querySelector('[data-lane="unassigned"] .empty')`)
@@ -64,7 +64,7 @@ func TestWorkLanes(t *testing.T) {
 				p.read(`(()=>{let s=document.querySelector('[aria-label="Any lane"]');s.value='assigned:beta';s.dispatchEvent(new Event('change'));return 'ok';})()`)
 				p.navigate(w.base + "/#/projects/" + w.project.ID + "/work")
 				p.waitFor(`document.querySelector('[aria-label="Any lane"]')?.value==='assigned:beta' && document.querySelectorAll('.work-lane').length===1`)
-				p.read(`String(document.querySelector('[data-mode="radar"]').click())`)
+				p.read(`String(__browserClick(document.querySelector('[data-mode="radar"]')))`)
 				p.waitFor(`document.querySelectorAll('.radar-scope [role=option]').length===1 && document.querySelector('.radar-scope [role=option]').textContent.includes('L4')`)
 				p.shoot("radar-filtered")
 				if errs := p.errs(); len(errs) > 0 {

@@ -98,18 +98,11 @@ func TestUsageSubscriptionsAndNamingInABrowser(t *testing.T) {
 				}), chromedp.Navigate(w.base+"/#/usage")); err != nil {
 					t.Fatal(err)
 				}
-				wait := func(js string) {
-					t.Helper()
-					pollCtx, stop := context.WithTimeout(ctx, 30*time.Second)
-					defer stop()
-					if err := chromedp.Do(pollCtx, chromedp.Poll[chromedp.Void](js)); err != nil {
-						t.Fatalf("waiting for %s: %v", js, err)
-					}
-				}
+				wait := bindPoll(ctx, t)
 				eval := func(js string) {
 					t.Helper()
 					if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
-						_, err := chromedp.Evaluate[any](js)(ctx, target)
+						_, err := evaluate[any](js)(ctx, target)
 						return err
 					})); err != nil {
 						t.Fatal(err)
@@ -117,25 +110,20 @@ func TestUsageSubscriptionsAndNamingInABrowser(t *testing.T) {
 				}
 				read := func(js string) string {
 					t.Helper()
-					out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					out, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatalf("%s: %v", js, err)
 					}
 					return out
 				}
-				// fits fails the test when the page scrolls sideways, whether or not screenshots are kept. It waits for the
-				// layout to settle, and names the widest element when it does not.
+				// fits checks the final layout even when screenshots are not kept.
 				fits := func(step string) {
 					t.Helper()
-					const check = `String(document.documentElement.scrollWidth <= window.innerWidth)`
-					deadline := time.Now().Add(10 * time.Second)
-					for read(check) != "true" {
-						if time.Now().After(deadline) {
-							t.Fatalf("%s: the page scrolls sideways: %s", step, read(`(() => { var wide = [...document.querySelectorAll('body *')].filter(e => e.getBoundingClientRect().right > window.innerWidth + 1).slice(0, 3).map(e => e.tagName + '.' + e.className); return document.documentElement.scrollWidth + ' > ' + window.innerWidth + ' ' + wide.join(' ') })()`))
-						}
-						time.Sleep(50 * time.Millisecond)
+					if err := chromedp.Do(ctx, poll(`document.documentElement.scrollWidth <= innerWidth`, `document.fonts.status === 'loaded'`)); err != nil {
+						t.Fatalf("%s layout: %v", step, err)
 					}
 				}
+
 				shot := func(step string) {
 					t.Helper()
 					fits(step)
@@ -168,7 +156,7 @@ func TestUsageSubscriptionsAndNamingInABrowser(t *testing.T) {
 					t.Errorf("totals legend = %q", got)
 				}
 				shot("usage")
-				eval(`Array.from(document.querySelectorAll('.usage-tabs button')).find(b=>b.textContent==='Subscriptions').click()`)
+				eval(`__browserClick(Array.from(document.querySelectorAll('.usage-tabs button')).find(b=>b.textContent==='Subscriptions'))`)
 				wait(`document.querySelectorAll('.subscription-editor').length===2 && document.querySelectorAll('.subscription-form').length>=4`)
 				heading := fmt.Sprintf(`document.querySelector('[data-subscription-id=%q] h3')`, firstID)
 				// A detected subscription is shown by its email, with no owner's name to clear and no second line.
@@ -197,7 +185,7 @@ func TestUsageSubscriptionsAndNamingInABrowser(t *testing.T) {
 				if got := read(`document.querySelector(` + fmt.Sprintf("%q", resetButton) + `)?.textContent || 'none'`); got != "Use the email" {
 					t.Errorf("the reset action = %q", got)
 				}
-				if err := chromedp.Do(ctx, chromedp.Click(resetButton)); err != nil {
+				if err := chromedp.Do(ctx, clickButton(resetButton)); err != nil {
 					t.Fatal(err)
 				}
 				wait(`(` + heading + `?.textContent || '').startsWith(` + fmt.Sprintf("%q", subscriptionEmail) + `) && !document.querySelector('.subscription-email, .subscription-reset')`)
@@ -220,13 +208,13 @@ func TestUsageSubscriptionsAndNamingInABrowser(t *testing.T) {
 				if err != nil || len(subs) != 1 || subs[0].Name != "Personal <subscription>" {
 					t.Fatal("rename/merge did not persist", err)
 				}
-				eval(`Array.from(document.querySelectorAll('.usage-tabs button')).find(b=>b.textContent==='Subscription windows').click()`)
+				eval(`__browserClick(Array.from(document.querySelectorAll('.usage-tabs button')).find(b=>b.textContent==='Subscription windows'))`)
 				wait(`document.querySelectorAll('.limit').length===1 && document.querySelector('.chart canvas, .chart .uplot')`)
 				if got := read(`document.querySelector('.limit-name').innerText`); !strings.Contains(got, "Personal <subscription>") {
 					t.Errorf("the limit card = %q", got)
 				}
 				shot("windows")
-				eval(`Array.from(document.querySelectorAll('.usage-tabs button')).find(b=>b.textContent==='Subscriptions').click()`)
+				eval(`__browserClick(Array.from(document.querySelectorAll('.usage-tabs button')).find(b=>b.textContent==='Subscriptions'))`)
 				wait(`document.querySelectorAll('.subscription-editor').length===1`)
 				eval(`(()=>{var f=Array.from(document.querySelectorAll('.subscription-form')).find(f=>f.querySelector('h3')?.textContent==='Create a subscription');f.querySelector('select').value='codex';f.querySelector('input').value='Team subscription';f.requestSubmit()})()`)
 				wait(`document.querySelectorAll('.subscription-editor').length===2 && document.body.textContent.includes('Team subscription')`)

@@ -266,3 +266,22 @@ func TestLedgerRejectsHostileNamesAndFencesOutput(t *testing.T) {
 		t.Fatal("hostile test name was not rejected")
 	}
 }
+
+func TestLedgerRecognizesBrowserShardReports(t *testing.T) {
+	for _, backend := range []string{"sqlite", "postgres"} {
+		for _, shard := range []string{"1", "2"} {
+			t.Run(backend+"/"+shard, func(t *testing.T) {
+				f := newLedgerFixture(t, mixedRun)
+				job := "browser (" + backend + ", shard " + shard + ")"
+				f.put(t, "jobs.jsonl", fmt.Sprintf("{\"id\":1,\"name\":%q,\"conclusion\":\"failure\"}\n", job))
+				f.put(t, "artifacts.jsonl", fmt.Sprintf("{\"id\":10,\"name\":\"go-test-json-browser-%s-shard-%s-attempt-1\",\"expired\":false,\"size_in_bytes\":100}\n", backend, shard))
+				if err := f.run(t, false); err != nil {
+					t.Fatal(err)
+				}
+				if writes := f.read(t, "writes.jsonl"); writes == "" || !strings.Contains(writes, job) {
+					t.Fatalf("shard failure missing from ledger: %s", writes)
+				}
+			})
+		}
+	}
+}

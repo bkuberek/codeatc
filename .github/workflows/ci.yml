@@ -2,7 +2,6 @@ name: CI
 
 on:
   push:
-    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened, edited]
   # A run on any branch, by hand: gh workflow run ci.yml --ref <branch>. The release workflow versions only CI runs of
@@ -83,7 +82,8 @@ jobs:
       fail-fast: false
       matrix:
         backend: [sqlite, postgres]
-    name: browser (${{ matrix.backend }})
+        shard: [1, 2]
+    name: browser (${{ matrix.backend }}, shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 30
     services:
@@ -111,17 +111,17 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y tmux
       - uses: browser-actions/setup-chrome@v2
         id: chromium
-      - run: make test-browser TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
+      - run: make test-browser BROWSER_SHARD=${{ matrix.shard }} TEST_JSON="$TEST_JSON" TEST_TITLE="$TEST_TITLE"
         env:
           ATC_BROWSER_TESTS: "1"
           ATC_BROWSER_PATH: ${{ steps.chromium.outputs.chrome-path }}
           TEST_JSON: ${{ runner.temp }}/go-test.json
-          TEST_TITLE: browser (${{ matrix.backend }})
+          TEST_TITLE: browser (${{ matrix.backend }}, shard ${{ matrix.shard }})
       - name: upload the go test -json stream
         if: ${{ always() }}
         uses: actions/upload-artifact@v7
         with:
-          name: go-test-json-browser-${{ matrix.backend }}-attempt-${{ github.run_attempt }}
+          name: go-test-json-browser-${{ matrix.backend }}-shard-${{ matrix.shard }}-attempt-${{ github.run_attempt }}
           path: ${{ runner.temp }}/go-test.json
           if-no-files-found: ignore
           retention-days: 30

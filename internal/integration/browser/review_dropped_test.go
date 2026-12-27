@@ -97,10 +97,10 @@ func testCappedAPINotice(t *testing.T, kind string) {
 	if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
 		_, err := cdp.Call(ctx, target, network.SetCookie, network.SetCookieParams{Name: cookie.Name, Value: cookie.Value, URL: w.base, Path: "/", HTTPOnly: &httpOnly, SameSite: network.CookieSameSiteStrict})
 		return err
-	}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/work"), chromedp.Poll[chromedp.Void](`Array.from(document.querySelectorAll('.work .note')).some(n=>n.textContent.includes('not shown'))`)); err != nil {
+	}), chromedp.Navigate(w.base+"/#/projects/"+w.project.ID+"/work"), poll(`Array.from(document.querySelectorAll('.work .note')).some(n=>n.textContent.includes('not shown'))`)); err != nil {
 		t.Fatal(err)
 	}
-	notice, err := chromedp.Run(ctx, chromedp.Evaluate[string](`Array.from(document.querySelectorAll('.work .note')).find(n=>n.textContent.includes('not shown')).textContent`))
+	notice, err := chromedp.Run(ctx, evaluate[string](`Array.from(document.querySelectorAll('.work .note')).find(n=>n.textContent.includes('not shown')).textContent`))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func testCappedAPINotice(t *testing.T, kind string) {
 		if err := os.MkdirAll(dir, 0755); err != nil {
 			t.Fatal(err)
 		}
-		if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.fonts.status==='loaded'`)); err != nil {
+		if err := chromedp.Do(ctx, poll(`document.fonts.status==='loaded'`)); err != nil {
 			t.Fatal(err)
 		}
 		png, err := chromedp.Run(ctx, chromedp.CaptureScreenshot())

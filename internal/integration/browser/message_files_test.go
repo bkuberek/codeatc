@@ -88,7 +88,7 @@ func TestMessageFileDrawer(t *testing.T) {
 			eval := func(js string) {
 				t.Helper()
 				if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-					_, err := chromedp.Evaluate[any](js)(ctx, tg)
+					_, err := evaluate[any](js)(ctx, tg)
 					return err
 				})); err != nil {
 					t.Fatal(err)
@@ -96,13 +96,11 @@ func TestMessageFileDrawer(t *testing.T) {
 			}
 			wait := func(selector string) {
 				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.WaitVisible(chromedp.CSS(selector))); err != nil {
-					t.Fatal(err)
-				}
+				checkPoll(ctx, t, `!!document.querySelector(`+jsString(selector)+`) && document.querySelector(`+jsString(selector)+`).getClientRects().length > 0 && getComputedStyle(document.querySelector(`+jsString(selector)+`)).visibility !== 'hidden'`)
 			}
 			check := func(js string) {
 				t.Helper()
-				ok, err := chromedp.Run(ctx, chromedp.Evaluate[bool](js))
+				ok, err := chromedp.Run(ctx, evaluate[bool](js))
 				if err != nil || !ok {
 					t.Fatalf("condition failed: %s (%v)", js, err)
 				}
@@ -115,16 +113,16 @@ func TestMessageFileDrawer(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(".message .body .md-file")
-			eval(`document.querySelectorAll('.message .body .md-file')[1].click()`)
+			eval(`__browserClick(document.querySelectorAll('.message .body .md-file')[1])`)
 			wait(".message .body .file-not-found")
-			eval(`document.querySelector('.message .body .md-file').scrollIntoView(); window.messageScroll = window.scrollY; document.querySelector('.message .body .md-file').click()`)
+			eval(`document.querySelector('.message .body .md-file').scrollIntoView(); window.messageScroll = window.scrollY; __browserClick(document.querySelector('.message .body .md-file'))`)
 			wait("dialog.file-drawer .md strong")
 			// Wait for anchor positioning by a condition, rather than an elapsed time.
-			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('.file-drawer-body').scrollTop > 500`)); err != nil {
+			if err := chromedp.Do(ctx, poll(`document.querySelector('.file-drawer-body').scrollTop > 500`)); err != nil {
 				t.Fatal(err)
 			}
 			check(`document.querySelector('dialog.file-drawer #user-content-owner-inbox').textContent === 'Owner inbox!' && location.hash === '#/inbox'`)
-			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
+			if err := chromedp.Do(ctx, poll(`document.getAnimations().every(a => a.playState !== 'running')`)); err != nil {
 				t.Fatal(err)
 			}
 			if shots := os.Getenv(EnvShots); shots != "" {
@@ -139,18 +137,18 @@ func TestMessageFileDrawer(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			eval(`window.drawerScroll = document.querySelector('.file-drawer-body').scrollTop; document.querySelector('dialog .md-file').click()`)
+			eval(`window.drawerScroll = document.querySelector('.file-drawer-body').scrollTop; __browserClick(document.querySelector('dialog .md-file'))`)
 			wait("dialog #user-content-next-file")
-			eval(`document.querySelector('.drawer-back').click()`)
+			eval(`__browserClick(document.querySelector('.drawer-back'))`)
 			wait("dialog #user-content-owner-inbox")
 			check(`Math.abs(document.querySelector('.file-drawer-body').scrollTop - window.drawerScroll) < 2`)
-			eval(`document.querySelector('.drawer-close').click()`)
+			eval(`__browserClick(document.querySelector('.drawer-close'))`)
 			if err := chromedp.Do(ctx, chromedp.WaitNotPresent(chromedp.CSS("dialog.file-drawer"))); err != nil {
 				t.Fatal(err)
 			}
 			check(`!document.querySelector('dialog.file-drawer') && Math.abs(window.scrollY - window.messageScroll) < 2`)
 			wait(".attachments .md-file")
-			eval(`document.querySelector('.attachments .md-file').click()`)
+			eval(`__browserClick(document.querySelector('.attachments .md-file'))`)
 			wait("dialog #user-content-owner-inbox")
 			check(`document.querySelector('dialog h2').textContent === 'drawer.md'`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape), chromedp.WaitNotPresent(chromedp.CSS("dialog.file-drawer"))); err != nil {

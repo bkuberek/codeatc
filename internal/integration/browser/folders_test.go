@@ -198,41 +198,21 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
 			wait := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitVisible(chromedp.CSS(sel))); err != nil {
-					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
-					mu.Lock()
-					t.Fatalf("waiting for %s: %v\npage: %s\nerrors: %q", sel, err, text, errs)
-				}
+				checkPoll(ctx, t, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0 && getComputedStyle(document.querySelector(`+jsString(sel)+`)).visibility !== 'hidden'`)
 			}
 			gone := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-				defer cancel()
-				if err := chromedp.Do(wctx, chromedp.WaitNotPresent(chromedp.CSS(sel))); err != nil {
-					t.Fatalf("waiting for %s to go: %v", sel, err)
-				}
+				checkPoll(ctx, t, `!document.querySelector(`+jsString(sel)+`)`)
 			}
 			settle := func() {
 				t.Helper()
-				for range 60 {
-					n, err := chromedp.Run(ctx, chromedp.Evaluate[int](`document.getAnimations().filter(function (a) { return a.playState === 'running'; }).length`))
-					if err != nil {
-						t.Fatal(err)
-					}
-					if n == 0 {
-						return
-					}
-					_ = chromedp.Do(ctx, chromedp.Sleep(50*time.Millisecond))
-				}
-				t.Fatal("animations kept running")
+				checkPoll(ctx, t, `document.getAnimations().every(a => a.playState !== "running" || a.effect?.getComputedTiming().iterations === Infinity)`)
 			}
 			shot := func(name string, full bool) {
 				t.Helper()
@@ -271,7 +251,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			}
 			read := func() panel {
 				t.Helper()
-				got, err := chromedp.Run(ctx, chromedp.Evaluate[panel](`(function(){
+				got, err := chromedp.Run(ctx, evaluate[panel](`(function(){
 					function texts(sel) { return [].map.call(document.querySelectorAll(sel), function (n) { return n.textContent.trim().replace(/\s+/g, ' '); }); }
 					var se = document.scrollingElement;
 					var cards = document.querySelectorAll('.folder-card');
@@ -299,9 +279,9 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			shot("panel", false)
 
 			// Check: the notes folder is a Git checkout on main, and its remote's token stays on the machine.
-			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="notes"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Check'; })[0].click()`)
+			eval(`__browserClick([].filter.call(document.querySelectorAll('.folder-card[data-folder="notes"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Check'; })[0])`)
 			wait(`.folder-card[data-folder="notes"] .folder-check`)
-			check, err := chromedp.Run(ctx, chromedp.Evaluate[string](`document.querySelector('.folder-card[data-folder="notes"] .folder-checks').textContent`))
+			check, err := chromedp.Run(ctx, evaluate[string](`document.querySelector('.folder-card[data-folder="notes"] .folder-checks').textContent`))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -319,7 +299,7 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 			if err := os.MkdirAll(kb, 0o755); err != nil {
 				t.Fatal(err)
 			}
-			eval(`[].filter.call(document.querySelectorAll('.panel-head button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Add folder'; })[0].click()`)
+			eval(`__browserClick([].filter.call(document.querySelectorAll('.panel-head button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Add folder'; })[0])`)
 			wait("dialog.modal form")
 			eval(`(function(){
 				var d = document.querySelector('dialog.modal');
@@ -329,37 +309,34 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 				set('path:` + w.machine.ID + `', ` + jsString(kb) + `);
 			})()`)
 			shot("dialog", false)
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			wait(`.folder-card[data-folder="` + slug + `"]`)
 
 			// Edit it: write access.
-			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Edit'; })[0].click()`)
+			eval(`__browserClick([].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Edit'; })[0])`)
 			wait("dialog.modal form")
 			eval(`(function(){ var s = document.querySelector('dialog.modal [name="access"]'); s.value = 'write'; s.dispatchEvent(new Event('change', {bubbles: true})); })()`)
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			gone("dialog.modal")
-			wctx, cancelWait := context.WithTimeout(ctx, 10*time.Second)
-			if err := chromedp.Do(wctx, chromedp.Poll[chromedp.Void](`(function(){ var c = document.querySelector('.folder-card[data-folder="`+slug+`"]'); return !!c && c.textContent.indexOf('writable') >= 0; })()`)); err != nil {
-				cancelWait()
+			if err := chromedp.Do(ctx, poll(`(function(){ var c = document.querySelector('.folder-card[data-folder="`+slug+`"]'); return !!c && c.textContent.indexOf('writable') >= 0; })()`)); err != nil {
 				t.Fatalf("the edit did not show: %v", err)
 			}
-			cancelWait()
 			f, err := w.st.FindFolder(t.Context(), w.project.ID, slug)
 			if err != nil || f.Access != "write" {
 				t.Fatalf("stored folder = %+v, %v", f, err)
 			}
 
 			// Remove it.
-			eval(`[].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Remove'; })[0].click()`)
+			eval(`__browserClick([].filter.call(document.querySelectorAll('.folder-card[data-folder="` + slug + `"] button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Remove'; })[0])`)
 			wait("dialog.modal form")
-			eval(`document.querySelector('dialog.modal button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.modal button[type="submit"]'))`)
 			gone(`.folder-card[data-folder="` + slug + `"]`)
 
-			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('.project-settings-form [name="name"]').value === 'Example draft' && !document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
+			if err := chromedp.Do(ctx, poll(`document.querySelector('.project-settings-form [name="name"]').value === 'Example draft' && !document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
 				t.Fatal(err)
 			}
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
-			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
+			if err := chromedp.Do(ctx, poll(`document.querySelector('.settings-save').classList.contains('hidden')`)); err != nil {
 				t.Fatal(err)
 			}
 			// The project overview keeps read-only summaries and Settings deep links.
@@ -367,17 +344,17 @@ func TestTheFoldersPanelInABrowser(t *testing.T) {
 				t.Fatal(err)
 			}
 			wait(`.resource-summary`)
-			if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](`!document.querySelector('.folder-card') && !!document.querySelector('a[href$="settings?section=folders"]') && !!document.querySelector('a[href$="settings?section=repositories"]')`)); err != nil {
+			if err := chromedp.Do(ctx, poll(`!document.querySelector('.folder-card') && !!document.querySelector('a[href$="settings?section=folders"]') && !!document.querySelector('a[href$="settings?section=repositories"]')`)); err != nil {
 				t.Fatal(err)
 			}
 			// The launch form offers the folders, with the attached one checked and fixed.
-			eval(`[].filter.call(document.querySelectorAll('button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Launch a worker'; })[0].click()`)
+			eval(`__browserClick([].filter.call(document.querySelectorAll('button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Launch a worker'; })[0])`)
 			wait("dialog.modal .folder-options")
 			type launch struct {
 				Folders []string `json:"folders"`
 				Fixed   []bool   `json:"fixed"`
 			}
-			form, err := chromedp.Run(ctx, chromedp.Evaluate[launch](`(function(){
+			form, err := chromedp.Run(ctx, evaluate[launch](`(function(){
 				var d = document.querySelector('dialog.modal');
 				return { folders: [].map.call(d.querySelectorAll('[name="folder"] option'), function (o) { return o.value; }),
 					fixed: [].map.call(d.querySelectorAll('.folder-options input'), function (b) { return b.disabled && b.checked; }) };

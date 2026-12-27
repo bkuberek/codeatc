@@ -41,26 +41,21 @@ func TestProjectReviewPolicySettings(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					t.Fatalf("%s: %v", js, err)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			wait(`!!document.querySelector('[name="review_policy"]') && document.querySelector('.settings-nav [aria-current]')?.dataset.section === 'autonomy'`)
 			wait(`document.querySelector('[name="review_policy"]').value==='reviewer_role' && !document.querySelector('[name="review_policy"]').getClientRects().length`)
 			eval(`var merge=document.querySelector('[name="merge_policy"]');merge.value='coordinator_after_review';merge.dispatchEvent(new Event('change',{bubbles:true}));`)
 			wait(`document.querySelector('[name="review_policy"]').getClientRects().length > 0`)
-			aligned, err := chromedp.Run(ctx, chromedp.Evaluate[bool](`(()=>{let m=document.querySelector('[name="merge_policy"]').getBoundingClientRect(),r=document.querySelector('[name="review_policy"]').getBoundingClientRect();return r.top>m.bottom && (innerWidth<=720 || Math.abs(r.left-m.left)<1) && document.documentElement.scrollWidth<=innerWidth})()`))
+			aligned, err := chromedp.Run(ctx, evaluate[bool](`(()=>{let m=document.querySelector('[name="merge_policy"]').getBoundingClientRect(),r=document.querySelector('[name="review_policy"]').getBoundingClientRect();return r.top>m.bottom && (innerWidth<=720 || Math.abs(r.left-m.left)<1) && document.documentElement.scrollWidth<=innerWidth})()`))
 			if err != nil || !aligned {
 				t.Fatalf("review field placement = %v, %v", aligned, err)
 			}
 			for _, policy := range []string{"reviewer_role", "coordinator_chooses", "other_provider"} {
-				eval(`var input=document.querySelector('[name="review_policy"]');input.value='` + policy + `';input.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+				eval(`var input=document.querySelector('[name="review_policy"]');input.value='` + policy + `';input.dispatchEvent(new Event('change',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 				wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="review_policy"]').value === '` + policy + `'`)
 				saved, err := w.st.GetProject(t.Context(), w.project.ID)
 				if err != nil || saved.ReviewPolicy != policy || saved.MergePolicy != "coordinator_after_review" {
@@ -69,13 +64,13 @@ func TestProjectReviewPolicySettings(t *testing.T) {
 			}
 			eval(`var m=document.querySelector('[name="merge_policy"]');m.value='owner';m.dispatchEvent(new Event('change',{bubbles:true}));`)
 			wait(`!document.querySelector('[name="review_policy"]').getClientRects().length && document.querySelector('[name="review_policy"]').value==='other_provider'`)
-			eval(`document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="merge_policy"]').value==='owner'`)
 			saved, err := w.st.GetProject(t.Context(), w.project.ID)
 			if err != nil || saved.ReviewPolicy != "other_provider" {
 				t.Fatalf("hidden saved policy = %q, %v", saved.ReviewPolicy, err)
 			}
-			eval(`var m=document.querySelector('[name="merge_policy"]');m.value='coordinator_after_review';m.dispatchEvent(new Event('change',{bubbles:true}));document.querySelector('.settings-save button[type="submit"]').click()`)
+			eval(`var m=document.querySelector('[name="merge_policy"]');m.value='coordinator_after_review';m.dispatchEvent(new Event('change',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('[name="review_policy"]').getClientRects().length>0`)
 			if dir := os.Getenv(EnvShots); dir != "" {
 				if err := os.MkdirAll(dir, 0o755); err != nil {

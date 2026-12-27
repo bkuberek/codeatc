@@ -50,10 +50,10 @@ func TestViewTogglesInPageHeaders(t *testing.T) {
 
 					p.navigate(url)
 					p.waitFor(`document.querySelector('.radar-scope') && document.querySelector('.page-head [` + attribute + `="radar"][aria-pressed="true"]')`)
-					p.read(`String(document.querySelector('.page-head [` + attribute + `="list"]').click())`)
+					p.read(`String(__browserClick(document.querySelector('.page-head [` + attribute + `="list"]')))`)
 					p.waitFor(`document.querySelector('.page-head [` + attribute + `="list"][aria-pressed="true"]') && !document.querySelector('.session-list.as-radar') && !document.querySelector('.work-as-radar')`)
 					if page == "work" {
-						p.read(`String(document.querySelector('.page-head [data-mode="board"]').click())`)
+						p.read(`String(__browserClick(document.querySelector('.page-head [data-mode="board"]')))`)
 						p.waitFor(`document.querySelector('.page-head [data-mode="board"][aria-pressed="true"]') && document.querySelector('.work-board')`)
 					}
 					if size == "phone" {
