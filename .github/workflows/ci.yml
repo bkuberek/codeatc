@@ -273,6 +273,7 @@ jobs:
           path: ${{ runner.temp }}/durations
       - id: plan
         env:
+          PLAN_ATTEMPT: ${{ github.run_attempt }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
@@ -280,6 +281,16 @@ jobs:
           export STRESS_DURATION_FILES
           matrix=$(go run ./scripts/stresscheck plan "$RUNNER_TEMP/stress-plan")
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$matrix" > "$RUNNER_TEMP/matrix.json"
+          printf '%s\n' "$PLAN_ATTEMPT" > "$RUNNER_TEMP/attempt"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stress-plan
+          overwrite: true
+          path: |
+            ${{ runner.temp }}/stress-plan
+            ${{ runner.temp }}/matrix.json
+            ${{ runner.temp }}/attempt
 
   stress:
     needs: [select, plan]
@@ -365,8 +376,7 @@ jobs:
       - uses: actions/download-artifact@v8
         if: needs.select.result == 'success'
         with:
-          pattern: stress-results-attempt-${{ github.run_attempt }}-*
-          merge-multiple: true
+          pattern: stress-results-attempt-*
           path: ${{ runner.temp }}/stress
       - uses: actions/download-artifact@v8
         if: needs.select.result == 'success'

@@ -27,3 +27,9 @@ Scope stress result artifact names and downloads to the workflow attempt so a re
 Fake API tests cover run wire validation, attempt, expiry and size filters, exact ZIP report member selection with decoys, and module identity. The new tests use in-memory data without processes or timing waits.
 
 Validation: `go test -race ./scripts/...`, `actionlint`, and `make lint` passed; the final duration parser changes also passed the stresscheck package race tests. Hygiene passed before commit and is repeated after commit. The initial scripts run failed because a temporary HOME selected a mise shim; rerunning with the installed shellcheck binary passed.
+
+## Chunk rerun resolution
+
+The plan artifact now includes its planning attempt and matrix. Aggregate verification downloads result artifacts into separate directories, validates names and backend/chunk identity, and selects the highest eligible attempt for every planned chunk. Full replans exclude older attempts and unplanned chunks; partial reruns retain passing chunks from the original plan. Empty selections remain accepted without planning metadata.
+
+Unit coverage includes single-chunk reruns, smaller replans with stale extra chunks, missing eligible results, and malformed artifact directories. Actionlint and repository lint passed. The first scripts suite run encountered a shellcheck shim configuration error under temporary HOME; validation was repeated with the installed binary.
