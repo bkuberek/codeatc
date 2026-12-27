@@ -44,7 +44,7 @@ type rig struct {
 	ckie *http.Cookie
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T, opts ...work.Option) *rig {
 	t.Helper()
 	st := storetest.New(t)
 	vars := map[string]string{
@@ -58,7 +58,7 @@ func newRig(t *testing.T) *rig {
 	term := terminal.New()
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 		console.WithModules(term, messaging.New(messaging.WithAttachmentSweepEvery(0)), coordinators.New(term),
-			work.New(work.WithTiming(2*time.Second, 500*time.Millisecond, 0))))
+			work.New(append([]work.Option{work.WithTiming(2*time.Second, 500*time.Millisecond, 0)}, opts...)...)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -407,7 +407,8 @@ func TestTheWorkViewReadsTheTrackerWhileSomeoneLooks(t *testing.T) {
 
 // Test connection reads the dialog's settings once, and says what failed when nothing matches.
 func TestTestConnection(t *testing.T) {
-	r := newRig(t)
+	// One-shot reads retain their own request deadline.
+	r := newRig(t, work.WithReadWait(time.Nanosecond))
 	m := r.machine("alpha", protocol.FeatureWork)
 	checkout := t.TempDir()
 	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n| **U1** One | — | queued |\n| **U2** Two | U1 | simmering |\n")

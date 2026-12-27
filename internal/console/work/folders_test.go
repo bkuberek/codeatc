@@ -55,7 +55,8 @@ func (m *atcd) folderRelay(ctx context.Context, home string) {
 // Check asks every machine where the folder has a path, at once: a Git checkout answers with its branch and its remote
 // without the token, a machine whose atcd has no folders is told to upgrade, and nothing is stored.
 func TestCheckAFolder(t *testing.T) {
-	r := newRig(t)
+	// A live tracker deadline must not apply to folder checks.
+	r := newRig(t, work.WithReadWait(time.Nanosecond))
 	alpha := r.machine("alpha", protocol.FeatureWork, protocol.FeatureFolders)
 	beta := r.machine("beta", protocol.FeatureWork)
 	home := t.TempDir()

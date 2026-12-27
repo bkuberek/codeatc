@@ -2,6 +2,7 @@ package work
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"time"
 
@@ -134,11 +135,19 @@ func (r *relay) waitOpen(ctx context.Context) bool {
 	return false
 }
 
-// read reads atcd's frames until the relay ends, handing each to handle. It keeps the socket alive meanwhile.
-func (r *relay) read(handle func(protocol.Frame) bool) {
+var errFirstRead = errors.New("the tracker did not send its first answer in time")
+
+// read returns whether a positive firstWait expired before an answer. Zero leaves the deadline to the caller.
+func (r *relay) read(firstWait time.Duration, handle func(protocol.Frame) bool) bool {
 	conn := r.conn
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	var first *time.Timer
+	if firstWait > 0 {
+		first = time.AfterFunc(firstWait, func() { cancel(errFirstRead) })
+		defer first.Stop()
+	}
+	answered := false
 	go func() {
 		if err := link.KeepAlive(ctx, conn); err != nil && ctx.Err() == nil {
 			r.finish("atcd stopped answering")
@@ -165,11 +174,23 @@ func (r *relay) read(handle func(protocol.Frame) bool) {
 			r.m.log.Debug("atcd sent a work frame the console does not understand", "error", err)
 			continue
 		}
+		switch f := frame.(type) {
+		case protocol.WorkSnapshot:
+			answered = true
+		case protocol.ErrorFrame:
+			if f.ReqID == "" {
+				answered = true
+			}
+		}
+		if answered && first != nil {
+			first.Stop()
+		}
 		if handle(frame) {
 			break
 		}
 	}
 	r.finish("the relay ended")
+	return !answered && errors.Is(context.Cause(ctx), errFirstRead)
 }
 
 // once runs one read of a target through a relay of its own (Test connection, the list's Refresh): it answers the
@@ -191,7 +212,7 @@ func (m *Module) once(ctx context.Context, t target, projectID string) (protocol
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		rel.read(func(f protocol.Frame) bool {
+		rel.read(0, func(f protocol.Frame) bool {
 			switch f := f.(type) {
 			case protocol.WorkSnapshot:
 				snap = &f

@@ -355,3 +355,16 @@ func TestTheSubscriptionsPanelSignsAProviderIn(t *testing.T) {
 		}
 	}
 }
+
+// Account reports arriving before the first desired-state read must not block subsequent desired state.
+func TestAccountFixturesAllowDesiredStateBeforeAWorkerPolls(t *testing.T) {
+	w := newWorld(t, logins.New())
+	machine, err := w.st.GetLiveMachineByName(t.Context(), "alpha")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.seedAccounts(machine)
+	if _, err := w.st.SubscriptionSecret(t.Context()); err != nil {
+		t.Fatalf("desired state cannot be built after seeding accounts: %v", err)
+	}
+}
