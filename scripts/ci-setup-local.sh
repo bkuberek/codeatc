@@ -6,8 +6,9 @@
 # and tears everything down with --purge.
 #
 # It installs real user units for the user that runs it, so it runs only on a throwaway machine: a CI runner or a
-# container. It needs a running systemd user manager (lingering on) with XDG_RUNTIME_DIR set, Go, tmux, curl, jq and
-# ss. The owner token never reaches the log: setup's output is shown with it masked.
+# container. It needs a running systemd user manager (lingering on) with XDG_RUNTIME_DIR set, Go, tmux, curl, jq,
+# ss, and passwordless sudo for ss (the daemons are non-dumpable). The owner token never reaches the log: setup's
+# output is shown with it masked.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/.." && pwd)
@@ -106,7 +107,8 @@ echo "machine $machine ($machine_id) reports"
 step "only loopback listens"
 console_pid=$(main_pid atc-tower.service)
 labd_pid=$(main_pid atcd.service)
-listening=$(ss -Hltnp | grep -E "pid=($console_pid|$labd_pid)," || true)
+# The daemons are non-dumpable (S3): their /proc entries, which ss -p reads to name a socket's process, are root's.
+listening=$(sudo -n ss -Hltnp | grep -E "pid=($console_pid|$labd_pid)," || true)
 printf '%s\n' "$listening"
 [ -n "$listening" ] || fail "ss shows no socket of the console or atcd"
 # grep -q reads a here-string, not a pipe: under pipefail, a grep that quits at its first match can fail the printf
