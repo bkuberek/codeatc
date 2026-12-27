@@ -255,7 +255,7 @@ func TestWorkflowKeepsQuarantineNonRequiredAndLedgerRecognizesIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	ci := string(data)
-	for _, want := range []string{"needs: [go, browser, select, stress]", "name: quarantine (${{ matrix.backend }})", "go-test-json-quarantine-${{ matrix.backend }}-attempt-", "go run ./scripts/quarantine check --labels"} {
+	for _, want := range []string{"needs: [go, browser, select, plan, stress]", "name: quarantine (${{ matrix.backend }})", "go-test-json-quarantine-${{ matrix.backend }}-attempt-", "go run ./scripts/quarantine check --labels"} {
 		if !strings.Contains(ci, want) {
 			t.Fatalf("workflow missing %q", want)
 		}
@@ -263,7 +263,7 @@ func TestWorkflowKeepsQuarantineNonRequiredAndLedgerRecognizesIt(t *testing.T) {
 	// Only the diagnostic upload of the go test -json stream may continue on error (X42); the tests themselves must
 	// fail the job.
 	step := ""
-	for _, line := range strings.Split(ci[strings.Index(ci, "  quarantine:"):strings.Index(ci, "  tests:")], "\n") {
+	for _, line := range strings.Split(ci[strings.Index(ci, "  quarantine:"):strings.Index(ci, "  select:")], "\n") {
 		if strings.HasPrefix(line, "      - ") {
 			step = line
 		}
