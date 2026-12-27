@@ -114,6 +114,18 @@ func (s psSource) processEnvironment(ctx context.Context, pid int) ([]byte, erro
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
+	// A forked tmux child still exposes the server's environment, which need not contain the pane's markers.
+	// Kernel command names are read before the environment, without spawning ps or inspecting task arguments.
+	comm := unix.ByteSliceToString(info.Proc.P_comm[:])
+	if comm == "tmux" || comm == "tmux: server" {
+		parent, err := s.sysctlInfo("kern.proc.pid", int(info.Eproc.Ppid))
+		if err != nil {
+			return nil, err
+		}
+		if unix.ByteSliceToString(parent.Proc.P_comm[:]) == comm {
+			return nil, ErrEnvironmentPending
+		}
+	}
 	data, err := s.sysctlRaw("kern.procargs2", pid)
 	if err != nil {
 		return nil, err

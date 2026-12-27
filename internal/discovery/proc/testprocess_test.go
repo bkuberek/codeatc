@@ -221,6 +221,9 @@ func TestProcfsReadsAnEmptyEnvironmentAsPending(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := os.Symlink("/usr/bin/codex", filepath.Join(root, "22", "exe")); err != nil {
+		t.Fatal(err)
+	}
 	source := Procfs{Root: root}
 	if _, err := source.TestProcess(t.Context(), 20); !errors.Is(err, ErrEnvironmentPending) {
 		t.Errorf("an empty environment = %v, want ErrEnvironmentPending", err)
@@ -230,5 +233,69 @@ func TestProcfsReadsAnEmptyEnvironmentAsPending(t *testing.T) {
 	}
 	if test, err := source.TestProcess(t.Context(), 22); err != nil || test {
 		t.Errorf("an unmarked environment = %v, %v", test, err)
+	}
+}
+
+// A pane inherits the tmux server process's kernel environment until exec, even when tmux's global environment
+// already contains the test marker. That unmarked read must not become a cached decision about the new program.
+func TestProcfsTmuxChildWaitsForExec(t *testing.T) {
+	for _, tc := range []struct {
+		name, childExe, parentExe, environment string
+		pending, marked                        bool
+	}{
+		{name: "forked pane", childExe: "/usr/bin/tmux", parentExe: "/usr/bin/tmux", environment: "HOME=/home/user\x00", pending: true},
+		{name: "new comm before exec finishes", childExe: "/usr/bin/tmux", parentExe: "/usr/bin/tmux", environment: "HOME=/home/user\x00", pending: true},
+		{name: "marked fork", childExe: "/usr/bin/tmux", parentExe: "/usr/bin/tmux", environment: TestProcessEnv + "=1\x00", marked: true},
+		{name: "exec completed", childExe: "/usr/bin/sleep", parentExe: "/usr/bin/tmux", environment: TestProcessEnv + "=1\x00", marked: true},
+		{name: "real unmarked pane", childExe: "/usr/bin/codex", parentExe: "/usr/bin/tmux", environment: "HOME=/home/user\x00"},
+		{name: "different tmux executable", childExe: "/opt/bin/tmux", parentExe: "/usr/bin/tmux", environment: "HOME=/home/user\x00"},
+		{name: "non tmux fork", childExe: "/usr/bin/codex", parentExe: "/usr/bin/codex", environment: "HOME=/home/user\x00"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := t.TempDir()
+			for pid, exe := range map[string]string{"20": tc.childExe, "10": tc.parentExe} {
+				dir := filepath.Join(root, pid)
+				if err := os.MkdirAll(dir, 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(exe, filepath.Join(dir, "exe")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			comm := "tmux: server"
+			if tc.name == "new comm before exec finishes" {
+				comm = "codex"
+			}
+			stat := "20 (" + comm + ") S 10 20 20 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 100 0 0 0"
+			if err := os.WriteFile(filepath.Join(root, "20", "stat"), []byte(stat), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "20", "environ"), []byte(tc.environment), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			source := Procfs{Root: root}
+			marked, err := source.TestProcess(t.Context(), 20)
+			if tc.pending {
+				if marked || !errors.Is(err, ErrEnvironmentPending) {
+					t.Fatalf("forked pane = %v, %v, want pending", marked, err)
+				}
+				// The same PID becomes decidable once exec supplies the marked environment.
+				if err := os.Remove(filepath.Join(root, "20", "exe")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink("/usr/bin/codex", filepath.Join(root, "20", "exe")); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(root, "20", "environ"), []byte(TestProcessEnv+"=1\x00"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				marked, err = source.TestProcess(t.Context(), 20)
+				if err != nil || !marked {
+					t.Fatalf("exec'd pane = %v, %v, want marked", marked, err)
+				}
+			} else if err != nil || marked != tc.marked {
+				t.Fatalf("marker = %v, %v, want %v", marked, err, tc.marked)
+			}
+		})
 	}
 }
