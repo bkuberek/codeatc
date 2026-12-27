@@ -1,6 +1,6 @@
 # Proposal 0009: keeping the console's secrets away from the sessions
 
-- **Status:** proposed
+- **Status:** D accepted on 2026-12-27; A deferred until the owner decides on passwordless sudo and the docker group on the console machine; B and C not taken up
 - **Date:** 2026-12-27
 - **Builds on:** the trust model ([security.md, "Trust model"](../specs/security.md#trust-model)), the launch environment ([terminal.md, "Environment"](../specs/terminal.md#environment)) and the service units ([deployment.md, "Service units"](../specs/deployment.md#service-units))
 - **Affects:** [security.md](../specs/security.md), [deployment.md](../specs/deployment.md), [terminal.md](../specs/terminal.md), [architecture.md](../specs/architecture.md#configuration), [coordinators.md](../specs/coordinators.md#the-brief)
@@ -116,3 +116,7 @@ The example: console machine `alpha` (Linux, remote Postgres, also runs sessions
 3. Stop passing the SSH agent by default, with `ATCD_PASS_SSH_AGENT=1` per machine; whether machine terminals keep it. **Recommended: off for sessions, kept for terminals.**
 4. On the console machine, the owner's user gets no passwordless root (`sudo`, `docker`), or the console machine runs no sessions. **Recommended: no passwordless root.**
 5. Keep sessions as the owner's user for now (B deferred), and spike C (bubblewrap, Seatbelt, the CLIs' own sandboxes) before deciding on it.
+
+## Decision
+
+On 2026-12-27 the owner accepted D for the next release. A waits for a decision on the console machine: the owner's user there has docker access that workers use for tests, which would void A. B and C are not taken up.
