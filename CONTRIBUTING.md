@@ -62,6 +62,14 @@ In CI each test job runs `go test -json` through `scripts/testreport`, which pri
 
 A new package needs nothing: it is a unit package, on the backends when its tests use `internal/store/storetest`. One whose tests start real processes belongs in the `system` list of `scripts/test-packages.sh`.
 
+### Quarantining a flake
+
+Only a triaged issue labeled `flake` (never `bug`) permits quarantine. Add one line to `scripts/quarantine.txt`: `package TestName issue-number owner YYYY-MM-DD`. Use a module-relative package, an exact top-level test name, a repository issue number and a GitHub login. The UTC expiry is inclusive, at most seven days ahead; never quarantine a package. Reviewers check the issue's evidence and owner. CI checks its labels with the default read token.
+
+`make test-group` and `make test-browser` skip that test only in its package. The non-required `quarantine` jobs run exactly the list on every CI run and report failures to the ledger. Run `make test-quarantine` locally (SQLite), or `make test-quarantine QUARANTINE_BACKEND=postgres` with the test database configured. An empty list changes no required test selection and runs no quarantine tests.
+
+The stdlib-only Go helper `scripts/quarantine` needs only the existing Go toolchain. `scripts/test-packages.sh check` (also run by `make lint`) refuses expired entries, dates beyond seven days, missing issues or owners, patterns and nonexistent tests. Fix the test before expiry, or delete it with a note in the spec it covered. [deployment.md, "Test quarantine"](docs/specs/deployment.md#test-quarantine) defines the format and release-trigger caveat.
+
 ### Stress gate
 
 A test that touches real processes, tmux, a browser, timers or concurrency must pass many times in a row on a loaded machine before it merges. A test that waits waits on a condition, never on a fixed sleep; a longer sleep or a bigger timeout is never the fix for a flaky test.
