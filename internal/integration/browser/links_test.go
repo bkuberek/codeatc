@@ -82,7 +82,7 @@ func TestMessageLinksOpenInANewTab(t *testing.T) {
 				text: document.querySelector('.message .body').textContent,
 				fits: document.querySelector('.message .body').scrollWidth <= document.querySelector('.message .body').clientWidth + 1,
 			})`
-			raw, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+			raw, err := chromedp.Run(ctx, evaluate[string](js))
 			if err != nil {
 				t.Fatal(err)
 			}

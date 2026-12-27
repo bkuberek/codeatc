@@ -128,3 +128,52 @@ func TestDirectLeavesOutTheTestsThatOnlyReachAChangedHelper(t *testing.T) {
 		t.Errorf("selected %+v, want %+v", got, want)
 	}
 }
+
+func TestTrailerNames(t *testing.T) {
+	for _, tt := range []struct {
+		name, body string
+		want       []string
+		bad        bool
+	}{
+		{"none", "docs only", nil, false},
+		{"combined", "description\nStress-Tests: TestAlpha, TestBeta\nStress-Tests: TestAlpha\r\n", []string{"TestAlpha", "TestBeta"}, false},
+		{"empty", "Stress-Tests:", nil, true},
+		{"shell", "Stress-Tests: TestAlpha;$(touch /tmp/alpha)", nil, true},
+		{"pattern", "Stress-Tests: Test.*", nil, true},
+		{"subtest", "Stress-Tests: TestAlpha/child", nil, true},
+		{"lowercase", "Stress-Tests: Testalpha", nil, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := trailerNames(tt.body)
+			if (err != nil) != tt.bad || !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("got %v, %v; want %v, bad=%v", got, err, tt.want, tt.bad)
+			}
+		})
+	}
+}
+
+func TestCISelectionAddsNamesAndExcludesOnlyQuarantinedPairs(t *testing.T) {
+	changed := []testPackage{{Dir: "pkg", Tests: []string{"TestAlpha", "TestBeta"}}}
+	available := []testPackage{
+		{Dir: "pkg", Tests: []string{"TestAlpha", "TestBeta"}},
+		{Dir: "browser", Tags: []string{"browser"}, Tests: []string{"TestAlpha"}},
+	}
+	got, err := ciSelection(changed, available, []string{"TestAlpha"}, "# quarantine\npkg TestAlpha 1 alpha 2026-12-26\n")
+	want := []testPackage{
+		{Dir: "browser", Tags: []string{"browser"}, Tests: []string{"TestAlpha"}},
+		{Dir: "pkg", Tests: []string{"TestBeta"}},
+	}
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("got %+v, %v; want %+v", got, err, want)
+	}
+	if _, err := ciSelection(changed, available, []string{"TestMissing"}, ""); err == nil {
+		t.Fatal("accepted nonexistent name")
+	}
+	if _, err := ciSelection(changed, available, nil, "invalid"); err == nil {
+		t.Fatal("accepted malformed quarantine")
+	}
+	got, err = ciSelection(changed[:1], nil, nil, "pkg TestAlpha 1 alpha 2026-12-26\npkg TestBeta 2 beta 2026-12-26")
+	if err != nil || len(got) != 0 {
+		t.Fatalf("all quarantined: %v, %v", got, err)
+	}
+}

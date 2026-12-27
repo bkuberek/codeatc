@@ -141,7 +141,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			}
 			read := func(js string) string {
 				t.Helper()
-				out, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+				out, err := chromedp.Run(ctx, evaluate[string](js))
 				if err != nil {
 					t.Fatalf("%s: %v", js, err)
 				}
@@ -150,19 +150,11 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			eval := func(js string) { t.Helper(); read(`(function(){ ` + js + `; return ''; })()`) }
 			wait := func(sel string) {
 				t.Helper()
-				wctx, cancel := context.WithTimeout(ctx, 60*time.Second) // a CI runner under load reads the tracker slowly
-				defer cancel()
-				if err := waitPredicate(wctx, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0`, 60*time.Second); err != nil {
-					text, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`(document.querySelector('main') || document.body).innerText.slice(0, 3000)`))
-					mu.Lock()
-					errors := slices.Clone(errs)
-					mu.Unlock()
-					t.Fatalf("waiting for %s: %v\npage: %s\nerrors: %q", sel, err, text, errors)
-				}
+				checkPoll(ctx, t, `!!document.querySelector(`+jsString(sel)+`) && document.querySelector(`+jsString(sel)+`).getClientRects().length > 0 && getComputedStyle(document.querySelector(`+jsString(sel)+`)).visibility !== 'hidden'`)
 			}
 			waitFor := func(what, js string) {
 				t.Helper()
-				if err := waitPredicate(ctx, js, 60*time.Second); err != nil {
+				if err := chromedp.Do(ctx, poll(js)); err != nil {
 					t.Fatalf("%s never held: %v", what, err)
 				}
 			}
@@ -171,7 +163,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 				if shots == "" {
 					return
 				}
-				if err := chromedp.Do(ctx, chromedp.Poll[chromedp.Void]("document.fonts.status === 'loaded'")); err != nil {
+				if err := chromedp.Do(ctx, poll("document.fonts.status === 'loaded'")); err != nil {
 					t.Fatal(err)
 				}
 				capture := chromedp.FullScreenshot(90)
@@ -247,7 +239,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			shot("board", false)
 
 			// Answer opens the request inline, with the Approvals page's card: the detail and one button per option.
-			eval(`document.querySelector('.work-card[data-item="K1"] .work-answer').click()`)
+			eval(`__browserClick(document.querySelector('.work-card[data-item="K1"] .work-answer'))`)
 			wait("dialog.work-answer-sheet .request-card .req-option")
 			if got := read(`Array.from(document.querySelectorAll('dialog.work-answer-sheet .req-option')).map(function (b) { return b.textContent; }).join('|')`); got != "Raise it|Keep the cap" {
 				t.Errorf("the options = %q", got)
@@ -256,7 +248,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 				t.Errorf("the detail's markdown = %q", got)
 			}
 			shot("answer", true)
-			eval(`document.querySelector('dialog.work-answer-sheet .req-option[data-option="0"]').click()`)
+			eval(`__browserClick(document.querySelector('dialog.work-answer-sheet .req-option[data-option="0"]'))`)
 			waitFor("the answer", `(document.querySelector('dialog.work-answer-sheet .req-result') || {}).textContent === 'Answered: Raise it'`)
 			// The page shows the answer as the request is sent; the store has it once the route commits.
 			for i := 0; ; i++ {
@@ -278,7 +270,7 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			shot("answered", false)
 
 			// The sheet of a blocked item says why and links its owner item.
-			eval(`document.querySelector('.work-card[data-item="K2"] .work-title').click()`)
+			eval(`__browserClick(document.querySelector('.work-card[data-item="K2"] .work-title'))`)
 			wait("dialog.work-sheet .work-sheet-reason")
 			if got := read(`document.querySelector('dialog.work-sheet .work-sheet-reason').textContent`); !strings.Contains(got, "Waiting on you") {
 				t.Errorf("K2's sheet = %q", got)
@@ -286,22 +278,22 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			shot("sheet", true)
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 			// On the radar the owner items are squares, and the legend says so.
-			eval(`document.querySelector('.page-head [data-mode="radar"]').click()`)
+			eval(`__browserClick(document.querySelector('.page-head [data-mode="radar"]'))`)
 			eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-reading').open = true`)
 			wait(".radar-legend .rl-square")
 			shot("radar", true)
-			eval(`document.querySelector('.page-head [data-mode="board"]').click()`)
+			eval(`__browserClick(document.querySelector('.page-head [data-mode="board"]'))`)
 			// Closed by the owner, the strip stays closed after a reload; opened again, it stays open.
 			until := func(cond string) { t.Helper(); waitFor("owner preference", cond) }
 			wait("details.work-owner > summary")
-			eval(`document.querySelector('details.work-owner > summary').click()`)
+			eval(`__browserClick(document.querySelector('details.work-owner > summary'))`)
 			until(`!document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'closed'`)
 			reloadPage(ctx, t)
 			wait("details.work-owner > summary")
 			if got := read(`String(document.querySelector('details.work-owner').open)`); got != "false" {
 				t.Errorf("the strip after a reload: open = %s, want closed", got)
 			}
-			eval(`document.querySelector('details.work-owner > summary').click()`)
+			eval(`__browserClick(document.querySelector('details.work-owner > summary'))`)
 			until(`document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'open'`)
 			mu.Lock()
 			defer mu.Unlock()

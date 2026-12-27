@@ -177,7 +177,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	}
 	eval := func(js string) string {
 		t.Helper()
-		got, err := chromedp.Run(bctx, chromedp.Evaluate[string](js))
+		got, err := chromedp.Run(bctx, evaluate[string](js))
 		if err != nil {
 			t.Fatalf("%s: %v", js, err)
 		}
@@ -187,22 +187,15 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		t.Helper()
 		js := fmt.Sprintf(`(function(){var d=[].filter.call(document.querySelectorAll('dialog[open]'),function(d){return d.textContent.indexOf(%q)>=0;}).pop();
 			if(!d)return 'no dialog';var b=[].filter.call(d.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)===%q;})[0];
-			if(!b)return 'no button';b.click();return 'ok';})()`, dialogText, button)
-		var got string
-		for range 40 {
-			if got = eval(js); got == "ok" {
-				return
-			}
-			time.Sleep(100 * time.Millisecond)
-		}
-		t.Fatalf("click %q in the dialog with %q: %s", button, dialogText, got)
+			if(!b)return 'no button';__browserClick(b);return 'ok';})()`, dialogText, button)
+		checkPoll(bctx, t, `(`+js+`) === 'ok'`)
 	}
 
 	// The session's page: Relaunch, refused, the dialog that names the safety, Relaunch anyway.
 	if err := chromedp.Do(bctx, chromedp.Navigate(w.base+"/#/sessions/"+launched.Handle), chromedp.WaitVisible(chromedp.CSS(".btn.primary"))); err != nil {
 		t.Fatal(err)
 	}
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Relaunch';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Relaunch';})[0];if(!b)return 'none';__browserClick(b);return 'ok';})()`); got != "ok" {
 		t.Fatalf("Relaunch button: %s", got)
 	}
 	click("Starts generation 2", "Relaunch")
@@ -251,7 +244,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	if got := eval(count); got != "50" {
 		t.Errorf("the inbox's first page holds %s messages, want 50", got)
 	}
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Older messages';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Older messages';})[0];if(!b)return 'none';__browserClick(b);return 'ok';})()`); got != "ok" {
 		t.Fatalf("Older messages: %s", got)
 	}
 	// 62: the 60 questions, the notice, and the seeded request's message.
@@ -267,7 +260,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// A refresh of the view (here after "Mark all read"; a live event and the fallback timer call the same load)
 	// reads again as many messages as it has loaded, so the older page stays (it showed the first 50 only before).
 	mark := w.rec.count()
-	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];if(!b)return 'none';b.click();return 'ok';})()`); got != "ok" {
+	if got := eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];if(!b)return 'none';__browserClick(b);return 'ok';})()`); got != "ok" {
 		t.Fatalf("Mark all read: %s", got)
 	}
 	refreshed := false
@@ -300,7 +293,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	target := eval(`(function(){var b=[].filter.call(document.querySelectorAll('article.message button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Dismiss';});
 		var x=b[Math.floor(b.length/2)];var card=x.closest('article.message');var body=card.querySelector('.body').textContent;
 		if(!card.classList.contains('unread'))return 'not new: '+body;
-		var r=x.getBoundingClientRect();document.elementFromPoint(r.left+r.width/2,r.top+r.height/2).click();return body;})()`)
+		var r=x.getBoundingClientRect();__browserClick(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));return body;})()`)
 	if strings.HasPrefix(target, "not new: ") {
 		t.Fatalf("the card to dismiss is not drawn as new: %s", target)
 	}
@@ -344,8 +337,8 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// drawn selected and is then unticked before Clear.
 	pickState := `(function(){var a=document.querySelectorAll('article.message input.pick')[0].closest('article.message');
 		return JSON.stringify({checked:a.querySelector('input.pick').checked, selected:a.classList.contains('selected'), bar:!document.querySelector('.select-bar').classList.contains('hidden')});})()`
-	clickPick := `(function(){document.querySelectorAll('article.message input.pick')[0].click();return 'ok';})()`
-	clickClear := `(function(){var b=document.querySelector('.select-bar .select-clear');if(!b)return 'none';b.click();return 'ok';})()`
+	clickPick := `(function(){__browserClick(document.querySelectorAll('article.message input.pick')[0]);return 'ok';})()`
+	clickClear := `(function(){var b=document.querySelector('.select-bar .select-clear');if(!b)return 'none';__browserClick(b);return 'ok';})()`
 	eval(clickPick)
 	if got := eval(pickState); got != `{"checked":true,"selected":true,"bar":true}` {
 		t.Fatalf("after ticking a card: %s", got)
@@ -360,7 +353,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 	// another so the bar stays, and Clear.
 	eval(clickPick)
 	mark = w.rec.count()
-	eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];b.click();return 'ok';})()`)
+	eval(`(function(){var b=[].filter.call(document.querySelectorAll('button'),function(b){return (b.getAttribute('aria-label') || b.textContent)==='Mark all read';})[0];__browserClick(b);return 'ok';})()`)
 	for i := 0; ; i++ {
 		redrawn := false
 		for _, s := range w.rec.since(mark) {
@@ -377,7 +370,7 @@ func TestTheOverrideDialogAndTheInboxInABrowser(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 	eval(clickPick)
-	eval(`(function(){document.querySelectorAll('article.message input.pick')[1].click();return 'ok';})()`)
+	eval(`(function(){__browserClick(document.querySelectorAll('article.message input.pick')[1]);return 'ok';})()`)
 	if got := eval(clickClear); got != "ok" {
 		t.Fatalf("Clear: %s", got)
 	}

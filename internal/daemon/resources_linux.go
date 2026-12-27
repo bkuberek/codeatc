@@ -2,11 +2,21 @@ package daemon
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"strings"
+	"syscall"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
+
+func (systemProbe) Device(path string) (uint64, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return 0, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return st.Dev, nil
+}
 
 // readFile reads a file of /proc, which has no size.
 func readFile(path string) (string, error) {

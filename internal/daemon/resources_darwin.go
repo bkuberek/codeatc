@@ -5,12 +5,21 @@ import (
 	"fmt"
 	"os/exec"
 	"strings"
+	"syscall"
 	"time"
 
 	"golang.org/x/sys/unix"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
+
+func (systemProbe) Device(path string) (uint64, error) {
+	var st syscall.Stat_t
+	if err := syscall.Stat(path, &st); err != nil {
+		return 0, fmt.Errorf("stat %s: %w", path, err)
+	}
+	return uint64(st.Dev), nil
+}
 
 // readLoad reads vm.loadavg: three fixed-point numbers that share a scale.
 func readLoad(context.Context) (l1, l5, l15 float64, err error) {

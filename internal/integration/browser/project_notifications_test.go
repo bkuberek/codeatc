@@ -42,24 +42,16 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 			}
 			eval := func(js string) {
 				t.Helper()
-				if _, err := chromedp.Run(ctx, chromedp.Evaluate[any](js)); err != nil {
+				if _, err := chromedp.Run(ctx, evaluate[any](js)); err != nil {
 					t.Fatal(err)
 				}
 			}
-			wait := func(js string) {
-				t.Helper()
-				pollCtx, stopPoll := context.WithTimeout(ctx, 15*time.Second)
-				defer stopPoll()
-				if err := chromedp.Do(pollCtx, chromedp.Poll[chromedp.Void](js)); err != nil {
-					state, _ := chromedp.Run(ctx, chromedp.Evaluate[string](`JSON.stringify({hash:location.hash,name:document.querySelector('[name="name"]')?.value,original:window.projectName,save:document.querySelector('.settings-save')?.className,current:document.querySelector('.settings-nav [aria-current]')?.dataset.section,inheritance:document.querySelector('.notification-inheritance')?.textContent,notification:document.querySelector('#settings-notifications')?.getBoundingClientRect().toJSON()})`))
-					t.Fatalf("%s: %v; %s", js, err, state)
-				}
-			}
+			wait := bindPoll(ctx, t)
 			wait(`document.querySelector('.notification-summary')?.textContent === 'global defaults' && !document.querySelector('main .notifications')`)
-			eval(`document.querySelector('.notification-summary').click()`)
+			eval(`__browserClick(document.querySelector('.notification-summary'))`)
 			wait(`document.querySelector('#settings-notifications .notification-inheritance')?.textContent === 'Inherits global defaults.' && document.querySelector('.settings-nav [aria-current]')?.dataset.section === 'notifications'`)
 			wait(`(()=>{let p=document.querySelector('#settings-notifications'),f=p.querySelector('.settings-form');return p.classList.contains('panel') && p.querySelector('h2').textContent==='Notifications' && !!p.querySelector('.help') && !p.querySelector('form') && f.closest('form').classList.contains('project-settings-form') && getComputedStyle(f).gridTemplateColumns.split(' ').length===(innerWidth<=720?1:2) && document.documentElement.scrollWidth<=innerWidth+1 && (innerWidth>720 || (()=>{let a=document.querySelector('.settings-nav [aria-current]').getBoundingClientRect(),n=document.querySelector('.settings-nav').getBoundingClientRect();return a.left>=n.left-1 && a.right<=n.right+1})())})()`)
-			eval(`var n=document.querySelector('.project-settings-form [name="name"]');window.projectName=n.value;n.value='Example draft';n.dispatchEvent(new Event('input',{bubbles:true}));var label=Array.from(document.querySelectorAll('#settings-notifications label')).find(l=>l.textContent.includes('Operational notices'));label.querySelector('input').checked=true;label.querySelector('input').dispatchEvent(new Event('change',{bubbles:true}));Array.from(document.querySelectorAll('#settings-notifications button')).find(b=>b.textContent==='Save notification choices').click()`)
+			eval(`var n=document.querySelector('.project-settings-form [name="name"]');window.projectName=n.value;n.value='Example draft';n.dispatchEvent(new Event('input',{bubbles:true}));var label=Array.from(document.querySelectorAll('#settings-notifications label')).find(l=>l.textContent.includes('Operational notices'));label.querySelector('input').checked=true;label.querySelector('input').dispatchEvent(new Event('change',{bubbles:true}));__browserClick(Array.from(document.querySelectorAll('#settings-notifications button')).find(b=>b.textContent==='Save notification choices'))`)
 			wait(`document.querySelector('#settings-notifications .notification-inheritance')?.textContent === 'Custom choices for this project.'`)
 			wait(`document.querySelector('[name="name"]').value==='Example draft' && document.querySelector('.settings-save [role="status"]').textContent === '1 unsaved change'`)
 			eval(`document.querySelector('#settings-notifications .notification-content').addEventListener('keydown',function(e){if(e.key==='Enter')window.notificationEnterPrevented=e.defaultPrevented})`)
@@ -75,7 +67,7 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 			if err != nil || saved.Name == "Example draft" {
 				t.Fatal("notification save changed General fields")
 			}
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			wait(`document.querySelector('[name="name"]').value===window.projectName && document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('#settings-notifications .notification-inheritance')?.textContent==='Custom choices for this project.' && document.querySelector('.settings-nav [aria-current]')?.dataset.section==='notifications'`)
 			if dir := os.Getenv(EnvShots); dir != "" {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -102,15 +94,15 @@ func TestProjectNotificationsBelongToSettings(t *testing.T) {
 			}
 			eval(`location.hash='#/projects/` + w.project.ID + `'`)
 			wait(`document.querySelector('.notification-summary')?.textContent==='custom' && !document.querySelector('main .notifications') && !document.querySelector('main .error')`)
-			count, err := chromedp.Run(ctx, chromedp.Evaluate[int](`Array.from(document.querySelectorAll('main dt')).filter(n=>n.textContent==='Notifications').length`))
+			count, err := chromedp.Run(ctx, evaluate[int](`Array.from(document.querySelectorAll('main dt')).filter(n=>n.textContent==='Notifications').length`))
 			if err != nil || count != 1 {
 				t.Fatalf("notification summary lines = %d, %v", count, err)
 			}
-			eval(`document.querySelector('.notification-summary').click()`)
+			eval(`__browserClick(document.querySelector('.notification-summary'))`)
 			wait(`document.querySelector('#settings-notifications .notification-inheritance')?.textContent==='Custom choices for this project.'`)
-			eval(`var n=document.querySelector('[name="name"]');n.value='Example draft';n.dispatchEvent(new Event('input',{bubbles:true}));Array.from(document.querySelectorAll('#settings-notifications button')).find(b=>b.textContent==='Use global defaults').click()`)
+			eval(`var n=document.querySelector('[name="name"]');n.value='Example draft';n.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(Array.from(document.querySelectorAll('#settings-notifications button')).find(b=>b.textContent==='Use global defaults'))`)
 			wait(`document.querySelector('#settings-notifications .notification-inheritance')?.textContent==='Inherits global defaults.' && document.querySelector('[name="name"]').value==='Example draft'`)
-			eval(`document.querySelector('.settings-save button[type="button"]').click()`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="button"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden')`)
 			eval(`location.hash='#/projects/` + w.project.ID + `'`)
 			wait(`document.querySelector('.notification-summary')?.textContent==='global defaults' && !document.querySelector('main .notifications')`)

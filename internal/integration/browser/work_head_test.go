@@ -11,7 +11,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
@@ -108,22 +107,13 @@ func TestWorkHeadAndStaleBadge(t *testing.T) {
 				}
 				read := func(js string) string {
 					t.Helper()
-					result, err := chromedp.Run(ctx, chromedp.Evaluate[string](js))
+					result, err := chromedp.Run(ctx, evaluate[string](js))
 					if err != nil {
 						t.Fatal(err)
 					}
 					return result
 				}
-				wait := func(js string) {
-					t.Helper()
-					deadline := time.Now().Add(20 * time.Second)
-					for read("String(Boolean("+js+"))") != "true" {
-						if time.Now().After(deadline) {
-							t.Fatalf("waiting for %s; page=%s", js, read("document.body.innerText"))
-						}
-						time.Sleep(50 * time.Millisecond)
-					}
-				}
+				wait := bindPoll(ctx, t)
 				shoot := func(name string) {
 					t.Helper()
 					if shots == "" {
@@ -139,19 +129,19 @@ func TestWorkHeadAndStaleBadge(t *testing.T) {
 					}
 				}
 				wait(`document.querySelector('.page-head [data-mode="list"]')`)
-				read(`document.querySelector('.page-head [data-mode="list"]').click(), ''`)
+				read(`__browserClick(document.querySelector('.page-head [data-mode="list"]')), ''`)
 				wait(`document.querySelectorAll('.work-list .work-head-commit').length === 3 && document.querySelectorAll('.work-list .work-head-commit .badge-warn').length === 2`)
 				if !strings.Contains(read(`document.querySelector('.work-list').innerText`), fallback[:12]) {
 					t.Fatal("session tip missing")
 				}
 				if size.mobile {
 					shoot("list")
-					read(`[...document.querySelectorAll('.work-list tbody tr')].find(r => r.querySelector('.work-id').textContent === 'G42').querySelector('td.main').click(), ''`)
+					read(`__browserClick([...document.querySelectorAll('.work-list tbody tr')].find(r => r.querySelector('.work-id').textContent === 'G42').querySelector('td.main')), ''`)
 				} else {
-					read(`document.querySelector('.page-head [data-mode="board"]').click(), ''`)
+					read(`__browserClick(document.querySelector('.page-head [data-mode="board"]')), ''`)
 					wait(`document.querySelectorAll('.work-card .work-head-commit').length === 3`)
 					shoot("cards")
-					read(`document.querySelector('.work-card[data-item="G42"]').click(), ''`)
+					read(`__browserClick(document.querySelector('.work-card[data-item="G42"]')), ''`)
 				}
 				wait(`document.querySelector('dialog.work-sheet .work-fields') && document.querySelector('dialog.work-sheet .work-head-commit .badge-warn')`)
 				if !strings.Contains(read(`document.querySelector('dialog.work-sheet').innerText`), "branch tip no longer matches") {

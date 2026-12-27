@@ -551,7 +551,7 @@ Each machine's page and the Machines list show how the machine is doing: a state
 | Memory | `memory_total_bytes`, `memory_available_bytes`, `memory_pressure` | `MemTotal` and `MemAvailable` of `/proc/meminfo`; the level from `/proc/pressure/memory` | `hw.memsize`; the free, inactive and speculative pages of `vm_stat`; `kern.memorystatus_vm_pressure_level` |
 | Swap | `swap_total_bytes`, `swap_used_bytes` | `SwapTotal`, and `SwapTotal - SwapFree`, of `/proc/meminfo` | `sysctl vm.swapusage`: `xsu_total` and `xsu_used` |
 | Pressure | `cpu_pressure_some_avg10`, `cpu_pressure_some_avg60`, `memory_pressure_some_avg10`, `memory_pressure_some_avg60`, `io_pressure_some_avg10`, `io_pressure_some_avg60`: the share of time at least one task stalled on the resource, 0 to 100, over 10 and 60 seconds | The `some` line of `/proc/pressure/cpu`, `/proc/pressure/memory` and `/proc/pressure/io` | Absent: macOS has only the memory level |
-| Disks | `volumes`: path, roles, `free_bytes`, `total_bytes` | `statfs` | `statfs` |
+| Disks | `volumes`: path, roles, `free_bytes`, `total_bytes` | `statfs`; volume deduplication uses the native unsigned `stat` device ID | `statfs`; volume deduplication converts the signed `stat` device ID to `uint64` in the platform-specific sampler |
 | Uptime | `uptime_ms` | The first number of `/proc/uptime` | The time since `sysctl kern.boottime` |
 | Agent sessions | `sessions_running` | The live rows of session discovery's snapshot | The same |
 

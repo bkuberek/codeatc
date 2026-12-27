@@ -47,7 +47,7 @@ func TestRadarClickPinsSelection(t *testing.T) {
 				p.waitFor(`document.querySelector('` + toggle + `')`)
 				// Capture the page's adapter data, then use its stable reduced-motion geometry.
 				p.read(`(()=>{const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;scope.update=function(blips){window.__radarBlips=blips;return update.apply(scope,arguments);};return scope;};return 'ok';})()`)
-				p.read(`String(document.querySelector('` + toggle + `').click())`)
+				p.read(`String(__browserClick(document.querySelector('` + toggle + `')))`)
 				p.waitFor(`window.__radarBlips && document.querySelectorAll('.radar-scope [role=option]').length>1`)
 				if got := p.read(`(()=>{
       const canvas=document.querySelector('.radar-scope canvas'),w=Math.round(canvas.getBoundingClientRect().width),c=w/2,r=c-(w<420?20:26),t=Math.max(10,r*.05);
@@ -84,7 +84,7 @@ func TestRadarClickPinsSelection(t *testing.T) {
 				p.waitFor(`__selected(0)`)
 				p.read(`__fire(0,'click'); document.querySelector('.radar-scope').dispatchEvent(new KeyboardEvent('keydown',{key:' ',bubbles:true}));document.querySelector('.radar-scope').dispatchEvent(new KeyboardEvent('keyup',{key:' ',bubbles:true})); 'ok'`)
 				p.waitFor(`location.hash===__initialHash && !document.querySelector('dialog[open]')`)
-				p.read(`String(document.querySelector('.radar-open').click())`)
+				p.read(`String(__browserClick(document.querySelector('.radar-open')))`)
 				if page == "work" {
 					p.waitFor(`document.querySelector('dialog.work-sheet[open]')`)
 					p.read(`document.querySelector('dialog.work-sheet').close(); 'ok'`)
