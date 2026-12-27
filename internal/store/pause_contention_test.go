@@ -43,7 +43,7 @@ func TestPauseWritesWaitForSQLiteWriter(t *testing.T) {
 			}()
 			// The transaction holds one connection; the only other connection is used
 			// for this pragma and the concurrent call below.
-			if err := st.RawExec(ctx, "PRAGMA busy_timeout=0"); err != nil {
+			if err := st.DisableSQLiteBusyWait(ctx); err != nil {
 				t.Fatal(err)
 			}
 			result := make(chan error, 1)

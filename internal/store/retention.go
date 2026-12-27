@@ -133,7 +133,7 @@ func (q *Queries) deleteInBatches(ctx context.Context, table, where string, arg 
 		table, where, RetentionBatch)
 	var total int64
 	for {
-		tag, err := q.db.Exec(ctx, sql, arg)
+		tag, err := q.exec(ctx, sql, arg)
 		if err != nil {
 			return total, fmt.Errorf("store: retention delete from %s: %w", table, mapErr(err))
 		}

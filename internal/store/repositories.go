@@ -286,7 +286,7 @@ func (q *Queries) SetHomeRepository(ctx context.Context, projectID, repositoryID
 }
 
 func (q *Queries) setHome(ctx context.Context, projectID string, repositoryID *string) error {
-	_, err := q.db.Exec(ctx, "UPDATE projects SET home_repository_id = $2, updated_at = $3 WHERE id = $1",
+	_, err := q.exec(ctx, "UPDATE projects SET home_repository_id = $2, updated_at = $3 WHERE id = $1",
 		projectID, repositoryID, q.nowMs())
 	if err != nil {
 		return fmt.Errorf("store: set home repository: %w", mapErr(err))

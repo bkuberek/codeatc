@@ -141,7 +141,7 @@ func (q *Queries) NotificationSecret(ctx context.Context, id string) (string, er
 	return s, mapErr(err)
 }
 func (q *Queries) SaveNotificationSecret(ctx context.Context, id, secret string) error {
-	_, err := q.db.Exec(ctx, `INSERT INTO notification_secrets(id,secret) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET secret=excluded.secret`, id, secret)
+	_, err := q.exec(ctx, `INSERT INTO notification_secrets(id,secret) VALUES($1,$2) ON CONFLICT(id) DO UPDATE SET secret=excluded.secret`, id, secret)
 	return err
 }
 func (q *Queries) HasNotificationSecrets(ctx context.Context) (bool, error) {
@@ -223,7 +223,7 @@ func (q *Queries) enqueueNotification(ctx context.Context, kind, id, transition,
 			}
 			continue
 		}
-		if _, err := q.db.Exec(ctx, `INSERT INTO notification_jobs(id,destination_id,kind,source_id,transition,project_id,created_at,due_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(kind,source_id,transition,destination_id) DO NOTHING`, q.newID(), d.ID, kind, id, transition, project, now, due); err != nil {
+		if _, err := q.exec(ctx, `INSERT INTO notification_jobs(id,destination_id,kind,source_id,transition,project_id,created_at,due_at) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(kind,source_id,transition,destination_id) DO NOTHING`, q.newID(), d.ID, kind, id, transition, project, now, due); err != nil {
 			return err
 		}
 	}
@@ -414,7 +414,7 @@ func (q *Queries) writeNotificationLog(ctx context.Context, j NotificationJob, l
 	if batch == "" {
 		batch = j.ID
 	}
-	_, err := q.db.Exec(ctx, `INSERT INTO notification_log(id,delivery_id,destination_id,destination_label,kind,source_id,time,attempts,status,http_status,error_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, q.newID(), batch, j.DestinationID, label, j.Kind, j.SourceID, q.nowMs(), j.Attempts, status, httpStatus, code)
+	_, err := q.exec(ctx, `INSERT INTO notification_log(id,delivery_id,destination_id,destination_label,kind,source_id,time,attempts,status,http_status,error_code) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`, q.newID(), batch, j.DestinationID, label, j.Kind, j.SourceID, q.nowMs(), j.Attempts, status, httpStatus, code)
 	return err
 }
 func (q *Queries) NotificationPace(ctx context.Context, id string, now int64, test bool) (bool, error) {
@@ -422,7 +422,7 @@ func (q *Queries) NotificationPace(ctx context.Context, id string, now int64, te
 	if test {
 		col = "last_test_at"
 	}
-	res, err := q.db.Exec(ctx, `UPDATE notification_destinations SET `+col+`=$2 WHERE id=$1 AND (`+col+`=0 OR `+col+`<=$3)`, id, now, now-60000)
+	res, err := q.exec(ctx, `UPDATE notification_destinations SET `+col+`=$2 WHERE id=$1 AND (`+col+`=0 OR `+col+`<=$3)`, id, now, now-60000)
 	return res.RowsAffected() > 0, err
 }
 
@@ -448,7 +448,7 @@ func (q *Queries) NotificationLog(ctx context.Context, status, kind, destination
 	return collect(rows, scanStruct[NotificationLogEntry])
 }
 func (q *Queries) PruneNotificationLog(ctx context.Context) error {
-	_, err := q.db.Exec(ctx, `DELETE FROM notification_log WHERE time<$1`, q.nowMs()-30*24*time.Hour.Milliseconds())
+	_, err := q.exec(ctx, `DELETE FROM notification_log WHERE time<$1`, q.nowMs()-30*24*time.Hour.Milliseconds())
 	return err
 }
 func (q *Queries) NotificationCounts(ctx context.Context) (pending, failed int, err error) {
@@ -485,7 +485,7 @@ func (q *Queries) ReplaceNotificationCiphertext(ctx context.Context, table, id, 
 	if table != "notification_destinations" && table != "notification_secrets" {
 		return fmt.Errorf("invalid encrypted table")
 	}
-	_, err := q.db.Exec(ctx, `UPDATE `+table+` SET secret=$2 WHERE id=$1`, id, secret)
+	_, err := q.exec(ctx, `UPDATE `+table+` SET secret=$2 WHERE id=$1`, id, secret)
 	return err
 }
 
@@ -522,7 +522,7 @@ func (q *Queries) PreparedNotificationJobs(ctx context.Context) ([]NotificationJ
 	return collect(rows, scanStruct[NotificationJob])
 }
 func (q *Queries) ReplaceNotificationPayload(ctx context.Context, id, payload string) error {
-	_, err := q.db.Exec(ctx, `UPDATE notification_jobs SET payload=$2 WHERE id=$1`, id, payload)
+	_, err := q.exec(ctx, `UPDATE notification_jobs SET payload=$2 WHERE id=$1`, id, payload)
 	return err
 }
 

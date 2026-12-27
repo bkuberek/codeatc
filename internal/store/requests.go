@@ -548,7 +548,7 @@ WHERE state = 'at_coordinator' AND `+which+` RETURNING `+requestCols, params...)
 	}
 	for _, r := range rows {
 		ownerMessage := q.newID()
-		if _, err := q.db.Exec(ctx, "UPDATE owner_requests SET owner_message_id = $2 WHERE id = $1", r.ID, ownerMessage); err != nil {
+		if _, err := q.exec(ctx, "UPDATE owner_requests SET owner_message_id = $2 WHERE id = $1", r.ID, ownerMessage); err != nil {
 			return fmt.Errorf("store: escalate requests: %w", err)
 		}
 		r.OwnerMessageID = &ownerMessage

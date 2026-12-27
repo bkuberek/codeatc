@@ -256,7 +256,7 @@ func (q *Queries) ApplyFileDeliveryFact(ctx context.Context, machine, laneID str
 	if failed, ok := fact.(*protocol.TerminalFilesFailed); ok {
 		state, code = protocol.DeliveryFailed, &failed.Code
 	}
-	if _, err := q.db.Exec(ctx, "UPDATE file_deliveries SET state = $2, code = $3, settled_at = $4 WHERE id = $1 AND state = 'pending'",
+	if _, err := q.exec(ctx, "UPDATE file_deliveries SET state = $2, code = $3, settled_at = $4 WHERE id = $1 AND state = 'pending'",
 		id, state, code, q.nowMs()); err != nil {
 		return fmt.Errorf("store: settle file delivery: %w", err)
 	}

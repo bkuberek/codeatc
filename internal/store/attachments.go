@@ -62,7 +62,7 @@ func (q *Queries) CreateAttachment(ctx context.Context, a NewAttachment) (Attach
 		id = q.newID()
 	}
 	now := q.nowMs()
-	out, err := queryOne[Attachment](ctx, q.db, `
+	out, err := writeOne[Attachment](ctx, q, `
 INSERT INTO attachments (id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id, created_at, expires_at, source_path)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING `+attachmentCols,
 		id, a.Filename, a.MediaType, a.SizeBytes, a.SHA256, a.UploadedByKind, a.UploadedByID, now, now+AttachmentStagedFor.Milliseconds(), a.SourcePath)
@@ -112,7 +112,7 @@ func (q *Queries) AttachToMessage(ctx context.Context, ids []string, uploaderKin
 func (q *Queries) CopyAttachments(ctx context.Context, from []Attachment, messageID string) ([]Attachment, error) {
 	out := make([]Attachment, 0, len(from))
 	for _, a := range from {
-		c, err := queryOne[Attachment](ctx, q.db, `
+		c, err := writeOne[Attachment](ctx, q, `
 INSERT INTO attachments (id, message_id, filename, media_type, size_bytes, sha256, uploaded_by_kind, uploaded_by_id, created_at, expires_at, source_path)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11) RETURNING `+attachmentCols,
 			q.newID(), messageID, a.Filename, a.MediaType, a.SizeBytes, a.SHA256, a.UploadedByKind, a.UploadedByID, a.CreatedAt, a.ExpiresAt, a.SourcePath)
@@ -157,7 +157,7 @@ WHERE a.id = $1 AND (s.machine_id = $2 OR d.machine_id = $2)`, id, machineID)
 // AttachmentStagedFor, and files AttachmentKeep after their upload), at most RetentionBatch, and returns their IDs
 // so that the caller deletes their files.
 func (q *Queries) DeleteExpiredAttachments(ctx context.Context) ([]string, error) {
-	rows, err := queryAll[idRef](ctx, q.db, `
+	rows, err := writeAll[idRef](ctx, q, `
 DELETE FROM attachments WHERE id IN (SELECT id FROM attachments WHERE expires_at <= $1 ORDER BY expires_at LIMIT $2)
 RETURNING id`, q.nowMs(), RetentionBatch)
 	if err != nil {
