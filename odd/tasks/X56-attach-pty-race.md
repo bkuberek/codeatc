@@ -5,16 +5,18 @@ Branch `fix/attach-pty-race`. Spec: [terminal.md, Attach relay](../../docs/specs
 ## Scope
 
 Prevent attach teardown from closing its PTY while a resize still accesses its
-file descriptor. The read-only window follower and interactive input reader now
-share a wait group. Every teardown cancels their context and joins both before
-closing the PTY. Session lifetime, relay frames and detach behavior stay unchanged.
+file descriptor. Both resize sources (the read-only window follower and the
+interactive input reader) and the close now go through one lock (`ptySizer`):
+no resize runs during or after the close. Session lifetime, relay frames and detach behavior stay unchanged.
 
 ## Decisions
 
-Join both resize sources, rather than only the reported read-only follower:
-interactive resize frames also call `pty.Setsize`. Cancellation alone does not
-prove an in-flight resize has returned. The spec now requires cancellation and
-joining before close on every attach exit path.
+Guard both resize sources, not only the reported read-only follower: interactive
+resize frames also call `pty.Setsize`. A first version joined both goroutines
+before the close; review found that the input reader can block in a PTY write
+that ignores cancellation (a large paste into a full PTY), which would keep the
+close from ever running. Serializing only the descriptor's size calls with the
+close keeps teardown unblocked.
 
 ## Tests
 
