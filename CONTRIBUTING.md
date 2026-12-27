@@ -173,3 +173,5 @@ node --test web/app/*.test.js
 ```
 
 The stress gate guards against accidental regressions. PR workflows, selection tools, quarantine and result verification come from the PR itself; this is not a boundary against hostile contributions. Reviewers must inspect changes to `.github/workflows/`, `scripts/stress*`, `scripts/changedtests`, and `scripts/quarantine.txt`. Each nonempty chunk runs on both backends; the aggregate requires successful selection and results verification, with empty plans accepted. Rerunning a chunk overwrites its own result artifact.
+
+Stress planning reads elapsed times only from the latest successful CI push run on main, using the default Actions read token. It uses the larger backend duration with a 1.5 safety factor, rounded up to a second. Missing or unreadable measurements retain defaults (240 seconds for browser tests, 10 seconds for Go tests). Artifact bytes and parsed durations are bounded; unknown tests are ignored. The four-chunk and 22-minute budgets and complete-selection requirement remain unchanged.

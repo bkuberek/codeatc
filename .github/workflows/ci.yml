@@ -192,6 +192,7 @@ jobs:
 
   select:
     permissions:
+      actions: read
       contents: read
       pull-requests: read
     if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
@@ -229,6 +230,9 @@ jobs:
           git fetch origin "refs/heads/$base:refs/remotes/origin/$base"
           echo "STRESS_BASE=origin/$base" >> "$GITHUB_ENV"
       - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
         run: |
           if [ -f "$RUNNER_TEMP/pr-body" ]; then STRESS_PR_BODY=$(cat "$RUNNER_TEMP/pr-body"); export STRESS_PR_BODY; fi
           if [ -n "$STRESS_DISPATCH_TESTS" ]; then
