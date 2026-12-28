@@ -550,30 +550,52 @@ func readSmall(p string) (string, error) {
 	return string(data), err
 }
 
-// worktrees confines metadata-discovered paths to the current project root or an exact persisted lane.
+// worktrees are the worktrees Git lists for a checkout that the project may show (files.md, "Configurable worktree
+// roots"): each whose real path lies in the project's directory below the machine's worktree root, or is one of the
+// project's persisted lane worktrees on this machine. Git records real paths, so every side is compared after
+// resolving symbolic links. A worktree whose directory is gone, which is never read, is listed when the path Git
+// recorded is one of those places as written. With no worktree root only the persisted lanes are listed.
 func (p Project) worktrees(ref protocol.ProjectRef, checkout string) []protocol.Worktree {
 	all := Worktrees(checkout)
 	if p.WorktreeRoot == nil {
 		return all
 	}
-	root := filepath.Join(p.WorktreeRoot(), ref.Slug)
-	realRoot, rootErr := filepath.EvalSymlinks(root)
-	var allowed []protocol.Worktree
-	for _, tree := range all {
-		held := false
-		for _, old := range ref.WorktreePaths {
-			if filepath.Clean(old) == filepath.Clean(tree.Path) {
-				held = true
-				break
+	var roots []string
+	if root := p.WorktreeRoot(); root != "" && filepath.IsAbs(root) {
+		roots = withRealPath(filepath.Join(root, ref.Slug))
+	}
+	lanes := map[string]bool{}
+	for _, lane := range ref.WorktreePaths {
+		if filepath.IsAbs(lane) {
+			for _, place := range withRealPath(filepath.Clean(lane)) {
+				lanes[place] = true
 			}
 		}
-		if !held && protocol.Holds(root, tree.Path) && rootErr == nil {
-			resolved, err := filepath.EvalSymlinks(tree.Path)
-			held = err == nil && protocol.Holds(realRoot, resolved)
+	}
+	var allowed []protocol.Worktree
+	for _, tree := range all {
+		where, err := filepath.EvalSymlinks(tree.Path)
+		if err != nil {
+			if tree.Exists {
+				continue
+			}
+			where = filepath.Clean(tree.Path)
+		}
+		held := lanes[where]
+		for _, root := range roots {
+			held = held || protocol.Holds(root, where)
 		}
 		if held {
 			allowed = append(allowed, tree)
 		}
 	}
 	return allowed
+}
+
+// withRealPath is a clean absolute path and, when it exists and differs, its real path.
+func withRealPath(p string) []string {
+	if real, err := filepath.EvalSymlinks(p); err == nil && real != p {
+		return []string{p, real}
+	}
+	return []string{p}
 }
