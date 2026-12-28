@@ -78,8 +78,7 @@ func EffectiveWorkerCap(m Machine, s Settings) int {
 }
 
 // Location is the time zone as a location. It falls back to UTC when the zone is not settled or does not load,
-// which cannot happen to a settled zone: the zone data is embedded (store.go) and a zone is checked before it is
-// stored.
+// Go tries host zone data before the embedded fallback (store.go). A zone is checked before it is stored.
 func (s Settings) Location() *time.Location { return LoadZone(s.TimeZone) }
 
 // LoadZone loads an IANA zone name, UTC when it is empty or does not load.

@@ -69,6 +69,11 @@ FROM generate_series(1::bigint, 20) i`)
 	rawExec(t, url, `INSERT INTO schedule_runs (id, schedule_id, trigger, due_at, fired_at, outcome)
 SELECT 'X' || s || '-' || i, 'S' || s, 'schedule', $1::bigint - i * 3600000, $1::bigint - i * 3600000, 'done'
 FROM generate_series(1::bigint, 20) s, generate_series(1::bigint, 1000) i`, now)
+	// This fixture bypasses ingestion; mirror its minute rows into retained slots.
+	rawExec(t, url, `INSERT INTO usage_slot(machine_id,provider,provider_session_id,model,project_id,slot_at,from_ms,to_ms,input_tokens,updated_at)
+ SELECT machine_id,provider,provider_session_id,model,coalesce(project_id,''),(minute_at/900000)*900000,
+ (minute_at/900000)*900000,(minute_at/900000)*900000+900000,sum(input_tokens),$1
+ FROM usage_minute GROUP BY 1,2,3,4,5,6,7,8`, now)
 	// The planner's estimates must be those of the rows, not of a sample. ANALYZE reads 300 rows per point of the
 	// statistics target (30,000 by default), and events holds 122,400: a sample could leave the four machines'
 	// subject_id (600 events each) out of the most common values and estimate a dozen rows, and R2 then took a

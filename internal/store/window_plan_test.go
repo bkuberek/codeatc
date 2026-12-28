@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
@@ -202,4 +203,131 @@ func executionTime(t *testing.T, url, sql string, args []any) (float64, string) 
 	}
 	millis, _ := strconv.ParseFloat(m[1], 64)
 	return millis, plan.String()
+}
+
+// Slot reads must return SQL aggregates, not scan retained history into Go.
+// Compare complete call latency with the server work that call performs: the
+// generous allowance covers race instrumentation and loaded stress CPUs, but
+// still catches the reviewed 0.65–3 second row-scanning regression.
+func TestUsageSlotReadsAggregateWithBoundedPlansAndLatency(t *testing.T) {
+	storetest.RequirePostgres(t, "it measures Postgres query plans and latency")
+	for _, count := range []int{165000, 1000000} {
+		t.Run(strconv.Itoa(count), func(t *testing.T) {
+			f := newFixture(t)
+			f.zone(t, "UTC")
+			now := f.ms() / 60000 * 60000
+			seed := connect(t, f.DatabaseURL())
+			execSeed := func(sql string, args ...any) {
+				t.Helper()
+				if _, err := seed.Exec(f.ctx, sql, args...); err != nil {
+					t.Fatal(err)
+				}
+			}
+			execSeed(`INSERT INTO usage_minute(machine_id,provider,provider_session_id,model,project_id,minute_at,input_tokens)
+SELECT 'alpha-'||(i%4),'claude','example-'||(i%$3::bigint),'example','example-'||((i%4)%3),
+ $1::bigint-(i*46080/$2::bigint)*60000,10 FROM generate_series(1::bigint,$2::bigint) i`, now, count, map[bool]int{true: 8, false: 32}[count == 165000])
+			execSeed(`INSERT INTO usage_slot(machine_id,provider,provider_session_id,model,project_id,slot_at,from_ms,to_ms,input_tokens,updated_at)
+SELECT machine_id,provider,provider_session_id,model,project_id,(minute_at/900000)*900000,
+ (minute_at/900000)*900000,(minute_at/900000)*900000+900000,sum(input_tokens),$1
+FROM usage_minute GROUP BY 1,2,3,4,5,6,7,8`, now)
+			execSeed(`ANALYZE`)
+			type statement struct {
+				sql  string
+				args []any
+			}
+			var captured []statement
+			var globalLocks int
+			s, err := store.Open(f.ctx, f.DatabaseURL(), store.WithClock(f.clock.Now), store.WithQueryHook(func(_ context.Context, sql string, args []any) {
+				if strings.Contains(sql, "pg_advisory_xact_lock(hashtextextended") {
+					globalLocks++
+				}
+				if strings.Contains(sql, "usage_slot") && strings.HasPrefix(sql, "WITH day_bounds") || strings.Contains(sql, "FROM usage_slot WHERE slot_at") {
+					captured = append(captured, statement{sql, append([]any(nil), args...)})
+				}
+			}))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Close()
+			from := time.UnixMilli(now).UTC().AddDate(0, 0, -30).Format(time.DateOnly)
+			to := time.UnixMilli(now).UTC().AddDate(0, 0, 1).Format(time.DateOnly)
+			checks := []struct {
+				name  string
+				run   func() error
+				index string
+			}{
+				{"ListUsageDaily", func() error {
+					_, e := s.ListUsageDaily(f.ctx, store.UsageDailyFilter{FromDay: from, ToDay: to})
+					return e
+				}, "usage_slot_time"},
+				{"ListUsageDaily all", func() error { _, e := s.ListUsageDaily(f.ctx, store.UsageDailyFilter{}); return e }, "usage_slot_time"},
+				{"StatsMachineDays", func() error { _, e := s.StatsMachineDays(f.ctx, "alpha-0", from, to); return e }, "usage_slot_machine"},
+				{"StatsProjectDays", func() error { _, e := s.StatsProjectDays(f.ctx, "example-0", from, to); return e }, "usage_slot_project"},
+				{"SubscriptionUsage", func() error {
+					_, e := s.SubscriptionUsage(f.ctx, store.SeriesQuery{From: now - 86400000, To: now + 1, StepMs: store.StepSlot})
+					return e
+				}, "usage_slot_time"},
+				{"UsageToday", func() error { _, e := s.UsageToday(f.ctx, store.DayStart(f.clock.Now(), "UTC")); return e }, "usage_slot_time"},
+			}
+			for _, c := range checks {
+				times := []float64{}
+				for range 3 {
+					captured = nil
+					began := time.Now()
+					if err := c.run(); err != nil {
+						t.Fatal(err)
+					}
+					times = append(times, float64(time.Since(began))/float64(time.Millisecond))
+				}
+				sort.Float64s(times)
+				if len(captured) == 0 {
+					t.Fatalf("%s captured no slot aggregate", c.name)
+				}
+				server := 0.0
+				for _, query := range captured {
+					elapsedMillis, plan := executionTime(t, f.DatabaseURL(), query.sql, query.args)
+					server += elapsedMillis
+					if !strings.Contains(plan, c.index) {
+						t.Errorf("%s missing %s:\n%s", c.name, c.index, plan)
+					}
+					if strings.Contains(plan, "Seq Scan on usage_slot ") {
+						t.Errorf("%s scans retained slots:\n%s", c.name, plan)
+					}
+					if !strings.Contains(query.sql, "sum(") {
+						t.Errorf("%s does not aggregate slots in SQL", c.name)
+					}
+				}
+				budget := 100 + 4*server
+				t.Logf("%d minute rows %s: %.2fms (server %.2fms, budget %.2fms)", count, c.name, times[1], server, budget)
+				if times[1] > budget {
+					t.Errorf("%s scans or processes too much in Go: %.2fms > %.2fms", c.name, times[1], budget)
+				}
+			}
+			// A 32-day fixture includes the complete UTC day crossing retention today.
+			cutoff, _ := store.UsageMinuteCutoff(f.clock.Now(), "UTC")
+			execSeed(`INSERT INTO usage_slot_cutover(id,time_zone,cutover_at,legacy_days,rolled_at) VALUES(1,'UTC',$1,0,$2)`, cutoff-2*86400000, now-86400000)
+			execSeed("UPDATE usage_slot SET updated_at=7 WHERE slot_at >= $1", cutoff)
+			repairs := []float64{}
+			for range 3 {
+				execSeed("UPDATE usage_slot_cutover SET rolled_at=$1", now-86400000)
+				globalLocks = 0
+				began := time.Now()
+				n, err := s.RollupUsageDaily(f.ctx)
+				repairs = append(repairs, float64(time.Since(began))/float64(time.Millisecond))
+				if err != nil || n == 0 {
+					t.Fatalf("retention repair rows=%d: %v", n, err)
+				}
+				if globalLocks != 0 {
+					t.Fatal("retention takes global events lock")
+				}
+			}
+			sort.Float64s(repairs)
+			t.Logf("%d minute rows nightly expiring-day repair: %.2fms", count, repairs[1])
+			var touched int
+			if err := seed.QueryRow(f.ctx, "SELECT count(*) FROM usage_slot WHERE slot_at >= $1 AND updated_at<>7", cutoff).Scan(&touched); err != nil || touched != 0 {
+				t.Fatalf("retention rewrote %d current slots: %v", touched, err)
+			}
+
+		})
+	}
 }

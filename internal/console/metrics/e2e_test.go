@@ -536,6 +536,7 @@ func TestTheCcusageBackfillIsStoredOnceAndComparedWithTheRollups(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rows = append(rows, protocol.UsageDailyRow{Provider: "claude", Day: "2026-12-11", Model: "example", InputTokens: 999})
 	post := func() {
 		t.Helper()
 		reply, err := r.client.UsageBackfill(r.ctx(), protocol.UsageBackfill{CcusageVersion: "20.1.2", Daily: rows})
@@ -586,9 +587,9 @@ func TestTheCcusageBackfillIsStoredOnceAndComparedWithTheRollups(t *testing.T) {
 		t.Errorf("history rows = %d", len(history.Rows))
 	}
 
-	// The daily series is authoritative slot history; ccusage remains an independent comparison.
+	// The daily series prefers slots on telemetry days and preserves earlier ccusage history.
 	daily := r.series("metric=tokens&range=90d")
-	if daily.Source != "daily" || daily.StepMs != 24*60*60*1000 || len(daily.Series) != 1 || sum(daily.Series[0]) != 4_000_000 {
+	if daily.Source != "daily" || daily.StepMs != 24*60*60*1000 || len(daily.Series) != 1 || sum(daily.Series[0]) != 4_000_999 {
 		t.Fatalf("daily = %+v", daily)
 	}
 	days := map[float64]float64{}

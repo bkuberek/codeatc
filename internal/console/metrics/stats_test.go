@@ -222,7 +222,7 @@ func TestADailyRangeSplitsAtRolledThrough(t *testing.T) {
 	if got.Usage.RolledThrough != rolled || got.Usage.Totals.TotalTokens != want {
 		t.Fatalf("rolled through %d (want %d), tokens %d (want %d)", got.Usage.RolledThrough, rolled, got.Usage.Totals.TotalTokens, want)
 	}
-	if _, ok := c.find("FROM usage_slot WHERE"); !ok {
+	if _, ok := c.find("JOIN usage_slot s ON"); !ok {
 		t.Error("the daily range did not sum UTC slots")
 	}
 	if _, ok := c.find("FROM usage_minute WHERE"); ok {
@@ -238,7 +238,7 @@ func TestADailyRangeSplitsAtRolledThrough(t *testing.T) {
 	if proj.Usage.Totals.TotalTokens != want {
 		t.Errorf("project tokens = %d, want %d", proj.Usage.Totals.TotalTokens, want)
 	}
-	if _, ok := c.find("FROM usage_slot WHERE"); !ok {
+	if _, ok := c.find("JOIN usage_slot s ON"); !ok {
 		t.Error("the project panel did not read UTC slots")
 	}
 	if proj.Usage.Cost[0].Points[len(proj.Usage.Cost[0].Points)-1].V == nil {

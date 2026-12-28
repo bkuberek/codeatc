@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -58,24 +57,28 @@ const slotAddConflict = ` ON CONFLICT (` + slotKey + `) DO UPDATE SET
  active_ms=usage_slot.active_ms+EXCLUDED.active_ms,request_count=usage_slot.request_count+EXCLUDED.request_count,
  error_count=usage_slot.error_count+EXCLUDED.error_count,updated_at=EXCLUDED.updated_at`
 
-// rebuildUsageSlots only replaces slots whose complete raw UTC day is still held.
-// The caller holds a write transaction, so readers see either complete version.
-func (q *Queries) rebuildUsageSlots(ctx context.Context, from int64) (int64, error) {
-	if _, err := q.exec(ctx, `DELETE FROM usage_slot WHERE slot_at >= $1`, from); err != nil {
-		return 0, err
+// lockUsageDay serializes ingestion and repair of one UTC day without the events lock.
+func (q *Queries) lockUsageDay(ctx context.Context, at int64) error {
+	if q.dialect.name != "postgres" {
+		return nil
 	}
-	tag, err := q.exec(ctx, `INSERT INTO usage_slot (`+slotColumns+`)
-SELECT machine_id,provider,provider_session_id,model,subscription_bucket,coalesce(lane_id,''),coalesce(generation,0),coalesce(project_id,''),
- (minute_at - ((minute_at % 900000 + 900000) % 900000)), min(subscription_id),
- greatest((minute_at - ((minute_at % 900000 + 900000) % 900000)),coalesce((SELECT cutover_at FROM usage_slot_cutover WHERE id=1), (minute_at - ((minute_at % 900000 + 900000) % 900000)))),
- (minute_at - ((minute_at % 900000 + 900000) % 900000)) + 900000,
- sum(input_tokens),sum(output_tokens),sum(cache_read_tokens),sum(cache_creation_tokens),sum(reasoning_tokens),sum(cost_usd),
- sum(active_ms),sum(request_count),sum(error_count),$2
-FROM usage_minute WHERE minute_at >= $1
- AND minute_at >= coalesce((SELECT cutover_at FROM usage_slot_cutover WHERE id=1),minute_at)
-GROUP BY 1,2,3,4,5,6,7,8,9`, from, q.nowMs())
+	_, err := q.exec(ctx, "SELECT pg_advisory_xact_lock(7843,$1::int)", int32(usageUTCDay(at)/86400000))
+	return err
+}
+
+// rebuildUsageSlots repairs one expiring UTC day; callers hold its day lock.
+func (q *Queries) rebuildUsageSlots(ctx context.Context, from, to int64) (int64, error) {
+	replace := " ON CONFLICT (" + slotKey + ") DO UPDATE SET "
+	for i, col := range strings.Split(slotCounters+",updated_at", ",") {
+		if i > 0 {
+			replace += ","
+		}
+		replace += col + "=EXCLUDED." + col
+	}
+	sql := strings.Replace(migration0043Slots, "minute_at >= $1 GROUP BY", "minute_at >= $1 AND minute_at < $3 GROUP BY", 1)
+	tag, err := q.exec(ctx, sql+replace, from, q.nowMs(), to)
 	if err != nil {
-		return 0, fmt.Errorf("store: rebuild usage slots: %w", mapErr(err))
+		return 0, fmt.Errorf("store: repair usage slots: %w", mapErr(err))
 	}
 	return tag.RowsAffected(), nil
 }
@@ -98,6 +101,20 @@ WHERE $21::bigint >= coalesce((SELECT cutover_at FROM usage_slot_cutover WHERE i
 func (q *Queries) seedUsageSlots(ctx context.Context, minutes []UsageMinute) error {
 	if len(minutes) == 0 {
 		return nil
+	}
+	days := map[int64]bool{}
+	for _, u := range minutes {
+		days[usageUTCDay(u.MinuteAt)] = true
+	}
+	ordered := make([]int64, 0, len(days))
+	for d := range days {
+		ordered = append(ordered, d)
+	}
+	sort.Slice(ordered, func(i, j int) bool { return ordered[i] < ordered[j] })
+	for _, d := range ordered {
+		if err := q.lockUsageDay(ctx, d); err != nil {
+			return err
+		}
 	}
 	var b strings.Builder
 	b.WriteString("WITH seed_keys(machine_id,provider,provider_session_id,model,minute_at,subscription_bucket) AS (VALUES ")
@@ -160,39 +177,44 @@ func (q *Queries) backfillUsageSlots(ctx context.Context) error {
 		return err
 	}
 	zone := "America/New_York" // The pre-settings rollup's fixed zone.
-	if raw, err := q.GetSetting(ctx, SettingTimeZone); err == nil {
+	var raw json.RawMessage
+	if err := q.db.QueryRow(ctx, "SELECT value FROM console_settings WHERE key='time_zone'").Scan(&raw); err == nil {
 		if err := json.Unmarshal(raw, &zone); err != nil {
 			return err
 		}
-	} else if !errors.Is(err, ErrNotFound) {
+	} else if !errors.Is(mapErr(err), ErrNotFound) {
 		return err
 	}
-	if err := validateZoneName(zone); err != nil {
+	if zone == "" || zone == "Local" {
+		return fmt.Errorf("migration 0043: invalid time zone")
+	}
+	loc, err := time.LoadLocation(zone)
+	if err != nil {
 		return err
 	}
-	loc := LoadZone(zone)
-	cutover := DayStart(q.now(), zone)
+	cutover := migration0043DayStart(q.now(), loc)
 	if oldest != nil {
-		cutover = DayStart(time.UnixMilli(*oldest), zone)
+		cutover = max(migration0043DayStart(time.UnixMilli(*oldest), loc), migration0043DayStart(q.now().Add(-30*24*time.Hour-time.Millisecond), loc))
 	} else if len(days) > 0 {
-		last, err := time.ParseInLocation(time.DateOnly, days[len(days)-1].Day, loc)
+		last, err := time.Parse(time.DateOnly, days[len(days)-1].Day)
 		if err != nil {
 			return err
 		}
-		cutover = max(cutover, last.AddDate(0, 0, 1).UnixMilli())
+		cutover = max(cutover, migration0043DateStart(last.AddDate(0, 0, 1), loc))
 	}
 	var count int64
 	for _, d := range days {
-		start, err := time.ParseInLocation(time.DateOnly, d.Day, loc)
+		date, err := time.Parse(time.DateOnly, d.Day)
 		if err != nil {
 			return err
 		}
-		end := start.AddDate(0, 0, 1).UnixMilli()
+		start := migration0043DateStart(date, loc)
+		end := migration0043DateStart(date.AddDate(0, 0, 1), loc)
 		if end > cutover {
 			continue
 		}
 		if _, err := q.exec(ctx, `INSERT INTO usage_legacy_day(day,time_zone,from_ms,to_ms) VALUES($1::date,$2,$3,$4)`,
-			d.Day, zone, start.UnixMilli(), end); err != nil {
+			d.Day, zone, start, end); err != nil {
 			return err
 		}
 		count++
@@ -203,28 +225,6 @@ func (q *Queries) backfillUsageSlots(ctx context.Context) error {
 	}
 	_, err = q.exec(ctx, migration0043Slots, cutover, q.nowMs())
 	return err
-}
-
-// UsageSlot is a retained sum; its labels survive session deletion.
-type UsageSlot struct {
-	UsageMinute
-	SlotAt int64 `db:"slot_at"`
-	FromMs int64 `db:"from_ms"`
-	ToMs   int64 `db:"to_ms"`
-}
-
-func (q *Queries) usageSlots(ctx context.Context, f SeriesQuery) ([]UsageSlot, error) {
-	where, args, err := f.where()
-	if err != nil {
-		return nil, err
-	}
-	where = strings.ReplaceAll(where, "minute_at", "from_ms")
-	where = strings.ReplaceAll(where, "project_id IS NULL", "project_id = ''")
-	args = append(args, floorSlot(f.From))
-	where += " AND slot_at < $2 AND slot_at >= $" + strconv.Itoa(len(args))
-	return queryAll[UsageSlot](ctx, q.db, `SELECT machine_id,provider,provider_session_id,model,subscription_bucket,
- subscription_id,nullif(lane_id,'') AS lane_id,nullif(generation,0) AS generation,nullif(project_id,'') AS project_id,
- slot_at,from_ms,to_ms,slot_at AS minute_at,'{}' AS detail,`+slotCounters+` FROM usage_slot`+where+` ORDER BY slot_at`, args...)
 }
 
 // legacyDay is immutable coverage, rather than a day in the current display zone.
@@ -247,17 +247,6 @@ func (q *Queries) legacyDays(ctx context.Context) (map[string]legacyDay, error) 
 	return out, nil
 }
 
-func addNullable(a, b *float64) *float64 {
-	if b == nil {
-		return a
-	}
-	v := *b
-	if a != nil {
-		v += *a
-	}
-	return &v
-}
-
 func sortUsageDays(rows []UsageDaily) {
 	sort.Slice(rows, func(i, j int) bool {
 		a, b := rows[i], rows[j]
@@ -278,55 +267,87 @@ func sortUsageDays(rows []UsageDaily) {
 }
 
 func (q *Queries) slotUsageDays(ctx context.Context, f UsageDailyFilter) ([]UsageDaily, error) {
-	settings, err := q.GetSettings(ctx)
-	if err != nil {
+	cte, args, bounds, err := q.slotDayBounds(ctx, f.FromDay, f.ToDay, true)
+	if err != nil || cte == "" {
 		return nil, err
 	}
-	loc := settings.Location()
-	from, to := int64(-62135596800000), int64(253402300799000)
-	if f.FromDay != "" {
-		t, err := time.ParseInLocation(time.DateOnly, f.FromDay, loc)
-		if err != nil {
-			return nil, err
+	where := " WHERE true"
+	if f.MachineID != "" {
+		args = append(args, f.MachineID)
+		where += fmt.Sprintf(" AND s.machine_id=$%d", len(args))
+	}
+	if f.Provider != "" {
+		args = append(args, f.Provider)
+		where += fmt.Sprintf(" AND s.provider=$%d", len(args))
+	}
+	rows, err := queryAll[UsageDaily](ctx, q.db, cte+"SELECT d.day,s.machine_id,s.provider,s.model,'rollup' AS source,NULL AS ccusage_version,0::bigint AS updated_at,"+slotDaySums+
+		",sum(s.cost_usd)::float8 AS cost_estimate_usd"+slotDayJoin+where+" GROUP BY d.day,s.machine_id,s.provider,s.model ORDER BY d.day,s.machine_id,s.provider,s.model", args...)
+	for i := range rows {
+		d := bounds[rows[i].Day]
+		rows[i].TimeZone = d.TimeZone
+		rows[i].FromMs = d.FromMs
+		rows[i].ToMs = d.ToMs
+	}
+	return rows, err
+}
+
+// Frozen calendar helpers for migration 0043. Do not replace these with runtime
+// projections: an upgrade must retain its original date-boundary semantics.
+func migration0043DayStart(at time.Time, loc *time.Location) int64 {
+	local := at.In(loc)
+	return migration0043DateStart(time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC), loc)
+}
+func migration0043DateStart(date time.Time, loc *time.Location) int64 {
+	label := date.UTC().Format(time.DateOnly)
+	lo, hi := date.UnixMilli()-48*time.Hour.Milliseconds(), date.UnixMilli()+48*time.Hour.Milliseconds()
+	for lo < hi {
+		mid := lo + (hi-lo)/2
+		if time.UnixMilli(mid).In(loc).Format(time.DateOnly) < label {
+			lo = mid + 1
+		} else {
+			hi = mid
 		}
-		from = t.UnixMilli()
 	}
-	if f.ToDay != "" {
-		t, err := time.ParseInLocation(time.DateOnly, f.ToDay, loc)
-		if err != nil {
-			return nil, err
-		}
-		to = t.AddDate(0, 0, 1).UnixMilli()
+	return lo
+}
+
+type slotLabels struct {
+	lane, project string
+	generation    int
+}
+
+func labelsForSlot(u UsageMinute) slotLabels {
+	var labels slotLabels
+	if u.LaneID != nil {
+		labels.lane = *u.LaneID
 	}
-	slots, err := q.usageSlots(ctx, SeriesQuery{From: from, To: to, StepMs: StepSlot, MachineID: f.MachineID, Provider: f.Provider})
-	if err != nil {
-		return nil, err
+	if u.ProjectID != nil {
+		labels.project = *u.ProjectID
 	}
-	type key struct{ machine, provider, model, day string }
-	grouped := map[key]*UsageDaily{}
-	for _, u := range slots {
-		if u.FromMs < from || u.FromMs >= to || f.MachineID != "" && f.MachineID != u.MachineID || f.Provider != "" && f.Provider != u.Provider {
-			continue
-		}
-		day := time.UnixMilli(u.FromMs).In(loc).Format(time.DateOnly)
-		k := key{u.MachineID, u.Provider, u.Model, day}
-		r := grouped[k]
-		if r == nil {
-			start, _ := time.ParseInLocation(time.DateOnly, day, loc)
-			r = &UsageDaily{MachineID: u.MachineID, Provider: u.Provider, Model: u.Model, Day: day, Source: SourceRollup,
-				TimeZone: settings.TimeZone, FromMs: start.UnixMilli(), ToMs: start.AddDate(0, 0, 1).UnixMilli()}
-			grouped[k] = r
-		}
-		r.InputTokens += u.InputTokens
-		r.OutputTokens += u.OutputTokens
-		r.CacheReadTokens += u.CacheReadTokens
-		r.CacheCreationTokens += u.CacheCreationTokens
-		r.CostEstimateUSD = addNullable(r.CostEstimateUSD, u.CostUSD)
+	if u.Generation != nil {
+		labels.generation = *u.Generation
 	}
-	out := make([]UsageDaily, 0, len(grouped))
-	for _, r := range grouped {
-		out = append(out, *r)
+	return labels
+}
+
+// A newly learned label moves that minute's old counters to its stored label.
+// Drop a now-empty old key so chart categories and session counts stay stable.
+func (q *Queries) removeEmptyUsageSlot(ctx context.Context, u UsageMinute) error {
+	labels := labelsForSlot(u)
+	where := ""
+	for _, column := range strings.Split(slotCounters, ",") {
+		where += " AND coalesce(" + column + ",0)=0"
 	}
-	sortUsageDays(out)
-	return out, nil
+	_, err := q.exec(ctx, `DELETE FROM usage_slot WHERE machine_id=$1 AND provider=$2 AND provider_session_id=$3 AND model=$4
+ AND subscription_bucket=$5 AND lane_id=$6 AND generation=$7 AND project_id=$8 AND slot_at=$9`+where,
+		u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.SubscriptionBucket, labels.lane, labels.generation, labels.project, floorSlot(u.MinuteAt))
+	return err
+}
+
+func usageUTCDay(at int64) int64 {
+	remainder := at % 86400000
+	if remainder < 0 {
+		remainder += 86400000
+	}
+	return at - remainder
 }

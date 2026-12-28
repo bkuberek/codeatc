@@ -297,7 +297,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 		if _, err := time.LoadLocation(zone); err != nil {
 			return nil, protocol.Invalid("%s is not a time zone this console knows", key)
 		}
-		// ChangeSettings checks it against the database, once, and only when it is a change.
+		// ChangeSettings applies the validated zone and recomputes active schedules.
 		return zone, nil
 	case store.SettingDefaultWorkerCap:
 		n, ok := jsonInt(raw, store.MaxWorkerCap)

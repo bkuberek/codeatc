@@ -504,9 +504,9 @@ SELECT `+sessionUsageCols+` FROM (
 
 // DayStart returns the start of the day of zone (the time_zone setting) that holds t, in epoch milliseconds, which
 // is what "today" means in the console (metrics.md, "Live usage in the console"). A zone that does not load is UTC;
-// a settled zone always loads, because the zone data is embedded (store.go).
+// Go loads host zone data with an embedded fallback (store.go).
 func DayStart(t time.Time, zone string) int64 {
 	loc := LoadZone(zone)
 	local := t.In(loc)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).UnixMilli()
+	return calendarDayStart(time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC), loc)
 }

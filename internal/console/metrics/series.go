@@ -414,7 +414,7 @@ func (m *Module) dailySeries(ctx context.Context, st *store.Store, req seriesReq
 	}
 	loc := settings.Location()
 	rows, err := st.ListUsageDaily(ctx, store.UsageDailyFilter{
-		MachineID: req.filter.MachineID, Provider: req.filter.Provider, Source: store.SourceRollup,
+		MachineID: req.filter.MachineID, Provider: req.filter.Provider,
 		FromDay: time.UnixMilli(req.win.from).In(loc).Format(time.DateOnly), ToDay: time.UnixMilli(req.win.to - 1).In(loc).Format(time.DateOnly),
 	})
 	if err != nil {
@@ -422,7 +422,32 @@ func (m *Module) dailySeries(ctx context.Context, st *store.Store, req seriesReq
 	}
 	builders := map[string]*Series{}
 	cells := map[string]map[int64]float64{}
+	covered := map[string]bool{}
+	firstTelemetry := map[string]*int64{}
 	for _, row := range rows {
+		if row.Source == store.SourceRollup {
+			covered[row.Day+"\x00"+row.MachineID+"\x00"+row.Provider] = true
+		}
+	}
+	for _, row := range rows {
+		if row.Source == store.SourceCcusage && covered[row.Day+"\x00"+row.MachineID+"\x00"+row.Provider] {
+			continue
+		}
+		if row.Source == store.SourceCcusage {
+			key := row.MachineID + "\x00" + row.Provider
+			first, loaded := firstTelemetry[key]
+			if !loaded {
+				var err error
+				first, err = st.UsageTelemetryStart(ctx, row.MachineID, row.Provider)
+				if err != nil {
+					return nil, err
+				}
+				firstTelemetry[key] = first
+			}
+			if first != nil && row.Day >= time.UnixMilli(*first).In(loc).Format(time.DateOnly) {
+				continue
+			}
+		}
 		if req.filter.Model != "" && row.Model != req.filter.Model {
 			continue
 		}

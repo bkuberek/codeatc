@@ -60,8 +60,6 @@ const (
 	CodeCommandUnconfirmed = "command_unconfirmed"
 	CodeFeatureDisabled    = "feature_disabled"
 
-	// Settings (console-api.md, "Settings"): a new time zone once the daily rollup counted days.
-
 	// Proposal 0002 (release A2). Handles (terminal.md, "Session handles").
 	CodeHandleTaken = "handle_taken"
 	// Launch options and resuming (terminal.md, "Launch options" and "Resuming a conversation").

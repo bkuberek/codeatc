@@ -143,6 +143,7 @@ func TestUsageSlotMigrationRecordsPartialFirstSlot(t *testing.T) {
 	f.zone(t, "Asia/Kathmandu")
 	loc, _ := time.LoadLocation("Asia/Kathmandu")
 	start := time.Date(1900, 1, 1, 0, 0, 0, 0, loc)
+	f.clock.Set(start.AddDate(0, 0, 2))
 	// This historical offset includes seconds and does not align with a UTC slot.
 	minute := start.UnixMilli() / 60000 * 60000
 	if minute < start.UnixMilli() {

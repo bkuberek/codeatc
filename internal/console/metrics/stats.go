@@ -508,9 +508,8 @@ type usageRow struct {
 	usage store.StatsUsage
 }
 
-// usageRows reads a panel's usage (metrics.md, "Daily and minute parts"): for 24 hours the minute table in hours;
-// for days the daily table of the scope up to RolledThrough, and the minute table after it in 15-minute buckets,
-// each added to its day of the zone.
+// usageRows reads retained slots in hourly buckets for 24-hour panels, or SQL
+// display-day sums plus original-zone legacy history for daily panels.
 func (m *Module) usageRows(ctx context.Context, st *store.Store, scope store.StatsScope, win statsWindow) ([]usageRow, int64, error) {
 	rolled, err := st.RolledThrough(ctx)
 	if err != nil {

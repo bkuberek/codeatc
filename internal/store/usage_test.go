@@ -452,8 +452,8 @@ func TestRollupUsageDaily(t *testing.T) {
 	}
 
 	n, err := f.RollupUsageDaily(f.ctx)
-	if err != nil || n != 3 {
-		t.Fatalf("RollupUsageDaily = %d, %v, want 3 slots", n, err)
+	if err != nil || n != 0 {
+		t.Fatalf("RollupUsageDaily = %d, %v, want no current slots rebuilt", n, err)
 	}
 	rows, _ := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{Source: store.SourceRollup})
 	if len(rows) != 2 {

@@ -259,20 +259,23 @@ func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
 		u.SubscriptionBucket = *u.SubscriptionID
 	}
 	detail := jsonArg(u.Detail, "{}")
+	delta := u
 	return q.atomic(ctx, func(q *Queries) error {
-		// Postgres tells an insert from an update by the row's xmax. SQLite, whose writes run one at a time, reads
-		// whether the row is there first.
+		if err := q.lockUsageDay(ctx, u.MinuteAt); err != nil {
+			return err
+		}
+		previous, err := queryAll[UsageMinute](ctx, q.db, "SELECT "+usageMinuteCols+" FROM usage_minute WHERE machine_id=$1 AND provider=$2 AND provider_session_id=$3 AND model=$4 AND minute_at=$5 AND subscription_bucket=$6", u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.SubscriptionBucket)
+		if err != nil {
+			return err
+		}
+		// Postgres reports insert/update via xmax; SQLite reuses the previous-row lookup.
 		returning, existed := "(xmax = 0)", false
 		if q.dialect.name == "sqlite" {
 			returning = "true"
-			if err := q.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM usage_minute WHERE machine_id = $1 AND provider = $2
-  AND provider_session_id = $3 AND model = $4 AND minute_at = $5 AND subscription_bucket=$6)`,
-				u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.SubscriptionBucket).Scan(&existed); err != nil {
-				return fmt.Errorf("store: add usage minute: %w", mapErr(err))
-			}
+			existed = len(previous) > 0
 		}
 		var inserted bool
-		err := q.db.QueryRow(ctx, `
+		err = q.db.QueryRow(ctx, `
 INSERT INTO usage_minute (`+usageMinuteCols+`)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20)
 ON CONFLICT (machine_id, provider, provider_session_id, model, minute_at, subscription_bucket) DO UPDATE SET
@@ -289,14 +292,37 @@ ON CONFLICT (machine_id, provider, provider_session_id, model, minute_at, subscr
   active_ms = usage_minute.active_ms + EXCLUDED.active_ms,
   request_count = usage_minute.request_count + EXCLUDED.request_count,
   error_count = usage_minute.error_count + EXCLUDED.error_count
-RETURNING `+returning,
+RETURNING `+returning+`,lane_id,generation,project_id,input_tokens,output_tokens,cache_read_tokens,cache_creation_tokens,reasoning_tokens,cost_usd,active_ms,request_count,error_count`,
 			u.MachineID, u.Provider, u.ProviderSessionID, u.Model, u.MinuteAt, u.LaneID, u.Generation, u.ProjectID,
 			u.InputTokens, u.OutputTokens, u.CacheReadTokens, u.CacheCreationTokens, u.ReasoningTokens, u.CostUSD,
-			u.ActiveMs, u.RequestCount, u.ErrorCount, detail, u.SubscriptionID, u.SubscriptionBucket).Scan(&inserted)
+			u.ActiveMs, u.RequestCount, u.ErrorCount, detail, u.SubscriptionID, u.SubscriptionBucket).Scan(&inserted, &u.LaneID, &u.Generation, &u.ProjectID, &u.InputTokens, &u.OutputTokens, &u.CacheReadTokens, &u.CacheCreationTokens, &u.ReasoningTokens, &u.CostUSD, &u.ActiveMs, &u.RequestCount, &u.ErrorCount)
 		if err != nil {
 			return fmt.Errorf("store: add usage minute: %w", mapErr(err))
 		}
 		inserted = inserted && !existed
+		if len(previous) > 0 && labelsForSlot(previous[0]) == labelsForSlot(u) {
+			delta.LaneID, delta.Generation, delta.ProjectID = u.LaneID, u.Generation, u.ProjectID
+			u = delta
+		} else if len(previous) > 0 {
+			old := previous[0]
+			old.InputTokens = -old.InputTokens
+			old.OutputTokens = -old.OutputTokens
+			old.CacheReadTokens = -old.CacheReadTokens
+			old.CacheCreationTokens = -old.CacheCreationTokens
+			old.ReasoningTokens = -old.ReasoningTokens
+			old.ActiveMs = -old.ActiveMs
+			old.RequestCount = -old.RequestCount
+			old.ErrorCount = -old.ErrorCount
+			if old.CostUSD != nil {
+				old.CostUSD = new(-*old.CostUSD)
+			}
+			if err := q.addUsageSlot(ctx, old); err != nil {
+				return err
+			}
+			if err := q.removeEmptyUsageSlot(ctx, old); err != nil {
+				return err
+			}
+		}
 		if err := q.addUsageSlot(ctx, u); err != nil {
 			return err
 		}
@@ -658,29 +684,47 @@ func (q *Queries) RollupUsageDaily(ctx context.Context) (int64, error) {
 }
 
 func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string, err error) {
-	run := func(q *Queries) error {
-		zone, err = q.storedTimeZone(ctx)
-		if err != nil {
-			return err
-		}
-		cutoff, err := usageMinuteCutoff(q.now(), zone)
-		if err != nil {
-			return err
-		}
-		var migrationCutover *int64
-		if err := q.db.QueryRow(ctx, "SELECT max(cutover_at) FROM usage_slot_cutover").Scan(&migrationCutover); err != nil {
-			return err
-		}
-		if migrationCutover != nil {
-			cutoff = max(cutoff, floorSlot(*migrationCutover)+StepSlot)
-		}
-		rows, err = q.rebuildUsageSlots(ctx, cutoff)
-		if err != nil {
-			return err
-		}
-		_, err = q.exec(ctx, "UPDATE usage_slot_cutover SET rolled_at=$1 WHERE id=1", q.nowMs())
-		return err
+	zone, err = q.storedTimeZone(ctx)
+	if err != nil {
+		return
 	}
-	err = q.atomic(ctx, run)
-	return rows, zone, err
+	cutoff, err := usageMinuteCutoff(q.now(), zone)
+	if err != nil {
+		return
+	}
+	info, err := q.UsageSlotMigration(ctx)
+	if err != nil || info == nil {
+		return
+	}
+	var rolled int64
+	if err = q.db.QueryRow(ctx, "SELECT rolled_at FROM usage_slot_cutover WHERE id=1").Scan(&rolled); err != nil {
+		return
+	}
+	previous, _ := usageMinuteCutoff(time.UnixMilli(rolled), zone)
+	// Never repair the partial migration day or an already expired day.
+	firstCompleteDay := usageUTCDay(info.CutoverAt)
+	if firstCompleteDay < info.CutoverAt {
+		firstCompleteDay += 86400000
+	}
+	previous = max(previous, firstCompleteDay)
+	for day := previous; day < cutoff; day += 86400000 {
+		run := func(tq *Queries) error {
+			if e := tq.lockUsageDay(ctx, day); e != nil {
+				return e
+			}
+			n, e := tq.rebuildUsageSlots(ctx, day, day+86400000)
+			rows += n
+			return e
+		}
+		if q.inScope {
+			err = run(q)
+		} else {
+			err = q.begin.run(ctx, func(c conn) error { return run(q.txQueries(c, nil, 0)) })
+		}
+		if err != nil {
+			return
+		}
+	}
+	_, err = q.exec(ctx, "UPDATE usage_slot_cutover SET rolled_at=$1 WHERE id=1", q.nowMs())
+	return
 }

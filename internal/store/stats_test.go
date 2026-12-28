@@ -264,8 +264,9 @@ func TestStatsUsageQueriesAndTheProjectRollup(t *testing.T) {
 		bySource[d.Day+" "+d.Provider+" "+d.Source] += d.TotalTokens()
 	}
 	if want := map[string]int64{
-		"2026-12-10 claude rollup": 100,
-		"2026-12-11 claude rollup": 600, "2026-12-11 codex rollup": 500,
+		"2026-12-10 claude rollup":  100,
+		"2026-12-10 claude ccusage": 999,
+		"2026-12-11 claude rollup":  600, "2026-12-11 codex rollup": 500,
 	}; !maps.Equal(bySource, want) {
 		t.Errorf("machine days = %v, want %v", bySource, want)
 	}
@@ -294,27 +295,35 @@ func TestStatsUsageQueriesAndTheProjectRollup(t *testing.T) {
 	}
 }
 
-// The two statements of the rollup share one transaction: when the second fails, the first is undone.
-func TestTheRollupWritesBothDailyTablesInOneTransaction(t *testing.T) {
-	f := newFixture(t)
+// A failed expiring-day upsert leaves its slots and retention cursor unchanged.
+func TestExpiringSlotRepairRollsBackRefusedUpsert(t *testing.T) {
+	f := beforeUsageSlots(t)
 	f.zone(t, "Europe/Paris")
-	m := f.machine(t, "alpha")
-	f.statMinute(t, m.ID, store.ProviderClaude, "demo", f.ms(), 10, nil)
+	at := store.DayStart(t0.AddDate(0, 0, -29), "UTC")
+	if err := f.RawExec(f.ctx, `INSERT INTO usage_minute(machine_id,provider,model,minute_at,input_tokens) VALUES('alpha','claude','example',$1,10)`, at); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Migrate(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Set(t0.AddDate(0, 0, 2))
 	url := f.DatabaseURL()
 	if storetest.Backend() == "sqlite" {
-		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_slot BEGIN SELECT RAISE(ABORT, 'refused'); END`)
+		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_slot BEGIN SELECT RAISE(ABORT,'refused'); END`)
 	} else {
 		rawExec(t, url, `CREATE FUNCTION refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'refused'; END $$`)
 		rawExec(t, url, `CREATE TRIGGER refuse BEFORE INSERT ON usage_slot FOR EACH ROW EXECUTE FUNCTION refuse()`)
 	}
 	if _, err := f.RollupUsageDaily(f.ctx); err == nil {
-		t.Fatal("the slot rebuild succeeded with a refused slot row")
+		t.Fatal("expiring-day repair accepted a refused slot")
 	}
-	if rows, _ := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{}); len(rows) != 1 {
-		t.Fatalf("slot rebuild lost original rows: %d", len(rows))
+	rows, err := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{Source: store.SourceRollup})
+	if err != nil || len(rows) != 1 || rows[0].InputTokens != 10 {
+		t.Fatalf("failed repair changed slots: %v,%v", rows, err)
 	}
-	if at, err := f.RolledThrough(f.ctx); err != nil || at != store.DayStart(f.clock.Now(), "Europe/Paris") {
-		t.Fatalf("rolled through after a failed run = %d, %v", at, err)
+	var rolled int64
+	if err := f.RawQueryRow(f.ctx, "SELECT rolled_at FROM usage_slot_cutover WHERE id=1").Scan(&rolled); err != nil || rolled != t0.UnixMilli() {
+		t.Fatalf("failed repair advanced cursor: %d,%v", rolled, err)
 	}
 }
 
@@ -475,7 +484,7 @@ func TestStatsApprovalsRequestsAndSchedules(t *testing.T) {
 // fills the days the minute table holds.
 func TestMigrate0017CreatesTheProjectDays(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0017")
-	s := storetest.OpenUnmigrated(t)
+	s := storetest.OpenUnmigrated(t, store.WithClock(func() time.Time { return time.UnixMilli(120000) }))
 	ctx := context.Background()
 	migrateTo(t, s, 16, "schedules")
 	url := s.DatabaseURL()

@@ -271,10 +271,10 @@ func TestUsageTodaySumsUTCSlotsWithoutDoubleCountingSnapshots(t *testing.T) {
 	snap(third, 1, midnight+60_000, 77, 7, nil)
 
 	for _, u := range []store.UsageMinute{
-		{MachineID: m.ID, Provider: one.Provider, Model: "example", MinuteAt: midnight + 60000, ProjectID: new(p.Slug), LaneID: new(one.LaneID), Generation: new(1), InputTokens: 800, OutputTokens: 80, CostUSD: new(0.8)},
-		{MachineID: m.ID, Provider: one.Provider, Model: "example", MinuteAt: midnight + 7200000, ProjectID: new(p.Slug), LaneID: new(one.LaneID), Generation: new(2), InputTokens: 400, OutputTokens: 40, CostUSD: new(0.4)},
-		{MachineID: m.ID, Provider: third.Provider, Model: "example", MinuteAt: midnight + 60000, LaneID: new(third.LaneID), InputTokens: 77, OutputTokens: 7},
-		{MachineID: m.ID, Provider: two.Provider, Model: "example", MinuteAt: midnight - 60000, LaneID: new(two.LaneID), InputTokens: 9999},
+		{MachineID: m.ID, Provider: one.Provider, ProviderSessionID: one.LaneID, Model: "example", MinuteAt: midnight + 60000, ProjectID: new(p.Slug), LaneID: new(one.LaneID), Generation: new(1), InputTokens: 800, OutputTokens: 80, CostUSD: new(0.8)},
+		{MachineID: m.ID, Provider: one.Provider, ProviderSessionID: one.LaneID, Model: "example", MinuteAt: midnight + 7200000, ProjectID: new(p.Slug), LaneID: new(one.LaneID), Generation: new(2), InputTokens: 400, OutputTokens: 40, CostUSD: new(0.4)},
+		{MachineID: m.ID, Provider: third.Provider, ProviderSessionID: third.LaneID, Model: "example", MinuteAt: midnight + 60000, LaneID: new(third.LaneID), InputTokens: 77, OutputTokens: 7},
+		{MachineID: m.ID, Provider: two.Provider, ProviderSessionID: two.LaneID, Model: "example", MinuteAt: midnight - 60000, LaneID: new(two.LaneID), InputTokens: 9999},
 	} {
 		if err := f.AddUsageMinute(f.ctx, u); err != nil {
 			t.Fatal(err)

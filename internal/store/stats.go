@@ -16,7 +16,7 @@ type statsState struct{ ring *ResourceRing }
 
 func newStatsState() *statsState { return &statsState{ring: newResourceRing()} }
 
-// RolledThrough is the current-zone midnight of the newest slot write, for API compatibility.
+// RolledThrough is the current-zone day start of the newest slot, for API compatibility.
 // Slot-backed reads do not use it to split their data sources.
 func (q *Queries) RolledThrough(ctx context.Context) (int64, error) {
 	var newest *int64
@@ -33,7 +33,7 @@ func (q *Queries) RolledThrough(ctx context.Context) (int64, error) {
 	return DayStart(time.UnixMilli(*newest), settings.TimeZone), nil
 }
 
-const rolledThroughSQL = `SELECT max(updated_at) FROM usage_slot`
+const rolledThroughSQL = `SELECT max(slot_at) FROM usage_slot`
 
 // StatsScope is the scope of a stats panel: a machine, or a project with its ID and its slug, the label its usage
 // carries. Exactly one of MachineID and ProjectID is set.
@@ -122,8 +122,8 @@ const statsMachineDaysSQL = `SELECT 0::bigint AS t, to_char(day, 'YYYY-MM-DD') A
 FROM usage_daily WHERE machine_id = $1 AND day >= $2::date AND day < $3::date
 GROUP BY day, machine_id, provider, source ORDER BY day, provider, source`
 
-// StatsMachineDays is U2: a machine's usage_daily rows of the days [fromDay, toDay), summed over models, per day,
-// provider and source. The caller drops the ccusage rows of a day and provider that has rollup rows.
+// StatsMachineDays is U2: SQL display-day sums of retained slots, legacy days,
+// and ccusage reconciliation rows. The caller prefers rollup per day/provider.
 func (q *Queries) StatsMachineDays(ctx context.Context, machineID, fromDay, toDay string) ([]StatsUsage, error) {
 	out, err := queryAll[StatsUsage](ctx, q.db, statsMachineDaysSQL, machineID, fromDay, toDay)
 	if err != nil {

@@ -185,8 +185,8 @@ func TestRunRetention(t *testing.T) {
 			t.Errorf("deleted from %s = %d, want at least %d", table, got, n)
 		}
 	}
-	if report.ApprovalsExpired != 1 || report.DailyRollupRows != 1 {
-		t.Errorf("report = %+v, want 1 approval expired and 1 retained raw slot rebuilt", report)
+	if report.ApprovalsExpired != 1 || report.DailyRollupRows != 0 {
+		t.Errorf("report = %+v, want 1 approval expired and no current slots rebuilt", report)
 	}
 	if report.Deleted["messages"] < 2 {
 		t.Errorf("deleted messages = %d, want the old settled one and the old session's message", report.Deleted["messages"])
