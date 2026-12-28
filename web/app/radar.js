@@ -820,7 +820,7 @@
     var bg = root.document.createElement('canvas');
     var W = 0, dpr = 1, R = 0, C = 0, T = 0;
     var secs = [], secByKey = {};
-    var blips = [], byId = {}, order = [], drawOrder = [];
+    var blips = [], byId = {}, order = [], drawOrder = [], stations = new Set();
     var labelMetrics = Object.create(null);
     var state = {};
     // places are where each blip sits clear of the others ("A blip", No overlap): {r, a, raw (its own distance then)}, and
@@ -1081,37 +1081,44 @@
     // orbitOf is the distance of a parent's satellites from its centre: 4 px outside its marks.
     function orbitOf(parent, many) { return blipReach(parent, many) + 6.4; }
 
-    function sameItems(a, b) {
-      if (!b || a.length !== b.length) return false;
-      for (var i = 0; i < a.length; i++) {
-        var p = a[i], q = b[i];
-        if (p.id !== q.id || p.r !== q.r || p.a !== q.a || p.lo !== q.lo || p.hi !== q.hi || p.size !== q.size || p.tier !== q.tier) return false;
-      }
+    // sameInputs says whether the placement's inputs are those of the last arrangement.
+    function sameInputs(ids, nums, orbits) {
+      var last = arranged;
+      if (last.R !== R || last.T !== T || last.orbits !== orbits || !last.ids || last.ids.length !== ids.length) return false;
+      for (var i = 0; i < ids.length; i++) if (ids[i] !== last.ids[i]) return false;
+      for (var j = 0; j < nums.length; j++) if (nums[j] !== last.nums[j]) return false;
       return true;
     }
     // arrange works out where each blip sits clear of the others ("A blip", No overlap), at now: when the blips, their
     // distances or the scope's size change, and when a drifting blip has drifted 2 px from the distance it was placed at.
+    // The same blips at the same distances land in the same places, so a redraw that changes none of them keeps them.
     function arrange(now) {
-      places = Object.create(null); satellites = Object.create(null);
-      if (!W || !blips.length) return;
-      var many = blips.length > 300, items = [];
+      if (!W || !blips.length) { places = Object.create(null); satellites = Object.create(null); arranged = {}; return; }
+      var many = blips.length > 300, sats = Object.create(null), ids = [], nums = [];
       blips.forEach(function (b) {
         var anchor = anchorOf(b);
-        if (anchor) (satellites[anchor.id] = satellites[anchor.id] || []).push(b.id);
+        if (anchor) (sats[anchor.id] = sats[anchor.id] || []).push(b.id);
       });
       blips.forEach(function (b) {
         if (anchorOf(b)) return;
         var sec = secByKey[b.sector], pad = Math.min(sec.width * 0.12, 0.22), size = blipReach(b, many);
-        if (satellites[b.id]) size = Math.max(size, orbitOf(b, many) + blipReach({ satellite: true }, many));
-        items.push({ id: b.id, r: target(b, now), a: b.angle, lo: sec.start + pad, hi: sec.start + sec.width - pad, size: size, tier: placeTier(b) });
+        if (sats[b.id]) size = Math.max(size, orbitOf(b, many) + blipReach({ satellite: true }, many));
+        ids.push(b.id);
+        nums.push(target(b, now), b.angle, sec.start + pad, sec.start + sec.width - pad, size, placeTier(b));
       });
-      // The same blips at the same distances land in the same places: a redraw that changes none of them reuses them.
-      var out = arranged.R === R && arranged.T === T && sameItems(items, arranged.items) ? arranged.out : spread(items, { R: R, T: T });
-      arranged = { R: R, T: T, items: items, out: out };
+      var orbits = Object.keys(sats).map(function (parent) { return parent + ':' + sats[parent].sort().join(','); }).sort().join(';');
+      if (sameInputs(ids, nums, orbits)) return;
+      var items = ids.map(function (id, i) {
+        var k = i * 6;
+        return { id: id, r: nums[k], a: nums[k + 1], lo: nums[k + 2], hi: nums[k + 3], size: nums[k + 4], tier: nums[k + 5] };
+      });
+      var out = spread(items, { R: R, T: T });
+      arranged = { R: R, T: T, ids: ids, nums: nums, orbits: orbits };
+      places = Object.create(null); satellites = sats;
       items.forEach(function (it) { places[it.id] = { r: out[it.id].r, a: out[it.id].a, raw: it.r }; });
       Object.keys(satellites).forEach(function (parent) {
-        var ids = satellites[parent].sort(), base = (hash32(ids[0]) / 4294967296) * TAU;
-        ids.forEach(function (id, k) { places[id] = { parent: parent, angle: base + k * TAU / ids.length }; });
+        var list = satellites[parent], base = (hash32(list[0]) / 4294967296) * TAU;
+        list.forEach(function (id, k) { places[id] = { parent: parent, angle: base + k * TAU / list.length }; });
       });
     }
 
@@ -1293,9 +1300,9 @@
         if (!b.label || !state[b.id] || blipKind(b) === 'satellite') return false;
         if (focus && !focus.has(b.id)) return false;
         if ((b.tone === 'done' || b.tone === 'ended') && b.id !== lit) return false;
-        return display.titles || blipKind(b) === 'station';
+        return display.titles || stations.has(b.id);
       }).sort(function (a, b) {
-        var as = blipKind(a) === 'station', bs = blipKind(b) === 'station';
+        var as = stations.has(a.id), bs = stations.has(b.id);
         if (as !== bs) return as ? -1 : 1;
         if (a.id === lit) return -1;
         if (b.id === lit) return 1;
@@ -1737,7 +1744,11 @@
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
       blips.forEach(function (b) { b.angle = angleIn(secByKey[b.sector], b.id); byId[b.id] = b; });
-      drawOrder = blips.slice().sort(function (a, b) { return drawRank(a) - drawRank(b); });
+      // The drawing's order, by rank (drawRank), and the coordinators, which the labels name first.
+      var ranks = [[], [], [], [], [], []];
+      stations = new Set();
+      blips.forEach(function (b) { ranks[drawRank(b)].push(b); if (blipKind(b) === 'station') stations.add(b.id); });
+      drawOrder = Array.prototype.concat.apply([], ranks);
       Object.keys(state).forEach(function (id) { if (!byId[id]) delete state[id]; });
       Object.keys(labelMetrics).forEach(function (id) { if (!byId[id]) delete labelMetrics[id]; });
       // The keyboard's order: sector by sector, clockwise, and outside in within a sector.
