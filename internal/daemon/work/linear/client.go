@@ -48,7 +48,7 @@ func (c *Client) Query(ctx context.Context, query string, vars map[string]any, o
 	if now.Before(c.retryAt) {
 		return &Error{Code: "rate_limited", RetryAt: c.retryAt}
 	}
-	if query != listQuery && query != detailQuery {
+	if query != listQuery && query != detailQuery && query != viewerQuery && query != projectsQuery {
 		return &Error{Code: "invalid"}
 	}
 	if c.Key == nil {

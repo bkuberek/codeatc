@@ -28,26 +28,49 @@ var (
 // Query executes a read through the shared credential-bound API transport, returning data without its envelope.
 type Query func(context.Context, string, map[string]any, any) error
 
-// Config selects the team and optional project, with owner overrides of state names.
+// Config selects a team or projects and optional viewer assignment, with state overrides.
 type Config struct {
-	Team     string
-	Project  string
-	StateMap map[string]string
-	Now      func() time.Time
+	Scope        string
+	Projects     []string
+	AssignedToMe bool
+	Team         string
+	Project      string
+	StateMap     map[string]string
+	Now          func() time.Time
 }
 
-// Reader reads a team. Its transport owns credentials, request deadlines, and rate-limit backoff.
+// Reader reads scoped issues. Its transport owns credentials, deadlines, and rate-limit backoff.
 type Reader struct {
-	query  Query
-	config Config
+	query    Query
+	config   Config
+	projects map[string]string
+	viewer   string
 }
 
 func New(query Query, config Config) (*Reader, error) {
-	if query == nil || !TeamPattern.MatchString(config.Team) || (config.Project != "" && !ProjectPattern.MatchString(config.Project)) {
+	config.Project = strings.ToLower(config.Project)
+	config.Projects = slices.Clone(config.Projects)
+	teamScope := config.Scope == "" && len(config.Projects) == 0
+	if query == nil || (teamScope && config.Team == "") || (config.Team != "" && !TeamPattern.MatchString(config.Team)) {
 		return nil, errors.New("invalid Linear reader configuration")
+	}
+	if (config.Scope != "" && config.Scope != "mine") || len(config.Projects) > 100 || (config.Project != "" && len(config.Projects) > 0) {
+		return nil, errors.New("invalid Linear project scope")
+	}
+	if config.Project != "" && !ProjectPattern.MatchString(config.Project) {
+		return nil, errors.New("invalid Linear project")
 	}
 	if config.Now == nil {
 		config.Now = time.Now
+	}
+	seen := map[string]bool{}
+	for i, id := range config.Projects {
+		id = strings.ToLower(id)
+		if !ProjectPattern.MatchString(id) || seen[id] {
+			return nil, errors.New("invalid Linear project")
+		}
+		seen[id] = true
+		config.Projects[i] = id
 	}
 	config.StateMap = cloneMap(config.StateMap)
 	return &Reader{query: query, config: config}, nil
@@ -74,8 +97,8 @@ type issue struct {
 	Identifier, Title, Description string
 	State                          state
 	Team                           struct{ Key string }
-	Project                        *struct{ ID string }
-	Assignee                       *struct{ Name string }
+	Project                        *struct{ ID, Name string }
+	Assignee                       *struct{ ID, Name string }
 	Priority                       int
 	Parent                         *issueRef
 	Labels                         struct{ Nodes []struct{ Name string } }
@@ -89,8 +112,8 @@ type issue struct {
 	CreatedAt, UpdatedAt, CompletedAt, CanceledAt time.Time
 }
 
-const fields = `identifier title state { name type } team { key } project { id }
-assignee { name } priority parent { identifier }
+const fields = `identifier title state { name type } team { key } project { id name }
+assignee { id name } priority parent { identifier }
 labels(first: 20) { nodes { name } }
 inverseRelations(first: 50) { nodes { type issue { identifier state { name type } } } pageInfo { hasNextPage endCursor } }
 createdAt updatedAt completedAt canceledAt`
@@ -103,6 +126,17 @@ const detailQuery = `query CodeATCLinearIssue($id: String!) { issue(id: $id) { `
 
 // Snapshot reads open issues first, then recently closed issues, up to MaxItems.
 func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
+	scoped, err := r.resolveScope(ctx)
+	if err != nil {
+		return protocol.WorkSnapshot{}, err
+	}
+	if scoped.projects != nil && len(scoped.projects) == 0 {
+		return protocol.NewWorkSnapshot(r.config.Now().UnixMilli(), []protocol.WorkItem{}, 0, nil), nil
+	}
+	return scoped.snapshot(ctx)
+}
+
+func (r *Reader) snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 	items := []protocol.WorkItem{}
 	seen := map[string]bool{}
 	dropped := 0
@@ -147,8 +181,21 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 }
 
 func (r *Reader) filter(closed bool) map[string]any {
-	filter := map[string]any{"team": map[string]any{"key": map[string]any{"eq": r.config.Team}}}
-	if r.config.Project != "" {
+	filter := map[string]any{}
+	if r.projects != nil {
+		ids := make([]string, 0, len(r.projects))
+		for id := range r.projects {
+			ids = append(ids, id)
+		}
+		slices.Sort(ids)
+		filter["project"] = map[string]any{"id": map[string]any{"in": ids}}
+	} else {
+		filter["team"] = map[string]any{"key": map[string]any{"eq": r.config.Team}}
+	}
+	if r.config.AssignedToMe {
+		filter["assignee"] = map[string]any{"id": map[string]any{"eq": r.viewer}}
+	}
+	if r.config.Project != "" && r.projects == nil {
 		filter["project"] = map[string]any{"id": map[string]any{"eq": r.config.Project}}
 	}
 	if !closed {
@@ -212,6 +259,17 @@ func (r *Reader) Item(ctx context.Context, id string) (protocol.WorkItem, error)
 	if !IssuePattern.MatchString(id) {
 		return protocol.WorkItem{}, errors.New("invalid Linear issue identifier")
 	}
+	scoped, err := r.resolveScope(ctx)
+	if err != nil {
+		return protocol.WorkItem{}, err
+	}
+	if scoped.projects != nil && len(scoped.projects) == 0 {
+		return protocol.WorkItem{}, ErrNotFound
+	}
+	return scoped.item(ctx, id)
+}
+
+func (r *Reader) item(ctx context.Context, id string) (protocol.WorkItem, error) {
 	var data struct{ Issue *issue }
 	if err := r.query(ctx, detailQuery, map[string]any{"id": id}, &data); err != nil {
 		return protocol.WorkItem{}, err
@@ -225,13 +283,30 @@ func (r *Reader) Item(ctx context.Context, id string) (protocol.WorkItem, error)
 var ErrNotFound = errors.New("linear issue not found in configured team or project")
 
 func (r *Reader) normalize(node issue, body bool) (protocol.WorkItem, error) {
-	if node.Team.Key != r.config.Team || (r.config.Project != "" && (node.Project == nil || node.Project.ID != r.config.Project)) {
+	if r.projects != nil {
+		if node.Project == nil {
+			return protocol.WorkItem{}, ErrNotFound
+		}
+		if _, ok := r.projects[node.Project.ID]; !ok {
+			return protocol.WorkItem{}, ErrNotFound
+		}
+	} else if node.Team.Key != r.config.Team || (r.config.Project != "" && (node.Project == nil || node.Project.ID != r.config.Project)) {
+		return protocol.WorkItem{}, ErrNotFound
+	}
+	if r.config.AssignedToMe && (node.Assignee == nil || node.Assignee.ID != r.viewer) {
 		return protocol.WorkItem{}, ErrNotFound
 	}
 	if !IssuePattern.MatchString(node.Identifier) || node.State.Type == "" || node.InverseRelations.PageInfo.HasNextPage {
 		return protocol.WorkItem{}, errors.New("incomplete Linear issue response")
 	}
 	item := protocol.WorkItem{ID: node.Identifier, Title: line(node.Title, protocol.MaxWorkTitle), State: r.category(node.State), StateLabel: line(node.State.Name, 128), CreatedAt: millis(node.CreatedAt), UpdatedAt: millis(node.UpdatedAt), ClosedAt: max(millis(node.CompletedAt), millis(node.CanceledAt))}
+	if node.Project != nil {
+		item.ProjectID = node.Project.ID
+		item.ProjectName = line(node.Project.Name, 128)
+		if item.ProjectName == "" && r.projects != nil {
+			item.ProjectName = r.projects[node.Project.ID]
+		}
+	}
 	if node.Priority >= 1 && node.Priority <= 4 {
 		p := node.Priority
 		item.Priority = &p
