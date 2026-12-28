@@ -60,9 +60,6 @@ const (
 	CodeCommandUnconfirmed = "command_unconfirmed"
 	CodeFeatureDisabled    = "feature_disabled"
 
-	// Settings (console-api.md, "Settings"): a new time zone once the daily rollup counted days.
-	CodeDaysCounted = "days_counted"
-
 	// Proposal 0002 (release A2). Handles (terminal.md, "Session handles").
 	CodeHandleTaken = "handle_taken"
 	// Launch options and resuming (terminal.md, "Launch options" and "Resuming a conversation").
@@ -100,8 +97,6 @@ var statuses = map[string]int{
 	CodeInternal:           http.StatusInternalServerError,
 	CodeMachineUnreachable: http.StatusConflict,
 	CodeTooManyRelays:      http.StatusConflict,
-
-	CodeDaysCounted: http.StatusConflict,
 
 	CodeSessionRequired:              http.StatusUnauthorized,
 	CodeForbidden:                    http.StatusForbidden,

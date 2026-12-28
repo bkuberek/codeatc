@@ -157,7 +157,7 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  const host=document.createElement('div'); host.id='radar-overlay-probe';host.style.cssText='position:fixed;top:80px;left:0;width:356px;z-index:20';document.body.appendChild(host);
  const original=CanvasRenderingContext2D.prototype.fillText, draws=window.__overlayDraws=[];
  CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
-   if(/^(sector |corner )/.test(text)){
+   if(/^(sector |corner )/i.test(text)){
      const m=this.measureText(text),transform=this.getTransform(),factor=host.querySelector('.radar-scope').getBoundingClientRect().width/this.canvas.width;
      const points=[[x-m.actualBoundingBoxLeft,y-m.actualBoundingBoxAscent],[x+m.actualBoundingBoxRight,y-m.actualBoundingBoxAscent],[x-m.actualBoundingBoxLeft,y+m.actualBoundingBoxDescent],[x+m.actualBoundingBoxRight,y+m.actualBoundingBoxDescent]].map(([px,py])=>({x:(transform.a*px+transform.c*py+transform.e)*factor,y:(transform.b*px+transform.d*py+transform.f)*factor}));
      draws.push({text,left:Math.min(...points.map(p=>p.x)),right:Math.max(...points.map(p=>p.x)),top:Math.min(...points.map(p=>p.y)),bottom:Math.max(...points.map(p=>p.y))});
@@ -173,7 +173,11 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  probe.attached();
  window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;};return 'ok';
 })()`)
-			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>d.text.startsWith('sector ')).length>=8`)
+			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>/^sector /i.test(d.text)).length>=8`)
+			// The sectors' names are drawn in upper case, whatever case the page gives them.
+			if got := p.read(`JSON.stringify(window.__overlayDraws.filter(d=>/^sector /i.test(d.text) && d.text!==d.text.toUpperCase()).map(d=>d.text))`); got != "[]" {
+				t.Fatal("sector names not in upper case:", got)
+			}
 			if got := p.read(`(() => {
  const host=document.querySelector('#radar-overlay-probe'),scope=host.querySelector('.radar-scope').getBoundingClientRect(),controls=host.querySelector('.radar-actions').getBoundingClientRect();
  return String(window.__overlayDraws.every(d=>d.right<=controls.left-scope.left || d.left>=controls.right-scope.left || d.bottom<=controls.top-scope.top || d.top>=controls.bottom-scope.top));
@@ -272,12 +276,12 @@ func TestRadarOptionsFitTheScreen(t *testing.T) {
 	}
 }
 
-// installRim records the circle of the scope: the radius of its largest ring and its centre, which the rings' layer
-// draws again whenever the circle changes.
+// installRim records the circle of the scope: the radius of its largest full circle, the rim (the runways outside
+// it are arcs), and its centre, which the rings' layer draws again whenever the circle changes.
 const installRim = `(() => {
   const arc = CanvasRenderingContext2D.prototype.arc, clear = CanvasRenderingContext2D.prototype.clearRect;
   CanvasRenderingContext2D.prototype.arc = function (x, y, r, ...rest) {
-    if (x === y && x > 30 && r > 30 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
+    if (x === y && x > 30 && r > 30 && rest[1] - rest[0] >= 6.28 && (!window.__rim || r > window.__rim.r)) window.__rim = { x: x, r: r };
     return arc.call(this, x, y, r, ...rest);
   };
   CanvasRenderingContext2D.prototype.clearRect = function (...args) {

@@ -36,7 +36,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						p.waitFor(`document.querySelector('` + toggle + `')`)
 						p.read(`__browserClick(document.querySelector('` + toggle + `')); 'ok'`)
 						p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.fonts.status==='loaded'`)
-						p.read(`window.__landscapeRim=null; (()=>{const arc=CanvasRenderingContext2D.prototype.arc; CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(x===y && x>100 && r>100 && (!window.__landscapeRim || r>window.__landscapeRim.r))window.__landscapeRim={x,y,r};return arc.call(this,x,y,r,...rest);};})(); 'ok'`)
+						p.read(`window.__landscapeRim=null; (()=>{const arc=CanvasRenderingContext2D.prototype.arc; CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(x===y && x>100 && r>100 && rest[1]-rest[0]>=6.28 && (!window.__landscapeRim || r>window.__landscapeRim.r))window.__landscapeRim={x,y,r};return arc.call(this,x,y,r,...rest);};})(); 'ok'`)
 						if fallback {
 							p.read(`document.querySelector('.radar-frame').requestFullscreen=undefined; 'ok'`)
 						}

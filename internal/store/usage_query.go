@@ -360,25 +360,14 @@ type TodayRow struct {
 	CostUSD             *float64 `db:"cost_usd"`
 }
 
-// UsageToday computes "today" the way metrics.md defines it (Live usage in the console): the sum, over
-// generations, of each counter's latest value minus its last value before the start of the day. A generation
-// that did not report since the start of the day adds nothing. The project is the slug of the registry project.
+// UsageToday sums the numeric UTC slots belonging to today in the display zone.
+// Session snapshots are independent cumulative counters and are never added again.
 func (q *Queries) UsageToday(ctx context.Context, since int64) ([]TodayRow, error) {
-	return queryAll[TodayRow](ctx, q.db, `
-WITH `+q.latestSnapshots("latest", "", false)+`,
-`+q.latestSnapshots("before", "WHERE taken_at < $1", false)+`
-SELECT l.provider, l.machine_id, coalesce(p.slug, '`+UnassignedProject+`') AS project,
-  sum(greatest(l.input_tokens - coalesce(b.input_tokens, 0), 0))::bigint AS input_tokens,
-  sum(greatest(l.output_tokens - coalesce(b.output_tokens, 0), 0))::bigint AS output_tokens,
-  sum(greatest(l.cache_read_tokens - coalesce(b.cache_read_tokens, 0), 0))::bigint AS cache_read_tokens,
-  sum(greatest(l.cache_creation_tokens - coalesce(b.cache_creation_tokens, 0), 0))::bigint AS cache_creation_tokens,
-  sum(greatest(l.reasoning_tokens - coalesce(b.reasoning_tokens, 0), 0))::bigint AS reasoning_tokens,
-  sum(CASE WHEN l.cost_usd IS NULL THEN NULL ELSE greatest(l.cost_usd - coalesce(b.cost_usd, 0), 0) END)::float8 AS cost_usd
-FROM latest l
-LEFT JOIN before b ON b.lane_id = l.lane_id AND b.generation = l.generation
-LEFT JOIN projects p ON p.id = l.project_id
-WHERE l.taken_at >= $1
-GROUP BY 1, 2, 3 ORDER BY 1, 2, 3`, since)
+	return queryAll[TodayRow](ctx, q.db, `SELECT provider,machine_id,coalesce(nullif(project_id,''),'unassigned') AS project,
+ sum(input_tokens)::bigint AS input_tokens,sum(output_tokens)::bigint AS output_tokens,
+ sum(cache_read_tokens)::bigint AS cache_read_tokens,sum(cache_creation_tokens)::bigint AS cache_creation_tokens,
+ sum(reasoning_tokens)::bigint AS reasoning_tokens,sum(cost_usd)::float8 AS cost_usd
+ FROM usage_slot WHERE slot_at >= $3 AND from_ms >= $1 AND from_ms <= $2 GROUP BY 1,2,3 ORDER BY 1,2,3`, since, q.nowMs(), floorSlot(since))
 }
 
 // latestSnapshots is the CTE name: the newest snapshot of each lane and generation in session_usage, of the rows
@@ -515,9 +504,9 @@ SELECT `+sessionUsageCols+` FROM (
 
 // DayStart returns the start of the day of zone (the time_zone setting) that holds t, in epoch milliseconds, which
 // is what "today" means in the console (metrics.md, "Live usage in the console"). A zone that does not load is UTC;
-// a settled zone always loads, because the zone data is embedded (store.go).
+// Go loads host zone data with an embedded fallback (store.go).
 func DayStart(t time.Time, zone string) int64 {
 	loc := LoadZone(zone)
 	local := t.In(loc)
-	return time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc).UnixMilli()
+	return calendarDayStart(time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, time.UTC), loc)
 }

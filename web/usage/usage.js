@@ -478,6 +478,12 @@
       chart(g, { title: 'Tokens by machine', unit: 'tokens', requests: [{ metric: 'tokens', group: 'machine', range: range }] });
       chart(g, { title: 'Estimate by provider', unit: 'usd', estimate: true, requests: [{ metric: 'cost', group: 'provider', range: range }] });
       get('/v1/usage/history', { range: range, provider: state.provider, machine: state.machine }).then(function (h) {
+        var legacy = h.rows.filter(function (r) { return r.legacy; });
+        if (legacy.length) {
+          var old = section('Legacy days');
+          note(old, 'These days keep their original time zone and exact coverage. They are not regrouped when the display zone changes.');
+          old.appendChild(table(null, ['Day', 'Zone', 'From (UTC)', 'To (UTC)', 'Machine', 'Provider', 'Tokens'], legacy.map(function (r) { return [r.day, r.time_zone, new Date(r.from_ms).toISOString(), new Date(r.to_ms).toISOString(), r.machine, providerLabel(r.provider), D.formatNumber(r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_creation_tokens)]; })));
+        }
         var s = section('Rollups against ccusage');
         note(s, 'The daily gap between atcd\'s rollup rows and ccusage\'s. A full day above ' + h.gap_threshold_pct + '% is a receiver or tailing defect, or a machine whose telemetry was off. ' + h.note + '.');
         s.appendChild(table(null, ['Day', 'Provider', 'Rollup tokens', 'ccusage tokens', 'Gap', ''],

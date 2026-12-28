@@ -28,7 +28,8 @@ const blipProbe = `(() => {
   ['clearRect', 'arc', 'fill', 'stroke', 'moveTo', 'lineTo', 'closePath', 'beginPath', 'fillText', 'roundRect'].forEach((k) => orig[k] = proto[k]);
   const fresh = () => ({ fills: [], strokes: [], hexes: [], texts: [], plates: [] });
   const main = (c) => c.canvas.isConnected && !!c.canvas.closest('.radar-scope');
-  // The static layer is a canvas outside the page: the rim is its largest ring round the centre.
+  // The static layer is a canvas outside the page: the rim is its largest full circle round the centre (the runways
+  // outside it are arcs).
   const layer = (c) => !c.canvas.isConnected && c.canvas.width === c.canvas.height;
   let path = [], last = null;
   window.__frame = fresh(); window.__layer = { rim: 0, names: [] };
@@ -40,7 +41,7 @@ const blipProbe = `(() => {
   proto.beginPath = function () { if (main(this)) { path = []; last = null; } return orig.beginPath.apply(this, arguments); };
   proto.arc = function (x, y, r, ...a) {
     if (main(this)) last = { x, y, r };
-    if (layer(this) && Math.abs(x - y) < 1e-9 && r > window.__layer.rim) window.__layer.rim = r;
+    if (layer(this) && Math.abs(x - y) < 1e-9 && Math.abs(a[1] - a[0]) >= 6.28 && r > window.__layer.rim) window.__layer.rim = r;
     return orig.arc.call(this, x, y, r, ...a);
   };
   proto.moveTo = function (x, y) { if (main(this)) path = [[x, y]]; return orig.moveTo.apply(this, arguments); };

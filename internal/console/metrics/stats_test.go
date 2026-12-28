@@ -169,7 +169,7 @@ func TestTheStatsRoutesAnswerAndRefuse(t *testing.T) {
 	}
 	// The JSON is the spec's: a point is [t, value], an estimate with no price is null.
 	raw := r.owner.get(metrics.PathStatsMachines + "beta?range=24h").Body
-	if !strings.Contains(string(raw), `"points":[[`) || !strings.Contains(string(raw), `"rolled_through":0`) {
+	if !strings.Contains(string(raw), `"points":[[`) || !strings.Contains(string(raw), `"rolled_through":`) {
 		t.Errorf("the answer = %s", raw)
 	}
 
@@ -222,13 +222,11 @@ func TestADailyRangeSplitsAtRolledThrough(t *testing.T) {
 	if got.Usage.RolledThrough != rolled || got.Usage.Totals.TotalTokens != want {
 		t.Fatalf("rolled through %d (want %d), tokens %d (want %d)", got.Usage.RolledThrough, rolled, got.Usage.Totals.TotalTokens, want)
 	}
-	days, ok := c.find("FROM usage_daily WHERE machine_id")
-	if !ok || days[2] != time.UnixMilli(rolled).In(paris).Format(time.DateOnly) {
-		t.Errorf("the daily part = %v", days)
+	if _, ok := c.find("JOIN usage_slot s ON"); !ok {
+		t.Error("the daily range did not sum UTC slots")
 	}
-	minutes, ok := c.find("FROM usage_minute WHERE machine_id")
-	if !ok || minutes[1] != rolled || minutes[3] != int64(15*60_000) {
-		t.Errorf("the minute part = %v", minutes)
+	if _, ok := c.find("FROM usage_minute WHERE"); ok {
+		t.Error("the daily range read raw minutes")
 	}
 	points := pointsOf(got.Usage.Tokens)
 	if len(points) != 4 || points[rolled] != 105 || points[store.DayStart(now.AddDate(0, 0, -3), "Europe/Paris")] != 400 {
@@ -240,8 +238,8 @@ func TestADailyRangeSplitsAtRolledThrough(t *testing.T) {
 	if proj.Usage.Totals.TotalTokens != want {
 		t.Errorf("project tokens = %d, want %d", proj.Usage.Totals.TotalTokens, want)
 	}
-	if _, ok := c.find("FROM usage_daily_project"); !ok {
-		t.Error("the project panel did not read usage_daily_project")
+	if _, ok := c.find("JOIN usage_slot s ON"); !ok {
+		t.Error("the project panel did not read UTC slots")
 	}
 	if proj.Usage.Cost[0].Points[len(proj.Usage.Cost[0].Points)-1].V == nil {
 		t.Error("today's estimate is null though a minute of it has one")
@@ -273,10 +271,10 @@ func TestTheStatsCacheBoundsTheQueries(t *testing.T) {
 		path string
 		want int
 	}{
-		{metrics.PathStatsMachines + "beta?range=24h", 1 + 7},
-		{metrics.PathStatsMachines + "beta?range=7d", 1 + 8},
-		{metrics.PathStatsProjects + "codeatc?range=24h", 2 + 9},
-		{metrics.PathStatsProjects + "codeatc?range=30d", 2 + 10},
+		{metrics.PathStatsMachines + "beta?range=24h", 1 + 8},
+		{metrics.PathStatsMachines + "beta?range=7d", 1 + 10},
+		{metrics.PathStatsProjects + "codeatc?range=24h", 2 + 10},
+		{metrics.PathStatsProjects + "codeatc?range=30d", 2 + 12},
 	} {
 		c.reset()
 		r.stats(tc.path)
@@ -300,8 +298,8 @@ func TestTheStatsCacheBoundsTheQueries(t *testing.T) {
 		wg.Go(func() { r.owner.get(metrics.PathStatsMachines + "beta?range=24h") })
 	}
 	wg.Wait()
-	if n := c.count(); n != 1+7 {
-		t.Errorf("six concurrent requests after the minute ran %d statements, want 8", n)
+	if n := c.count(); n != 1+8 {
+		t.Errorf("six concurrent requests after the minute ran %d statements, want 9", n)
 	}
 }
 

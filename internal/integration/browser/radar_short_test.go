@@ -71,7 +71,7 @@ func TestRadarShortLandscape(t *testing.T) {
 					if page == "sessions" {
 						named = `Array.from(window.__shortDraws.values()).flat().some(d=>d.text.startsWith('alpha-co'))`
 					}
-					p.waitFor(named + ` && Array.from(window.__shortDraws.values()).flat().some(d=>d.text.includes('sector'))`)
+					p.waitFor(named + ` && Array.from(window.__shortDraws.values()).flat().some(d=>/^(ALPHA|BETA|GAMMA|DELTA)/.test(d.text))`)
 					if got := p.read(`JSON.stringify(Array.from(window.__shortDraws.values()).flat().filter(d=>!d.inside))`); got != "[]" {
 						t.Fatal("canvas labels outside plot:", got)
 					}

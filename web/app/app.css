@@ -1319,6 +1319,7 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .radar-conversation-hint { margin: 0; }
 
 .conv { display: grid; gap: 8px; min-width: 0; }
+.conv-content:not([hidden]) { display: grid; gap: 8px; min-width: 0; }
 .conv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
 .radar-panel .conv-head h2 { margin: 0; }
 .conv-inbox { font-size: 13px; }

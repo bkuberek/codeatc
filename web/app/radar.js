@@ -218,6 +218,29 @@
       description: machine.name + ': ' + workers + '/' + cap + ' workers' + (reasons.length ? ' — ' + reasons.join(', ') : ' — available') };
   }
 
+  // sectorNames are the forms a sector's name takes on the rim, longest first; the scope draws the first that fits its
+  // sector: the units in words, then the runway as a fraction of workers, then the bare counts. count is the sessions in
+  // the sector (left out when none), runway the machine's (machineRunway), if any.
+  function sectorNames(name, count, runway) {
+    var sessions = count ? count + (count === 1 ? ' session' : ' sessions') : '';
+    var forms = [
+      [name, sessions, runway ? runway.workers + ' of ' + runway.cap + ' workers' : ''],
+      [name, sessions, runway ? runway.workers + '/' + runway.cap + ' workers' : ''],
+      [name, count ? String(count) : '', runway ? runway.workers + '/' + runway.cap : ''],
+    ].map(function (parts) { return parts.filter(Boolean).join(' · '); });
+    return forms.filter(function (form, i) { return forms.indexOf(form) === i; });
+  }
+
+  // SWEEP_TAIL is how far behind the sweep's line, in radians, its light on a blip lasts.
+  var SWEEP_TAIL = 2.4;
+
+  // sweepLight is the sweep's light on a blip at an angle: 1 under the line, fading to 0 SWEEP_TAIL behind it. It only
+  // ever adds a halo; a blip's own opacity never depends on where the sweep is.
+  function sweepLight(sweep, angle) {
+    var behind = ((sweep - angle) % TAU + TAU) % TAU;
+    return Math.max(0, 1 - behind / SWEEP_TAIL);
+  }
+
   // layoutHeight is the height the frame lays out against. While the owner types in a text field of the panel the
   // height of the viewport shrinks (a phone's keyboard), and the layout would flip between beneath, beside and drawer;
   // so while a field has the focus and the width is the one of the last layout, a shorter viewport leaves that layout's
@@ -288,12 +311,12 @@
   }
 
   // drawBlip draws one blip at (x, y). env: {col (the tones' colours), now, moving (animation is on), many (a crowded
-  // scope), alpha (its opacity now), glow (the sweep's light on it), lit (selected or hovered), marked (chosen, or a
-  // recipient of the open composer)}. It answers the radius its marks reach, for the labels. It sets each style it uses
-  // and leaves the opacity and colours as it last set them, without a save and restore per blip.
+  // scope), alpha (its opacity now), lit (selected or hovered), marked (chosen, or a recipient of the open composer)}.
+  // It answers the radius its marks reach, for the labels. It sets each style it uses and leaves the opacity and colours
+  // as it last set them, without a save and restore per blip.
   function drawBlip(g, b, x, y, env) {
     var col = env.col, kind = blipKind(b), s = blipSize(b, env.many), c = col[b.tone] || col.idle;
-    var alpha = env.alpha, lit = alpha * (env.glow === undefined ? 1 : env.glow), now = env.now || 0;
+    var alpha = env.alpha, lit = alpha, now = env.now || 0;
     var seed = (hash32(b.id) % 1000) / 1000;
     var ringColor = b.ring || '';
     var station = kind === 'station';
@@ -409,7 +432,7 @@
     g.fillStyle = '#070b14';
     g.beginPath(); if (g.roundRect) g.roundRect(0, 0, size, size, size / 4); else g.rect(0, 0, size, size); g.fill();
     var faint = b.tone === 'done' || b.tone === 'ended' || b.tone === 'faint';
-    drawBlip(g, b, size / 2, size / 2, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1, glow: 1 });
+    drawBlip(g, b, size / 2, size / 2, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1 });
     return c;
   }
 
@@ -514,6 +537,16 @@
   // --- the scope ---
 
   var TONE_VAR = { ok: '--radar-400', warn: '--beacon-400', bad: '--red-400', info: '--sky-400', idle: '--ink-300', done: '--radar-400', ended: '--ink-400', faint: '--ink-400' };
+  // RUNWAY_GAP is how far outside the rim a machine's runway runs.
+  var RUNWAY_GAP = 4;
+  // SCOPE_LINES are the scope's lines in Ink 300 over the Night screen (the same in both themes), as an opacity each, in
+  // a hierarchy: hairline spokes, dotted range rings, the solid idle ring, then the rim, which is the strongest; ticks in
+  // three weights at 5°, 10° and 30°; and each runway's track. The rim, the 30° ticks and a runway's track are at least
+  // 3:1 against Night, as a graphic that carries meaning must be (radar.test.js measures them).
+  var SCOPE_INK = [141, 155, 184];
+  var SCOPE_LINES = { spoke: 0.22, dotted: 0.35, idle: 0.45, rim: 0.65, track: 0.6,
+    ticks: [{ every: 30, length: 6, width: 1.5, alpha: 0.65 }, { every: 10, length: 3.5, width: 1, alpha: 0.45 }, { every: 5, length: 1.75, width: 0.75, alpha: 0.3 }] };
+  function scopeInk(alpha) { return 'rgba(' + SCOPE_INK.join(',') + ',' + alpha + ')'; }
   var LABEL_ORDER = { bad: 0, warn: 1, ok: 2, info: 3, idle: 4, done: 5, faint: 6, ended: 7 };
 
   function cssVar(name, fallback) {
@@ -804,7 +837,7 @@
 
     function readColours() {
       Object.keys(TONE_VAR).forEach(function (k) { col[k] = cssVar(TONE_VAR[k], '#8d9bb8'); });
-      col.ring = '#1d2a44'; col.ring2 = '#26344f'; col.label = cssVar('--ink-300', '#8d9bb8'); col.text = '#e8edf7';
+      col.label = cssVar('--ink-300', '#8d9bb8'); col.text = '#e8edf7';
       col.tower = cssVar('--beacon-400', '#ffb547'); col.sweep = cssVar('--radar-400', '#4de3c1');
     }
 
@@ -914,76 +947,114 @@
       return true;
     }
 
-    // drawStatic draws what does not move into bg: the rings, the bearing ticks, the sectors and their names.
+    // drawStatic draws what does not move into bg: the screen, the sectors as alternating bands split by hairline spokes,
+    // the three range rings (the inner ring and the outer ring dotted, the idle ring solid), the rim and its bearing
+    // ticks, the runways (each machine's workers against its cap, an arc just outside the rim) and the sectors' names.
     function drawStatic() {
       var g = bg.getContext('2d');
       g.setTransform(dpr, 0, 0, dpr, 0, 0);
       g.clearRect(0, 0, W, W);
-      var grad = g.createRadialGradient(C, C, 0, C, C, R + 20);
-      grad.addColorStop(0, '#0d1a2b'); grad.addColorStop(1, '#070b14');
+      var grad = g.createRadialGradient(C, C, 0, C, C, R);
+      grad.addColorStop(0, '#0f1d31'); grad.addColorStop(0.7, '#0a1322'); grad.addColorStop(1, '#070b14');
       g.fillStyle = grad; g.beginPath(); g.arc(C, C, R, 0, TAU); g.fill();
-      g.lineWidth = 1;
-      [RING.inner, RING.idle - 0.1, 0.75, 1].forEach(function (r, i) {
-        g.strokeStyle = i === 3 ? col.ring2 : col.ring;
-        g.beginPath(); g.arc(C, C, px(r), 0, TAU); g.stroke();
-      });
-      g.strokeStyle = col.ring;
-      for (var d = 0; d < 360; d += 10) {
-        var a = d * Math.PI / 180, l = d % 30 === 0 ? 7 : 3.5;
-        g.beginPath(); g.moveTo(C + Math.cos(a) * R, C + Math.sin(a) * R);
-        g.lineTo(C + Math.cos(a) * (R - l), C + Math.sin(a) * (R - l)); g.stroke();
-      }
       if (secs.length > 1) {
-        g.setLineDash([2, 5]); g.strokeStyle = col.ring2;
+        g.fillStyle = 'rgba(122,162,255,.035)';
+        secs.forEach(function (s, i) {
+          if (i % 2) return;
+          g.beginPath(); g.moveTo(C, C); g.arc(C, C, R, s.start, s.start + s.width); g.closePath(); g.fill();
+        });
+        g.strokeStyle = scopeInk(SCOPE_LINES.spoke); g.lineWidth = 1;
         secs.forEach(function (s) {
           g.beginPath(); g.moveTo(C + Math.cos(s.start) * T, C + Math.sin(s.start) * T);
           g.lineTo(C + Math.cos(s.start) * R, C + Math.sin(s.start) * R); g.stroke();
         });
-        g.setLineDash([]);
       }
+      g.lineWidth = 1;
+      [RING.inner, RING.idle, RING.outer].forEach(function (r) {
+        g.strokeStyle = scopeInk(r === RING.idle ? SCOPE_LINES.idle : SCOPE_LINES.dotted);
+        g.setLineDash(r === RING.idle ? [] : [2, 4]);
+        g.beginPath(); g.arc(C, C, px(r), 0, TAU); g.stroke();
+      });
+      g.setLineDash([]);
+      g.strokeStyle = scopeInk(SCOPE_LINES.rim); g.lineWidth = 1.25;
+      g.beginPath(); g.arc(C, C, R, 0, TAU); g.stroke();
+      for (var d = 0; d < 360; d += 5) {
+        var tick = SCOPE_LINES.ticks.find(function (t) { return d % t.every === 0; }), a = d * Math.PI / 180;
+        g.strokeStyle = scopeInk(tick.alpha); g.lineWidth = tick.width;
+        g.beginPath(); g.moveTo(C + Math.cos(a) * R, C + Math.sin(a) * R);
+        g.lineTo(C + Math.cos(a) * (R - tick.length), C + Math.sin(a) * (R - tick.length)); g.stroke();
+      }
+      g.lineWidth = 1;
+      g.lineCap = 'round'; g.lineWidth = 3;
       secs.forEach(function (sector) {
         if (!sector.runway) return;
-        var runway = sector.runway, pad = Math.min(0.06, sector.width / 8);
-        var start = sector.start + pad, end = sector.start + sector.width - pad;
-        g.lineWidth = 4; g.strokeStyle = col.ring2;
-        g.beginPath(); g.arc(C, C, R - 10, start, end); g.stroke();
-        g.strokeStyle = runway.blocked ? col.bad : col.ok;
-        g.beginPath(); g.arc(C, C, R - 10, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
-        g.lineWidth = 1;
+        var runway = sector.runway, pad = Math.min(0.05, sector.width / 10);
+        var start = sector.start + pad, end = sector.start + sector.width - pad, r = R + RUNWAY_GAP;
+        g.globalAlpha = 1; g.strokeStyle = scopeInk(SCOPE_LINES.track);
+        g.beginPath(); g.arc(C, C, r, start, end); g.stroke();
+        g.strokeStyle = runway.blocked ? col.bad : col.ok; g.globalAlpha = 0.85;
+        g.beginPath(); g.arc(C, C, r, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
       });
-      // Each sector's name sits outside the ring at its middle, along the ring as a bearing is, so that a long name
-      // takes no more room at the sides than at the top; names in the lower half turn to read left to right.
-      g.font = '500 ' + (W < 420 ? 9.5 : 11) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
+      g.globalAlpha = 1; g.lineCap = 'butt'; g.lineWidth = 1;
+      // Each sector's name sits outside the runway at its middle, along the ring as a bearing is, so that a long name
+      // takes no more room at the sides than at the top; names in the lower half turn to read left to right. A name
+      // takes the longest of its forms that fits its sector, keeps clear of the controls and stays inside the square;
+      // the shortest form is cut with an ellipsis until it does. A name is never pushed inwards onto the runway.
+      g.font = '600 ' + (W < 420 ? 9 : 10.5) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
+      var spaced = 'letterSpacing' in g;
+      if (spaced) g.letterSpacing = W < 420 ? '0.5px' : '1px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
-      (display.sectors ? secs : []).forEach(function (s) {
-        var at = R + (W < 420 ? 10 : 13);
-        var name = s.name || String(s.key);
-        var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
-        while (name.length > 3 && g.measureText(name).width > room) name = name.slice(0, -2) + '…';
-        var angle = s.mid, turn, labelBox;
-        var textWidth = g.measureText(name).width + (s.color ? 14 : 0), textHeight = W < 420 ? 12 : 14;
+      var textHeight = W < 420 ? 12 : 14, at = R + (W < 420 ? 13 : 16);
+      function inside(box) { return box.x >= 1 && box.y >= 1 && box.x + box.w <= W - 1 && box.y + box.h <= W - 1; }
+      // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until it is
+      // clear of the controls. When no place is clear it answers null, or with anywhere the last place it tried, moved
+      // under the controls.
+      function placeName(s, name, anywhere) {
+        var textWidth = g.measureText(name).width + (s.color ? 14 : 0), box, turn;
         for (var attempt = 0; attempt <= 8; attempt++) {
-          angle = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
+          var angle = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
           turn = angle + Math.PI / 2;
           if (Math.sin(angle) > 0.01) turn -= Math.PI;
           var rw = Math.abs(Math.cos(turn)) * textWidth + Math.abs(Math.sin(turn)) * textHeight;
           var rh = Math.abs(Math.sin(turn)) * textWidth + Math.abs(Math.cos(turn)) * textHeight;
-          labelBox = { x: C + Math.cos(angle) * at - rw / 2, y: C + Math.sin(angle) * at - rh / 2, w: rw, h: rh };
-          if (!overlapsControls(labelBox)) break;
+          box = { x: C + Math.cos(angle) * at - rw / 2, y: C + Math.sin(angle) * at - rh / 2, w: rw, h: rh };
+          if (!overlapsControls(box)) return { name: name, box: box, turn: turn };
         }
-        if (overlapsControls(labelBox)) labelBox.y = controlsBottom() + 4;
-        labelBox.x = Math.max(4, Math.min(W - labelBox.w - 4, labelBox.x));
-        labelBox.y = Math.max(4, Math.min(W - labelBox.h - 4, labelBox.y));
+        if (!anywhere) return null;
+        box.y = controlsBottom() + 4;
+        return { name: name, box: box, turn: turn };
+      }
+      (display.sectors ? secs : []).forEach(function (s) {
+        var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
+        var forms = (s.names && s.names.length ? s.names : [s.name || String(s.key)]).map(function (n) { return String(n).toUpperCase(); });
+        var placed = null;
+        for (var i = 0; i < forms.length && !placed; i++) {
+          if (g.measureText(forms[i]).width > room) continue;
+          var p = placeName(s, forms[i]);
+          if (p && inside(p.box)) placed = p;
+        }
+        if (!placed) {
+          var name = forms[forms.length - 1];
+          for (;;) {
+            placed = placeName(s, name, true);
+            if (name.length <= 3 || (g.measureText(name).width <= room && inside(placed.box))) break;
+            name = name.slice(0, -2) + '…';
+          }
+        }
+        var labelBox = placed.box;
+        labelBox.x = Math.max(1, Math.min(W - labelBox.w - 1, labelBox.x));
+        labelBox.y = Math.max(1, Math.min(W - labelBox.h - 1, labelBox.y));
         g.save();
         g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
-        g.rotate(turn);
+        g.rotate(placed.turn);
         if (s.color) {
-          g.fillStyle = s.color; g.beginPath(); g.arc(-g.measureText(name).width / 2 - 7, 0, 3, 0, TAU); g.fill();
+          g.fillStyle = s.color; g.beginPath(); g.arc(-g.measureText(placed.name).width / 2 - 7, 0, 3, 0, TAU); g.fill();
           g.fillStyle = col.label;
         }
-        g.fillText(name, 0, 0);
+        g.fillText(placed.name, 0, 0);
         g.restore();
       });
+      if (spaced) g.letterSpacing = '0px';
     }
 
     // --- motion ---
@@ -1104,18 +1175,20 @@
         var trail = 1.1;
         var g = ctx.createConicGradient(sweep - trail, C, C);
         g.addColorStop(0, 'rgba(77,227,193,0)');
-        g.addColorStop(trail / TAU, handsOff ? 'rgba(255,107,107,.2)' : 'rgba(77,227,193,.2)');
+        g.addColorStop(trail / TAU, handsOff ? 'rgba(255,107,107,.16)' : 'rgba(77,227,193,.13)');
         g.addColorStop(trail / TAU + 0.0001, 'rgba(77,227,193,0)');
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.moveTo(C, C); ctx.arc(C, C, R, sweep - trail, sweep); ctx.closePath(); ctx.fill();
-        ctx.strokeStyle = handsOff ? col.bad : col.sweep; ctx.globalAlpha = 0.8; ctx.lineWidth = 1.5;
+        ctx.strokeStyle = handsOff ? col.bad : col.sweep; ctx.globalAlpha = 0.7; ctx.lineWidth = 1.25;
         ctx.beginPath(); ctx.moveTo(C, C); ctx.lineTo(C + Math.cos(sweep) * R, C + Math.sin(sweep) * R); ctx.stroke();
         ctx.globalAlpha = 1;
       }
-      // the tower
-      ctx.fillStyle = col.tower; ctx.beginPath(); ctx.arc(C, C, 4, 0, TAU); ctx.fill();
-      ctx.strokeStyle = col.tower; ctx.globalAlpha = 0.35; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(C, C, T, 0, TAU); ctx.stroke();
-      ctx.globalAlpha = 1;
+      // The tower, the console, at the centre: a Beacon light in a faint ring, red while hands-off holds the fleet.
+      var tower = handsOff ? col.bad : col.tower;
+      ctx.strokeStyle = tower; ctx.globalAlpha = 0.3; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(C, C, T, 0, TAU); ctx.stroke();
+      ctx.globalAlpha = 0.18; ctx.fillStyle = tower; ctx.beginPath(); ctx.arc(C, C, 8, 0, TAU); ctx.fill();
+      ctx.globalAlpha = 1; ctx.beginPath(); ctx.arc(C, C, 3.5, 0, TAU); ctx.fill();
+      ctx.fillStyle = '#070b14'; ctx.beginPath(); ctx.arc(C, C, 1.25, 0, TAU); ctx.fill();
 
       var many = blips.length > 300;
       var lit = activeId();
@@ -1123,12 +1196,10 @@
       var focus = focusSet(lit), lightCountNow = focus ? focus.size - 1 : 0;
       if (lightCountNow !== lightCount) { lightCount = lightCountNow; box.dataset.teamLight = String(lightCount); }
       drawConnections(now, lit);
+      if (sweeping && !many) drawSweepLight(sweep, focus);
       drawOrder.forEach(function (b) {
         var st = state[b.id];
         if (!st) return;
-        var a = Math.atan2(st.y - C, st.x - C);
-        var behind = ((sweep - a) % TAU + TAU) % TAU;
-        var glow = sweeping ? 0.72 + 0.28 * Math.max(0, 1 - behind / 2.4) : 1;
         var dim = focus && !focus.has(b.id) ? 0.2 : 1;
         var place = places[b.id], parent = place && place.parent && state[place.parent];
         if (parent) {
@@ -1137,11 +1208,26 @@
           var len = Math.hypot(st.x - parent.x, st.y - parent.y) || 1, from = Math.max(0, len - 6.4);
           ctx.beginPath(); ctx.moveTo(parent.x + (st.x - parent.x) * from / len, parent.y + (st.y - parent.y) * from / len); ctx.lineTo(st.x, st.y); ctx.stroke();
         }
-        st.reach = drawBlip(ctx, b, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim, glow: glow,
+        st.reach = drawBlip(ctx, b, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
           lit: b.id === lit, marked: chosen.has(b.id) || previewed.has(b.id) });
       });
       ctx.globalAlpha = 1;
       drawLabels(lit, focus);
+    }
+
+    // drawSweepLight is the sweep's light: a soft halo in each blip's colour under the blips it has just passed, under
+    // the blips themselves so that it brightens them without covering them or dimming the rest. A team's light (focus)
+    // dims the halos of the blips outside it with them.
+    function drawSweepLight(sweep, focus) {
+      blips.forEach(function (b) {
+        var st = state[b.id];
+        if (!st) return;
+        var light = sweepLight(sweep, Math.atan2(st.y - C, st.x - C));
+        if (light <= 0) return;
+        ctx.globalAlpha = st.al * 0.3 * light * (focus && !focus.has(b.id) ? 0.2 : 1); ctx.fillStyle = col[b.tone] || col.idle;
+        ctx.beginPath(); ctx.arc(st.x, st.y, blipSize(b, false) + 4, 0, TAU); ctx.fill();
+      });
+      ctx.globalAlpha = 1;
     }
 
     function drawConnections(now, selected) {
@@ -1398,7 +1484,7 @@
       if (pin !== convFor) {
         if (conv) conv.stop();
         conv = null; convFor = pin; U.clear(convSlot); convHint = null;
-        if (pin) { conv = command.conversation(b, { onNavigate: leaveFull }); convSlot.appendChild(conv.node); }
+        if (pin) { conv = command.conversation(b, { onNavigate: leaveFull, newestFirst: true, disclosureKey: "radar-conversation-collapsed" }); convSlot.appendChild(conv.node); }
       }
       if (!pin && b && !composing) {
         if (!convHint) { U.clear(convSlot); convHint = h('p', { class: 'note radar-conversation-hint', text: 'Click to pin this session and see its conversation.' }); convSlot.appendChild(convHint); }
@@ -1645,8 +1731,8 @@
       dataNow = Date.now();
       var keyed = {};
       var newSecs = sectors(sectorList.map(function (s) { return s.key; }));
-      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.color = sectorList[i].color; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
-      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.runway, s.color]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.runway, s.color]; }));
+      newSecs.forEach(function (s, i) { s.name = sectorList[i].name; s.names = sectorList[i].names; s.color = sectorList[i].color; s.count = sectorList[i].count; s.runway = sectorList[i].runway; s.description = sectorList[i].description; keyed[s.key] = s; });
+      var changedSecs = JSON.stringify(newSecs.map(function (s) { return [s.key, s.name, s.names, s.runway, s.color]; })) !== JSON.stringify(secs.map(function (s) { return [s.key, s.name, s.names, s.runway, s.color]; }));
       secs = newSecs; secByKey = keyed;
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
@@ -1757,7 +1843,7 @@
   }
 
   var Radar = {
-    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
+    roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };

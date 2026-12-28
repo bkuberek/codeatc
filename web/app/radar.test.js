@@ -371,3 +371,46 @@ test('a blip that moves where nobody is moves nobody else', () => {
   const before = R.spread(items.concat([far]), GEO), after = R.spread(items.concat([Object.assign({}, far, { r: 0.75 })]), GEO);
   items.forEach((it) => assert.deepStrictEqual(after[it.id], before[it.id], it.id + ' moved'));
 });
+
+test('sector names offer their units in words first, then a fraction of workers, then the bare counts', () => {
+  const runway = { workers: 2, cap: 6 };
+  assert.deepStrictEqual(R.sectorNames('alpha', 3, runway), ['alpha · 3 sessions · 2 of 6 workers', 'alpha · 3 sessions · 2/6 workers', 'alpha · 3 · 2/6']);
+  assert.deepStrictEqual(R.sectorNames('alpha', 1, { workers: 0, cap: 1 }), ['alpha · 1 session · 0 of 1 workers', 'alpha · 1 session · 0/1 workers', 'alpha · 1 · 0/1']);
+  assert.deepStrictEqual(R.sectorNames('beta', 0, runway), ['beta · 2 of 6 workers', 'beta · 2/6 workers', 'beta · 2/6'], 'a machine with no session leaves out its count');
+  assert.deepStrictEqual(R.sectorNames('example', 4, null), ['example · 4 sessions', 'example · 4'], 'a project has no runway, and equal forms are given once');
+  assert.deepStrictEqual(R.sectorNames('beta', 0, null), ['beta']);
+});
+
+test('the sweep lights what it has just passed and never what is ahead of it', () => {
+  const sweep = 1;
+  assert.strictEqual(R.sweepLight(sweep, sweep), 1);
+  assert.ok(Math.abs(R.sweepLight(sweep, sweep - R.SWEEP_TAIL / 2) - 0.5) < 1e-9);
+  assert.strictEqual(R.sweepLight(sweep, sweep - R.SWEEP_TAIL), 0);
+  assert.strictEqual(R.sweepLight(sweep, sweep + 0.01), 0, 'just ahead of the line is a whole turn behind it');
+  assert.strictEqual(R.sweepLight(sweep + 2 * Math.PI, sweep), 1, 'the angle wraps');
+  for (let a = -7; a < 7; a += 0.1) {
+    const light = R.sweepLight(sweep, a);
+    assert.ok(light >= 0 && light <= 1);
+  }
+});
+
+test('the scope keeps its lines in a hierarchy, with the rim, the 30° ticks and runway tracks at 3:1 on Night', () => {
+  const luminance = (c) => 0.2126 * channel(c[0]) + 0.7152 * channel(c[1]) + 0.0722 * channel(c[2]);
+  function channel(v) { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }
+  const contrast = (a, b) => { const x = luminance(a), y = luminance(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
+  // The screen is Night at the rim and a lighter blue at the centre; a line must hold on both.
+  const screens = [[7, 11, 20], [15, 29, 49]];
+  const on = (alpha) => Math.min(...screens.map((bg) => contrast(R.SCOPE_INK.map((v, i) => bg[i] + alpha * (v - bg[i])), bg)));
+  const L = R.SCOPE_LINES;
+  assert.ok(on(L.rim) >= 3, 'rim ' + on(L.rim));
+  assert.ok(on(L.track) >= 3, 'track ' + on(L.track));
+  assert.ok(on(L.ticks[0].alpha) >= 3, '30° ticks ' + on(L.ticks[0].alpha));
+  assert.ok(on(L.idle) >= 2, 'idle ring ' + on(L.idle));
+  assert.ok(on(L.dotted) >= 1.6, 'dotted rings ' + on(L.dotted));
+  assert.ok(L.spoke < L.dotted && L.dotted < L.idle && L.idle < L.rim, 'spokes, dotted rings, the idle ring and the rim grow stronger');
+  assert.deepStrictEqual(L.ticks.map((t) => t.every), [30, 10, 5]);
+  for (let i = 1; i < L.ticks.length; i++) {
+    const [a, b] = [L.ticks[i - 1], L.ticks[i]];
+    assert.ok(a.width > b.width && a.length > b.length && a.alpha > b.alpha, 'ticks at ' + a.every + '° outweigh those at ' + b.every + '°');
+  }
+});

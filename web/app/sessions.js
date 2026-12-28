@@ -373,12 +373,12 @@
       });
     });
     var sectors = projects ? R.projectSectors(ctx.projects, list).map(function (p) {
-      return { key: p.key, name: p.name + ' · ' + p.count, color: p.key === 'no-project' ? '' : radarRing(ctx, p.key), description: p.name + ': ' + p.count + (p.count === 1 ? ' session' : ' sessions') };
+      return { key: p.key, name: p.name + ' · ' + p.count, names: R.sectorNames(p.name, p.count, null), color: p.key === 'no-project' ? '' : radarRing(ctx, p.key), description: p.name + ': ' + p.count + (p.count === 1 ? ' session' : ' sessions') };
     }) : R.machineSectors(ctx.machines, list).map(function (m) {
       var machine = ctx.machines.find(function (candidate) { return candidate.id === m.key; });
       var runway = machine ? R.machineRunway(machine, ctx.memoryFloor) : null;
-      return { key: m.key, name: m.name + (m.count ? ' · ' + m.count : '') + (runway ? ' · ' + runway.workers + '/' + runway.cap : ''),
-        runway: runway, description: runway && runway.description };
+      var names = R.sectorNames(m.name, m.count, runway);
+      return { key: m.key, name: names[names.length - 1], names: names, runway: runway, description: runway && runway.description };
     });
     var words = [['bad', 'in trouble'], ['warn', 'waiting'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']]
       .filter(function (t) { return tones[t[0]]; }).map(function (t) { return tones[t[0]] + ' ' + t[1]; });
