@@ -499,7 +499,9 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	}), chromedp.Navigate(w.base+"/#/machines")); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(ctx, poll(`window.LabRadar && document.querySelector('main') && document.fonts.status === 'loaded'`)); err != nil {
+	// The scope's size follows its place on the page, so the radar goes in below a settled page: the Machines list,
+	// not its loading placeholder, which is taller.
+	if err := chromedp.Do(ctx, poll(`window.LabRadar && document.querySelector('main .page-head') && !document.querySelector('main .skeleton') && document.fonts.status === 'loaded'`)); err != nil {
 		t.Fatal(err)
 	}
 	const sampleCount = 21
