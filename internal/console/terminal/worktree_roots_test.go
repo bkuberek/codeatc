@@ -130,8 +130,44 @@ func TestWorktreeRootThatOverlapsACheckoutIsRefused(t *testing.T) {
 	if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "the checkout /home/user/development/example/repo of example/repo") {
 		t.Fatalf("a root inside a checkout = %d %s", r.StatusCode, r.Body)
 	}
-	if got := m.desired().WorktreeRoot; got != "/home/user/development/.worktrees" {
+	if got := m.desired().WorktreeRoot; got == nil || *got != "/home/user/development/.worktrees" {
 		t.Fatalf("worktree root of desired state = %v", got)
+	}
+}
+
+// A root that a home change makes refused stops applying: desired state names no root, a worktree launch is refused
+// with the reason, and a coordinator may name nothing below the project's directory there.
+func TestRefusedWorktreeRootIsSentAsNone(t *testing.T) {
+	e := newEnv(t)
+	m := e.join("alpha", "/home/user")
+	m.openSession([]string{protocol.FeatureLaunchOptions})
+	m.heartbeat()
+	p, err := e.st.CreateProject(e.ctx(), store.NewProject{Slug: "demo", Name: "Demo", Repositories: []store.NewRepository{{Slug: "demo", RepoURL: "https://github.com/example/repo"}}}, ownerLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := "/srv/work"
+	if _, err := e.st.SetWorktreeRoot(e.ctx(), m.id, &root, ownerLogin); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.desired().WorktreeRoot; got == nil || *got != root {
+		t.Fatalf("worktree root of desired state = %v", got)
+	}
+	m.home = "/srv/work/user"
+	m.heartbeat()
+	if got := m.desired().WorktreeRoot; got == nil || *got != "" {
+		t.Fatalf("worktree root of desired state once the home lies below it = %v, want none", got)
+	}
+	_, err = e.mod.Prepare(e.ctx(), terminal.LaunchRequest{LaunchID: protocol.NewULID(), Machine: m.id, Project: p.ID, Provider: protocol.ProviderCodex, Mode: protocol.ModeWorktree}, store.OwnerActor(ownerLogin))
+	if err == nil || !strings.Contains(err.Error(), "the home directory or a directory that holds it") {
+		t.Fatalf("worktree launch below a refused root = %v", err)
+	}
+	machine, err := e.st.GetMachine(e.ctx(), m.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.mod.CheckOptions(e.ctx(), protocol.LaunchOptions{AddDirs: []string{root + "/demo/lane"}}, protocol.ProviderCodex, machine, p, true); err == nil {
+		t.Fatal("a coordinator may name the project's directory below a refused root")
 	}
 }
 

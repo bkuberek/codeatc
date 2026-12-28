@@ -234,3 +234,17 @@ func TestConfiguredAndPersistedWorktreeUsage(t *testing.T) {
 		t.Fatalf("old sibling: %+v", got)
 	}
 }
+
+// With no worktree root, as the console sends while the machine's root is refused, rule 3 places nothing below the
+// default root; a persisted lane still resolves by rule 2.
+func TestNoWorktreeRootPlacesNothingBelowTheDefaultRoot(t *testing.T) {
+	registry := []protocol.ProjectRef{{ID: "project", Slug: "demo", WorktreePaths: []string{"/home/user/development/.worktrees/demo/repo/lane"}}}
+	resolver := NewProjectResolver(func() []protocol.ProjectRef { return registry }, "/home/user", nil)
+	resolver.WorktreeRoot = func() string { return "" }
+	if got := resolver.Resolve("/home/user/development/.worktrees/demo/repo/sibling"); got.Label == "demo" {
+		t.Fatalf("an unrecorded worktree below the default root = %+v", got)
+	}
+	if got := resolver.Resolve("/home/user/development/.worktrees/demo/repo/lane/pkg"); got.ID != "project" {
+		t.Fatalf("persisted lane = %+v", got)
+	}
+}

@@ -140,14 +140,17 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 			cancel()
 		}
 	}()
-	Serve(ctx, conn, Project{ID: item.ProjectID, Registry: h.host.Projects, Rules: h.rules, WorktreeRoot: func() string {
-		if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
-			if root := provider.WorktreeRoot(); root != "" {
-				return root
-			}
-		}
-		return protocol.WorktreeRoot(h.cfg.Home)
-	}})
+	Serve(ctx, conn, Project{ID: item.ProjectID, Registry: h.host.Projects, Rules: h.rules, WorktreeRoot: h.worktreeRoot})
+}
+
+// worktreeRoot is the machine's worktree root as the daemon's host keeps it from desired state, "" while the machine
+// has none, which grants nothing below the default root (worker-protocol.md, "Configurable worktree roots"). A host
+// that keeps no root has the default below the home.
+func (h *Handler) worktreeRoot() string {
+	if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
+		return provider.WorktreeRoot()
+	}
+	return protocol.WorktreeRoot(h.cfg.Home)
 }
 
 // Project is what one relay reads: a project of atcd's registry, read again at each request so a path the owner

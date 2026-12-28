@@ -27,9 +27,10 @@ type Project struct {
 // The first matching rule wins:
 //
 //  1. the origin remote of the enclosing Git repository is the URL of a repository of a registry project;
-//  2. the longest path prefix, of any repository's checkout or any folder of a project, in the console's project
-//     registry;
-//  3. a worktree path ~/development/.worktrees/<project>/..., whose <project> component is the answer;
+//  2. the longest path prefix, of any repository's checkout, any folder or any persisted lane worktree of a project,
+//     in the console's project registry;
+//  3. a worktree path <worktree root>/<project>/..., below the machine's root of desired state, whose <project>
+//     component is the answer;
 //  4. the origin remote of the enclosing Git repository, as <owner>/<repo>;
 //  5. the base name of the Git top-level directory;
 //  6. unassigned.
@@ -40,6 +41,8 @@ type Project struct {
 // takes its ID as Config.Project, so a session's row and its rollups name the same project. It is safe for
 // concurrent use.
 type ProjectResolver struct {
+	// WorktreeRoot returns the machine's worktree root, "" while it has none, which rule 3 then reads nothing below;
+	// nil takes the default root below the home.
 	WorktreeRoot func() string
 	registry     func() []protocol.ProjectRef
 	home         string
@@ -148,8 +151,8 @@ func (r *ProjectResolver) fromRemote(cwd, origin string) (Project, bool) {
 	return first, first.ID != ""
 }
 
-// fromRegistry is rule 2: the longest path, of any repository's checkout or any folder of any project, that is the
-// directory or a parent of it. A repository nested in another project's checkout wins inside its own directory. When
+// fromRegistry is rule 2: the longest path, of any repository's checkout, any folder or any persisted lane worktree of
+// any project, that is the directory or a parent of it. A repository nested in another project's checkout wins inside its own directory. When
 // one path is a folder of several projects, the project with write access to it wins, else the first in the registry,
 // which lists projects oldest first (folders.md, "Project resolution").
 func (r *ProjectResolver) fromRegistry(cwd string) (Project, bool) {
@@ -189,19 +192,14 @@ func within(root, dir string) bool {
 	return strings.HasPrefix(dir, root)
 }
 
-// fromWorktreePath is rule 3: ~/development/.worktrees/<project>/<repository>/<lane>/, or the
-// <project>/<lane>/ of a worktree made before projects had repositories.
+// fromWorktreePath is rule 3: <worktree root>/<project>/<repository>/<lane>/, or the <project>/<lane>/ of a worktree
+// made before projects had repositories.
 func (r *ProjectResolver) fromWorktreePath(cwd string) string {
-	if r.home == "" {
-		return ""
-	}
 	root := protocol.WorktreeRoot(r.home)
 	if r.WorktreeRoot != nil {
-		if configured := r.WorktreeRoot(); configured != "" {
-			root = configured
-		}
+		root = r.WorktreeRoot()
 	}
-	if !within(root, cwd) || cwd == root {
+	if root == "" || !within(root, cwd) || cwd == root {
 		return ""
 	}
 	rest := strings.TrimPrefix(cwd, root+string(filepath.Separator))

@@ -555,7 +555,9 @@ func (t TmuxRenameItem) Validate() error {
 // relays and worktree removals, never a lease payload. When the machine already holds the revision it
 // asked for, the answer is {"rev": N, "unchanged": true} and nothing else.
 type DesiredState struct {
-	WorktreeRoot           string              `json:"worktree_root,omitempty"`
+	// WorktreeRoot is the machine's worktree root, absolute (terminal.md, "Worktrees"): "" when the machine has none,
+	// and nil, absent, from a console that predates configured roots, for which atcd takes ~/development/.worktrees.
+	WorktreeRoot           *string             `json:"worktree_root,omitempty"`
 	SubscriptionHMACSecret string              `json:"subscription_hmac_secret,omitempty"`
 	Terminals              []TerminalItem      `json:"terminals,omitempty"`
 	TerminalCloses         []TerminalCloseItem `json:"terminal_closes,omitempty"`
@@ -605,8 +607,8 @@ func nonNil[T any](s []T) []T {
 
 // Validate checks every item of a snapshot. The console validates what it sends, and atcd what it receives.
 func (d DesiredState) Validate() error {
-	if d.WorktreeRoot != "" && (ValidDirectory(d.WorktreeRoot) != nil || d.WorktreeRoot == "/") {
-		return errors.New("worktree_root is a clean absolute directory other than /")
+	if d.WorktreeRoot != nil && *d.WorktreeRoot != "" && (ValidDirectory(*d.WorktreeRoot) != nil || *d.WorktreeRoot == "/") {
+		return errors.New("worktree_root is a clean absolute directory other than /, or empty for none")
 	}
 	if d.Rev < 0 {
 		return errors.New("rev is not negative")

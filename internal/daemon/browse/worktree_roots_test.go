@@ -102,3 +102,18 @@ func TestRealGitWorktreesBelowALinkedRoot(t *testing.T) {
 		t.Errorf("the unrecorded sibling = %+v", got)
 	}
 }
+
+// With no worktree root, as the console sends while the machine's root is refused, the project's directory below the
+// root grants nothing: only the persisted lanes are listed.
+func TestNoWorktreeRootListsOnlyPersistedLanes(t *testing.T) {
+	dir, checkout, placed := linkedWorktrees(t)
+	p := linkedProject(dir, checkout, "", placed["01LANE"])
+	if got, want := worktreeNames(t, p), []string{"01LANE"}; !slices.Equal(got, want) {
+		t.Fatalf("worktrees = %v, want %v", got, want)
+	}
+	conn := relay(t, p)
+	ask(t, conn, protocol.NewList("current", "repo", "01CURRENT", "", ""))
+	if got, ok := next(t, conn).(protocol.ErrorFrame); !ok || got.Code != protocol.FilesErrRootMissing {
+		t.Errorf("a worktree below the project's directory with no root = %+v", got)
+	}
+}

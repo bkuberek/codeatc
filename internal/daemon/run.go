@@ -493,11 +493,18 @@ func (h hostOf) Emit(ctx context.Context, event EventSpec) (protocol.Event, erro
 	return h.d.queue.Emit(ctx, event)
 }
 
+// WorktreeRoot is the machine's worktree root from the last desired state (worker-protocol.md, "Desired state"): ""
+// before the first one and while the console names none, and ~/development/.worktrees below the home from a console
+// that sends no root.
 func (h hostOf) WorktreeRoot() string {
-	if root := h.d.loop.worktreeRoot.Load(); root != nil {
-		return *root
+	root := h.d.loop.worktreeRoot.Load()
+	switch {
+	case root == nil:
+		return ""
+	case !root.named:
+		return protocol.WorktreeRoot(h.d.cfg.Home)
 	}
-	return ""
+	return root.root
 }
 
 func (h hostOf) Projects() []protocol.ProjectRef {
