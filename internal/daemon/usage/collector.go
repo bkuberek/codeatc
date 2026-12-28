@@ -189,6 +189,14 @@ func New(opts Options) *Collector {
 		subscriptions: newSubscriptionDetector(), series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
 	}
 	c.projects = NewProjectResolver(c.registry, opts.Home, opts.Now)
+	c.projects.WorktreeRoot = func() string {
+		if h := c.host.Load(); h != nil {
+			if roots, ok := (*h).(interface{ WorktreeRoot() string }); ok {
+				return roots.WorktreeRoot()
+			}
+		}
+		return ""
+	}
 	c.dir = newDirectory(nil, c.projects, opts.Now)
 	c.limits = newLimitsReader(opts.StateDir, opts.Limits, opts.Now)
 	c.costs = newCostBook()

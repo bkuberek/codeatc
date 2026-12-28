@@ -37,3 +37,19 @@ func TestMatchFindsTheWorktree(t *testing.T) {
 		t.Error("the directory of worktrees itself is no worktree")
 	}
 }
+
+func TestOldLaneCandidateDoesNotAdmitItsSibling(t *testing.T) {
+	old := candidate{root: "demo", dir: "/srv/old/demo/repo/lane", worktree: "lane"}
+	current := candidate{root: "demo", dir: "/srv/new/demo/repo", worktree: anyWorktree}
+	all := []candidate{old, current}
+	if _, ok := match(old, old.dir+"/notes.md", all); !ok {
+		t.Fatal("persisted old lane is unreachable")
+	}
+	for _, p := range []string{"/srv/old/demo/repo", "/srv/old/demo/repo/sibling/notes.md"} {
+		for _, c := range all {
+			if _, ok := match(c, p, all); ok {
+				t.Errorf("accepted %s", p)
+			}
+		}
+	}
+}

@@ -100,6 +100,7 @@
     renameSession: function (lane, body) { return post('/v1/sessions/' + enc(lane) + '/rename', body); },
     allowWorkers: function (id, on) { return post('/v1/machines/' + enc(id) + '/allow-workers', { allow_workers: !!on }); },
     // The machine's own cap of workers; null goes back to the default_worker_cap setting. {"id", "worker_cap", "effective_worker_cap"}
+    setWorktreeRoot: function (id, root) { return request('PUT', '/v1/machines/' + enc(id) + '/worktree-root', { worktree_root: root }); },
     setWorkerCap: function (id, cap) { return request('PUT', '/v1/machines/' + enc(id) + '/worker-cap', { worker_cap: cap }); },
 
     // --- settings (console-api.md, "Settings") ---

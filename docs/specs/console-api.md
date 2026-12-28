@@ -728,3 +728,7 @@ The inbox's notice browser test (`TestANoticeOfTheConsoleTakesAReplyInTheInbox`)
 ### Clear input release capability
 
 Clear input is enabled in v0.14.0 after the X6 review fixes. The console release switch defaults to on, and session payloads expose `clear_input: true` so the session page, terminal page, and radar can offer the guarded action. CLI `--clear` and MCP `clear: true` use the same guarded path. Disabling the release switch still returns HTTP `409 feature_disabled` before pane lookup and hides the controls through `clear_input: false`.
+
+## Configurable worktree roots
+
+Settings GET/PATCH include `default_worktree_root`; null resets the default. Machine views include nullable `worktree_root` and expanded `effective_worktree_root`. Owner-only `PUT /v1/machines/{id}/worktree-root` accepts `{ "worktree_root": "~/worktrees" }` or null for inheritance. Agent CLI and MCP launch responses retain the actual computed or persisted worktree path.

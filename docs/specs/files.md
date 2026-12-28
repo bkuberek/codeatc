@@ -168,3 +168,9 @@ An SVG sniffs as text and shows as its source. The text viewers fetch `raw`; not
 - `node --test web/app` for the code-span links, the relative markdown links and the viewers' choice; the Files tab at 1440 × 1000 and 390 × 844 in a real browser.
 
 HTML isolation probes retain their results until the browser test reads them, then navigate their own frame only on an explicit test action. Tests wait for the recorded navigation request instead of a delay.
+
+## Configurable worktree roots
+
+After a worktree-root change, the current root is used for new path candidates. Old worktrees remain reachable only through individual persisted lane paths on that project and machine, including ended lanes with retained worktrees. An old project root or an unrecorded sibling grants no access. Existing Git metadata and real-path checks still apply; a symlink cannot enlarge an allowed root.
+
+The daemon also filters Git-metadata worktree listings and direct `root`/`worktree` reads to the current project's configured root (checked by real path) or an exact persisted lane path. A caller cannot bypass the path resolver by naming an old, unrecorded worktree directly.

@@ -54,31 +54,9 @@ func (m *Module) checkCoordinatorScope(ctx context.Context, dirs []string, machi
 	if len(dirs) == 0 {
 		return nil
 	}
-	st := m.routes.Store()
-	repos, err := st.ListRepositories(ctx, project.ID)
+	roots, err := m.coordinatorRoots(ctx, machine, project)
 	if err != nil {
 		return err
-	}
-	home := machine.Home()
-	var roots []string
-	for _, r := range repos {
-		checkout, ok, err := st.RepositoryCheckoutPath(ctx, r, machine.ID, home)
-		if err != nil {
-			return err
-		}
-		if ok {
-			roots = append(roots, checkout)
-		}
-	}
-	if home != "" {
-		roots = append(roots, ProjectWorktreeRoot(home, project.Slug))
-	}
-	folders, err := st.FolderPlaces(ctx, machine.ID, project.ID)
-	if err != nil {
-		return err
-	}
-	for _, f := range folders {
-		roots = append(roots, f.Path)
 	}
 	for _, dir := range dirs {
 		held := false
@@ -89,18 +67,55 @@ func (m *Module) checkCoordinatorScope(ctx context.Context, dirs []string, machi
 			}
 		}
 		if !held {
-			return protocol.NewError(protocol.CodeForbidden,
-				"add_dirs: %s is outside the checkouts, worktrees and folders of %s on %s, which are all a coordinator may name; ask the owner for another directory",
-				dir, project.Slug, machine.Name)
+			return protocol.NewError(protocol.CodeForbidden, "add_dirs: %s is outside the project checkouts, worktrees and folders", dir)
 		}
 	}
 	return nil
 }
 
+func (m *Module) coordinatorRoots(ctx context.Context, machine store.Machine, project store.Project) ([]string, error) {
+	st := m.routes.Store()
+	repos, err := st.ListRepositories(ctx, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	home := machine.Home()
+	var roots []string
+	for _, r := range repos {
+		checkout, ok, err := st.RepositoryCheckoutPath(ctx, r, machine.ID, home)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			roots = append(roots, checkout)
+		}
+	}
+	root, err := st.MachineWorktreeRoot(ctx, machine)
+	if err != nil {
+		return nil, err
+	}
+	if root != "" {
+		roots = append(roots, path.Join(root, project.Slug))
+	}
+	old, err := st.PersistedWorktreePaths(ctx, project.ID, machine.ID)
+	if err != nil {
+		return nil, err
+	}
+	roots = append(roots, old...)
+	folders, err := st.FolderPlaces(ctx, machine.ID, project.ID)
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range folders {
+		roots = append(roots, f.Path)
+	}
+	return roots, nil
+}
+
 // ProjectWorktreeRoot is the project's directory below the worktree root of a machine, where every worktree of its
 // lanes lies: <home>/development/.worktrees/<project slug>.
 func ProjectWorktreeRoot(home, projectSlug string) string {
-	return path.Join(home, "development", ".worktrees", projectSlug)
+	return path.Join(protocol.WorktreeRoot(home), projectSlug)
 }
 
 // recordedOptions are what session.launch_requested records of an item's options.

@@ -40,9 +40,10 @@ type Project struct {
 // takes its ID as Config.Project, so a session's row and its rollups name the same project. It is safe for
 // concurrent use.
 type ProjectResolver struct {
-	registry func() []protocol.ProjectRef
-	home     string
-	now      func() time.Time
+	WorktreeRoot func() string
+	registry     func() []protocol.ProjectRef
+	home         string
+	now          func() time.Time
 
 	mu    sync.Mutex
 	cache map[string]cachedGit
@@ -164,6 +165,9 @@ func (r *ProjectResolver) fromRegistry(cwd string) (Project, bool) {
 		}
 	}
 	for _, p := range r.registry() {
+		for _, root := range p.WorktreePaths {
+			consider(p, root, false)
+		}
 		for _, checkout := range p.CheckoutPaths() {
 			consider(p, checkout, false)
 		}
@@ -191,7 +195,12 @@ func (r *ProjectResolver) fromWorktreePath(cwd string) string {
 	if r.home == "" {
 		return ""
 	}
-	root := filepath.Join(r.home, "development", ".worktrees")
+	root := protocol.WorktreeRoot(r.home)
+	if r.WorktreeRoot != nil {
+		if configured := r.WorktreeRoot(); configured != "" {
+			root = configured
+		}
+	}
 	if !within(root, cwd) || cwd == root {
 		return ""
 	}

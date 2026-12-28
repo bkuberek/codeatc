@@ -180,6 +180,20 @@
         h('button', { class: 'btn small', type: 'button', text: 'Save', onmousedown: function (e) { e.preventDefault(); }, onclick: save }));
     }
 
+    function rootEditor(m) {
+      if (m.status === 'revoked') return m.effective_worktree_root || '';
+      var input = h('input', { type: 'text', 'aria-label': 'Worktree root of ' + m.name, placeholder: m.effective_worktree_root || 'Default', 'data-focus-key': 'worktree-root-' + m.id });
+      input.value = m.worktree_root || '';
+      input.addEventListener('focus', function () { editing = true; });
+      input.addEventListener('blur', function () { editing = false; });
+      function save() {
+        editing = false;
+        UI.run(API.setWorktreeRoot(m.id, input.value || null), 'Worktree root saved.').then(load);
+      }
+      input.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); } });
+      return h('span', { class: 'btn-row' }, input, h('button', { class: 'btn small', type: 'button', text: 'Save', onmousedown: function (e) { e.preventDefault(); }, onclick: save }));
+    }
+
     function load() {
       if (editing) return Promise.resolve();
       return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id }).catch(function () { return { entries: [] }; })]).then(function (r) {
@@ -210,6 +224,7 @@
           ['Subscriptions', (m.subscriptions || []).map(function (s) { return s.provider + ': ' + (s.name || 'Unattributed') + (s.manual ? ' (manual)' : ''); }).join(' · ') || 'Unattributed'],
           ['Takes workers', m.allow_workers ? 'yes' : 'no'],
           ['Worker cap', capEditor(m)],
+          ['Worktree root', rootEditor(m)],
           ['Has capacity', m.capacity_available ? 'yes' : 'no'],
           ['Warnings', (m.warnings || []).join(', ')],
           ['Joined', U.clock(m.created_at)],

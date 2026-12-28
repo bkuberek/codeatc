@@ -138,8 +138,18 @@ func (m *Module) folderOf(r *http.Request) (store.Project, store.Folder, error) 
 
 // checkFolderPath checks a path the owner saves for a machine: the folder path rules against the machine's home and
 // its file system's case (folders.md, "Paths").
-func checkFolderPath(machine store.Machine, path string) error {
-	return protocol.CheckFolderPath(path, machine.Home(), protocol.FoldsCase(deref(machine.OS)))
+func (m *Module) checkFolderPath(ctx context.Context, machine store.Machine, path string) error {
+	root, err := m.st.MachineWorktreeRoot(ctx, machine)
+	if err != nil {
+		return err
+	}
+	if err := protocol.ValidDirectory(path); err != nil {
+		return protocol.Invalid("a folder path is a clean absolute directory")
+	}
+	if why, refused := protocol.RefusedFolderPlaceAtRoot(path, machine.Home(), protocol.FoldsCase(deref(machine.OS)), root); refused {
+		return protocol.NewError(protocol.CodeForbidden, "folder path is %s", why)
+	}
+	return nil
 }
 
 // writeFolder answers {"folder": ...}, read again.
@@ -224,7 +234,7 @@ func (m *Module) createFolder(w http.ResponseWriter, r *http.Request, owner cons
 		if strings.TrimSpace(path) == "" {
 			continue
 		}
-		if err := checkFolderPath(machine, path); err != nil {
+		if err := m.checkFolderPath(ctx, machine, path); err != nil {
 			return err
 		}
 		paths[machine.ID] = path
@@ -308,7 +318,7 @@ func (m *Module) setFolderPath(w http.ResponseWriter, r *http.Request, owner con
 		return err
 	}
 	return m.changeFolderPath(w, r, func(ctx context.Context, f store.Folder, machine store.Machine) error {
-		if err := checkFolderPath(machine, in.Path); err != nil {
+		if err := m.checkFolderPath(ctx, machine, in.Path); err != nil {
 			return err
 		}
 		return m.st.SetFolderPath(ctx, f.ID, machine.ID, in.Path, owner.Login)

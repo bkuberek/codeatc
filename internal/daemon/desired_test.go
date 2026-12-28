@@ -162,8 +162,11 @@ func TestProjectsOfDesiredStateReachTheSource(t *testing.T) {
 		t.Fatal("projects before any desired state")
 	}
 	d := specDesired(t)
+	d.WorktreeRoot = "/srv/worktrees"
 	r.console.SetDesired(d)
-	eventually(t, "the registry", func() bool { return len(host.Projects()) == len(d.Projects) })
+	eventually(t, "the registry", func() bool {
+		return len(host.Projects()) == len(d.Projects) && host.(interface{ WorktreeRoot() string }).WorktreeRoot() == d.WorktreeRoot
+	})
 }
 
 func TestWatchStreamThatGoesQuietIsReconnected(t *testing.T) {

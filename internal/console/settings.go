@@ -149,6 +149,7 @@ type SettingsResponse struct {
 
 // SettingsValues are the value each runtime setting has now.
 type SettingsValues struct {
+	DefaultWorktreeRoot       string          `json:"default_worktree_root"`
 	TimeZone                  string          `json:"time_zone"`
 	DefaultWorkerCap          int             `json:"default_worker_cap"`
 	MemoryFloorBytes          int64           `json:"memory_floor_bytes"`
@@ -164,9 +165,10 @@ type MachineRefView struct {
 
 // SettingDefaults are what a reset gives. time_zone has none.
 type SettingDefaults struct {
-	DefaultWorkerCap      int   `json:"default_worker_cap"`
-	MemoryFloorBytes      int64 `json:"memory_floor_bytes"`
-	NewMachinesRunWorkers bool  `json:"new_machines_run_workers"`
+	DefaultWorktreeRoot   string `json:"default_worktree_root"`
+	DefaultWorkerCap      int    `json:"default_worker_cap"`
+	MemoryFloorBytes      int64  `json:"memory_floor_bytes"`
+	NewMachinesRunWorkers bool   `json:"new_machines_run_workers"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -203,12 +205,14 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 	def := store.DefaultSettings(c.cfg.Mode == ModeLocal)
 	resp := SettingsResponse{
 		Settings: SettingsValues{
-			TimeZone: s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
+			DefaultWorktreeRoot: s.DefaultWorktreeRoot,
+			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
 			NewMachinesRunWorkers: s.NewMachinesRunWorkers,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
-			DefaultWorkerCap: def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
+			DefaultWorktreeRoot: def.DefaultWorktreeRoot,
+			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers,
 		},
 		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
@@ -289,6 +293,12 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 		return nil, nil
 	}
 	switch key {
+	case store.SettingDefaultWorktreeRoot:
+		var root string
+		if json.Unmarshal(raw, &root) != nil || protocol.ValidateWorktreeRoot(root) != nil {
+			return nil, protocol.Invalid("default_worktree_root is a clean absolute or home-relative directory")
+		}
+		return root, nil
 	case store.SettingTimeZone:
 		var zone string
 		if json.Unmarshal(raw, &zone) != nil || zone == "" || zone == "Local" {

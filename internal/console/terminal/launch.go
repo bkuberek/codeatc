@@ -420,9 +420,19 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	if project.TrackerKind == protocol.TrackerBeads || protocol.APITracker(project.TrackerKind) {
 		item.TrackerKind = project.TrackerKind
 	}
+	if req.CoordinatorScope && len(req.AddDirs) > 0 {
+		item.AddDirRoots, err = m.coordinatorRoots(ctx, machine, project)
+		if err != nil {
+			return protocol.LaunchItem{}, err
+		}
+	}
 	item.ExpiresAt = item.RequestedAt + store.DefaultLaunchTTL.Milliseconds()
 	if mode == protocol.ModeWorktree {
-		if home == "" {
+		root, err := m.routes.Store().MachineWorktreeRoot(ctx, machine)
+		if err != nil {
+			return protocol.LaunchItem{}, err
+		}
+		if root == "" {
 			return protocol.LaunchItem{}, protocol.Invalid("the console does not know the machine's home directory yet, so it cannot place a worktree there")
 		}
 		branch := req.Branch
@@ -434,7 +444,7 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 			branch = "lab/" + strings.ToLower(laneID)
 		}
 		item.Worktree = &protocol.WorktreeSpec{
-			Path:   WorktreePath(home, project.Slug, repo.Slug, laneID),
+			Path:   path.Join(root, project.Slug, repo.Slug, laneID),
 			Branch: branch, BaseRef: "origin/" + repo.DefaultBranch,
 		}
 	}
@@ -444,7 +454,7 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 // WorktreePath is where a lane's worktree of a repository lives on a machine (terminal.md, "Worktrees"):
 // <home>/development/.worktrees/<project slug>/<repository slug>/<lane id>.
 func WorktreePath(home, projectSlug, repositorySlug, laneID string) string {
-	return path.Join(home, "development", ".worktrees", projectSlug, repositorySlug, laneID)
+	return path.Join(protocol.WorktreeRoot(home), projectSlug, repositorySlug, laneID)
 }
 
 // repository finds the repository of the project a launch names, by ID or slug, or the project's home repository

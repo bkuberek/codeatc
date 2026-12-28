@@ -219,3 +219,18 @@ func TestFoldersPlaceSessions(t *testing.T) {
 		}
 	}
 }
+
+func TestConfiguredAndPersistedWorktreeUsage(t *testing.T) {
+	registry := []protocol.ProjectRef{{ID: "project", Slug: "demo", WorktreePaths: []string{"/srv/old/demo/repo/lane"}}}
+	resolver := NewProjectResolver(func() []protocol.ProjectRef { return registry }, "/home/user", nil)
+	resolver.WorktreeRoot = func() string { return "/srv/new" }
+	if got := resolver.Resolve("/srv/new/demo/repo/new-lane"); got.ID != "project" {
+		t.Fatalf("configured root: %+v", got)
+	}
+	if got := resolver.Resolve("/srv/old/demo/repo/lane"); got.ID != "project" {
+		t.Fatalf("old lane: %+v", got)
+	}
+	if got := resolver.Resolve("/srv/old/demo/repo/sibling"); got.ID != "" {
+		t.Fatalf("old sibling: %+v", got)
+	}
+}

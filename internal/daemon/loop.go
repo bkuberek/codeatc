@@ -60,7 +60,8 @@ type linkLoop struct {
 	// wake carries a token when the machine woke from sleep.
 	wake <-chan struct{}
 
-	projects atomic.Pointer[[]protocol.ProjectRef]
+	projects     atomic.Pointer[[]protocol.ProjectRef]
+	worktreeRoot atomic.Pointer[string]
 	// registry carries a token when a desired state changed the project registry, for the checkouts watcher.
 	registry chan struct{}
 	// cursor is the console's high-water mark as atcd knows it: every event up to it is confirmed.
@@ -487,6 +488,12 @@ func (e *epochRun) syncOnce() {
 		e.log.Warn("dropped an item of desired state that failed validation", "rev", clean.Rev, "reason", reason)
 	}
 	if !clean.Unchanged {
+		root := clean.WorktreeRoot
+		if root != "" && (protocol.ValidateWorktreeRoot(root) != nil || root[0] != '/') {
+			e.log.Error("invalid worktree root in desired state")
+			return
+		}
+		e.worktreeRoot.Store(&root)
 		projects := clean.Projects
 		e.projects.Store(&projects)
 		select {

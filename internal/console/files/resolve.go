@@ -149,25 +149,32 @@ func (m *Module) candidates(ctx context.Context, p store.Project, machine store.
 	if home == "" {
 		return out, nil
 	}
-	if machine.Home() != "" {
-		base := path.Join(protocol.WorktreeRoot(machine.Home()), p.Slug)
+	root, err := m.st.MachineWorktreeRoot(ctx, machine)
+	if err != nil {
+		return nil, err
+	}
+	if root != "" {
+		base := path.Join(root, p.Slug)
 		for slug := range repos {
 			out = append(out, candidate{project: p, root: slug, dir: path.Join(base, slug), worktree: anyWorktree})
 		}
 		out = append(out, candidate{project: p, root: home, dir: base, worktree: anyWorktree})
 	}
-	sessions, err := m.st.ListWorkSessions(ctx, p.ID, m.st.Now().UnixMilli())
+	paths, err := m.st.PersistedWorktreePaths(ctx, p.ID, machine.ID)
 	if err != nil {
 		return nil, err
 	}
-	for _, s := range sessions {
-		if s.Live() && s.MachineID == machine.ID && s.WorktreePath != nil && *s.WorktreePath != "" {
-			dir := path.Clean(filepath.ToSlash(*s.WorktreePath))
-			if name := path.Base(dir); protocol.ValidWorktreeName(name) {
-				out = append(out, candidate{project: p, root: home, worktree: name, dir: dir})
+	for _, persisted := range paths {
+		dir := path.Clean(filepath.ToSlash(persisted))
+		if name := path.Base(dir); protocol.ValidWorktreeName(name) {
+			slug := home
+			if repository := path.Base(path.Dir(dir)); repos[repository] {
+				slug = repository
 			}
+			out = append(out, candidate{project: p, root: slug, worktree: name, dir: dir})
 		}
 	}
+
 	return out, nil
 }
 

@@ -367,3 +367,21 @@ func TestSettingsHooksRunInTheTransaction(t *testing.T) {
 		t.Fatalf("hook calls = %d", len(hook.seen))
 	}
 }
+
+func TestWorktreeRootOwnerSettings(t *testing.T) {
+	h := newHarness(t)
+	owner := h.owner()
+	r := owner.patch("/v1/settings", map[string]any{"default_worktree_root": "~/trees"})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("set root: %d %s", r.StatusCode, r.Body)
+	}
+	s, err := h.st.GetSettings(t.Context())
+	if err != nil || s.DefaultWorktreeRoot != "~/trees" {
+		t.Fatalf("root = %q, %v", s.DefaultWorktreeRoot, err)
+	}
+	for _, root := range []string{"/", "~/../outside", "/srv//trees"} {
+		if r := owner.patch("/v1/settings", map[string]any{"default_worktree_root": root}); r.StatusCode != http.StatusBadRequest {
+			t.Fatalf("accepted %q: %d", root, r.StatusCode)
+		}
+	}
+}

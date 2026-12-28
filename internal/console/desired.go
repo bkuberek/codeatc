@@ -38,6 +38,9 @@ func (c *Console) handleDesired(w http.ResponseWriter, r *http.Request, m store.
 func (c *Console) buildDesired(ctx context.Context, m store.Machine) (protocol.DesiredState, error) {
 	state := protocol.DesiredState{Rev: m.DesiredRev, AcceptLaunches: m.CapacityAvailable}
 	var err error
+	if state.WorktreeRoot, err = c.st.MachineWorktreeRoot(ctx, m); err != nil {
+		return state, err
+	}
 	if state.SubscriptionHMACSecret, err = c.st.SubscriptionSecret(ctx); err != nil {
 		return state, err
 	}
@@ -120,6 +123,10 @@ func (c *Console) desiredProjects(ctx context.Context, m store.Machine) ([]proto
 			return nil, err
 		}
 		ref := protocol.ProjectRef{ID: p.ID, Slug: p.Slug}
+		ref.WorktreePaths, err = c.st.PersistedWorktreePaths(ctx, p.ID, m.ID)
+		if err != nil {
+			return nil, err
+		}
 		for _, r := range repos {
 			// The machine's own path, else the project path below its home (data-model.md, "Checkout paths").
 			checkout, ok := own[r.ID], true

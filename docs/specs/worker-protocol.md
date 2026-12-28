@@ -746,3 +746,7 @@ A stop may carry `idle_state_at`, the exact idle transition authorizing an autom
 Automatic idle stops set `keep_worktree` in the stop request and desired-state item. The console persists this choice, and the daemon persists it in `launches.json` before signalling. Immediate cleanup, startup cleanup, and daily sweeps keep the worktree and branch, even when clean and pushed, reporting `session.worktree_kept` with reason `retained`. An explicit owner worktree removal still runs the normal checks (or confirmed force removal). Relaunching the lane starts a new retention decision. Ordinary stops keep their existing cleanup policy.
 
 Conditional idle stops are sent only to daemons advertising `idle_worker_stops`, which promises both fresh-state guarding and persistent retention. Older daemons receive no automatic idle-stop item; explicit owner stops are unaffected.
+
+## Configurable worktree roots
+
+Full desired state includes optional absolute `worktree_root`. An older console omitting it selects `~/development/.worktrees`. The daemon uses it for worktree disk sampling and usage attribution; persisted lane paths continue to identify existing worktrees. Each registry project carries these as `worktree_paths`, including retained worktrees of ended lanes. A scoped launch carries `add_dir_roots` so the daemon checks its extra directories against resolved project roots.

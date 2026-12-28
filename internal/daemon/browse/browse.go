@@ -140,15 +140,23 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 			cancel()
 		}
 	}()
-	Serve(ctx, conn, Project{ID: item.ProjectID, Registry: h.host.Projects, Rules: h.rules})
+	Serve(ctx, conn, Project{ID: item.ProjectID, Registry: h.host.Projects, Rules: h.rules, WorktreeRoot: func() string {
+		if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
+			if root := provider.WorktreeRoot(); root != "" {
+				return root
+			}
+		}
+		return protocol.WorktreeRoot(h.cfg.Home)
+	}})
 }
 
 // Project is what one relay reads: a project of atcd's registry, read again at each request so a path the owner
 // changed applies at once, and the path check.
 type Project struct {
-	ID       string
-	Registry func() []protocol.ProjectRef
-	Rules    attachpath.Rules
+	WorktreeRoot func() string
+	ID           string
+	Registry     func() []protocol.ProjectRef
+	Rules        attachpath.Rules
 }
 
 // ref is the project's entry in the registry, false when the registry has none.
@@ -201,7 +209,7 @@ func (p Project) Roots() []protocol.Root {
 		}
 		roots[i].Branch = branchOf(roots[i].Path)
 		if roots[i].Kind == protocol.RootRepository {
-			roots[i].Worktrees = Worktrees(roots[i].Path)
+			roots[i].Worktrees = p.worktrees(ref, roots[i].Path)
 		}
 		n += 1 + len(roots[i].Worktrees)
 		if n > protocol.MaxRoots {
@@ -234,7 +242,7 @@ func (p Project) reader(slug, worktree string) (*files.Reader, error) {
 			if root.Kind != protocol.RootRepository {
 				return nil, missing("the folder " + slug + " has no worktrees")
 			}
-			dir = worktreeDir(Worktrees(root.Path), worktree)
+			dir = worktreeDir(p.worktrees(ref, root.Path), worktree)
 			if dir == "" {
 				return nil, missing("the checkout " + slug + " has no worktree " + worktree + " on this machine")
 			}
@@ -540,4 +548,32 @@ func headBranch(gitDir string) string {
 func readSmall(p string) (string, error) {
 	data, _, err := attachpath.ReadRegular(p, 4<<10)
 	return string(data), err
+}
+
+// worktrees confines metadata-discovered paths to the current project root or an exact persisted lane.
+func (p Project) worktrees(ref protocol.ProjectRef, checkout string) []protocol.Worktree {
+	all := Worktrees(checkout)
+	if p.WorktreeRoot == nil {
+		return all
+	}
+	root := filepath.Join(p.WorktreeRoot(), ref.Slug)
+	realRoot, rootErr := filepath.EvalSymlinks(root)
+	var allowed []protocol.Worktree
+	for _, tree := range all {
+		held := false
+		for _, old := range ref.WorktreePaths {
+			if filepath.Clean(old) == filepath.Clean(tree.Path) {
+				held = true
+				break
+			}
+		}
+		if !held && protocol.Holds(root, tree.Path) && rootErr == nil {
+			resolved, err := filepath.EvalSymlinks(tree.Path)
+			held = err == nil && protocol.Holds(realRoot, resolved)
+		}
+		if held {
+			allowed = append(allowed, tree)
+		}
+	}
+	return allowed
 }

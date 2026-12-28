@@ -330,11 +330,15 @@ The code is `internal/console/terminal/safety.go` (`MachineSafeties`, the guard,
 
 ## Worktrees
 
+The owner sets `default_worktree_root` in Settings (default `~/development/.worktrees`) and optionally `worktree_root` on each machine. Null resets either setting to inheritance. Values are clean absolute or `~/`-relative paths, at most 1024 bytes, with no control characters, empty segments, `.` or `..`; `/` and the home itself are refused. The machine override wins; otherwise the console default is expanded against the reported machine home. A home-relative root cannot be resolved before the home is known. The resolved absolute root travels in desired state as `worktree_root`, for disk sampling and usage attribution. Changes bump desired revisions and apply only to new launches; existing lanes and their relaunches keep their persisted worktree paths.
+
+Coordinator `add_dirs` accepts the current project root and individual persisted worktree paths belonging to that project and machine. After a root change it never accepts the old project root or an unrecorded sibling of an old lane. Symlinks are checked by real path on the daemon before access.
+
 Workers default to a worktree of the launch's repository; you can launch in the repository's checkout itself instead (`mode: checkout`), or in a directory you name (`mode: directory`). The console computes the path, branch and base of a worktree, and sends them in the launch item.
 
 **A directory launch** names its working directory: an absolute, clean path on the machine (at most 1024 bytes, no control character, no `.` or `..`, no trailing slash), such as a worktree the owner or a coordinator already set up. `atcd` runs the session there as it is: it clones nothing, adds no worktree and removes nothing when the session ends, and a directory that does not exist or is not a directory fails the launch with `checkout_missing`. The session runs on the directory's own branch, so a directory launch names no branch. Naming `directory` implies the mode; any other mode with a directory is refused. A relaunch keeps the directory; a coordinator's restart takes the one the owner names (`POST /v1/projects/{project}/coordinator` with `directory`). The launch item carries it as `directory`.
 
-- Path: `~/development/.worktrees/<project-slug>/<repository-slug>/<lane_id>`, so the worktrees of two repositories of one project never collide. A worktree made by v0.1.0 is `~/development/.worktrees/<project-slug>/<lane_id>`; its lane's relaunch keeps that path.
+- Path: `<effective-worktree-root>/<project-slug>/<repository-slug>/<lane_id>`, so the worktrees of two repositories of one project never collide. A worktree made by v0.1.0 is `~/development/.worktrees/<project-slug>/<lane_id>`; its lane's relaunch keeps that path.
 - Branch: the branch the launch request names (a coordinator names `<issue-id>-<slug>`, as the [coordinators spec](./coordinators.md#work-cycle) says); otherwise the tracker's branch for the launch's issue, when it names one, otherwise `lab/<lane_id in lowercase>`. The console computes the branch and sends it in the launch item, so `atcd` needs no tracker.
 - Issue: a launch's `issue_ref` has the shape of the project's tracker, which the console checks (`400 invalid` otherwise), and gives the branch:
 

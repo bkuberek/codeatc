@@ -2,6 +2,7 @@ package coordinators
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -241,6 +242,13 @@ func (m *Module) launchedReply(ctx context.Context, s store.Session, created boo
 	reply := protocol.LabLaunchReply{
 		Status: protocol.LabLaunched, MachineID: s.MachineID, LaunchID: deref(s.LaunchID), LaneID: s.LaneID, Handle: s.Handle, ApprovalID: deref(s.ApprovalID),
 		State: s.State, Generation: s.Generation, ExpiresAt: deref(s.LaunchExpiresAt), Created: created,
+	}
+	reply.WorktreePath = deref(s.WorktreePath)
+	if reply.WorktreePath == "" {
+		var item protocol.LaunchItem
+		if json.Unmarshal(s.LaunchSpec, &item) == nil && item.Worktree != nil {
+			reply.WorktreePath = item.Worktree.Path
+		}
 	}
 	names, err := m.machineNames(ctx)
 	if err != nil {

@@ -247,6 +247,9 @@ func Run(ctx context.Context, cfg Config) error {
 		sampler.Roots = func() []string { return projectRoots(hostOf{d}.Projects()) }
 	}
 
+	if sampler, ok := cfg.Sampler.(*SystemSampler); ok {
+		sampler.WorktreeRoot = func() string { return hostOf{d}.WorktreeRoot() }
+	}
 	// A handler that needs the daemon's host (launches, stops and relays) gets it before the link opens.
 	if binder, ok := cfg.Handler.(Binder); ok {
 		if err := binder.Bind(ctx, handlerHost{hostOf{d}}); err != nil {
@@ -488,6 +491,13 @@ func (h hostOf) Emit(ctx context.Context, event EventSpec) (protocol.Event, erro
 		event = tagger.TagUsage(event)
 	}
 	return h.d.queue.Emit(ctx, event)
+}
+
+func (h hostOf) WorktreeRoot() string {
+	if root := h.d.loop.worktreeRoot.Load(); root != nil {
+		return *root
+	}
+	return ""
 }
 
 func (h hostOf) Projects() []protocol.ProjectRef {
