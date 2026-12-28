@@ -43,9 +43,12 @@ func TestRadarShortLandscape(t *testing.T) {
 					// Read actual glyph bounds after transforms, including rotated sector names.
 					// Reset per canvas frame so stale positions during a resize cannot pass.
 					p.read(`(() => {
-      const fill=CanvasRenderingContext2D.prototype.fillText,clear=CanvasRenderingContext2D.prototype.clearRect;
-      window.__shortDraws=new Map();
-      CanvasRenderingContext2D.prototype.clearRect=function(...args){window.__shortDraws.set(this.canvas,[]);return clear.apply(this,args);};
+      const fill=CanvasRenderingContext2D.prototype.fillText,clear=CanvasRenderingContext2D.prototype.clearRect,arc=CanvasRenderingContext2D.prototype.arc,paint=CanvasRenderingContext2D.prototype.fill;
+      window.__shortDraws=new Map();window.__shortBodies=[];let last=null;
+      const own=(c)=>window.__shortProbe&&c===window.__shortProbe.node.querySelector('.radar-scope canvas');
+      CanvasRenderingContext2D.prototype.clearRect=function(...args){window.__shortDraws.set(this.canvas,[]);if(own(this.canvas))window.__shortBodies=[];return clear.apply(this,args);};
+      CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(own(this.canvas))last={x,y,r};return arc.call(this,x,y,r,...rest);};
+      CanvasRenderingContext2D.prototype.fill=function(...args){if(own(this.canvas)&&last)window.__shortBodies.push(last);return paint.apply(this,args);};
       CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
        const scope=window.__shortProbe?.node.querySelector('.radar-scope');
        if(!scope || (this.canvas.isConnected && !scope.contains(this.canvas)))return fill.call(this,text,x,y,...rest);
@@ -55,7 +58,7 @@ func TestRadarShortLandscape(t *testing.T) {
        window.__shortDraws.get(this.canvas).push({text,inside:points.every(p=>p.x>=0&&p.y>=0&&p.x<=s.width&&p.y<=s.height)});
        return fill.call(this,text,x,y,...rest);
       };
-      window.__shortRestore=()=>{CanvasRenderingContext2D.prototype.fillText=fill;CanvasRenderingContext2D.prototype.clearRect=clear;};
+      window.__shortRestore=()=>{CanvasRenderingContext2D.prototype.fillText=fill;CanvasRenderingContext2D.prototype.clearRect=clear;CanvasRenderingContext2D.prototype.arc=arc;CanvasRenderingContext2D.prototype.fill=paint;};
       const old=document.querySelector('figure.radar'); old.hidden=true;
       const probe=window.__shortProbe=LabRadar.scope({label:'Edge fixture',toolbar:{storageKey:'short-edge-fixture'}});
       old.parentNode.appendChild(probe.node);
@@ -65,7 +68,15 @@ func TestRadarShortLandscape(t *testing.T) {
       window.__shortCleanup=()=>{probe.stop();probe.node.remove();old.hidden=false;window.__shortRestore();};
       return 'ok';
      })()`)
-					p.waitFor(`Array.from(window.__shortDraws.values()).flat().some(d=>d.text.startsWith('alpha-co')) && Array.from(window.__shortDraws.values()).flat().some(d=>/^(ALPHA|BETA|GAMMA|DELTA)/.test(d.text))`)
+					// A coordinator's plate is drawn where it fits inside the rim and left out where it does not (console-api.md, "A blip",
+					// Plates): the Sessions page's square has room for some; the Work page's, beside its panel, may have none. Every
+					// station is drawn, with its plate or without.
+					named := "true"
+					if page == "sessions" {
+						named = `Array.from(window.__shortDraws.values()).flat().some(d=>d.text.startsWith('alpha-co'))`
+					}
+					stations := `Array.from({length:12},(_,i)=>'edge-'+i).every(id=>{const q=window.__shortProbe.position(id);return q&&!q.group&&window.__shortBodies.some(b=>Math.hypot(b.x-q.x,b.y-q.y)<0.5&&Math.abs(b.r-7.5)<0.01);})`
+					p.waitFor(named + ` && ` + stations + ` && Array.from(window.__shortDraws.values()).flat().some(d=>/^(ALPHA|BETA|GAMMA|DELTA)/.test(d.text))`)
 					if got := p.read(`JSON.stringify(Array.from(window.__shortDraws.values()).flat().filter(d=>!d.inside))`); got != "[]" {
 						t.Fatal("canvas labels outside plot:", got)
 					}

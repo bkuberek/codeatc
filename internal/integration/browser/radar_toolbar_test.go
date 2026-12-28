@@ -137,6 +137,9 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 	}
 }
 
+// The controls in the scope's top-right corner cover none of the text the canvas draws: the sector names outside the rim,
+// and the label of a blip near the top of the circle, which stays inside the rim (console-api.md, "A blip", Labels). A
+// blip at the rim itself is drawn, and its label is drawn inside the rim clear of the controls, or left out.
 func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
@@ -167,7 +170,8 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'], sectors=LabRadar.sectors(keys);
  let id='';for(let i=0;i<10000;i++){const candidate='corner-'+i,angle=LabRadar.angleIn(sectors[0],candidate);if(angle>-1.45&&angle<-1.25){id=candidate;break;}}
  if(!id)throw new Error('No corner fixture');
- probe.update([{id,sector:'alpha',r:1,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})), 'Corner fixture');
+ window.__cornerId=id;
+ probe.update([{id,sector:'alpha',r:.75,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})), 'Corner fixture');
  probe.attached();
  window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;};return 'ok';
 })()`)
@@ -181,6 +185,30 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  return String(window.__overlayDraws.every(d=>d.right<=controls.left-scope.left || d.left>=controls.right-scope.left || d.bottom<=controls.top-scope.top || d.top>=controls.bottom-scope.top));
 })()`); got != "true" {
 				t.Fatal("corner controls overlap a drawn sector name or blip label")
+			}
+			// The same blip at the rim (r 1): once it has stood still, a frame draws its body, and its label only inside the
+			// rim and clear of the controls.
+			p.read(`(() => {
+ const host=document.querySelector('#radar-overlay-probe'),canvas=host.querySelector('.radar-scope canvas'),proto=CanvasRenderingContext2D.prototype,arc=proto.arc,fill=proto.fill,clear=proto.clearRect;
+ let last=null;window.__edge={frame:0,fills:[]};
+ proto.clearRect=function(...a){if(this.canvas===canvas){window.__edge={frame:window.__edge.frame+1,fills:[]};window.__overlayDraws.splice(0,window.__overlayDraws.length,...window.__overlayDraws.filter(d=>d.text!=='corner agent'));}return clear.apply(this,a);};
+ proto.arc=function(x,y,r,...a){if(this.canvas===canvas)last={x,y,r};return arc.call(this,x,y,r,...a);};
+ proto.fill=function(...a){if(this.canvas===canvas&&last)window.__edge.fills.push(last);return fill.apply(this,a);};
+ const stop=window.__overlayStop;window.__overlayStop=()=>{proto.arc=arc;proto.fill=fill;proto.clearRect=clear;stop();};
+ const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'];
+ window.__overlayProbe.update([{id:window.__cornerId,sector:'alpha',r:1,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})),'Edge fixture');
+ window.__still={};return 'ok';
+})()`)
+			p.waitFor(`(() => { const s=window.__still,q=window.__overlayProbe.position(window.__cornerId),k=q?q.x.toFixed(2)+','+q.y.toFixed(2):''; s.n=k&&s.k===k?(s.n||0)+1:0; s.k=k; s.f=window.__edge.frame; return s.n>=3; })()`)
+			p.waitFor(`window.__edge.frame>=window.__still.f+2 && window.__edge.fills.some(f=>{const q=window.__overlayProbe.position(window.__cornerId);return Math.hypot(f.x-q.x,f.y-q.y)<0.5&&Math.abs(f.r-4.5)<0.01;})`)
+			if got := p.read(`(() => {
+ const host=document.querySelector('#radar-overlay-probe'),scope=host.querySelector('.radar-scope').getBoundingClientRect(),controls=host.querySelector('.radar-actions').getBoundingClientRect();
+ const q=window.__overlayProbe.position(window.__cornerId),C=scope.width/2,R=Math.hypot(q.x-C,q.y-C)+0.5,labels=window.__overlayDraws.filter(d=>d.text==='corner agent');
+ const clear=(d)=>d.right<=controls.left-scope.left||d.left>=controls.right-scope.left||d.bottom<=controls.top-scope.top||d.top>=controls.bottom-scope.top;
+ const inside=(d)=>[[d.left,d.top],[d.right,d.top],[d.left,d.bottom],[d.right,d.bottom]].every(([x,y])=>Math.hypot(x-C,y-C)<=R);
+ return labels.every(d=>clear(d)&&inside(d))?'ok':JSON.stringify(labels);
+})()`); got != "ok" {
+				t.Fatal("the label of a blip at the rim runs past the rim or under the controls:", got)
 			}
 			p.read(`window.__overlayStop(); 'ok'`)
 			if errors := p.errs(); len(errors) > 0 {

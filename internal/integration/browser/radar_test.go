@@ -470,7 +470,8 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 }
 
 // The radar stays quick with a thousand blips, the size of a large Work ledger: a full update, which rebuilds the
-// options and draws one frame, stays within 100 ms or twice an independent browser baseline under load.
+// options and draws one frame, stays within 100 ms or twice an independent browser baseline under load, both when no
+// blip moved (the places are kept) and when one did (the places are worked out again, from scratch).
 // The sweep retains at least half the baseline frame rate, capped at the original 30 FPS requirement.
 func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	path := chromium(t)
@@ -498,13 +499,17 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	}), chromedp.Navigate(w.base+"/#/machines")); err != nil {
 		t.Fatal(err)
 	}
-	if err := chromedp.Do(ctx, poll(`window.LabRadar && document.querySelector('main') && document.fonts.status === 'loaded'`)); err != nil {
+	// The scope's size follows its place on the page, so the radar goes in below a settled page: the Machines list,
+	// not its loading placeholder, which is taller.
+	if err := chromedp.Do(ctx, poll(`window.LabRadar && document.querySelector('main .page-head') && !document.querySelector('main .skeleton') && document.fonts.status === 'loaded'`)); err != nil {
 		t.Fatal(err)
 	}
 	const sampleCount = 21
 	type timing struct {
 		Options, ReferenceOptions, ReferenceRows int
 		Samples, Reference                       []float64
+		Changed, ChangedReference                []float64
+		Kept, PlacedEach                         bool
 	}
 	got, err := chromedp.Run(ctx, evaluate[timing](`(async function(){
         var tones = ['ok', 'warn', 'idle', 'info', 'done', 'faint'];
@@ -545,14 +550,24 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
         function radar() { r.update(blips, sectors, ''); }
         function measure(update) { var start = performance.now(); update(); return performance.now() - start; }
         for (var warm = 0; warm < 3; warm++) { await frame(); radar(); reference(); }
-        var samples = [], references = [];
+        var samples = [], references = [], placed = r.placements();
         for (var n = 0; n < `+strconv.Itoa(sampleCount)+`; n++) {
             await frame();
             // Alternate ordering to avoid consistently charging GC to either workload.
             if (n % 2) { references.push(measure(reference)); samples.push(measure(radar)); }
             else { samples.push(measure(radar)); references.push(measure(reference)); }
         }
-        var result = { Samples: samples, Reference: references,
+        // Identical updates keep the places; an update that moves one blip works them all out again.
+        var kept = r.placements() === placed, placedEach = true, changed = [], changedReferences = [];
+        for (var c = 0; c < `+strconv.Itoa(sampleCount)+`; c++) {
+            await frame();
+            var moved = blips[(c * 37) % blips.length], before = r.placements();
+            moved.r = (moved.r + 0.37) % 1;
+            if (c % 2) { changedReferences.push(measure(reference)); changed.push(measure(radar)); }
+            else { changed.push(measure(radar)); changedReferences.push(measure(reference)); }
+            if (r.placements() !== before + 1) placedEach = false;
+        }
+        var result = { Samples: samples, Reference: references, Changed: changed, ChangedReference: changedReferences, Kept: kept, PlacedEach: placedEach,
             Options: r.node.querySelectorAll('[role=option]').length,
             ReferenceOptions: rows.querySelectorAll('[role=option]').length,
             ReferenceRows: rows.querySelectorAll('button').length };
@@ -562,8 +577,11 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
+	if len(got.Samples) != sampleCount || len(got.Reference) != sampleCount || len(got.Changed) != sampleCount || len(got.ChangedReference) != sampleCount || got.ReferenceOptions != 1000 || got.ReferenceRows != 1000 {
 		t.Fatalf("incomplete performance samples: %+v", got)
+	}
+	if !got.Kept || !got.PlacedEach {
+		t.Errorf("identical updates keep the places (%v), and each update that moves a blip works them out once (%v)", got.Kept, got.PlacedEach)
 	}
 	median := func(values []float64) float64 {
 		sorted := slices.Clone(values)
@@ -571,8 +589,8 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		return sorted[len(sorted)/2]
 	}
 	for i, sample := range got.Samples {
-		if sample <= 0 || got.Reference[i] <= 0 {
-			t.Fatalf("invalid timing pair: %v / %v", sample, got.Reference[i])
+		if sample <= 0 || got.Reference[i] <= 0 || got.Changed[i] <= 0 || got.ChangedReference[i] <= 0 {
+			t.Fatalf("invalid timing pair: %v / %v, %v / %v", sample, got.Reference[i], got.Changed[i], got.ChangedReference[i])
 		}
 	}
 	// Aggregate before division: a fast/noisy reference sample must not dominate the ratio.
@@ -590,6 +608,12 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 
 	if got.Options != 1000 || ratio > 1 {
 		t.Errorf("1,000 blips: %d options, budget ratio %.3f, want 1000 options and ratio at most 1", got.Options, ratio)
+	}
+	changedBudget := max(100.0, 2*median(got.ChangedReference))
+	changedRatio := median(got.Changed) / changedBudget
+	t.Logf("1,000-blip update with one blip moved, placed from scratch: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Changed), slices.Max(got.Changed), got.Changed, got.ChangedReference, changedBudget, changedRatio)
+	if changedRatio > 1 {
+		t.Errorf("1,000 blips with one moved: budget ratio %.3f, want at most 1", changedRatio)
 	}
 	frameRate := func() float64 {
 		rate, err := chromedp.Run(ctx, evaluate[float64](`(async function () {

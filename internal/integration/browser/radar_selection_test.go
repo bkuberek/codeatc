@@ -46,15 +46,16 @@ func TestRadarClickPinsSelection(t *testing.T) {
 				p.navigate(url)
 				p.waitFor(`document.querySelector('` + toggle + `')`)
 				// Capture the page's adapter data, then use its stable reduced-motion geometry.
-				p.read(`(()=>{const arc=CanvasRenderingContext2D.prototype.arc,clear=CanvasRenderingContext2D.prototype.clearRect;CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(x===y&&x>30&&r>30&&rest[1]-rest[0]>=6.28&&(!window.__rim||r>window.__rim.r))window.__rim={x:x,r:r};return arc.call(this,x,y,r,...rest);};CanvasRenderingContext2D.prototype.clearRect=function(...args){if(!this.canvas.isConnected)window.__rim=null;return clear.apply(this,args);};const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;scope.update=function(blips){window.__radarBlips=blips;return update.apply(scope,arguments);};return scope;};return 'ok';})()`)
+				p.read(`(()=>{const arc=CanvasRenderingContext2D.prototype.arc,clear=CanvasRenderingContext2D.prototype.clearRect;CanvasRenderingContext2D.prototype.arc=function(x,y,r,...rest){if(x===y&&x>30&&r>30&&rest[1]-rest[0]>=6.28&&(!window.__rim||r>window.__rim.r))window.__rim={x:x,r:r};return arc.call(this,x,y,r,...rest);};CanvasRenderingContext2D.prototype.clearRect=function(...args){if(!this.canvas.isConnected)window.__rim=null;return clear.apply(this,args);};const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;window.__radarScope=scope;scope.update=function(blips){window.__radarBlips=blips;return update.apply(scope,arguments);};return scope;};return 'ok';})()`)
 				p.read(`String(__browserClick(document.querySelector('` + toggle + `')))`)
 				p.waitFor(`window.__radarBlips && window.__rim && document.querySelectorAll('.radar-scope [role=option]').length>1`)
 				if got := p.read(`(()=>{
-      const canvas=document.querySelector('.radar-scope canvas'),c=__rim.x,r=__rim.r,t=Math.max(10,r*.05);
-      const points=__radarBlips.map(b=>{const distance=t+(typeof b.r==='function'?b.r(Date.now()):b.r)*(r-t);return {id:b.id,x:c+Math.cos(b.angle)*distance,y:c+Math.sin(b.angle)*distance};});
+      // Each blip where the scope draws it, clear of the others (console-api.md, "A blip", No overlap).
+      const canvas=document.querySelector('.radar-scope canvas'),c=__rim.x;
+      const points=__radarBlips.map(b=>{const q=__radarScope.position(b.id);return q&&{id:b.id,x:q.x,y:q.y};}).filter(Boolean);
       const a=points.find(p=>Math.hypot(p.x-c,p.y-c)>40),b=a&&points.find(p=>Math.hypot(p.x-a.x,p.y-a.y)>45);window.__points=[a,b];window.__initialHash=location.hash;
       if(!b)return 'no two blips 45 px apart: '+JSON.stringify(points);
-      window.__fire=function(index,type,pointer='mouse'){const rect=canvas.getBoundingClientRect(),p=index<0?{x:2,y:2}:__points[index],init={bubbles:true,clientX:rect.left+p.x,clientY:rect.top+p.y,pointerType:pointer};canvas.dispatchEvent(type==='click'?new MouseEvent(type,init):new PointerEvent(type,init));};
+      window.__fire=function(index,type,pointer='mouse'){const rect=canvas.getBoundingClientRect(),p=index<0?{x:2,y:2}:__radarScope.position(__points[index].id)||__points[index],init={bubbles:true,clientX:rect.left+p.x,clientY:rect.top+p.y,pointerType:pointer};canvas.dispatchEvent(type==='click'?new MouseEvent(type,init):new PointerEvent(type,init));};
       // Session options say handles rather than lane IDs; use the adapter's option ID instead.
       window.__selected=function(index){return document.querySelector('.radar-scope').getAttribute('aria-activedescendant')===__radarBlips.find(b=>b.id===__points[index].id).optionId;};
       return 'ok';

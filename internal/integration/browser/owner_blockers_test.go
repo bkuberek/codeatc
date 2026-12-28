@@ -277,10 +277,10 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			}
 			shot("sheet", true)
 			eval(`document.querySelector('dialog.work-sheet').close()`)
-			// On the radar the owner items are squares, and the legend says so.
+			// On the radar the owner items are squares, and the legend says so with the radar's own drawing of one.
 			eval(`__browserClick(document.querySelector('.page-head [data-mode="radar"]'))`)
 			eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-reading').open = true`)
-			wait(".radar-legend .rl-square")
+			waitFor("the owner item's key", `[...document.querySelectorAll('.radar-legend .rl-keys li')].some((li) => li.textContent.includes('An owner item') && li.querySelector('canvas.radar-glyph') && li.getClientRects().length > 0)`)
 			shot("radar", true)
 			eval(`__browserClick(document.querySelector('.page-head [data-mode="board"]'))`)
 			// Closed by the owner, the strip stays closed after a reload; opened again, it stays open.
