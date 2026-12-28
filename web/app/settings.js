@@ -65,7 +65,7 @@
       var zone = h('input', { type: 'text', list: 'zone-names', autocomplete: 'off', spellcheck: 'false', 'data-focus-key': 'zone' });
       zone.value = s.time_zone || '';
       var worktreeRoot = h('input', { type: 'text', 'aria-label': 'Default worktree root', 'data-focus-key': 'worktree-root' });
-      worktreeRoot.value = s.default_worktree_root || '~/development/.worktrees';
+      worktreeRoot.value = s.default_worktree_root || defaults.default_worktree_root || '';
       var cap = h('input', { type: 'number', min: '0', max: '100', step: '1', 'data-focus-key': 'cap' });
       cap.value = s.default_worker_cap;
       var floor = h('input', { type: 'number', min: '0', step: '0.1', 'data-focus-key': 'floor' });
@@ -91,7 +91,10 @@
 
       function changes() {
         var patch = {};
-        if (worktreeRoot.value !== s.default_worktree_root) patch.default_worktree_root = worktreeRoot.value;
+        // A cleared field resets the default root.
+        var rootValue = worktreeRoot.value.trim();
+        if (!rootValue) { if (isSet('default_worktree_root')) patch.default_worktree_root = null; }
+        else if (rootValue !== s.default_worktree_root) patch.default_worktree_root = rootValue;
         if (zone.value.trim() && zone.value.trim() !== s.time_zone) patch.time_zone = zone.value.trim();
         if (cap.value !== '' && Number(cap.value) !== s.default_worker_cap) patch.default_worker_cap = Number(cap.value);
         if (floor.value !== '') {

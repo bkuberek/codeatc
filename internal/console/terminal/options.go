@@ -48,8 +48,8 @@ func requireLaunchOptions(machine store.Machine) error {
 
 // checkCoordinatorScope holds a coordinator's add_dirs to its own project on the machine: each path must be held by
 // the checkout of one of the project's repositories there or by a path of one of its folders, or lie in the project's
-// directory below the worktree root the console computes for the machine (terminal.md, "Launch options", Where the
-// paths may point).
+// directory below the machine's worktree root or in a persisted worktree of one of the project's lanes there
+// (terminal.md, "Launch options", Where the paths may point).
 func (m *Module) checkCoordinatorScope(ctx context.Context, dirs []string, machine store.Machine, project store.Project) error {
 	if len(dirs) == 0 {
 		return nil
@@ -67,7 +67,9 @@ func (m *Module) checkCoordinatorScope(ctx context.Context, dirs []string, machi
 			}
 		}
 		if !held {
-			return protocol.NewError(protocol.CodeForbidden, "add_dirs: %s is outside the project checkouts, worktrees and folders", dir)
+			return protocol.NewError(protocol.CodeForbidden,
+				"add_dirs: %s is outside the checkouts, worktrees and folders of %s on %s, which are all a coordinator may name; ask the owner for another directory",
+				dir, project.Slug, machine.Name)
 		}
 	}
 	return nil
@@ -112,8 +114,9 @@ func (m *Module) coordinatorRoots(ctx context.Context, machine store.Machine, pr
 	return roots, nil
 }
 
-// ProjectWorktreeRoot is the project's directory below the worktree root of a machine, where every worktree of its
-// lanes lies: <home>/development/.worktrees/<project slug>.
+// ProjectWorktreeRoot is the project's directory below the default worktree root of a machine:
+// <home>/development/.worktrees/<project slug>. A coordinator's scope takes it below the machine's own root
+// (store.MachineWorktreeRoot).
 func ProjectWorktreeRoot(home, projectSlug string) string {
 	return path.Join(protocol.WorktreeRoot(home), projectSlug)
 }

@@ -56,7 +56,8 @@ type Sampler interface {
 type SystemSampler struct {
 	// Home is the home directory, whose volume is the one that capacity looks at.
 	Home string
-	// Worktrees is the worktree root, <home>/development/.worktrees (terminal.md, "Worktrees").
+	// Worktrees is the default worktree root, <home>/development/.worktrees, and WorktreeRoot the machine's root of
+	// desired state, which takes its place when it names one (terminal.md, "Worktrees").
 	Worktrees    string
 	WorktreeRoot func() string
 	// Roots returns the checkout and folder paths of the project registry; nil reads none.

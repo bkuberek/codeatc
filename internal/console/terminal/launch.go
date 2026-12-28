@@ -451,8 +451,9 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	return item, item.Validate()
 }
 
-// WorktreePath is where a lane's worktree of a repository lives on a machine (terminal.md, "Worktrees"):
-// <home>/development/.worktrees/<project slug>/<repository slug>/<lane id>.
+// WorktreePath is where a lane's worktree of a repository lives below the default worktree root of a machine
+// (terminal.md, "Worktrees"): <home>/development/.worktrees/<project slug>/<repository slug>/<lane id>. A launch
+// places it below the machine's own root (store.MachineWorktreeRoot).
 func WorktreePath(home, projectSlug, repositorySlug, laneID string) string {
 	return path.Join(protocol.WorktreeRoot(home), projectSlug, repositorySlug, laneID)
 }
