@@ -29,7 +29,7 @@ Validation covers desktop and phone layouts, actual document reload, expansion c
 
 Discard disconnected cached ranges and stale cursors on refresh. The same-panel regression adds 105 messages while collapsed and pages through all 150 exactly once in newest-first order. Live arrivals now assert the visible message identity and offset within two pixels.
 
-Review validation: web unit tests, lint, and hygiene passed. Chrome stable reached the known broadcast-selection failure after passing the updated paging assertion. The corrected area suite and disclosure-only 20-run stress gate were still running at the coordinator checkpoint; no passing result is claimed for them.
+Review validation after merging current main: web unit tests, lint, and hygiene passed. Chrome stable disclosure stress passed 20 consecutive repetitions with race detection and two CPU loaders in 2,386 seconds. A separate disclosure run passed and captured desktop and phone screenshots. The updated command-center paging assertion passed before the known broadcast-selection failure at line 1021; its whole-test stress gate remains blocked by that failure. The radar/conversation area suite reported that same failure and a thousand-blip context deadline, then reached its 60-minute package limit while running the toolbar test. These area-wide failures remain outside this review fix; no passing area-suite result is claimed.
 
 ## Not done
 
