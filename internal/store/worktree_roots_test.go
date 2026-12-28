@@ -179,7 +179,7 @@ func TestDefaultWorktreeRootIsCheckedOnEveryMachineThatInheritsIt(t *testing.T) 
 	f := newFixture(t)
 	alpha, example, other := rootMachine(t, f)
 	// alpha keeps both repositories below its home, and beta away from its own.
-	beta := f.reportHome(t, f.machine(t, "beta"), "/home/other")
+	beta := f.reportHome(t, f.machine(t, "beta"), "/home/user")
 	for _, p := range []store.Project{example, other} {
 		r := f.homeRepository(t, p)
 		if err := f.SetRepositoryCheckout(f.ctx, r.ID, alpha.ID, "/home/user/development/example/"+r.Slug, owner); err != nil {
@@ -201,7 +201,7 @@ func TestDefaultWorktreeRootIsCheckedOnEveryMachineThatInheritsIt(t *testing.T) 
 	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingDefaultWorktreeRoot: "~/development"}, owner, nil); err != nil {
 		t.Fatalf("a default that only beta inherits = %v", err)
 	}
-	if root, err := f.MachineWorktreeRoot(f.ctx, beta); err != nil || root != "/home/other/development" {
+	if root, err := f.MachineWorktreeRoot(f.ctx, beta); err != nil || root != "/home/user/development" {
 		t.Fatalf("beta's root = %q, %v", root, err)
 	}
 	// Making alpha inherit it again is refused, and alpha keeps its own root.
