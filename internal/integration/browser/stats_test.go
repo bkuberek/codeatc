@@ -138,14 +138,23 @@ func (w *statsWorld) seedStats(url string) {
 	// The machines joined 40 days ago.
 	exec(`UPDATE machines SET created_at = $1`, now.Add(-40*24*time.Hour).UnixMilli())
 
-	// Usage: a row every 20 minutes for 30 days, more by day than by night.
+	// Keep 20-minute detail for the last day and representative historical daily
+	// totals for the day-scale panels. Exact slot/day math is tested in the store.
 	start := now.Add(-30 * 24 * time.Hour).Truncate(time.Hour)
+	var minutes []store.UsageMinute
 	for at := start; at.Before(now); at = at.Add(20 * time.Minute) {
+		historical := at.Before(now.Add(-24 * time.Hour))
+		if historical && (at.Hour() != 12 || at.Minute() != 0) {
+			continue
+		}
 		hour := float64(at.Hour())
 		load := 0.3 + 0.7*math.Max(0, math.Sin((hour-6)/24*2*math.Pi))
 		for i, m := range []store.Machine{beta, alpha} {
 			for j, provider := range []string{store.ProviderClaude, store.ProviderCodex} {
 				tokens := int64(load * float64(400_000/(i+1)/(j+1)))
+				if historical {
+					tokens *= 36
+				}
 				cost := float64(tokens) / 1e6 * 3
 				u := store.UsageMinute{MachineID: m.ID, Provider: provider, ProviderSessionID: "s", Model: "opus", MinuteAt: at.UnixMilli(),
 					InputTokens: tokens / 10, OutputTokens: tokens / 20, CacheReadTokens: tokens * 8 / 10, CacheCreationTokens: tokens / 20}
@@ -155,11 +164,12 @@ func (w *statsWorld) seedStats(url string) {
 				if j == 0 || i == 0 {
 					u.ProjectID = &p.Slug
 				}
-				if err := w.st.AddUsageMinute(ctx, u); err != nil {
-					t.Fatal(err)
-				}
+				minutes = append(minutes, u)
 			}
 		}
+	}
+	if err := w.st.SeedUsageMinutes(ctx, minutes); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := w.st.RollupUsageDaily(ctx); err != nil {
 		t.Fatal(err)
@@ -361,7 +371,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 			for _, pg := range pages {
 				mark := w.rec.count()
 				if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/"+pg.hash), chromedp.WaitVisible(chromedp.CSS(".stats-panel")),
-					chromedp.Sleep(1500*time.Millisecond)); err != nil {
+					poll(`document.fonts.status === 'loaded' && window.LabLive?.status() === 'live'`)); err != nil {
 					t.Fatalf("%s page: %v", pg.name, err)
 				}
 				inView, err := chromedp.Run(ctx, evaluate[bool](`(function(){var r=document.querySelector('.stats-panel').getBoundingClientRect();return r.top < innerHeight;})()`))
@@ -374,7 +384,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					t.Errorf("%s: the panel read %d times before it came into view", pg.name, w.statsRequests(mark))
 				}
 				if err := chromedp.Do(ctx, chromedp.ScrollIntoView(chromedp.CSS(".stats-panel")),
-					chromedp.WaitVisible(chromedp.CSS(pg.wait)), chromedp.Sleep(800*time.Millisecond)); err != nil {
+					chromedp.WaitVisible(chromedp.CSS(pg.wait)), poll(`Array.from(document.querySelectorAll('.stats-panel .stat-value')).every(e => e.textContent !== '…')`)); err != nil {
 					t.Fatalf("%s panel: %v", pg.name, err)
 				}
 				if got := w.statsRequests(mark); got != 1 {
@@ -418,7 +428,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 					if err := chromedp.Do(ctx, chromedp.Func(func(ctx context.Context, t *chromedp.Target) error {
 						_, err := evaluate[any](`window.scrollTo(0, 0)`)(ctx, t)
 						return err
-					}), chromedp.Sleep(300*time.Millisecond)); err != nil {
+					}), poll(`scrollY === 0 && document.fonts.status === 'loaded'`)); err != nil {
 						t.Fatal(err)
 					}
 					png, err := chromedp.Run(ctx, chromedp.FullScreenshot(90))
@@ -440,7 +450,7 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 				_, err := evaluate[any](`__browserClick(document.querySelector('.stats-ranges .tab[data-range="30d"]'))`)(ctx, t)
 				return err
 			}),
-				chromedp.WaitVisible(chromedp.CSS(".stats-panel .stats-block table")), chromedp.Sleep(time.Second)); err != nil {
+				chromedp.WaitVisible(chromedp.CSS(".stats-panel .stats-block table")), poll(`document.querySelector('.stats-ranges [data-range="30d"]')?.getAttribute('aria-pressed') === 'true' && Array.from(document.querySelectorAll('.stats-panel .stat-value')).every(e => e.textContent !== '…')`)); err != nil {
 				t.Fatal(err)
 			}
 			if got := w.statsRequests(mark); got != 1 {
@@ -450,11 +460,10 @@ func TestTheStatsPanelsInABrowser(t *testing.T) {
 				w.panelShot(ctx, filepath.Join(shots, fmt.Sprintf("project-%s-30d-panel.png", size.name)))
 			}
 			mark = w.rec.count()
-			if _, err := w.st.AppendEvent(t.Context(), store.NewEvent{Type: "project.updated", Actor: store.SystemActor,
-				Subject: store.Subject{Kind: store.SubjectProject, ID: w.project.ID}}); err != nil {
+			if _, err := w.st.UpdateProject(t.Context(), w.project.ID, store.ProjectUpdate{Name: new("Usage refresh " + size.name)}, "owner"); err != nil {
 				t.Fatal(err)
 			}
-			if err := chromedp.Do(ctx, chromedp.Sleep(2*time.Second)); err != nil {
+			if err := chromedp.Do(ctx, poll(`document.querySelector('.page-head h1').textContent.includes('Usage refresh `+size.name+`') && Array.from(document.querySelectorAll('.stats-panel .stat-value')).every(e => e.textContent !== '…')`)); err != nil {
 				t.Fatal(err)
 			}
 			if got := w.statsRequests(mark); got != 0 {

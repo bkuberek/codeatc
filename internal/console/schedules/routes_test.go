@@ -89,6 +89,12 @@ func TestRunNow(t *testing.T) {
 // the settings transaction; once-schedules keep their instant; a hook that fails rolls the change back.
 func TestTimeZoneChangeRecomputesNextRuns(t *testing.T) {
 	r := newRig(t)
+	if err := r.st.AddUsageMinute(t.Context(), store.UsageMinute{MachineID: "alpha", Provider: "claude", Model: "example", MinuteAt: t0.UnixMilli() / 60000 * 60000, InputTokens: 1}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.RollupUsageDaily(t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	cron, _ := r.sendSchedule("nine", "0 9 * * *")
 	once := r.create(map[string]any{"name": "once", "at": "2026-12-24T09:00",
 		"action": map[string]any{"kind": "send", "to": "name:x", "body": "x"}})

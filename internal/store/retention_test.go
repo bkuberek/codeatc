@@ -185,8 +185,8 @@ func TestRunRetention(t *testing.T) {
 			t.Errorf("deleted from %s = %d, want at least %d", table, got, n)
 		}
 	}
-	if report.ApprovalsExpired != 1 || report.DailyRollupRows != 2 {
-		t.Errorf("report = %+v, want 1 approval expired and 2 rollup rows", report)
+	if report.ApprovalsExpired != 1 || report.DailyRollupRows != 0 {
+		t.Errorf("report = %+v, want 1 approval expired and no current slots rebuilt", report)
 	}
 	if report.Deleted["messages"] < 2 {
 		t.Errorf("deleted messages = %d, want the old settled one and the old session's message", report.Deleted["messages"])
@@ -307,17 +307,17 @@ func TestNextRetentionRun(t *testing.T) {
 	}
 }
 
-func TestUsageMinuteCutoffIsAWholeDayOfTheZone(t *testing.T) {
+func TestUsageMinuteCutoffIsAWholeUTCDay(t *testing.T) {
 	tests := []struct {
 		now  time.Time
 		want time.Time
 	}{
-		// 30 days before is 16:00 CET on Nov 13: the day that started 23:00 UTC on Nov 12.
-		{time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC), time.Date(2026, 11, 12, 23, 0, 0, 0, time.UTC)},
-		// 30 days before is 14:00 CEST on Apr 10, after the DST change: the day started 22:00 UTC on Apr 9.
-		{time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC), time.Date(2026, 4, 9, 22, 0, 0, 0, time.UTC)},
-		// 30 days before is exactly midnight: Nov 12 ended exactly 30 days ago, not more than, so it stays.
-		{time.Date(2026, 12, 12, 23, 0, 0, 0, time.UTC), time.Date(2026, 11, 11, 23, 0, 0, 0, time.UTC)},
+		// Midday expiry keeps the complete UTC day containing the 30-day instant.
+		{time.Date(2026, 12, 13, 15, 0, 0, 0, time.UTC), time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)},
+		// DST in the display zone does not move the UTC cutoff.
+		{time.Date(2026, 5, 10, 12, 0, 0, 0, time.UTC), time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)},
+		// A 23:00 instant still retains its complete UTC day.
+		{time.Date(2026, 12, 12, 23, 0, 0, 0, time.UTC), time.Date(2026, 11, 12, 0, 0, 0, 0, time.UTC)},
 	}
 	for _, tt := range tests {
 		got, err := store.UsageMinuteCutoff(tt.now, "Europe/Paris")

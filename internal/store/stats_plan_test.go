@@ -16,11 +16,12 @@ import (
 // planner sees what a console of a year sees.
 func seedFleet(t *testing.T, f *fixture) (machine, project, slug string) {
 	t.Helper()
+	f.zone(t, "UTC")
 	fleet := []store.Machine{f.machine(t, "h1"), f.machine(t, "h2"), f.machine(t, "h3"), f.machine(t, "h4")}
 	ps := []store.Project{f.project(t, "p1"), f.project(t, "p2"), f.project(t, "p3")}
 	url := f.DatabaseURL()
 	now := f.ms()
-	for _, table := range []string{"sessions", "session_generations", "events", "usage_minute", "usage_daily", "usage_daily_project",
+	for _, table := range []string{"usage_slot", "sessions", "session_generations", "events", "usage_minute", "usage_daily", "usage_daily_project",
 		"approvals", "owner_requests", "schedules", "schedule_runs"} {
 		rawExec(t, url, `ALTER TABLE `+table+` SET (autovacuum_enabled = false)`)
 	}
@@ -68,11 +69,19 @@ FROM generate_series(1::bigint, 20) i`)
 	rawExec(t, url, `INSERT INTO schedule_runs (id, schedule_id, trigger, due_at, fired_at, outcome)
 SELECT 'X' || s || '-' || i, 'S' || s, 'schedule', $1::bigint - i * 3600000, $1::bigint - i * 3600000, 'done'
 FROM generate_series(1::bigint, 20) s, generate_series(1::bigint, 1000) i`, now)
+	// This fixture bypasses ingestion; mirror its minute rows into retained slots.
+	rawExec(t, url, `INSERT INTO usage_slot(machine_id,provider,provider_session_id,model,project_id,slot_at,from_ms,to_ms,input_tokens,updated_at)
+ SELECT machine_id,provider,provider_session_id,model,coalesce(project_id,''),(minute_at/900000)*900000,
+ (minute_at/900000)*900000,(minute_at/900000)*900000+900000,sum(input_tokens),$1
+ FROM usage_minute GROUP BY 1,2,3,4,5,6,7,8`, now)
 	// The planner's estimates must be those of the rows, not of a sample. ANALYZE reads 300 rows per point of the
 	// statistics target (30,000 by default), and events holds 122,400: a sample could leave the four machines'
 	// subject_id (600 events each) out of the most common values and estimate a dozen rows, and R2 then took a
 	// bitmap plan. A target whose sample exceeds every seeded table reads them whole, so the statistics are exact
 	// and the plans the same on every run; autovacuum is kept off them so it cannot sample them again.
+	if _, err := f.RollupUsageDaily(f.ctx); err != nil {
+		t.Fatal(err)
+	}
 	rawExec(t, url, `SET default_statistics_target = 10000; ANALYZE`)
 	return fleet[0].ID, ps[0].ID, "p1"
 }
@@ -93,8 +102,8 @@ func TestStatsQueriesUseTheirIndexes(t *testing.T) {
 		args []any
 		want []string
 	}{
-		{"U1 machine", []any{machine, minutesFrom, now, int64(900_000)}, []string{"usage_minute_machine"}},
-		{"U1 project", []any{slug, minutesFrom, now, int64(900_000)}, []string{"usage_minute_project"}},
+		{"U1 machine", []any{machine, minutesFrom, now, int64(900_000)}, []string{"usage_slot_machine"}},
+		{"U1 project", []any{slug, minutesFrom, now, int64(900_000)}, []string{"usage_slot_project"}},
 		{"U3", []any{slug, today.AddDate(0, 0, -30).Format(time.DateOnly), today.Format(time.DateOnly)}, []string{"usage_daily_project_pkey"}},
 		{"S1 machine", []any{machine, week, now}, []string{"sessions_ended"}},
 		{"S1 project", []any{project, week, now}, []string{"sessions_ended"}},

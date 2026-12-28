@@ -47,20 +47,15 @@ func NextRetentionRun(now time.Time, zone string) (time.Time, error) {
 	return next, nil
 }
 
-// usageMinuteCutoff is the start of the day of zone that contains the instant
-// just before 30 days ago. A day that ended more than 30 days ago ends before
-// that instant, so its minutes are the rows below the cutoff.
-func usageMinuteCutoff(now time.Time, zone string) (int64, error) {
-	loc, err := time.LoadLocation(zone)
-	if err != nil {
-		return 0, fmt.Errorf("store: load time zone %q: %w", zone, err)
-	}
-	t := now.Add(-usageMinuteKeep - time.Millisecond).In(loc)
-	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, loc).UnixMilli(), nil
+// usageMinuteCutoff is the UTC midnight at or before the instant strictly earlier
+// than 30 days ago. The display zone never changes which raw minutes expire.
+func usageMinuteCutoff(now time.Time, _ string) (int64, error) {
+	t := now.Add(-usageMinuteKeep - time.Millisecond).UTC()
+	return time.Date(t.Year(), t.Month(), t.Day(), 0, 0, 0, 0, time.UTC).UnixMilli(), nil
 }
 
 // RunRetention is the daily job. It expires pending approvals past their
-// expiry, rolls usage_minute up into usage_daily, and then deletes what the
+// expiry, maintains retained UTC usage slots, and then deletes what the
 // retention table lets go, in statements of at most RetentionBatch rows until
 // nothing is left to delete. It rolls up before it deletes any minute. Each
 // statement commits on its own, so an interrupted run resumes where it stopped.

@@ -23,13 +23,10 @@ const (
 
 // The ranges of a panel.
 const (
-	range24h     = "24h"
-	range7d      = "7d"
-	range30d     = "30d"
-	defaultStats = range7d
-	// minutePartBucket is the bucket the minute part of a daily range is summed in, in SQL: every zone's midnight
-	// falls on one.
-	minutePartBucket = 15 * store.StepMinute
+	range24h         = "24h"
+	range7d          = "7d"
+	range30d         = "30d"
+	defaultStats     = range7d
 	recentEndedLimit = 20
 	unreachableSpans = 10
 )
@@ -46,7 +43,7 @@ func providerLabel(p string) string {
 
 // The estimator notes of the two panels.
 const (
-	machineEstimator = "atcd's rollups (the CLI's figure, else atcd's price table); ccusage for days before telemetry"
+	machineEstimator = "UTC slots (the CLI's figure, else atcd's price table); original-zone legacy days before cutover"
 	projectEstimator = "atcd's rollups (the CLI's figure, else atcd's price table)"
 )
 
@@ -186,15 +183,16 @@ type StatsBreak struct {
 
 // StatsUsage is the usage part of a panel's answer.
 type StatsUsage struct {
-	Label         string          `json:"label"`
-	Estimator     string          `json:"estimator"`
-	RolledThrough int64           `json:"rolled_through"`
-	Totals        UsageTotals     `json:"totals"`
-	ByProvider    []ProviderUsage `json:"by_provider,omitempty"`
-	ByMachine     []MachineUsage  `json:"by_machine,omitempty"`
-	Tokens        []StatSeries    `json:"tokens"`
-	Cost          []StatSeries    `json:"cost"`
-	Breaks        []StatsBreak    `json:"breaks,omitempty"`
+	LegacyDays    []store.StatsUsage `json:"legacy_days,omitempty"`
+	Label         string             `json:"label"`
+	Estimator     string             `json:"estimator"`
+	RolledThrough int64              `json:"rolled_through"`
+	Totals        UsageTotals        `json:"totals"`
+	ByProvider    []ProviderUsage    `json:"by_provider,omitempty"`
+	ByMachine     []MachineUsage     `json:"by_machine,omitempty"`
+	Tokens        []StatSeries       `json:"tokens"`
+	Cost          []StatSeries       `json:"cost"`
+	Breaks        []StatsBreak       `json:"breaks,omitempty"`
 }
 
 // RecentSession is a row of a panel's recent sessions. StartedAt is when the session started, or when it was
@@ -342,7 +340,12 @@ func (m *Module) getMachineStats(st *store.Store) func(http.ResponseWriter, *htt
 	return func(w http.ResponseWriter, r *http.Request) error {
 		ref, rng := r.PathValue("id"), r.URL.Query().Get("range")
 		ctx := context.WithoutCancel(r.Context())
-		return m.cache.serve(w, "machine\x00"+ref+"\x00"+rng, func() (any, error) {
+		settings, err := st.GetSettings(ctx)
+		if err != nil {
+			return err
+		}
+		rngKey := rng + "\x00" + settings.TimeZone
+		return m.cache.serve(w, "machine\x00"+ref+"\x00"+rngKey, func() (any, error) {
 			return m.machineStats(ctx, st, ref, rng)
 		})
 	}
@@ -353,7 +356,12 @@ func (m *Module) getProjectStats(st *store.Store) func(http.ResponseWriter, *htt
 	return func(w http.ResponseWriter, r *http.Request) error {
 		ref, rng := r.PathValue("project"), r.URL.Query().Get("range")
 		ctx := context.WithoutCancel(r.Context())
-		return m.cache.serve(w, "project\x00"+ref+"\x00"+rng, func() (any, error) {
+		settings, err := st.GetSettings(ctx)
+		if err != nil {
+			return err
+		}
+		rngKey := rng + "\x00" + settings.TimeZone
+		return m.cache.serve(w, "project\x00"+ref+"\x00"+rngKey, func() (any, error) {
 			return m.projectStats(ctx, st, ref, rng)
 		})
 	}
@@ -420,8 +428,12 @@ func (m *Module) machineStats(ctx context.Context, st *store.Store, ref, rng str
 	byProvider := map[string]*ProviderUsage{}
 	for _, row := range rows {
 		ans.Usage.Totals.add(row.usage)
-		tokens.add(row.usage.Provider, providerLabel(row.usage.Provider), row.t, float64(row.usage.TotalTokens()))
-		cost.addCost(row.usage.Provider, providerLabel(row.usage.Provider), row.t, row.usage.CostUSD)
+		if row.usage.Legacy {
+			ans.Usage.LegacyDays = append(ans.Usage.LegacyDays, row.usage)
+		} else {
+			tokens.add(row.usage.Provider, providerLabel(row.usage.Provider), row.t, float64(row.usage.TotalTokens()))
+			cost.addCost(row.usage.Provider, providerLabel(row.usage.Provider), row.t, row.usage.CostUSD)
+		}
 		pu := byProvider[row.usage.Provider]
 		if pu == nil {
 			pu = &ProviderUsage{Key: row.usage.Provider, Label: providerLabel(row.usage.Provider)}
@@ -496,9 +508,8 @@ type usageRow struct {
 	usage store.StatsUsage
 }
 
-// usageRows reads a panel's usage (metrics.md, "Daily and minute parts"): for 24 hours the minute table in hours;
-// for days the daily table of the scope up to RolledThrough, and the minute table after it in 15-minute buckets,
-// each added to its day of the zone.
+// usageRows reads retained slots in hourly buckets for 24-hour panels, or SQL
+// display-day sums plus original-zone legacy history for daily panels.
 func (m *Module) usageRows(ctx context.Context, st *store.Store, scope store.StatsScope, win statsWindow) ([]usageRow, int64, error) {
 	rolled, err := st.RolledThrough(ctx)
 	if err != nil {
@@ -515,33 +526,24 @@ func (m *Module) usageRows(ctx context.Context, st *store.Store, scope store.Sta
 		}
 		return out, rolled, nil
 	}
-	minutesFrom := win.From
-	if rolled > win.From {
-		fromDay, toDay := win.date(win.From), win.date(min(rolled, win.To))
-		var days []store.StatsUsage
-		if scope.MachineID != "" {
-			days, err = st.StatsMachineDays(ctx, scope.MachineID, fromDay, toDay)
-			days = preferRollupDays(days)
-		} else {
-			days, err = st.StatsProjectDays(ctx, scope.ProjectSlug, fromDay, toDay)
-		}
-		if err != nil {
-			return nil, 0, err
-		}
-		for _, d := range days {
-			if t, ok := win.dayStart(d.Day); ok {
-				out = append(out, usageRow{t: t, usage: d})
-			}
-		}
-		minutesFrom = max(win.From, rolled)
+	fromDay, toDay := win.date(win.From), time.UnixMilli(win.To).In(win.loc).AddDate(0, 0, 1).Format(time.DateOnly)
+	var days []store.StatsUsage
+	if scope.MachineID != "" {
+		days, err = st.StatsMachineDays(ctx, scope.MachineID, fromDay, toDay)
+		days = preferRollupDays(days)
+	} else {
+		days, err = st.StatsProjectDays(ctx, scope.ProjectSlug, fromDay, toDay)
 	}
-	if minutesFrom < win.To {
-		rows, err := st.StatsMinutes(ctx, scope, minutesFrom, win.To, minutePartBucket)
-		if err != nil {
-			return nil, 0, err
+	if err != nil {
+		return nil, 0, err
+	}
+	for _, d := range days {
+		if d.Legacy {
+			out = append(out, usageRow{t: d.FromMs, usage: d})
+			continue
 		}
-		for _, r := range rows {
-			out = append(out, usageRow{t: win.dayOf(r.T), usage: r})
+		if t, ok := win.dayStart(d.Day); ok {
+			out = append(out, usageRow{t: t, usage: d})
 		}
 	}
 	return out, rolled, nil
@@ -726,8 +728,12 @@ func (m *Module) projectStats(ctx context.Context, st *store.Store, ref, rng str
 	for _, row := range rows {
 		u := row.usage
 		ans.Usage.Totals.add(u)
-		tokens.add(u.MachineID, nameOr(names, u.MachineID), row.t, float64(u.TotalTokens()))
-		cost.addCost(u.Provider, providerLabel(u.Provider), row.t, u.CostUSD)
+		if u.Legacy {
+			ans.Usage.LegacyDays = append(ans.Usage.LegacyDays, u)
+		} else {
+			tokens.add(u.MachineID, nameOr(names, u.MachineID), row.t, float64(u.TotalTokens()))
+			cost.addCost(u.Provider, providerLabel(u.Provider), row.t, u.CostUSD)
+		}
 		k := mpKey{u.MachineID, u.Provider}
 		mu := byMachine[k]
 		if mu == nil {

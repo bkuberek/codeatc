@@ -230,6 +230,13 @@ func (s *Store) applyMigration(ctx context.Context, raw *sql.Conn, m migration) 
 			return err
 		}
 		c := conn{r: tx, d: s.dialect, hook: s.begin.hook}
+		if m.version == 43 {
+			q := *s.Queries
+			q.db, q.inScope = c, true
+			if err := q.backfillUsageSlots(ctx); err != nil {
+				return fmt.Errorf("backfill UTC usage slots: %w", err)
+			}
+		}
 		if _, err := c.Exec(ctx,
 			"INSERT INTO schema_migrations (version, name, checksum, applied_at) VALUES ($1, $2, $3, $4)",
 			m.version, m.name, m.checksum, s.nowMs()); err != nil {

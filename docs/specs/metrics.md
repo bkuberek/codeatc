@@ -194,7 +194,7 @@ The console's live numbers come from `atcd`'s events and relay, which `data-mode
 - `usage.minute`: the per-minute rollup from the [Rollups](#rollups) section, sent when its minute closes.
 - `usage.window`: one event per changed reading, with `provider`, `window_name`, `used_pct`, `resets_at`, `window_minutes`, and `source` (`statusline` or `codex_token_count`). `atcd` also sends `plan_type` when the source has it. Times in this event are epoch milliseconds: `atcd` converts `resets_at` from the epoch seconds that the drop file and Codex rollouts carry, and from RFC 3339 strings, before it reports them.
 - The `live` relay's `summary`, every `summary_interval_ms` while a browser watches: per-session state and counters.
-- "Today" in the console is the sum, over generations, of each counter's latest value minus its last value before midnight in the console's time zone (the `time_zone` setting, [data-model.md](./data-model.md#settings)); `store.DayStart(t, zone)` computes that midnight.
+- "Today" sums UTC slots whose coverage starts in today in the display zone (`time_zone`); it does not add cumulative session snapshots again. `store.DayStart(t, zone)` computes local midnight.
 
 ## Context use
 
@@ -389,7 +389,7 @@ The console draws every chart itself from the stored rollups, with no external d
 - **Library.** uPlot, vendored into `web/vendor/uplot/dist/` with its MIT license file and embedded in the `atc-tower` binary (`web.UPlot`), as xterm.js is. The UI loads nothing from a CDN. `scripts/vendor-uplot.sh` vendors release 1.6.32 and writes a `SHA256SUMS` file that a test checks. The vendored files are not in the repository yet, because the build that wrote this part had no network access; until they are, `web/usage/charts.js` draws with a small renderer of its own that takes the same aligned data (a `null` is a gap, a touch or a pointer reads the values) and switches to uPlot by itself when `/ui/vendor/uplot/uPlot.iife.min.js` exists.
 - **Component.** `web/usage/` holds the usage views as a component, `LabUsage.mount(element)`, which the console's UI can mount in any page of its own, and `/usage`, a page that does nothing else. The page has no inline script or handler and is served with `script-src 'self'`. Everything the data holds goes into the page as text, never as markup.
 - **Answers.** The views read these routes of the owner ([console-api.md](./console-api.md#usage)): `GET /v1/usage/overview`, `/v1/usage/series`, `/v1/usage/windows`, `/v1/usage/windows/history`, `/v1/usage/sessions`, `/v1/usage/sessions/{lane_id}`, `/v1/usage/history` and `/v1/usage/fleet`.
-- **Data.** Charts read `usage_minute` for ranges up to 30 days, at 1-minute, 5-minute, or hourly steps that the console aggregates in SQL, and `usage_daily` beyond that. Subscription window charts read `provider_windows`, and state timelines read `session.state_changed` events.
+- **Data.** Charts read `usage_minute` for ranges up to 30 days, at 1-minute, 5-minute, or hourly steps that the console aggregates in SQL, and display-day sums of UTC slots beyond that, with separately labeled legacy history. Subscription window charts read `provider_windows`, and state timelines read `session.state_changed` events.
 - **Scope.** Every chart that groups usage also filters by one session, project, machine, or provider. The machine and project pages show their [stats panels](#stats-panels) instead of the Usage overview, and link to the Usage page with their filter set.
 - **Gaps.** A minute with no row is a gap, not zero. A dropped-rollup marker and an unreachable machine draw as a break in the line.
 - **Estimates.** Every cost axis, legend, and tooltip says "API-equivalent (estimate)".
@@ -412,32 +412,25 @@ The detail columns hold sums and counts, so the Claude Code and Codex pages show
 
 ## Stats panels
 
-**Release A4** ([proposal 0005](../proposals/0005-stats.md)). Each machine page and each project page has a **Stats** panel: what ran there, what it used and how it went, over a range. The panels only read: no number they show is written for them, except the daily rows of `usage_daily_project` that the nightly rollup writes ([data-model.md](./data-model.md#usage-snapshots)). The routes and their answers are in [console-api.md](./console-api.md#stats), and the layout in its [Web UI](./console-api.md#web-ui) section. The routes belong to the usage module (`internal/console/metrics`) and the queries to `internal/store` (`stats.go`).
+**Release A4** ([proposal 0005](../proposals/0005-stats.md)). Each machine page and each project page has a **Stats** panel: what ran there, what it used and how it went, over a range. The panels only read: U2 sums the retained UTC slots and separately labeled legacy days ([data-model.md](./data-model.md#usage-snapshots)). The routes and their answers are in [console-api.md](./console-api.md#stats), and the layout in its [Web UI](./console-api.md#web-ui) section. The routes belong to the usage module (`internal/console/metrics`) and the queries to `internal/store` (`stats.go`).
 
 ### Ranges
 
 | Range | `from` | Chart step | Usage read from |
 |---|---|---|---|
-| `24h` | The start of the current UTC hour, minus 23 hours | 1 hour, on UTC hours | `usage_minute` |
-| `7d` (the default) | Midnight in the console's time zone, 6 days before today | 1 day of the time zone | A daily table for the days the rollup finished, `usage_minute` for the rest ([Daily and minute parts](#daily-and-minute-parts)) |
+| `24h` | The start of the current UTC hour, minus 23 hours | 1 hour, on UTC hours | UTC usage slots |
+| `7d` (the default) | Midnight in the console's time zone, 6 days before today | 1 day of the time zone | UTC slots grouped into display days, plus separately labeled legacy history ([Daily and minute parts](#daily-and-minute-parts)) |
 | `30d` | Midnight in the console's time zone, 29 days before today | 1 day of the time zone | The same |
 
 `to` is the console's clock when the answer is computed. Every number of an answer (tiles, tables and charts) counts the same `[from, to)`, so a tile and its chart agree. A day's midnight is `store.DayStart` of a date that Go moves by days (`time.Date` with the day changed, never 24 hours added), so a day of a daylight-saving change has 23 or 25 hours, and a daily point's time is its day's midnight. A machine's range starts no earlier than its `created_at`, and a revoked machine's ends at its `revoked_at`.
 
 ### Daily and minute parts
 
-The nightly rollup rewrites every day that still has minute rows from all of its minutes, and stamps the rows it writes with the run's clock (`updated_at`, [data-model.md](./data-model.md#retention)). A day is **rolled up** when a run started after the day ended. `store.RolledThrough(ctx)` answers the midnight of the console's time zone at or before the start of the newest run: the store sets it in memory after each run of `RollupUsageDaily` that wrote a row, and computes it once, on the first call after the console starts, from `SELECT max(updated_at) FROM usage_daily WHERE source = 'rollup'` (a scan of `usage_daily`, a few thousand rows a year; no index needed). With no rollup row, nothing is rolled up and the answer is 0.
+All numeric usage in the stats panels comes from retained UTC 15-minute slots. A 24-hour chart sums slots into hours; a 7-day or 30-day chart groups covered slots by the current display zone's calendar days. No read splits usage between a daily table and raw minutes. The compatibility field `rolled_through` is the current-zone midnight of the newest slot write (zero without slots), and is not a data-source boundary. Changing the zone also changes the stats cache key, so an answer in the prior zone is never reused.
 
-A `7d` or `30d` answer reads two parts:
+Before migration 0043's fixed cutover, the panels include immutable legacy days from the daily tables. Each carries its original zone and exact epoch coverage, contributes once to totals, and appears in a separate Legacy days table. Legacy days are not merged with slot-derived chart points, including when both have the same date in the new display zone. See [UTC usage slots](./data-model.md#utc-usage-slots) for the cutover and partial-coverage rule.
 
-- **The daily part:** the days from `from` up to `RolledThrough` (excluded), from the daily table of its scope (below).
-- **The minute part:** `usage_minute` from the later of `from` and `RolledThrough` to `to`, summed in SQL into 15-minute buckets (`minute_at / 900000 * 900000`; every time zone's midnight falls on one), which Go adds to their days of the time zone.
-
-While the nightly job runs, the minute part covers the time since the last midnight before the run, at most about 27.5 hours of rows. A night whose run fails makes the minute part longer until a run succeeds, and the answer stays right, because the job deletes minute rows only after it rolled them up.
-
-The daily table of a machine is `usage_daily`, with the rule of the History page: for each day and provider, the `rollup` rows when the day has any, else the `ccusage` rows (`preferRollup`), summed over models. Days before the machine's telemetry therefore show ccusage's numbers. The daily table of a project is `usage_daily_project`, keyed by the project's slug, which is the label its rollups carry ([Project resolution](#project-resolution)). A rollup labelled otherwise (a session before the project was registered, a directory no rule placed in it) is not the project's, on the stats panel as on the Usage page.
-
-Tokens are input, output, cache read and cache creation, as the Usage page counts them (`total_tokens`). Reasoning tokens are part of the output and the daily tables have no column for them. The estimate is the sum of `cost_usd` (`cost_estimate_usd` in `usage_daily`), `null` when every row of a point has none, and named "API-equivalent (estimate)" everywhere ([Cost semantics](#cost-semantics)).
+Tokens count input, output, cache read, and cache creation. Reasoning remains part of output and is not counted twice. Unknown costs remain null. Raw minute detail charts continue using the minute table for their retained 30 days; numeric daily histories use slots indefinitely.
 
 ### Machine panel
 
@@ -445,7 +438,7 @@ Tokens are input, output, cache read and cache creation, as the Usage page count
 |---|---|---|
 | Live sessions, by state | The machine page's own read of `GET /v1/sessions?machine=<id>&live=1`. No query of its own | Not ended |
 | Workers of the cap | The same list, against `effective_worker_cap` of the machine view, with "takes no workers" when `allow_workers` is false | `kind` `managed`, `role` `worker`, not ended (pending launches count): the count the limits apply ([coordinators.md](./coordinators.md#how-the-console-applies-this), step 2) |
-| Tokens and the estimate, by provider over time; totals | The daily part (`usage_daily`) and the minute part (`usage_minute`), as above | `machine_id` |
+| Tokens and the estimate, by provider over time; totals | UTC slots and separately labeled legacy history, as above | `machine_id` |
 | Sessions ended in the range, by end reason; the latest 20 | `sessions` | `state` `ended`, `ended_at` in the range, `machine_id` |
 | Launches, by role and start reason; failed launches | `session_generations` joined to `sessions` by key | A generation that a launch or relaunch started (`start_reason` `initial`, `resume` or `relaunch`) in the range, of a `managed` session of the machine. Failed: the generation ended `launch_failed` or `launch_expired` (ending a lane gives its generation the lane's `end_reason`) |
 | Launch failures by code | `session.launch_failed` events joined to `sessions` by key | `recorded_at` in the range, the session's `machine_id` |
@@ -463,7 +456,7 @@ The machine's load, memory and the rest of its heartbeat readings, now and over 
 | Live sessions, by state and role | The project page's own read of `GET /v1/sessions?project=<id>&live=1`. No query of its own | Not ended |
 | Workers of `max_workers`, and per machine | The same list | `kind` `managed`, `role` `worker`, not ended: the limit's count (step 3) |
 | Worker launches in the last hour, of `launches_per_hour` | The launches query below, in a column of its own | The limit's count (step 4): worker generations started by a launch or relaunch since an hour ago |
-| Tokens by machine over time; the estimate by provider over time; usage by machine and provider | The daily part (`usage_daily_project`) and the minute part (`usage_minute`), as above | `project_id` (in `usage_minute`) or `project` (in `usage_daily_project`) equal to the project's slug |
+| Tokens by machine over time; the estimate by provider over time; usage by machine and provider | UTC slots and separately labeled original-zone legacy project days, as above | `project_id` in slots, or `project` in legacy project days, equal to the project's slug |
 | Sessions ended in the range, by end reason; the latest 20 | `sessions` | `state` `ended`, `ended_at` in the range, `project_id` |
 | Launches, by role and start reason; failed launches; failures by code | As the machine's | The session's `project_id` |
 | Approvals, by kind and state; the median time to a decision | `approvals` | `project_id`, `created_at` in the range; the median over `approved` and `denied`, `decided_at - created_at` |
@@ -477,9 +470,9 @@ The machine's load, memory and the rest of its heartbeat readings, now and over 
 
 | # | Query | Index | Rows read |
 |---|---|---|---|
-| U1 | `SELECT (minute_at / $4) * $4, provider` (machine) or `machine_id, provider` (project)`, sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_creation_tokens), sum(cost_usd) FROM usage_minute WHERE machine_id = $1` (or `project_id = $1`) `AND minute_at >= $2 AND minute_at < $3 GROUP BY 1, 2`, with `$4` 3,600,000 for `24h` and 900,000 for a minute part | `usage_minute_machine` (`machine_id, minute_at`) or `usage_minute_project` (`project_id, minute_at`) | The scope's rows of at most 27.5 hours (`24h`: 24 hours) |
-| U2 | Machine: `SELECT day, provider, source, sum(input_tokens), sum(output_tokens), sum(cache_read_tokens), sum(cache_creation_tokens), sum(cost_estimate_usd) FROM usage_daily WHERE machine_id = $1 AND day >= $2 AND day < $3 GROUP BY 1, 2, 3`, the days as dates of the time zone; Go applies `preferRollup` | The primary key of `usage_daily` (`machine_id` leads), or a sequential scan of the table while a small fleet makes one machine a large share of it (a few thousand rows a year; under a millisecond either way) | At most days × providers × models × 2 sources: a few hundred |
-| U3 | Project: `SELECT day, machine_id, provider, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd FROM usage_daily_project WHERE project = $1 AND day >= $2 AND day < $3` | Its primary key (`project, day, …`) | At most days × machines × providers: a few hundred |
+| U1 | Sum retained UTC slot counters in the requested machine or project range into hourly buckets | `usage_slot_machine` or `usage_slot_project` | The requested slots |
+| U2 | Read original-zone legacy machine days, attach immutable coverage, and sum current UTC slots into display days | `usage_daily` primary key, `usage_legacy_day` primary key, `usage_slot_machine` | Legacy days plus the requested slot range |
+| U3 | Read original-zone legacy project days, attach immutable coverage, and sum current UTC slots into display days | `usage_daily_project` primary key, `usage_legacy_day` primary key, `usage_slot_project` | Legacy days plus the requested slot range |
 | S1 | `SELECT end_reason, count(*) FROM sessions WHERE state = 'ended' AND ended_at >= $2 AND ended_at < $3 AND machine_id = $1 GROUP BY 1` (or `project_id = $1`) | `sessions_ended` (`ended_at`, where `state = 'ended'`) | The fleet's sessions ended in the range: hundreds to a few thousand in 30 days |
 | S2 | `SELECT lane_id, handle, project_id, machine_id, provider, kind, role, title, started_at, created_at, ended_at, end_reason FROM sessions WHERE state = 'ended' AND ended_at >= $2 AND ended_at < $3 AND machine_id = $1 ORDER BY ended_at DESC LIMIT 20` (or `project_id = $1`) | `sessions_ended`, read backward | Until 20 match |
 | L1 | `SELECT s.role, g.start_reason, count(*), count(*) FILTER (WHERE g.end_reason IN ('launch_failed', 'launch_expired')), count(*) FILTER (WHERE s.role = 'worker' AND g.started_at >= $4) FROM session_generations g JOIN sessions s ON s.lane_id = g.lane_id WHERE g.start_reason IN ('initial', 'resume', 'relaunch') AND g.started_at >= $2 AND g.started_at < $3 AND s.kind = 'managed' AND s.machine_id = $1 GROUP BY 1, 2` (or `s.project_id = $1`), `$4` an hour before `to` | `session_generations_started` (`started_at`, where the start reason is one of the three), then `sessions` by its primary key or by `sessions_machine_state` or `sessions_project_state` in a hash join, as the planner prefers; never a scan of `sessions` | The fleet's launches in the range: hundreds to a few thousand |
@@ -491,9 +484,9 @@ The machine's load, memory and the rest of its heartbeat readings, now and over 
 | H1 | `SELECT s.id, s.name, s.action->>'kind', s.paused, s.next_run_at, s.last_run_at, s.last_outcome FROM schedules s WHERE <the archive's predicate> ORDER BY s.name`, the predicate shared with `pauseSchedulesOfProject` as one constant | None: a sequential scan, and the primary key of `sessions` for a `resume` | Every schedule: tens |
 | H2 | `SELECT schedule_id, outcome, coalesce(reason, ''), count(*) FROM schedule_runs WHERE schedule_id = ANY($1) AND fired_at >= $2 AND fired_at < $3 GROUP BY 1, 2, 3`, only when H1 found a schedule | `schedule_runs_fired` or `schedule_runs_schedule`, as the planner picks | At most 1,000 runs per schedule, the retention's cap |
 
-A machine answer runs U1 (once for `24h`, or U2 and U1 for a minute part), S1, S2, L1, L2, R1 and R2: 7 or 8 queries. A project answer runs U1 or U3 and U1, S1, S2, L1, L2, A1, Q1, H1 and H2: 9 to 10. Besides them, a machine answer reads the machine rows once (to find the machine by ID or name, and its `created_at` and `revoked_at`), and a project answer its project row and the machine rows (for the machines' names); a test with a query-counting store holds each answer to exactly these. A median over no row is `null`.
+A cold machine answer runs up to 11 queries including its lookup; a project answer up to 14 including its lookups and schedule runs. Daily ranges read legacy rows, their coverage, and UTC slots; 24-hour ranges sum slots directly. Both read the compatibility slot-write marker. A query-counting test enforces these budgets. Answers are cached for 60 seconds per scope, range, and display zone; a cache hit reads no database row. A median over no row is `null`.
 
-**No new index.** The scans of `approvals`, `owner_requests` and `schedules` read tables that retention keeps small, in well under a millisecond; an index on `project_id` would cost a write on every insert of the hottest of them for no measurable gain. The one new index is the primary key of `usage_daily_project`, which only the nightly rollup writes ([data-model.md](./data-model.md#database-cost-of-the-stats-panels)).
+**No new index.** The scans of `approvals`, `owner_requests` and `schedules` read tables that retention keeps small, in well under a millisecond; an index on `project_id` would cost a write on every insert of the hottest of them for no measurable gain. U2 adds slot indexes on UTC time, machine/time, and project/time; legacy project days keep their existing primary key ([data-model.md](./data-model.md#database-cost-of-the-stats-panels)).
 
 ### When the panels read
 
@@ -535,7 +528,7 @@ Why a ring and not more: 24 hours answer what a machine was doing when a worker 
 
 ### Tests of the stats panels
 
-- **Store, against Postgres** (seeded rows, a fixed clock, a zone with daylight saving time): each query of [Queries](#queries) answers what its filter says and nothing of another machine or project; the split at `RolledThrough` (a day rolled up is read from the daily table only, today and the hours after the last run from `usage_minute` only, and the sum over the range equals the sum of the minute rows when both still exist); `RolledThrough` from the stored rows after a restart, set after a run, and 0 with no rollup row; `preferRollup` on a machine with ccusage days before its rollup days; the 23-hour and 25-hour days; the rollup writing `usage_daily_project` with `usage_daily` in one transaction, leaving out minute rows with no project, and rewriting a day on the next run; the launches query counting a relaunch and a Resume here, not a `/clear`, and a `launch_expired` and a `launch_failed` as failed; the last-hour worker count equal to the limits' `launchesLastHour`; the schedules of a project by the archive's predicate. Migration `0017` applied to a database at `0016`.
+- **Store, on both backends:** exact slot backfill and migration reruns; rollback and retry of schema plus data; preserved original-zone legacy coverage; scope filters; spring/fall DST in America/New_York and Europe/Berlin; fractional-hour offsets; zone roundtrips; subscription attribution and merges; atomic slot rebuilds; whole-UTC-day minute retention and indefinite slots; backend cost precision and null costs. Query-plan checks on Postgres verify slot indexes. Launch, schedule, and historical-migration checks remain part of the store suite.
 - **Resource ring:** with a fake clock, six reports in a minute make one sample with the last values, the largest load, the smallest memory, the worst pressure, the largest CPU use and pressures, and the last swap; a reading no report of the minute had stays absent, and one that only the earlier reports had is their last; a minute with no report is absent; a sample older than 24 hours is gone; an old report sent again changes nothing; revoking drops the ring; the 5-minute steps; and a counting store sees no query.
 - **Console:** each route's answer shape, `400 invalid` for another range or step, `404` for an unknown machine or project, a machine by name and a project by slug; the 60-second cache (a second request within a minute runs no query, with a counting store; another range runs its own; the 65th answer drops the oldest).
 - **UI,** with `node --test web/app`: the throttle (a trigger within 60 seconds waits, several make one request, none while hidden and one when shown), the tiles' texts, the constant series, the `bytes` unit, the empty states, and that a page refresh calls `update` without a request.
@@ -633,9 +626,9 @@ ccusage v20 reads the same local files for both providers and fills in history. 
 - **Storage:** `atcd` posts the output to the console, which upserts the table `usage_daily` with `source` `ccusage`, keyed by machine, provider, date, model, and source, with token counts, ccusage's `costUSD` as `cost_estimate_usd`, and the ccusage version. Reruns are safe. Model is `all` when the output has no per-model breakdown. Unverified: the per-model field in v20's daily JSON. The DDL and retention are in [data-model.md](./data-model.md#usage-snapshots).
 - **How `atcd` runs it.** The environment variable `ATCD_CCUSAGE` is the absolute path of ccusage; unset, the scheduled backfill is off. `atcd` runs `ccusage --version` and then each provider's daily report, and posts the rows to `POST /v1/machines/{id}/usage/daily` ([worker-protocol.md](./worker-protocol.md#usage-backfill)) in requests of at most 1,000 rows. The first run, with no `--since`, happens once per machine: `atcd` writes `backfill.json` in its state directory when it succeeded, and tries again every 30 minutes until it does. The nightly run is at 03:30 machine-local time and covers the two days before today (`--since` the day before yesterday, `--until` yesterday). `atcd backfill [--since YYYYMMDD] [--until YYYYMMDD] [--provider claude|codex] [--dry-run]` runs one backfill on demand; `--dry-run` posts nothing and prints the rows. Nothing runs it except these.
 - **What the rows are (unverified against v20).** A day with a per-model breakdown in which every model has its own cost is one row per model; any other day is one row with the model `all` and the day's totals and cost, so a day's cost is never dropped or counted twice. For Codex, ccusage's `inputTokens` includes the cached part, so the row's input is the input minus `cachedInputTokens`, and `cachedInputTokens` is the cache read; reasoning tokens are part of the output and the daily row has no field for them. The field names are those of ccusage's documented daily reports (`modelBreakdowns`, `cacheCreationTokens`, `cacheReadTokens` and `totalCost` for Claude; `models`, `cachedInputTokens` and `costUSD` for Codex); a name that a report does not carry reads as zero. A day is `YYYY-MM-DD`, `YYYYMMDD`, `Jan 2, 2006` or `2006/01/02`.
-- **Which source a chart reads.** A day that atcd's rollups cover for a machine and provider is charted from them, and from ccusage otherwise, so a day is never counted from both.
+- **Which source a chart reads.** A day that atcd's rollups cover for a machine and provider is charted from them, and from ccusage otherwise, so a day is never counted from both. Days before the machine’s telemetry therefore show ccusage’s numbers.
 - **Why not the minute table:** `usage_minute` holds 30 days and only the time since telemetry was turned on. ccusage history is older and has no lanes. `session_usage` does not fit either, because that table keeps 30 days.
-- **Reconciliation:** the console rolls `usage_minute` up into `usage_daily` rows with `source` `rollup` ([retention](./data-model.md#retention)), and the History chart compares them with the ccusage rows. A gap above 5% on a full day is a receiver or tailing defect, or a machine whose telemetry was off.
+- **Reconciliation:** the console sums UTC slots into current display days and compares them with the independent ccusage rows. Legacy days keep their original zone and exact coverage in a separate table; they are not merged into current-zone reconciliation. A gap above 5% on a full day is a receiver or tailing defect, or a machine whose telemetry was off.
 
 ## Cost semantics
 
@@ -648,14 +641,14 @@ The owner pays flat subscription prices, so the real limits are the subscription
 
 ## Retention
 
-Each store keeps data for a fixed period. The Postgres periods are the ones in `data-model.md`.
+Each store keeps data for a fixed period. The console database periods, on SQLite and Postgres, are the ones in `data-model.md`.
 
 | Store | Data | Kept for |
 |---|---|---|
-| Postgres | `usage_minute` | 30 days, in whole days, rolled up into `usage_daily` first |
-| Postgres | `session_usage` | 30 days |
-| Postgres | `provider_windows` | 400 days |
-| Postgres | `usage_daily`, `usage_daily_project`, `usage_session`, `usage_subscription_daily` | Kept |
+| Console database | `usage_minute` | 30 days, in whole UTC days, after slot counters are safely retained |
+| Console database | `session_usage` | 30 days |
+| Console database | `provider_windows` | 400 days |
+| Console database | `usage_slot`, legacy day metadata, `usage_daily`, `usage_daily_project`, `usage_session`, `usage_subscription_daily` | Kept |
 | Console memory | The [resource ring](#resource-ring) | 24 hours, and until the console stops |
 | `atcd` state | Offset cache; drop files | Entries for files modified in the last 30 days; 7 days |
 | `atcd` state | Journaled rollups | Until uploaded, within the 7 day and 50 MB cap, then 24 hours |

@@ -404,6 +404,17 @@
     };
   }
 
+  function drawLegacyDays(part, rows) {
+    if (!rows.length) return;
+    part.appendChild(block('Legacy days', UI.table([
+      { label: 'Day', cls: 'main', cell: function (r) { return r.day; } },
+      { label: 'Zone', cell: function (r) { return r.time_zone; } },
+      { label: 'From (UTC)', cell: function (r) { return new Date(r.from_ms).toISOString(); } },
+      { label: 'To (UTC)', cell: function (r) { return new Date(r.to_ms).toISOString(); } },
+      { label: 'Tokens', cell: function (r) { return D.formatNumber(r.input_tokens + r.output_tokens + r.cache_read_tokens + r.cache_creation_tokens); } },
+    ], rows)));
+  }
+
   // machinePanel is the machine page's panel. update({machine, sessions}) is the page's own refresh.
   function machinePanel(machine) {
     var m = machine, sessions = [], ctx = null;
@@ -434,6 +445,7 @@
           grid.appendChild(tok.node);
           grid.appendChild(cost.node);
         }
+        drawLegacyDays(part, a.usage.legacy_days || []);
         var tables = h('div', { class: 'stats-grid stats-grid-3' });
         part.appendChild(tables);
         tables.appendChild(block('Launch failures', failuresTable(a.launches, 'on this machine')));
@@ -486,6 +498,7 @@
           grid.appendChild(tok.node);
           grid.appendChild(cost.node);
         }
+        drawLegacyDays(part, a.usage.legacy_days || []);
         var tables = h('div', { class: 'stats-grid' });
         part.appendChild(tables);
         tables.appendChild(block('Usage by machine', UI.table([

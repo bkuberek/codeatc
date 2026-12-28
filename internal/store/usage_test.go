@@ -316,12 +316,38 @@ func TestSeedUsageMinutesWritesNewRows(t *testing.T) {
 	if err := f.SeedUsageMinutes(f.ctx, rows[44:]); err == nil {
 		t.Error("a row that is already there was written again")
 	}
+	var slotInput int64
+	var slotCost *float64
+	if err := f.RawQueryRow(f.ctx, "SELECT sum(input_tokens),sum(cost_usd) FROM usage_slot").Scan(&slotInput, &slotCost); err != nil || slotInput != input || slotCost == nil || !approx(*slotCost, 22.5) {
+		t.Fatalf("bulk slot counters or rollback changed: input=%d cost=%v, %v", slotInput, slotCost, err)
+	}
 	if got, _ := f.ListUsageMinutes(f.ctx, store.UsageMinuteFilter{MachineID: m.ID}); len(got) != 46 {
 		t.Errorf("rows after the failed call = %d, want it to write none", len(got))
 	}
 	off := store.UsageMinute{MachineID: m.ID, Provider: store.ProviderClaude, MinuteAt: minuteAt(0) + 1}
 	if err := f.SeedUsageMinutes(f.ctx, []store.UsageMinute{off}); !errors.Is(err, store.ErrInvalid) {
 		t.Errorf("minute_at off the minute: %v", err)
+	}
+}
+
+func TestSeedSlotsSumStoredCostsAtBackendPrecision(t *testing.T) {
+	f := newFixture(t)
+	rows := []store.UsageMinute{
+		{MachineID: "alpha", Provider: "claude", Model: "example", MinuteAt: minuteAt(0), CostUSD: new(0.0000004)},
+		{MachineID: "alpha", Provider: "claude", Model: "example", MinuteAt: minuteAt(time.Minute), CostUSD: new(0.0000004)},
+	}
+	if err := f.SeedUsageMinutes(f.ctx, rows); err != nil {
+		t.Fatal(err)
+	}
+	var raw, slot *float64
+	if err := f.RawQueryRow(f.ctx, "SELECT sum(cost_usd) FROM usage_minute").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RawQueryRow(f.ctx, "SELECT sum(cost_usd) FROM usage_slot").Scan(&slot); err != nil {
+		t.Fatal(err)
+	}
+	if raw == nil || slot == nil || math.Abs(*raw-*slot) > 1e-12 {
+		t.Fatalf("stored costs diverged: minute=%v slot=%v", raw, slot)
 	}
 }
 
@@ -426,8 +452,8 @@ func TestRollupUsageDaily(t *testing.T) {
 	}
 
 	n, err := f.RollupUsageDaily(f.ctx)
-	if err != nil || n != 2 {
-		t.Fatalf("RollupUsageDaily = %d, %v, want 2 rows", n, err)
+	if err != nil || n != 0 {
+		t.Fatalf("RollupUsageDaily = %d, %v, want no current slots rebuilt", n, err)
 	}
 	rows, _ := f.ListUsageDaily(f.ctx, store.UsageDailyFilter{Source: store.SourceRollup})
 	if len(rows) != 2 {

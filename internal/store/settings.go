@@ -40,21 +40,15 @@ const (
 	MaxMemoryFloorBytes int64 = 1 << 40
 )
 
-// timeZoneLockKey is the transaction-scoped advisory lock that a change of time_zone and the daily rollup share,
-// so a change cannot slip in between its check for counted days and the first rollup (data-model.md, "Retention").
+// timeZoneLockKey serializes first-start zone settlement.
 const timeZoneLockKey = "atc_tower.time_zone"
-
-// ErrDaysCounted refuses a change of time_zone once the daily rollup has counted days in the zone it has.
-var ErrDaysCounted = errors.New("the time zone cannot change after days were counted: the daily rollup only " +
-	"adds and updates rows, so counting the last 30 days again in another zone would count those hours twice " +
-	"and overwrite complete days")
 
 // ErrNoTimeZone says that no time_zone is stored, which only happens before the console settles one at start.
 var ErrNoTimeZone = errors.New("the time zone is not settled")
 
 // Settings are the runtime settings as they are now: the stored value of each, or its default.
 type Settings struct {
-	// TimeZone is the IANA zone of the daily rollup, the retention run and "today". Empty only before the console
+	// TimeZone is the IANA display zone, also used by wall-clock schedules and retention timing. Empty only before the console
 	// settles it at start.
 	TimeZone string
 	// DefaultWorkerCap is the cap of workers of a machine whose worker_cap is NULL.
@@ -84,8 +78,7 @@ func EffectiveWorkerCap(m Machine, s Settings) int {
 }
 
 // Location is the time zone as a location. It falls back to UTC when the zone is not settled or does not load,
-// which cannot happen to a settled zone: the zone data is embedded (store.go) and a zone is checked before it is
-// stored.
+// Go tries host zone data before the embedded fallback (store.go). A zone is checked before it is stored.
 func (s Settings) Location() *time.Location { return LoadZone(s.TimeZone) }
 
 // LoadZone loads an IANA zone name, UTC when it is empty or does not load.
@@ -235,8 +228,8 @@ type SettingsHookFunc func(ctx context.Context, tx *Tx, old, next Settings, chan
 // that changes nothing writes nothing. The memory copy changes after the transaction commits. It returns the keys
 // that changed.
 //
-// A new time_zone must load and be known to the Postgres server, and is refused with ErrDaysCounted while
-// usage_daily holds a rollup row; the check runs under the lock the rollup takes. A default_coordinator_machine
+// A new time_zone must load from the binary's embedded zone data and changes freely.
+// A default_coordinator_machine
 // must be the ID of a live machine. An unknown key, a bad value and a reset of time_zone are ErrInvalid.
 func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by string, hook SettingsHookFunc) ([]string, error) {
 	keys := make([]string, 0, len(patch))
@@ -359,17 +352,6 @@ func (s *Store) storeSettings(apply func(*Settings), set map[string]bool) {
 // settingChecks are the checks of a new value that read the database, inside the change's transaction.
 func (q *Queries) settingChecks(ctx context.Context, key string, v any) error {
 	switch key {
-	case SettingTimeZone:
-		if err := q.lockTimeZone(ctx); err != nil {
-			return err
-		}
-		counted, err := q.DaysCounted(ctx)
-		if err != nil {
-			return err
-		}
-		if counted {
-			return ErrDaysCounted
-		}
 	case SettingDefaultCoordinatorMachine:
 		var live bool
 		err := q.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE id = $1 AND revoked_at IS NULL)", v).Scan(&live)
@@ -490,8 +472,7 @@ func (s *Store) SettleTimeZoneByDefault(ctx context.Context, pick func(daysCount
 	return zone, stored, counted, nil
 }
 
-// lockTimeZone takes the advisory lock that a change of time_zone shares with the daily rollup, for the rest of
-// the transaction.
+// lockTimeZone serializes first-start zone settlement for the rest of the transaction.
 func (q *Queries) lockTimeZone(ctx context.Context) error {
 	if err := q.lockXact(ctx, timeZoneLockKey, 0); err != nil {
 		return fmt.Errorf("store: lock time zone: %w", err)
