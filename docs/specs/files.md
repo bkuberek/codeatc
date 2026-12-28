@@ -171,6 +171,6 @@ HTML isolation probes retain their results until the browser test reads them, th
 
 ## Configurable worktree roots
 
-After a worktree-root change, the current root is used for new path candidates. Old worktrees remain reachable only through individual persisted lane paths on that project and machine, including ended lanes with retained worktrees. An old project root or an unrecorded sibling grants no access. Existing Git metadata and real-path checks still apply; a symlink cannot enlarge an allowed root.
+After a worktree-root change, the current root is used for new path candidates. Old worktrees remain reachable only through individual persisted lane paths on that project and machine, including ended lanes with retained worktrees; a lane's path belongs to the project its launch item names ([terminal.md](./terminal.md#worktrees)), never to another project that discovery reports the session in. An old project root or an unrecorded sibling grants no access. Existing Git metadata and real-path checks still apply; a symlink cannot enlarge an allowed root.
 
 The daemon also filters Git-metadata worktree listings and direct `root`/`worktree` reads to the current project's configured root (checked by real path) or an exact persisted lane path. A caller cannot bypass the path resolver by naming an old, unrecorded worktree directly.

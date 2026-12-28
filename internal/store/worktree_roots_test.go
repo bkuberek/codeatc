@@ -1,7 +1,9 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 
@@ -254,5 +256,54 @@ func TestWorktreeRootThatAHomeChangeRefusesStopsApplying(t *testing.T) {
 	got, why, err = f.ResolveWorktreeRoot(f.ctx, m)
 	if err != nil || got != "" || !strings.Contains(why, "the checkout /data/user/development of example/repo") {
 		t.Fatalf("default root below a checkout after the home moved = %q (%s), %v", got, why, err)
+	}
+}
+
+// Two projects list the repository example/repo. A lane of other keeps its worktree path when discovery reports it
+// as example's: the path belongs to the project its launch item names.
+func TestPersistedWorktreePathsFollowTheLaunchProject(t *testing.T) {
+	f := newFixture(t)
+	m := f.reportHome(t, f.machine(t, "alpha"), "/home/user")
+	var projects []store.Project
+	for _, slug := range []string{"example", "other"} {
+		p, err := f.CreateProject(f.ctx, store.NewProject{Slug: slug, Name: slug, Repositories: []store.NewRepository{
+			{Slug: "repo", RepoURL: "https://github.com/example/repo"},
+		}}, owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		projects = append(projects, p)
+	}
+	example, other := projects[0], projects[1]
+	path := "/home/user/development/.worktrees/other/repo/01LANE"
+	spec, err := json.Marshal(map[string]any{"project": map[string]any{"id": other.ID, "slug": other.Slug}, "worktree": map[string]any{"path": path}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, created, err := f.CreateLaunch(f.ctx, store.LaunchRequest{
+		LaunchID: f.NewID(), MachineID: m.ID, ProjectID: other.ID, Provider: store.ProviderCodex, Role: store.RoleWorker,
+		Spec: spec, RequestedBy: store.OwnerActor(owner),
+	})
+	if err != nil || !created {
+		t.Fatalf("launch: %v %v", created, err)
+	}
+	if got, err := f.PersistedWorktreePaths(f.ctx, other.ID, m.ID); err != nil || len(got) != 0 {
+		t.Fatalf("paths before atcd reported the worktree = %v, %v", got, err)
+	}
+	if _, _, err := f.ApplyLaunchStarted(f.ctx, store.LaunchStarted{LaunchID: *s.LaunchID, PID: 4100, ProcessStartedAt: f.ms(),
+		TmuxSocket: "/tmp/tmux-1000/codeatc", TmuxConsole: true, TmuxTarget: "atc-x:@1.%1", WorktreePath: path, CWD: path}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.UpdateSession(f.ctx, s.LaneID, store.SessionUpdate{ProjectID: &example.ID}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		project store.Project
+		want    []string
+	}{{example, []string{}}, {other, []string{path}}} {
+		got, err := f.PersistedWorktreePaths(f.ctx, c.project.ID, m.ID)
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("paths of %s = %v, %v, want %v", c.project.Slug, got, err, c.want)
+		}
 	}
 }

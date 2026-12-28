@@ -118,8 +118,9 @@ func (m *Module) resolve(w http.ResponseWriter, r *http.Request, _ console.Owner
 }
 
 // candidates are the directories of a project on a machine that may hold a path: its roots; the worktrees of its
-// launches below the worktree root (<root>/<project>/<repository>/<name>, and <root>/<project>/<name> for the home
-// repository, the form of v0.1.0 and of worktrees made by hand there); and the worktrees of its live sessions there.
+// launches below the machine's worktree root (<root>/<project>/<repository>/<name>, and <root>/<project>/<name> for
+// the home repository, the form of v0.1.0 and of worktrees made by hand there); and the persisted worktree of each
+// of its lanes there that is not removed, live or ended (store.PersistedWorktreePaths).
 func (m *Module) candidates(ctx context.Context, p store.Project, machine store.Machine) ([]candidate, error) {
 	roots, err := m.places(ctx, p, machine)
 	if err != nil {

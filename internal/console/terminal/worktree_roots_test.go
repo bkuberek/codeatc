@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"path"
+	"slices"
 	"strings"
 	"testing"
 
@@ -62,6 +63,53 @@ func TestConfiguredWorktreeRootKeepsOnlyPersistedOldLaneScope(t *testing.T) {
 	}
 }
 
+// sharedProjects are example and other, which both list example/repo, as the owner may set up two projects in one
+// repository; with the default layout, each has the checkout /home/user/development/example/repo.
+func sharedProjects(t *testing.T, e *env) (store.Project, store.Project) {
+	t.Helper()
+	var out []store.Project
+	for _, slug := range []string{"example", "other"} {
+		p, err := e.st.CreateProject(e.ctx(), store.NewProject{Slug: slug, Name: slug, Repositories: []store.NewRepository{{Slug: "repo", RepoURL: "https://github.com/example/repo"}}}, ownerLogin)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out = append(out, p)
+	}
+	return out[0], out[1]
+}
+
+// startedWorktreeLane launches a worker of the project in a worktree on the machine, as the console places it, and
+// reports it started there; it returns the lane and its worktree path.
+func startedWorktreeLane(t *testing.T, e *env, m *machine, p store.Project, pid int) (string, string) {
+	t.Helper()
+	request, err := e.mod.Prepare(e.ctx(), terminal.LaunchRequest{LaunchID: protocol.NewULID(), Machine: m.id, Project: p.ID, Provider: protocol.ProviderCodex, Mode: protocol.ModeWorktree}, store.OwnerActor(ownerLogin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item protocol.LaunchItem
+	if err := json.Unmarshal(request.Spec, &item); err != nil {
+		t.Fatal(err)
+	}
+	session, _, err := e.st.CreateLaunch(e.ctx(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.st.ApplyLaunchStarted(e.ctx(), store.LaunchStarted{LaunchID: *session.LaunchID, PID: pid, ProcessStartedAt: 1, TmuxSocket: "/tmp/tmux-1000/example", TmuxConsole: true, TmuxTarget: "example:@1.%1", WorktreePath: item.Worktree.Path, CWD: item.Worktree.Path}); err != nil {
+		t.Fatal(err)
+	}
+	return session.LaneID, item.Worktree.Path
+}
+
+// worktreePathsOf is the worktree_paths desired state gives the project.
+func worktreePathsOf(d protocol.DesiredState, projectID string) []string {
+	for _, p := range d.Projects {
+		if p.ID == projectID {
+			return p.WorktreePaths
+		}
+	}
+	return nil
+}
+
 // A worktree root that holds checkouts, or lies inside one, is refused through the owner's routes, so a coordinator
 // never reaches another project's checkout below its project's directory and no worktree lands inside a checkout.
 func TestWorktreeRootThatOverlapsACheckoutIsRefused(t *testing.T) {
@@ -84,5 +132,39 @@ func TestWorktreeRootThatOverlapsACheckoutIsRefused(t *testing.T) {
 	}
 	if got := m.desired().WorktreeRoot; got != "/home/user/development/.worktrees" {
 		t.Fatalf("worktree root of desired state = %v", got)
+	}
+}
+
+// Two projects list one repository. When discovery reports a lane of other as example's, the lane's worktree stays
+// other's: example's coordinator may not name it, and neither its registry nor its Files reach it.
+func TestPersistedLanePathStaysWithItsLaunchProject(t *testing.T) {
+	e := newEnv(t)
+	m := e.join("alpha", "/home/user")
+	m.openSession([]string{protocol.FeatureLaunchOptions})
+	m.heartbeat()
+	example, other := sharedProjects(t, e)
+	lane, worktree := startedWorktreeLane(t, e, m, other, 8200)
+	// The lane is outside both projects' directories once the root moves.
+	root := "/srv/new"
+	machine, err := e.st.SetWorktreeRoot(e.ctx(), m.id, &root, ownerLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.st.UpdateSession(e.ctx(), lane, store.SessionUpdate{ProjectID: &example.ID}); err != nil {
+		t.Fatal(err)
+	}
+	options := protocol.LaunchOptions{AddDirs: []string{worktree}}
+	if err := e.mod.CheckOptions(e.ctx(), options, protocol.ProviderCodex, machine, example, true); !protocol.IsCode(err, protocol.CodeForbidden) {
+		t.Fatalf("example's coordinator naming other's lane = %v", err)
+	}
+	if err := e.mod.CheckOptions(e.ctx(), options, protocol.ProviderCodex, machine, other, true); err != nil {
+		t.Fatalf("other's coordinator naming its own lane = %v", err)
+	}
+	d := m.desired()
+	if got := worktreePathsOf(d, example.ID); slices.Contains(got, worktree) {
+		t.Errorf("example's registry holds other's lane: %v", got)
+	}
+	if got := worktreePathsOf(d, other.ID); !slices.Equal(got, []string{worktree}) {
+		t.Errorf("other's registry = %v, want its lane %s", got, worktree)
 	}
 }

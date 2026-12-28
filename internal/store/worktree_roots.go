@@ -95,11 +95,18 @@ func (q *Queries) SetWorktreeRoot(ctx context.Context, id string, root *string, 
 	return out, err
 }
 
-// PersistedWorktreePaths lists individual lane paths, never parent roots.
+// PersistedWorktreePaths lists the worktree paths of a project's lanes on a machine that are not removed, never a
+// parent root. A lane belongs to the project its launch item names (launch_spec.project.id), which the console placed
+// the worktree for, and its path is the item's worktree.path once atcd has reported it: sessions.project_id, which
+// discovery may change, chooses nothing.
 func (q *Queries) PersistedWorktreePaths(ctx context.Context, project, machine string) ([]string, error) {
 	rows, err := queryAll[struct {
 		Path string `db:"path"`
-	}](ctx, q.db, "SELECT DISTINCT worktree_path AS path FROM sessions WHERE project_id = $1 AND machine_id = $2 AND worktree_path IS NOT NULL AND worktree_path <> '' AND worktree_state <> 'removed'", project, machine)
+	}](ctx, q.db, `
+SELECT DISTINCT worktree_path AS path FROM sessions
+WHERE machine_id = $2 AND launch_spec->'project'->>'id' = $1 AND launch_spec->'worktree'->>'path' = worktree_path
+  AND worktree_path <> '' AND worktree_state <> 'removed'
+ORDER BY 1`, project, machine)
 	if err != nil {
 		return nil, err
 	}

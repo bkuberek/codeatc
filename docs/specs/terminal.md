@@ -338,7 +338,7 @@ The console checks the rule again each time it uses a root, so a root that a lat
 
 The resolved absolute root travels in desired state as `worktree_root` ([worker-protocol.md](./worker-protocol.md#configurable-worktree-roots)), for disk sampling, usage attribution and the Files view. Changes bump desired revisions and apply only to new launches; existing lanes and their relaunches keep their persisted worktree paths.
 
-Coordinator `add_dirs` accepts the current project root and individual persisted worktree paths belonging to that project and machine. After a root change it never accepts the old project root or an unrecorded sibling of an old lane. Symlinks are checked by real path on the daemon before access.
+Coordinator `add_dirs` accepts the current project root and individual persisted worktree paths belonging to that project and machine. A lane's persisted worktree path is the `worktree.path` of its launch item once `atcd` has reported the lane started there, live or ended, until its worktree is removed; it belongs to the project that launch item names (`project.id`), whatever project discovery reports for the session later, so a lane of one project never becomes another's when two projects list the same repository. After a root change it never accepts the old project root or an unrecorded sibling of an old lane. Symlinks are checked by real path on the daemon before access.
 
 Workers default to a worktree of the launch's repository; you can launch in the repository's checkout itself instead (`mode: checkout`), or in a directory you name (`mode: directory`). The console computes the path, branch and base of a worktree, and sends them in the launch item.
 
