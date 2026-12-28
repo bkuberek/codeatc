@@ -3,9 +3,11 @@ package console
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"net/http"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func (c *Console) putWorktreeRoot(w http.ResponseWriter, r *http.Request, owner Owner) error {
@@ -27,7 +29,11 @@ func (c *Console) putWorktreeRoot(w http.ResponseWriter, r *http.Request, owner 
 		root = &value
 	}
 	m, err := c.st.SetWorktreeRoot(r.Context(), r.PathValue("id"), root, owner.Login)
-	if err != nil {
+	switch {
+	case errors.Is(err, store.ErrInvalid):
+		// The store names the root and the rule it breaks on the machine.
+		return protocol.Invalid("%s", invalidDetail(err))
+	case err != nil:
 		return err
 	}
 	effective, err := c.st.MachineWorktreeRoot(r.Context(), m)

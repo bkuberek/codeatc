@@ -428,12 +428,12 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	}
 	item.ExpiresAt = item.RequestedAt + store.DefaultLaunchTTL.Milliseconds()
 	if mode == protocol.ModeWorktree {
-		root, err := m.routes.Store().MachineWorktreeRoot(ctx, machine)
+		root, why, err := m.routes.Store().ResolveWorktreeRoot(ctx, machine)
 		if err != nil {
 			return protocol.LaunchItem{}, err
 		}
 		if root == "" {
-			return protocol.LaunchItem{}, protocol.Invalid("the console does not know the machine's home directory yet, so it cannot place a worktree there")
+			return protocol.LaunchItem{}, protocol.Invalid("%s has no worktree root to place a worktree in: %s", machine.Name, why)
 		}
 		branch := req.Branch
 		switch {

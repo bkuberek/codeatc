@@ -145,6 +145,12 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings) (MachineView, error) {
 	view := machineView(machine, live, settings)
 	view.Health = c.machineHealth(machine, view)
+	// The root as launches take it: also "" while it overlaps a checkout or folder of the machine.
+	root, err := c.st.MachineWorktreeRoot(r.Context(), machine)
+	if err != nil {
+		return view, err
+	}
+	view.EffectiveWorktreeRoot = root
 	subscriptions, e := c.st.MachineSubscriptions(r.Context())
 	if e != nil {
 		return view, e

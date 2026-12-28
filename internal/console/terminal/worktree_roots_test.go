@@ -2,7 +2,9 @@ package terminal_test
 
 import (
 	"encoding/json"
+	"net/http"
 	"path"
+	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/console/terminal"
@@ -57,5 +59,30 @@ func TestConfiguredWorktreeRootKeepsOnlyPersistedOldLaneScope(t *testing.T) {
 		if err := e.mod.CheckOptions(e.ctx(), protocol.LaunchOptions{AddDirs: []string{dir}}, protocol.ProviderCodex, machine, p, true); err == nil {
 			t.Fatalf("accepted %s", dir)
 		}
+	}
+}
+
+// A worktree root that holds checkouts, or lies inside one, is refused through the owner's routes, so a coordinator
+// never reaches another project's checkout below its project's directory and no worktree lands inside a checkout.
+func TestWorktreeRootThatOverlapsACheckoutIsRefused(t *testing.T) {
+	e := newEnv(t)
+	m := e.join("alpha", "/home/user")
+	for _, slug := range []string{"repo", "other"} {
+		if _, err := e.st.CreateProject(e.ctx(), store.NewProject{Slug: map[string]string{"repo": "example", "other": "other"}[slug], Name: slug,
+			Repositories: []store.NewRepository{{Slug: slug, RepoURL: "https://github.com/example/" + slug}}}, ownerLogin); err != nil {
+			t.Fatal(err)
+		}
+	}
+	owner := e.owner()
+	r := owner.do(http.MethodPatch, "/v1/settings", map[string]any{"default_worktree_root": "~/development"})
+	if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "/home/user/development/example/") {
+		t.Fatalf("a default root that holds the checkouts = %d %s", r.StatusCode, r.Body)
+	}
+	r = owner.do(http.MethodPut, "/v1/machines/"+m.id+"/worktree-root", map[string]any{"worktree_root": "~/development/example/repo/.worktrees"})
+	if r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "the checkout /home/user/development/example/repo of example/repo") {
+		t.Fatalf("a root inside a checkout = %d %s", r.StatusCode, r.Body)
+	}
+	if got := m.desired().WorktreeRoot; got != "/home/user/development/.worktrees" {
+		t.Fatalf("worktree root of desired state = %v", got)
 	}
 }

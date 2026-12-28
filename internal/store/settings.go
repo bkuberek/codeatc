@@ -357,14 +357,16 @@ func (s *Store) storeSettings(apply func(*Settings), set map[string]bool) {
 func (q *Queries) settingChecks(ctx context.Context, key string, v any) error {
 	switch key {
 	case SettingDefaultWorktreeRoot:
+		// The default applies on every machine without an override, so each of them checks it (terminal.md,
+		// "Worktrees").
 		machines, err := q.ListMachines(ctx, false)
 		if err != nil {
 			return err
 		}
 		for _, machine := range machines {
 			if machine.WorktreeRoot == nil {
-				if err := validMachineWorktreeRoot(machine, v.(string)); err != nil {
-					return invalid("default_worktree_root is a refused place on a machine")
+				if err := q.validMachineWorktreeRoot(ctx, machine, v.(string), SettingDefaultWorktreeRoot); err != nil {
+					return err
 				}
 			}
 		}
