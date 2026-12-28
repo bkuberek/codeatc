@@ -480,6 +480,22 @@ test('a group draws its count inside a ring of its most urgent member\'s colour,
   assert.ok(reach > R.blipReach({ group: 3 }, false));
 });
 
+test('a group pings in its colour while a member is lost or waiting, and not otherwise', () => {
+  // The ping's two still rings round a group's body (radius 9), as reduced motion draws them.
+  const rings = (tone) => {
+    const g = pen();
+    R.drawBlip(g, { id: 'group:alpha', group: 5, tone }, 0, 0, { col: COL, alpha: 1, moving: false });
+    return g.calls.filter((c) => c.op === 'arc' && c.args[2] > 9 + 3).map((c) => c.args[2]);
+  };
+  for (const tone of ['bad', 'warn']) assert.strictEqual(rings(tone).length, 2, 'a group with a ' + tone + ' member pings');
+  for (const tone of ['ok', 'idle', 'info', 'done']) assert.deepStrictEqual(rings(tone), [], 'a group of ' + tone + ' members does not');
+  const g = pen();
+  R.drawBlip(g, { id: 'group:alpha', group: 5, tone: 'bad' }, 0, 0, { col: COL, alpha: 1, moving: true, now: 900 });
+  assert.ok(g.calls.filter((c) => c.op === 'stroke').every((c) => c.strokeStyle === COL.bad || c.strokeStyle === undefined), 'its rings and its ring are red');
+  assert.ok(R.extentOf({ group: 5, tone: 'warn' }, false) > R.blipReach({ group: 5 }, false) + 8, 'its glyph makes room for the ping');
+  assert.strictEqual(R.extentOf({ group: 5, tone: 'idle' }, false), R.blipReach({ group: 5 }, false));
+});
+
 test('labels go to the coordinators, the selected blip, those in trouble, those waiting, then the others', () => {
   const blips = [
     { id: 'idle', tone: 'idle', rank: -9 }, { id: 'ok-old', tone: 'ok', rank: -1 }, { id: 'ok-new', tone: 'ok', rank: -5 },

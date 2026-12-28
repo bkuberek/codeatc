@@ -814,7 +814,7 @@
       var R = root.LabRadar;
       if (!radar) {
         var legend = workLegend();
-        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', onOpen: function (b) { detail(b.item); } });
+        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', groupWords: { warn: 'blocked' }, onOpen: function (b) { detail(b.item); } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
       radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.lane, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);

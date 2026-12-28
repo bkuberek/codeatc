@@ -307,6 +307,9 @@
     return n > 1 ? Math.max(orbit, (2 * SATELLITE_REACH + GAP) / (2 * Math.sin(Math.PI / n))) : orbit;
   }
 
+  // pings says whether a blip pings: one waiting for input or blocked, and a group with such a member or a lost one.
+  function pings(b, kind) { return b.tone === 'warn' || (kind === 'group' && b.tone === 'bad'); }
+
   function bodyPath(g, kind, x, y, s) {
     g.beginPath();
     if (kind === 'hex') {
@@ -342,8 +345,8 @@
       g.beginPath(); g.arc(x, y, s * 5, 0, TAU); g.fill();
     }
     // Waiting for input or blocked: two rings that ping outwards every 1.8 s, the strongest motion on the scope; two
-    // still rings with reduced motion.
-    if (b.tone === 'warn' && kind !== 'group') {
+    // still rings with reduced motion. A group pings too while a member is waiting or lost, in that member's colour.
+    if (pings(b, kind)) {
       for (var p = 0; p < 2; p++) {
         var phase = env.moving ? ((now / 1800 + seed + p / 2) % 1) : 0.45 + p * 0.3;
         g.strokeStyle = c; g.lineWidth = 1.5; g.globalAlpha = alpha * (1 - phase) * 0.75;
@@ -446,7 +449,7 @@
   // fades out, and is left out.
   function extentOf(b, many) {
     var kind = blipKind(b), s = blipSize(b, many), e = blipReach(b, many);
-    if (b.tone === 'warn' && kind !== 'group') e = Math.max(e, s + 3 + 0.75 * (kind === 'station' ? 16 : 11) + 0.75);
+    if (pings(b, kind)) e = Math.max(e, s + 3 + 0.75 * (kind === 'station' ? 16 : 11) + 0.75);
     if (b.tone === 'info' && kind !== 'satellite' && kind !== 'group') e = Math.max(e, s + 3.75);
     if (b.marks && b.marks.length && kind !== 'satellite' && kind !== 'group') e = Math.max(e, ringRadius(kind, s) + (kind === 'station' ? 0 : 0.5) + 3);
     if (b.paused) e = Math.max(e, Math.hypot(e * 0.8 + 6, e * 0.8 + 7.9));
@@ -640,6 +643,8 @@
   var LABEL_ORDER = { bad: 0, warn: 1, ok: 2, info: 3, idle: 4, done: 5, faint: 6, ended: 7 };
   // toneRank is a tone's place in LABEL_ORDER, the most urgent first: lost, waiting, working, starting, idle, done, ended.
   function toneRank(tone) { return Object.prototype.hasOwnProperty.call(LABEL_ORDER, tone) ? LABEL_ORDER[tone] : 9; }
+  // URGENT are the tones a group pings for and counts in its name: lost, then waiting.
+  var URGENT = ['bad', 'warn'];
 
   // rankLabels orders the blips that may be named ("A blip", Labels): the coordinators (stations, a Set of IDs), the
   // selected blip (lit), those in trouble, those waiting, then the others by state and the most recently active first.
@@ -669,7 +674,8 @@
     return { source: text, font: ctx.font, limit: limit, text: fitted, width: width };
   }
 
-  // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip)}. Its
+  // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip), groupWords
+  // (the words a group's name counts its lost and waiting members with, {bad, warn})}. Its
   // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, roleInfo (its role, which sets its shape), shape ('square' for a Work page's owner item), satellite and
   // parent (a nested session drawn beside its parent's blip), team (the IDs it serves), ring (a colour or ''), marks (the
@@ -1305,12 +1311,21 @@
       if (openGroup && !groupById[openGroup]) openGroup = '';
       refreshGroups();
     }
-    // refreshGroups draws each group in its most urgent member's colour and lists its members as they are now.
+    // refreshGroups draws each group in its most urgent member's colour, which pings while a member is lost or waiting,
+    // names it with the count of each of those states ("Group of 5, 1 lost, 2 waiting"), and lists its members as they
+    // are now.
     function refreshGroups() {
+      var words = Object.assign({ bad: 'lost', warn: 'waiting' }, opts.groupWords || {});
       groups.forEach(function (g) {
-        var tone = 'ended';
-        g.ids.forEach(function (id) { if (byId[id] && toneRank(byId[id].tone) < toneRank(tone)) tone = byId[id].tone; });
+        var tone = 'ended', count = { bad: 0, warn: 0 };
+        g.ids.forEach(function (id) {
+          var b = byId[id];
+          if (!b) return;
+          if (toneRank(b.tone) < toneRank(tone)) tone = b.tone;
+          if (count[b.tone] !== undefined) count[b.tone]++;
+        });
         g.blip = { id: g.id, group: g.ids.length, tone: tone };
+        g.name = ['Group of ' + g.ids.length].concat(URGENT.filter(function (t) { return count[t]; }).map(function (t) { return count[t] + ' ' + words[t]; })).join(', ');
       });
       listedKey = '';
       syncGroupList();
@@ -1715,15 +1730,15 @@
     // pressed and the chosen ones checked.
     var listSize = { w: 0, h: 0 }, listAt = '';
     function syncGroupList() {
-      var g = shownGroup(), key = g ? g.id + ':' + g.ids.join(',') : '';
+      var g = shownGroup(), key = g ? g.id + ':' + g.name + ':' + g.ids.join(',') : '';
       if (active !== dismissed) dismissed = '';
       if (key !== listedKey) {
         var focused = groupList.contains(root.document.activeElement) ? root.document.activeElement.getAttribute('data-blip') || '' : null;
         listedKey = key; listedGroup = g ? g.id : '';
         U.clear(groupRows);
         if (g) {
-          groupHead.textContent = 'Group of ' + g.ids.length;
-          groupList.setAttribute('aria-label', 'Group of ' + g.ids.length);
+          groupHead.textContent = g.name;
+          groupList.setAttribute('aria-label', g.name);
           rankLabels(g.ids.map(function (id) { return byId[id]; }).filter(Boolean), '', stations).forEach(function (b) {
             var dot = h('span', { class: 'radar-group-dot', 'aria-hidden': 'true' });
             dot.style.background = col[b.tone] || col.idle;
@@ -2187,9 +2202,9 @@
         var st = state[id];
         return st && W && byId[id] ? { x: st.x, y: st.y, reach: st.reach || blipReach(byId[id], blips.length > 300), group: groupOf[id] ? groupOf[id].id : '' } : null;
       },
-      // groups answers the groups drawn: {id, x, y, reach, ids (its members)} in CSS pixels of the canvas.
+      // groups answers the groups drawn: {id, x, y, reach, ids (its members), name, tone} in CSS pixels of the canvas.
       groups: function () {
-        return groups.map(function (g) { var st = gstate[g.id] || {}; return { id: g.id, x: st.x, y: st.y, reach: st.reach || g.size, ids: g.ids.slice() }; });
+        return groups.map(function (g) { var st = gstate[g.id] || {}; return { id: g.id, x: st.x, y: st.y, reach: st.reach || g.size, ids: g.ids.slice(), name: g.name, tone: g.blip.tone }; });
       },
       // placements answers how many times the places have been worked out.
       placements: function () { return placements; },

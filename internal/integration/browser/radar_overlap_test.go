@@ -72,21 +72,72 @@ func probePoint(p *terminalPage, at string) (x, y float64) {
 	return pt.X, pt.Y
 }
 
-// groupBlips are a full sector and a full centre: ring sessions at one distance on alpha, and done ones at the tower on
-// beta, in several states.
-func groupBlips(ring, done int) string {
+// groupBlips are a full sector and a full centre: ring sessions at one distance on alpha, in several states with lost
+// and waiting ones among them (no lost one once window.__noLost is set), and idle and working ones at the tower on beta.
+func groupBlips(ring, centre int) string {
 	return fmt.Sprintf(`() => {
   const tones = ['ok', 'idle', 'warn', 'ok', 'bad', 'info'], out = [];
   for (let i = 0; i < %d; i++) {
-    const id = 'lane-' + String(i).padStart(3, '0');
-    out.push({ id, sector: 'alpha', r: 0.6, tone: tones[i %% 6], roleInfo: LabRadar.roleInfo('worker'), ring: '#a855f7', marks: ['#d97757'], label: id, sub: 'example · alpha', text: id + ', Worker' });
+    const id = 'lane-' + String(i).padStart(3, '0'), tone = tones[i %% 6] === 'bad' && window.__noLost ? 'ok' : tones[i %% 6];
+    out.push({ id, sector: 'alpha', r: 0.6, tone, roleInfo: LabRadar.roleInfo('worker'), ring: '#a855f7', marks: ['#d97757'], label: id, sub: 'example · alpha', text: id + ', Worker' });
   }
   for (let i = 0; i < %d; i++) {
-    const id = 'done-' + String(i).padStart(3, '0');
-    out.push({ id, sector: 'beta', r: 0, tone: 'done', roleInfo: LabRadar.roleInfo('worker'), ring: '#2563eb', marks: [], label: id, sub: 'harbor', text: id + ', done' });
+    const id = 'tower-' + String(i).padStart(3, '0');
+    out.push({ id, sector: 'beta', r: 0, tone: i %% 2 ? 'idle' : 'ok', roleInfo: LabRadar.roleInfo('worker'), ring: '#2563eb', marks: [], label: id, sub: 'harbor', text: id + ', Worker' });
   }
   return out;
-}`, ring, done)
+}`, ring, centre)
+}
+
+// groupUrgency reads what a group says of the members that need the owner: groupName is the name a group's members
+// give it ("Group of 5, 1 lost, 2 waiting"), toneColour a tone's colour as the canvas writes it, and pingsOf the rings
+// of a ping round a group (radius 9) among a frame's strokes, each {r, style}.
+const groupUrgency = `(() => {
+  window.__groupName = (g) => {
+    const n = { bad: 0, warn: 0 };
+    g.ids.forEach((id) => { const t = __blipData.blips.find((b) => b.id === id).tone; if (t in n) n[t]++; });
+    return ['Group of ' + g.ids.length].concat(n.bad ? [n.bad + ' lost'] : [], n.warn ? [n.warn + ' waiting'] : []).join(', ');
+  };
+  window.__toneColour = (name) => { const pen = document.createElement('canvas').getContext('2d'); pen.fillStyle = getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return pen.fillStyle; };
+  window.__pingsOf = (strokes, g) => strokes.filter((s) => !s.dash && Math.hypot(s.x - g.x, s.y - g.y) < 0.5 && s.r > 12 - 0.01 && s.r < 23 + 0.01).map((s) => ({ r: s.r, style: s.style }));
+  return 'ok';
+})()`
+
+// pingRecorder keeps, for every frame the probe's scope draws while window.__record is true, the discs drawn and the
+// strokes of the frame before (the frame's record is complete when the next one clears the canvas).
+const pingRecorder = `(() => {
+  const clear = CanvasRenderingContext2D.prototype.clearRect;
+  window.__frames = [];
+  CanvasRenderingContext2D.prototype.clearRect = function (...a) {
+    const before = window.__frame, out = clear.apply(this, a);
+    if (window.__record && this.canvas.isConnected && this.canvas.closest('#radar-probe .radar-scope')) { const d = __discs(); if (d) window.__frames.push({ discs: d, strokes: before.strokes }); }
+    return out;
+  };
+  return 'ok';
+})()`
+
+// pinging samples the frames drawn while the probe's scope runs: no two discs overlap in any of them, the ring's group
+// pings in a colour through at least three radii, and the centre's group never pings. The first record is left out: its
+// strokes are of the frame drawn before the sampling began.
+func pinging(t *testing.T, p *terminalPage, colour string) {
+	t.Helper()
+	p.read(`(window.__frames = [], window.__record = true, '')`)
+	p.waitFor(`window.__frames.length >= 13`)
+	p.read(`(window.__record = false, '')`)
+	var got struct {
+		Bad     []string
+		Radii   int
+		Colours []string
+		Centre  int
+	}
+	p.decode(`(() => { const gs = __blipScope.groups(), ring = gs.find((g) => g.id === 'group:alpha'), centre = gs.find((g) => g.id === 'group:beta'), radii = new Set(), colours = new Set(), bad = [];
+	  let still = 0;
+	  window.__frames.slice(1).forEach((f, i) => { __overlaps(f.discs).forEach((b) => bad.push('frame ' + i + ': ' + b)); __pingsOf(f.strokes, ring).forEach((x) => { radii.add(x.r.toFixed(1)); colours.add(x.style); }); still += __pingsOf(f.strokes, centre).length; });
+	  return { Bad: bad.slice(0, 8), Radii: radii.size, Colours: [...colours], Centre: still }; })()`, &got)
+	want := p.read(`__toneColour(` + js(colour) + `)`)
+	if len(got.Bad) > 0 || got.Radii < 3 || len(got.Colours) != 1 || got.Colours[0] != want || got.Centre != 0 {
+		t.Fatalf("the ring's group pings in %s through %d radii (want 3 or more) in %v, the centre's group draws %d rings of a ping (want none), discs overlap: %v", want, got.Radii, got.Colours, got.Centre, got.Bad)
+	}
 }
 
 type drawnGroup struct {
@@ -97,7 +148,8 @@ type drawnGroup struct {
 
 // A full sector and a full centre (console-api.md, "A blip", No overlap and Groups), at a desk's and a phone's size in
 // both schemes: the blips with no free place are gathered into one group per sector, drawn with its count; no two discs
-// drawn overlap; each member's option says it is in a group. Hovering over a group (with a mouse) lists its members, and
+// drawn overlap; each member's option says it is in a group. A group with lost or waiting members pings in the most
+// urgent one's colour, through the frames in motion, and its name counts them; one of idle and working members does not. Hovering over a group (with a mouse) lists its members, and
 // a click or tap opens the list with the focus on it; picking a member selects it (the listbox, its row, the reticle on
 // the group and its label), a Shift-click on a row chooses it (the chosen ring on the group, the row's check), Escape
 // gives the focus back to the scope, and the keyboard reaches a member of the centre's group as any blip, showing its
@@ -131,13 +183,21 @@ func TestRadarSaturatedSectorGroups(t *testing.T) {
 					groups[g.ID] = g
 				}
 				ring, centre := groups["group:alpha"], groups["group:beta"]
-				if len(ring.IDs) == 0 || len(centre.IDs) == 0 || !strings.HasPrefix(ring.IDs[0], "lane-") || !strings.HasPrefix(centre.IDs[0], "done-") {
-					t.Fatalf("want a group of the ring's sessions and one of the done ones: %+v", got.Groups)
+				if len(ring.IDs) == 0 || len(centre.IDs) == 0 || !strings.HasPrefix(ring.IDs[0], "lane-") || !strings.HasPrefix(centre.IDs[0], "tower-") {
+					t.Fatalf("want a group of the ring's sessions and one of the tower's: %+v", got.Groups)
 				}
+				// The ring's group has lost and waiting members: it pings in the lost one's red (two still rings with reduced
+				// motion) and its name counts both; the centre's group, idle and working, neither pings nor counts.
+				p.read(groupUrgency)
+				p.waitFor(`(() => { const gs = __blipScope.groups(), ring = gs.find((g) => g.id === 'group:alpha'), centre = gs.find((g) => g.id === 'group:beta'), rings = __pingsOf(__frame.strokes, ring);
+				  return ring.name === __groupName(ring) && /^Group of \d+, \d+ lost, \d+ waiting$/.test(ring.name) && rings.length === 2 && rings.every((x) => x.style === __toneColour('--red-400')) &&
+				    centre.name === 'Group of ' + centre.ids.length && __pingsOf(__frame.strokes, centre).length === 0; })()`)
 				p.waitFor(`__blipScope.groups().every((g) => g.ids.every((id) => document.getElementById(__blipData.blips.find((b) => b.id === id).optionId).textContent.endsWith(', in a group of ' + g.ids.length)))`)
 				p.shoot("groups")
+				// list says the group's list shows, named and headed as the group is, with a row for each member.
 				list := func(g drawnGroup) string {
-					return fmt.Sprintf(`(() => { const l = document.querySelector('#radar-probe .radar-group'); return !l.hidden && l.getAttribute('aria-label') === 'Group of %d' && l.querySelectorAll('.radar-group-item').length === %d; })()`, len(g.IDs), len(g.IDs))
+					return fmt.Sprintf(`(() => { const l = document.querySelector('#radar-probe .radar-group'), g = __blipScope.groups().find((x) => x.id === %s), name = __groupName(g);
+					  return !l.hidden && g.name === name && l.getAttribute('aria-label') === name && l.querySelector('.radar-group-head').textContent === name && l.querySelectorAll('.radar-group-item').length === %d; })()`, js(g.ID), len(g.IDs))
 				}
 				closed := `document.querySelector('#radar-probe .radar-group').hidden`
 				groupAt := fmt.Sprintf(`(__blipScope.groups().find((g) => g.id === %s))`, js(ring.ID))
@@ -194,6 +254,18 @@ func TestRadarSaturatedSectorGroups(t *testing.T) {
 				if len(got.Bad) > 0 {
 					t.Fatalf("discs overlap: %v", got.Bad)
 				}
+				// In motion the ring's group pings through the frames in red, then, with no lost member left, in Beacon, its
+				// name counting only those waiting; the centre's group never pings, and no frame has two discs overlap.
+				p.read(pingRecorder)
+				p.do(chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
+					_, err := cdp.Call(ctx, tg, emulation.SetEmulatedMedia, emulation.SetEmulatedMediaParams{Features: []*emulation.MediaFeature{
+						{Name: "prefers-color-scheme", Value: scheme}, {Name: "prefers-reduced-motion", Value: "no-preference"}}})
+					return err
+				}))
+				pinging(t, p, "--red-400")
+				p.read(`(window.__noLost = true, __blipScope.update(window.__probeBlips(), [{ key: 'alpha', name: 'alpha' }, { key: 'beta', name: 'beta' }], 'Probe'), '')`)
+				p.waitFor(`(() => { const ring = __blipScope.groups().find((g) => g.id === 'group:alpha'); return ring.name === __groupName(ring) && /^Group of \d+, \d+ waiting$/.test(ring.name); })()`)
+				pinging(t, p, "--beacon-400")
 				if errs := p.errs(); len(errs) > 0 {
 					t.Fatal(errs)
 				}
