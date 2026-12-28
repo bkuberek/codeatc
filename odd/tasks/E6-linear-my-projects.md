@@ -36,3 +36,11 @@ Add Linear's `mine` scope: projects led by or including the API-key viewer, acro
 ## Not done
 
 No tracker writes, OAuth support, background polling, or console API calls to Linear. Postgres tests were not run because the local Docker daemon was unavailable; CI must cover that backend. Migration 0045 must land before 0046. Local prerequisite stand-ins used for tests are not part of this change. The Linux store check remains with the coordinator as described above.
+
+## Review corrections
+
+Legacy team and singular-project configurations no longer emit project grouping fields or consult cached project names for briefs. Scoped project discovery excludes completed and canceled projects and reports a named project-limit error. Snapshot names are length-limited, quoted tracker data in briefs. Project radar sectors use seven projects and an overflow sector; empty selected lanes show the UUID without its internal prefix.
+
+Regression coverage includes the legacy brief, escaped hostile names, the project-limit message, legacy snapshot fields, and the radar sector cap.
+
+Review validation: JavaScript suite and Linear reader race tests passed. The coordinator package and Work/radar Chrome run hit the default ten-minute package timeout on this machine. Lint reported zero issues but exited with its timeout error. These gates need a successful rerun before merge; no timeout was increased.

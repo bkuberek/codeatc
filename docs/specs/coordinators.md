@@ -340,3 +340,5 @@ Automatic idle stops set `keep_worktree` in the stop request and desired-state i
 Conditional idle stops are sent only to daemons advertising `idle_worker_stops`, which promises both fresh-state guarding and persistent retention. Older daemons receive no automatic idle-stop item; explicit owner stops are unaffected.
 
 The Linear brief describes `scope: mine` as the API-key viewer's led/member projects across teams, names explicit project UUIDs when configured, and honors `assigned_to_me`. It reuses names already in the matching Work hub's latest daemon snapshot as `Name (UUID)`. Without a snapshot it falls back to UUIDs and asks the coordinator to resolve names through its own Linear tools. This reads no tracker, opens no relay, adds no database query, and retains nothing after the Work hub closes.
+
+Linear snapshot project names are untrusted tracker data: briefs quote and escape names and cap them at 128 characters, labeling them as data rather than instructions.

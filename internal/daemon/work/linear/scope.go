@@ -28,7 +28,7 @@ func (r *Reader) resolveScope(ctx context.Context) (*Reader, error) {
 	if r.config.Scope != "mine" && len(r.config.Projects) == 0 {
 		return &scoped, nil
 	}
-	filter := map[string]any{}
+	filter := map[string]any{"state": map[string]any{"nin": []string{"completed", "canceled"}}}
 	if r.config.Scope == "mine" {
 		user := map[string]any{"id": map[string]any{"eq": scoped.viewer}}
 		filter["or"] = []any{map[string]any{"lead": user}, map[string]any{"members": map[string]any{"some": user}}}
@@ -66,7 +66,7 @@ func (r *Reader) resolveScope(ctx context.Context) (*Reader, error) {
 				return nil, errors.New("duplicate Linear project")
 			}
 			if len(scoped.projects) == 100 {
-				return nil, errors.New("linear project scope exceeds read budget")
+				return nil, &Error{Code: "project_limit_exceeded"}
 			}
 			scoped.projects[p.ID] = line(p.Name, 128)
 		}
@@ -74,7 +74,10 @@ func (r *Reader) resolveScope(ctx context.Context) (*Reader, error) {
 		if !page.HasNextPage {
 			return &scoped, nil
 		}
-		if len(scoped.projects) == 100 || page.EndCursor == "" || cursors[page.EndCursor] {
+		if len(scoped.projects) == 100 {
+			return nil, &Error{Code: "project_limit_exceeded"}
+		}
+		if page.EndCursor == "" || cursors[page.EndCursor] {
 			return nil, errors.New("invalid or excessive Linear project pagination")
 		}
 		cursors[page.EndCursor] = true

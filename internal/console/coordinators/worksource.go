@@ -3,6 +3,7 @@ package coordinators
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -22,7 +23,7 @@ func (m *Module) nameLinearProjects(p store.Project, t *briefTool) {
 		return
 	}
 	config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig)
-	if err != nil || (config.Scope == "" && len(config.Projects) == 0 && config.Project == "") {
+	if err != nil || (config.Scope == "" && len(config.Projects) == 0) {
 		return
 	}
 	names := m.work.CachedLinearProjects(p.ID, deref(p.TrackerRef), p.TrackerConfig)
@@ -51,7 +52,8 @@ func (m *Module) nameLinearProjects(p store.Project, t *briefTool) {
 		if name == "" {
 			parts = append(parts, id)
 		} else {
-			parts = append(parts, name+" ("+id+")")
+			name = string([]rune(name)[:min(len([]rune(name)), 128)])
+			parts = append(parts, strconv.Quote(name+" ("+id+")"))
 		}
 	}
 	t.ProjectNames = strings.Join(parts, ", ")

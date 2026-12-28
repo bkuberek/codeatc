@@ -151,6 +151,8 @@ func TestProjectScopePaginationFailsClosed(t *testing.T) {
 			}, Config{Scope: "mine"})
 			if _, err := r.Snapshot(t.Context()); err == nil || calls > 4 {
 				t.Fatalf("calls=%d err=%v", calls, err)
+			} else if mode == "budget" && err.Error() != "more than 100 Linear projects match; narrow with projects" {
+				t.Fatal(err)
 			}
 		})
 	}

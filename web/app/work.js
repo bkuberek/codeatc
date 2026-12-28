@@ -155,7 +155,13 @@
     if ((items || []).some(function(it){return !!it.project_id;})) {
       var projects = new Map();
       (items || []).forEach(function(it){var key = it.project_id || '~none'; if (!projects.has(key)) projects.set(key, {key: 'project:' + key, name: it.project_name || it.project_id || 'No project', count: 0}); projects.get(key).count++;});
-      return {sectors: Array.from(projects.values()).sort(function(a,b){return a.name.localeCompare(b.name);}), keyOf: function(it){return 'project:' + (it.project_id || '~none');}};
+      var ranked = Array.from(projects.values()).sort(function(a,b){return b.count - a.count || a.name.localeCompare(b.name);});
+      var selected = ranked.slice(0, RADAR_GROUPS);
+      var keys = new Set(selected.map(function(p){return p.key;}));
+      var rest = ranked.slice(RADAR_GROUPS);
+      var sectors = selected.sort(function(a,b){return a.name.localeCompare(b.name);});
+      if (rest.length) sectors.push({key: '~other', name: 'other projects (+' + rest.length + ')', count: rest.reduce(function(n,p){return n+p.count;},0)});
+      return {sectors: sectors, keyOf: function(it){var key = 'project:' + (it.project_id || '~none'); return keys.has(key) ? key : '~other';}};
     }
     var counts = {};
     (items || []).forEach(function (it) { var g = (it.labels && it.labels[0]) || ''; counts[g] = (counts[g] || 0) + 1; });
@@ -238,7 +244,7 @@
     }
     if (!(all || items || []).some(function(it){return !!it.project_id;})) add('unassigned', 'Unassigned');
     (all || items || []).forEach(function (it) { add(laneKey(it), it.project_name || it.project_id || (it.assignee || '').trim() || 'Unassigned'); });
-    if (selected && !groups.has(selected)) add(selected, selected.replace(/^assigned:/, ''));
+    if (selected && !groups.has(selected)) add(selected, selected.replace(/^(assigned|project):/, ''));
     (items || []).forEach(function (it) {
       var group = add(laneKey(it), it.project_name || it.project_id || (it.assignee || '').trim() || 'Unassigned');
       group.items.push(it);

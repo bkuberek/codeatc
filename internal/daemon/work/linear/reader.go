@@ -300,7 +300,7 @@ func (r *Reader) normalize(node issue, body bool) (protocol.WorkItem, error) {
 		return protocol.WorkItem{}, errors.New("incomplete Linear issue response")
 	}
 	item := protocol.WorkItem{ID: node.Identifier, Title: line(node.Title, protocol.MaxWorkTitle), State: r.category(node.State), StateLabel: line(node.State.Name, 128), CreatedAt: millis(node.CreatedAt), UpdatedAt: millis(node.UpdatedAt), ClosedAt: max(millis(node.CompletedAt), millis(node.CanceledAt))}
-	if node.Project != nil {
+	if r.projects != nil && node.Project != nil {
 		item.ProjectID = node.Project.ID
 		item.ProjectName = line(node.Project.Name, 128)
 		if item.ProjectName == "" && r.projects != nil {

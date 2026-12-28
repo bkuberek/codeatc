@@ -21,6 +21,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Code == "project_limit_exceeded" {
+		return "more than 100 Linear projects match; narrow with projects"
+	}
 	if e.Code == "rate_limited" {
 		return "Linear rate limited; retry after " + e.RetryAt.UTC().Format(time.RFC3339)
 	}

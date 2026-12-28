@@ -63,6 +63,11 @@ func TestRecordedTeam(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	for _, item := range s.Items {
+		if item.ProjectID != "" || item.ProjectName != "" {
+			t.Fatal("legacy snapshot includes project fields")
+		}
+	}
 	if calls != 2 || len(s.Items) != 9 || s.Dropped != 0 {
 		t.Fatalf("calls=%d snapshot=%+v", calls, s)
 	}

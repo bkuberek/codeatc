@@ -399,3 +399,10 @@ test('My projects settings omit a team and preserve narrowing options', () => {
   assert.deepEqual(W.trackerPatch({tracker_kind:'none'},form),{tracker_kind:'linear',tracker_ref:'',tracker_config:config});
   assert.deepEqual(W.trackerPatch({tracker_kind:'linear',tracker_config:config},form),{});
 });
+
+test('project radar caps sectors', () => {
+  const items = Array.from({length: 20}, (_, i) => ({project_id: String(i), project_name: 'Project '+i}));
+  const groups = W.radarGroups(items);
+  assert.equal(groups.sectors.length, 8);
+  assert.equal(groups.sectors[7].count, 13);
+});
