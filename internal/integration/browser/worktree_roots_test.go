@@ -100,4 +100,17 @@ func TestWorktreeRootsInBrowser(t *testing.T) {
 	if err != nil || settings.DefaultWorktreeRoot != "~/trees" {
 		t.Fatalf("default root = %q, %v", settings.DefaultWorktreeRoot, err)
 	}
+
+	// A cleared field resets the default, once the page shows the saved one with its Reset link.
+	const defaultField = `document.querySelector('input[aria-label="Default worktree root"]')`
+	waitFor(defaultField + `.value === '~/trees' && !!` + defaultField + `.closest('.setting').querySelector('a.reset')`)
+	if err := chromedp.Do(ctx, evaluate[chromedp.Void](`(() => { document.querySelectorAll('.toast').forEach(e => e.remove()); const field = `+defaultField+`; field.focus(); field.value = ""; field.dispatchEvent(new Event("input", {bubbles:true})); document.querySelector('.settings-form button.btn.primary').click(); })()`)); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(`Array.from(document.querySelectorAll('.toast')).some(e => /Settings saved/.test(e.textContent))`)
+	settings, set, err := w.st.SettingsState(t.Context())
+	if err != nil || settings.DefaultWorktreeRoot != "~/development/.worktrees" || slices.Contains(set, "default_worktree_root") {
+		t.Fatalf("default root after clearing the field = %q (set %v), %v", settings.DefaultWorktreeRoot, set, err)
+	}
+	waitFor(defaultField + `.value === '~/development/.worktrees'`)
 }
