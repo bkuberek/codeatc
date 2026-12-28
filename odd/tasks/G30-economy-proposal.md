@@ -4,7 +4,7 @@ Branch `design/economy`. Proposal: [0011-economy.md](../../docs/proposals/0011-e
 
 ## Scope
 
-A design for the owner's approval, no code: how CodeATC spends the fewest credits per task done right on an install with limited subscription budgets. It covers where credits go today, tiers of provider, model and effort per project, avoiding rework, a quiet coordinator, a headroom guard, short contexts, Settings and UI, migration in slices E0 to E6, and three decisions for the owner. The specs change slice by slice once the owner decides.
+A design for the owner's approval, no code: how CodeATC spends the fewest credits per task done right on an install with limited subscription budgets. It covers where credits go today, tiers of provider, model and effort per project, avoiding rework, a quiet coordinator, a headroom guard, short contexts, Settings and UI, migration in slices E0 to E6, and three decisions for the owner, which the owner settled on 2026-12-28 as the proposal's Decision records. The specs change slice by slice.
 
 ## Decisions
 
