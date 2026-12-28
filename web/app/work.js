@@ -852,7 +852,8 @@
           key({ tone: 'warn' }, 'Blocked, held mid-way: it pings'), key({ tone: 'info' }, 'In review, near the centre'), key({ tone: 'done' }, 'Done, at the centre')),
         h('ul', { class: 'rl-keys' },
           key({ tone: 'ok', ring: '#e8edf7', marks: ['#d97757'] }, 'A session works on it; the dot on the ring is its provider, Claude Code or Codex'),
-          key({ tone: 'warn', shape: 'square' }, 'An owner item: a decision only you can make')),
+          key({ tone: 'warn', shape: 'square' }, 'An owner item: a decision only you can make'),
+          key({ tone: 'idle', group: 12 }, 'A group: items with no free place of their own; hover over it or tap it for the list')),
         h('p', { class: 'note', text: 'Hover over an item for its card; click to pin it, then use Open or Enter for its sheet. Arrow keys move between items.' }));
     }
 

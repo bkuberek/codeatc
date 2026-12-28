@@ -13,16 +13,17 @@ import (
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
 // blipProbe records what the radar's scope draws in each frame of its own canvas (console-api.md, "A blip"): the filled
-// and stroked arcs with their colour and opacity, the hexagons, the texts with their boxes, and the plates. The legend's
-// and the card's glyphs are drawn on canvases of their own and are left out. It also wraps LabRadar.scope, so that the
-// test reads the scope's blips and where each is drawn (position), and keeps the rim's radius and the sector names
-// drawn on the scope's static layer.
+// and stroked arcs with their colour and opacity, the stroked paths, the hexagons, the texts with their boxes and
+// colours, and the plates. The legend's and the card's glyphs are drawn on canvases of their own and are left out. It
+// also wraps LabRadar.scope, so that the test reads the scope's blips, where each is drawn (position) and its groups,
+// and keeps the rim's radius and the sector names drawn on the scope's static layer.
 const blipProbe = `(() => {
   const proto = CanvasRenderingContext2D.prototype, orig = {};
   ['clearRect', 'arc', 'fill', 'stroke', 'moveTo', 'lineTo', 'closePath', 'beginPath', 'fillText', 'roundRect'].forEach((k) => orig[k] = proto[k]);
@@ -58,7 +59,7 @@ const blipProbe = `(() => {
     return orig.fill.apply(this, arguments);
   };
   proto.stroke = function () {
-    if (main(this)) window.__frame.strokes.push(Object.assign({ style: String(this.strokeStyle), alpha: this.globalAlpha, dash: this.getLineDash().length }, last || {}));
+    if (main(this)) window.__frame.strokes.push(Object.assign({ style: String(this.strokeStyle), alpha: this.globalAlpha, dash: this.getLineDash().length, pts: path.slice() }, last || {}));
     return orig.stroke.apply(this, arguments);
   };
   proto.roundRect = function (x, y, w, h, ...a) {
@@ -70,7 +71,7 @@ const blipProbe = `(() => {
       const m = this.measureText(text), t = this.getTransform(), k = main(this) ? this.canvas.width / this.canvas.getBoundingClientRect().width : Math.min(2, window.devicePixelRatio || 1);
       const pts = [[x - m.actualBoundingBoxLeft, y - m.actualBoundingBoxAscent], [x + m.actualBoundingBoxRight, y - m.actualBoundingBoxAscent], [x - m.actualBoundingBoxLeft, y + m.actualBoundingBoxDescent], [x + m.actualBoundingBoxRight, y + m.actualBoundingBoxDescent]]
         .map(([px, py]) => ({ x: (t.a * px + t.c * py + t.e) / k, y: (t.b * px + t.d * py + t.f) / k }));
-      const box = { text, left: Math.min(...pts.map((p) => p.x)), right: Math.max(...pts.map((p) => p.x)), top: Math.min(...pts.map((p) => p.y)), bottom: Math.max(...pts.map((p) => p.y)) };
+      const box = { text, style: String(this.fillStyle), left: Math.min(...pts.map((p) => p.x)), right: Math.max(...pts.map((p) => p.x)), top: Math.min(...pts.map((p) => p.y)), bottom: Math.max(...pts.map((p) => p.y)) };
       (main(this) ? window.__frame.texts : window.__layer.names).push(box);
     }
     return orig.fillText.call(this, text, x, y, ...a);
@@ -102,6 +103,42 @@ const blipProbe = `(() => {
   // bodyOf is how a blip's body is drawn: its fill, and whether its outline is dashed.
   // named says whether a handle is written on the scope, whole or cut.
   window.__named = (handle) => window.__frame.texts.some((x) => x.text.startsWith(handle.slice(0, 19)));
+  // discs are the discs drawn now, each {id, x, y, r}: every blip that is not in a group (a satellite with its own),
+  // and each group; null while one has no place yet.
+  window.__discs = () => {
+    const s = window.__blipScope, blips = window.__blipData.blips, many = blips.length > 300, out = [];
+    for (const b of blips) {
+      const p = s.position(b.id);
+      if (!p) return null;
+      if (!p.group) out.push({ id: b.id, x: p.x, y: p.y, r: LabRadar.blipReach(b, many) });
+    }
+    for (const g of s.groups()) {
+      if (g.x === undefined) return null;
+      out.push({ id: g.id, x: g.x, y: g.y, r: LabRadar.blipReach({ group: 1 }, many) });
+    }
+    return out;
+  };
+  // overlaps lists the pairs of discs that come within 3 px of each other ("A blip", No overlap).
+  window.__overlaps = (discs) => {
+    const bad = [];
+    for (let i = 0; i < discs.length; i++) for (let j = i + 1; j < discs.length; j++) {
+      const a = discs[i], b = discs[j], gap = Math.hypot(a.x - b.x, a.y - b.y) - a.r - b.r;
+      if (gap < 3 - 0.05) bad.push(a.id + ' and ' + b.id + ' are ' + gap.toFixed(2) + ' px apart');
+    }
+    return bad;
+  };
+  // reticleAt says whether the frame draws the reticle round a point: four white brackets whose corners make a square
+  // centred on it.
+  window.__reticleAt = (x, y) => {
+    const corners = __frame.strokes.filter((s) => s.style === '#ffffff' && s.pts.length === 3).map((s) => s.pts[1])
+      .filter(([cx, cy]) => Math.abs(Math.abs(cx - x) - Math.abs(cy - y)) < 0.01 && Math.abs(cx - x) < 60);
+    if (corners.length !== 4) return false;
+    const rr = Math.abs(corners[0][0] - x);
+    return corners.every(([cx, cy]) => Math.abs(Math.abs(cx - x) - rr) < 0.01) && new Set(corners.map(([cx, cy]) => Math.sign(cx - x) + ',' + Math.sign(cy - y))).size === 4;
+  };
+  // chosenRingAt says whether the frame draws the dashed ring of a chosen blip round a point, 4 px outside a disc of
+  // radius r.
+  window.__chosenRingAt = (x, y, r) => __frame.strokes.some((s) => s.dash > 0 && Math.hypot(s.x - x, s.y - y) < 0.5 && Math.abs(s.r - (r + 4)) < 0.01);
   window.__bodyOf = (id, r) => {
     const p = window.__blipAt(id), f = window.__frame, at = (o) => Math.hypot(o.x - p.x, o.y - p.y) < 0.5 && Math.abs(o.r - r) < 0.01;
     const fill = f.fills.find(at), stroke = f.strokes.find(at);
@@ -235,8 +272,9 @@ func (w *blipWorld) openBlips(t *testing.T, path, size, scheme string) *terminal
 // The blip system (console-api.md, "A blip", "Session roles"), at a desk's and a phone's size in both schemes: the
 // role is the shape (a station, a hexagon, a dot, a satellite beside its parent), the provider is a dot of its colour on
 // the ring, the hollow states are hollow (and a lost one dashed), each coordinator is named on a plate of its project's
-// colour even with Titles off, and hovering (at a desk) or pinning a coordinator lights its team: the rest dims and only
-// the team is named. The legend and the card draw the radar's own glyphs.
+// colour even with Titles off, as the selected blip is named, and hovering (at a desk) or pinning a coordinator lights its
+// team: the rest dims and only the team is named. The legend and the card draw the radar's own glyphs. A lost session's
+// option names its flag. A satellite is selected and chosen as any blip is, by the keyboard and by the pointer.
 func TestRadarBlipSystem(t *testing.T) {
 	path := chromium(t)
 	w := newBlipWorld(t)
@@ -281,6 +319,11 @@ func TestRadarBlipSystem(t *testing.T) {
 				p.waitFor(fmt.Sprintf(`document.querySelector('[data-display="titles"]').getAttribute('aria-pressed') === 'false' && !%s.some((h) => __named(h))`,
 					mustJSON([]string{w.lanes["workerA"].Handle, w.lanes["workerB"].Handle, w.lanes["planner"].Handle, w.lanes["reviewer"].Handle})))
 				plates()
+				// The selected blip is named with Titles off.
+				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerA"))))
+				p.waitFor(fmt.Sprintf(`__named(%s)`, js(w.lanes["workerA"].Handle)))
+				p.read(`document.querySelector('.radar-scope').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })), ''`)
+				p.waitFor(fmt.Sprintf(`!document.querySelector('.radar-scope').getAttribute('aria-activedescendant') && !__named(%s)`, js(w.lanes["workerA"].Handle)))
 				p.read(`String(__browserClick(document.querySelector('[data-display="titles"]')))`)
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
@@ -313,14 +356,59 @@ func TestRadarBlipSystem(t *testing.T) {
 				// Pinning a worker lights no team, and its link to its coordinator shows.
 				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerB"))))
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLight === '0' && document.querySelector('.radar-scope').dataset.teamLinks === '1'`)
-				// The legend draws the radar's own glyphs: three roles and the satellite, six states, three ring marks.
-				p.waitFor(`document.querySelectorAll('.radar-legend canvas.radar-glyph').length === 13 && document.querySelector('.radar-legend').textContent.includes('Project role')`)
+				// The legend draws the radar's own glyphs: three roles, the satellite and a group, six states, three ring marks.
+				p.waitFor(`document.querySelectorAll('.radar-legend canvas.radar-glyph').length === 14 && document.querySelector('.radar-legend').textContent.includes('Project role') && document.querySelector('.radar-legend').textContent.includes('A group')`)
+				// A lost session's option says its state and the flag that draws it lost.
+				p.waitFor(fmt.Sprintf(`/, working, (stalled|unreachable)/.test(document.getElementById(__blipData.blips.find((b) => b.id === %s).optionId).textContent)`, js(lane("stalled"))))
+				satelliteMarks(p, lane("nested"), w.lanes["nested"].Handle)
 				if errs := p.errs(); len(errs) > 0 {
 					t.Fatal(errs)
 				}
 			})
 		}
 	}
+}
+
+// satelliteMarks selects and chooses a satellite by the keyboard (the arrow keys and Space) and by the pointer (a click
+// and a Shift-click), and checks each time that the frame draws the reticle round it and its label, the dashed chosen
+// ring while it is chosen, and that the listbox says so (console-api.md, "A blip", Marks the owner adds).
+func satelliteMarks(p *terminalPage, id, handle string) {
+	p.t.Helper()
+	option := fmt.Sprintf(`document.getElementById(__blipData.blips.find((b) => b.id === %s).optionId)`, js(id))
+	active := fmt.Sprintf(`document.querySelector('.radar-scope').getAttribute('aria-activedescendant') === __blipData.blips.find((b) => b.id === %s).optionId && %s.getAttribute('aria-selected') === 'true'`, js(id), option)
+	marked := func(chosen bool) string {
+		return fmt.Sprintf(`(() => { const q = __blipAt(%s), o = %s; return %s && __reticleAt(q.x, q.y) && __named(%s) && __chosenRingAt(q.x, q.y, 3.4) === %t &&
+		  (o.getAttribute('aria-checked') === 'true') === %t && o.textContent.endsWith(', chosen') === %t; })()`, js(id), option, active, js(handle), chosen, chosen, chosen)
+	}
+	p.read(`document.querySelector('.radar-scope').focus({ preventScroll: true }), ''`)
+	for i := 0; i < 40 && p.read(`String(`+active+`)`) != "true"; i++ {
+		p.keys(kb.ArrowRight)
+	}
+	p.waitFor(marked(false))
+	p.keys(" ")
+	p.waitFor(marked(true))
+	p.keys(" ")
+	p.waitFor(marked(false))
+	p.keys(kb.Escape)
+	p.waitFor(`!document.querySelector('.radar-scope').getAttribute('aria-activedescendant')`)
+	// click presses the satellite where it is drawn, once that point has stood still for three reads and the canvas takes
+	// a click there: what a press shows in the panel can move the page under the scope.
+	p.read(`document.querySelector('.radar-scope canvas').scrollIntoView({ block: 'center' }), ''`)
+	click := func(mods ...chromedp.Modifier) {
+		p.read(`window.__still = {}, ''`)
+		p.waitFor(fmt.Sprintf(`(() => { const s = window.__still, c = document.querySelector('.radar-scope canvas'), b = c.getBoundingClientRect(), q = __blipAt(%s);
+		  const x = q && b.left + q.x, y = q && b.top + q.y, k = q && document.elementFromPoint(x, y) === c ? [x, y].join(',') : '';
+		  s.n = k && s.k === k ? (s.n || 0) + 1 : 0; s.k = k; return s.n >= 2; })()`, js(id)))
+		var at struct{ X, Y float64 }
+		p.decode(`(() => { const [x, y] = window.__still.k.split(',').map(Number); return { x, y }; })()`, &at)
+		p.clickAt(at.X, at.Y, mods...)
+	}
+	click()
+	p.waitFor(marked(false))
+	click(chromedp.ModifierShift)
+	p.waitFor(marked(true))
+	click(chromedp.ModifierShift)
+	p.waitFor(marked(false))
 }
 
 // crowdProbe draws a crowded sector on a scope of its own beside the page: n sessions on machine alpha of two, at a few
@@ -346,17 +434,14 @@ func crowdProbe(width, n int) string {
 })()`, width, n, n)
 }
 
-// apart checks the crowded scope: no two blips' discs overlap (3 px apart), no label covers another label, a plate,
+// apart checks the crowded scope: no two discs drawn overlap (3 px apart), no label covers another label, a plate,
 // another blip's disc or the band outside the rim where the sector names are, and no plate covers another.
 const apart = `(() => {
-  const blips = __blipData.blips, scope = document.querySelector('#radar-crowd .radar-scope canvas').getBoundingClientRect(), C = scope.width / 2, R = __layer.rim, bad = [];
+  const scope = document.querySelector('#radar-crowd .radar-scope canvas').getBoundingClientRect(), C = scope.width / 2, R = __layer.rim;
   if (!R || !__frame.texts.length) return { bad: ['nothing drawn yet'] };
-  const discs = blips.map((b) => ({ id: b.id, p: __blipAt(b.id), r: LabRadar.blipReach(b, false) }));
-  if (discs.some((d) => !d.p)) return { bad: ['a blip has no place'] };
-  for (let i = 0; i < discs.length; i++) for (let j = i + 1; j < discs.length; j++) {
-    const a = discs[i], b = discs[j], gap = Math.hypot(a.p.x - b.p.x, a.p.y - b.p.y) - a.r - b.r;
-    if (gap < 3 - 0.05) bad.push(a.id + ' and ' + b.id + ' are ' + gap.toFixed(2) + ' px apart');
-  }
+  const drawn = __discs();
+  if (!drawn) return { bad: ['a blip has no place'] };
+  const bad = __overlaps(drawn), discs = drawn.map((d) => ({ id: d.id, p: d, r: d.r }));
   const meet = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
   const texts = __frame.texts, plates = __frame.plates.map((r) => ({ left: r.x, right: r.x + r.w, top: r.y, bottom: r.y + r.h }));
   const corners = (r) => [[r.left, r.top], [r.right, r.top], [r.left, r.bottom], [r.right, r.bottom]];
@@ -371,12 +456,16 @@ const apart = `(() => {
     plates.forEach((b, j) => { if (j > i && meet(a, b)) bad.push('two plates meet'); });
     if (corners(a).some(([x, y]) => Math.hypot(x - C, y - C) > R)) bad.push('a plate reaches past the rim');
   });
-  return { bad: bad.slice(0, 8), labels: texts.length, plates: plates.length };
+  // A label of a lost blip is drawn in the scope's red.
+  const pen = document.createElement('canvas').getContext('2d');
+  pen.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--red-400').trim();
+  return { bad: bad.slice(0, 8), labels: texts.length, plates: plates.length, lost: texts.filter((x) => x.style === pen.fillStyle).length };
 })()`
 
 // A crowded sector (console-api.md, "A blip", No overlap and Labels): 40 sessions on one machine of two at a desk's
 // size, 32 at a phone's, with several at each distance and three coordinators. No two blips' discs overlap, and no label
-// covers another label, another blip, or the sector names' band outside the rim.
+// covers another label, another blip, or the sector names' band outside the rim. Labels go to those in trouble before
+// the others, and the selected blip is named with its whole handle, on a phone too.
 func TestRadarCrowdedBlipsStayApart(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
@@ -401,8 +490,8 @@ func TestRadarCrowdedBlipsStayApart(t *testing.T) {
 				p.read(crowdProbe(run.width, run.count))
 				p.waitFor(`window.__layer.rim > 0 && window.__frame.texts.length > 0 && window.__frame.plates.length > 0`)
 				var got struct {
-					Bad            []string
-					Labels, Plates int
+					Bad                  []string
+					Labels, Plates, Lost int
 				}
 				p.decode(apart, &got)
 				if len(got.Bad) > 0 {
@@ -411,7 +500,19 @@ func TestRadarCrowdedBlipsStayApart(t *testing.T) {
 				if got.Labels < 3 {
 					t.Errorf("only %d labels drawn", got.Labels)
 				}
+				if got.Lost == 0 {
+					t.Errorf("no lost blip is named: labels go to those in trouble first")
+				}
 				p.shoot("crowd")
+				// The selected worker is named with its whole handle, where the others are cut.
+				var pick struct {
+					ID, Label string
+					X, Y      float64
+				}
+				p.decode(`(() => { const b = __blipData.blips.find((b) => b.roleInfo.role === 'worker' && b.tone === 'ok' && !__blipAt(b.id).group), q = __blipAt(b.id), c = document.querySelector('#radar-crowd .radar-scope canvas').getBoundingClientRect();
+				  return { ID: b.id, Label: b.label, X: c.left + q.x, Y: c.top + q.y }; })()`, &pick)
+				p.clickAt(pick.X, pick.Y)
+				p.waitFor(fmt.Sprintf(`document.querySelector('#radar-crowd .radar-scope').getAttribute('aria-activedescendant') === __blipData.blips.find((b) => b.id === %s).optionId && __frame.texts.some((x) => x.text === %s)`, js(pick.ID), js(pick.Label)))
 				if errs := p.errs(); len(errs) > 0 {
 					t.Fatal(errs)
 				}

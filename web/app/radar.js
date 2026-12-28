@@ -259,9 +259,11 @@
   // the legend's and the card's, so they never disagree.
 
   // blipKind is the shape of a blip: 'station' for a coordinator, 'hex' for a project role, 'satellite' for a nested
-  // session drawn beside its parent, 'square' for a Work page's owner item, and 'dot' for the rest.
+  // session drawn beside its parent, 'square' for a Work page's owner item, 'group' for the marker of the blips that
+  // found no free place (its count is b.group), and 'dot' for the rest.
   function blipKind(b) {
     var role = b.roleInfo;
+    if (b.group) return 'group';
     if (b.satellite) return 'satellite';
     if (role && role.coordinator) return 'station';
     if (role && role.role && role.role !== 'worker') return 'hex';
@@ -272,6 +274,7 @@
   function blipSize(b, many) {
     var kind = blipKind(b);
     if (kind === 'station') return many ? 5.5 : 7.5;
+    if (kind === 'group') return many ? 7 : 9;
     if (kind === 'satellite') return 2.4;
     if (kind === 'hex') return many ? 3.6 : 5.2;
     return b.size || (many ? 3 : 4.5);
@@ -288,10 +291,20 @@
   // The provider's dot, which sits on the ring, reaches less than the gap between discs beyond it.
   function blipReach(b, many) {
     var kind = blipKind(b), s = blipSize(b, many);
-    if (kind === 'satellite') return s + 1;
+    if (kind === 'satellite' || kind === 'group') return s + 1;
     if (kind === 'station') return beaconRadius(s) + 0.75;
     if (b.ring || (b.marks && b.marks.length)) return ringRadius(kind, s) + ringWidth(kind, many) / 2;
     return (kind === 'square' ? s * 1.35 : kind === 'hex' ? s * 1.12 : s) + (HOLLOW[b.tone] ? 0.875 : 0);
+  }
+
+  // SATELLITE_REACH is the radius of a satellite's disc.
+  var SATELLITE_REACH = 3.4;
+
+  // orbitOf is the radius of the orbit of a parent's n satellites ("A blip", Shape): 4 px outside its marks, and wider
+  // where the satellites need it, so that neighbouring satellites' discs keep GAP apart.
+  function orbitOf(parent, n, many) {
+    var orbit = blipReach(parent, many) + 4 + 2.4;
+    return n > 1 ? Math.max(orbit, (2 * SATELLITE_REACH + GAP) / (2 * Math.sin(Math.PI / n))) : orbit;
   }
 
   function bodyPath(g, kind, x, y, s) {
@@ -330,7 +343,7 @@
     }
     // Waiting for input or blocked: two rings that ping outwards every 1.8 s, the strongest motion on the scope; two
     // still rings with reduced motion.
-    if (b.tone === 'warn') {
+    if (b.tone === 'warn' && kind !== 'group') {
       for (var p = 0; p < 2; p++) {
         var phase = env.moving ? ((now / 1800 + seed + p / 2) % 1) : 0.45 + p * 0.3;
         g.strokeStyle = c; g.lineWidth = 1.5; g.globalAlpha = alpha * (1 - phase) * 0.75;
@@ -339,8 +352,16 @@
     }
     g.globalAlpha = lit;
     // The body: solid while the session is alive and heard, hollow while it starts, once it is done, or when it is lost.
-    bodyPath(g, station || kind === 'satellite' ? 'dot' : kind, x, y, s);
-    if (HOLLOW[b.tone]) {
+    // A group's body is Night, ringed in its most urgent member's colour, with its count inside.
+    bodyPath(g, station || kind === 'satellite' || kind === 'group' ? 'dot' : kind, x, y, s);
+    if (kind === 'group') {
+      g.fillStyle = '#0b1424'; g.fill();
+      g.strokeStyle = c; g.lineWidth = 1.75; g.stroke();
+      var count = '+' + b.group, fontSize = Math.min(s * 1.05, (2 * s - 3) / (0.62 * count.length));
+      g.font = '700 ' + fontSize.toFixed(2) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
+      g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillStyle = '#e8edf7';
+      g.fillText(count, x, y + 0.5);
+    } else if (HOLLOW[b.tone]) {
       g.fillStyle = '#0b1424'; g.fill();
       g.strokeStyle = c; g.lineWidth = kind === 'satellite' ? 1 : 1.75;
       if (b.tone === 'bad') g.setLineDash([2.5, 2]);
@@ -354,15 +375,17 @@
       if (station) { g.fillStyle = 'rgba(7,11,20,.55)'; g.beginPath(); g.arc(x, y, s * 0.38, 0, TAU); g.fill(); }
     }
     // Starting: a short arc that turns round the hollow body, as a scope acquires a target.
-    if (b.tone === 'info' && kind !== 'satellite') {
+    if (b.tone === 'info' && kind !== 'satellite' && kind !== 'group') {
       var turn = env.moving ? now / 600 : 0;
       g.strokeStyle = c; g.lineWidth = 1.5;
       g.beginPath(); g.arc(x, y, s + 3, turn, turn + 1.4); g.stroke();
     }
-    if (kind === 'satellite') return s + 1;
+    // A satellite and a group have no ring, beacon or provider of their own; they keep the marks below.
+    var own = kind !== 'satellite' && kind !== 'group';
+    if (!own) reach = s + 1;
     // The project ring, which fills clockwise from the top with the context the session has used.
     var ring = ringRadius(kind, s);
-    if (ringColor) {
+    if (ringColor && own) {
       g.lineWidth = ringWidth(kind, env.many);
       if (b.context) {
         g.globalAlpha = alpha * 0.28; g.strokeStyle = ringColor;
@@ -385,7 +408,7 @@
       reach = br + 1;
     }
     // The provider: a small dot of its brand's colour on the ring, at the top right.
-    (b.marks || []).slice(0, 3).forEach(function (mark, i) {
+    (own && b.marks || []).slice(0, 3).forEach(function (mark, i) {
       var a = -Math.PI / 4 + i * 0.5, r = ring + (station ? 0 : 0.5);
       g.globalAlpha = alpha; g.fillStyle = '#070b14';
       g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 3, 0, TAU); g.fill();
@@ -418,7 +441,24 @@
   // SCREEN are the scope's colours, the brand's tokens: the scope is Night in both themes, and so is a glyph.
   var SCREEN = { ok: '#4de3c1', warn: '#ffb547', bad: '#ff6b6b', info: '#7aa2ff', idle: '#8d9bb8', done: '#4de3c1', ended: '#5b6b8c', faint: '#5b6b8c' };
 
-  // glyph draws one blip on a small Night tile, for the legend and the card: the scope's own drawing of it.
+  // extentOf is how far from its centre anything of a blip is drawn without the owner's marks: its disc, a waiting
+  // blip's still pings, a starting blip's arc, the provider's dot and the pause bars. A station's light is a glow that
+  // fades out, and is left out.
+  function extentOf(b, many) {
+    var kind = blipKind(b), s = blipSize(b, many), e = blipReach(b, many);
+    if (b.tone === 'warn' && kind !== 'group') e = Math.max(e, s + 3 + 0.75 * (kind === 'station' ? 16 : 11) + 0.75);
+    if (b.tone === 'info' && kind !== 'satellite' && kind !== 'group') e = Math.max(e, s + 3.75);
+    if (b.marks && b.marks.length && kind !== 'satellite' && kind !== 'group') e = Math.max(e, ringRadius(kind, s) + (kind === 'station' ? 0 : 0.5) + 3);
+    if (b.paused) e = Math.max(e, Math.hypot(e * 0.8 + 6, e * 0.8 + 7.9));
+    return e;
+  }
+
+  // glyphScale is the scale a glyph draws its blip at on a tile of a size: 1, or less where the blip's drawing would
+  // reach past the tile (a station's beacon, a ping), so that it is drawn whole.
+  function glyphScale(b, size) { return Math.min(1, (size / 2 - 1) / extentOf(b, false)); }
+
+  // glyph draws one blip on a small Night tile, for the legend and the card: the scope's own drawing of it, scaled down
+  // whole where it would not fit the tile.
   function glyph(b, size) {
     var doc = root.document, c = doc.createElement('canvas'), dpr = Math.min(3, root.devicePixelRatio || 1);
     size = size || 32;
@@ -431,8 +471,9 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#070b14';
     g.beginPath(); if (g.roundRect) g.roundRect(0, 0, size, size, size / 4); else g.rect(0, 0, size, size); g.fill();
-    var faint = b.tone === 'done' || b.tone === 'ended' || b.tone === 'faint';
-    drawBlip(g, b, size / 2, size / 2, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1 });
+    var faint = b.tone === 'done' || b.tone === 'ended' || b.tone === 'faint', k = glyphScale(b, size);
+    g.translate(size / 2, size / 2); g.scale(k, k);
+    drawBlip(g, b, 0, 0, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1 });
     return c;
   }
 
@@ -442,19 +483,22 @@
   // as a share of the radius (or one spacing, its disc's diameter and the gap, where that is more); BUCKET is the width of the rings the placed discs are kept in, to find the near ones.
   var GAP = 3, BAND = 0.08, BUCKET = 8;
 
-  // spread places blips so that no two discs overlap (console-api.md, "A blip", No overlap). items: each {id, r (its
-  // distance, 0 at the tower to 1 at the rim), a (its angle), lo and hi (the angles its sector allows, lo < hi), size
-  // (its disc's radius in pixels), tier (placed in rising order)}; geo: {R, T} (the rim's and the tower's radius in
-  // pixels). Each blip keeps its own place when it is free. Otherwise it takes the nearest free angle at its own
-  // distance in its sector, then the nearest free angle on a row in or out, rows a third of its spacing apart and at
-  // most BAND of the radius or one spacing away. Inside the inner ring the rows fan out from the tower to the inner ring, in its sector
-  // and then all round the tower. Blips are placed by tier, then by ID, so the answer is the same for the same items in
-  // any order. It answers {id: {r, a}}; a blip with no free place within its bounds keeps its own.
+  // spread places blips so that no two discs overlap (console-api.md, "A blip", No overlap and Groups). items: each {id, r
+  // (its distance, 0 at the tower to 1 at the rim), a (its angle), lo and hi (the angles its sector allows, lo < hi),
+  // sector (its sector's key), size (its disc's radius in pixels), tier (placed in rising order)}; geo: {R, T (the rim's
+  // and the tower's radius in pixels), group (a group's disc radius)}. Each blip keeps its own place when it is free.
+  // Otherwise it takes the nearest free angle at its own distance in its sector, then the nearest free angle on a row in
+  // or out, rows a third of its spacing apart and at most BAND of the radius or one spacing away. Inside the inner ring
+  // the rows fan out from the tower to the inner ring, in its sector and then all round the tower. Blips are placed by
+  // tier, then by ID, so the answer is the same for the same items in any order. A blip with no free place within its
+  // bounds joins its sector's group, which takes the free place nearest it in its sector, else anywhere on the scope;
+  // where none is free, the blips placed last join the group (its sector's first) until it fits. It answers {places:
+  // {id: {r, a}}, groups: [{id, sector, r, a, size, ids}]}, every blip in exactly one of them.
   function spread(items, geo) {
-    var T = geo.T, span = Math.max(1, geo.R - T), out = Object.create(null);
-    var band = BAND * span, inner = T + RING.inner * span;
+    var T = geo.T, span = Math.max(1, geo.R - T), places = Object.create(null);
+    var band = BAND * span, inner = T + RING.inner * span, G = geo.group || 10;
     var order = items.slice().sort(function (p, q) { return (p.tier || 0) - (q.tier || 0) || (p.id < q.id ? -1 : p.id > q.id ? 1 : 0); });
-    var biggest = 0, buckets = [];
+    var biggest = G, buckets = [];
     for (var n = 0; n < order.length; n++) biggest = Math.max(biggest, order[n].size);
     // around collects the placed discs that could touch a disc of radius f at distance d.
     function around(d, f) {
@@ -520,18 +564,64 @@
         if (a === a) return { d: row, a: a };
       }
     }
-    order.forEach(function (it) {
-      var f = it.size, d0 = T + Math.max(0, Math.min(1, it.r)) * span, centre = d0 < inner;
-      var place = centre
-        ? fan(f, d0, it.a, it.lo, it.hi - it.lo) || fan(f, d0, it.a, -Math.PI, TAU)
-        : rows(f, d0, it.a, it.lo, it.hi - it.lo, Math.max(T, d0 - Math.max(band, 2 * f + GAP)), Math.min(geo.R, d0 + Math.max(band, 2 * f + GAP)));
-      if (!place) place = { d: d0, a: it.a };
+    function put(place, f) {
       place.x = place.d * Math.cos(place.a); place.y = place.d * Math.sin(place.a); place.size = f;
       var key = Math.floor(place.d / BUCKET);
       (buckets[key] = buckets[key] || []).push(place);
-      out[it.id] = { r: (place.d - T) / span, a: place.a };
+    }
+    function take(place) {
+      var list = buckets[Math.floor(place.d / BUCKET)];
+      list.splice(list.indexOf(place), 1);
+    }
+    // taken are the blips' places in the order they were taken, for a group that has to make room.
+    var taken = [], bySector = Object.create(null), groups = [];
+    // last is the place taken last by a blip of the sector, else by any blip, which leaves it.
+    function last(sector) {
+      for (var pass = 0; pass < 2; pass++) {
+        for (var i = taken.length - 1; i >= 0; i--) {
+          if (pass || taken[i].sector === sector) return taken.splice(i, 1)[0];
+        }
+      }
+      return null;
+    }
+    // groupFor places the group of a sector, for its first blip that found no free place.
+    function groupFor(it, sector) {
+      var d0 = T + Math.max(0, Math.min(1, it.r)) * span, top = Math.max(T, geo.R - G), group = { id: 'group:' + sector, sector: sector, size: G, ids: [] };
+      for (;;) {
+        var place = rows(G, d0, it.a, it.lo, it.hi - it.lo, T, top) || rows(G, d0, it.a, -Math.PI, TAU, T, top);
+        if (place) break;
+        var leaving = last(sector);
+        // A scope with no place even for a group once every blip has left: its blips join the first group, or the group
+        // takes its first blip's place, with nothing left to overlap.
+        if (!leaving) {
+          if (groups.length) { groups[0].ids = groups[0].ids.concat(group.ids); return groups[0]; }
+          place = { d: d0, a: it.a };
+          break;
+        }
+        take(leaving.place); delete places[leaving.id]; group.ids.push(leaving.id);
+        full = Object.create(null);
+      }
+      put(place, G);
+      group.r = (place.d - T) / span; group.a = place.a;
+      groups.push(group);
+      return group;
+    }
+    order.forEach(function (it) {
+      var f = it.size, d0 = T + Math.max(0, Math.min(1, it.r)) * span, centre = d0 < inner;
+      var sector = it.sector !== undefined ? String(it.sector) : it.lo + ':' + it.hi;
+      var place = centre
+        ? fan(f, d0, it.a, it.lo, it.hi - it.lo) || fan(f, d0, it.a, -Math.PI, TAU)
+        : rows(f, d0, it.a, it.lo, it.hi - it.lo, Math.max(T, d0 - Math.max(band, 2 * f + GAP)), Math.min(geo.R, d0 + Math.max(band, 2 * f + GAP)));
+      if (!place) {
+        var group = bySector[sector] || (bySector[sector] = groupFor(it, sector));
+        group.ids.push(it.id);
+        return;
+      }
+      put(place, f);
+      taken.push({ id: it.id, sector: sector, place: place });
+      places[it.id] = { r: (place.d - T) / span, a: place.a };
     });
-    return out;
+    return { places: places, groups: groups };
   }
 
   // --- the scope ---
@@ -548,6 +638,20 @@
     ticks: [{ every: 30, length: 6, width: 1.5, alpha: 0.65 }, { every: 10, length: 3.5, width: 1, alpha: 0.45 }, { every: 5, length: 1.75, width: 0.75, alpha: 0.3 }] };
   function scopeInk(alpha) { return 'rgba(' + SCOPE_INK.join(',') + ',' + alpha + ')'; }
   var LABEL_ORDER = { bad: 0, warn: 1, ok: 2, info: 3, idle: 4, done: 5, faint: 6, ended: 7 };
+  // toneRank is a tone's place in LABEL_ORDER, the most urgent first: lost, waiting, working, starting, idle, done, ended.
+  function toneRank(tone) { return Object.prototype.hasOwnProperty.call(LABEL_ORDER, tone) ? LABEL_ORDER[tone] : 9; }
+
+  // rankLabels orders the blips that may be named ("A blip", Labels): the coordinators (stations, a Set of IDs), the
+  // selected blip (lit), those in trouble, those waiting, then the others by state and the most recently active first.
+  function rankLabels(list, lit, stations) {
+    return list.slice().sort(function (a, b) {
+      var as = stations.has(a.id), bs = stations.has(b.id);
+      if (as !== bs) return as ? -1 : 1;
+      if (a.id === lit) return -1;
+      if (b.id === lit) return 1;
+      return toneRank(a.tone) - toneRank(b.tone) || (a.rank || 0) - (b.rank || 0);
+    });
+  }
 
   function cssVar(name, fallback) {
     var v = root.getComputedStyle ? root.getComputedStyle(root.document.documentElement).getPropertyValue(name).trim() : '';
@@ -702,6 +806,12 @@
     actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
+    // The list of a group ("A blip", Groups), beside its marker over the scope.
+    var groupHead = h('p', { class: 'radar-group-head', 'aria-hidden': 'true' });
+    var groupRows = h('ul', { class: 'radar-group-rows' });
+    var groupList = h('div', { class: 'radar-group', role: 'group' }, groupHead, groupRows);
+    groupList.hidden = true;
+    frameEl.appendChild(groupList);
     syncPanel();
     function persistDisplay() {
       try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
@@ -823,9 +933,13 @@
     var blips = [], byId = {}, order = [], drawOrder = [], stations = new Set();
     var labelMetrics = Object.create(null);
     var state = {};
-    // places are where each blip sits clear of the others ("A blip", No overlap): {r, a, raw (its own distance then)}, and
-    // for a satellite {parent, angle}; satellites are the IDs of the satellites of each parent.
+    // places are where each blip sits clear of the others ("A blip", No overlap): {r, a, raw (its own distance then), size
+    // (its disc's radius there)}, for a satellite {parent, angle, orbit}, and for a member of a group {group}. groups are
+    // the groups ("A blip", Groups): {id, sector, r, a, size, ids (its members, satellites with their parents), blip (what
+    // draws it)}, and groupOf the group of each member; gstate is where each group is drawn, as state is for the blips.
+    // placements counts the times the places were worked out.
     var places = Object.create(null), satellites = Object.create(null), arranged = {}, lightCount = -1;
+    var groups = [], groupById = Object.create(null), groupOf = Object.create(null), gstate = Object.create(null), placements = 0;
     var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', pinned = false, touchMode = false;
     var running = false, raf = 0, last = 0, stopped = false, visible = true, dataNow = Date.now(), shown = false;
@@ -833,7 +947,10 @@
     // The command center: the chosen sessions and the recipients of the open composer as the page reports them, the
     // composer, the conversation of the pinned session, and whether a text field of the panel has the focus.
     var chosen = new Set(), previewed = new Set(), checkable = false, composing = false, suspended = false, typing = false, lastLayout = null;
-    var conv = null, convFor = '', convHint = null, optionNodes = Object.create(null);
+    var conv = null, convFor = '', convHint = null, optionNodes = Object.create(null), optionTexts = Object.create(null);
+    // The list of a group: the one hovered over, the one opened by a tap or click (it holds the focus), else the group of
+    // the selected blip.
+    var hoverGroup = '', openGroup = '', listedGroup = '', listedKey = '';
 
     function readColours() {
       Object.keys(TONE_VAR).forEach(function (k) { col[k] = cssVar(TONE_VAR[k], '#8d9bb8'); });
@@ -845,7 +962,7 @@
 
     // controlBounds are the rectangles of the frame controls in the scope's own coordinates, each with a four-pixel margin: the
     // right group, and Filters alone in the left corner when the right corner's group would reach the circle.
-    var controlBounds = [];
+    var controlBounds = [], scopeAt = { x: 0, y: 0 };
     function overlapsControls(rect) {
       return controlBounds.some(function (c) { return rect.x < c.x + c.w && c.x < rect.x + rect.w && rect.y < c.y + c.h && c.y < rect.y + rect.h; });
     }
@@ -910,6 +1027,7 @@
       frameEl.style.setProperty('--radar-drawer-top', top + drawerOffset + 'px');
       frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
       var scopeRect = box.getBoundingClientRect();
+      scopeAt = { x: scopeRect.left - rect.left, y: scopeRect.top - rect.top };
       controlBounds = (split ? [optionsButton, actions] : [actions]).map(function (n) {
         var r = n.getBoundingClientRect();
         return { x: r.left - scopeRect.left - 4, y: r.top - scopeRect.top - 4, w: r.width + 8, h: r.height + 8 };
@@ -1078,8 +1196,6 @@
       var kind = blipKind(b);
       return kind === 'station' ? 0 : kind === 'hex' ? 1 : b.tone === 'done' || b.tone === 'ended' ? 3 : 2;
     }
-    // orbitOf is the distance of a parent's satellites from its centre: 4 px outside its marks.
-    function orbitOf(parent, many) { return blipReach(parent, many) + 6.4; }
 
     // sameInputs says whether the placement's inputs are those of the last arrangement.
     function sameInputs(ids, nums, orbits) {
@@ -1090,10 +1206,12 @@
       return true;
     }
     // arrange works out where each blip sits clear of the others ("A blip", No overlap), at now: when the blips, their
-    // distances or the scope's size change, and when a drifting blip has drifted 2 px from the distance it was placed at.
-    // The same blips at the same distances land in the same places, so a redraw that changes none of them keeps them.
+    // distances or the scope's size change, and when a drifting blip has drifted 2 px from the distance it was placed at
+    // or would come too near another (step). The same blips at the same distances land in the same places, so a redraw
+    // that changes none of them keeps them. A parent's disc reaches round its satellites' orbit, which grows with their
+    // number; the blips that find no free place go to their sector's group, a parent with its satellites.
     function arrange(now) {
-      if (!W || !blips.length) { places = Object.create(null); satellites = Object.create(null); arranged = {}; return; }
+      if (!W || !blips.length) { places = Object.create(null); satellites = Object.create(null); arranged = {}; setGroups([]); return; }
       var many = blips.length > 300, sats = Object.create(null), ids = [], nums = [];
       blips.forEach(function (b) {
         var anchor = anchorOf(b);
@@ -1102,7 +1220,7 @@
       blips.forEach(function (b) {
         if (anchorOf(b)) return;
         var sec = secByKey[b.sector], pad = Math.min(sec.width * 0.12, 0.22), size = blipReach(b, many);
-        if (sats[b.id]) size = Math.max(size, orbitOf(b, many) + blipReach({ satellite: true }, many));
+        if (sats[b.id]) size = Math.max(size, orbitOf(b, sats[b.id].length, many) + SATELLITE_REACH);
         ids.push(b.id);
         nums.push(target(b, now), b.angle, sec.start + pad, sec.start + sec.width - pad, size, placeTier(b));
       });
@@ -1110,46 +1228,140 @@
       if (sameInputs(ids, nums, orbits)) return;
       var items = ids.map(function (id, i) {
         var k = i * 6;
-        return { id: id, r: nums[k], a: nums[k + 1], lo: nums[k + 2], hi: nums[k + 3], size: nums[k + 4], tier: nums[k + 5] };
+        return { id: id, sector: byId[id].sector, r: nums[k], a: nums[k + 1], lo: nums[k + 2], hi: nums[k + 3], size: nums[k + 4], tier: nums[k + 5] };
       });
-      var out = spread(items, { R: R, T: T });
+      var out = spread(items, { R: R, T: T, group: blipReach({ group: 1 }, many) });
+      placements++;
       arranged = { R: R, T: T, ids: ids, nums: nums, orbits: orbits };
       places = Object.create(null); satellites = sats;
-      items.forEach(function (it) { places[it.id] = { r: out[it.id].r, a: out[it.id].a, raw: it.r }; });
+      items.forEach(function (it) {
+        var p = out.places[it.id];
+        if (p) places[it.id] = { r: p.r, a: p.a, raw: it.r, size: it.size };
+      });
+      setGroups(out.groups.map(function (g) {
+        var members = [];
+        g.ids.forEach(function (id) { members.push(id); (sats[id] || []).forEach(function (s) { members.push(s); }); });
+        members.forEach(function (id) { places[id] = { group: g.id }; });
+        return { id: g.id, sector: g.sector, r: g.r, a: g.a, size: g.size, ids: members };
+      }));
       Object.keys(satellites).forEach(function (parent) {
-        var list = satellites[parent], base = (hash32(list[0]) / 4294967296) * TAU;
-        list.forEach(function (id, k) { places[id] = { parent: parent, angle: base + k * TAU / list.length }; });
+        if (places[parent].group) return;
+        var list = satellites[parent], base = (hash32(list[0]) / 4294967296) * TAU, orbit = orbitOf(byId[parent], list.length, many);
+        list.forEach(function (id, k) { places[id] = { parent: parent, angle: base + k * TAU / list.length, orbit: orbit }; });
       });
     }
 
-    // step moves each blip towards its place: a quick ease when it changes, nothing at all with reduced motion. A
-    // satellite keeps its orbit round its parent.
-    function step(dt, now) {
-      var k = reduce.matches ? 1 : 1 - Math.exp(-dt / 0.35);
-      var settled = true, drifted = false, span = Math.max(1, R - T), many = blips.length > 300;
+    // goals are where what takes a place of its own goes now, each {id, r, a, size, drift (how far it has drifted from
+    // where it was placed, in pixels), group (a group)}: every blip that is not a satellite or in a group, and each group.
+    function goals(now) {
+      var list = [], span = Math.max(1, R - T), many = blips.length > 300;
       blips.forEach(function (b) {
-        var st = state[b.id], place = places[b.id] || null;
-        var raw = target(b, now), tal = baseAlpha(b);
-        var tr = place && !place.parent ? Math.max(0, Math.min(1, place.r + raw - place.raw)) : raw;
-        var ta = place && !place.parent ? place.a : b.angle;
-        if (place && !place.parent && Math.abs(raw - place.raw) * span > 2) drifted = true;
+        var place = places[b.id], raw = target(b, now);
+        if (place && (place.parent || place.group)) return;
+        if (!place) { list.push({ id: b.id, r: raw, a: b.angle, size: blipReach(b, many), drift: 0 }); return; }
+        list.push({ id: b.id, r: Math.max(0, Math.min(1, place.r + raw - place.raw)), a: place.a, size: place.size, drift: Math.abs(raw - place.raw) * span });
+      });
+      groups.forEach(function (g) { list.push({ id: g.id, r: g.r, a: g.a, size: g.size, drift: 0, group: true }); });
+      return list;
+    }
+    // clashes are the pairs of goals whose discs come within GAP of each other, at their places or, eased, where they
+    // would be drawn now (cr, ca). Each goal gets its point (x, y) relative to the centre.
+    function clashes(list, eased) {
+      var cell = 2 * GAP, grid = new Map(), out = [];
+      list.forEach(function (g) { cell = Math.max(cell, 2 * g.size + GAP); });
+      list.forEach(function (g) {
+        var d = px(eased ? g.cr : g.r), a = eased ? g.ca : g.a;
+        g.x = d * Math.cos(a); g.y = d * Math.sin(a);
+        var cx = Math.floor(g.x / cell) + 4096, cy = Math.floor(g.y / cell) + 4096;
+        for (var i = cx - 1; i <= cx + 1; i++) {
+          for (var j = cy - 1; j <= cy + 1; j++) {
+            var near = grid.get(i * 8192 + j);
+            if (!near) continue;
+            for (var n = 0; n < near.length; n++) {
+              var o = near[n];
+              if (Math.hypot(g.x - o.x, g.y - o.y) < g.size + o.size + GAP - 0.02) out.push([g, o]);
+            }
+          }
+        }
+        var key = cx * 8192 + cy, here = grid.get(key);
+        if (here) here.push(g); else grid.set(key, [g]);
+      });
+      return out;
+    }
+    function wrap(a) { return ((a + Math.PI) % TAU + TAU) % TAU - Math.PI; }
+
+    // setGroups takes the groups of the last placement: each member's group, the marker's blip (its count and its most
+    // urgent member's tone), and the text of each option whose group changed.
+    function setGroups(list) {
+      var before = groupOf;
+      groups = list; groupById = Object.create(null); groupOf = Object.create(null);
+      list.forEach(function (g) {
+        groupById[g.id] = g;
+        g.ids.forEach(function (id) { groupOf[id] = g; });
+      });
+      Object.keys(gstate).forEach(function (id) { if (!groupById[id]) delete gstate[id]; });
+      order.forEach(function (b) { if ((before[b.id] || {}).ids !== (groupOf[b.id] || {}).ids) syncOption(b); });
+      if (hoverGroup && !groupById[hoverGroup]) hoverGroup = '';
+      if (openGroup && !groupById[openGroup]) openGroup = '';
+      refreshGroups();
+    }
+    // refreshGroups draws each group in its most urgent member's colour and lists its members as they are now.
+    function refreshGroups() {
+      groups.forEach(function (g) {
+        var tone = 'ended';
+        g.ids.forEach(function (id) { if (byId[id] && toneRank(byId[id].tone) < toneRank(tone)) tone = byId[id].tone; });
+        g.blip = { id: g.id, group: g.ids.length, tone: tone };
+      });
+      listedKey = '';
+      syncGroupList();
+    }
+
+    // step moves each blip towards its place: a quick ease when it changes, nothing at all with reduced motion. No frame
+    // it draws has two discs within GAP of each other ("A blip", No overlap; "Motion"): a drifting blip that would come
+    // too near another has the places worked out again first, and a blip whose eased place would clash with another
+    // snaps to its place. A satellite keeps its orbit round its parent, and a member of a group is where its group is.
+    function step(dt, now) {
+      var k = reduce.matches ? 1 : 1 - Math.exp(-dt / 0.35), span = Math.max(1, R - T);
+      var list = goals(now);
+      var drifting = list.some(function (g) { return g.drift > 0; });
+      if (drifting && (list.some(function (g) { return g.drift > 2; }) || clashes(list, false).length)) { arrange(now); list = goals(now); }
+      var moving = false;
+      list.forEach(function (g) {
+        var store = g.group ? gstate : state, st = store[g.id];
         // A blip of the first picture is there at once; one that comes later fades in.
-        if (!st) { st = state[b.id] = { r: tr, a: ta, al: reduce.matches || !shown ? tal : 0 }; }
-        var da = ((ta - st.a + Math.PI) % TAU + TAU) % TAU - Math.PI;
-        st.r += (tr - st.r) * k; st.a += da * k; st.al += (tal - st.al) * (reduce.matches ? 1 : 1 - Math.exp(-dt / 0.9));
-        if (Math.abs(tr - st.r) > 0.001 || Math.abs(da) > 0.001 || Math.abs(tal - st.al) > 0.01) settled = false;
-        var rr = px(st.r);
+        if (!st) st = store[g.id] = { r: g.r, a: g.a, al: reduce.matches || !shown ? (g.group ? 1 : baseAlpha(byId[g.id])) : 0 };
+        var da = wrap(g.a - st.a);
+        g.cr = st.r + (g.r - st.r) * k; g.ca = st.a + da * k;
+        if (Math.abs(g.r - g.cr) * span < 0.05 && Math.abs(wrap(g.a - g.ca)) * px(g.r) < 0.05) { g.cr = g.r; g.ca = g.a; } else moving = true;
+      });
+      if (moving) {
+        // Snap the blips of each clash to their places; the places themselves never clash, so it ends.
+        for (var round = 0; round < 4; round++) {
+          var pairs = clashes(list, true);
+          if (!pairs.length) break;
+          pairs.forEach(function (pair) { pair.forEach(function (g) { g.cr = g.r; g.ca = g.a; }); });
+          if (round === 3) list.forEach(function (g) { g.cr = g.r; g.ca = g.a; });
+        }
+      }
+      var fade = reduce.matches ? 1 : 1 - Math.exp(-dt / 0.9);
+      list.forEach(function (g) {
+        var st = (g.group ? gstate : state)[g.id], rr = px(g.cr);
+        st.r = g.cr; st.a = g.ca;
         st.x = C + Math.cos(st.a) * rr; st.y = C + Math.sin(st.a) * rr;
+        if (g.group) st.al += (1 - st.al) * fade;
       });
       blips.forEach(function (b) {
-        var place = places[b.id], st = state[b.id], parent = place && place.parent && state[place.parent];
-        if (!parent || !st) return;
-        var orbit = orbitOf(byId[place.parent], many);
-        st.x = parent.x + Math.cos(place.angle) * orbit; st.y = parent.y + Math.sin(place.angle) * orbit;
+        var place = places[b.id], st = state[b.id], tal = baseAlpha(b);
+        if (!st) st = state[b.id] = { r: 0, a: b.angle, al: reduce.matches || !shown ? tal : 0 };
+        st.al += (tal - st.al) * fade;
+        // A satellite circles its parent; a member of a group is drawn as the group.
+        var host = place && place.group ? gstate[place.group] : place && place.parent ? state[place.parent] : null;
+        if (!host || host.x === undefined) return;
+        if (place.group) { st.x = host.x; st.y = host.y; st.r = host.r; st.a = host.a; return; }
+        st.x = host.x + Math.cos(place.angle) * place.orbit; st.y = host.y + Math.sin(place.angle) * place.orbit;
+        st.a = Math.atan2(st.y - C, st.x - C); st.r = (Math.hypot(st.x - C, st.y - C) - T) / span;
       });
       if (blips.length) shown = true;
-      if (drifted) arrange(now);
-      return settled;
     }
 
     // --- drawing ---
@@ -1206,20 +1418,30 @@
       if (sweeping && !many) drawSweepLight(sweep, focus);
       drawOrder.forEach(function (b) {
         var st = state[b.id];
-        if (!st) return;
+        if (!st || groupOf[b.id]) return;
         var dim = focus && !focus.has(b.id) ? 0.2 : 1;
         var place = places[b.id], parent = place && place.parent && state[place.parent];
         if (parent) {
           // A satellite's tether to its parent.
           ctx.globalAlpha = st.al * dim * 0.5; ctx.strokeStyle = col.label; ctx.lineWidth = 0.75;
-          var len = Math.hypot(st.x - parent.x, st.y - parent.y) || 1, from = Math.max(0, len - 6.4);
+          var len = Math.hypot(st.x - parent.x, st.y - parent.y) || 1, from = Math.min(len, blipReach(byId[place.parent], many));
           ctx.beginPath(); ctx.moveTo(parent.x + (st.x - parent.x) * from / len, parent.y + (st.y - parent.y) * from / len); ctx.lineTo(st.x, st.y); ctx.stroke();
         }
         st.reach = drawBlip(ctx, b, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
           lit: b.id === lit, marked: chosen.has(b.id) || previewed.has(b.id) });
       });
+      // The groups: lit while one of their members is, or the pointer is over one; chosen while one of them is.
+      groups.forEach(function (g) {
+        var st = gstate[g.id];
+        if (!st) return;
+        var dim = focus && !g.ids.some(function (id) { return focus.has(id); }) ? 0.2 : 1;
+        st.reach = drawBlip(ctx, g.blip, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
+          lit: hoverGroup === g.id || g.ids.indexOf(lit) >= 0, marked: g.ids.some(function (id) { return chosen.has(id) || previewed.has(id); }) });
+        g.ids.forEach(function (id) { if (state[id]) state[id].reach = st.reach; });
+      });
       ctx.globalAlpha = 1;
       drawLabels(lit, focus);
+      placeGroupList();
     }
 
     // drawSweepLight is the sweep's light: a soft halo in each blip's colour under the blips it has just passed, under
@@ -1228,7 +1450,7 @@
     function drawSweepLight(sweep, focus) {
       blips.forEach(function (b) {
         var st = state[b.id];
-        if (!st) return;
+        if (!st || groupOf[b.id]) return;
         var light = sweepLight(sweep, Math.atan2(st.y - C, st.x - C));
         if (light <= 0) return;
         ctx.globalAlpha = st.al * 0.3 * light * (focus && !focus.has(b.id) ? 0.2 : 1); ctx.fillStyle = col[b.tone] || col.idle;
@@ -1296,35 +1518,33 @@
     function drawLabels(lit, focus) {
       var cap = W < 420 ? 3 : W < 720 ? 8 : blips.length > 300 ? 12 : 18;
       var big = W < 420 ? 10 : 11, small = W < 520;
-      var ranked = blips.filter(function (b) {
-        if (!b.label || !state[b.id] || blipKind(b) === 'satellite') return false;
+      // A satellite, a member of a group, and a done or ended blip are named only when selected; the selected blip is
+      // named with Titles on or off.
+      var ranked = rankLabels(blips.filter(function (b) {
+        var selected = b.id === lit;
+        if (!b.label || !state[b.id]) return false;
+        if ((blipKind(b) === 'satellite' || groupOf[b.id] || b.tone === 'done' || b.tone === 'ended') && !selected) return false;
         if (focus && !focus.has(b.id)) return false;
-        if ((b.tone === 'done' || b.tone === 'ended') && b.id !== lit) return false;
-        return display.titles || stations.has(b.id);
-      }).sort(function (a, b) {
-        var as = stations.has(a.id), bs = stations.has(b.id);
-        if (as !== bs) return as ? -1 : 1;
-        if (a.id === lit) return -1;
-        if (b.id === lit) return 1;
-        return (LABEL_ORDER[a.tone] || 9) - (LABEL_ORDER[b.tone] || 9) || (a.rank || 0) - (b.rank || 0);
-      });
+        return display.titles || stations.has(b.id) || selected;
+      }), lit, stations);
       if (!ranked.length) return;
       var boxes = [], ordinary = 0, tries = 0;
       ctx.textBaseline = 'middle';
       // Every blip's disc is taken. The discs go into a grid of 32 px cells, so that a label checks only the blips near
       // it and a thousand blips stay cheap.
       var CELL = 32, grid = new Map();
-      blips.forEach(function (b) {
-        var st = state[b.id];
+      function disc(id, st) {
         if (!st) return;
-        var r = Math.max(3, (st.reach || 6) - 1), o = { id: b.id, x: st.x - r, y: st.y - r, w: 2 * r, h: 2 * r };
+        var r = Math.max(3, (st.reach || 6) - 1), o = { id: id, x: st.x - r, y: st.y - r, w: 2 * r, h: 2 * r };
         for (var cx = Math.floor(o.x / CELL); cx <= Math.floor((o.x + o.w) / CELL); cx++) {
           for (var cy = Math.floor(o.y / CELL); cy <= Math.floor((o.y + o.h) / CELL); cy++) {
             var key = (cx + 1024) * 4096 + cy + 1024, cell = grid.get(key);
             if (cell) cell.push(o); else grid.set(key, [o]);
           }
         }
-      });
+      }
+      blips.forEach(function (b) { if (!groupOf[b.id]) disc(b.id, state[b.id]); });
+      groups.forEach(function (g) { disc(g.id, gstate[g.id]); });
       function hits(rect, o, mx, my) { return rect.x < o.x + o.w + mx && o.x < rect.x + rect.w + mx && rect.y < o.y + o.h + my && o.y < rect.y + rect.h + my; }
       function coversDisc(rect, id) {
         for (var cx = Math.floor((rect.x - 1) / CELL); cx <= Math.floor((rect.x + rect.w + 1) / CELL); cx++) {
@@ -1349,7 +1569,8 @@
         if (!station && !selected && (ordinary >= cap || ++tries > cap * 4)) return;
         if (st.al < 0.3 && !selected && !station) return;
         // On a small scope a coordinator's plate names its project, which is what it anchors, and every label is cut.
-        var text = station && small && b.anchor ? b.anchor.toUpperCase() : selected && !small ? b.label : clip(b.label, station ? 30 : small ? 20 : 24);
+        // The selected blip shows its whole handle, cut only where it is wider than the scope.
+        var text = selected ? b.label : station && small && b.anchor ? b.anchor.toUpperCase() : clip(b.label, station ? 30 : small ? 20 : 24);
         var sub = display.details && b.sub && !(station && small && !selected) ? clip(b.sub, 32) : '';
         var metrics = labelMetrics[b.id] || (labelMetrics[b.id] = {});
         ctx.font = '600 ' + big + 'px ' + MONO;
@@ -1464,6 +1685,8 @@
     function select(id, pin) {
       active = id || '';
       pinned = !!active && !!pin;
+      // A click or a key that selects a blip outside the open group closes its list.
+      if (pin && openGroup && groupOf[active] !== groupById[openGroup]) openGroup = '';
       var b = byId[active];
       options.querySelectorAll('[aria-selected="true"]').forEach(function (o) { o.setAttribute('aria-selected', 'false'); });
       if (b) {
@@ -1476,8 +1699,98 @@
       if (pin) hover = '';
       showCard();
       syncConversation();
+      syncGroupList();
       redraw();
     }
+
+    // --- groups ---
+
+    // shownGroup is the group whose list shows: the one a tap or click opened, the selected blip's (unless Escape closed
+    // its list), or the one under the pointer.
+    var dismissed = '';
+    function shownGroup() {
+      return groupById[openGroup] || (active !== dismissed && groupOf[active]) || groupById[hoverGroup] || null;
+    }
+    // syncGroupList shows the list of the group that shows, rebuilt when its members change, with the selected member
+    // pressed and the chosen ones checked.
+    var listSize = { w: 0, h: 0 }, listAt = '';
+    function syncGroupList() {
+      var g = shownGroup(), key = g ? g.id + ':' + g.ids.join(',') : '';
+      if (active !== dismissed) dismissed = '';
+      if (key !== listedKey) {
+        var focused = groupList.contains(root.document.activeElement) ? root.document.activeElement.getAttribute('data-blip') || '' : null;
+        listedKey = key; listedGroup = g ? g.id : '';
+        U.clear(groupRows);
+        if (g) {
+          groupHead.textContent = 'Group of ' + g.ids.length;
+          groupList.setAttribute('aria-label', 'Group of ' + g.ids.length);
+          rankLabels(g.ids.map(function (id) { return byId[id]; }).filter(Boolean), '', stations).forEach(function (b) {
+            var dot = h('span', { class: 'radar-group-dot', 'aria-hidden': 'true' });
+            dot.style.background = col[b.tone] || col.idle;
+            groupRows.appendChild(h('li', null, h('button', { type: 'button', class: 'radar-group-item', 'data-blip': b.id, 'aria-pressed': 'false' },
+              dot, h('span', { class: 'radar-item-id', text: b.label }), b.sub ? h('span', { class: 'radar-group-sub', text: b.sub }) : null)));
+          });
+        }
+        groupList.hidden = !g;
+        if (g) {
+          groupList.style.maxHeight = Math.max(120, Math.round(W * 0.6)) + 'px';
+          listSize = { w: groupList.offsetWidth, h: groupList.offsetHeight };
+        }
+        listAt = '';
+        // The focus stays on the member it was on, else goes back to the scope.
+        var again = focused !== null && g && groupRows.querySelector('[data-blip="' + (root.CSS && root.CSS.escape ? root.CSS.escape(focused) : focused) + '"]');
+        if (again) again.focus({ preventScroll: true }); else if (focused !== null) box.focus({ preventScroll: true });
+      }
+      if (!g) return;
+      groupRows.querySelectorAll('.radar-group-item').forEach(function (row) {
+        var id = row.getAttribute('data-blip');
+        row.setAttribute('aria-pressed', String(id === active));
+        markRow(row, id);
+      });
+      placeGroupList();
+    }
+    // placeGroupList puts the list beside its group's marker, at its right where there is room, inside the scope.
+    function placeGroupList() {
+      var st = !groupList.hidden && gstate[listedGroup];
+      if (!st || st.x === undefined) return;
+      var gap = (st.reach || 10) + 8, right = st.x + gap + listSize.w <= W - 4;
+      var x = right ? st.x + gap : Math.max(4, st.x - gap - listSize.w), y = Math.max(4, Math.min(W - listSize.h - 4, st.y - 18));
+      var at = Math.round(scopeAt.x + x) + ',' + Math.round(scopeAt.y + y);
+      if (at === listAt) return;
+      listAt = at;
+      groupList.style.left = Math.round(scopeAt.x + x) + 'px'; groupList.style.top = Math.round(scopeAt.y + y) + 'px';
+    }
+    // openList opens a group's list from a tap or click, with the focus on its selected member or its first.
+    function openList(id) {
+      openGroup = id; hoverGroup = ''; dismissed = '';
+      syncGroupList();
+      var row = groupRows.querySelector('[aria-pressed="true"]') || groupRows.querySelector('.radar-group-item');
+      if (row) row.focus({ preventScroll: true });
+      redraw();
+    }
+    // closeList closes the list that shows and gives the focus back to the scope.
+    function closeList() {
+      openGroup = ''; hoverGroup = ''; dismissed = active;
+      syncGroupList();
+      box.focus({ preventScroll: true });
+      redraw();
+    }
+    groupList.addEventListener('click', function (e) {
+      var row = e.target.closest('.radar-group-item');
+      if (!row) return;
+      var id = row.getAttribute('data-blip');
+      if (choosingGesture(e)) { command.onToggle(id); return; }
+      select(id, true);
+    });
+    groupList.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      e.preventDefault(); e.stopPropagation();
+      closeList();
+    });
+    groupList.addEventListener('pointerleave', function (e) {
+      if (e.pointerType !== 'mouse' || !hoverGroup || (e.relatedTarget && canvas === e.relatedTarget)) return;
+      hoverGroup = ''; syncGroupList(); redraw();
+    });
 
     // --- the conversation of the pinned session ---
 
@@ -1561,29 +1874,46 @@
 
     // --- chosen sessions and the composer's recipients ---
 
+    // rowMarks are the marks each row shows, kept with it, so that a row that shows none costs nothing to check.
+    var rowMarks = new WeakMap();
     // markRow shows a chosen row (or the row of a recipient of the open composer) with a check mark before its ID, and
     // ends the name of a chosen one with ", chosen".
     function markRow(row, id) {
+      var on = chosen.has(id) || previewed.has(id), said = chosen.has(id), was = rowMarks.get(row) || { on: false, said: false };
+      if (was.on === on && was.said === said) return;
+      rowMarks.set(row, { on: on, said: said });
       var idNode = row.querySelector('.radar-item-id');
-      var on = chosen.has(id) || previewed.has(id);
       var check = row.querySelector('.radar-item-check'), word = row.querySelector('.radar-item-chosen');
       if (on && !check) idNode.insertBefore(h('span', { class: 'radar-item-check', 'aria-hidden': 'true', text: '\u2713 ' }), idNode.firstChild);
       else if (!on && check) check.remove();
-      if (chosen.has(id) && !word) row.appendChild(h('span', { class: 'sr-only radar-item-chosen', text: ', chosen' }));
-      else if (!chosen.has(id) && word) word.remove();
+      if (said && !word) row.appendChild(h('span', { class: 'sr-only radar-item-chosen', text: ', chosen' }));
+      else if (!said && word) word.remove();
+    }
+
+    // optionText is what an option says: the blip's text, that it is in a group, and that it is chosen.
+    function optionText(b) {
+      var g = groupOf[b.id];
+      return (b.text || b.label) + (g ? ', in a group of ' + g.ids.length : '') + (chosen.has(b.id) ? ', chosen' : '');
+    }
+    // syncOption puts an option's text and checked state in its node, where they changed.
+    var optionChecks = Object.create(null);
+    function syncOption(b) {
+      var o = optionNodes[b.id];
+      if (!o) return;
+      var text = optionText(b), checked = checkable ? String(chosen.has(b.id)) : '';
+      if (optionTexts[b.id] !== text) { o.textContent = text; optionTexts[b.id] = text; }
+      if (optionChecks[b.id] !== checked) {
+        if (checked) o.setAttribute('aria-checked', checked); else o.removeAttribute('aria-checked');
+        optionChecks[b.id] = checked;
+      }
     }
 
     // syncMarks puts what is chosen into the listbox (aria-checked, and ", chosen" ending the text), the Items rows, the
     // Message sessions control (its badge and name) and the canvas.
     function syncMarks() {
-      order.forEach(function (b) {
-        var o = optionNodes[b.id];
-        if (!o) return;
-        var on = chosen.has(b.id);
-        o.textContent = (b.text || b.label) + (on ? ', chosen' : '');
-        if (checkable) o.setAttribute('aria-checked', String(on)); else o.removeAttribute('aria-checked');
-      });
+      order.forEach(syncOption);
       Object.keys(itemRows).forEach(function (id) { markRow(itemRows[id], id); });
+      syncGroupList();
       if (messageButton) {
         messageCount.textContent = String(chosen.size);
         messageCount.classList.toggle('hidden', !chosen.size);
@@ -1622,8 +1952,12 @@
 
     function leaveFull() { if (isFull()) toggleFull(); }
 
+    // itemsScroll is where the owner scrolled the Items list, kept as it scrolls: reading it while the page has changed
+    // would lay out the whole page.
+    var itemsScroll = 0;
+    itemsList.addEventListener('scroll', function () { itemsScroll = itemsList.scrollTop; }, { passive: true });
     function drawItems() {
-      var scroll = itemsList.scrollTop;
+      var scroll = itemsScroll;
       var focused = root.document.activeElement;
       var focusedId = focused && itemsList.contains(focused) ? focused.getAttribute('data-blip') : '';
       U.clear(itemsList); itemRows = Object.create(null); selectedRow = null;
@@ -1657,14 +1991,17 @@
     itemsList.addEventListener('click', selectItem);
     itemsList.addEventListener('pointerdown', function (e) { rowPress = choosingGesture(e); });
 
+    // nearest is the blip or group drawn nearest a point within reach: {blip} or {group}, or null. A member of a group is
+    // reached through its group.
     function nearest(x, y, reach) {
       var best = null, bestD = reach * reach;
-      blips.forEach(function (b) {
-        var st = state[b.id];
+      function at(st, found) {
         if (!st) return;
         var d = (st.x - x) * (st.x - x) + (st.y - y) * (st.y - y);
-        if (d <= bestD) { bestD = d; best = b; }
-      });
+        if (d <= bestD) { bestD = d; best = found; }
+      }
+      blips.forEach(function (b) { if (!groupOf[b.id]) at(state[b.id], { blip: b }); });
+      groups.forEach(function (g) { at(gstate[g.id], { group: g }); });
       return best;
     }
 
@@ -1675,27 +2012,39 @@
 
     function open(b) { if (b && opts.onOpen) opts.onOpen(b); else if (b && b.href) root.location.hash = b.href.replace(/^#/, ''); }
 
+    // Hovering over a group with a mouse lists its members, whether or not a blip is pinned.
     canvas.addEventListener('pointermove', function (e) {
-      if (e.pointerType !== 'mouse' || pinned) return;
-      var p = local(e), b = nearest(p.x, p.y, 14);
-      var id = b ? b.id : '';
-      canvas.style.cursor = b ? 'pointer' : '';
+      if (e.pointerType !== 'mouse') return;
+      var p = local(e), hit = nearest(p.x, p.y, 14), gid = hit && hit.group ? hit.group.id : '';
+      canvas.style.cursor = hit ? 'pointer' : '';
+      if (gid !== hoverGroup) { hoverGroup = gid; syncGroupList(); redraw(); }
+      if (pinned) return;
+      var id = hit && hit.blip ? hit.blip.id : '';
       if (id !== hover) { hover = id; select(id, false); }
     });
     canvas.addEventListener('pointerleave', function (e) {
-      if (e.pointerType !== 'mouse' || pinned) return;
+      if (e.pointerType !== 'mouse') return;
+      if (hoverGroup && !groupList.contains(e.relatedTarget)) { hoverGroup = ''; syncGroupList(); redraw(); }
+      if (pinned) return;
       hover = ''; select('', false);
     });
-    // A click pins the card on mouse and touch alike. Only Open or Enter opens the selected blip.
+    // A click pins the card on mouse and touch alike. Only Open or Enter opens the selected blip. A click or tap on a group
+    // opens its list.
     canvas.addEventListener('click', function (e) {
       var p = local(e);
       var touch = touchMode;
-      var b = nearest(p.x, p.y, touch ? 24 : 14);
+      var hit = nearest(p.x, p.y, touch ? 24 : 14), b = hit && hit.blip;
+      if (hit && hit.group) {
+        // The press put the focus on the scope, which selected its first blip: a click on a group selects nothing.
+        if (focusPick && active === focusPick) select('', true);
+        openList(hit.group.id); return;
+      }
       if (command && (e.shiftKey || e.ctrlKey || e.metaKey)) { if (b) command.onToggle(b.id); return; }
       if (command && command.isChoosing() && b) { command.onToggle(b.id); return; }
+      openGroup = '';
       select(b ? b.id : '', true);
     });
-    canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; });
+    canvas.addEventListener('pointerdown', function (e) { touchMode = e.pointerType !== 'mouse'; focusPick = ''; });
 
     box.addEventListener('keydown', function (e) {
       if (!e.metaKey && !e.ctrlKey && !e.altKey) {
@@ -1714,7 +2063,7 @@
         // Enter opens on its release, so that the rest of the key does not reach what the opening shows (a dialog's
         // first button would take it and close the dialog).
         case 'Enter': if (byId[active]) { e.preventDefault(); pressed = active; } return;
-        case 'Escape': if (active) { e.preventDefault(); select('', true); } return;
+        case 'Escape': if (active || openGroup) { e.preventDefault(); openGroup = ''; select('', true); } return;
         case ' ': if (command && byId[active] && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); command.onToggle(active); } return;
         case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
@@ -1727,7 +2076,9 @@
       if (e.key === 'Enter' && pressed && pressed === active && byId[pressed]) { e.preventDefault(); var b = byId[pressed]; pressed = ''; open(b); }
       else pressed = '';
     });
-    box.addEventListener('focus', function () { if (!active && order.length && !touchMode) select(order[0].id, true); });
+    // focusPick is the blip the focus selected, when it came to the scope with nothing selected.
+    var focusPick = '';
+    box.addEventListener('focus', function () { if (!active && order.length && !touchMode) { select(order[0].id, true); focusPick = active; } });
     box.addEventListener('blur', function () { hover = ''; });
 
     // --- updates ---
@@ -1756,10 +2107,11 @@
       secs.forEach(function (s, i) { secIndex[s.key] = i; });
       order = blips.slice().sort(function (a, b) { return secIndex[a.sector] - secIndex[b.sector] || a.angle - b.angle; });
       U.clear(options);
-      optionNodes = Object.create(null);
+      optionNodes = Object.create(null); optionTexts = Object.create(null); optionChecks = Object.create(null);
       order.forEach(function (b) {
         b.optionId = optionId(b);
-        optionNodes[b.id] = h('div', { id: b.optionId, role: 'option', 'aria-selected': b.id === active ? 'true' : 'false', class: 'sr-only', text: b.text || b.label });
+        optionTexts[b.id] = optionText(b); optionChecks[b.id] = '';
+        optionNodes[b.id] = h('div', { id: b.optionId, role: 'option', 'aria-selected': b.id === active ? 'true' : 'false', class: 'sr-only', text: optionTexts[b.id] });
         options.appendChild(optionNodes[b.id]);
       });
       if (active && !byId[active]) { active = ''; pinned = false; }
@@ -1775,6 +2127,7 @@
       readColours();
       if (changedSecs || !W) { W = 0; }
       if (box.isConnected) { if (!resize()) arrange(dataNow); if (changedSecs) drawStatic(); }
+      refreshGroups();
       drawItems(); showCard(); drawAttention(); syncConversation(); syncMarks();
       if (!running) resume();
     }
@@ -1809,7 +2162,7 @@
     var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) resume(); else pause(); }) : null;
     if (io) io.observe(box);
     function onVisibility() { if (root.document.hidden) pause(); else resume(); syncConversation(); }
-    function onMotion() { pause(); state = {}; resume(); }
+    function onMotion() { pause(); state = {}; gstate = Object.create(null); resume(); }
     function onScheme() { readColours(); W = 0; resize(); redraw(); }
     root.document.addEventListener('visibilitychange', onVisibility);
     if (reduce.addEventListener) reduce.addEventListener('change', onMotion);
@@ -1830,7 +2183,16 @@
       suspend: function () { suspended = true; syncConversation(); },
       setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
       // position answers where a blip is drawn: {x, y, reach} in CSS pixels of the canvas, or null.
-      position: function (id) { var st = state[id]; return st && W && byId[id] ? { x: st.x, y: st.y, reach: st.reach || blipReach(byId[id], blips.length > 300) } : null; },
+      position: function (id) {
+        var st = state[id];
+        return st && W && byId[id] ? { x: st.x, y: st.y, reach: st.reach || blipReach(byId[id], blips.length > 300), group: groupOf[id] ? groupOf[id].id : '' } : null;
+      },
+      // groups answers the groups drawn: {id, x, y, reach, ids (its members)} in CSS pixels of the canvas.
+      groups: function () {
+        return groups.map(function (g) { var st = gstate[g.id] || {}; return { id: g.id, x: st.x, y: st.y, reach: st.reach || g.size, ids: g.ids.slice() }; });
+      },
+      // placements answers how many times the places have been worked out.
+      placements: function () { return placements; },
       // focusMessageControl puts the focus on the Message sessions control, where a composer that closes sends it back to a page that has no other opener.
       focusMessageControl: function () { if (messageButton && messageButton.isConnected) messageButton.focus({ preventScroll: true }); },
       stop: function () {
@@ -1856,7 +2218,8 @@
   var Radar = {
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, layoutHeight: layoutHeight, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
+    fitLabel: fitLabel, layoutHeight: layoutHeight, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
+    rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -306,28 +306,38 @@ test('while a text field of the panel has the focus a shorter viewport leaves th
 });
 
 // crowd is a crowded sector: n sessions on one machine of two, at a few progress values, several at each.
-function crowd(n, distances, extra) {
+function crowd(n, distances, extra, digits) {
   const sector = R.sectors(['alpha', 'beta'])[0], pad = Math.min(sector.width * 0.12, 0.22);
   return Array.from({ length: n }, (_, i) => {
-    const id = 'lane-' + String(i).padStart(2, '0');
-    return Object.assign({ id, r: distances[i % distances.length], a: R.angleIn(sector, id), lo: sector.start + pad, hi: sector.start + sector.width - pad, size: 8.4, tier: 2 }, extra ? extra(i) : {});
+    const id = 'lane-' + String(i).padStart(digits || 2, '0');
+    return Object.assign({ id, sector: 'alpha', r: distances[i % distances.length], a: R.angleIn(sector, id), lo: sector.start + pad, hi: sector.start + sector.width - pad, size: 8.4, tier: 2 }, extra ? extra(i) : {});
   });
 }
-const GEO = { R: 280, T: 14 };
+const GEO = { R: 280, T: 14, group: 10 };
+// placed answers where each blip of a placement is, and checks that each is either placed or in exactly one group.
 function placed(items, out, geo) {
-  return items.map((it) => { const p = out[it.id], d = geo.T + p.r * (geo.R - geo.T); return { id: it.id, it, d, d0: geo.T + it.r * (geo.R - geo.T), a: p.a, x: d * Math.cos(p.a), y: d * Math.sin(p.a) }; });
+  const grouped = new Map();
+  out.groups.forEach((g) => g.ids.forEach((id) => { assert.ok(!grouped.has(id), id + ' is in two groups'); grouped.set(id, g); }));
+  items.forEach((it) => assert.ok(!!out.places[it.id] !== grouped.has(it.id), it.id + ' must be placed or grouped, once'));
+  assert.strictEqual(Object.keys(out.places).length + grouped.size, items.length);
+  return items.filter((it) => out.places[it.id]).map((it) => { const p = out.places[it.id], d = geo.T + p.r * (geo.R - geo.T); return { id: it.id, it, size: it.size, d, d0: geo.T + it.r * (geo.R - geo.T), a: p.a, x: d * Math.cos(p.a), y: d * Math.sin(p.a) }; });
+}
+// discs are the discs a placement draws: its placed blips and its groups.
+function discs(items, out, geo) {
+  return placed(items, out, geo).concat(out.groups.map((g) => { const d = geo.T + g.r * (geo.R - geo.T); return { id: g.id, size: g.size, d, a: g.a, x: d * Math.cos(g.a), y: d * Math.sin(g.a) }; }));
 }
 function overlaps(list) {
   const bad = [];
   for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
-    if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < list[i].it.size + list[j].it.size + 3 - 1e-6) bad.push(list[i].id + '/' + list[j].id);
+    if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < list[i].size + list[j].size + 3 - 1e-6) bad.push(list[i].id + '/' + list[j].id);
   }
   return bad;
 }
 
 test('forty sessions in one sector, several at each progress, never overlap and keep their distance band', () => {
   const items = crowd(40, [0.9 * 0.75, 0.6, 0.9 * 0.5, 0.6, 0.9 * 0.25 + 0.1]);
-  const list = placed(items, R.spread(items, GEO), GEO);
+  const out = R.spread(items, GEO), list = placed(items, out, GEO);
+  assert.deepStrictEqual(out.groups, [], 'there is room for every one');
   assert.deepStrictEqual(overlaps(list), []);
   const span = GEO.R - GEO.T;
   list.forEach((p) => {
@@ -339,7 +349,8 @@ test('forty sessions in one sector, several at each progress, never overlap and 
 
 test('forty sessions at one distance spread along the angle, then in rows, without overlap', () => {
   const items = crowd(40, [0.6]);
-  const list = placed(items, R.spread(items, GEO), GEO);
+  const out = R.spread(items, GEO), list = placed(items, out, GEO);
+  assert.deepStrictEqual(out.groups, []);
   assert.deepStrictEqual(overlaps(list), []);
   const atOwn = list.filter((p) => Math.abs(p.d - p.d0) < 1e-9).length;
   assert.ok(atOwn >= 20, 'the arc at their own distance is filled first: ' + atOwn);
@@ -347,10 +358,50 @@ test('forty sessions at one distance spread along the angle, then in rows, witho
 
 test('done sessions fan out round the tower inside the inner ring', () => {
   const items = crowd(30, [0], (i) => ({ size: i % 3 ? 8.4 : 3.5, tier: 3 }));
-  const list = placed(items, R.spread(items, GEO), GEO);
+  const out = R.spread(items, GEO), list = placed(items, out, GEO);
+  assert.deepStrictEqual(out.groups, []);
   assert.deepStrictEqual(overlaps(list), []);
   const inner = GEO.T + R.RING.inner * (GEO.R - GEO.T);
   list.forEach((p) => assert.ok(p.d >= GEO.T - 1e-9 && p.d <= inner + 1e-9, p.id + ' left the centre: ' + p.d.toFixed(1)));
+});
+
+test('a saturated sector gathers the blips with no free place into one group, which overlaps nothing', () => {
+  for (const [n, geo] of [[40, { R: 100, T: 10, group: 10 }], [100, GEO], [400, GEO]]) {
+    const items = crowd(n, [0.6], null, 3);
+    const out = R.spread(items, geo), all = discs(items, out, geo);
+    assert.strictEqual(out.groups.length, 1, n + ' blips: one group for the sector');
+    const g = out.groups[0];
+    assert.ok(g.ids.length > 0 && g.sector === 'alpha' && g.id === 'group:alpha', n + ' blips: ' + JSON.stringify({ id: g.id, ids: g.ids.length }));
+    assert.deepStrictEqual(overlaps(all), [], n + ' blips overlap');
+    assert.ok(Math.hypot(all.at(-1).x, all.at(-1).y) + g.size <= geo.R + 1e-9, 'the group stays inside the rim');
+    assert.deepStrictEqual(R.spread(items.slice().reverse(), geo), out, n + ' blips in any order land in the same places and the same group');
+  }
+});
+
+test('a saturated central fan groups its done blips round the tower without overlap', () => {
+  const geo = { R: 100, T: 10, group: 10 };
+  const items = crowd(200, [0], () => ({ tier: 3 }), 3);
+  const out = R.spread(items, geo);
+  assert.strictEqual(out.groups.length, 1);
+  assert.deepStrictEqual(overlaps(discs(items, out, geo)), []);
+});
+
+test('a scope with no free place for a group makes room: the blips placed last join it', () => {
+  // Every sector of a small scope is full, at every distance, before the blips of alpha, placed last, run out of room.
+  const keys = ['alpha', 'beta', 'gamma', 'delta'], secs = R.sectors(keys), items = [];
+  for (let i = 0; i < 2400; i++) {
+    const sec = secs[i % 4], pad = Math.min(sec.width * 0.12, 0.22), id = 'x-' + String(i).padStart(4, '0');
+    items.push({ id, sector: sec.key, r: (i % 41) / 40, a: R.angleIn(sec, id), lo: sec.start + pad, hi: sec.start + sec.width - pad, size: 3.5, tier: sec.key === 'alpha' ? 2 : 1 });
+  }
+  const sectorOf = new Map(items.map((it) => [it.id, it.sector]));
+  const geo = { R: 60, T: 10, group: 10 }, out = R.spread(items, geo);
+  assert.deepStrictEqual(overlaps(discs(items, out, geo)), []);
+  const alpha = out.groups.find((g) => g.sector === 'alpha');
+  assert.ok(alpha.ids.some((id) => sectorOf.get(id) !== 'alpha'), 'blips of the other sectors made room for alpha\'s group');
+  // A group as wide as the scope's free room: the blips join the first group there is.
+  const wide = { R: 60, T: 10, group: 25 }, packed = R.spread(items, wide);
+  assert.strictEqual(packed.groups.length, 1);
+  assert.deepStrictEqual(overlaps(discs(items, packed, wide)), []);
 });
 
 test('placement is deterministic, keeps a free place, and gives coordinators theirs first', () => {
@@ -358,18 +409,95 @@ test('placement is deterministic, keeps a free place, and gives coordinators the
   const out = R.spread(items, GEO);
   assert.deepStrictEqual(R.spread(items.slice().reverse(), GEO), out, 'the same blips in any order land in the same places');
   assert.deepStrictEqual(R.spread(items.map((it) => Object.assign({}, it)), GEO), out, 'and again');
-  assert.strictEqual(out['lane-07'].a, items[7].a, 'the coordinator keeps its own angle');
-  assert.ok(Math.abs(out['lane-07'].r - items[7].r) < 1e-12, 'and its own distance');
-  const lone = [{ id: 'solo', r: 0.5, a: 0.3, lo: 0, hi: 1, size: 8.4, tier: 2 }];
-  assert.deepStrictEqual({ ...R.spread(lone, GEO) }, { solo: { r: 0.5, a: 0.3 } });
+  assert.strictEqual(out.places['lane-07'].a, items[7].a, 'the coordinator keeps its own angle');
+  assert.ok(Math.abs(out.places['lane-07'].r - items[7].r) < 1e-12, 'and its own distance');
+  const lone = [{ id: 'solo', sector: 'alpha', r: 0.5, a: 0.3, lo: 0, hi: 1, size: 8.4, tier: 2 }];
+  const one = R.spread(lone, GEO);
+  assert.deepStrictEqual({ ...one.places }, { solo: { r: 0.5, a: 0.3 } });
+  assert.deepStrictEqual(one.groups, []);
 });
 
 test('a blip that moves where nobody is moves nobody else', () => {
   const items = crowd(24, [0.6, 0.3]);
   const sector = R.sectors(['alpha', 'beta'])[1], pad = Math.min(sector.width * 0.12, 0.22);
-  const far = { id: 'zz-far', r: 0.8, a: sector.start + 1, lo: sector.start + pad, hi: sector.start + sector.width - pad, size: 8.4, tier: 2 };
+  const far = { id: 'zz-far', sector: 'beta', r: 0.8, a: sector.start + 1, lo: sector.start + pad, hi: sector.start + sector.width - pad, size: 8.4, tier: 2 };
   const before = R.spread(items.concat([far]), GEO), after = R.spread(items.concat([Object.assign({}, far, { r: 0.75 })]), GEO);
-  items.forEach((it) => assert.deepStrictEqual(after[it.id], before[it.id], it.id + ' moved'));
+  items.forEach((it) => assert.deepStrictEqual(after.places[it.id], before.places[it.id], it.id + ' moved'));
+});
+
+test('the satellites\' orbit grows with their number, so that neighbours keep their discs apart', () => {
+  const parent = { roleInfo: R.roleInfo('worker'), ring: '#123456', marks: ['#ffffff'] }, sat = R.blipReach({ satellite: true }, false);
+  assert.strictEqual(sat, 3.4);
+  const base = R.blipReach(parent, false) + 6.4;
+  assert.strictEqual(R.orbit(parent, 1, false), base, 'one satellite orbits 4 px outside its parent\'s marks');
+  for (let n = 2; n <= 40; n++) {
+    const orbit = R.orbit(parent, n, false), chord = 2 * orbit * Math.sin(Math.PI / n);
+    assert.ok(orbit >= base, n + ' satellites orbit no nearer than one');
+    assert.ok(chord >= 2 * sat + R.GAP - 1e-9, n + ' satellites: neighbours ' + chord.toFixed(2) + ' px apart');
+    assert.ok(orbit - sat >= R.blipReach(parent, false) + R.GAP - 1e-9, n + ' satellites clear their parent');
+  }
+  assert.ok(R.orbit(parent, 20, false) > base, 'twenty satellites need a wider orbit');
+});
+
+// pen records the calls a drawing makes on a canvas: each call with its arguments and the styles set when it was made.
+function pen() {
+  const calls = [], styles = { lineDash: [] };
+  const g = new Proxy(styles, {
+    get(o, key) {
+      if (key === 'calls') return calls;
+      if (key === 'setLineDash') return (d) => { o.lineDash = d; };
+      if (key === 'getLineDash') return () => o.lineDash;
+      if (key in o) return o[key];
+      return (...args) => { calls.push({ op: key, args, strokeStyle: o.strokeStyle, fillStyle: o.fillStyle, dash: o.lineDash.length > 0, alpha: o.globalAlpha }); };
+    },
+    set(o, key, v) { o[key] = v; return true; },
+  });
+  return g;
+}
+const COL = { ok: '#4de3c1', warn: '#ffb547', bad: '#ff6b6b', info: '#7aa2ff', idle: '#8d9bb8', done: '#4de3c1', ended: '#5b6b8c', faint: '#5b6b8c' };
+
+test('a selected, chosen and paused satellite keeps the reticle, the chosen ring and the pause bars', () => {
+  const g = pen();
+  R.drawBlip(g, { id: 'nested', satellite: true, tone: 'ok', paused: true }, 50, 50, { col: COL, alpha: 1, lit: true, marked: true });
+  const strokes = g.calls.filter((c) => c.op === 'stroke');
+  assert.ok(g.calls.some((c) => c.op === 'arc' && c.args[2] === 2.4), 'the satellite\'s body');
+  assert.ok(strokes.some((c) => c.strokeStyle === COL.warn && !c.dash), 'the pause bars');
+  assert.ok(strokes.some((c) => c.strokeStyle === COL.warn && c.dash), 'the chosen ring, dashed');
+  const ring = g.calls.find((c) => c.op === 'arc' && Math.abs(c.args[2] - (3.4 + 4)) < 1e-9);
+  assert.ok(ring && ring.args[0] === 50 && ring.args[1] === 50, 'the chosen ring 4 px outside the satellite\'s disc');
+  assert.strictEqual(strokes.filter((c) => c.strokeStyle === '#ffffff').length, 4, 'the reticle\'s four brackets');
+});
+
+test('a group draws its count inside a ring of its most urgent member\'s colour, with the owner\'s marks', () => {
+  const g = pen();
+  const reach = R.drawBlip(g, { id: 'group:alpha', group: 12, tone: 'bad' }, 0, 0, { col: COL, alpha: 1, lit: true, marked: true });
+  assert.strictEqual(R.blipKind({ group: 3 }), 'group');
+  assert.strictEqual(R.blipReach({ group: 3 }, false), 10);
+  assert.ok(g.calls.some((c) => c.op === 'fillText' && c.args[0] === '+12'), 'its count');
+  assert.ok(g.calls.some((c) => c.op === 'stroke' && c.strokeStyle === COL.bad && !c.dash), 'its ring in the colour of a lost member');
+  assert.ok(g.calls.some((c) => c.op === 'stroke' && c.dash), 'the chosen ring');
+  assert.strictEqual(g.calls.filter((c) => c.op === 'stroke' && c.strokeStyle === '#ffffff').length, 4, 'the reticle');
+  assert.ok(reach > R.blipReach({ group: 3 }, false));
+});
+
+test('labels go to the coordinators, the selected blip, those in trouble, those waiting, then the others', () => {
+  const blips = [
+    { id: 'idle', tone: 'idle', rank: -9 }, { id: 'ok-old', tone: 'ok', rank: -1 }, { id: 'ok-new', tone: 'ok', rank: -5 },
+    { id: 'lost', tone: 'bad', rank: 0 }, { id: 'waiting', tone: 'warn', rank: 0 }, { id: 'coordinator', tone: 'ok' }, { id: 'picked', tone: 'idle' },
+  ];
+  assert.deepStrictEqual(R.rankLabels(blips, 'picked', new Set(['coordinator'])).map((b) => b.id),
+    ['coordinator', 'picked', 'lost', 'waiting', 'ok-new', 'ok-old', 'idle']);
+});
+
+test('a glyph whose marks reach past its tile is scaled down whole to fit it', () => {
+  const station = { tone: 'ok', roleInfo: R.roleInfo('coordinator'), ring: '#2563eb', marks: ['#d97757'] };
+  for (const [blip, name] of [[station, 'a station'], [{ tone: 'warn', ring: '#2563eb', marks: ['#d97757'] }, 'a waiting dot'], [Object.assign({}, station, { tone: 'warn' }), 'a waiting station']]) {
+    const k = R.glyphScale(blip, 28);
+    assert.ok(k < 1 && k * R.extentOf(blip, false) <= 13 + 1e-9, name + ' fits a 28 px tile: ' + k);
+  }
+  assert.ok(R.extentOf(station, false) >= 15.75, 'a station reaches to its beacon');
+  assert.strictEqual(R.glyphScale({ tone: 'ok', ring: '#2563eb', marks: ['#d97757'] }, 28), 1, 'a worker fits as it is');
+  assert.strictEqual(R.glyphScale(station, 36), 1, 'a station fits the card\'s 36 px tile');
 });
 
 test('sector names offer their units in words first, then a fraction of workers, then the bare counts', () => {

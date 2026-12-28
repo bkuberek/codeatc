@@ -332,10 +332,11 @@
     return actions;
   }
 
-  // radarText is what a screen reader hears of a session on the radar.
+  // radarText is what a screen reader hears of a session on the radar: its state with the flags that draw it lost.
   function radarText(s, ctx) {
     var st = root.LabRadar.steps(s);
     return [s.handle || U.sessionName(s), root.LabRadar.roleInfo(s.role).label, String(s.state).replace(/_/g, ' '),
+      U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).join(', '),
       ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? 'paused' : '',
       st ? st.done + ' of ' + st.total + ' steps' : WORK_WORDS[s.work_state] ? 'work ' + WORK_WORDS[s.work_state].toLowerCase() : '',
       s.project_id ? 'project ' + projectName(ctx, s.project_id) : 'No project', 'on ' + s.machine_name,
@@ -398,13 +399,14 @@
     function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
-      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first.' }),
+      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first, and those with no free place left gather in a group.' }),
       h('h3', { text: 'Who' }),
       h('ul', { class: 'rl-keys' },
         key({ tone: 'ok', roleInfo: { role: 'coordinator', coordinator: true } }, 'Coordinator: the anchor of its project, always named'),
         key({ tone: 'ok', roleInfo: { role: 'reviewer' } }, 'Project role: planner, reviewer'),
         key({ tone: 'ok', roleInfo: { role: 'worker' } }, 'Worker'),
-        key({ tone: 'ok', satellite: true, marks: [], ring: '' }, 'Nested session, beside its parent')),
+        key({ tone: 'ok', satellite: true, marks: [], ring: '' }, 'Nested session, beside its parent'),
+        key({ tone: 'idle', group: 12, marks: [], ring: '' }, 'A group: blips with no free place of their own; hover over it or tap it for the list')),
       h('h3', { text: 'How it is doing' }),
       h('ul', { class: 'rl-keys' },
         key({ tone: 'warn' }, 'Waiting for input or blocked: it pings'),
