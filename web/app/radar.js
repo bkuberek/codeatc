@@ -1090,7 +1090,7 @@
       if (pin !== convFor) {
         if (conv) conv.stop();
         conv = null; convFor = pin; U.clear(convSlot); convHint = null;
-        if (pin) { conv = command.conversation(b, { onNavigate: leaveFull }); convSlot.appendChild(conv.node); }
+        if (pin) { conv = command.conversation(b, { onNavigate: leaveFull, newestFirst: true, disclosureKey: "radar-conversation-collapsed" }); convSlot.appendChild(conv.node); }
       }
       if (!pin && b && !composing) {
         if (!convHint) { U.clear(convSlot); convHint = h('p', { class: 'note radar-conversation-hint', text: 'Click to pin this session and see its conversation.' }); convSlot.appendChild(convHint); }

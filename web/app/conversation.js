@@ -1,5 +1,5 @@
 // The owner's conversation with one session, in the Sessions radar's panel (messaging.md, "Conversation with a session";
-// console-api.md, "The radar", "Conversation"): both ways, oldest at the top and newest at the bottom, older pages on
+// console-api.md, "The radar", "Conversation"): both ways, with an optional newest-first radar order, older pages on
 // demand, a live refresh that replaces only what changed and keeps the owner's place, and a composer that sends to the
 // session and replies to what waits for the owner. The first half is pure and tested by conversation.test.js; the
 // second is the DOM.
@@ -201,12 +201,14 @@
   // --- the DOM ---
 
   // panel builds the conversation of a session ({lane_id, handle, state, ...}). opts: {onNavigate() (called before the
-  // "Open in Inbox" link is followed, to leave full screen)}. It answers {node, start(), stop(), destroy()}: start reads
+  // "Open in Inbox" link is followed, to leave full screen), newestFirst, disclosureKey}. It answers {node, start(), stop(), destroy()}: start reads
   // the conversation (after the pin settles) and follows it live, stop ends that and keeps what was read.
   function panel(session, opts) {
     opts = opts || {};
     var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, M = root.LabMessages, h = U.h;
     var lane = session.lane_id;
+    var collapsed = false, visible = false;
+    try { collapsed = !!opts.disclosureKey && root.localStorage.getItem(opts.disclosureKey) === 'true'; } catch (e) { /* defaults */ }
     var handle = session.handle || U.sessionName(session);
     var messages = [], next = '', info = null, loaded = false, failed = null;
     var replyOn = true, sending = false, started = false, reads = tickets(), olders = tickets(), loadingOlder = false, marked = Object.create(null);
@@ -222,7 +224,7 @@
     var fresh = h('button', { type: 'button', class: 'btn small primary conv-new hidden', text: 'New messages', onclick: function () { toBottom(); fresh.classList.add('hidden'); } });
     var status = h('div', { class: 'conv-status' });
     var wrap = h('div', { class: 'conv-list-wrap' }, olderButton, list, fresh, announced);
-    list.addEventListener('scroll', function () { if (atBottom(list)) fresh.classList.add('hidden'); });
+    list.addEventListener('scroll', function () { if (atLatest()) fresh.classList.add('hidden'); });
 
     // --- the composer ---
     var files = M.attachPicker();
@@ -244,7 +246,27 @@
       while (textarea.rows < 8 && textarea.scrollHeight > textarea.clientHeight + 1) textarea.rows++;
     }
 
-    var node = h('section', { class: 'conv', 'aria-labelledby': 'conv-h-' + lane }, heading, status, wrap, composer);
+    var content = h('div', { id: 'conv-content-' + lane, class: 'conv-content' }, status, wrap, composer);
+    var disclosure;
+    if (opts.newestFirst) wrap.appendChild(olderButton);
+    if (opts.disclosureKey) {
+      disclosure = h('button', { type: 'button', class: 'btn small conv-toggle', 'aria-controls': content.id, onclick: function () {
+        collapsed = !collapsed;
+        try { root.localStorage.setItem(opts.disclosureKey, String(collapsed)); } catch (e) { /* private mode */ }
+        syncDisclosure();
+        if (collapsed) stop(); else if (visible) start();
+      } });
+      heading.firstChild.textContent = '';
+      heading.firstChild.appendChild(disclosure);
+    }
+    function syncDisclosure() {
+      if (!disclosure) return;
+      disclosure.textContent = 'Conversation (' + messages.length + (next ? '+' : '') + ') ' + (collapsed ? '▸' : '▾');
+      disclosure.setAttribute('aria-label', (collapsed ? 'Expand' : 'Collapse') + ' conversation, ' + messages.length + (next ? ' or more' : '') + ' messages');
+      disclosure.setAttribute('aria-expanded', String(!collapsed));
+      content.hidden = collapsed;
+    }
+    var node = h('section', { class: 'conv', 'aria-labelledby': 'conv-h-' + lane }, heading, content);
     heading.firstChild.id = 'conv-h-' + lane;
 
     function target() { return replyTarget(messages); }
@@ -339,7 +361,8 @@
       var live = {};
       messages.forEach(function (m) { live[m.id] = true; });
       Object.keys(nodes).forEach(function (id) { if (!live[id]) delete nodes[id]; });
-      reconcile(messages.map(nodeFor));
+      reconcile((opts.newestFirst ? messages.slice().reverse() : messages).map(nodeFor));
+      syncDisclosure();
       olderButton.classList.toggle('hidden', !next);
       U.clear(status);
       if (failed && !loaded) {
@@ -350,7 +373,8 @@
       syncComposer();
     }
 
-    function toBottom() { list.scrollTop = list.scrollHeight; }
+    function toBottom() { list.scrollTop = opts.newestFirst ? 0 : list.scrollHeight; }
+    function atLatest() { return opts.newestFirst ? list.scrollTop <= BOTTOM_SLACK : atBottom(list); }
 
     function markRead() {
       if (!started || root.document.hidden) return;
@@ -362,12 +386,23 @@
 
     // read reads the newest messages, as many as are loaded, and applies them. opts.bottom puts the list at its foot.
     function read(o) {
+      if (collapsed) return Promise.resolve();
       o = o || {};
       var mine = reads.take();
       return API.conversation(lane, { limit: limitFor(messages.length) }).then(function (r) {
         if (!reads.live(mine)) return;
-        var wasLoaded = loaded, stay = !loaded || o.bottom || atBottom(list);
-        var result = merge(messages, r.messages, !!r.next);
+        var previousHeight = list.scrollHeight, previousTop = list.scrollTop;
+        var wasLoaded = loaded, stay = !loaded || o.bottom || atLatest();
+        var incoming = r.messages || [];
+        var overlaps = incoming.some(function (m) { return messages.some(function (cached) { return cached.id === m.id; }); });
+        if (messages.length && incoming.length && r.next && !overlaps) {
+          messages = [];
+          next = '';
+          loaded = false;
+          stay = true;
+          olders.take();
+        }
+        var result = merge(messages, incoming, !!r.next);
         messages = result.messages;
         // The cursor of the newest read pages past what it read; when the list holds older pages as well, theirs stays.
         if (!r.next) next = '';
@@ -377,6 +412,7 @@
         var plan = refreshPlan(stay, result);
         draw();
         if (plan.scroll === 'bottom') toBottom();
+        else if (opts.newestFirst) list.scrollTop = anchoredTop(previousTop, previousHeight, list.scrollHeight);
         if (plan.notice) fresh.classList.remove('hidden');
         if (wasLoaded) announced.textContent = announcement(handle, result.messages.filter(function (m) { return result.added.indexOf(m.id) >= 0; }));
         markRead();
@@ -400,7 +436,7 @@
         messages = prepend(messages, r.messages);
         next = r.next || '';
         draw();
-        list.scrollTop = anchoredTop(top, before, list.scrollHeight);
+        list.scrollTop = opts.newestFirst ? top : anchoredTop(top, before, list.scrollHeight);
         markRead();
       }, function (err) { loadingOlder = false; olderButton.disabled = false; if (olders.live(mine)) UI.toast(UI.messageOf(err), 'error'); });
     }
@@ -412,22 +448,24 @@
 
     draw();
 
+    function start() {
+      if (started || collapsed) return;
+      started = true;
+      root.clearTimeout(settle);
+      settle = root.setTimeout(function () { settle = null; if (!started) return; read({ bottom: !loaded }); begin(); }, loaded ? 0 : SETTLE_MS);
+    }
+    function stop() {
+      started = false; reads.drop(); olders.drop();
+      root.clearTimeout(settle); settle = null;
+      if (stopWatch) { stopWatch(); stopWatch = null; }
+    }
     return {
       node: node,
       lane: lane,
       // start reads the conversation 250 ms after it is asked for the first time (a pin that is still moving reads
       // nothing), at once when it has been read, and follows the live feed until stop.
-      start: function () {
-        if (started) return;
-        started = true;
-        root.clearTimeout(settle);
-        settle = root.setTimeout(function () { settle = null; if (!started) return; read({ bottom: !loaded }); begin(); }, loaded ? 0 : SETTLE_MS);
-      },
-      stop: function () {
-        started = false; reads.drop(); olders.drop();
-        root.clearTimeout(settle); settle = null;
-        if (stopWatch) { stopWatch(); stopWatch = null; }
-      },
+      start: function () { visible = true; start(); },
+      stop: function () { visible = false; stop(); },
     };
   }
 

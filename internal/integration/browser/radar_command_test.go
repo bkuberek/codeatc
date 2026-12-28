@@ -742,7 +742,7 @@ func (r *commandRun) pinAndConversation() {
 	coordinator := r.lane("coordinator")
 	// The pinned coordinator shows its conversation under its card, with the reading order and the link to the inbox.
 	r.pin("coordinator")
-	p.waitFor(fmt.Sprintf(`document.querySelector('.radar-conversation-slot section.conv h2')?.textContent === 'Conversation' && document.querySelector('.conv-inbox').getAttribute('href') === '#/inbox?lane=%s' && document.querySelectorAll('.conv-msg').length === 1`, coordinator))
+	p.waitFor(fmt.Sprintf(`document.querySelector('.radar-conversation-slot section.conv h2')?.textContent.startsWith('Conversation') && document.querySelector('.conv-inbox').getAttribute('href') === '#/inbox?lane=%s' && document.querySelectorAll('.conv-msg').length === 1`, coordinator))
 	p.waitFor(`document.querySelector('.conv-msg.theirs .badge')?.textContent === 'Needs answer'`)
 	if r.hovered != "" && r.requests(r.hovered) != 0 {
 		r.t.Errorf("a hover read the conversation of %s: %d requests", r.hovered, r.requests(r.hovered))
@@ -779,8 +779,8 @@ func (r *commandRun) pinAndConversation() {
 	}
 	r.focusField(".conv-text")
 	r.sendWithKeys()
-	p.waitFor(fmt.Sprintf(`document.querySelector('.conv-text').value === '' && document.querySelector('.conv-msg.mine:last-child')?.textContent.includes(%s)`, js(reply)))
-	p.waitFor(`document.querySelector('.conv-msg.mine:last-child .badge')?.textContent === 'Queued' && !document.querySelector('.conv-msg.theirs .badge')`)
+	p.waitFor(fmt.Sprintf(`document.querySelector('.conv-text').value === '' && document.querySelector('.conv-msg.mine:first-child')?.textContent.includes(%s)`, js(reply)))
+	p.waitFor(`document.querySelector('.conv-msg.mine:first-child .badge')?.textContent === 'Queued' && !document.querySelector('.conv-msg.theirs .badge')`)
 	sent := w.conversation(coordinator)[0]
 	if sent.Body != reply || sent.From.Kind != "owner" || sent.To.ID != coordinator || sent.ReplyTo != first[0].ID {
 		r.t.Errorf("the message sent = %+v", sent)
@@ -790,10 +790,10 @@ func (r *commandRun) pinAndConversation() {
 	}
 	p.waitFor(`document.querySelector('.conv-reply').classList.contains('hidden')`)
 
-	// A reply the session sends arrives at the bottom without a reload.
+	// A reply the session sends arrives at the top without a reload.
 	w.fromSession(w.fleet["coordinator"], store.MsgNotice, "Understood, branching from release.", "")
-	p.waitFor(`(() => { const l = document.querySelector('.conv-list'); return l.lastElementChild.textContent.includes('Understood, branching from release.') && l.lastElementChild.classList.contains('theirs') && l.scrollHeight - l.scrollTop - l.clientHeight <= 24; })()`)
-	if got := p.read(`document.querySelector('.conv-list').lastElementChild.querySelector('.badge')?.textContent`); got != "Notice" {
+	p.waitFor(`(() => { const l = document.querySelector('.conv-list'); return l.firstElementChild.textContent.includes('Understood, branching from release.') && l.firstElementChild.classList.contains('theirs') && l.scrollTop <= 24; })()`)
+	if got := p.read(`document.querySelector('.conv-list').firstElementChild.querySelector('.badge')?.textContent`); got != "Notice" {
 		r.t.Errorf("the notice's badge = %q", got)
 	}
 	r.geometry("the conversation after a send")
@@ -828,14 +828,14 @@ func (r *commandRun) sendWithKeys() {
 	r.p.keys(kb.Enter, chromedp.ModifierCtrl)
 }
 
-// paging reads the conversation of a session of 45 messages: a page of 20 that opens at the bottom, and two more pages
-// that go above it and leave the message the owner was looking at in place. A reply that arrives while the owner reads
-// older messages leaves the position, and the "New messages" button takes the owner down.
+// paging reads the conversation of a session of 45 messages: a page of 20 that opens at the top, and two more pages
+// that go below it and leave the message the owner was looking at in place. A reply that arrives while the owner reads
+// older messages leaves the position, and the "New messages" button takes the owner to the top.
 func (r *commandRun) paging() {
 	p, w := r.p, r.w
 	order := `JSON.stringify([...document.querySelectorAll('.conv-msg .conv-body')].map((b) => b.textContent.match(/\d+/)[0]))`
-	if got := p.read(`(() => { const l = document.querySelector('.conv-list'); return String(l.scrollHeight - l.scrollTop - l.clientHeight <= 24 && !document.querySelector('.conv-older').classList.contains('hidden')); })()`); got != "true" {
-		r.t.Error("the first page does not open at the bottom with an Older messages button")
+	if got := p.read(`(() => { const l = document.querySelector('.conv-list'); return String(l.scrollTop <= 24 && !document.querySelector('.conv-older').classList.contains('hidden')); })()`); got != "true" {
+		r.t.Error("the first page does not open at the top with an Older messages button")
 	}
 	for _, loaded := range []int{40, 45} {
 		p.read(`document.querySelector('.conv-list').scrollTop = 0, ''`)
@@ -858,19 +858,26 @@ func (r *commandRun) paging() {
 		r.t.Fatalf("the messages = %v, %v", numbers, err)
 	}
 	for i, n := range numbers {
-		if n != fmt.Sprintf("%02d", i+1) {
-			r.t.Fatalf("message %d reads %s: the list is not oldest first", i+1, n)
+		if n != fmt.Sprintf("%02d", 45-i) {
+			r.t.Fatalf("message %d reads %s: the list is not newest first", i+1, n)
 		}
 	}
-	// With the owner reading the oldest messages, a new reply keeps the place and offers the button.
-	p.read(`document.querySelector('.conv-list').scrollTop = 0, ''`)
+	// Away from the newest messages, a reply offers the button.
+	p.read(`document.querySelector('.conv-list').scrollTop = 100, ''`)
+	var anchor struct {
+		ID  string
+		Top float64
+	}
+	p.decode(`(() => { const l = document.querySelector('.conv-list'), m = [...l.querySelectorAll('.conv-msg')].find(m => m.getBoundingClientRect().bottom > l.getBoundingClientRect().top); return {id:m.dataset.id, top:m.getBoundingClientRect().top-l.getBoundingClientRect().top}; })()`, &anchor)
 	w.fromSession(w.fleet["workerA"], store.MsgNotice, "Worker note 46", "")
 	p.waitFor(`document.querySelectorAll('.conv-msg').length === 46 && !document.querySelector('.conv-new').classList.contains('hidden')`)
-	if got := p.read(`String(document.querySelector('.conv-list').scrollTop)`); got != "0" {
-		r.t.Errorf("a new message moved a list the owner was reading to %s", got)
+	var after struct{ Top float64 }
+	p.decode(`(() => { const l = document.querySelector('.conv-list'), m = [...l.querySelectorAll('.conv-msg')].find(m => m.dataset.id === `+js(anchor.ID)+`); return {top:m.getBoundingClientRect().top-l.getBoundingClientRect().top}; })()`, &after)
+	if d := after.Top - anchor.Top; d < -2 || d > 2 {
+		r.t.Errorf("live arrival moved the visible message by %.1f px", d)
 	}
 	r.pressAndWait(".conv-new", "New messages to take the owner down", `document.querySelector('.conv-new').classList.contains('hidden')`)
-	p.waitFor(`(() => { const l = document.querySelector('.conv-list'); return l.scrollHeight - l.scrollTop - l.clientHeight <= 24 && document.querySelector('.conv-new').classList.contains('hidden'); })()`)
+	p.waitFor(`(() => { const l = document.querySelector('.conv-list'); return l.scrollTop <= 24 && document.querySelector('.conv-new').classList.contains('hidden'); })()`)
 }
 
 // keyboardLeavesTheLayout is the phone's keyboard: while a text field of the conversation has the focus, a viewport
