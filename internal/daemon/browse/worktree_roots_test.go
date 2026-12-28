@@ -29,11 +29,11 @@ func linkedWorktrees(t *testing.T) (dir, checkout string, placed map[string]stri
 	git(t, checkout, "add", ".")
 	git(t, checkout, "commit", "-q", "-m", "init")
 	for _, name := range []string{"trees", "old"} {
-		real := filepath.Join(dir, "real-"+name)
-		if err := os.MkdirAll(real, 0o755); err != nil {
+		target := filepath.Join(dir, "real-"+name)
+		if err := os.MkdirAll(target, 0o755); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Symlink(real, filepath.Join(dir, name)); err != nil {
+		if err := os.Symlink(target, filepath.Join(dir, name)); err != nil {
 			t.Fatal(err)
 		}
 	}

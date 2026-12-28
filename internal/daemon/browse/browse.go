@@ -597,8 +597,8 @@ func (p Project) worktrees(ref protocol.ProjectRef, checkout string) []protocol.
 
 // withRealPath is a clean absolute path and, when it exists and differs, its real path.
 func withRealPath(p string) []string {
-	if real, err := filepath.EvalSymlinks(p); err == nil && real != p {
-		return []string{p, real}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != p {
+		return []string{p, resolved}
 	}
 	return []string{p}
 }
