@@ -137,6 +137,8 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 	}
 }
 
+// The controls in the scope's top-right corner cover none of the text the canvas draws: the sector names outside the rim,
+// and the label of a blip near the top of the circle, which stays inside the rim (console-api.md, "A blip", Labels).
 func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
@@ -167,7 +169,7 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'], sectors=LabRadar.sectors(keys);
  let id='';for(let i=0;i<10000;i++){const candidate='corner-'+i,angle=LabRadar.angleIn(sectors[0],candidate);if(angle>-1.45&&angle<-1.25){id=candidate;break;}}
  if(!id)throw new Error('No corner fixture');
- probe.update([{id,sector:'alpha',r:1,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})), 'Corner fixture');
+ probe.update([{id,sector:'alpha',r:.75,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})), 'Corner fixture');
  probe.attached();
  window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;};return 'ok';
 })()`)

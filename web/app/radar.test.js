@@ -155,10 +155,11 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true, teams: false,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
+  assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'no Teams toggle: a coordinator lights its team');
 });
 
 test('display preferences restore only booleans without changing other page preferences', () => {
@@ -211,12 +212,12 @@ test('radio uses only fresh event metadata and maps owner/system endpoints to th
   assert.deepStrictEqual(R.radioTransmission({...event,data:{...event.data,from_kind:'owner',to_lane_id:null}},NOW),{id:'message-1',from:'',to:'',at:NOW});
 });
 
-test('teams show all relationships or only the selected endpoint, with filtered endpoints omitted', () => {
+test('team links touch only the selected endpoint, with filtered endpoints omitted', () => {
   const blips=[{id:'a',team:[]},{id:'b',team:['a']},{id:'c',team:['b','missing','c']}];
-  assert.deepStrictEqual(R.teamLinks(blips,'',false),[]);
-  assert.deepStrictEqual(R.teamLinks(blips,'a',false),[{from:'b',to:'a'}]);
-  assert.strictEqual(R.teamLinks(blips,'b',false).length,2);
-  assert.strictEqual(R.teamLinks(blips,'',true).length,2);
+  assert.deepStrictEqual(R.teamLinks(blips,''),[]);
+  assert.deepStrictEqual(R.teamLinks(blips,'a'),[{from:'b',to:'a'}]);
+  assert.strictEqual(R.teamLinks(blips,'b').length,2);
+  assert.deepStrictEqual(R.teamLinks(blips,'c'),[{from:'c',to:'b'}]);
 });
 
 test('runways use unfiltered worker counts, capacity, memory, policy and reachability', () => {
@@ -264,11 +265,24 @@ test('project sectors count filtered sessions in name order and include unassign
   assert.strictEqual(R.angleIn(sectors[0],'lane'),R.angleIn(sectors[0],'lane'));
 });
 
-test('role markers distinguish coordinators, planners and reviewers without replacing provider shapes', () => {
-  assert.deepStrictEqual(R.roleInfo('coordinator'), {role:'coordinator',label:'Coordinator',coordinator:true,marker:'double-ring'});
-  assert.strictEqual(R.roleInfo('planner').marker,'P');
-  assert.strictEqual(R.roleInfo('reviewer').marker,'R');
-  assert.strictEqual(R.roleInfo('worker').marker,'');
+test('the role is the shape: a coordinator a station, a project role a hexagon, a worker a dot; the provider is not', () => {
+  assert.deepStrictEqual(R.roleInfo('coordinator'), {role:'coordinator',label:'Coordinator',coordinator:true});
+  const kind = (role, extra) => R.blipKind(Object.assign({ roleInfo: R.roleInfo(role) }, extra));
+  assert.strictEqual(kind('coordinator'), 'station');
+  assert.strictEqual(kind('planner'), 'hex');
+  assert.strictEqual(kind('reviewer'), 'hex');
+  assert.strictEqual(kind('folder-manager'), 'hex');
+  assert.strictEqual(kind('worker'), 'dot');
+  assert.strictEqual(kind('driven'), 'dot');
+  assert.strictEqual(kind(null), 'dot');
+  assert.strictEqual(kind('worker', { marks: ['#10a37f'] }), 'dot', 'Codex is a dot like Claude Code');
+  assert.strictEqual(kind('worker', { satellite: true }), 'satellite');
+  assert.strictEqual(R.blipKind({ shape: 'square' }), 'square', 'a Work page\'s owner item');
+  assert.strictEqual(R.blipSize({ roleInfo: R.roleInfo('coordinator') }, false), 7.5);
+  assert.strictEqual(R.blipSize({ roleInfo: R.roleInfo('worker') }, false), 4.5);
+  assert.ok(R.blipSize({ roleInfo: R.roleInfo('reviewer') }, false) > R.blipSize({ roleInfo: R.roleInfo('worker') }, false));
+  assert.ok(R.blipSize({ roleInfo: R.roleInfo('worker') }, true) < R.blipSize({ roleInfo: R.roleInfo('worker') }, false), 'a crowded scope draws smaller blips');
+  assert.ok(R.blipReach({ roleInfo: R.roleInfo('coordinator'), ring: '#2563eb' }, false) > R.blipReach({ roleInfo: R.roleInfo('worker'), ring: '#2563eb' }, false), 'a station\'s beacon reaches beyond a dot\'s ring');
   assert.strictEqual(R.roleInfo(null).role,'worker');
   assert.strictEqual(R.roleInfo('driven').role,'worker');
   assert.strictEqual(R.roleInfo('folder-manager').label,'Folder manager');
@@ -289,4 +303,71 @@ test('while a text field of the panel has the focus a shorter viewport leaves th
   assert.strictEqual(R.layoutHeight(true, null, 390, 420), 420, 'with no layout yet there is nothing to keep');
   assert.strictEqual(R.layoutHeight(true, last, 390, 700), 700, 'a viewport as tall as the layout was laid out for is laid out');
   assert.strictEqual(R.layoutHeight(true, last, 390, 760), 760, 'the keyboard closed while the field kept the focus: the layout follows the taller viewport');
+});
+
+// crowd is a crowded sector: n sessions on one machine of two, at a few progress values, several at each.
+function crowd(n, distances, extra) {
+  const sector = R.sectors(['alpha', 'beta'])[0], pad = Math.min(sector.width * 0.12, 0.22);
+  return Array.from({ length: n }, (_, i) => {
+    const id = 'lane-' + String(i).padStart(2, '0');
+    return Object.assign({ id, r: distances[i % distances.length], a: R.angleIn(sector, id), lo: sector.start + pad, hi: sector.start + sector.width - pad, size: 8.4, tier: 2 }, extra ? extra(i) : {});
+  });
+}
+const GEO = { R: 280, T: 14 };
+function placed(items, out, geo) {
+  return items.map((it) => { const p = out[it.id], d = geo.T + p.r * (geo.R - geo.T); return { id: it.id, it, d, d0: geo.T + it.r * (geo.R - geo.T), a: p.a, x: d * Math.cos(p.a), y: d * Math.sin(p.a) }; });
+}
+function overlaps(list) {
+  const bad = [];
+  for (let i = 0; i < list.length; i++) for (let j = i + 1; j < list.length; j++) {
+    if (Math.hypot(list[i].x - list[j].x, list[i].y - list[j].y) < list[i].it.size + list[j].it.size + 3 - 1e-6) bad.push(list[i].id + '/' + list[j].id);
+  }
+  return bad;
+}
+
+test('forty sessions in one sector, several at each progress, never overlap and keep their distance band', () => {
+  const items = crowd(40, [0.9 * 0.75, 0.6, 0.9 * 0.5, 0.6, 0.9 * 0.25 + 0.1]);
+  const list = placed(items, R.spread(items, GEO), GEO);
+  assert.deepStrictEqual(overlaps(list), []);
+  const span = GEO.R - GEO.T;
+  list.forEach((p) => {
+    assert.ok(Math.abs(p.d - p.d0) <= Math.max(0.08 * span, 2 * p.it.size + 3) + 1e-9, p.id + ' moved ' + (p.d - p.d0).toFixed(1) + ' px in or out');
+    assert.ok(p.a >= p.it.lo - 1e-9 && p.a <= p.it.hi + 1e-9, p.id + ' left its sector');
+  });
+  assert.ok(list.some((p) => p.d === p.d0 && p.a !== p.it.a), 'a crowded blip moves along the angle first');
+});
+
+test('forty sessions at one distance spread along the angle, then in rows, without overlap', () => {
+  const items = crowd(40, [0.6]);
+  const list = placed(items, R.spread(items, GEO), GEO);
+  assert.deepStrictEqual(overlaps(list), []);
+  const atOwn = list.filter((p) => Math.abs(p.d - p.d0) < 1e-9).length;
+  assert.ok(atOwn >= 20, 'the arc at their own distance is filled first: ' + atOwn);
+});
+
+test('done sessions fan out round the tower inside the inner ring', () => {
+  const items = crowd(30, [0], (i) => ({ size: i % 3 ? 8.4 : 3.5, tier: 3 }));
+  const list = placed(items, R.spread(items, GEO), GEO);
+  assert.deepStrictEqual(overlaps(list), []);
+  const inner = GEO.T + R.RING.inner * (GEO.R - GEO.T);
+  list.forEach((p) => assert.ok(p.d >= GEO.T - 1e-9 && p.d <= inner + 1e-9, p.id + ' left the centre: ' + p.d.toFixed(1)));
+});
+
+test('placement is deterministic, keeps a free place, and gives coordinators theirs first', () => {
+  const items = crowd(40, [0.6, 0.45], (i) => i === 7 ? { size: 16.25, tier: 0 } : {});
+  const out = R.spread(items, GEO);
+  assert.deepStrictEqual(R.spread(items.slice().reverse(), GEO), out, 'the same blips in any order land in the same places');
+  assert.deepStrictEqual(R.spread(items.map((it) => Object.assign({}, it)), GEO), out, 'and again');
+  assert.strictEqual(out['lane-07'].a, items[7].a, 'the coordinator keeps its own angle');
+  assert.ok(Math.abs(out['lane-07'].r - items[7].r) < 1e-12, 'and its own distance');
+  const lone = [{ id: 'solo', r: 0.5, a: 0.3, lo: 0, hi: 1, size: 8.4, tier: 2 }];
+  assert.deepStrictEqual({ ...R.spread(lone, GEO) }, { solo: { r: 0.5, a: 0.3 } });
+});
+
+test('a blip that moves where nobody is moves nobody else', () => {
+  const items = crowd(24, [0.6, 0.3]);
+  const sector = R.sectors(['alpha', 'beta'])[1], pad = Math.min(sector.width * 0.12, 0.22);
+  const far = { id: 'zz-far', r: 0.8, a: sector.start + 1, lo: sector.start + pad, hi: sector.start + sector.width - pad, size: 8.4, tier: 2 };
+  const before = R.spread(items.concat([far]), GEO), after = R.spread(items.concat([Object.assign({}, far, { r: 0.75 })]), GEO);
+  items.forEach((it) => assert.deepStrictEqual(after[it.id], before[it.id], it.id + ' moved'));
 });

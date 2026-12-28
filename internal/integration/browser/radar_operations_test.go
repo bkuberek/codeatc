@@ -63,8 +63,10 @@ func TestRadarOperations(t *testing.T) {
 				p.read(`String(__browserClick(document.querySelector('.radar-item[data-blip="` + worker.LaneID + `"]')))`)
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLinks==='1'`)
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-				p.waitFor(`document.querySelector('[data-display="radio"]').getAttribute('aria-pressed')==='true' && document.querySelector('[data-display="teams"]').getAttribute('aria-pressed')==='false'`)
-				p.read(`String(__browserClick(document.querySelector('[data-display="teams"]')))`)
+				// Radio is a display toggle; the team lines need none: they show for the selected blip, and a pinned coordinator lights its team.
+				p.waitFor(`document.querySelector('[data-display="radio"]').getAttribute('aria-pressed')==='true' && !document.querySelector('[data-display="teams"]')`)
+				p.read(`String(__browserClick(document.querySelector('.radar-item[data-blip="` + coordinator.LaneID + `"]')))`)
+				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLinks==='1' && document.querySelector('.radar-scope').dataset.teamLight==='1'`)
 				// Send through the owner API: the normal live SSE feed supplies only message metadata to the scope.
 				p.read(`(()=>{LabAPI.send('lane:` + worker.LaneID + `','Radio test body stays outside radar').then(()=>window.radioSent=true);return 'sending';})()`)
 				p.waitFor(`window.radioSent && document.querySelector('.radar-radio-log [data-radio]')`)

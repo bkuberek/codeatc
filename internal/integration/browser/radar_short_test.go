@@ -65,7 +65,13 @@ func TestRadarShortLandscape(t *testing.T) {
       window.__shortCleanup=()=>{probe.stop();probe.node.remove();old.hidden=false;window.__shortRestore();};
       return 'ok';
      })()`)
-					p.waitFor(`Array.from(window.__shortDraws.values()).flat().some(d=>d.text.startsWith('alpha-co')) && Array.from(window.__shortDraws.values()).flat().some(d=>d.text.includes('sector'))`)
+					// A coordinator's plate is drawn where it fits inside the rim and left out where it does not (console-api.md, "A blip",
+					// Plates): the Sessions page's square has room for some; the Work page's, beside its panel, may have none.
+					named := "true"
+					if page == "sessions" {
+						named = `Array.from(window.__shortDraws.values()).flat().some(d=>d.text.startsWith('alpha-co'))`
+					}
+					p.waitFor(named + ` && Array.from(window.__shortDraws.values()).flat().some(d=>d.text.includes('sector'))`)
 					if got := p.read(`JSON.stringify(Array.from(window.__shortDraws.values()).flat().filter(d=>!d.inside))`); got != "[]" {
 						t.Fatal("canvas labels outside plot:", got)
 					}

@@ -275,6 +275,14 @@
     return 'oklch(0.72 0.15 ' + U.projectHue(p ? p.slug : U.shortId(id)) + ')';
   }
 
+  // radarBlip is how the radar draws a session: its tone, its role, its project's ring filled with its context, and its
+  // provider's dot. The scope, the card and the legend draw it with the same function.
+  function radarBlip(s, ctx) {
+    var R = root.LabRadar, context = R.contextFill(s);
+    return { id: s.lane_id, tone: R.sessionTone(s), roleInfo: R.roleInfo(s.role), context: context,
+      ring: radarRing(ctx, s.project_id) || (context ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'] };
+  }
+
   // radarCard is what the radar's card says of a session: its state, its progress and note, machine, project,
   // provider, context tokens and running time.
   function radarCard(s, ctx) {
@@ -292,8 +300,9 @@
       work = h('div', { class: 'rc-work' }, h('div', { text: words }), bar);
     }
     var c = U.contextInfo(s);
+    var blip = radarBlip(s, ctx);
     return h('div', { class: 'rc' },
-      h('div', { class: 'rc-head' }, UI.stateBadge(s.state), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
+      h('div', { class: 'rc-head' }, R.glyph(blip, 36), UI.stateBadge(s.state), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
       h('div', { class: 'rc-name', text: s.handle || U.sessionName(s) }),
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
@@ -339,27 +348,29 @@
     var projects = sectorMode === 'projects';
     var R = root.LabRadar;
     var tones = {};
+    // A nested session whose parent is shown is the parent's satellite; a coordinator counts the workers it launched.
+    var shown = new Set(list.map(function (s) { return s.lane_id; }));
+    var team = {};
+    list.forEach(function (s) { if (s.role === 'worker' && s.coordinator_lane_id) team[s.coordinator_lane_id] = (team[s.coordinator_lane_id] || 0) + 1; });
     var blips = list.map(function (s) {
       var tone = R.sessionTone(s);
       tones[tone] = (tones[tone] || 0) + 1;
       var st = R.steps(s);
       var role = R.roleInfo(s.role);
-      return {
-        roleInfo: role, size: role.coordinator ? 7 : undefined,
-        id: s.lane_id, state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, tone: tone, drift: R.sessionDrifts(s),
+      var workers = role.coordinator && team[s.lane_id] ? team[s.lane_id] + (team[s.lane_id] === 1 ? ' worker' : ' workers') : '';
+      return Object.assign(radarBlip(s, ctx), {
+        satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '',
+        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
-        shape: s.provider === 'codex' ? 'diamond' : 'circle',
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
         team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
-        context: R.contextFill(s),
-        ring: radarRing(ctx, s.project_id) || (R.contextFill(s) ? '#8d9bb8' : ''), marks: [s.provider === 'codex' ? '#10a37f' : '#d97757'],
-        label: s.handle || U.sessionName(s),
-        sub: [projectName(ctx, s.project_id), st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
+        label: s.handle || U.sessionName(s), anchor: role.coordinator && s.project_id ? projectName(ctx, s.project_id) : '',
+        sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), workers, st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
         card: function () { return radarCard(s, ctx); },
         actions: function () { return radarActions(s); },
-      };
+      });
     });
     var sectors = projects ? R.projectSectors(ctx.projects, list).map(function (p) {
       return { key: p.key, name: p.name + ' · ' + p.count, color: p.key === 'no-project' ? '' : radarRing(ctx, p.key), description: p.name + ': ' + p.count + (p.count === 1 ? ' session' : ' sessions') };
@@ -380,21 +391,34 @@
     return { blips: blips, sectors: sectors, caption: caption };
   }
 
-  // radarLegend explains the radar's marks.
+  // radarLegend explains the radar's marks with the radar's own drawing of each: who (the shapes of the roles), how it
+  // is doing (the states), and whose (the ring and the provider).
   function radarLegend(projects) {
-    function swatch(cls, text) { return h('li', null, h('span', { class: 'rl-dot ' + cls, 'aria-hidden': 'true' }), text); }
+    var G = root.LabRadar.glyph, ring = 'oklch(0.72 0.15 250)', claude = '#d97757';
+    function key(blip, text) { return h('li', null, G(Object.assign({ id: text, ring: ring, marks: [claude] }, blip), 28), h('span', { text: text })); }
     return h('aside', { class: 'radar-legend', 'aria-label': 'Legend' },
       h('h2', { text: 'Reading the radar' }),
-      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it.' }),
-      h('ul', { class: 'rl-list' },
-        swatch('rl-ok', 'Working, drifting in'), swatch('rl-warn', 'Waiting for input or blocked, held'), swatch('rl-info', 'Starting, at the edge'),
-        swatch('rl-idle', 'Idle, on the middle ring'), swatch('rl-bad', 'Unreachable or stalled'), swatch('rl-done', 'Done, at the centre')),
-      h('ul', { class: 'rl-list' },
-        h('li', null, h('span', { class: 'rl-shape rl-circle', 'aria-hidden': 'true' }), 'Claude Code'),
-        h('li', null, h('span', { class: 'rl-shape rl-diamond', 'aria-hidden': 'true' }), 'Codex'),
-        h('li', null, h('span', { class: 'rl-shape rl-ring', 'aria-hidden': 'true' }), 'Ring: the project\u2019s colour')),
-      h('p', { text: 'Coordinator: larger blip with a double ring and an always visible label. Planner: P badge. Reviewer: R badge. Workers keep the plain provider shape. Team lines use the project’s colour.' }),
-      h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions.' }));
+      h('p', { text: (projects ? 'Each project has a sector.' : 'Each machine has a sector.') + ' A session starts at the edge and comes in as its work gets done; at the centre, the tower, it has finished. With steps reported (atc_progress), the distance is the share of steps left; without, its state places it. Blips never overlap: a crowded one moves along its sector first.' }),
+      h('h3', { text: 'Who' }),
+      h('ul', { class: 'rl-keys' },
+        key({ tone: 'ok', roleInfo: { role: 'coordinator', coordinator: true } }, 'Coordinator: the anchor of its project, always named'),
+        key({ tone: 'ok', roleInfo: { role: 'reviewer' } }, 'Project role: planner, reviewer'),
+        key({ tone: 'ok', roleInfo: { role: 'worker' } }, 'Worker'),
+        key({ tone: 'ok', satellite: true, marks: [], ring: '' }, 'Nested session, beside its parent')),
+      h('h3', { text: 'How it is doing' }),
+      h('ul', { class: 'rl-keys' },
+        key({ tone: 'warn' }, 'Waiting for input or blocked: it pings'),
+        key({ tone: 'ok' }, 'Working, drifting in'),
+        key({ tone: 'info' }, 'Starting, at the edge'),
+        key({ tone: 'idle' }, 'Idle, on the middle ring'),
+        key({ tone: 'bad' }, 'Unreachable or stalled'),
+        key({ tone: 'done' }, 'Done, at the centre')),
+      h('h3', { text: 'Whose' }),
+      h('ul', { class: 'rl-keys' },
+        key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
+        key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
+        key({ tone: 'ok', marks: ['#10a37f'] }, 'Dot on the ring: the provider, Claude Code or Codex')),
+      h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions. Hover over a coordinator, or pin it, to light its team.' }));
   }
 
   // --- the table ---

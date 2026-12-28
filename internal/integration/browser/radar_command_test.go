@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -538,11 +539,13 @@ func (r *commandRun) requests(key string) int {
 	return n
 }
 
-// installProbes lets the test find a blip on the canvas: the blips the page gives the scope, and the radius of its rim.
+// installProbes lets the test find a blip on the canvas: the blips the page gives the scope, where the scope draws each
+// (its position, clear of the others), and the radius of its rim, drawn again after each change of size.
 const installProbes = `(() => {
   const create = LabRadar.scope;
   LabRadar.scope = function (opts) {
     const scope = create(opts), update = scope.update;
+    window.__scope = scope;
     scope.update = function (blips) { window.__blips = blips; return update.apply(scope, arguments); };
     return scope;
   };
@@ -564,13 +567,11 @@ const installProbes = `(() => {
     return scrollIntoView.apply(this, arguments);
   };
   window.__point = function (id) {
-    const canvas = document.querySelector('.radar-scope canvas'), box = canvas.getBoundingClientRect(), rim = window.__rim;
-    const b = (window.__blips || []).find((o) => o.id === id);
-    if (!rim || !b) return null;
-    const R = rim.r, T = Math.max(10, R * 0.05);
-    const at = (o) => { const d = T + (typeof o.r === 'function' ? o.r(Date.now()) : o.r) * (R - T); return { x: box.left + rim.x + Math.cos(o.angle) * d, y: box.top + rim.x + Math.sin(o.angle) * d }; };
-    const p = at(b);
-    const clear = window.__blips.every((o) => o.id === id || Math.hypot(at(o).x - p.x, at(o).y - p.y) > 3);
+    const canvas = document.querySelector('.radar-scope canvas'), box = canvas.getBoundingClientRect(), scope = window.__scope;
+    const b = (window.__blips || []).find((o) => o.id === id), q = window.__rim && scope && scope.position(id);
+    if (!q || !b) return null;
+    const p = { x: box.left + q.x, y: box.top + q.y };
+    const clear = window.__blips.every((o) => { const r = o.id !== id && scope.position(o.id); return !r || Math.hypot(box.left + r.x - p.x, box.top + r.y - p.y) > 3; });
     return { x: p.x, y: p.y, ok: clear && document.elementFromPoint(p.x, p.y) === canvas };
   };
   return 'ok';
@@ -895,13 +896,17 @@ func (r *commandRun) keyboardLeavesTheLayout() {
 	p.waitFor(fmt.Sprintf(`innerHeight === %d && document.querySelector('.radar-frame').classList.contains('radar-below')`, r.c.height))
 }
 
-// choose toggles a session among the chosen ones with the gesture of the size: a Ctrl-click on a desk, a tap on a phone.
+// choose toggles a session among the chosen ones with the gesture of the size: a Ctrl-click on a desk (a Cmd-click on
+// macOS, where a Ctrl-click opens the context menu and clicks nothing), a tap on a phone.
 func (r *commandRun) choose(key string) {
 	r.t.Helper()
 	x, y := r.blipPoint(key)
-	if r.c.mobile {
+	switch {
+	case r.c.mobile:
 		r.p.tapAt(x, y)
-	} else {
+	case runtime.GOOS == "darwin":
+		r.p.clickAt(x, y, chromedp.ModifierMeta)
+	default:
 		r.p.clickAt(x, y, chromedp.ModifierCtrl)
 	}
 }

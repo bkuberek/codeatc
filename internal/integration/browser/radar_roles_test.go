@@ -63,42 +63,45 @@ func TestRadarRolesAndProjectTeamColors(t *testing.T) {
 				p.waitFor(`document.querySelector('select[aria-label="All projects"]')`)
 				p.read(`(()=>{const s=document.querySelector('select[aria-label="All projects"]');s.value=[...s.options].find(o=>o.text==='example').value;s.dispatchEvent(new Event('change'));return 'ok';})()`)
 				p.waitFor(`document.querySelectorAll('.session-rows tbody tr').length===4`)
-				// Keep a frame-local record of real canvas calls so assertions observe rendering.
-				p.read(`(()=>{
-      const proto=CanvasRenderingContext2D.prototype,clear=proto.clearRect,text=proto.fillText,stroke=proto.stroke,arc=proto.arc;
-      window.__roleFrames=[];window.__roleStrokes=[];window.__roleArcs=[];
-      const create=LabRadar.scope;LabRadar.scope=function(opts){const scope=create(opts),update=scope.update;window.__roleScope=scope;scope.update=function(blips,sectors,caption,environment){window.__roleData={blips,sectors,caption,environment};return update.apply(scope,arguments);};return scope;};
-      function main(c){return c.canvas===document.querySelector('.radar-scope canvas');}
-      proto.clearRect=function(...args){if(main(this)){__roleFrames=[];__roleStrokes=[];__roleArcs=[];}return clear.apply(this,args);};
-      proto.fillText=function(text,x,y,...args){if(main(this))__roleFrames.push({text,x,y,width:this.measureText(text).width,align:this.textAlign});return Reflect.apply(textFn,this,[text,x,y,...args]);};
-      const textFn=text;
-      proto.stroke=function(...args){if(main(this))__roleStrokes.push({color:this.strokeStyle,alpha:this.globalAlpha,dash:this.getLineDash().length});return stroke.apply(this,args);};
-      proto.arc=function(x,y,r,...args){if(main(this))__roleArcs.push({x,y,r});return arc.call(this,x,y,r,...args);};
-      return 'ok';
-    })()`)
+				// Record the scope's real canvas calls, so that the assertions observe what is drawn.
+				p.read(blipProbe)
 				p.read(`String(__browserClick(document.querySelector('[data-view="radar"]')))`)
 				p.waitFor(`document.querySelectorAll('.radar-scope [role=option]').length===4`)
-				p.read(`(()=>{__browserClick(document.querySelector('.radar-toolbar-toggle'));const details=document.querySelector('.radar-panel-toggle');if(details.getAttribute('aria-expanded')==='false')__browserClick(details);__browserClick(document.querySelector('[data-display="teams"]'));__browserClick(document.querySelector('[data-sectors="projects"]'));return 'ok';})()`)
-				p.waitFor(`__roleFrames.some(c=>c.text==='P') && __roleFrames.some(c=>c.text==='R') && __roleFrames.some(c=>c.text.includes('example-coordinator')) && __roleStrokes.some(s=>s.color==='#a855f7' && s.alpha===.22 && s.dash===0)`)
-				p.waitFor(`__roleArcs.some(a=>a.r===13) && __roleArcs.some(a=>a.r===17)`)
+				p.read(`(()=>{__browserClick(document.querySelector('.radar-toolbar-toggle'));const details=document.querySelector('.radar-panel-toggle');if(details.getAttribute('aria-expanded')==='false')__browserClick(details);__browserClick(document.querySelector('[data-sectors="projects"]'));return 'ok';})()`)
+				// The role is the shape: the coordinator a station, the planner and the reviewer hexagons, the worker a dot.
+				// There are no letter badges, and no Teams toggle.
+				p.waitFor(`document.querySelector('[data-display="titles"]') && !document.querySelector('[data-display="teams"]')`)
+				p.waitFor(`(() => { const want = {coordinator: 'station', planner: 'hex', reviewer: 'hex', worker: 'dot'};
+				  return __blipData.blips.length === 4 && __blipData.blips.every((b) => __shapeOf(b.id) === want[b.roleInfo.role]) && !__frame.texts.some((x) => x.text === 'P' || x.text === 'R'); })()`)
 				p.waitFor(`['Coordinator','Planner','Reviewer','Worker'].every(role=>[...document.querySelectorAll('.radar-scope [role=option]')].some(o=>o.textContent.includes(role)))`)
-				p.waitFor(`document.querySelector('.radar-legend').textContent.includes('Planner: P') && document.querySelector('.radar-legend').textContent.includes('Reviewer: R')`)
-				// The coordinator always has a label, even with ordinary titles disabled.
+				p.waitFor(`(() => { const l = document.querySelector('.radar-legend'); return l.textContent.includes('Project role: planner, reviewer') && l.querySelectorAll('canvas.radar-glyph').length >= 13; })()`)
+				// The coordinator is named on a plate of its project's colour, even with ordinary titles disabled.
+				plate := `(() => { const c = __blipData.blips.find((b) => b.roleInfo.coordinator), small = document.querySelector('.radar-scope canvas').getBoundingClientRect().width < 520;
+				  const text = __frame.texts.find((x) => small ? x.text === 'EXAMPLE' : x.text.startsWith(c.label.slice(0, 19)));
+				  return !!text && __frame.plates.some((r) => r.stroke === '#a855f7' && text.left >= r.x && text.right <= r.x + r.w); })()`
+				p.waitFor(plate)
 				p.read(`String(__browserClick(document.querySelector('[data-display="titles"]')))`)
-				p.waitFor(`__roleFrames.some(c=>c.text.includes('example-coordinator')) && !__roleFrames.some(c=>c.text.includes('example-planner')||c.text.includes('example-reviewer')||c.text.includes('example-worker'))`)
+				p.waitFor(`(` + plate + `) && !__blipData.blips.some((b) => !b.roleInfo.coordinator && __named(b.label))`)
 				p.read(`String(__browserClick(document.querySelector('[data-display="titles"]')))`)
-				p.waitFor(`__roleFrames.some(c=>c.text==='P') && __roleFrames.some(c=>c.text==='R')`)
+				p.waitFor(`__blipData.blips.some((b) => b.roleInfo.role === 'worker' && __named(b.label))`)
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
 				p.shoot("roles-project-links")
+				// Pinning the coordinator lights its team: the worker it launched keeps its light and its link in the project's
+				// colour; the planner and the reviewer, which serve no lane here, dim and are not named.
 				p.read(`String(__browserClick([...document.querySelectorAll('.radar-item')].find(row=>row.textContent.includes('example-coordinator'))))`)
-				p.waitFor(`document.querySelector('.radar-card').textContent.includes('Coordinator')`)
+				p.waitFor(`document.querySelector('.radar-card').textContent.includes('Coordinator') && document.querySelector('.radar-card .rc-head canvas.radar-glyph')`)
+				p.waitFor(`(() => { const box = document.querySelector('.radar-scope'), worker = __blipData.blips.find((b) => b.roleInfo.role === 'worker');
+				  return box.dataset.teamLight === '1' && box.dataset.teamLinks === '1' && __frame.strokes.some((s) => s.style === '#a855f7' && s.alpha === .22 && s.dash === 0) &&
+				    __bodyOf(worker.id, 4.5).alpha > 0.5 && __blipData.blips.filter((b) => b.roleInfo.role === 'planner' || b.roleInfo.role === 'reviewer').every((b) => !__named(b.label)); })()`)
 				p.shoot("coordinator-card")
-				p.read(`(()=>{const source=__roleData.blips.find(b=>b.roleInfo.coordinator),sectors=__roleData.sectors;
+				// Six coordinators in one project: each plate finds a place of its own or is left out, never piled on another.
+				p.read(`(()=>{const source=__blipData.blips.find(b=>b.roleInfo.coordinator),sectors=__blipData.sectors;
                   const blips=[1,2,3,4,5,6].map(n=>Object.assign({},source,{id:'coord-'+n,label:'example-coordinator-'+n,sub:'',r:.45}));
-                  __roleScope.update(blips,sectors,'Six coordinators',{});return 'ok';})()`)
-				p.waitFor(`(() => {const labels=__roleFrames.filter(c=>/^example-coordinator-[1-6]$/.test(c.text));if(labels.length!==6)return false;
-                  return labels.every((a,i)=>labels.every((b,j)=>i===j || a.x+a.width+4<=b.x || b.x+b.width+4<=a.x || Math.abs(a.y-b.y)>=14));})()`)
+                  __blipScope.update(blips,sectors,'Six coordinators',{});return 'ok';})()`)
+				p.waitFor(`(() => { const plates = __frame.plates, small = document.querySelector('.radar-scope canvas').getBoundingClientRect().width < 520;
+                  if (plates.length < (small ? 3 : 6) || !['coord-1','coord-2','coord-3','coord-4','coord-5','coord-6'].every((id) => __shapeOf(id) === 'station')) return false;
+                  return plates.every((a, i) => plates.every((b, j) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)); })()`)
 				p.shoot("coordinator-labels")
 
 				if errors := p.errs(); len(errors) > 0 {
