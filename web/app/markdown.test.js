@@ -393,9 +393,18 @@ test('plain text: a very long URL is still one link, and a very long run of text
   assert.deepStrictEqual(links(long), [long]);
   const over = 'https://example.com/' + 'a'.repeat(5000);
   assert.strictEqual(shownText(over), over, 'an over-long URL is cut into link and text, and nothing is lost');
-  const start = Date.now();
-  M.linkText('[' .repeat(20000) + 'h'.repeat(20000) + '`'.repeat(5000));
-  assert.ok(Date.now() - start < 2000, 'pathological text is read in bounded time');
+  function measure(scale) {
+    const src = '['.repeat(20000 * scale) + 'h'.repeat(20000 * scale) + '\x60'.repeat(5000 * scale);
+    let steps = 0;
+    const tree = M.linkText(src, { scanStep() { steps++; } });
+    assert.strictEqual(tree.map((n) => n.text).join(''), src);
+    assert.ok(steps >= src.length, 'the hook counts the scan');
+    assert.ok(steps <= 503 * src.length, 'lookahead has a fixed per-character bound');
+    return steps;
+  }
+  const n = measure(1);
+  const fourN = measure(4);
+  assert.ok(fourN >= n * 3.9 && fourN <= n * 4.1, 'four times the input takes four times the scanner work');
 });
 
 test('plain text: build gives each link target=_blank, rel and a title with the whole URL, and no host suffix', () => {
