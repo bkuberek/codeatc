@@ -1,6 +1,7 @@
 package terminal_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -49,7 +50,7 @@ func TestACodexLaunchBindsItsThreadThroughTheWriterLock(t *testing.T) {
 		t.Errorf("bound = %+v", bound)
 	}
 	rec := r.record()
-	if want := []string{"--no-daemon", "-m", "gpt-x", "-c", trustedTable(t, rp.checkout), "do the thing"}; !slices.Equal(rec.Args, want) {
+	if want := []string{"--no-daemon", "-m", "gpt-x", "-c", trustedTable(t, rp.checkout), promptInstruction(r, item)}; !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}
 	// A Codex launch has no session ID to tell discovery: the thread is found later.
@@ -186,29 +187,34 @@ func TestResumeLaunches(t *testing.T) {
 		})
 		r.applyLaunch(item)
 		r.waitEvent(protocol.EventSessionLaunchStarted, 1)
-		want := []string{"--no-daemon", "-c", trustedTable(t, rp.checkout), "resume", item.ResumeProviderSessionID, "carry on"}
+		want := []string{"--no-daemon", "-c", trustedTable(t, rp.checkout), "resume", item.ResumeProviderSessionID, promptInstruction(r, item)}
 		if rec := r.record(); !slices.Equal(rec.Args, want) {
 			t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 		}
 	})
 }
 
-func TestALongPromptGoesToAFile(t *testing.T) {
-	r, rp := codexRig(t, "none")
-	long := strings.Repeat("assignment line\n", 700) // over 8 KiB
-	item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.Prompt = long })
-	r.applyLaunch(item)
-	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
-	path := filepath.Join(r.state, "launch", item.LaunchID, "prompt.md")
-	want := "Read your assignment in " + path + " and follow it."
-	if rec := r.record(); rec.Args[len(rec.Args)-1] != want {
-		t.Errorf("last argument = %q, want %q", rec.Args[len(rec.Args)-1], want)
-	}
-	if raw, err := os.ReadFile(path); err != nil || string(raw) != long {
-		t.Errorf("the prompt file: %d bytes, %v", len(raw), err)
-	}
-	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
-		t.Errorf("prompt file mode = %v, %v", info, err)
+func TestEveryPromptGoesToAFile(t *testing.T) {
+	for _, provider := range []string{protocol.ProviderClaude, protocol.ProviderCodex} {
+		for _, long := range []string{"assignment line", strings.Repeat("assignment line\n", 700), "--dangerous"} {
+			t.Run(provider+"/"+fmt.Sprint(len(long)), func(t *testing.T) {
+				r, rp := codexRig(t, "none")
+				item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.Prompt = long; l.Provider = provider })
+				r.applyLaunch(item)
+				r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+				path := filepath.Join(r.state, "launch", item.LaunchID, "prompt.md")
+				want := "Read your assignment in " + path + " and follow it."
+				if rec := r.record(); rec.Args[len(rec.Args)-1] != want {
+					t.Errorf("last argument = %q, want %q", rec.Args[len(rec.Args)-1], want)
+				}
+				if raw, err := os.ReadFile(path); err != nil || string(raw) != long {
+					t.Errorf("the prompt file: %d bytes, %v", len(raw), err)
+				}
+				if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+					t.Errorf("prompt file mode = %v, %v", info, err)
+				}
+			})
+		}
 	}
 }
 
@@ -218,7 +224,7 @@ func TestAPromptThatLooksLikeAFlagFollowsTheEndOfOptions(t *testing.T) {
 	r.applyLaunch(item)
 	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
 	args := r.record().Args
-	if n := len(args); n < 2 || args[n-2] != "--" || args[n-1] != "--dangerous" {
+	if n := len(args); n < 1 || args[n-1] != promptInstruction(r, item) {
 		t.Errorf("args = %q", args)
 	}
 }
@@ -228,7 +234,8 @@ func TestAPromptThatLooksLikeAFlagFollowsTheEndOfOptions(t *testing.T) {
 func TestACodexLaunchGetsTheMessageNoticeHook(t *testing.T) {
 	r, rp := codexRig(t, "lock", func(o *rigOptions) { o.timing.CodexHookQuiet = 300 * time.Millisecond })
 	atc := installLab(t, r)
-	r.applyLaunch(codexItem(r, rp, func(l *protocol.LaunchItem) { l.Prompt = "do the thing" }))
+	item := codexItem(r, rp, func(l *protocol.LaunchItem) { l.Prompt = "do the thing" })
+	r.applyLaunch(item)
 	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 1))
 	if len(started.Warnings) != 0 {
 		t.Errorf("a Codex that trusts the hook started with warnings %q", started.Warnings)
@@ -237,7 +244,7 @@ func TestACodexLaunchGetsTheMessageNoticeHook(t *testing.T) {
 	if len(notice) != 2 {
 		t.Fatalf("no notice for the fake Codex 9.9.9: %q", notice)
 	}
-	want := append(append([]string{"--no-daemon", "-c", trustedTable(t, rp.checkout)}, notice...), "do the thing")
+	want := append(append([]string{"--no-daemon", "-c", trustedTable(t, rp.checkout)}, notice...), promptInstruction(r, item))
 	if rec := r.record(); !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}
@@ -300,4 +307,8 @@ func TestALateHookReviewIsSkippedAfterTheLaunchIsReported(t *testing.T) {
 	if !strings.Contains(r.logs.String(), "codex hook trust did not match; launched without the mid-turn notice") {
 		t.Errorf("the log does not say why:\n%s", r.logs.String())
 	}
+}
+
+func promptInstruction(r *rig, item protocol.LaunchItem) string {
+	return "Read your assignment in " + filepath.Join(r.state, "launch", item.LaunchID, "prompt.md") + " and follow it."
 }

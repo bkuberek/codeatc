@@ -42,7 +42,7 @@ func TestAClaudeLaunchGetsEveryFolder(t *testing.T) {
 	r.applyLaunch(item)
 	bound := decode[protocol.ProviderSessionBound](t, r.waitEvent(protocol.EventSessionProviderSessionBound, 1))
 	want := []string{"--add-dir", extra[0], folders[0], folders[1], "--session-id", bound.ProviderSessionID,
-		"--name", item.Handle, "--remote-control", item.Handle, "--settings", `{"promptSuggestionEnabled":false}`, "read the notes"}
+		"--name", item.Handle, "--remote-control", item.Handle, "--settings", `{"promptSuggestionEnabled":false}`, promptInstruction(r, item)}
 	if rec := r.record(); !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}
@@ -68,7 +68,7 @@ func TestACodexLaunchGetsOnlyTheFoldersItMayWrite(t *testing.T) {
 	r.applyLaunch(item)
 	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
 	want := []string{"--no-daemon", "--add-dir", folders[1], "-c", trustedTable(t, rp.checkout),
-		"-c", `sandbox_workspace_write.writable_roots=["/opt/cache"]`, "start"}
+		"-c", `sandbox_workspace_write.writable_roots=["/opt/cache"]`, promptInstruction(r, item)}
 	rec := r.record()
 	if !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
@@ -114,7 +114,7 @@ func TestCodexWritableRootsFollowTheMode(t *testing.T) {
 			if tc.narrow {
 				want = append(want, "-c", `sandbox_workspace_write.writable_roots=["/opt/cache"]`)
 			}
-			want = append(want, "start")
+			want = append(want, promptInstruction(r, item))
 			if rec := r.record(); !slices.Equal(rec.Args, want) {
 				t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 			}
@@ -148,7 +148,7 @@ func TestACodexLaunchInAReadFolderIsReadOnly(t *testing.T) {
 			if started.CWD != notes {
 				t.Errorf("the session started in %s, not the folder %s", started.CWD, notes)
 			}
-			want := append(append([]string{"--no-daemon"}, tc.flags...), "-c", trustedTable(t, notes), "read")
+			want := append(append([]string{"--no-daemon"}, tc.flags...), "-c", trustedTable(t, notes), promptInstruction(r, item))
 			if rec := r.record(); !slices.Equal(rec.Args, want) {
 				t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 			}
