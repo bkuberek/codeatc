@@ -598,7 +598,7 @@ Shares have one decimal, load per core two and the load one, and sizes are GiB w
 
 ### Where health is computed
 
-`health.Evaluate` (package `internal/health`, which imports `internal/protocol` only) takes the machine's status, its `os`, its newest report and that report's time, the console's clock, and the ring's one-minute samples of the last 10 minutes (`store.LatestResourceSamples`), and answers the state, the reasons and a few derived readings. The console core calls it each time it builds a machine view, so `GET /v1/machines` and `GET /v1/machines/{id}` carry `health` ([console-api.md](./console-api.md#machines)), and the Machines list needs no request per machine. It reads the heartbeat memory and the ring, which the view reads already or which live in memory beside it, and runs no query.
+`health.Evaluate` (package `internal/health`, which imports `internal/protocol` only) takes the machine's status, its `os`, its newest report and that report's time, the console's clock, and the ring's one-minute samples of the last 10 minutes (`store.LatestResourceSamples`), and answers the state, the reasons and a few derived readings. The console core calls it each time it builds a machine view, so `GET /v1/machines` and `GET /v1/machines/{id}` carry `health` ([console-api.md](./console-api.md#machines)), and the Machines list needs no request per machine. It reads the heartbeat memory and the ring, which the view reads already or which live in memory beside it, and runs no query. Worktree-root validation loads checkout and folder paths once per machine list, independently of reports and health samples; it adds no query per machine.
 
 ### When the Health panel reads
 

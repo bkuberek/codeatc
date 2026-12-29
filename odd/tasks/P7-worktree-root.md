@@ -26,8 +26,15 @@ A machine override takes its desired revision from the shared sequence, as every
 
 The checkout path dialog leaves the worktree root check to the console, which knows the configured roots. Clearing the default root in Settings resets it.
 
+The CI follow-up keeps strict machine checkout validation. Before this task, `SetRepositoryCheckout` checked only the absolute prefix and stored a trailing slash unchanged; it did not normalize input. The discovered-session telemetry fixture now supplies its clean working directory rather than adding a slash.
+
+Machine lists resolve worktree roots from shared repository and folder reads once per list. Root validation runs in memory for each machine, preserving checkout and folder overlap checks without adding database reads per machine or when the machine first reports its home. The shared layout-path read also runs before the coordinator machine reports its home, so that first report changes paths without adding a statement. The single-machine route keeps the diagnostic resolver used by launches.
+
 ## Tests
 
+- The CI follow-up passes whole-package race checks on SQLite and Postgres for `internal/integration`, `internal/console/metrics`, `internal/store`, `internal/console`, `internal/console/checkouts`, `internal/console/coordinators`, `internal/console/files`, and `internal/console/terminal`. Lint reports zero issues; hygiene passes with the private denylist.
+- The CI follow-up passes the two telemetry regressions, the stronger machine-list query-count regression with a coordinator project, and the bulk root resolver's parity and constant-query test: 20 runs each with `-race`, pinned to CPU 0 beside a CPU loader, on SQLite and Postgres.
+- The checkout and configured-root browser tests pass on SQLite and Postgres. The follow-up changes no browser code or browser test.
 - Focused Go race checks passed on SQLite and Postgres for settings, owner API, configured launch paths and persisted old lane access. Historical migration fixtures passed on SQLite.
 - Twenty repetitions under two CPU loaders with -race passed for owner settings, launch scope, extra-directory symlinks, Files metadata filtering and matching, and desired-state propagation. macOS uses all CPUs because taskset is unavailable.
 - The Chrome test saves and resets a machine override and saves the console default. Field edits are atomic browser actions so live refreshes cannot invalidate a retained protocol node.

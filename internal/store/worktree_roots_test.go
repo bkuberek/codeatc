@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"slices"
@@ -8,7 +9,50 @@ import (
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
+
+func TestMachineWorktreeRootsLoadsPathsOncePerList(t *testing.T) {
+	count := 0
+	clock := storetest.NewClock(t0)
+	f := &fixture{Store: storetest.New(t, store.WithClock(clock.Now), store.WithQueryHook(func(context.Context, string, []any) { count++ })), clock: clock, ctx: context.Background()}
+	alpha, example, _ := rootMachine(t, f)
+	beta := f.reportHome(t, f.machine(t, "beta"), "/home/user")
+	if err := f.SetRepositoryCheckout(f.ctx, *example.HomeRepositoryID, beta.ID, "/srv/src/repo", owner); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.CreateFolder(f.ctx, example.ID, store.NewFolder{Slug: "notes", Name: "Notes", Paths: map[string]string{alpha.ID: "/srv/notes"}}, owner); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := f.GetSettings(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(machines []store.Machine) int {
+		t.Helper()
+		count = 0
+		roots, err := f.MachineWorktreeRoots(f.ctx, machines, settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reads := count
+		for _, m := range machines {
+			want, err := f.MachineWorktreeRoot(f.ctx, m)
+			if err != nil || roots[m.ID] != want {
+				t.Fatalf("root of %s = %q, want %q (%v)", m.Name, roots[m.ID], want, err)
+			}
+		}
+		return reads
+	}
+	one := check([]store.Machine{alpha})
+	if two := check([]store.Machine{alpha, beta}); two != one {
+		t.Fatalf("root reads: one machine %d, two machines %d", one, two)
+	}
+	for _, root := range []string{"/srv/notes", "/srv/src/repo/trees", "/home/user/development/example/repo/trees", "/srv/trees"} {
+		alpha.WorktreeRoot, beta.WorktreeRoot = &root, &root
+		check([]store.Machine{alpha, beta})
+	}
+}
 
 func TestWorktreeRootSettings(t *testing.T) {
 	f := newFixture(t)

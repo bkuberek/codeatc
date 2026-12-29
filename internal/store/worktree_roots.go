@@ -38,6 +38,65 @@ func (q *Queries) MachineWorktreeRoot(ctx context.Context, m Machine) (string, e
 	return root, err
 }
 
+// MachineWorktreeRoots validates roots for a list using shared checkout and folder reads. The number of reads
+// does not depend on machine homes, reports or health samples, and no query runs inside the machine loop.
+func (q *Queries) MachineWorktreeRoots(ctx context.Context, machines []Machine, settings Settings) (map[string]string, error) {
+	projects, err := q.ListProjects(ctx, false)
+	if err != nil {
+		return nil, err
+	}
+	projectIDs := make([]string, 0, len(projects))
+	machineIDs := make([]string, 0, len(machines))
+	for _, p := range projects {
+		projectIDs = append(projectIDs, p.ID)
+	}
+	for _, m := range machines {
+		machineIDs = append(machineIDs, m.ID)
+	}
+	places, err := q.RepositoryPlaces(ctx, projectIDs, machineIDs)
+	if err != nil {
+		return nil, err
+	}
+	type folderPath struct {
+		MachineID string `db:"machine_id"`
+		Path      string `db:"path"`
+	}
+	folders, err := queryAll[folderPath](ctx, q.db, `
+SELECT fp.machine_id, fp.path FROM folder_paths fp
+JOIN folders f ON f.id = fp.folder_id JOIN projects p ON p.id = f.project_id
+WHERE p.archived_at IS NULL AND fp.machine_id = ANY($1)`, machineIDs)
+	if err != nil {
+		return nil, err
+	}
+	roots := make(map[string]string, len(machines))
+	for _, m := range machines {
+		root := EffectiveWorktreeRoot(m, settings)
+		fold := protocol.FoldsCase(deref(m.OS))
+		own := map[string]string{}
+		for _, p := range places {
+			if p.MachineID != nil && *p.MachineID == m.ID && p.Path != nil {
+				own[p.RepositoryID] = *p.Path
+			}
+		}
+		for _, p := range places {
+			checkout := own[p.RepositoryID]
+			if checkout == "" {
+				checkout, _ = ExpandCheckoutPath(p.ProjectPath, m.Home())
+			}
+			if root != "" && checkout != "" && overlaps(root, checkout, fold) {
+				root = ""
+			}
+		}
+		for _, f := range folders {
+			if root != "" && f.MachineID == m.ID && overlaps(root, f.Path, fold) {
+				root = ""
+			}
+		}
+		roots[m.ID] = root
+	}
+	return roots, nil
+}
+
 // ResolveWorktreeRoot is MachineWorktreeRoot with the reason it is "": the rule the resolved root breaks, or that a
 // home-relative root waits for the machine's home.
 func (q *Queries) ResolveWorktreeRoot(ctx context.Context, m Machine) (string, string, error) {

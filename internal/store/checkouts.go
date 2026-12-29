@@ -199,15 +199,16 @@ func (q *Queries) layoutPaths(ctx context.Context, p Project) (map[string]string
 	if err != nil || !ok {
 		return out, err
 	}
-	home := m.Home()
-	if home == "" {
-		return out, nil
-	}
 	rows, err := queryAll[RepositoryCheckout](ctx, q.db, `
 SELECT c.repository_id, c.machine_id, c.path FROM repository_checkouts c JOIN repositories r ON r.id = c.repository_id
 WHERE r.project_id = $1 AND c.machine_id = $2`, p.ID, m.ID)
 	if err != nil {
 		return nil, fmt.Errorf("store: layout paths: %w", err)
+	}
+	// Keep the shared layout read independent of whether a heartbeat has supplied the home yet.
+	home := m.Home()
+	if home == "" {
+		return out, nil
 	}
 	for _, row := range rows {
 		out[row.RepositoryID] = HomeRelative(row.Path, home)
