@@ -124,8 +124,12 @@ func (w *world) seedRadar() int {
 
 // The Sessions page's radar (console-api.md, "The radar"), at a desk's and a phone's size in both schemes: the List |
 // Radar toggle and the browser's memory of it, a figure with its caption and an option per session for keyboards and
-// screen readers, the card of the selected session, Enter opening it, and a still frame under reduced motion. With
-// ATC_BROWSER_SHOTS set it keeps a screenshot of each size and scheme, with and without the card.
+// screen readers, the card of the selected session, Enter opening it, and a still frame under reduced motion. At each of its
+// sizes, in normal and full-screen mode, the frame's layout, the bar's place and the square's side are those the rule of
+// "Layout and panel" gives for the frame's measured width and height, no part of the bar lies on the circle, and every control and
+// count has its size. At 1440x900 the frame lays out again when its top moves; at 1440x900 and 390x844 the readout counts the
+// sessions by state and a pressed count spotlights its state. With ATC_BROWSER_SHOTS set it keeps a screenshot of each size and
+// scheme, with and without the card.
 func TestTheSessionsRadarInABrowser(t *testing.T) {
 	cpuRate := 1
 	if raw := os.Getenv("ATC_BROWSER_CPU_THROTTLE"); raw != "" {
@@ -145,13 +149,28 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// The one session waiting for input: moving it to idle makes the readout lose a count, and back again.
+	waiting, err := w.st.ListSessions(t.Context(), store.SessionFilter{States: []string{store.StateWaitingForInput}, Live: true})
+	if err != nil || len(waiting) != 1 {
+		t.Fatalf("the waiting sessions = %v, %v", waiting, err)
+	}
+	waitingLane := waiting[0].LaneID
+	setState := func(to string) {
+		t.Helper()
+		if _, _, err := w.st.SetSessionState(t.Context(), waitingLane, store.StateChange{To: to, Source: "registry"}); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cookie := w.signIn()
 	for _, scheme := range []string{"light", "dark"} {
 		for _, size := range []struct {
 			name          string
 			width, height int64
 			mobile        bool
-		}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}, {"portrait-large", 480, 1040, true}, {"portrait-square", 900, 920, false}, {"short-landscape", 756, 210, false}, {"medium-drawer", 900, 600, false}} {
+			layout, dock  string // of the normal frame, as the rule gives them
+		}{{"wide", 2560, 1300, false, "beside", "over"}, {"desk", 1440, 900, false, "beside", "side"}, {"phone", 390, 844, true, "below", "top"},
+			{"portrait-large", 480, 1040, true, "below", "top"}, {"portrait-square", 900, 920, false, "beside", "side"},
+			{"short-landscape", 756, 210, false, "beside", "side"}, {"medium", 900, 600, false, "beside", "side"}} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
 				opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 					chromedp.WindowSize(int(size.width), int(size.height)))
@@ -228,8 +247,15 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				// Layout regressions: drawer defaults follow measured layout, and
 				// short windows retain a drawable scope instead of collapsing it.
 				waitFor(`document.querySelector('.radar-scope').getBoundingClientRect().width >= Math.min(240, document.querySelector('.radar-frame').getBoundingClientRect().width)`)
-				waitFor(`!document.querySelector('.radar-drawer') || document.querySelector('.radar-panel-toggle[aria-expanded=false]')`)
-				waitFor(`!document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height >= 160`)
+				// Details starts hidden in a Drawer and shown Below and Beside.
+				waitFor(`document.querySelector('.radar-drawer') ? document.querySelector('.radar-panel-toggle[aria-expanded=false]') : document.querySelector('.radar-panel-toggle[aria-expanded=true]')`)
+				// The layout and the bar's place are those the rule gives, here and for each size: Beside at 1440x900, 900x600 and 756x210,
+				// Below at 390x844 and 480x1040; the bar over the corners at 2560x1300, a row at 390x844 and 480x1040, a rail at the others.
+				waitFor(`document.querySelector('.radar-frame').classList.contains('radar-` + size.layout + `') && document.querySelector('.radar-frame').classList.contains('radar-dock-` + size.dock + `')`)
+				waitFor(radarRuleHolds("sessions"))
+				waitFor("(" + barClearOfCircle + ").length === 0")
+				waitFor("(" + radarControlSizes + ").length === 0")
+				waitFor(`!document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height >= 20 * parseFloat(getComputedStyle(document.documentElement).fontSize)`)
 				if got := read(`localStorage.getItem('lab-ui-sessions-view')`); !strings.Contains(got, "radar") {
 					t.Errorf("the stored view = %s", got)
 				}
@@ -249,7 +275,8 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if read(`String(document.querySelector('.radar-scope').getBoundingClientRect().width <= window.innerWidth)`) != "true" {
 					t.Error("the radar is wider than the page")
 				}
-				if size.name == "medium-drawer" {
+				if size.name == "medium" {
+					// A zero-width attachment settles no default; the probe's frame, 756 px wide in this window, is a Drawer, hidden.
 					if got := read(`(() => {
                       var host = document.createElement('div'); host.style.cssText='position:absolute;top:0;width:0px';
                       var probe = LabRadar.scope({label:'Zero width regression'}); host.appendChild(probe.node); document.body.appendChild(host);
@@ -263,15 +290,18 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					}
 				}
 				if size.name == "short-landscape" {
-					read(`__browserClick(document.querySelector('.radar-panel-toggle')), ''`)
+					// 756x210 is Beside with the panel shown, and the square keeps its 240 px: the frame is as tall as it.
 					waitFor(`!document.querySelector('.radar-max') && document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().height >= 160`)
-					waitFor(`(() => { var f=document.querySelector('.radar-frame').getBoundingClientRect(), s=document.querySelector('.radar-scope').getBoundingClientRect(); return f.height >= s.height; })()`)
+					waitFor(`(() => { var f=document.querySelector('.radar-frame').getBoundingClientRect(), s=document.querySelector('.radar-scope').getBoundingClientRect(); return Math.abs(s.width - 240) < 1 && f.height >= s.height; })()`)
 					read(`document.querySelector('.radar-panel').scrollIntoView({block:'center'}), ''`)
 					shoot("-normal-short-details")
 					read(`__browserClick(document.querySelector('.radar-panel-toggle')), ''`)
+					waitFor(`document.querySelector('.radar-panel').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width - 240) < 1`)
+					waitFor(radarRuleHolds("sessions"))
 					shoot("-minimum-scope")
 					read(`__browserClick(document.querySelector('.radar-full')), ''`)
-					waitFor(`document.querySelector('.radar-max') && document.querySelector('.radar-scope').getBoundingClientRect().width >= 240`)
+					waitFor(`document.querySelector('.radar-max') && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width - 240) < 1`)
+					waitFor(radarRuleHolds("sessions"))
 					waitFor(`(() => { var f = document.querySelector('.radar-max'); return f.scrollHeight > f.clientHeight && getComputedStyle(f).overflowY === 'auto'; })()`)
 					shoot("-full-scroll")
 					return
@@ -283,8 +313,57 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
 				waitFor(`document.querySelector('.radar-panel-wide') ? document.querySelector('.radar-items').open : !document.querySelector('.radar-items').open`)
 
-				waitFor(controlsOnScope)
+				waitFor(radarRuleHolds("sessions"))
 				shoot("-collapsed")
+				driver := radarDriver{t: t, read: read, waitFor: waitFor, press: press}
+				if size.name == "desk" || size.name == "phone" {
+					// The readout counts the sessions by state, in its order; a count spotlights its state.
+					driver.checkReadout([]string{"warn:1", "ok:3", "info:1", "idle:2", "done:1"}, "warn", "harbor-worker-3", "#ffb547", "harbor-worker-2", size.name == "desk", 4.5)
+				}
+				if size.name == "wide" || size.name == "desk" || size.name == "phone" {
+					// The bar's place never depends on the counts: it stays when the waiting session leaves the readout, and when it returns.
+					// The place is the frame's layout and bar class, the square, and where the readout's first count and the controls stand.
+					const place = `JSON.stringify([['radar-below', 'radar-beside', 'radar-drawer', 'radar-dock-over', 'radar-dock-top', 'radar-dock-side'].filter((c) => document.querySelector('.radar-frame').classList.contains(c)),
+						['.radar-scope', '.radar-hud', '.radar-actions'].map((s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, s === '.radar-hud' ? 0 : r.width, s === '.radar-hud' ? 0 : r.height]; })])`
+					before := read(place)
+					t.Cleanup(func() { setState(store.StateWaitingForInput) })
+					setState(store.StateIdle)
+					waitFor(`!document.querySelector('.radar-hud-item[data-tone=warn]:not([hidden])') && document.querySelector('.radar-hud-item[data-tone=idle] .radar-hud-n').textContent === '3'`)
+					if got := read(place); got != before {
+						t.Errorf("the bar moved when a state disappeared: %s, then %s", before, got)
+					}
+					setState(store.StateWaitingForInput)
+					waitFor(`!!document.querySelector('.radar-hud-item[data-tone=warn]:not([hidden])') && document.querySelector('.radar-hud-item[data-tone=idle] .radar-hud-n').textContent === '2'`)
+					if got := read(place); got != before {
+						t.Errorf("the bar moved when a state appeared: %s, then %s", before, got)
+					}
+				}
+				if size.name == "desk" {
+					// The frame lays out again when its top moves in the page: a block inserted above it makes the square smaller
+					// by the block's height and removing it restores the square; so does a head above it that grows. No window resize
+					// and no update come between, and scrolling alone prompts nothing.
+					const side = `document.querySelector('.radar-scope').getBoundingClientRect().width`
+					fit := read(`String(` + side + `)`)
+					read(`(() => { const block = document.createElement('div'); block.id = 'refit-block'; block.style.height = '120px'; const list = document.querySelector('.session-list'); list.parentNode.insertBefore(block, list); return ''; })()`)
+					waitFor(`Math.abs(` + side + ` - (` + fit + ` - 120)) < 1.5`)
+					waitFor(radarRuleHolds("sessions"))
+					read(`document.getElementById('refit-block').remove(); ''`)
+					waitFor(`Math.abs(` + side + ` - ` + fit + `) < 1.5`)
+					waitFor(radarRuleHolds("sessions"))
+					read(`document.querySelector('.page-head').style.minHeight = (document.querySelector('.page-head').offsetHeight + 80) + 'px'; ''`)
+					waitFor(`Math.abs(` + side + ` - (` + fit + ` - 80)) < 1.5`)
+					waitFor(radarRuleHolds("sessions"))
+					read(`document.querySelector('.page-head').style.minHeight = ''; ''`)
+					waitFor(`Math.abs(` + side + ` - ` + fit + `) < 1.5`)
+					waitFor(radarRuleHolds("sessions"))
+					// Scrolling moves the frame in the window and not in the page: three rendered frames after it, the square is as it was.
+					read(`window.scrollTo(0, 60); ''`)
+					waitFor(`window.scrollY > 0`)
+					if kept, err := chromedp.Run(ctx, evaluate[bool](`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(() => resolve(Math.abs(`+side+` - `+fit+`) < 1.5)))))`, chromedp.EvalAwaitPromise)); err != nil || !kept {
+						t.Errorf("scrolling laid the radar out again: %v, %v", kept, err)
+					}
+					read(`window.scrollTo(0, 0); ''`)
+				}
 				if size.mobile {
 					read(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') === 'true') __browserClick(b); return ''; })()`)
 				}
@@ -357,9 +436,11 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					t.Errorf("the full-screen button says %q", got)
 				}
 				waitFor(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'false'`)
-				waitFor(controlsOnScope)
-				waitFor(`Array.from(document.querySelectorAll('.radar-actions button')).every(b => { var r = b.getBoundingClientRect(); return b.getAttribute('aria-label') && b.title && r.width >= (matchMedia('(pointer: coarse)').matches ? 44 : 38) && r.height >= (matchMedia('(pointer: coarse)').matches ? 44 : 38); })`)
-				waitFor(`!document.querySelector('.radar-below') || (() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel'); return s.bottom <= innerHeight && (p.hidden || p.getBoundingClientRect().height >= 160); })()`)
+				waitFor(radarRuleHolds("sessions"))
+				waitFor("(" + barClearOfCircle + ").length === 0")
+				waitFor("(" + radarControlSizes + ").length === 0")
+				// A Below frame is as wide as the square, so its row and square may reach past a short window, which the frame scrolls.
+				waitFor(`!document.querySelector('.radar-below') || (() => { var p = document.querySelector('.radar-panel'); return p.hidden || p.getBoundingClientRect().height >= 160; })()`)
 				waitFor(`document.querySelector('.radar-scope').getBoundingClientRect().width >= 240`)
 				shoot("-full-collapsed")
 				read(`__browserClick(document.querySelector('.radar-toolbar-toggle')), ''`)

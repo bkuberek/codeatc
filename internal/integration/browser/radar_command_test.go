@@ -280,9 +280,7 @@ func (p *terminalPage) decode(expr string, into any) {
 }
 
 // pointOf answers where the centre of the element an expression answers is, once it has stopped moving and is the
-// topmost element there. It scrolls the element to the middle of the screen only when it cannot be pressed where it is:
-// the radar's frame is sized from the room below its top, so a scroll that is not needed changes the layout at the next
-// redraw, under the press.
+// topmost element there. It scrolls the element to the middle of the screen only when it cannot be pressed where it is.
 func (p *terminalPage) pointOf(expr string) (x, y float64) {
 	p.t.Helper()
 	p.read(`window.__pointWait = {}, ''`)
@@ -617,6 +615,34 @@ func (r *commandRun) geometry(what string) {
 	}
 }
 
+// pageSettled waits for the Sessions page to show what the console holds above the radar: a banner for the messages that wait
+// for the owner's answer and one for the launches that wait for approval, which move the frame down when they arrive, and the
+// count of unread messages in the navigation. A press on a control of a frame that moves between the press and the release
+// does not click.
+func (r *commandRun) pageSettled() {
+	r.t.Helper()
+	var inbox struct{ Awaiting, Unread int }
+	r.w.get("/v1/inbox?limit=1", &inbox)
+	var approvals struct {
+		Approvals []json.RawMessage `json:"approvals"`
+	}
+	r.w.get("/v1/approvals?state=pending", &approvals)
+	banners := []string{}
+	if n := inbox.Awaiting; n > 0 {
+		banners = append(banners, fmt.Sprintf("%d %s for your answer.", n, map[bool]string{true: "message waits", false: "messages wait"}[n == 1]))
+	}
+	if n := len(approvals.Approvals); n > 0 {
+		banners = append(banners, fmt.Sprintf("%d %s for your approval.", n, map[bool]string{true: "launch waits", false: "launches wait"}[n == 1]))
+	}
+	want, err := json.Marshal(banners)
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.p.waitFor(fmt.Sprintf(`JSON.stringify([...document.querySelectorAll('.banner')].map((b) => b.textContent)) === %s &&
+        (badges => badges.length > 0 && badges.every((b) => b.classList.contains('hidden') === %t))([...document.querySelectorAll('a[href="#/inbox"] .nav-badge')])`,
+		js(string(want)), inbox.Unread == 0))
+}
+
 // openRadar shows the radar, and in full-screen mode puts it full screen with the trusted input of the landscape test.
 func (r *commandRun) openRadar() {
 	p := r.p
@@ -627,6 +653,7 @@ func (r *commandRun) openRadar() {
 	p.waitFor(fmt.Sprintf(`document.querySelectorAll('.radar-scope [role=option]').length === %d && document.fonts.status === 'loaded'`, r.w.live))
 	if r.c.mode == "full" {
 		p.read(`window.__rim = null, ''`)
+		r.pageSettled()
 		p.enterRadarFullscreen(false)
 		p.waitFor(`document.querySelector('.radar-max')`)
 	}
@@ -882,7 +909,9 @@ func (r *commandRun) paging() {
 }
 
 // keyboardLeavesTheLayout is the phone's keyboard: while a text field of the conversation has the focus, a viewport
-// that shrinks leaves the layout as it was; when the field loses the focus the frame lays out again.
+// that shrinks leaves the layout as it was; when the field loses the focus the frame lays out again at the measured
+// height: a Drawer, where the viewport is short enough to leave Below (the frame in normal mode), and otherwise a shorter
+// panel under the square (full screen, where every upright frame is Below).
 func (r *commandRun) keyboardLeavesTheLayout() {
 	p := r.p
 	p.waitFor(`document.activeElement === document.querySelector('.conv-text')`)
@@ -890,16 +919,21 @@ func (r *commandRun) keyboardLeavesTheLayout() {
 	if before.Layout != "radar-below" {
 		r.t.Fatalf("the layout before the keyboard is %q", before.Layout)
 	}
-	r.emulate(r.c.height - 320)
-	p.waitFor(fmt.Sprintf(`innerHeight === %d`, r.c.height-320))
+	const panelHeight = `parseFloat(document.querySelector('.radar-frame').style.getPropertyValue('--radar-panel-height'))`
+	panel := p.read(`String(` + panelHeight + `)`)
+	// A viewport short enough to leave Below in normal mode (an upright frame is Below unless its height is under 0.85 of its
+	// width), and still taller than it is wide, so that the page stays upright.
+	r.emulate(r.c.height - 450)
+	p.waitFor(fmt.Sprintf(`innerHeight === %d`, r.c.height-450))
 	if got, err := chromedp.Run(p.ctx, chromedp.Evaluate[bool](`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`, chromedp.EvalAwaitPromise)); err != nil || !got {
 		r.t.Fatal(err)
 	}
-	if after := r.layout(); after != before {
+	// The square is where it was in the frame (the page may scroll the field into view, which moves the frame in the window).
+	if after := r.layout(); after.Layout != before.Layout || after.X != before.X || after.W != before.W || after.H != before.H {
 		r.t.Errorf("the keyboard changed the layout from %+v to %+v", before, after)
 	}
 	p.read(`document.activeElement.blur(), ''`)
-	p.waitFor(`document.querySelector('.radar-frame').classList.contains('radar-drawer')`)
+	p.waitFor(`document.querySelector('.radar-frame').classList.contains('radar-drawer') || ` + panelHeight + ` < ` + panel)
 	r.emulate(r.c.height)
 	p.waitFor(fmt.Sprintf(`innerHeight === %d && document.querySelector('.radar-frame').classList.contains('radar-below')`, r.c.height))
 }
@@ -1284,6 +1318,7 @@ func (r *commandRun) leavingTheRadar() {
 	p.navigate(r.w.base + "/#/")
 	p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.querySelector('.view-toggle [data-view=radar][aria-pressed=true]')`)
 	if r.c.mode == "full" {
+		r.pageSettled()
 		p.enterRadarFullscreen(false)
 		p.waitFor(`document.querySelector('.radar-max')`)
 	}
