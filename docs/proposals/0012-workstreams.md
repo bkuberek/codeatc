@@ -1,12 +1,12 @@
 # Proposal 0012: workstreams
 
-- **Status:** proposed
+- **Status:** accepted on 2026-12-28, with the decisions below
 - **Date:** 2026-12-28
 - **Builds on:** coordinators ([coordinators.md](../specs/coordinators.md)), roles and the standing-session supervisor ([roles.md](../specs/roles.md#standing-and-on-demand)), trackers and the Work page ([work.md](../specs/work.md)), addressing ([messaging.md](../specs/messaging.md#addressing)), nested sessions ([session-discovery.md](../specs/session-discovery.md#nested-sessions)), the radar ([console-api.md](../specs/console-api.md#the-radar))
 - **Affects:** [data-model.md](../specs/data-model.md), [coordinators.md](../specs/coordinators.md), [roles.md](../specs/roles.md), [work.md](../specs/work.md), [messaging.md](../specs/messaging.md), [owner-requests.md](../specs/owner-requests.md), [session-discovery.md](../specs/session-discovery.md), [console-api.md](../specs/console-api.md), and requirement R13 of the [PRD](../PRD.md)
-- **Depends on:** task E6 for a Linear scope and each Linear item's project (slice W1); proposal 0011, "economy", for its caps and headroom guard (slice W4)
+- **Depends on:** task E6 for a Linear scope and each Linear item's project (slice W1); proposal 0011, "economy", whose budget guard binds leads when a project turns it on (slice W4)
 
-**Recommendation in one paragraph.** Add one optional concept, the **workstream** (a stream): a named part of a project's work, selected by a tracker project (a Linear project first), by a label, or by paths in the repository, with an optional notes file, an optional cap of workers, and optionally a coordinator of its own. A stream with no coordinator is handled by the project's coordinator. With that one concept the three ways of running a project are three values of one setting: one coordinator that uses streams as views, a standing coordinator per stream, and a stream lead that the project's coordinator starts when a stream has work and stops when it is done. A project with no streams behaves exactly as it does today. For a monorepo with several Linear projects on a limited budget, run the first way: one coordinator, one stream per Linear project, short notes per stream, and paths that say which service each stream owns. Ship streams as views first (W1 and W2); per-stream coordinators (W3) and leads (W4) come only when one coordinator proves too little.
+**Recommendation in one paragraph.** Add one optional concept, the **workstream** (a stream): a named part of a project's work, selected by a tracker project (a Linear project first), by a label, or by paths in the repository, with an optional notes file, an optional cap of workers, and optionally a coordinator of its own. A stream with no coordinator is handled by the project's coordinator. With that one concept the three ways of running a project are three values of one setting: one coordinator that uses streams as views, a standing coordinator per stream, and a stream lead that the project's coordinator starts when a stream has work and stops when it is done. A project with no streams behaves exactly as it does today, and every automatic behaviour streams add is a project setting with a stated default. For a monorepo with several Linear projects on a limited budget, run the first way: one coordinator, one stream per Linear project, short notes per stream, and paths that say which service each stream owns. Build all four slices: streams as views (W1 and W2), then per-stream coordinators (W3) and on-demand leads (W4), each behind settings the owner controls.
 
 ## Why
 
@@ -31,7 +31,7 @@ A **stream** belongs to one project and has:
 | Paths | Which parts of the repository it owns: `services/api/billing/`, `services/worker/` | Scope or paths, or both |
 | Notes | A markdown file the stream's sessions read first and its coordinator keeps current | No |
 | Worker cap | At most this many of the project's live workers work for it at once | No: the project's cap binds it |
-| Lead | `none` (the project's coordinator handles it), `standing` (a coordinator of its own, which the owner starts or adopts) or `on_demand` (a lead the project's coordinator may start) | `none` by default |
+| Lead | `none` (the project's coordinator handles it), `standing` (a coordinator of its own, which the owner starts or adopts) or `on_demand` (a lead the project's coordinator may start), as the project's [delegation settings](#settings) allow | `none` by default |
 
 A session carries at most one stream. Everything a stream adds is read from these rows and from `sessions.stream_id`; `atcd` learns nothing new.
 
@@ -47,7 +47,7 @@ The shapes mix: a project can give its largest stream a lead and leave the rest 
 
 ## Data model
 
-One migration, the next free number when it lands (`0045_workstreams.sql` on today's main, whose last is 0044; renumbered if proposal 0011's migration lands first). It adds a table and one nullable column, and changes no existing row:
+One migration, `<n>_workstreams.sql`, taking the next free number when W1 is built (task P7 takes 0045 and task E6 takes 0046). It adds a table, one nullable column on `sessions` and the project's stream settings, and changes no existing row:
 
 ```sql
 CREATE TABLE workstreams (
@@ -72,12 +72,22 @@ CREATE TABLE workstreams (
 
 ALTER TABLE sessions ADD COLUMN stream_id TEXT REFERENCES workstreams (id) ON DELETE SET NULL;
 CREATE INDEX sessions_stream ON sessions (stream_id) WHERE stream_id IS NOT NULL;
+
+ALTER TABLE projects ADD COLUMN streams_from_tracker   TEXT    NOT NULL DEFAULT 'propose' CHECK (streams_from_tracker IN ('propose', 'create'));
+ALTER TABLE projects ADD COLUMN stream_skip            TEXT[]  NOT NULL DEFAULT '{}'; -- tracker project IDs `create` leaves alone
+ALTER TABLE projects ADD COLUMN leads_allowed          BOOLEAN NOT NULL DEFAULT true;
+ALTER TABLE projects ADD COLUMN lead_depth             INT     NOT NULL DEFAULT 2 CHECK (lead_depth BETWEEN 2 AND 3);
+ALTER TABLE projects ADD COLUMN max_leads              INT     NOT NULL DEFAULT 3 CHECK (max_leads BETWEEN 1 AND 12);
+ALTER TABLE projects ADD COLUMN max_leads_per_stream   INT     NOT NULL DEFAULT 1 CHECK (max_leads_per_stream BETWEEN 1 AND 4);
+ALTER TABLE projects ADD COLUMN standing_leads_allowed BOOLEAN NOT NULL DEFAULT true;
 ```
+
+The project's settings are stored and validated from W1 and take effect with the slice that reads them: `streams_from_tracker` and `stream_skip` with W1, `standing_leads_allowed` with W3, the rest with W4.
 
 - **Rules checked in Go** (`400 invalid` naming the field): at most 12 streams a project; a slug unique in the project and none of the reserved words of [roles.md](../specs/roles.md#data); scope `none` with no paths is refused; `tracker_project` only while the project's tracker is `linear`, with a UUID; `label` only with a tracker other than `none`, 1 to 64 bytes, matched ignoring case; a path is relative, without `..`, a backslash or a control character, at most 256 bytes; `notes_path` follows the `files` reference's rules ([work.md, "Trackers"](../specs/work.md#trackers)) and `notes_root` names a repository or folder of the project; `coordinator_lane_id` and `coordinator_adopted` are written only by the console, as a standing role's are.
 - **A tracker change** keeps the streams. A `tracker_project` stream of a project that no longer reads Linear matches no item, and Settings says so beside it.
 - **Deleting a stream** with a live session of it (its coordinator, or a session whose `stream_id` names it) is `409 stream_in_use`, naming the session, as deleting a role is. Ended sessions keep their history through `ON DELETE SET NULL`.
-- **Events** `stream.created`, `stream.updated` and `stream.deleted`, owner as actor, with the changed field names, never the notes path's file contents. A start, an adoption and a release record the lane, as `role.updated` does.
+- **Events** `stream.created`, `stream.updated` and `stream.deleted`, with the owner as actor, or `system` for a stream the console creates from the tracker, with the changed field names, never the notes path's file contents. A start, an adoption and a release record the lane, as `role.updated` does.
 
 ## Where streams come from
 
@@ -85,7 +95,12 @@ CREATE INDEX sessions_stream ON sessions (stream_id) WHERE stream_id IS NOT NULL
 
 The console assigns each item of a snapshot to a stream in memory, while it builds the snapshot event: the first stream, by `position`, whose scope matches (the item's project ID equals `scope_ref`, or the item carries the label). Linear projects are disjoint, since an issue has at most one project; labels can overlap, and the order settles it. Nothing about items is stored.
 
-**Proposed, not created.** The snapshot gains `stream_proposals`: the tracker projects among its items that no stream claims, each with its ID, name and item count. The Work page shows them in one line above the filters ("2 Linear projects have no stream: Search (7), Onboarding (3)") with **Make a stream** beside each, which posts a stream with that scope and name in one click. The owner decides which Linear projects become streams; a one-off project never creates a row by itself, and a read of the tracker never writes.
+**Proposed or created, as the project says.** The project's `streams_from_tracker` decides what happens to a tracker project among a snapshot's items that no stream claims:
+
+- **`propose`** (the default). The snapshot gains `stream_proposals`: those tracker projects, each with its ID, name and item count. The Work page shows them in one line above the filters ("2 Linear projects have no stream: Search (7), Onboarding (3)") with **Make a stream** beside each, which posts a stream with that scope and name in one click. The owner decides which Linear projects become streams; a one-off project never creates a row by itself.
+- **`create`**. While it builds the snapshot event, the console creates a stream for each such tracker project, in one transaction: scope `tracker_project` with the project's ID, its name, a slug made from the name (lowercase, every run of other characters a `-`, at most 32 bytes, `s-` before one that does not start with a letter, and `-2`, `-3` and so on when the slug is taken or reserved), the next `position`, `lead` `none`, no paths, no notes and no cap. A tracker project in `stream_skip`, or one past the limit of 12 streams, is proposed instead. Deleting a stream the console created adds its tracker project to `stream_skip`, so it is not created again; **Make a stream** takes it off the list.
+
+Either way the tracker is never written.
 
 **Labels and paths** are the other kinds. A label stream suits a GitHub, GitLab or Jira project that tags its issues by area. A paths-only stream suits work that no tracker separates (the `web` service, say): its items are the sessions launched into it, and its paths still say what it owns.
 
@@ -121,7 +136,7 @@ A stream's notes file is its memory between sessions: what the stream is for, de
 ## Briefs
 
 - **The project's coordinator brief** gains a Streams section after the project, only when the project has streams, so a project without one renders as before and its golden files do not change (as the Roles section does, [roles.md, "The brief"](../specs/roles.md#the-brief)): each stream's name, scope ("Linear project Billing"), paths, notes file, lead and address. Its rules gain: launch every worker with its item's `stream`; handle the items of every stream with no live coordinator; keep each such stream's notes; route a change that crosses streams by the rules of [Coordinators on one repository](#coordinators-on-one-repository).
-- **A stream's coordinator brief** is the same core with `.Stream` set: its scope narrows `tracker.find` (the Linear fragment filters by the project UUID, the label fragment by the label), its paths and notes come first, it reports to the owner (standing) or to `coordinator:<project>` (on demand), and one rule joins the project's: work only on this stream's items and paths, and agree with the owning coordinator before touching another stream's paths.
+- **A stream's coordinator brief** is the same core with `.Stream` set: its scope narrows `tracker.find` (the Linear fragment filters by the project UUID, the label fragment by the label), its paths and notes come first, it reports to the owner (standing), to `coordinator:<project>` (on demand) or to the lead that launched it (a sub-lead), and one rule joins the project's: work only on this stream's items and paths, and agree with the owning coordinator before touching another stream's paths.
 - **The template data** gains `.Streams` (each `.Slug`, `.Name`, `.ScopeKind`, `.ScopeRef`, `.ScopeName`, `.Paths`, `.Notes`, `.Lead`, `.Address`, `.MaxWorkers`) and `.Stream` (the same, set only in a stream coordinator's brief), added and never renamed, as the contract requires ([coordinators.md, "The brief"](../specs/coordinators.md#the-brief)).
 
 ## The Work page and the radar
@@ -146,12 +161,15 @@ Two coordinators on one repository can start work that collides: the same issue,
 
 ## Delegation
 
-A worker never launches: `atc_launch` stays a coordinator's, so the limits and approvals keep one kind of caller ([roles.md, "Who may do what"](../specs/roles.md#who-may-do-what)). The "worker per Linear project that starts its own workers" is the **on-demand lead**: a session the project's coordinator launches like a worker, which holds the `coordinator` role scoped to one stream.
+A worker never launches: `atc_launch` stays a coordinator's, so the limits and approvals keep one kind of caller ([roles.md, "Who may do what"](../specs/roles.md#who-may-do-what)). The "worker per Linear project that starts its own workers" is the **on-demand lead**: a session the project's coordinator launches like a worker, which holds the `coordinator` role scoped to one stream. The owner controls delegation with the project's settings: whether leads are allowed (`leads_allowed`), how deep they go (`lead_depth`), how many run (`max_leads`, `max_leads_per_stream`), and whether a stream may have a standing coordinator (`standing_leads_allowed`).
 
-- **When.** The stream's `lead` is `on_demand`, the project is not `manual`, and the project's coordinator is live. It calls `atc_launch {stream, lead: true}` (supervised: an approval that names the stream). At most one live lead per stream (`429 limit_reached`).
-- **What it may do.** What a stream's coordinator may: launch workers and on-demand roles into its stream, review, merge under the project's policy, keep the stream's notes. It never launches a lead: delegation is two levels deep at most (project coordinator, lead, workers).
-- **What binds it.** The lead counts as a managed session on its machine's cap and in the project's launch rate, as a role session does ([roles.md, "Limits"](../specs/roles.md#limits)), and not against `max_workers`; its workers count against the stream's and the project's caps. Every launch by a lead or of a lead passes proposal 0011's caps and headroom guard once that proposal lands; W4 waits for it.
-- **When it ends.** The project's coordinator stops it once the stream's batch is merged. The idle-worker safeguard watches it as a worker of the project's coordinator, and watches its workers with notices to it ([coordinators.md, "Idle-worker safeguard"](../specs/coordinators.md#idle-worker-safeguard)). A worker that outlives its lead reports to the project's coordinator through the address's fallback, and an unrequested end goes to the lead while it lives, else to the project's coordinator ([coordinators.md, "Unrequested ends"](../specs/coordinators.md#unrequested-ends)).
+- **When.** `leads_allowed` is on, the stream's `lead` is `on_demand`, the project is not `manual`, and the project's coordinator is live. It calls `atc_launch {stream, lead: true}` (supervised: an approval that names the stream). With `leads_allowed` off the call is `403 forbidden`, and the project's coordinator handles the stream's items itself; Settings says so beside each `on_demand` stream.
+- **Caps.** At most `max_leads` live leads in the project (default 3) and `max_leads_per_stream` in one stream (default 1), sub-leads included; past either, `429 limit_reached`.
+- **Depth.** `lead_depth` counts the levels of sessions below the project's coordinator. At 2, the default, a lead launches workers and on-demand roles into its stream and never a lead: project coordinator, lead, workers. At 3, a lead may launch one level of sub-lead into its own stream, for a batch of items its card names, under the same caps; a sub-lead reports to the lead that launched it and launches workers only.
+- **What it may do.** What a stream's coordinator may: launch workers and on-demand roles into its stream, review, merge under the project's policy, keep the stream's notes.
+- **What binds it.** The lead counts as a managed session on its machine's cap and in the project's launch rate, as a role session does ([roles.md, "Limits"](../specs/roles.md#limits)), and not against `max_workers`; its workers count against the stream's and the project's caps. When the project has proposal 0011's budget guard on, every launch by a lead or of a lead passes it, as a coordinator's launch does.
+- **When it ends.** The project's coordinator stops it once the stream's batch is merged, and a lead stops its sub-leads the same way. The idle-worker safeguard watches it as a worker of the session that launched it, under the project's `stop_idle_workers_after_minutes`, and watches its workers with notices to it ([coordinators.md, "Idle-worker safeguard"](../specs/coordinators.md#idle-worker-safeguard)). A worker that outlives its lead reports to the project's coordinator through the address's fallback, and an unrequested end goes to the lead while it lives, else to the project's coordinator ([coordinators.md, "Unrequested ends"](../specs/coordinators.md#unrequested-ends)).
+- **Standing coordinators.** With `standing_leads_allowed` off, a stream's `lead` cannot be set to `standing` (`400 invalid`), and a stream that has it keeps its live coordinator until the owner releases or stops it but starts no new one.
 - **Nested sessions** (a Claude Code subagent, a CLI a worker runs) stay as they are: observed, drawn as satellites, never a worker of the caps ([session-discovery.md, "Nested sessions"](../specs/session-discovery.md#nested-sessions)). They take their parent's stream. Whether they count against a budget is proposal 0011's question, not this one's.
 
 ## Messages: who reports to whom
@@ -165,9 +183,10 @@ Two address forms extend existing ones. Both already pass `ValidAddressForm` (`i
 
 | Who | Reports to | Asks (`atc_ask`) go to |
 |---|---|---|
-| A worker of a stream | `coordinator:<project>/<stream>` | The stream's live coordinator, else the project's, else the owner ([owner-requests.md, "Who asks, and where it goes"](../specs/owner-requests.md#who-asks-and-where-it-goes)) |
+| A worker of a stream | `coordinator:<project>/<stream>`, or a sub-lead's handle for the sub-lead's workers | The stream's live coordinator, else the project's, else the owner ([owner-requests.md, "Who asks, and where it goes"](../specs/owner-requests.md#who-asks-and-where-it-goes)) |
 | A worker without a stream | `coordinator:<project>`, as today | As today |
 | An on-demand lead | `coordinator:<project>` | The project's coordinator |
+| A sub-lead | The lead that launched it, by handle | That lead |
 | A standing stream coordinator | The owner, as a project's coordinator does | The owner |
 | The project's coordinator | The owner, as today | The owner |
 
@@ -180,9 +199,25 @@ The owner's broadcast selection gains **Stream** beside role, project and machin
 | Autonomy level | The project's, for every coordinator of it. A stream has no level of its own |
 | `max_workers` | The project's cap binds all its workers; a stream's cap binds its own as well |
 | Launch rate, ceiling, machine safeties | Unchanged; a lead counts in the launch rate and on the machine's cap |
+| Leads | `leads_allowed`, `max_leads`, `max_leads_per_stream` and `lead_depth` bind every lead launch |
 | Pause project | Holds every session of the project, stream coordinators and leads included |
 | Stop project workers | Stops workers and on-demand leads; standing stream coordinators keep running, as the project's coordinator does |
 | Hands off | Pauses every session with the coordinator role, so every stream coordinator and lead too: the hold reads the role, as it does today ([roles.md, "Autonomy and kill switches"](../specs/roles.md#autonomy-and-kill-switches)) |
+
+## Settings
+
+Every automatic behaviour streams add is a setting with a stated default. Project settings, in the Streams section of the project's Settings:
+
+| Setting | What it controls | Default |
+|---|---|---|
+| `streams_from_tracker` | `propose` shows **Make a stream** for each tracker project without a stream; `create` makes the stream | `propose` |
+| `leads_allowed` | Whether the project's coordinator may start on-demand leads | On |
+| `lead_depth` | Levels of sessions below the project's coordinator, 2 or 3 | 2 |
+| `max_leads` | Live leads in the project at once, 1 to 12 | 3 |
+| `max_leads_per_stream` | Live leads in one stream, sub-leads included, 1 to 4 | 1 |
+| `standing_leads_allowed` | Whether a stream may have a standing coordinator | On |
+
+Each stream's own settings: `lead` (default `none`), `max_workers` (default empty: the project's cap alone), and its notes file (default none). The views' choices, remembered with the filters: the Work page's **Group by** (Stream when the project has streams, else Assignee), the Work radar's sectors (Streams when the project has streams, else Labels), and the Sessions radar's sector mode (as today; Streams is offered, never chosen for the owner). The defaults start nothing: a stream gets a coordinator or a lead only when the owner sets its `lead`.
 
 ## What a project with no streams sees
 
@@ -239,14 +274,14 @@ So the recommended setup for a limited budget is A' (one coordinator, streams wi
 
 ## Migration in slices
 
-Each slice is one pull request with its spec change, its tests and a task record. W1 and W2 are views and labels: they change no rights and nothing about coordinators.
+All four slices are built. Each is one pull request with its spec change, its tests and a task record. W1 and W2 are views and labels: they change no rights and nothing about coordinators.
 
 | Slice | Changes | Specs |
 |---|---|---|
-| **W1. Streams as views** | The migration (the whole table, `lead` accepted only as `none` until W3); the routes and Settings' Streams section; `project` on the work item from the Linear reader (unless E6 has it); each item's stream and `stream_proposals` in the snapshot; Make a stream; lanes and the Work radar's sectors by stream | data-model.md ("Workstreams", the migration); work.md ("The work item", "Linear", "The Work page", "Owner routes", "Database cost"); console-api.md (project JSON) |
+| **W1. Streams as views** | The migration (the whole table and every project setting, `lead` accepted only as `none` until W3); the routes and Settings' Streams section; `project` on the work item from the Linear reader (unless E6 has it); each item's stream and `stream_proposals` in the snapshot; `streams_from_tracker` with Make a stream, `create` and `stream_skip`; lanes and the Work radar's sectors by stream | data-model.md ("Workstreams", the migration); work.md ("The work item", "Linear", "The Work page", "Owner routes", "Database cost"); console-api.md (project JSON) |
 | **W2. Launches carry their stream** | `sessions.stream_id` set by `atc_launch {stream}`, the owner's launch, relaunch, `for_lane` and nested sessions; the stream block in the opening prompt; the project coordinator's Streams section and `.Streams`; `coordinator:<project>/<stream>` (resolving to the project's coordinator, since no stream has one yet) and `project:<project>/<stream>`; the Sessions radar's Streams mode; the broadcast's Stream selection; `?stream=` | coordinators.md ("Tools", "The brief", "Opening prompts"); messaging.md ("Addressing", "Owner broadcasts"); console-api.md ("The radar", sessions); session-discovery.md ("Nested sessions") |
-| **W3. A coordinator per stream** | `lead: standing`: start, adopt and release through the `standing` interface (`internal/console/coordinators/standing.go`) as a third implementation; a stream coordinator's brief; its scoped tool rights and launches; the stream's `max_workers`; ask routing to the stream's coordinator; the path and clash rules in both briefs and in the reviewer's; R13's wording | coordinators.md ("Coordinator sessions", "Who may call a tool", "Limits", "Rules in the coordinator brief"); roles.md ("The brief", reviewer); owner-requests.md ("Who asks, and where it goes"); PRD R13 |
-| **W4. On-demand leads** | `lead: on_demand`; `atc_launch {stream, lead: true}` with its checks and approval; the lead on the machine cap and in the launch rate; the idle safeguard and unrequested-end fallbacks for leads; proposal 0011's caps and headroom guard on every lead launch and every launch a lead makes. Waits for 0011 | coordinators.md ("Tools", "Limits", "Idle-worker safeguard", "Unrequested ends", "Kill switches"); roles.md ("Who may do what") |
+| **W3. A coordinator per stream** | `lead: standing` under `standing_leads_allowed`: start, adopt and release through the `standing` interface (`internal/console/coordinators/standing.go`) as a third implementation; a stream coordinator's brief; its scoped tool rights and launches; the stream's `max_workers`; ask routing to the stream's coordinator; the path and clash rules in both briefs and in the reviewer's; R13's wording | coordinators.md ("Coordinator sessions", "Who may call a tool", "Limits", "Rules in the coordinator brief"); roles.md ("The brief", reviewer); owner-requests.md ("Who asks, and where it goes"); PRD R13 |
+| **W4. On-demand leads** | `lead: on_demand`; `leads_allowed`, `lead_depth` with sub-leads, `max_leads` and `max_leads_per_stream`; `atc_launch {stream, lead: true}` with its checks and approval; the lead on the machine cap and in the launch rate; the idle safeguard and unrequested-end fallbacks for leads and sub-leads; proposal 0011's budget guard on every lead launch and every launch a lead makes, when the project has it on | coordinators.md ("Tools", "Limits", "Idle-worker safeguard", "Unrequested ends", "Kill switches"); roles.md ("Who may do what") |
 
 W1 needs E6's scope to be useful for Linear, and works for label and path streams without it. W3 and W4 are independent of each other after W2.
 
@@ -255,3 +290,16 @@ W1 needs E6's scope to be useful for Linear, and works for label and path stream
 1. **Ship streams as views (W1, W2) now, and per-stream coordinators (W3) and leads (W4) only when wanted.** *Recommended:* yes. Run the monorepo as A' for a week first: one coordinator, a stream per Linear project with a notes file and its service's paths. The estimate says it is the cheapest shape, and W3 and W4 then answer a need the owner has seen rather than one predicted.
 2. **Streams from the Linear scope are proposed, not created.** Each Linear project in scope without a stream shows **Make a stream** on the Work page; nothing is created by a tracker read. *Recommended:* yes; a read never writes, and a one-off Linear project does not become a stream with a notes file and a lane the owner did not ask for.
 3. **Delegation is by on-demand leads, two levels deep, not by workers that start sessions.** A lead is a managed session with coordinator rights over one stream, launched by the project's coordinator, under the same limits, approvals and switches, and proposal 0011's guard; workers keep never launching. *Recommended:* yes; a worker's own child sessions are observed and escape the caps, approvals and the idle safeguard, while a lead's workers are ordinary launches that every existing control already covers.
+
+## Decision
+
+Accepted by the owner on 2026-12-28, with these changes to the recommendations:
+
+1. **All four slices are built**, W1 to W4, not only W1 and W2.
+2. **Streams from Linear follow a project setting**, `streams_from_tracker`: `propose` (the default) shows **Make a stream** for each Linear project in scope without a stream, and `create` makes the stream automatically.
+3. **Delegation is by on-demand leads, under the owner's control**: settings for whether leads are allowed, their depth (default 2), their caps, and whether a stream may have a standing coordinator.
+
+Two further decisions:
+
+4. **The owner always controls how CodeATC works.** Every automatic behaviour is a setting with a stated default, as [Settings](#settings) lists them.
+5. **Migration numbers.** Task P7 takes 0045 and task E6 takes 0046; W1 takes the next free number when it is built.
