@@ -91,3 +91,19 @@ func TestScreenRecognition(t *testing.T) {
 		})
 	}
 }
+
+func TestMonitorPermissionDialog(t *testing.T) {
+	raw, err := os.ReadFile("../tmux/testdata/command-prompts/claude-2.1.353-monitor-dialog.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	view := string(raw)
+	if !permissionDialog(view) {
+		t.Fatal("live Monitor permission dialog rejected")
+	}
+	for _, suffix := range []string{"\n❯ \n? for shortcuts", "\nTranscript view", "\nordinary output"} {
+		if permissionDialog(view + suffix) {
+			t.Fatalf("historical dialog accepted with suffix %q", suffix)
+		}
+	}
+}

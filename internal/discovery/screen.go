@@ -164,7 +164,7 @@ var dialogChoice = regexp.MustCompile(`^(?:([❯›>])\s*)?([1-9][0-9]?)\.\s+\S`
 
 // dialogHint is a row of key hints below a menu, such as "tab to amend · esc to cancel" or
 // "Press enter to confirm or esc to cancel". Each part separated by · is a known hint.
-var dialogHint = regexp.MustCompile(`(?i)^(?:esc to (?:cancel|decline|go back|exit)|tab to amend|ctrl\+e to explain|(?:press )?enter to (?:confirm|continue|select)(?: or esc to cancel)?|enter continue|esc back|↑/?↓ to (?:navigate|select|move))$`)
+var dialogHint = regexp.MustCompile(`(?i)^(?:esc to (?:cancel|decline|go back|exit)|tab to amend|ctrl\+x ctrl\+k twice to stop background agents|ctrl\+e to explain|(?:press )?enter to (?:confirm|continue|select)(?: or esc to cancel)?|enter continue|esc back|↑/?↓ to (?:navigate|select|move))$`)
 
 // dialogQuestionRows bounds the rows between a question and its first choice: Codex lists the
 // environment, reason and command there, and Claude Code a description. dialogWrapRows bounds the
@@ -216,6 +216,8 @@ func promptRow(line string) bool {
 	return strings.HasPrefix(line, "❯") || strings.HasPrefix(line, "›")
 }
 
+var labeledDialogRule = regexp.MustCompile(`^─{3,} [^─\r\n]+ ─+$`)
+
 // permissionDialog recognizes an open menu in the active input region. From the bottom of the screen,
 // only blank rows, borders and key hints may follow the last choice. The choices above it count down to
 // 1 with no gap and at most one selection marker; a wrapped choice continues on rows indented past its
@@ -229,6 +231,13 @@ func permissionDialog(view string) bool {
 		lines[i] = readDialogLine(r)
 	}
 	i := len(lines) - 1
+	// Only the final pane rule may carry a session label.
+	for i >= 0 && lines[i].text == "" {
+		i--
+	}
+	if i >= 0 && labeledDialogRule.MatchString(lines[i].text) {
+		i--
+	}
 	for i >= 0 && (lines[i].text == "" || dialogBorder(lines[i].text) || isDialogHint(lines[i].text)) {
 		i--
 	}

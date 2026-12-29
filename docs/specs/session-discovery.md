@@ -240,7 +240,7 @@ For both providers, discovery reads the styled visible screen of each session wi
 
 A recognized open permission or confirmation menu overrides any live provider state with `waiting_for_input`, reason `awaiting_permission`, so Needs attention and `atc answer` reach a dialog raised by background work too. The menu must be in the active input region:
 
-- From the bottom of the screen, only blank rows, borders, and key hint rows (`esc to cancel`, `tab to amend`, `Press enter to confirm or esc to cancel`, `enter continue · esc back`) may follow the last choice. A transcript view, a composer, or its footer below the choices means the menu is not open.
+- From the bottom of the screen, only blank rows, borders (including a final horizontal rule labeled with the session name), and key hint rows (`esc to cancel`, `tab to amend`, `ctrl+x ctrl+k twice to stop background agents`, `Press enter to confirm or esc to cancel`, `enter continue · esc back`) may follow the last choice. A transcript view, a composer, or its footer below the choices means the menu is not open.
 - The choices are numbered rows that count down to `1.` without a gap, with at most one selection marker (`❯` or `›`). A wrapped choice continues on rows indented past its number. A marked row directly under a rule is Claude Code's framed input, not a choice.
 - A question stands within 12 rows above choice 1, with no prompt row between: `Do you want to …?` (Claude Code's `proceed`, `make this edit to <file>`, and `create <file>`), `Would you like to …?` (Codex's `run the following command` and `make the following edits`), `Allow …?`, or a folder trust question. A boxed dialog is read inside its side borders.
 
