@@ -163,7 +163,7 @@ func ValidateTrackerRef(kind, ref string) error {
 		return validateFilesRef(ref)
 	}
 	if validator := trackerValidator(kind); validator != nil {
-		if ref == "" {
+		if ref == "" && kind != TrackerLinear {
 			return errors.New("tracker_ref is required for an API tracker")
 		}
 		return validator(kind, ref, nil)
@@ -210,8 +210,11 @@ type TrackerConfig struct {
 	Columns  *TrackerColumns   `json:"columns,omitempty"`
 	// Root is the slug of the repository or folder a files tracker's reference is relative to; empty is the home
 	// repository (folders.md, "The files tracker").
-	Root    string `json:"root,omitempty"`
-	Project string `json:"project,omitempty"`
+	Root         string   `json:"root,omitempty"`
+	Project      string   `json:"project,omitempty"`
+	Scope        string   `json:"scope,omitempty"`
+	Projects     []string `json:"projects,omitempty"`
+	AssignedToMe bool     `json:"assigned_to_me,omitempty"`
 	// URL is the exact HTTPS API base, validated by each kind.
 	URL        string `json:"url,omitempty"`
 	Deployment string `json:"deployment,omitempty"`
@@ -238,6 +241,12 @@ func ParseTrackerConfig(kind string, raw json.RawMessage) (TrackerConfig, error)
 	}
 	if err := c.Validate(kind); err != nil {
 		return c, err
+	}
+	if kind == TrackerLinear {
+		c.Project = strings.ToLower(c.Project)
+		for i := range c.Projects {
+			c.Projects[i] = strings.ToLower(c.Projects[i])
+		}
 	}
 	if validator := trackerValidator(kind); validator != nil {
 		return c, validator(kind, "", raw)
@@ -307,6 +316,9 @@ func ValidateTracker(kind, ref string, raw json.RawMessage) (TrackerConfig, erro
 	if err != nil {
 		return c, err
 	}
+	if kind == TrackerLinear && ref == "" && c.Scope != "mine" && len(c.Projects) == 0 {
+		return c, errors.New("tracker_ref is required for Linear team scope")
+	}
 	if kind == TrackerFiles && c.TableLayout() && strings.ContainsAny(ref, "*?[") {
 		return c, errors.New("tracker_ref of the table layout names one file, not a glob")
 	}
@@ -335,17 +347,19 @@ type ChecklistEntry struct {
 
 // WorkItem is one item of a tracker, in the one shape every reader returns (work.md, "The work item").
 type WorkItem struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	State      string    `json:"state"`
-	StateLabel string    `json:"state_label"`
-	Ready      bool      `json:"ready"`
-	Head       *WorkHead `json:"head,omitempty"`
-	Priority   *int      `json:"priority,omitempty"`
-	Type       string    `json:"type,omitempty"`
-	Labels     []string  `json:"labels,omitempty"`
-	Assignee   string    `json:"assignee,omitempty"`
-	Parent     string    `json:"parent,omitempty"`
+	ID          string    `json:"id"`
+	ProjectID   string    `json:"project_id,omitempty"`
+	ProjectName string    `json:"project_name,omitempty"`
+	Title       string    `json:"title"`
+	State       string    `json:"state"`
+	StateLabel  string    `json:"state_label"`
+	Ready       bool      `json:"ready"`
+	Head        *WorkHead `json:"head,omitempty"`
+	Priority    *int      `json:"priority,omitempty"`
+	Type        string    `json:"type,omitempty"`
+	Labels      []string  `json:"labels,omitempty"`
+	Assignee    string    `json:"assignee,omitempty"`
+	Parent      string    `json:"parent,omitempty"`
 	// Kind is WorkKindOwner for an owner item, empty for every other item.
 	Kind      string   `json:"kind,omitempty"`
 	BlockedBy []string `json:"blocked_by,omitempty"`
@@ -392,6 +406,8 @@ func (w WorkItem) Validate() error {
 		return fmt.Errorf("item %s: priority is 0 to 4", w.ID)
 	case len(w.Labels) > MaxWorkLabels:
 		return fmt.Errorf("item %s: at most %d labels", w.ID, MaxWorkLabels)
+	case (w.ProjectID != "" && !linearProjectPattern.MatchString(w.ProjectID)) || len(w.ProjectName) > 128 || strings.ContainsAny(w.ProjectName, "\r\n") || (w.ProjectName != "" && w.ProjectID == ""):
+		return errors.New("an item project has a UUID and a name of at most 128 bytes on one line")
 	case len(w.Assignee) > MaxWorkAssignee:
 		return fmt.Errorf("item %s: assignee is too long", w.ID)
 	case len(w.BlockedBy) > MaxWorkBlockers:

@@ -374,6 +374,10 @@ func TestTheResourcesRouteAnswersFromTheRing(t *testing.T) {
 func TestTheMachineListRunsNoQueryForHealth(t *testing.T) {
 	r, c := newCountedRig(t)
 	r.join("beta")
+	p := r.newProject("example")
+	if _, err := r.st.UpdateProject(r.ctx(), p.ID, store.ProjectUpdate{CoordinatorMachineID: &r.machine.ID}, ownerLogin); err != nil {
+		t.Fatal(err)
+	}
 	listed := func() int {
 		t.Helper()
 		c.reset()

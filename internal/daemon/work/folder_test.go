@@ -84,3 +84,21 @@ func TestCheckFolder(t *testing.T) {
 		t.Errorf("the frame does not validate: %v", err)
 	}
 }
+
+func TestCheckFolderWithConfiguredWorktreeRoot(t *testing.T) {
+	home := t.TempDir()
+	root := filepath.Join(home, "trees")
+	target := filepath.Join(root, "demo")
+	if err := os.MkdirAll(target, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(home, "notes")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{target, link} {
+		if got := CheckFolder(dir, home, "linux", root); !strings.Contains(got.Refused, "worktree root") {
+			t.Fatalf("accepted configured root through %s: %+v", dir, got)
+		}
+	}
+}

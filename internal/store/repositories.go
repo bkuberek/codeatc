@@ -310,6 +310,17 @@ func (q *Queries) repositoryChanged(ctx context.Context, projectID string, data 
 // SetRepositoryCheckout sets the checkout path of a repository on a machine, bumps every machine and writes
 // project.updated with the checkout. The path must be absolute.
 func (q *Queries) SetRepositoryCheckout(ctx context.Context, repositoryID, machineID, path, by string) error {
+	machine, err := q.GetMachine(ctx, machineID)
+	if err != nil {
+		return err
+	}
+	root, err := q.MachineWorktreeRoot(ctx, machine)
+	if err != nil {
+		return err
+	}
+	if err := ValidateCheckoutPath(path, root); err != nil {
+		return err
+	}
 	if !strings.HasPrefix(path, "/") {
 		return invalid("checkout path %q is not absolute", path)
 	}

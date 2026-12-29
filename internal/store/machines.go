@@ -22,6 +22,7 @@ func ValidMachineName(name string) bool { return machineNameRE.MatchString(name)
 
 // Machine is one atcd installation.
 type Machine struct {
+	WorktreeRoot       *string         `db:"worktree_root"`
 	ID                 string          `db:"id"`
 	Name               string          `db:"name"`
 	CredentialDigest   *string         `db:"credential_digest"` // nil once revoked
@@ -50,7 +51,7 @@ type Machine struct {
 
 const machineCols = `id, name, credential_digest, credential_issued_at, epoch, protocol, labd_version, os, arch,
   manifest, last_report, reported_at, last_beat_at, reachable, capacity_available, allow_workers,
-  worker_cap, desired_rev, events_high_water, created_at, updated_at, revoked_at, home`
+  worker_cap, desired_rev, events_high_water, created_at, updated_at, revoked_at, home, worktree_root`
 
 // Revoked reports whether the machine was revoked.
 func (m Machine) Revoked() bool { return m.RevokedAt != nil }

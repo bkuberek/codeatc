@@ -21,6 +21,9 @@ type Error struct {
 }
 
 func (e *Error) Error() string {
+	if e.Code == "project_limit_exceeded" {
+		return "more than 100 Linear projects match; narrow with projects"
+	}
 	if e.Code == "rate_limited" {
 		return "Linear rate limited; retry after " + e.RetryAt.UTC().Format(time.RFC3339)
 	}
@@ -48,7 +51,7 @@ func (c *Client) Query(ctx context.Context, query string, vars map[string]any, o
 	if now.Before(c.retryAt) {
 		return &Error{Code: "rate_limited", RetryAt: c.retryAt}
 	}
-	if query != listQuery && query != detailQuery {
+	if query != listQuery && query != detailQuery && query != viewerQuery && query != projectsQuery {
 		return &Error{Code: "invalid"}
 	}
 	if c.Key == nil {

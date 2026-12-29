@@ -120,7 +120,8 @@ func telemetryOfDiscoveredSessions(t *testing.T, projectLate bool) {
 		}
 		// The registry is desired state: the store moves every machine to a new revision when a project or a
 		// checkout path changes, and the running atcd reads it again, with no restart and no bump by the test.
-		if err := s.console.st.SetRepositoryCheckout(ctx, *project.HomeRepositoryID, s.id, cwd+"/", ownerLogin); err != nil {
+		// Machine checkout paths are clean; the store does not normalize a trailing slash.
+		if err := s.console.st.SetRepositoryCheckout(ctx, *project.HomeRepositoryID, s.id, cwd, ownerLogin); err != nil {
 			t.Fatal(err)
 		}
 	}

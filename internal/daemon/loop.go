@@ -60,7 +60,8 @@ type linkLoop struct {
 	// wake carries a token when the machine woke from sleep.
 	wake <-chan struct{}
 
-	projects atomic.Pointer[[]protocol.ProjectRef]
+	projects     atomic.Pointer[[]protocol.ProjectRef]
+	worktreeRoot atomic.Pointer[desiredRoot]
 	// registry carries a token when a desired state changed the project registry, for the checkouts watcher.
 	registry chan struct{}
 	// cursor is the console's high-water mark as atcd knows it: every event up to it is confirmed.
@@ -489,6 +490,15 @@ func (e *epochRun) syncOnce() {
 		e.log.Warn("dropped an item of desired state that failed validation", "rev", clean.Rev, "reason", reason)
 	}
 	if !clean.Unchanged {
+		root := desiredRoot{}
+		if clean.WorktreeRoot != nil {
+			root = desiredRoot{root: *clean.WorktreeRoot, named: true}
+			if root.root != "" && (protocol.ValidateWorktreeRoot(root.root) != nil || root.root[0] != '/') {
+				e.log.Error("invalid worktree root in desired state")
+				return
+			}
+		}
+		e.worktreeRoot.Store(&root)
 		projects := clean.Projects
 		e.projects.Store(&projects)
 		select {
@@ -721,4 +731,11 @@ func isMarker(event protocol.Event) bool {
 	}
 	var minute protocol.UsageMinute
 	return json.Unmarshal(event.Data, &minute) == nil && minute.Dropped
+}
+
+// desiredRoot is the worktree root of the last desired state: named is false when the console sent none, as one that
+// predates configured roots does, and root is "" when the machine has none.
+type desiredRoot struct {
+	root  string
+	named bool
 }

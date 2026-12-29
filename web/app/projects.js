@@ -554,16 +554,20 @@
     var config = p.tracker_kind === 'linear' ? (p.tracker_config || {}) : {};
     var team = h('input', { 'aria-label': 'Linear team key', placeholder: 'ENG' });
     team.value = p.tracker_kind === 'linear' ? (p.tracker_ref || '') : '';
-    var project = h('input', { 'aria-label': 'Linear project UUID (optional)', placeholder: 'Blank: every issue in the team' });
+    var scope = h('select', { 'aria-label': 'Linear scope' }, h('option', {value:'',text:'Team'}), h('option', {value:'mine',text:'My projects (lead or member, across teams)'}));
+    scope.value = config.scope || '';
+    var projects = h('input', { 'aria-label': 'Linear project UUIDs', placeholder:'Comma-separated UUIDs (optional)' }); projects.value = (config.projects || []).join(', ');
+    var assigned = h('input', {type:'checkbox', id:'linear-assigned-to-me', 'aria-label':'Linear issues assigned to me'}); assigned.checked = !!config.assigned_to_me;
+    var project = h('input', { 'aria-label': 'Linear project UUID (optional)', placeholder: 'Optional single UUID (legacy filter)' });
     project.value = config.project || '';
     var tokenFile = h('input', { 'aria-label': 'Linear key file on tracker machine', placeholder: '/home/user/.config/atcd/trackers/linear.toml', class: 'mono' });
     tokenFile.value = config.token_file || '';
     return {
-      node: h('div', { class: 'tracker-linear' }, h('label', null, 'Team key', team), h('label', null, 'Project UUID (optional)', project),
+      node: h('div', { class: 'tracker-linear' }, h('label', null, 'Scope', scope), h('label', null, 'Team key (optional for My projects or project UUIDs)', team), h('label', null, 'Project UUIDs', projects), h('div', {class:'field check'}, assigned, h('label', {for:'linear-assigned-to-me', text:'Only issues assigned to me'})), h('label', null, 'Project UUID (optional)', project),
         h('label', null, 'Read-only key file on the tracker machine', tokenFile),
         h('p', { class: 'help', text: 'While you view Work, the tracker machine connects to api.linear.app. Create a Linear personal API key with only Read permission. Store it in a mode 0600 TOML file with kind, url, and token; credentials stay on that machine. Incoming blockers prevent readiness.' })),
       ref: function () { return team.value.trim(); },
-      config: function () { var out = { token_file: tokenFile.value.trim() }; if (project.value.trim()) out.project = project.value.trim(); if (config.url) out.url = config.url; return out; },
+      config: function () { var out = { token_file: tokenFile.value.trim() }; if (scope.value) out.scope = scope.value; if (projects.value.trim()) out.projects = projects.value.split(',').map(function(id){return id.trim();}).filter(Boolean); if (assigned.checked) out.assigned_to_me = true; if (project.value.trim()) out.project = project.value.trim(); if (config.url) out.url = config.url; return out; },
     };
   }
 
@@ -1266,7 +1270,7 @@
           ['Concurrent workers', p.max_workers], ['Subscription ceiling', p.subscription_ceiling_pct + '%'],
           ['Machines allowed', (p.allowed_machine_ids || []).map(function (mid) { return (ctx.machines.filter(function (m) { return m.id === mid; })[0] || {}).name || U.shortId(mid); }).join(', ')],
           ['Permission modes', 'Claude ' + p.claude_permission_mode + ' · Codex ' + p.codex_permission_mode],
-          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + p.tracker_ref : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : p.tracker_kind === 'jira' ? 'Jira · ' + p.tracker_ref : p.tracker_kind === 'gitlab' ? 'GitLab · ' + p.tracker_ref : 'None'],
+          ['Tracker', p.tracker_kind === 'beads' ? 'Beads · ' + (p.tracker_ref === '.beads' ? 'the checkout’s .beads' : p.tracker_ref) : p.tracker_kind === 'files' ? 'Task files · ' + p.tracker_ref : p.tracker_kind === 'github' ? 'GitHub · ' + p.tracker_ref : p.tracker_kind === 'linear' ? 'Linear · ' + ((p.tracker_config || {}).scope === 'mine' ? 'My projects' : p.tracker_ref || 'Selected projects') : p.tracker_kind === 'youtrack' ? 'YouTrack · ' + p.tracker_ref : p.tracker_kind === 'jira' ? 'Jira · ' + p.tracker_ref : p.tracker_kind === 'gitlab' ? 'GitLab · ' + p.tracker_ref : 'None'],
           ['Tracker machine', p.tracker_kind !== 'none' ? (p.tracker_machine || 'the default') : ''], ['Memory', p.memory_kind === 'engram' ? 'Engram · ' + p.memory_ref : 'None'],
         ]), UI.action('a', { class: 'btn small', href: '#/projects/' + encodeURIComponent(p.id) + '/settings', text: 'Edit', 'aria-label': 'Edit project settings' })));
         body.appendChild(UI.panel('History', UI.table([

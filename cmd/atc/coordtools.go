@@ -268,6 +268,9 @@ func launchText(r protocol.LabLaunchReply) string {
 	if !r.Created {
 		repeat = " (the console had this launch already)"
 	}
+	if r.WorktreePath != "" {
+		repeat += ", worktree " + r.WorktreePath
+	}
 	return fmt.Sprintf("launched lane:%s on %s, project %s, generation %d, state %s%s\n",
 		r.LaneID, r.Machine, r.Project, r.Generation, r.State, repeat)
 }

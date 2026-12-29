@@ -1,4 +1,5 @@
 [
+ {"type":"machine.worktree_root_changed","data":{"worktree_root":"~/worktrees"}},
   {"type": "join_grant.created", "data": {"machine_name": "beta", "expires_at": 1765693600000}},
   {"type": "join_grant.revoked", "data": {}},
   {"type": "machine.registered", "data": {"name": "beta", "os": "linux", "arch": "amd64", "labd_version": "0.1.0"}},

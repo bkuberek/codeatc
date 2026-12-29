@@ -152,6 +152,17 @@
   // sectors, {key, name, count}, and keyOf(item), the key of an item's sector.
   var RADAR_GROUPS = 7;
   function radarGroups(items) {
+    if ((items || []).some(function(it){return !!it.project_id;})) {
+      var projects = new Map();
+      (items || []).forEach(function(it){var key = it.project_id || '~none'; if (!projects.has(key)) projects.set(key, {key: 'project:' + key, name: it.project_name || it.project_id || 'No project', count: 0}); projects.get(key).count++;});
+      var ranked = Array.from(projects.values()).sort(function(a,b){return b.count - a.count || a.name.localeCompare(b.name);});
+      var selected = ranked.slice(0, RADAR_GROUPS);
+      var keys = new Set(selected.map(function(p){return p.key;}));
+      var rest = ranked.slice(RADAR_GROUPS);
+      var sectors = selected.sort(function(a,b){return a.name.localeCompare(b.name);});
+      if (rest.length) sectors.push({key: '~other', name: 'other projects (+' + rest.length + ')', count: rest.reduce(function(n,p){return n+p.count;},0)});
+      return {sectors: sectors, keyOf: function(it){var key = 'project:' + (it.project_id || '~none'); return keys.has(key) ? key : '~other';}};
+    }
     var counts = {};
     (items || []).forEach(function (it) { var g = (it.labels && it.labels[0]) || ''; counts[g] = (counts[g] || 0) + 1; });
     var named = Object.keys(counts).filter(function (k) { return k !== ''; })
@@ -219,6 +230,7 @@
   function showsReady(project) { return !!project && project.autonomy === 'manual'; }
 
   function laneKey(item) {
+    if (item.project_id) return 'project:' + item.project_id;
     var name = (item.assignee || '').trim();
     return name ? 'assigned:' + name : 'unassigned';
   }
@@ -230,11 +242,11 @@
       if (!groups.has(key)) groups.set(key, { key: key, name: name, items: [], counts: { in_progress: 0, in_review: 0, blocked: 0 } });
       return groups.get(key);
     }
-    add('unassigned', 'Unassigned');
-    (all || items || []).forEach(function (it) { add(laneKey(it), (it.assignee || '').trim() || 'Unassigned'); });
-    if (selected && !groups.has(selected)) add(selected, selected.replace(/^assigned:/, ''));
+    if (!(all || items || []).some(function(it){return !!it.project_id;})) add('unassigned', 'Unassigned');
+    (all || items || []).forEach(function (it) { add(laneKey(it), it.project_name || it.project_id || (it.assignee || '').trim() || 'Unassigned'); });
+    if (selected && !groups.has(selected)) add(selected, selected.replace(/^(assigned|project):/, ''));
     (items || []).forEach(function (it) {
-      var group = add(laneKey(it), (it.assignee || '').trim() || 'Unassigned');
+      var group = add(laneKey(it), it.project_name || it.project_id || (it.assignee || '').trim() || 'Unassigned');
       group.items.push(it);
       if (Object.prototype.hasOwnProperty.call(group.counts, it.state)) group.counts[it.state]++;
     });
@@ -537,7 +549,7 @@
 
     function filters(items) {
       var c = choices(items), laneItems = items.slice();
-      if (prefs.lane && prefs.lane !== 'unassigned') laneItems.push({ assignee: prefs.lane.replace(/^assigned:/, '') });
+      if (prefs.lane && prefs.lane !== 'unassigned' && !laneItems.some(function(it){return laneKey(it) === prefs.lane;})) laneItems.push(prefs.lane.indexOf('project:') === 0 ? {project_id: prefs.lane.slice(8)} : { assignee: prefs.lane.replace(/^assigned:/, '') });
       var laneOptions = lanes([], laneItems).map(function (g) { return [g.key, g.name]; });
       function sel(key, label, options) {
         var s = h('select', { 'aria-label': label, 'data-focus-key': 'work-' + key }, h('option', { value: '', text: label }),

@@ -188,11 +188,12 @@ func validCaller(epoch int64, from SendFrom) error {
 
 // LabLaunchReply says what the console did with a launch request.
 type LabLaunchReply struct {
-	MachineID string        `json:"machine_id,omitempty"`
-	Queued    bool          `json:"queued,omitempty"`
-	QueueID   string        `json:"queue_id,omitempty"`
-	Position  int           `json:"position,omitempty"`
-	Reasons   []LaunchBlock `json:"reasons,omitempty"`
+	WorktreePath string        `json:"worktree_path,omitempty"`
+	MachineID    string        `json:"machine_id,omitempty"`
+	Queued       bool          `json:"queued,omitempty"`
+	QueueID      string        `json:"queue_id,omitempty"`
+	Position     int           `json:"position,omitempty"`
+	Reasons      []LaunchBlock `json:"reasons,omitempty"`
 	// Status is launched or awaiting_approval.
 	Status     string `json:"status"`
 	LaunchID   string `json:"launch_id"`
