@@ -105,7 +105,8 @@ type Waiting struct {
 // yet: one not handed off yet, or one handed off (to `codex queue`, which delivers it when the current turn ends)
 // and not admitted yet.
 type WaitingMessage struct {
-	ID string `json:"id"`
+	Body string `json:"body,omitempty"`
+	ID   string `json:"id"`
 	// From is the sender as the message's first line names it (messaging.md, "What the recipient sees"), empty
 	// when atcd no longer knows it.
 	From string `json:"from,omitempty"`

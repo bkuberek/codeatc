@@ -24,6 +24,7 @@ func (d *Delivery) handedOff(ctx context.Context, p *pending, via string, info w
 	d.mu.Lock()
 	delete(d.pending, item.ID)
 	w := d.watchOf(item.ID, rec)
+	w.body = item.Body
 	w.from, w.kind, w.noticed = senderText(item.From, item.Schedule), item.Kind, p.noticed
 	d.watching[item.ID] = w
 	d.mu.Unlock()

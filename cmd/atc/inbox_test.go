@@ -11,7 +11,7 @@ import (
 
 func waitingSample() []localapi.WaitingMessage {
 	return []localapi.WaitingMessage{
-		{ID: "01JF4AAAA", From: "coordinator:demo (Claude Code on alpha)", Kind: protocol.MessageInstruction, HandedOff: true},
+		{ID: "01JF4AAAA", From: "coordinator:demo (Claude Code on alpha)", Kind: protocol.MessageInstruction, HandedOff: true, Body: "Merge the branch before pushing."},
 		{ID: "01JF4BBBB", From: "owner", Kind: protocol.MessageAnswer},
 	}
 }
@@ -25,7 +25,7 @@ func TestInboxListsCountsAndPrintsTheWaitingMessages(t *testing.T) {
 	}
 	for _, want := range []string{
 		"01JF4AAAA from coordinator:demo (Claude Code on alpha) · kind instruction (handed off: it arrives when the current turn ends)",
-		"01JF4BBBB from owner · kind answer\n",
+		"01JF4BBBB from owner · kind answer\n", "Merge the branch before pushing.",
 	} {
 		if !strings.Contains(stdout, want) {
 			t.Errorf("the list lacks %q:\n%s", want, stdout)
@@ -68,7 +68,7 @@ func TestInboxCodexHookNoticesEachMessageOnce(t *testing.T) {
 	}
 	text := out.HookSpecificOutput.AdditionalContext
 	for _, want := range []string{"[atc] 2 atc messages wait for this session: 01JF4AAAA from coordinator:demo", "01JF4BBBB from owner",
-		"only when the current turn ends", "end your turn"} {
+		"only when the current turn ends", "atc inbox"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the notice lacks %q: %s", want, text)
 		}
