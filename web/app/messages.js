@@ -341,7 +341,7 @@
     var list = h('div'), more = h('div', { class: 'btn-row' });
     var bar = h('div', { class: 'select-bar hidden', role: 'region', 'aria-label': 'Selected messages' });
     var title = h('h1', { text: 'Inbox' });
-    var loaded = [], next = '', revision = 0;
+    var loaded = [], next = '', reads = Sel.reads();
     var fresh = {}; // what was unread when this view first showed it
     var selected = {}; // the IDs of the selected messages
     // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
@@ -360,7 +360,7 @@
         h('button', { class: 'btn', type: 'button', text: 'Mark all read', onclick: function () { UI.run(API.markRead(null, true)).then(read).then(load); } }),
         h('button', { class: 'btn primary', type: 'button', text: 'New message', onclick: function () { composeDialog().then(function (r) { if (r) load(); }); } }))));
     // A new filter starts again at the first page; a refresh keeps every page loaded.
-    host.appendChild(filterBar(filter, function () { keepFilter(KEY, 'inbox', filter); loaded = []; load(); }));
+    host.appendChild(filterBar(filter, function () { keepFilter(KEY, 'inbox', filter); reads.reset(); loaded = []; load(); }));
     host.appendChild(list);
     host.appendChild(more);
     host.appendChild(bar);
@@ -437,25 +437,28 @@
 
     // load reads the inbox again, as many messages as the view has loaded (the older pages too), so a live refresh
     // neither shrinks the list to its first page nor drops what is selected on the pages after it.
+    // Reads run one at a time (LabSelection.reads), so a live refresh and "Older messages" never drop each other.
     function load() {
-      var request = ++revision;
-      return API.inbox(params('', Sel.refreshLimit(loaded.length, PAGE, MOST))).then(function (r) {
-        if (request !== revision) return;
-        loaded = r.messages || [];
-        next = r.next || '';
-        draw(r);
-        markShown();
-      }, function (e) { if (request !== revision) return; U.clear(list); list.appendChild(UI.errorBox(e)); });
+      return reads.refresh(function () {
+        return API.inbox(params('', Sel.refreshLimit(loaded.length, PAGE, MOST))).then(function (r) {
+          loaded = r.messages || [];
+          next = r.next || '';
+          draw(r);
+          markShown();
+        }, function (e) { U.clear(list); list.appendChild(UI.errorBox(e)); });
+      });
     }
     function loadMore() {
-      var request = ++revision;
-      return API.inbox(params(next)).then(function (r) {
-        if (request !== revision) return;
-        loaded = loaded.concat(r.messages || []);
-        next = r.next || '';
-        draw(r);
-        markShown();
-      }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
+      return reads.more(function (current) {
+        if (!next) return;
+        return API.inbox(params(next)).then(function (r) {
+          if (!current()) return;
+          loaded = loaded.concat(r.messages || []);
+          next = r.next || '';
+          draw(r);
+          markShown();
+        }, function (e) { UI.toast(UI.messageOf(e), 'error'); });
+      });
     }
     load();
     return Live.watch({ types: ['message.'], every: 30000 }, load);
