@@ -266,6 +266,10 @@ const initializingLock = "initializing"
 
 // ownedWorktreePath says whether path lies below the current worktree root, with links followed on both sides.
 func (h *Handler) ownedWorktreePath(path string) bool {
+	// Only a path that exists counts: a missing one cannot be checked for links that lead out of the root.
+	if _, err := os.Lstat(path); err != nil {
+		return false
+	}
 	root := protocol.WorktreeRoot(h.cfg.Home)
 	if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
 		if configured := provider.WorktreeRoot(); configured != "" {
