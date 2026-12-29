@@ -1021,7 +1021,14 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 		return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeRolesUnsupported,
 			"the atcd of %s cannot launch a session of the role %s: upgrade it, or choose another machine", target.Name, r.Slug)
 	}
+	permission, err := m.term.CheckPermission(ctx, req, target, p)
+	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	if err := m.term.CheckOptions(ctx, req.Options(), req.Provider, target, p, true); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	if err := terminal.RequirePermission(req.Provider, permission, target); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {

@@ -359,15 +359,9 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	case mode == protocol.ModeDirectory && req.Branch != "":
 		return protocol.LaunchItem{}, protocol.Invalid("a directory launch runs on the directory's own branch: name no branch")
 	}
-	permission := req.PermissionMode
-	if permission == "" {
-		permission = project.ClaudePermissionMode
-		if req.Provider == protocol.ProviderCodex {
-			permission = project.CodexPermissionMode
-		}
-	}
-	if !protocol.ValidPermissionMode(req.Provider, permission) {
-		return protocol.LaunchItem{}, protocol.Invalid("permission_mode %q is not one %s takes", permission, req.Provider)
+	permission, err := allowedPermission(req, folders.folder, project)
+	if err != nil {
+		return protocol.LaunchItem{}, err
 	}
 	issue, err := protocol.ResolveIssue(req.IssueRef, req.BeadsIssue)
 	if err != nil {
@@ -383,6 +377,11 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	if err := m.CheckOptions(ctx, req.Options(), req.Provider, machine, project, req.CoordinatorScope); err != nil {
 		var refused *protocol.Error
 		if !req.storeOnly || !errors.As(err, &refused) || (refused.Code() != protocol.CodeLaunchOptionsUnsupported && refused.Code() != protocol.CodeLaunchEffortUnsupported) {
+			return protocol.LaunchItem{}, err
+		}
+	}
+	if !req.storeOnly {
+		if err := RequirePermission(req.Provider, permission, machine); err != nil {
 			return protocol.LaunchItem{}, err
 		}
 	}

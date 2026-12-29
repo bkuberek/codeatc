@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -165,32 +166,39 @@ const maxPromptArgument = 8 << 10
 //
 // Codex 0.177.3 has no --full-auto: its `codex --help` lists --sandbox and --ask-for-approval, and the
 // mode that flag stood for, low-friction sandboxed automatic execution, is those two options set to
-// workspace-write and on-request.
+// workspace-write and never.
 var permissionFlags = map[string]map[string][]string{
 	protocol.ProviderClaude: {
 		"default":           nil,
+		"auto":              {"--permission-mode", "auto"},
+		"manual":            {"--permission-mode", "manual"},
+		"dontAsk":           {"--permission-mode", "dontAsk"},
 		"acceptEdits":       {"--permission-mode", "acceptEdits"},
 		"plan":              {"--permission-mode", "plan"},
 		"bypassPermissions": {"--permission-mode", "bypassPermissions"},
 	},
 	protocol.ProviderCodex: {
-		"default":   nil,
-		"full_auto": {"--sandbox", "workspace-write", "--ask-for-approval", "never"},
-		"bypass":    {"--dangerously-bypass-approvals-and-sandbox"},
+		"approve_for_me": {"--approve-for-me"},
+		"default":        nil,
+		"full_auto":      {"--sandbox", "workspace-write", "--ask-for-approval", "never"},
+		"bypass":         {"--dangerously-bypass-approvals-and-sandbox"},
 	},
 }
 
 // readOnlyFlags are the Codex permission flags of a launch in a folder the session may not write (folders.md, "Who
-// writes"): the sandbox reads everything and writes nothing. full_auto keeps its approval policy; default gains the
-// read-only sandbox; bypass has no sandbox to narrow, and the rule is the opening prompt's.
+// writes"): the sandbox reads everything and writes nothing. A mode that narrows (protocol.CodexNarrowsToReadOnly)
+// takes --sandbox read-only in place of its sandbox and keeps its approval policy, and default gains it; any other
+// keeps its flags, and the rule is the opening prompt's.
 func readOnlyFlags(mode string, flags []string) []string {
-	switch mode {
-	case "full_auto":
-		return []string{"--sandbox", "read-only", "--ask-for-approval", "never"}
-	case "default":
-		return []string{"--sandbox", "read-only"}
+	if !protocol.CodexNarrowsToReadOnly(mode) {
+		return flags
 	}
-	return flags
+	if i := slices.Index(flags, "--sandbox"); i >= 0 && i+1 < len(flags) {
+		narrowed := slices.Clone(flags)
+		narrowed[i+1] = "read-only"
+		return narrowed
+	}
+	return append([]string{"--sandbox", "read-only"}, flags...)
 }
 
 // claudeName is the name Claude Code shows for the session, and Remote Control uses: the name the launch gives, else
@@ -235,6 +243,10 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 		return nil, err
 	}
 	flags, ok := permissionFlags[item.Provider][item.PermissionMode]
+	if item.Provider == protocol.ProviderCodex && strings.Contains(item.PermissionMode, ":") && protocol.ValidPermissionMode(item.Provider, item.PermissionMode) {
+		sandbox, approval, _ := strings.Cut(item.PermissionMode, ":")
+		flags, ok = []string{"--sandbox", sandbox, "--ask-for-approval", approval}, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("permission mode %q is not allowed for %s", item.PermissionMode, item.Provider)
 	}

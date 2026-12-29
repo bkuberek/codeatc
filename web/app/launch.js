@@ -139,6 +139,36 @@
     if (menu) menu.addEventListener('change', function () { update(menu.value); });
   }
 
+  function permissionField(provider, value, name, providerName, label) {
+    value = value || '';
+    var mode = h('select', { name: name || 'permission_mode' });
+    var sandbox = h('select', { name: (name || 'permission_mode') + '_sandbox', 'aria-label': 'Codex sandbox' });
+    var approval = h('select', { name: (name || 'permission_mode') + '_approval', 'aria-label': 'Codex approval' });
+    var node = h('div', null, mode, sandbox, approval), current = provider;
+    [['read-only', 'Read only — no writes'], ['workspace-write', 'Workspace write — write in the workspace'], ['danger-full-access', 'Full access — no sandbox']].forEach(function (o) { sandbox.appendChild(h('option', { value: o[0], text: o[1] })); });
+    [['on-request', 'On request — model asks for approval'], ['never', 'Never — failures return to the model']].forEach(function (o) { approval.appendChild(h('option', { value: o[0], text: o[1] })); });
+    function follow(p) {
+      current = p;
+      U.clear(mode);
+      var choices = [['', 'The project’s default'], ['default', 'CLI default — use installed provider settings']];
+      if (name && name !== 'permission_mode') choices.shift();
+      choices = choices.concat(p === 'codex' ? [['full_auto', 'Full auto — workspace writes, never ask'], ['bypass', 'Bypass — no sandbox or approvals'], ['approve_for_me', 'Automatic review — reviewed approvals; cannot narrow to read only'], ['custom', 'Choose sandbox and approval']] : [['acceptEdits', 'Accept edits — approve file edits automatically'], ['auto', 'Auto — automatically review tool permissions'], ['manual', 'Manual — ask for tool permissions'], ['dontAsk', 'Don’t ask — deny tools needing approval'], ['plan', 'Plan — inspect and plan without edits'], ['bypassPermissions', 'Bypass — skip permission checks']]);
+      choices.forEach(function (o) { mode.appendChild(h('option', { value: o[0], text: o[1] })); });
+      var pair = value.split(':');
+      mode.value = pair.length === 2 && p === 'codex' ? 'custom' : value;
+      if (!mode.value) mode.value = '';
+      if (pair.length === 2) { sandbox.value = pair[0]; approval.value = pair[1]; }
+      visibility();
+    }
+    function visibility() { sandbox.hidden = approval.hidden = current !== 'codex' || mode.value !== 'custom'; }
+    mode.addEventListener('change', visibility);
+    follow(provider);
+    return { name: name || 'permission_mode', label: label || 'Permission mode', type: 'custom', value: value, node: node, labelFor: mode,
+      get: function () { return current === 'codex' && mode.value === 'custom' ? sandbox.value + ':' + approval.value : mode.value; },
+      mount: function (host) { if (providerName) followProvider(host, providerName, provider, follow); },
+    };
+  }
+
   function effortField(provider, value, name, providerName, label) {
     return { name: name || 'effort', label: label || 'Effort', type: 'select', value: value || '',
       options: [['', 'the CLI’s default']].concat(effortValues(provider, value).map(function (v) { return [v, v]; })),
@@ -241,9 +271,7 @@
           : { name: 'project', label: 'Project (slug)', required: true, value: current },
         { name: 'name', label: 'Session name', value: s.title || '', help: 'Blank: its handle.' },
         { name: 'model', label: 'Model', help: 'Blank: the CLI’s default, which keeps the conversation’s model.' },
-        { name: 'permission_mode', label: 'Permission mode', type: 'select', value: '', options: s.provider === 'codex'
-          ? [['', 'The project’s default'], ['default', 'default'], ['full_auto', 'full_auto'], ['bypass', 'bypass']]
-          : [['', 'The project’s default'], ['default', 'default'], ['acceptEdits', 'acceptEdits'], ['plan', 'plan'], ['bypassPermissions', 'bypassPermissions']] },
+        permissionField(s.provider, '', 'permission_mode'),
         { name: 'prompt', label: 'Prompt', type: 'textarea', rows: 4, help: 'Blank: none; the conversation holds its task.' },
         options,
       ],
@@ -313,5 +341,6 @@
   L.optionsSection = optionsSection;
   L.resumeHereDialog = resumeHereDialog;
   L.resumeLinks = resumeLinks;
+  L.permissionField = permissionField;
   root.LabLaunch = L;
 })(typeof window !== 'undefined' ? window : globalThis);

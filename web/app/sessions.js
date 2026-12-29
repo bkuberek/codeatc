@@ -6,11 +6,6 @@
   var h = U.h;
 
   var STATES = ['waiting_for_input', 'working', 'starting', 'pending', 'idle', 'ended'];
-  var PERMISSION_MODES = [
-    ['', 'The project’s default'], ['default', 'default'],
-    ['acceptEdits', 'Claude · acceptEdits'], ['plan', 'Claude · plan'], ['bypassPermissions', 'Claude · bypassPermissions'],
-    ['full_auto', 'Codex · full_auto'], ['bypass', 'Codex · bypass'],
-  ];
 
   function stored(key, fallback) {
     try { return Object.assign({}, fallback, JSON.parse(root.localStorage.getItem(key) || '{}')); } catch (e) { return fallback; }
@@ -90,7 +85,7 @@
       { name: 'issue_ref', label: 'Issue', value: prefill.issue_ref || '' },
       LL.modelField(prefill.provider || 'claude', prefill.model),
       LL.effortField(prefill.provider || 'claude', prefill.effort),
-      { name: 'permission_mode', label: 'Permission mode', type: 'select', value: prefill.permission_mode || '', options: withOption(PERMISSION_MODES, prefill.permission_mode, prefill.permission_mode), help: 'Claude and Codex take different modes; a wrong one fails the launch.' },
+      LL.permissionField(prefill.provider || 'claude', prefill.permission_mode || '', 'permission_mode', 'provider'),
       { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: prefill.prompt || '' },
       LL.optionsSection(prefill.provider, prefill),
       opts.role === false ? null : LL.queueSection(),
