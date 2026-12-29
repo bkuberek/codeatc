@@ -122,8 +122,9 @@ func (l *linkLoop) run(ctx context.Context) error {
 // (the tmux_renames item), `owner_override` (a launch item with owner_override while it reports no capacity) and `work`
 // (work relays, BEADS_ACTOR and atc progress), and `folders` (a launch's folders, the registry's folders and folder
 // relays), `files` (files relays), `roles` (a launch item whose role is a project role's slug) and `terminal_files`
-// (the file_deliveries item), `launch_effort` (the effort flag), and `provider_login` (providers and login relays),
-// in KnownFeatures order.
+// (the file_deliveries item), `launch_effort` (the effort flag), `provider_login` (providers and login relays),
+// `checkouts` (the report's checkouts and clone relays) and `all_permission_modes` (every provider permission mode), in
+// KnownFeatures order.
 func features() []string {
 	return []string{
 		protocol.FeatureHandles,
@@ -140,6 +141,7 @@ func features() []string {
 		protocol.FeatureLaunchEffort,
 		protocol.FeatureProviderLogin,
 		protocol.FeatureCheckouts,
+		protocol.FeatureAllPermissionModes,
 	}
 }
 

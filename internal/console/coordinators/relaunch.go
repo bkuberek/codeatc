@@ -106,8 +106,15 @@ func (m *Module) coordinatorRelaunch(ctx context.Context, c caller, in protocol.
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	permission, err := terminal.CheckRelaunchPermission(target, p)
+	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	opts := lastOptions(target)
 	if err := m.term.CheckOptions(ctx, opts, target.Provider, host, p, true); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	if err := terminal.RequirePermission(target.Provider, permission, host); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {

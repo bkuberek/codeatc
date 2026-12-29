@@ -21,14 +21,16 @@ import (
 const coordinateUsage = `usage:
   atc hosts [--json]                                          the machines, their state and subscription headroom
   atc launch --machine <m> --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
-             [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--mode worktree|checkout|directory] [--dir <path>]
+             [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--permission-mode <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
              [--role <slug> [--for-lane <session>]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
                                                               project's home repository, by default); --folder runs it
                                                               in a folder of the project, --folders gives it one,
                                                               --add-dir gives the CLI an extra directory, --codex-config
-                                                              an allowlisted Codex setting (project_root_markers=.git,go.mod);
+                                                              an allowlisted Codex setting (project_root_markers=.git,go.mod),
+                                                              --permission-mode the provider's permission mode (a
+                                                              coordinator's is the project's or a narrower one);
                                                               --role starts a session of an on-demand role instead, in
                                                               the role's home, on its machine and provider unless named,
                                                               Coordinator chooses roles select an eligible machine when omitted;
@@ -186,6 +188,7 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&req.Branch, "branch", "", "the worktree's branch")
 	flags.StringVar(&req.Name, "name", "", "the session's name, which Claude Code shows and Remote Control uses")
 	flags.StringVar(&req.Model, "model", "", "the model, when not the CLI's default")
+	flags.StringVar(&req.PermissionMode, "permission-mode", "", "provider permission mode: Claude default/acceptEdits/auto/manual/dontAsk/plan/bypassPermissions; Codex default/full_auto/bypass/approve_for_me or sandbox:approval (read-only/workspace-write/danger-full-access and on-request/never); a coordinator's equals or narrows the project's")
 	flags.StringVar(&req.Effort, "effort", "", "the effort, when not the CLI's default")
 	flags.StringVar(&req.Mode, "mode", "", "worktree, checkout or directory")
 	flags.StringVar(&req.Directory, "dir", "", "the working directory, an absolute path on the machine (implies -mode directory)")
