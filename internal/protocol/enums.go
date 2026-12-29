@@ -240,7 +240,7 @@ func ValidPermissionMode(provider, mode string) bool {
 	switch provider {
 	case ProviderClaude:
 		_, ok := claudePermissionRank[mode]
-		return ok
+		return ok || mode == claudePlanMode
 	case ProviderCodex:
 		_, ok := codexPermissionOf(mode)
 		return ok
@@ -266,9 +266,29 @@ func PermissionModeNeedsFeature(provider, mode string) bool {
 	return !slices.Contains(basicPermissionModes[provider], mode)
 }
 
-// claudePermissionRank orders Claude Code's permission modes from the narrowest (terminal.md, "Permission order").
-// default is the CLI's own default, manual.
-var claudePermissionRank = map[string]int{"plan": 0, "dontAsk": 1, "manual": 2, "default": 2, "acceptEdits": 3, "auto": 4, "bypassPermissions": 5}
+// claudePermissionRank orders Claude Code's permission modes from the narrowest (terminal.md, "Permission order"):
+// every mode but plan, which is within only itself, auto and bypassPermissions. default is the CLI's own default,
+// manual.
+var claudePermissionRank = map[string]int{"dontAsk": 0, "manual": 1, "default": 1, "acceptEdits": 2, "auto": 3, "bypassPermissions": 4}
+
+// claudePlanMode is the Claude mode that has no place in the rank: where auto mode is available, plan mode also runs
+// the commands the auto mode classifier approves, so it is wider than every mode below auto and narrower than none.
+const claudePlanMode = "plan"
+
+// claudeWithin says whether Claude's mode requested allows no more than the project's. plan is within itself, auto and
+// bypassPermissions, and nothing but plan is within plan.
+func claudeWithin(requested, project string) bool {
+	if requested == claudePlanMode || project == claudePlanMode {
+		if requested == project {
+			return true
+		}
+		p, ok := claudePermissionRank[project]
+		return requested == claudePlanMode && ok && p >= claudePermissionRank["auto"]
+	}
+	r, okRequested := claudePermissionRank[requested]
+	p, okProject := claudePermissionRank[project]
+	return okRequested && okProject && r <= p
+}
 
 // Codex's sandboxes and approval policies, each ranked from the narrowest (terminal.md, "Permission order"). Automatic
 // review (approve_for_me) ranks 1 among the approval policies, and bypass, which has neither, 3 in both.
@@ -332,16 +352,15 @@ func CodexWorkspaceWrite(mode string) bool {
 }
 
 // PermissionModeWithin says whether a launch with the permission mode requested allows no more than one with the
-// project's mode, for the provider (terminal.md, "Permission order"). A Codex mode is within another when neither its
-// sandbox nor its approval policy is wider, so of two pairs neither may be within the other. readFolder says the
+// project's mode, for the provider (terminal.md, "Permission order"). A Claude mode is within another when it ranks no
+// higher, except plan, which is within only plan, auto and bypassPermissions. A Codex mode is within another when
+// neither its sandbox nor its approval policy is wider, so of two pairs neither may be within the other. readFolder says the
 // launch runs in a folder it may not write: both modes are compared as atcd runs them there. A mode the provider does
 // not take is within nothing, and holds nothing.
 func PermissionModeWithin(provider, requested, project string, readFolder bool) bool {
 	switch provider {
 	case ProviderClaude:
-		r, okRequested := claudePermissionRank[requested]
-		p, okProject := claudePermissionRank[project]
-		return okRequested && okProject && r <= p
+		return claudeWithin(requested, project)
 	case ProviderCodex:
 		r, okRequested := codexPermissionOf(requested)
 		p, okProject := codexPermissionOf(project)

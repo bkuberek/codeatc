@@ -18,11 +18,12 @@ var (
 // outside a read folder and in one.
 func TestPermissionModeWithin(t *testing.T) {
 	claude := map[string][]string{
+		// plan is within only plan, auto and bypassPermissions, and nothing but plan is within plan.
 		"plan":              {"plan"},
-		"dontAsk":           {"plan", "dontAsk"},
-		"manual":            {"plan", "dontAsk", "manual", "default"},
-		"default":           {"plan", "dontAsk", "manual", "default"},
-		"acceptEdits":       {"plan", "dontAsk", "manual", "default", "acceptEdits"},
+		"dontAsk":           {"dontAsk"},
+		"manual":            {"dontAsk", "manual", "default"},
+		"default":           {"dontAsk", "manual", "default"},
+		"acceptEdits":       {"dontAsk", "manual", "default", "acceptEdits"},
 		"auto":              {"plan", "dontAsk", "manual", "default", "acceptEdits", "auto"},
 		"bypassPermissions": claudeModes,
 	}

@@ -72,14 +72,18 @@ func TestCoordinatorPermissionModeNarrowsOnly(t *testing.T) {
 		}
 	}
 
-	for _, mode := range []string{"bypassPermissions", "auto", "acceptEdits"} {
+	// plan also runs what the auto classifier approves, so it is no narrower than manual.
+	for _, mode := range []string{"bypassPermissions", "auto", "acceptEdits", "plan"} {
 		refuse("claude", mode, "", "manual")
 	}
-	for _, mode := range []string{"manual", "default", "dontAsk", "plan", ""} {
+	for _, mode := range []string{"manual", "default", "dontAsk", ""} {
 		accept("claude", mode, "")
 	}
 	r.setModes(map[string]any{"claude_permission_mode": "plan"})
 	refuse("claude", "dontAsk", "", "plan")
+	refuse("claude", "manual", "", "plan")
+	accept("claude", "plan", "")
+	r.setModes(map[string]any{"claude_permission_mode": "auto"})
 	accept("claude", "plan", "")
 
 	r.setModes(map[string]any{"codex_permission_mode": "default"})
