@@ -227,6 +227,12 @@ jobs:
           git check-ref-format "refs/heads/$base"
           git fetch origin "refs/heads/$base:refs/remotes/origin/$base"
           echo "STRESS_BASE=origin/$base" >> "$GITHUB_ENV"
+      - name: record directly changed tests for the ledger
+        run: go run ./scripts/changedtests -direct -base "$STRESS_BASE" > "$RUNNER_TEMP/stress-changed"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: stress-changed-attempt-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/stress-changed
       - id: plan
         run: |
           if [ -f "$RUNNER_TEMP/pr-body" ]; then STRESS_PR_BODY=$(cat "$RUNNER_TEMP/pr-body"); export STRESS_PR_BODY; fi
