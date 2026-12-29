@@ -49,6 +49,7 @@ var wantTables = []string{
 	"schedule_runs",
 	"schedules",
 	"schema_migrations",
+	"self_commands",
 	"session_generations",
 	"session_usage",
 	"sessions",

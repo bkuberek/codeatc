@@ -35,6 +35,17 @@ func QueueableBlock(code string) bool { return queueableBlock(code) }
 // PokeHub exercises a notification from daemon ingestion without a module wake.
 func PokeHub(m *Module) { m.hub.Poke() }
 
+// RestartSelfCommands creates a fresh module over the same dependencies, without
+// starting its loop, so tests can drive each tick across a module restart.
+func RestartSelfCommands(m *Module) *Module {
+	next := New(m.term)
+	next.st, next.log, next.hub, next.owner, next.now = m.st, m.log, m.hub, m.owner, m.now
+	return next
+}
+
+// TypeSelfCommands runs one tick of the durable self-command queue.
+func TypeSelfCommands(ctx context.Context, m *Module) { m.typeSelfCommands(ctx) }
+
 // SubmitQueueWithoutApproval exercises the transactional recheck independently
 // from the earlier autonomy read at the public route.
 func SubmitQueueWithoutApproval(ctx context.Context, m *Module, launch terminal.LaunchRequest, by store.Actor) (protocol.LabLaunchReply, error) {

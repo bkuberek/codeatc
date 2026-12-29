@@ -54,8 +54,6 @@ type Module struct {
 	failures map[string]launchVerdict
 	// failureReads counts the reads of launch failures, for the tests.
 	failureReads atomic.Int64
-	// selfCommands holds, for each coordinator lane, the command it asked for itself, typed once it is idle.
-	selfCommands map[string]selfCommand
 	// commandDue is each lane's pending command and its expiry (commandtimer.go), read from the store once at start
 	// (commandsLoaded); commandTimer fires at commandArmedAt, the earliest of them, through commandFire, and
 	// commandReads counts the module's reads of pending_commands, for the tests.
@@ -93,7 +91,7 @@ func WithRoleRandomSource(source func(int) int) Option {
 // New returns the module. It launches and stops sessions through the terminal module, which the console must list
 // too.
 func New(term *terminal.Module, opts ...Option) *Module {
-	m := &Module{term: term, tick: DefaultTick, wake: make(chan struct{}, 1), gaveUp: map[string]int{}, failures: map[string]launchVerdict{}, warned: map[string]string{}, selfCommands: map[string]selfCommand{},
+	m := &Module{term: term, tick: DefaultTick, wake: make(chan struct{}, 1), gaveUp: map[string]int{}, failures: map[string]launchVerdict{}, warned: map[string]string{},
 		commandDue: map[string]pendingDue{}, commandFire: make(chan struct{}, 1)}
 	for _, opt := range opts {
 		opt(m)

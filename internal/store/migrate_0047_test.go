@@ -17,8 +17,14 @@ func TestMigration0047RestoresManagedProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	split := len(migrations) - 1
-	if migrations[split].Version() != 47 {
+	split := -1
+	for i, migration := range migrations {
+		if migration.Version() == 47 {
+			split = i
+			break
+		}
+	}
+	if split < 0 {
 		t.Fatal("expected migration 47")
 	}
 	if err := s.MigrateWith(t.Context(), migrations[:split]); err != nil {
