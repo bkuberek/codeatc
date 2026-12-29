@@ -57,6 +57,13 @@ func (h *Handler) reap(ctx context.Context) {
 	h.reapShells(ctx)
 	h.flushExits(ctx)
 	entries := h.ledger.all()
+	for _, e := range entries {
+		if e.State == stateLive {
+			if err := h.rememberChildren(ctx, e); err != nil {
+				h.cfg.Logger.Warn("launch children could not be recorded", "lane", e.LaneID, "error", err)
+			}
+		}
+	}
 	watching := false
 	for _, e := range entries {
 		if e.State == stateLive || e.State == stateDead {

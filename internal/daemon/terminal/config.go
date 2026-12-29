@@ -15,6 +15,7 @@
 package terminal
 
 import (
+	"context"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -25,6 +26,14 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
+
+// Scopes manages dedicated pane scopes. Tests inject an implementation that
+// cannot operate on the host's systemd units.
+type Scopes interface {
+	Pane(int) string
+	Alive(string) bool
+	Stop(context.Context, string) error
+}
 
 // Launch is what a managed launch tells session discovery before the provider writes anything: the lane, the
 // process, and for Claude the session ID that was passed with --session-id. Its fields are those of
@@ -119,6 +128,7 @@ func (t Timing) withDefaults() Timing {
 
 // Config is everything the handler needs. The zero value is the production configuration of this machine.
 type Config struct {
+	Scopes Scopes
 	// Logger is where the handler logs. The default is slog's default logger.
 	Logger *slog.Logger
 	// SocketName is the managed tmux server's socket (`tmux -L <name>`). The default is tmux.ConsoleSocket,
@@ -157,6 +167,9 @@ type Config struct {
 }
 
 func (c Config) withDefaults() Config {
+	if c.Scopes == nil {
+		c.Scopes = systemScopes{}
+	}
 	if c.Logger == nil {
 		c.Logger = slog.Default()
 	}

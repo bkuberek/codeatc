@@ -58,6 +58,9 @@ func TestLaneEnvironmentFixtures(t *testing.T) {
 }
 
 func TestLaneEnvironmentDoesNotReadArgumentsOrSimilarNames(t *testing.T) {
+	if got := ParseLaneEnvironment("ATC_LANE_ID=alpha\x00ATC_GENERATION=2\x00OTHER_ATC_GENERATION=3\x00"); got.LaneID != "alpha" || got.Generation != "2" {
+		t.Fatal("launch generation was not retained exactly")
+	}
 	if got := ParseLaneEnvironment("OTHER_ATC_LANE_ID=ignored\x00ATC_LANE_ID_SUFFIX=ignored\x00PROMPT=ATC_PROJECT=ignored\x00"); got != (LaneEnvironment{}) {
 		t.Fatal("a non-allowlisted entry was retained")
 	}

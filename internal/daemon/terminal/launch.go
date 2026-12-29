@@ -402,6 +402,7 @@ func (h *Handler) entryFor(item protocol.LaunchItem, ws workspace, facts paneInf
 		Project: item.Project.Slug, ProjectID: item.Project.ID, PID: facts.pid, ProcessStartedAt: facts.startedAt,
 		StartedAt: h.cfg.Now().UnixMilli(), CWD: ws.dir, TmuxSocket: facts.socket, TmuxTarget: facts.target,
 		CLIVersion: cliVersion, State: stateLive, Checkout: ws.checkout,
+		Scope: h.cfg.Scopes.Pane(facts.pid),
 	}
 	if ws.worktreePath != "" {
 		e.WorktreePath, e.Branch, e.Worktree = ws.worktreePath, ws.branch, worktreePresent

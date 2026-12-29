@@ -504,6 +504,10 @@ All viewers of one session and generation share one `pane` relay; the console cl
 
 ## Stop
 
+A managed stop also ends the launch's children, including helpers that detached from its terminal. On Linux, record the pane's dedicated `tmux-spawn-*.scope` from its cgroup at launch and stop that scope after the provider's graceful window. Never stop a shared service, the daemon's own scope, or the tmux server's scope. Scope resolution uses the recorded pane PID, never the caller's PID. Tests inject scope operations or use only dedicated scopes they created. Without a dedicated scope, retain descendants by PID and start time and recheck that identity before signaling; an observed stop still signals only its provider. Child cleanup finishes before reporting the stop or removing a worktree.
+
+After grace, also collect the current user's processes that started no earlier than the launch and carry its exact `ATC_LANE_ID` and `ATC_GENERATION`. Read these fields through the existing local, ownership-checked environment reader; retain no other environment values. Use the launch generation from the ledger, since a conversation reset can advance the lane's generation. This catches reparented children on macOS and Linux without a dedicated scope. Without a dedicated scope, including on macOS, a child that both escapes recorded ancestry and scrubs its inherited markers can escape cleanup. Never infer ownership from a process name or working directory. A missing or dead pane still triggers cleanup from the persisted launch record; a live foreign pane refuses cleanup as before.
+
 Stopping ends the provider process. What else it removes depends on whether the console launched the session.
 
 Managed session, `mode: "graceful"`:

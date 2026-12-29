@@ -389,7 +389,8 @@ func (e *Engine) codexInfo(ctx context.Context, p proc.Proc) *procInfo {
 		info.flags = append([]string{}, flags...)
 	}
 	info.exe = p.Exe
-	info.daemon = slices.Contains(info.flags, "--listen") || (info.exe != "" && strings.HasPrefix(info.exe, e.paths.codexDaemon+"/"))
+	info.daemon = slices.Contains(info.flags, "--listen") || slices.Contains(info.flags, "app-server") ||
+		slices.Contains(info.flags, "pid-update-loop") || (info.exe != "" && strings.HasPrefix(info.exe, e.paths.codexDaemon+"/"))
 	if !info.daemon && !slices.Contains(info.flags, "--no-daemon") && info.cwd == "" &&
 		(info.cwdTried.IsZero() || e.now.Sub(info.cwdTried) >= e.iv.Reconcile) {
 		info.cwdTried = e.now

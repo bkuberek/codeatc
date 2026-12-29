@@ -77,6 +77,19 @@ func fakeCLI(name string, args []string) int {
 	}
 
 	mode := os.Getenv(fakeModeEnv)
+	if mode == "daemon-child" {
+		exe, err := os.Executable()
+		if err != nil {
+			return 1
+		}
+		cmd := exec.Command(exe)
+		cmd.Env = append(os.Environ(), fakeModeEnv+"=stubborn", fakeRecordEnv+"="+os.Getenv(fakeRecordEnv)+".child")
+		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+		if err := cmd.Start(); err != nil {
+			return 1
+		}
+		go func() { _ = cmd.Wait() }()
+	}
 	if mode == "nested-codex" && name == "codex" {
 		exe, err := os.Executable()
 		if err != nil {

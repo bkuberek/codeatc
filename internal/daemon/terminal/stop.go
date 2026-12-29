@@ -81,6 +81,20 @@ func (h *Handler) stop(item protocol.StopItem) {
 // process atcd started, wait. The session is addressed by its ID from there on, so a rename during the wait of up to
 // 12 seconds does not read as a session that is gone.
 func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stopResult, error) {
+	began := time.Now()
+	result, err := h.stopManagedProcess(ctx, item)
+	if err != nil || result.foreign {
+		return result, err
+	}
+	if e, ok := h.ledger.get(item.LaneID); ok {
+		if err := h.stopChildren(ctx, e, item.Mode, began); err != nil {
+			return stopResult{}, err
+		}
+	}
+	return result, nil
+}
+
+func (h *Handler) stopManagedProcess(ctx context.Context, item protocol.StopItem) (stopResult, error) {
 	if h.tmuxMissing() {
 		return stopResult{endReason: protocol.EndExited}, nil
 	}
@@ -116,6 +130,11 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 	}
 	if !h.idleStopAllowed(item) {
 		return stopResult{}, errIdleStopChanged
+	}
+	if e, ok := h.ledger.get(item.LaneID); ok {
+		if err := h.rememberChildren(ctx, e); err != nil {
+			return stopResult{}, err
+		}
 	}
 	initiated := false
 	send := func(signal syscall.Signal) error {
