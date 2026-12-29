@@ -558,3 +558,12 @@ test('the scope keeps its lines in a hierarchy, with the rim, the 30° ticks and
     assert.ok(a.width > b.width && a.length > b.length && a.alpha > b.alpha, 'ticks at ' + a.every + '° outweigh those at ' + b.every + '°');
   }
 });
+
+test('Items signatures follow displayed content and ignore placement and callbacks', () => {
+  const b = { id: 'one', label: 'alpha', title: 'Task', progress: { done: 1, total: 4 }, marks: ['red'], markLabels: ['Codex'] };
+  const sig = R.itemSignature(b);
+  assert.equal(R.itemSignature({ ...b, angle: 20, r: () => 0.5, card: () => {} }), sig);
+  for (const patch of [{ label: 'beta' }, { title: 'Changed' }, { progress: { done: 2, total: 4 } }, { marks: ['blue'] }, { markLabels: ['Claude Code'] }]) {
+    assert.notEqual(R.itemSignature({ ...b, ...patch }), sig);
+  }
+});

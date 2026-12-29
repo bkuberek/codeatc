@@ -312,7 +312,7 @@
         h('dt', { text: 'Provider' }), h('dd', null, UI.providerBadge(s.provider, s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider)),
         c ? h('dt', { text: 'Tokens' }) : null, c ? h('dd', { text: c.tip + ' (' + c.pct + '%)' }) : null,
         s.state !== 'ended' && U.runningFor(s, now) ? h('dt', { text: 'Running' }) : null,
-        s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { text: U.runningFor(s, now) }) : null));
+        s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { class: 'radar-relative-time', text: U.runningFor(s, now) }) : null));
   }
 
   function radarActions(session) {
@@ -364,6 +364,7 @@
         sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), workers, st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
+        actionKey: JSON.stringify([s.lane_id, s.generation, s.pane_id]),
         card: function () { return radarCard(s, ctx); },
         actions: function () { return radarActions(s); },
       });
