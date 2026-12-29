@@ -33,21 +33,26 @@ const (
 // machine rebooted, to clean its worktree up, and to report an end nobody asked for. It holds no secret: the
 // environment of a launch is never kept, and the pane's lines of an exit report are redacted before they are written.
 type entry struct {
-	KeepWorktree     bool   `json:"keep_worktree,omitempty"`
-	LaneID           string `json:"lane_id"`
-	LaunchID         string `json:"launch_id"`
-	Generation       int    `json:"generation"`
-	Provider         string `json:"provider"`
-	Project          string `json:"project,omitempty"`
-	ProjectID        string `json:"project_id,omitempty"`
-	PID              int    `json:"pid"`
-	ProcessStartedAt int64  `json:"process_started_at"`
-	StartedAt        int64  `json:"started_at"`
-	CWD              string `json:"cwd"`
-	TmuxSocket       string `json:"tmux_socket,omitempty"`
-	TmuxTarget       string `json:"tmux_target,omitempty"`
-	CLIVersion       string `json:"cli_version,omitempty"`
-	State            string `json:"state"`
+	Scope            string                `json:"scope,omitempty"`
+	Children         []protocol.ProcessKey `json:"children,omitempty"`
+	KeepWorktree     bool                  `json:"keep_worktree,omitempty"`
+	LaneID           string                `json:"lane_id"`
+	LaunchID         string                `json:"launch_id"`
+	Generation       int                   `json:"generation"`
+	Provider         string                `json:"provider"`
+	Project          string                `json:"project,omitempty"`
+	ProjectID        string                `json:"project_id,omitempty"`
+	PID              int                   `json:"pid"`
+	ProcessStartedAt int64                 `json:"process_started_at"`
+	StartedAt        int64                 `json:"started_at"`
+	CWD              string                `json:"cwd"`
+	TmuxSocket       string                `json:"tmux_socket,omitempty"`
+	TmuxTarget       string                `json:"tmux_target,omitempty"`
+	CLIVersion       string                `json:"cli_version,omitempty"`
+	State            string                `json:"state"`
+	// CleanupPending says a stop signaled the launch and its child cleanup has not succeeded yet: upkeep holds the
+	// exit report and the worktree until a retry succeeds (terminal.md, "Stop").
+	CleanupPending bool `json:"cleanup_pending,omitempty"`
 	// DeadAt is when atcd saw the pane dead, in epoch milliseconds.
 	DeadAt int64 `json:"dead_at,omitempty"`
 	// Checkout, WorktreePath and Branch say where the worktree came from. Worktree is "present" until a cleanup
@@ -184,6 +189,7 @@ func (l *ledger) get(laneID string) (entry, bool) {
 // clone copies an entry with the exit report it holds, so a copy shares nothing with the ledger.
 func (e *entry) clone() entry {
 	out := *e
+	out.Children = slices.Clone(e.Children)
 	if e.PendingExit != nil {
 		pending := *e.PendingExit
 		out.PendingExit = &pending
@@ -201,6 +207,17 @@ func (l *ledger) update(laneID string, change func(*entry)) (bool, error) {
 	}
 	change(e)
 	return true, l.save()
+}
+
+// modify changes a lane's entry and writes launches.json only when change reports that it changed something.
+func (l *ledger) modify(laneID string, change func(*entry) bool) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	e, ok := l.entries[laneID]
+	if !ok || !change(e) {
+		return nil
+	}
+	return l.save()
 }
 
 // retire changes a lane's entry only while it is the live entry of the launch: it reports false, and changes nothing,

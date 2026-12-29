@@ -336,6 +336,7 @@ func (b *syncBuffer) String() string {
 
 // rigOptions adjust a rig before its handler starts.
 type rigOptions struct {
+	scopes terminal.Scopes
 	procs  proc.Source
 	timing terminal.Timing
 	noTmux bool
@@ -347,7 +348,7 @@ type rigOptions struct {
 func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 	t.Helper()
 	requireTools(t)
-	o := rigOptions{procs: proc.System()}
+	o := rigOptions{procs: proc.System(), scopes: tmuxtest.NoScopes{}}
 	for _, opt := range opts {
 		opt(&o)
 	}
@@ -397,7 +398,7 @@ func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 	timing := o.timing
 	cfg := terminal.Config{
 		Logger: r.host.log, SocketName: r.socket, Discovery: r.discovery, Home: r.home, CodexHome: r.codexHome,
-		EnvFile: r.envFile, Timing: timing, Procs: o.procs,
+		EnvFile: r.envFile, Timing: timing, Procs: o.procs, Scopes: o.scopes,
 		Prober: &daemon.Prober{Dirs: []string{r.bin}, Timeout: 10 * time.Second},
 		// The environment a launch copies its base from: a home of the test's own, and nothing of the person running it.
 		Environ: func() []string { return []string{"HOME=" + r.home, "USER=tester", "LOGNAME=tester", "SHELL=/bin/sh"} },

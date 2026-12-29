@@ -402,6 +402,7 @@ func (h *Handler) entryFor(item protocol.LaunchItem, ws workspace, facts paneInf
 		Project: item.Project.Slug, ProjectID: item.Project.ID, PID: facts.pid, ProcessStartedAt: facts.startedAt,
 		StartedAt: h.cfg.Now().UnixMilli(), CWD: ws.dir, TmuxSocket: facts.socket, TmuxTarget: facts.target,
 		CLIVersion: cliVersion, State: stateLive, Checkout: ws.checkout,
+		Scope: h.cfg.Scopes.Pane(facts.pid),
 	}
 	if ws.worktreePath != "" {
 		e.WorktreePath, e.Branch, e.Worktree = ws.worktreePath, ws.branch, worktreePresent
@@ -486,6 +487,10 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 		failed.ScreenTail = exitTail(tail)
 	}
 	e := h.entryFor(item, ws, facts, cliVersion)
+	if old, ok := h.ledger.get(item.LaneID); ok && old.LaunchID == item.LaunchID {
+		// A stop during the watch recorded the scope, the children and a pending cleanup: they outlive the pane.
+		e.Scope, e.Children, e.CleanupPending = old.Scope, old.Children, old.CleanupPending
+	}
 	e.State, e.DeadAt = stateDead, h.cfg.Now().UnixMilli()
 	if err := h.ledger.put(e); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
@@ -494,7 +499,10 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 		h.markApplied(launchKey(item.LaunchID), "failed:"+protocol.LaunchExitedAtStart)
 	}
 	h.cfg.Logger.Warn("the CLI exited at start", "lane", item.LaneID, "provider", item.Provider)
-	h.cleanWorktree(ctx, item.LaneID)
+	// A child cleanup a failed stop left pending holds the worktree; the upkeep retries it (terminal.md, "Stop").
+	if h.finishCleanup(ctx, e) {
+		h.cleanWorktree(ctx, item.LaneID)
+	}
 }
 
 // failLaunch reports a launch that failed before it had a process, and records the outcome.

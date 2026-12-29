@@ -524,6 +524,7 @@ func (m *machine) start(timing dterm.Timing) {
 	}
 
 	m.handler = dterm.New(dterm.Config{
+		Scopes:     tmuxtest.NoScopes{},
 		SocketName: m.socket, Home: m.home, EnvFile: envFile, CodexHome: filepath.Join(m.home, ".codex"), Timing: timing,
 		Prober:  &daemon.Prober{Dirs: []string{m.bin}, Timeout: 10 * time.Second},
 		Environ: func() []string { return []string{"HOME=" + m.home, "USER=tester", "LOGNAME=tester", "SHELL=/bin/sh"} },

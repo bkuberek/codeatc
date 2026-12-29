@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
@@ -59,6 +60,8 @@ type Handler struct {
 	// worktreeMu serializes worktree removals: the end of a session, the daily sweep and the owner's request can
 	// ask for the same one.
 	worktreeMu sync.Mutex
+	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
+	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.
 	// Only the upkeep's goroutine touches it.
 	exitFailing map[string]bool
