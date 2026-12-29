@@ -45,10 +45,10 @@ func TestClaudeMetadataIsReadUnderTheAgentsConfigDir(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Repeat("ab", 32)
-	if sub := readClaudeSubscription(home, nil, secret); sub.SubscriptionKey != "" {
+	if sub := readClaudeFile(home, nil, secret).subscription; sub.SubscriptionKey != "" {
 		t.Fatal("the default root holds no sign-in, but one was detected")
 	}
-	sub := readClaudeSubscription(home, []string{"CLAUDE_CONFIG_DIR=" + root}, secret)
+	sub := readClaudeFile(home, []string{"CLAUDE_CONFIG_DIR=" + root}, secret).subscription
 	if sub.SubscriptionKey == "" || sub.PlanType != "pro" {
 		t.Fatal("the agents' root was not read")
 	}
@@ -64,7 +64,8 @@ func TestClaudeMetadataStaysLocalAndCodexNeedsTheReadingAccount(t *testing.T) {
 		t.Fatal(err)
 	}
 	secret := strings.Repeat("ab", 32)
-	sub := readClaudeSubscription(home, nil, secret)
+	file := readClaudeFile(home, nil, secret)
+	sub := file.subscription
 	if sub.SubscriptionKey == "" || sub.PlanType != "max" {
 		t.Fatal("metadata was not detected")
 	}
