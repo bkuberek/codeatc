@@ -464,6 +464,8 @@ Attach tests wait for tmux to report that the client accepted its prefix key bef
 
 ## Pane view
 
+Discovery also reads the visible pane through its read-only observer for the [visible prompt fallback](./session-discovery.md#visible-prompt-fallback). A recognized confirmation dialog reports `waiting_for_input` with `awaiting_permission` even while provider records indicate work, including a dialog raised by a background task. `atc answer` reaches it through the existing answer route and project authorization checks. A stable idle prompt can correct a missed turn-end event after the discovery debounce; a busy indicator prevents that correction.
+
 The pane view shows a session's screen without a terminal client, for a phone or a dashboard tile. Its routes, shapes and limits are RopeShift's `internal/api/pane.go`, with the lane ID as the path parameter.
 
 | Route | Answer |

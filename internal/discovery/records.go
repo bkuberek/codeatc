@@ -70,6 +70,7 @@ type record struct {
 	stateUnknown bool
 	// derived says a source has decided the state at least once, so starting is no longer the default.
 	derived bool
+	screen  screenObservation
 
 	activity time.Time
 	cpuBase  time.Duration
@@ -417,6 +418,7 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 		}
 	}
 	e.updateBinding(r, s)
+	s.State = e.screenState(ctx, r, s)
 	e.updateState(r, s)
 	e.updateActivity(r, s)
 	e.markWorking(r)

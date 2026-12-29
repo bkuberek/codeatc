@@ -21,7 +21,7 @@ The discovery code lives in these packages of the `atc-tower` repository.
 
 ```text
 internal/discovery/proc/         process table: ps_darwin.go and openfiles_darwin.go (ps, lsof); procfs.go and proc_linux.go (/proc, read from a root so a test can use a tree of its own); parse.go (ps, lsof and fixture text); static.go (a source of fixed data)
-internal/discovery/tmux/         tmux.go: socket enumeration and list-panes, through the restricted Observer of internal/tmux
+internal/discovery/tmux/         tmux.go: socket enumeration, list-panes, and visible screen capture through the restricted Observer of internal/tmux
 internal/discovery/claude/       registry.go (sessions/<pid>.json), transcript.go (projects/**/*.jsonl)
 internal/discovery/codex/        locks.go, rollout.go, index.go (session_index.jsonl)
 internal/discovery/merge/        merge.go (join algorithm), state.go (state machine)
@@ -136,6 +136,7 @@ Codex 0.177.3 writes no rollout record while it waits for an approval (spike S2,
 | Holder of a lock file | One `lsof -w -p <codex pids> -Fpn` call; the files under `thread-writer-locks/` are the answer. (`lsof -t` names no file, and a file argument per lock would grow with the number of threads ever written.) Both systems name an open file by its real path, so the directory is matched by its real path as well as by the name it is given: a home on another volume, or a `~/.codex` that is a symbolic link, still finds its holders | Scan `/proc/<pid>/fd` of Codex processes only |
 | CPU time | `ps -o time= -p <pids>` | `/proc/<pid>/stat` fields 14 and 15 |
 | tmux panes | `tmux -S <socket> list-panes -a -F '#{pane_pid}\t#{session_name}\t#{window_id}\t#{pane_id}\t#{pane_tty}\t#{@lab_lane}'` | Same |
+| Visible screen of a verified session pane | `tmux -S <socket> capture-pane -p -e -t <pane-id>`; styled prompt, busy indicator, and confirmation menu structure only | Same |
 
 Spike S2 checked these on Linux (Ubuntu, Linux 7.0, Claude Code 2.1.346, Codex 0.172.0, tmux 3.6):
 
@@ -211,7 +212,7 @@ When no source yields a state, the session keeps its last state and gets the war
 
 ### Claude Code derivation
 
-`atcd` applies these rules in order, and the first match wins.
+`atcd` applies these rules in order, and the first match wins, before the visible prompt fallback below.
 
 1. The process key is gone: `ended`.
 2. The registry `status` is valid: `busy` is `working`, `shell` is `working` unless the main conversation has finished its turn, and `idle` is `idle`. A `shell` after the turn finished (by rule 3 below) is a background shell that outlived the turn, and the session waits at its prompt: it is `idle` with the reason `turn_finished`, dated by the transcript's last record, with `state_source` `transcript`. A Bash command of the turn leaves its `tool_use` as the newest record, so it stays `working`. `waiting` is `waiting_for_input` only when `waitingFor` names a person's decision and the main conversation has not finished its turn: `permission prompt` gives the reason `awaiting_permission`, and `input needed` gives `awaiting_input`. The turn has finished when the transcript tail would say `idle` by rule 3 (the newest `user` or `assistant` record is an `assistant` record with `stop_reason` `end_turn` or `stop_sequence`); a prompt of the main conversation leaves its `tool_use` as the newest record. Otherwise `waiting` is `working` with the reason `turn_started`: the prompt belongs to background work (a background agent or task) while the main prompt is free, which is how `busy` is read in the same case. A `waitingFor` that is absent or another value is also `working`, with the warning `unknown_status`, so a value a new version adds shows up.
@@ -224,7 +225,7 @@ When no source yields a state, the session keeps its last state and gets the war
 1. The owner process is gone, or a daemon thread is dormant: `ended`.
 2. An approval or input request event after the last `task_started`, with no later resolution: `waiting_for_input`. The request events are the `event_msg` types `exec_approval_request`, `apply_patch_approval_request` and `request_permissions` (reason `awaiting_permission`), and `request_user_input` and `elicitation_request` (reason `awaiting_input`), the names of earlier Codex releases. Any later `event_msg` other than `token_count`, `thread_settings_applied`, and reasoning, and any response tool call or assistant commentary, resolves the request. Reasoning preserves an open request. Codex 0.177.3 and 0.172.0 write no such event (spike S2), so this rule never fires for them; a Codex session waiting for approval shows as `working`. The case `waiting-request` is synthetic.
 3. `task_started`, a `turn_context` for a new turn, assistant reasoning, an assistant commentary message, or a `response_item` tool call (`function_call` or `custom_tool_call`) establishes `working`. This activity can reopen a turn after `task_complete`, including when an incoming message is handed off without another `task_started`. `event_msg` `item_started` or `item_completed` with `item.type` `CommandExecution`, `McpToolCall`, `Reasoning`, or an `AgentMessage` whose phase is `commentary` is also work evidence; a completed item needs a turn ID to establish new work. A tool returning, a commentary message completing, token usage, settings, and queued user messages do not finish a turn. Work stays `working` for as long as a foreground tool call runs, without a timeout to idle.
-4. Only `task_complete` or `turn_aborted` establishes `idle`. When both the current turn and a completion carry `turn_id`, a completion for another turn cannot finish the current one. A repeated context or an item carrying the completed turn ID does not reopen it. A final assistant message alone is not a turn completion, and tool outputs or usage arriving after completion do not reopen the turn: a detached command can outlive an idle agent.
+4. In the rollout, only `task_complete` or `turn_aborted` establishes `idle`. When both the current turn and a completion carry `turn_id`, a completion for another turn cannot finish the current one. A repeated context or an item carrying the completed turn ID does not reopen it. A final assistant message alone is not a turn completion, and tool outputs or usage arriving after completion do not reopen the turn: a detached command can outlive an idle agent. The visible prompt fallback below can correct a missing completion without changing these rollout rules.
 5. A rollout with no turn-state evidence yields no derived state; a newly discovered session stays `starting`. The existence of a rollout is not evidence that a turn finished.
 
 Mid-turn auto-compaction can write `compacted`, `world_state`, a `turn_context` with the same turn ID, `thread_settings_applied`, and token usage before tool calls continue, without another `task_started`. None of these records finishes the turn. `item_completed` and `token_usage_record` within that running turn preserve `working`; a tool item completing is not the agent turn completing.
@@ -232,6 +233,14 @@ Mid-turn auto-compaction can write `compacted`, `world_state`, a `turn_context` 
 The initial read is bounded to the rollout tail, so a long active turn can have its `task_started` outside that window. The remaining turn context, reasoning, or tool calls must establish work without requiring the missing start.
 
 Discovery folds these records in file order and dates transitions by the record that establishes the state. It reads only the structural fields needed for state (`type`, `role`, `phase`, `turn_id`, and the item type), never message text, tool arguments, or tool output. A synthetic replay derived from the recorded Codex rollout structure covers missing starts, overlapping completion events, and long tool calls; a fake Codex process holding a writer lock in real tmux exercises incremental tailing and discovery restart.
+
+### Visible prompt fallback
+
+For both providers, discovery reads the styled visible screen of each session with a verified tmux pane every five seconds, through the read-only observer. A recognized open permission or confirmation menu overrides any live provider state with `waiting_for_input`, reason `awaiting_permission`, so Needs attention and `atc answer` reach a dialog raised by background work too. Recognition requires a dialog question and numbered choices in the active input region; quoted conversation, a bare prompt, or a busy spinner alone is not a dialog.
+
+When the provider says `working` but a recognized idle composer with its idle footer and no busy indicator remains visible for at least 30 seconds across consecutive successful captures, discovery reports `idle`, reason `idle_by_screen`. A final assistant message alone still does not complete a turn. A new main transcript or rollout record, a registry update, or a new conversation generation clears the idle fallback and its debounce immediately; the provider stream decides again. Busy, unknown, or failed captures break consecutive idle evidence. The next successful capture without a dialog releases a dialog override to the provider state. Plain-terminal, headless, and nested sessions without their own verified pane use only their existing state sources.
+
+These observations use `state_source: process`, because they observe the live process's terminal, and are dated by the discovery clock. Only the derived observation and debounce times are retained in memory: no screen content is persisted, logged, or sent in session rows. A discovery restart begins a fresh debounce. The debounce follows `Config.Scale` in tests, and captures run sequentially within the existing child-process limit.
 
 ### Stalled sessions
 
@@ -248,6 +257,7 @@ Stalled is a display flag, not a lane state. The console derives it when it read
 | `~/.local/state/atcd/claude-limits/` | inotify on the directory | `ReadDir` and `stat` every 2 s. The reader of the drop files is T8's; discovery does not watch the directory. |
 | Process table | Every 3 s | Every 3 s |
 | tmux `list-panes`, per live socket | Every 5 s, and at once when a new session process appears | Same |
+| Visible screen, per verified session pane | Every 5 s | Same |
 | tmux socket enumeration | Every 30 s | Same |
 | Transcript and rollout tails | `stat` every 1 s for `working` and `waiting_for_input` sessions, every 5 s for `idle` and `starting` | Same |
 | `~/.codex/session_index.jsonl` | `stat` every 5 s, then read the appended bytes | Same |
