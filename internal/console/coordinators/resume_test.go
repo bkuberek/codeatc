@@ -554,3 +554,36 @@ func TestEveryCoordinatorToolRefusesAResumeHereLane(t *testing.T) {
 
 // homeOf is the home directory the rig's machines report: /home/<name>.
 func homeOf(name string) string { return "/home/" + name }
+
+func TestRelaunchRestoresProjectAuthorization(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	alpha.upgrade()
+	project := func(slug string) coordinators.ProjectView {
+		return r.project(map[string]any{"slug": slug, "name": slug, "repositories": []map[string]any{{"repo_url": "https://github.com/example/repo"}}, "autonomy": "autonomous", "max_workers": 6, "launches_per_hour": 100})
+	}
+	p, other := project("alpha"), project("beta")
+	coord, otherCoord := r.coordinator(alpha, p.ID), r.coordinator(alpha, other.ID)
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Mode: "checkout"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.endWith(reply, "")
+	if _, err := r.st.UpdateSession(t.Context(), worker.LaneID, store.SessionUpdate{ProjectID: &other.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.do(http.MethodPost, "/v1/sessions/"+worker.LaneID+"/relaunch", map[string]any{"override": true}); got.status != http.StatusCreated {
+		t.Fatalf("relaunch: %d %s", got.status, got.body)
+	}
+	restored, err := r.st.GetSession(t.Context(), worker.LaneID)
+	if err != nil || restored.ProjectID == nil || *restored.ProjectID != p.ID {
+		t.Fatalf("membership: %+v %v", restored.ProjectID, err)
+	}
+	r.end(worker.LaneID)
+	if _, err := alpha.relaunch(otherCoord.LaneID, protocol.LabRelaunch{LaneID: worker.Handle}); codeOf(err) != protocol.CodeForbidden {
+		t.Fatalf("other project authorization: %v", err)
+	}
+	if _, err := alpha.relaunch(coord.LaneID, protocol.LabRelaunch{LaneID: worker.Handle}); err != nil {
+		t.Fatalf("launch project authorization: %v", err)
+	}
+}

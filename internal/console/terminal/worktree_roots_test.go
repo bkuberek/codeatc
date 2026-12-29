@@ -204,3 +204,37 @@ func TestPersistedLanePathStaysWithItsLaunchProject(t *testing.T) {
 		t.Errorf("other's registry = %v, want its lane %s", got, worktree)
 	}
 }
+
+func TestRelaunchUsesLaunchProjectAfterSessionProjectDrift(t *testing.T) {
+	e := newEnv(t)
+	m := e.join("alpha", "/home/user")
+	m.openSession([]string{protocol.FeatureLaunchOptions})
+	m.heartbeat()
+	example, other := sharedProjects(t, e)
+	lane, _ := startedWorktreeLane(t, e, m, other, 8300)
+	if _, err := e.st.UpdateSession(e.ctx(), lane, store.SessionUpdate{ProjectID: &example.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := e.st.EndSession(e.ctx(), lane, store.EndParams{Reason: store.EndExited}); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := e.mod.PrepareRelaunch(e.ctx(), lane, terminal.RelaunchRequest{}, store.OwnerActor(ownerLogin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item struct{ protocol.LaunchItem }
+	if err := json.Unmarshal(prepared.Relaunch.Spec, &item); err != nil {
+		t.Fatal(err)
+	}
+	if item.Project.ID != other.ID {
+		t.Fatalf("relaunch project = %s, want %s", item.Project.ID, other.ID)
+	}
+	relaunched, err := e.st.RelaunchSession(e.ctx(), prepared.Relaunch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if relaunched.ProjectID == nil || *relaunched.ProjectID != other.ID {
+		t.Fatalf("membership not restored: %+v", relaunched.ProjectID)
+	}
+
+}

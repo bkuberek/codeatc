@@ -694,7 +694,7 @@ func (e *Engine) buildRow(r *record, s merge.Session) protocol.SessionRow {
 			row.LaunchID = pane.Launch
 		}
 	}
-	if e.cfg.Project != nil {
+	if r.kind != protocol.KindManaged && e.cfg.Project != nil {
 		if id := e.cfg.Project(s.CWD); protocol.ValidULID(id) {
 			row.ProjectID = id
 		}
