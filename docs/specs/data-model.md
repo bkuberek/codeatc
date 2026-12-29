@@ -615,6 +615,25 @@ CREATE TABLE pending_commands (
 
 A row is written when the command is queued (replacing the lane's earlier one) and deleted when `atcd` reports it typed, when it expires, or when its worker ends or moves to another generation; nothing updates it. The console is its only writer, so the coordinators module reads it once at start and keeps the expiries in memory, reading it again only when the timer of the earliest expiry fires: a waiting command costs no read and no write. The text lives only while the command waits: the events keep the size of the instructions, never their text.
 
+## Coordinator self commands
+
+A coordinator's command for itself waits in `self_commands`, separately from `pending_commands`, because the console types it rather than the daemon. Migration 0048 creates this table on SQLite and Postgres:
+
+```sql
+CREATE TABLE self_commands (
+  lane_id            TEXT PRIMARY KEY REFERENCES sessions (lane_id) ON DELETE CASCADE,
+  generation         INT NOT NULL,
+  command            TEXT NOT NULL CHECK (command IN ('/compact', '/rename')),
+  text               TEXT NOT NULL,
+  instructions_bytes INT NOT NULL,
+  requested_at       BIGINT NOT NULL,
+  actor_kind         TEXT NOT NULL,
+  actor_id           TEXT NOT NULL
+);
+```
+
+One row per lane survives console shutdown. Queueing replaces it atomically, returning the previous command; identical text in the same generation retains the first `requested_at`. The console reads rows each tick and types them at an idle prompt. A conditional delete matching the lane, generation, request time and text preserves newer replacements. Ended lanes and changed generations are dropped silently; an untyped command past its one-hour TTL is dropped with a notice to the coordinator. Text is retained only while waiting; command events retain instruction sizes, never their text.
+
 ## Approvals
 
 An approval holds one launch a coordinator proposed under the `supervised` autonomy level, until you decide it.
