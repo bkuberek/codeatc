@@ -25,7 +25,10 @@ var fragments embed.FS
 
 // briefTool is a tracker or a memory as the brief reads it; Layout is a files tracker's layout (files or table), and
 // Root the root its reference is relative to, as text ("the folder notes"), empty for the home repository.
-type briefTool struct{ Kind, Ref, Layout, Root, Project, ProjectOwner, ProjectNumber, URL, Board string }
+type briefTool struct {
+	Kind, Ref, Layout, Root, Project, ProjectOwner, ProjectNumber, URL, Board, Scope, Projects, ProjectNames string
+	AssignedToMe, WorkSnapshot                                                                               bool
+}
 
 func executeBrief(source string, d briefData) (string, error) {
 	if source == "" {
@@ -278,6 +281,7 @@ func (m *Module) renderBrief(ctx context.Context, q *store.Queries, p store.Proj
 	if err != nil {
 		return "", err
 	}
+	m.nameLinearProjects(p, &d.Tracker)
 	return executeBrief(p.BriefTemplate, d)
 }
 
@@ -413,6 +417,7 @@ func (m *Module) roleBrief(ctx context.Context, q *store.Queries, p store.Projec
 	if err != nil {
 		return "", err
 	}
+	m.nameLinearProjects(p, &d.Tracker)
 	answersTo := protocol.AddressCoordinator + p.Slug
 	if p.Autonomy == store.AutonomyManual {
 		answersTo = protocol.AddressOwner
@@ -494,6 +499,7 @@ func trackerOf(p store.Project) briefTool {
 	}
 	if p.TrackerKind == protocol.TrackerLinear {
 		if config, err := protocol.ParseTrackerConfig(p.TrackerKind, p.TrackerConfig); err == nil {
+			t.Scope, t.Projects, t.AssignedToMe = config.Scope, strings.Join(config.Projects, ", "), config.AssignedToMe
 			t.Project = config.Project
 		}
 	}

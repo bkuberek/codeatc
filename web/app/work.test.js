@@ -381,3 +381,28 @@ test('GitLab connection help names its credential and read scope', function () {
   assert.match(W.errorHelp('scope_missing', 'alpha', 'gitlab'), /GitLab project access and read_api/);
   assert.doesNotMatch(W.errorHelp('credential_missing', 'alpha', 'gitlab'), /Log gh/);
 });
+
+test('Linear lanes and radar sectors group by project, not by assignee', () => {
+  const items = [item('ENG-1', {project_id:'alpha',project_name:'Alpha service',assignee:'worker-one'}),item('OPS-1',{project_id:'alpha',project_name:'Alpha service',assignee:'worker-two'}),item('ENG-2',{project_id:'beta',project_name:'Beta service',assignee:'worker-one'})];
+  const lanes = W.lanes(items, items);
+  assert.deepEqual(lanes.map(g=>g.name), ['Alpha service', 'Beta service']);
+  assert.deepEqual(lanes[0].items.map(it=>it.id), ['ENG-1','OPS-1']);
+  const radar = W.radarGroups(items);
+  assert.deepEqual(radar.sectors.map(g=>[g.name,g.count]), [['Alpha service',2],['Beta service',1]]);
+  assert.equal(radar.keyOf(items[0]), radar.keyOf(items[1]));
+  assert.notEqual(radar.keyOf(items[0]), radar.keyOf(items[2]));
+});
+
+test('My projects settings omit a team and preserve narrowing options', () => {
+  const config = {scope:'mine', projects:['00000000-0000-4000-8000-000000000001'],assigned_to_me:true,token_file:'/srv/key.toml'};
+  const form = {kind:'linear',ref:'',apiConfig:config};
+  assert.deepEqual(W.trackerPatch({tracker_kind:'none'},form),{tracker_kind:'linear',tracker_ref:'',tracker_config:config});
+  assert.deepEqual(W.trackerPatch({tracker_kind:'linear',tracker_config:config},form),{});
+});
+
+test('project radar caps sectors', () => {
+  const items = Array.from({length: 20}, (_, i) => ({project_id: String(i), project_name: 'Project '+i}));
+  const groups = W.radarGroups(items);
+  assert.equal(groups.sectors.length, 8);
+  assert.equal(groups.sectors[7].count, 13);
+});

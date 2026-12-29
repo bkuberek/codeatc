@@ -36,6 +36,7 @@ type Module struct {
 	tick       time.Duration
 	// clones gives the repository views the newest Clone here of each checkout (WithClones).
 	clones CloneSource
+	work   WorkSource
 
 	st    *store.Store
 	log   *slog.Logger

@@ -117,3 +117,21 @@ func TestResetHeadersAndFallback(t *testing.T) {
 		}
 	}
 }
+
+func TestClientAllowsCompiledScopeReads(t *testing.T) {
+	calls := 0
+	c := Client{Key: func() (string, error) { return "example-key", nil }, HTTP: &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) { calls++; return response(200, `{"data":{}}`, nil), nil })}}
+	for _, q := range []string{viewerQuery, projectsQuery} {
+		var out any
+		if err := c.Query(t.Context(), q, nil, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if calls != 2 {
+		t.Fatalf("scope reads=%d", calls)
+	}
+	var out any
+	if err := c.Query(t.Context(), `query { projects { nodes { id } } }`, nil, &out); err == nil || calls != 2 {
+		t.Fatal("arbitrary project query accepted")
+	}
+}

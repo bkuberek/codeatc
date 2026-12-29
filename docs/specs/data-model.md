@@ -123,7 +123,7 @@ CREATE TABLE projects (
   codex_permission_mode    TEXT    NOT NULL DEFAULT 'default',
   color                    TEXT    CHECK (color ~ '^#[0-9a-f]{6}$'), -- migration 0010; the web UI's colour; NULL: none
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, archived_at BIGINT,
-  CONSTRAINT projects_tracker_ref_check CHECK ((tracker_kind = 'none') = (tracker_ref IS NULL)),
+  CONSTRAINT projects_tracker_ref_check CHECK ((tracker_kind = 'none' AND tracker_ref IS NULL) OR (tracker_kind = 'linear') OR (tracker_kind <> 'none' AND tracker_ref IS NOT NULL)),
   CONSTRAINT projects_memory_ref_check  CHECK ((memory_kind = 'none') = (memory_ref IS NULL))
 );
 
@@ -1123,6 +1123,8 @@ Migration `0040_subscription_emails.sql` adds `subscriptions.email` (nullable te
 Migration `0041_repository_checkout_path.sql` adds `repositories.checkout_path`, nullable with no default and a CHECK of its prefix (`~/` or `/`), and `machines.home`, filled from the home volume of each machine's checkpointed report, in both dialects ([Checkout paths](#checkout-paths)). Every repository starts without an owner path, and the rows of `repository_checkouts` stay as they are. Then it pins the checkouts in use, so no machine switches paths: for each machine that is not revoked and has a home, a directory that a session's launch item (`project.checkout_path`), a session's `cwd` or a `projects` volume of the report shows is evidence of use when it lies below `<home>/development/`. Its first two segments below that are `<owner>/<repo>`, and when they are the last two path segments of one of the repositories' URLs (once trimmed of `/` and `.git`; of the session's project when it names one), and that pair of machine and repository has no row, the migration adds the row `<home>/development/<owner>/<repo>`, the path that pair resolves to before the migration. Each dialect does it in one statement, with its own JSON functions. A directory elsewhere, such as the path of a row removed since, is no evidence.
 
 Migration `0042_notice_subjects.sql` also adds `messages.notice_kind` (non-null text, empty by default): `acknowledgement` explicitly marks a console notice that asks a session to reply, and `input_waiting` marks a notice about unsent terminal input so its reply dialog warns that delivery may wait. Existing idle-worker warnings referenced by `idle_worker_watches.notice_id` are marked acknowledgement by ID, never by text. It adds `messages.about_lane_id` (nullable text, `REFERENCES sessions (lane_id) ON DELETE SET NULL`) and the partial index `messages_about`, which keeps the `SET NULL` of a deleted session cheap. It links each unrequested-end notice already in the owner's inbox, whose text has the fixed form `Worker <handle> (lane:<id>) on <machine> ended without a stop request`, to the session it names when that session exists; every other stored message names no session, so its Reply in the inbox is off ([messaging.md](./messaging.md#replies-to-notices-of-the-console)). The column needs no new table, so the copy order of the SQLite-to-Postgres copy is unchanged.
+
+Migration `0046_linear_scope.sql` permits a NULL Linear tracker reference for viewer or explicit-project scope. No credential or issue storage is added. Validation still requires a team for the legacy team scope.
 
 ## Configurable worktree roots
 

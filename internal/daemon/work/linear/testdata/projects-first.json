@@ -1,0 +1,14 @@
+{
+  "projects": {
+    "nodes": [
+      {
+        "id": "00000000-0000-4000-8000-000000000001",
+        "name": "Alpha service"
+      }
+    ],
+    "pageInfo": {
+      "hasNextPage": true,
+      "endCursor": "project-page-2"
+    }
+  }
+}
