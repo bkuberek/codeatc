@@ -3,9 +3,6 @@ package usage
 import (
 	"bytes"
 	"context"
-	"crypto/hmac"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"time"
@@ -105,18 +102,11 @@ func (c *Collector) readLiveClaude(ctx context.Context, env []string, secret str
 	return file, true
 }
 
+// claudeOrganizationSubscription identifies a Claude sign-in by its live organization when the files name another
+// account. Like every key, it leaves the plan out, so a plan change keeps the subscription.
 func claudeOrganizationSubscription(secret, organization, plan string) protocol.UsageSubscription {
-	sub := protocol.UsageSubscription{Provider: protocol.ProviderClaude}
-	if protocol.ValidSubscriptionPlan(plan) {
-		sub.PlanType = plan
+	if organization == "" {
+		return subscriptionFingerprint(secret, protocol.ProviderClaude, "", "", plan)
 	}
-	key, err := hex.DecodeString(secret)
-	if err != nil || len(key) != 32 || organization == "" {
-		return sub
-	}
-	payload, _ := json.Marshal([]string{"codeatc-subscription-v1", protocol.ProviderClaude, "org:" + organization, organization, sub.PlanType})
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(payload)
-	sub.SubscriptionKey = hex.EncodeToString(mac.Sum(nil))
-	return sub
+	return subscriptionFingerprint(secret, protocol.ProviderClaude, "org:"+organization, organization, plan)
 }
