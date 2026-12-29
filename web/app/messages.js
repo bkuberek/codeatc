@@ -263,7 +263,7 @@
           onchange: function (e) { card.classList.toggle('selected', e.target.checked); sel.set(m.id, e.target.checked); } }) : null,
         h('strong', null, partyNode(m.from)),
         mine || !forOwner ? h('span', { class: 'sub' }, ' → ', partyNode(m.to)) : null,
-        h('span', { class: 'sub', text: ' · ' + U.ago(m.created_at) + ' ago' }),
+        h('span', { class: 'sub msg-age', text: ' · ' + U.ago(m.created_at) + ' ago' }),
         fresh ? UI.badge('new', 'accent') : null,
         UI.badge(m.kind, m.kind === 'instruction' ? 'accent' : 'muted'), stateBadge(m),
         mine && m.broadcast_id ? h('a', { class: 'badge badge-accent', href: '#/broadcasts/' + encodeURIComponent(m.broadcast_id), text: 'Broadcast' }) : null,
@@ -384,7 +384,12 @@
       var rendered = Object.assign({}, m, { unread: !!(m.unread || fresh[m.id]) });
       var sig = JSON.stringify(rendered) + '|' + !!selected[m.id];
       var had = cards[m.id];
-      if (had && had.sig === sig) return had.node;
+      if (had && had.sig === sig) {
+        // A kept card's age still moves on: only its text changes, so focus and open details stay.
+        var age = had.node.querySelector('.msg-age');
+        if (age) age.textContent = ' · ' + U.ago(m.created_at) + ' ago';
+        return had.node;
+      }
       var node = messageCard(m, load, { fresh: fresh, selection: selection });
       cards[m.id] = { sig: sig, node: node };
       return node;
