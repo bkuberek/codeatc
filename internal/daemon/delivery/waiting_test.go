@@ -18,7 +18,7 @@ func TestWaitingListsWhatNoTurnTookAndNoticesEachMessageOnce(t *testing.T) {
 	e.apply(early, other)
 
 	got := e.d.Waiting(s.lane, 1, false)
-	if len(got) != 1 || got[0].ID != early.ID || got[0].HandedOff || got[0].Kind != protocol.MessageInstruction ||
+	if len(got) != 1 || got[0].ID != early.ID || got[0].Body != early.Body || got[0].HandedOff || got[0].Kind != protocol.MessageInstruction ||
 		got[0].From != "coordinator:ropeshift (Codex on alpha)" {
 		t.Fatalf("before the handoff: %+v", got)
 	}
@@ -39,7 +39,7 @@ func TestWaitingListsWhatNoTurnTookAndNoticesEachMessageOnce(t *testing.T) {
 	eventually(t, "the second handed_off", func() bool { _, ok := e.report(late.ID, "handed_off"); return ok })
 
 	got = e.d.Waiting(s.lane, 1, false)
-	if len(got) != 2 || got[0].ID != early.ID || got[1].ID != late.ID || !got[0].HandedOff || !got[1].HandedOff ||
+	if len(got) != 2 || got[0].ID != early.ID || got[1].ID != late.ID || !got[0].HandedOff || !got[1].HandedOff || got[0].Body != early.Body || got[1].Body != late.Body ||
 		got[1].From != "coordinator:ropeshift (Codex on alpha)" {
 		t.Fatalf("after the handoff: %+v", got)
 	}

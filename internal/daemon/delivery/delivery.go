@@ -154,8 +154,9 @@ type watch struct {
 	// since is when the watch began, and lost says it was logged that the file to read was not found.
 	since time.Time
 	lost  bool
-	// from and kind name the message in a notice, and noticed says a notice did (waiting.go). They live in memory
+	// body is readable through the inbox; from and kind name the message in a notice, and noticed says a notice did. They live in memory
 	// only: after a restart a notice names the message by its ID alone, once more.
+	body    string
 	from    string
 	kind    string
 	noticed bool
