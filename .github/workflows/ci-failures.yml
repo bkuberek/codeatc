@@ -1,7 +1,7 @@
 name: CI failures
 
 # The CI failure ledger (deployment.md, "CI failure ledger"). When a run of ci.yml fails, on any branch and for any
-# event, this workflow reads the go test -json stream of each test job that failed in that attempt, and for each test
+# event, this workflow reads bounded test and stress reports of jobs that failed in that attempt, and for each test
 # that failed opens one issue, labeled ci-failure and untriaged, or comments on the open issue of that test. A passing
 # run opens nothing. Fork runs get a summary only, never labels, issues or comments.
 #
@@ -119,15 +119,69 @@ jobs:
           | $keys[0][] | . + {output: ($out[[.p, .t] | tojson] // "")}
           JQ
 
+          # Artifact members go only to stdout, never to archive-controlled paths.
+          report() {
+            local found id
+            local -a extraction_status
+            found=$(jq -c --arg name "$1" 'first(.[] | select(.name == $name and (.expired | not))) // empty' artifacts.json)
+            [[ -n $found ]] || return 1
+            id=$(jq -r '.id' <<<"$found")
+            [[ $id =~ ^[0-9]{1,20}$ ]] || return 1
+            jq -e --argjson max "$max_bytes" '(.size | type == "number") and .size >= 0 and .size <= $max' <<<"$found" >/dev/null || return 1
+            api "repos/$REPO/actions/artifacts/$id/zip" >artifact.zip || return 1
+            unzip -p artifact.zip "$2" | head -c "$((max_bytes + 1))" >"$3"
+            extraction_status=("${PIPESTATUS[@]}")
+            [[ ${extraction_status[0]} == 0 && ${extraction_status[1]} == 0 && $(wc -c <"$3") -le $max_bytes ]]
+          }
+          changed_ok=false
+          echo '[]' >changed.json
+          if [[ $event == pull_request ]] && report "stress-changed-attempt-$RUN_ATTEMPT" stress-changed changed.tsv; then
+            if jq -Rse '
+              split("\n") | map(select(length > 0) | split("\t"))
+              | if all(.[]; length == 3 and (.[0] | test("^\\./[A-Za-z0-9._/-]+$"))
+                  and (.[2] | test("^\\^\\(Test[A-Za-z0-9_]+(\\|Test[A-Za-z0-9_]+)*\\)\\$$")))
+                then map(. as $r | ($r[2][2:-2] | split("|"))[] | {p: $r[0], t: .})
+                else error("invalid changed-test plan") end' changed.tsv >changed.json; then changed_ok=true; fi
+          fi
+          infra() {
+            [[ $branch == main && $event != pull_request ]] || return 0
+            jq -nc --arg job "$job_name" --arg id "$job_id" \
+              '{package: "", test: $job, output: "Job failed without a failed test report.", job: $job, job_id: $id, database: "none", ok: true}' >>failures.jsonl
+          }
           : >failures.jsonl
           rejected=0
           while IFS= read -r job; do
             job_id=$(jq -r '.id' <<<"$job")
             job_name=$(jq -r '.name' <<<"$job")
             [[ $job_id =~ ^[0-9]{1,20}$ ]] || continue
+            if [[ $job_name =~ ^stress\ \((sqlite|postgres),\ chunk\ ([0-9]{1,3})\)$ ]]; then
+              database=${BASH_REMATCH[1]}
+              chunk=${BASH_REMATCH[2]}
+              if [[ $event == pull_request && $changed_ok != true ]]; then
+                summary "- \`$job_name\`: stress provenance unavailable; no stress issues written."
+                continue
+              fi
+              if report "stress-results-attempt-$RUN_ATTEMPT-$database-$chunk" "results-$database-$chunk.jsonl" stress.jsonl; then
+                jq -Rnc --arg event "$event" --arg prefix "github.com/$REPO/" --arg job "$job_name" \
+                  --arg job_id "$job_id" --arg database "$database" --slurpfile changed changed.json '
+                  inputs | fromjson? | objects
+                  | select((.Fail | type) == "number" and .Fail > 0)
+                  | select((.Package | type) == "string" and (.Name | type) == "string")
+                  | select(.Package | test("^\\./[A-Za-z0-9._/-]{1,250}$"))
+                  | select(.Name | test("^Test[A-Za-z0-9_]{1,150}$"))
+                  | . as $r | select($event != "pull_request" or ($changed[0] | any(.p == $r.Package and .t == $r.Name) | not))
+                  | {package: ($prefix + (.Package | ltrimstr("./"))), test: .Name,
+                     output: ("Stress failed rounds: " + (.Fail | tostring)), job: $job, job_id: $job_id, database: $database, ok: true}' stress.jsonl >>failures.jsonl
+              else
+                summary "- \`$job_name\` failed without a usable stress report."
+              fi
+              if ! jq -se --arg id "$job_id" 'any(.job_id == $id)' failures.jsonl >/dev/null; then infra; fi
+              continue
+            fi
             if ! [[ $job_name =~ ^(unit|system|browser|quarantine)\ \((no database|sqlite|postgres)(,\ shard\ [12])?\)$ ]]; then
               if [[ $job_name =~ ^[a-z-]{1,40}$ ]]; then
                 summary "- \`$job_name\` failed; it is not a test job."
+                infra
               else
                 summary "- A job that is not a test job failed."
               fi
@@ -147,12 +201,13 @@ jobs:
             found=$(jq -c --arg name "$artifact" 'first(.[] | select(.name == $name and (.expired | not))) // empty' artifacts.json)
             if [[ -z $found ]]; then
               summary "- \`$job_name\` failed without a test report (\`$artifact\`)."
+              infra
               continue
             fi
             artifact_id=$(jq -r '.id' <<<"$found")
             [[ $artifact_id =~ ^[0-9]{1,20}$ ]] || continue
             if ! jq -e --argjson max "$max_bytes" '(.size | type == "number") and .size >= 0 and .size <= $max' <<<"$found" >/dev/null; then
-              summary "- \`$job_name\` report skipped: invalid or oversized artifact."; continue
+              summary "- \`$job_name\` report skipped: invalid or oversized artifact."; infra; continue
             fi
             api "repos/$REPO/actions/artifacts/$artifact_id/zip" >artifact.zip
             # Only the one member, to standard output, so no path in the archive is ever written.
@@ -160,6 +215,7 @@ jobs:
             jq -R -n -c -f failures.jq stream.json >keys.json
             if [[ $(cat keys.json) == "[]" ]]; then
               summary "- \`$job_name\` failed, and its test report shows no failed test."
+              infra
             fi
             jq -R -n -c --slurpfile keys keys.json -f output.jq stream.json |
               jq -c --arg job "$job_name" --arg job_id "$job_id" --arg database "$database" '
@@ -231,7 +287,7 @@ jobs:
           failed=0
           head -n "$max_issues" tests.jsonl >limited.jsonl
           while IFS= read -r t; do
-            title=$(jq -r '"CI failure: \(if .test == "" then "(package)" else .test end) in \(.short)"' <<<"$t")
+            title=$(jq -r 'if .package == "" then "CI failure: job " + .test else "CI failure: \(if .test == "" then "(package)" else .test end) in \(.short)" end' <<<"$t")
             jq -r "${vars[@]}" -f occurrence.jq <<<"$t" >occurrence.md
             number=$(jq -r --arg title "$title" 'first(.[] | select(.title == $title) | .number) // empty' open.json)
             if [[ -n $number ]]; then

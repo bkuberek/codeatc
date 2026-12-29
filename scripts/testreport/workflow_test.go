@@ -285,3 +285,68 @@ func TestLedgerRecognizesBrowserShardReports(t *testing.T) {
 		}
 	}
 }
+
+func TestLedgerStressAndInfrastructure(t *testing.T) {
+	for _, tc := range []struct{ name, event, branch, job, changed, stream, title string }{
+		{"dispatch", "workflow_dispatch", "topic", "stress (sqlite, chunk 0)", "", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},
+		{"push", "push", "main", "stress (sqlite, chunk 0)", "", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},
+		{"pr unchanged", "pull_request", "topic", "stress (sqlite, chunk 0)", "./internal/alpha\t-\t^(TestBeta)$\n", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},
+		{"pr changed", "pull_request", "topic", "stress (sqlite, chunk 0)", "./internal/alpha\t-\t^(TestAlpha)$\n", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, ""},
+		{"pr invalid provenance", "pull_request", "topic", "stress (sqlite, chunk 0)", "bad", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, ""},
+		{"main infrastructure", "push", "main", "lint", "", "", "CI failure: job lint"},
+		{"branch infrastructure", "workflow_dispatch", "topic", "lint", "", "", ""},
+		{"main empty report", "push", "main", "unit (sqlite)", "", "", "CI failure: job unit (sqlite)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLedgerFixture(t, "")
+			f.put(t, "run.json", fmt.Sprintf(`{"head_sha":"%s","head_branch":%q,"event":%q,"head_repository":{"full_name":"example/repo"}}`, strings.Repeat("a", 40), tc.branch, tc.event))
+			f.put(t, "jobs.jsonl", fmt.Sprintf("{\"id\":1,\"name\":%q,\"conclusion\":\"failure\"}\n", tc.job))
+			f.put(t, "artifacts.jsonl", "{\"id\":10,\"name\":\"stress-results-attempt-1-sqlite-0\",\"size_in_bytes\":100,\"expired\":false}\n{\"id\":10,\"name\":\"stress-changed-attempt-1\",\"size_in_bytes\":100,\"expired\":false}\n")
+			var archive bytes.Buffer
+			zw := zip.NewWriter(&archive)
+			for name, data := range map[string]string{"results-sqlite-0.jsonl": tc.stream, "stress-changed": tc.changed} {
+				w, err := zw.Create(name)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := w.Write([]byte(data)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := zw.Close(); err != nil {
+				t.Fatal(err)
+			}
+			writeFixture(t, filepath.Join(f.dir, "artifact.zip"), archive.Bytes())
+			if err := f.run(t, false); err != nil {
+				t.Fatal(err)
+			}
+			writes := f.read(t, "writes.jsonl")
+			if tc.title == "" {
+				if writes != "" {
+					t.Fatalf("unexpected issue: %s", writes)
+				}
+				return
+			}
+			var request struct{ Title string }
+			if err := json.Unmarshal([]byte(writes), &request); err != nil {
+				t.Fatal(err)
+			}
+			if request.Title != tc.title {
+				t.Fatalf("got %q want %q", request.Title, tc.title)
+			}
+		})
+	}
+}
+
+func TestLedgerMainJobDedupesWhileOpen(t *testing.T) {
+	f := newLedgerFixture(t, "")
+	f.put(t, "run.json", `{"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_branch":"main","event":"push","head_repository":{"full_name":"example/repo"}}`)
+	f.put(t, "jobs.jsonl", "{\"id\":1,\"name\":\"lint\",\"conclusion\":\"failure\"}\n")
+	f.put(t, "open.jsonl", "{\"number\":41,\"title\":\"CI failure: job lint\"}\n")
+	if err := f.run(t, false); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(f.read(t, "calls"), "/issues/41/comments") || !strings.Contains(f.read(t, "writes.jsonl"), "It failed again.") {
+		t.Fatal("existing job issue was not updated")
+	}
+}
