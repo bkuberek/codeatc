@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	labtmux "github.com/bkuberek/codeatc/internal/tmux"
 	"github.com/bkuberek/codeatc/internal/toolpath"
@@ -107,6 +109,15 @@ func (s *observerSource) binary() (labtmux.Options, error) {
 }
 
 func (s *observerSource) ListPanes(ctx context.Context, socketPath string) ([]Pane, error) {
+	dialer := net.Dialer{Timeout: 100 * time.Millisecond}
+	conn, err := dialer.DialContext(ctx, "unix", socketPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, ErrNoServer
+	}
+	_ = conn.Close()
 	options, err := s.binary()
 	if err != nil {
 		return nil, err

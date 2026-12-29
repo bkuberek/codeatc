@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -157,5 +158,31 @@ func TestSocketsOfAMissingDirectory(t *testing.T) {
 	sockets, err := tmux.Sockets(filepath.Join(t.TempDir(), "absent"))
 	if err != nil || sockets != nil {
 		t.Errorf("sockets = %v, %v", sockets, err)
+	}
+}
+
+func TestDeadSocketSkipsTmuxAndRetainsFile(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "socket-probe-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+	socket := filepath.Join(dir, "server")
+	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: socket, Net: "unix"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener.SetUnlinkOnClose(false)
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
+	source := tmux.NewSource(dir, labtmux.Options{Binary: filepath.Join(dir, "must-not-execute")})
+	for range 2 {
+		if _, err := source.ListPanes(context.Background(), socket); !errors.Is(err, tmux.ErrNoServer) {
+			t.Fatalf("dead socket: %v", err)
+		}
+	}
+	if _, err := os.Lstat(socket); err != nil {
+		t.Fatalf("discovery removed socket: %v", err)
 	}
 }
