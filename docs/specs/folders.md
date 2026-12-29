@@ -55,9 +55,9 @@ A folder path is checked when the owner saves it, and again by `atcd` every time
 
 1. **Shape** (`400 invalid`): absolute, at most 1,024 bytes, no control character, no `.` or `..` element and no trailing slash: a directory launch's `directory` rules ([terminal.md](./terminal.md#worktrees)).
 2. **Refused places** (`403 forbidden`, naming the rule): any place a launch's `add_dirs` may not name ([terminal.md](./terminal.md#launch-options), "Where the paths may point"): `/`, the home directory itself, `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.kube`, `~/.docker`, `~/.claude`, `~/.codex`, `~/.config`, `~/.local/state/atcd`, `~/.local/share/atc-tower`, `~/.local/share/keyrings`, `~/Library/Keychains`, or a path inside one, ignoring case on macOS.
-3. **The worktree root** (`403 forbidden`): not `<home>/development/.worktrees` nor inside it, which belongs to launches.
+3. **The worktree root** (`403 forbidden`): not the machine's worktree root ([terminal.md](./terminal.md#worktrees)) nor inside it, which belongs to launches. `atcd` checks the root its desired state names and that root's real path, and the default `~/development/.worktrees` while desired state names none.
 
-A path may be inside a repository's checkout (a `notes/` directory in a workspace) or hold one, as checkouts nest. The console checks rules 2 and 3 against the home of the machine's last report; a machine that has not reported yet is held to rules 1 and 2's root only, and `atcd` checks the rest.
+A path may be inside a repository's checkout (a `notes/` directory in a workspace) or hold one, as checkouts nest. The console checks rules 2 and 3 against the home of the machine's last report; a machine that has not reported yet is held to rules 1 and 2's root only, and `atcd` checks the rest. A folder path that holds the machine's worktree root is saved, and that root then stops applying on the machine until the owner sets another ([terminal.md](./terminal.md#worktrees)); while the machine has no root, the console's rule 3 checks nothing.
 
 `atcd` fails a launch on a folder path whose real path breaks rule 2 or 3 with `add_dir_refused`, and one that does not exist or is not a directory with `add_dir_missing`, both before the tmux session exists, as for `add_dirs`.
 

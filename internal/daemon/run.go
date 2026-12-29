@@ -247,6 +247,9 @@ func Run(ctx context.Context, cfg Config) error {
 		sampler.Roots = func() []string { return projectRoots(hostOf{d}.Projects()) }
 	}
 
+	if sampler, ok := cfg.Sampler.(*SystemSampler); ok {
+		sampler.WorktreeRoot = func() string { return hostOf{d}.WorktreeRoot() }
+	}
 	// A handler that needs the daemon's host (launches, stops and relays) gets it before the link opens.
 	if binder, ok := cfg.Handler.(Binder); ok {
 		if err := binder.Bind(ctx, handlerHost{hostOf{d}}); err != nil {
@@ -488,6 +491,20 @@ func (h hostOf) Emit(ctx context.Context, event EventSpec) (protocol.Event, erro
 		event = tagger.TagUsage(event)
 	}
 	return h.d.queue.Emit(ctx, event)
+}
+
+// WorktreeRoot is the machine's worktree root from the last desired state (worker-protocol.md, "Desired state"): ""
+// before the first one and while the console names none, and ~/development/.worktrees below the home from a console
+// that sends no root.
+func (h hostOf) WorktreeRoot() string {
+	root := h.d.loop.worktreeRoot.Load()
+	switch {
+	case root == nil:
+		return ""
+	case !root.named:
+		return protocol.WorktreeRoot(h.d.cfg.Home)
+	}
+	return root.root
 }
 
 func (h hostOf) Projects() []protocol.ProjectRef {

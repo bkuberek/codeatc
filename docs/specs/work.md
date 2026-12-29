@@ -609,3 +609,7 @@ API facts were checked against Atlassian's [Cloud issue search reference](https:
 [API token documentation](https://support.atlassian.com/atlassian-account/docs/manage-api-tokens-for-your-atlassian-account/),
 [Data Center search reference](https://developer.atlassian.com/server/jira/platform/rest/v10000/api-group-search/),
 and [personal access tokens](https://confluence.atlassian.com/enterprise/using-personal-access-tokens-1026032365.html).
+
+## Configurable worktree roots
+
+Worktree placement follows the per-machine root and console-wide default in terminal.md, “Worktrees”; changing the setting does not move paths of existing lanes.

@@ -64,6 +64,8 @@
       var zoneList = h('datalist', { id: 'zone-names' }, zoneNames().map(function (z) { return h('option', { value: z }); }));
       var zone = h('input', { type: 'text', list: 'zone-names', autocomplete: 'off', spellcheck: 'false', 'data-focus-key': 'zone' });
       zone.value = s.time_zone || '';
+      var worktreeRoot = h('input', { type: 'text', 'aria-label': 'Default worktree root', 'data-focus-key': 'worktree-root' });
+      worktreeRoot.value = s.default_worktree_root || defaults.default_worktree_root || '';
       var cap = h('input', { type: 'number', min: '0', max: '100', step: '1', 'data-focus-key': 'cap' });
       cap.value = s.default_worker_cap;
       var floor = h('input', { type: 'number', min: '0', step: '0.1', 'data-focus-key': 'floor' });
@@ -82,13 +84,17 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, coordinator].forEach(function (c) {
+      [zone, cap, floor, runs, coordinator, worktreeRoot].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
 
       function changes() {
         var patch = {};
+        // A cleared field resets the default root.
+        var rootValue = worktreeRoot.value.trim();
+        if (!rootValue) { if (isSet('default_worktree_root')) patch.default_worktree_root = null; }
+        else if (rootValue !== s.default_worktree_root) patch.default_worktree_root = rootValue;
         if (zone.value.trim() && zone.value.trim() !== s.time_zone) patch.time_zone = zone.value.trim();
         if (cap.value !== '' && Number(cap.value) !== s.default_worker_cap) patch.default_worker_cap = Number(cap.value);
         if (floor.value !== '') {
@@ -114,6 +120,7 @@
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
+        row('default_worktree_root', 'Default worktree root', worktreeRoot, h('p', { class: 'note', text: 'New worktrees go here unless the machine has its own root. Use ~/ or an absolute path.' })),
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),

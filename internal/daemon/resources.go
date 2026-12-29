@@ -56,8 +56,10 @@ type Sampler interface {
 type SystemSampler struct {
 	// Home is the home directory, whose volume is the one that capacity looks at.
 	Home string
-	// Worktrees is the worktree root, <home>/development/.worktrees (terminal.md, "Worktrees").
-	Worktrees string
+	// Worktrees is the default worktree root, <home>/development/.worktrees, and WorktreeRoot the machine's root of
+	// desired state, which takes its place when it names one (terminal.md, "Worktrees").
+	Worktrees    string
+	WorktreeRoot func() string
 	// Roots returns the checkout and folder paths of the project registry; nil reads none.
 	Roots func() []string
 
@@ -68,7 +70,7 @@ type SystemSampler struct {
 
 // NewSystemSampler returns the sampler of this machine.
 func NewSystemSampler(home string) *SystemSampler {
-	return &SystemSampler{Home: home, Worktrees: filepath.Join(home, "development", ".worktrees")}
+	return &SystemSampler{Home: home, Worktrees: protocol.WorktreeRoot(home)}
 }
 
 // Sample reads load, CPU, memory, swap, pressure, uptime and disks. A measure that cannot be read is absent from
@@ -113,7 +115,13 @@ func (s *SystemSampler) Sample(ctx context.Context) (Sample, error) {
 		if probe == nil {
 			probe = systemProbe{}
 		}
-		return volumesOf(volumeCandidates(s.Home, s.Worktrees, roots), probe)
+		worktrees := s.Worktrees
+		if s.WorktreeRoot != nil {
+			if root := s.WorktreeRoot(); root != "" {
+				worktrees = root
+			}
+		}
+		return volumesOf(volumeCandidates(s.Home, worktrees, roots), probe)
 	})
 	if err != nil {
 		errs = append(errs, fmt.Errorf("disk: %w", err))

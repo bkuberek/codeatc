@@ -10,11 +10,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // The runtime settings: rows of console_settings that the owner changes with no restart (data-model.md,
 // "Settings").
 const (
+	SettingDefaultWorktreeRoot       = "default_worktree_root"
 	SettingTimeZone                  = "time_zone"
 	SettingDefaultWorkerCap          = "default_worker_cap"
 	SettingDefaultCoordinatorMachine = "default_coordinator_machine"
@@ -24,7 +27,7 @@ const (
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
-	SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
+	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
 	SettingDefaultCoordinatorMachine,
 }
 
@@ -48,6 +51,7 @@ var ErrNoTimeZone = errors.New("the time zone is not settled")
 
 // Settings are the runtime settings as they are now: the stored value of each, or its default.
 type Settings struct {
+	DefaultWorktreeRoot string
 	// TimeZone is the IANA display zone, also used by wall-clock schedules and retention timing. Empty only before the console
 	// settles it at start.
 	TimeZone string
@@ -66,7 +70,7 @@ type Settings struct {
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes}
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -304,7 +308,7 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 		}
 		// The default coordinator machine's own checkout paths give the projects' layout, which every machine's
 		// registry holds (data-model.md, "Checkout paths").
-		if slices.Contains(changed, SettingDefaultCoordinatorMachine) {
+		if slices.Contains(changed, SettingDefaultCoordinatorMachine) || slices.Contains(changed, SettingDefaultWorktreeRoot) {
 			if err := tx.bumpAllDesiredRevs(ctx); err != nil {
 				return err
 			}
@@ -352,6 +356,20 @@ func (s *Store) storeSettings(apply func(*Settings), set map[string]bool) {
 // settingChecks are the checks of a new value that read the database, inside the change's transaction.
 func (q *Queries) settingChecks(ctx context.Context, key string, v any) error {
 	switch key {
+	case SettingDefaultWorktreeRoot:
+		// The default applies on every machine without an override, so each of them checks it (terminal.md,
+		// "Worktrees").
+		machines, err := q.ListMachines(ctx, false)
+		if err != nil {
+			return err
+		}
+		for _, machine := range machines {
+			if machine.WorktreeRoot == nil {
+				if err := q.validMachineWorktreeRoot(ctx, machine, v.(string), SettingDefaultWorktreeRoot); err != nil {
+					return err
+				}
+			}
+		}
 	case SettingDefaultCoordinatorMachine:
 		var live bool
 		err := q.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE id = $1 AND revoked_at IS NULL)", v).Scan(&live)
@@ -515,6 +533,11 @@ func validateSetting(key string, v any) error {
 		return nil
 	}
 	switch key {
+	case SettingDefaultWorktreeRoot:
+		root, ok := v.(string)
+		if !ok || protocol.ValidateWorktreeRoot(root) != nil {
+			return invalid("default_worktree_root is a clean absolute or home-relative directory")
+		}
 	case SettingTimeZone:
 		zone, ok := v.(string)
 		if !ok {
@@ -551,7 +574,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 	var v any
 	var err error
 	switch key {
-	case SettingTimeZone, SettingDefaultCoordinatorMachine:
+	case SettingTimeZone, SettingDefaultCoordinatorMachine, SettingDefaultWorktreeRoot:
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
@@ -578,6 +601,11 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 func applySetting(s *Settings, key string, v any, local bool) {
 	def := DefaultSettings(local)
 	switch key {
+	case SettingDefaultWorktreeRoot:
+		s.DefaultWorktreeRoot = def.DefaultWorktreeRoot
+		if v != nil {
+			s.DefaultWorktreeRoot = v.(string)
+		}
 	case SettingTimeZone:
 		if v != nil {
 			s.TimeZone = v.(string)

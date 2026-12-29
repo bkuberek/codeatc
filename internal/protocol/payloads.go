@@ -645,3 +645,8 @@ func (e *ApprovalRequested) UnmarshalJSON(data []byte) error {
 	}
 	return nil
 }
+
+// MachineWorktreeRootChanged records an owner override; nil restores inheritance.
+type MachineWorktreeRootChanged struct {
+	WorktreeRoot *string `json:"worktree_root"`
+}

@@ -48,7 +48,8 @@ CREATE TABLE machines (
   desired_rev          BIGINT  NOT NULL DEFAULT 0,
   events_high_water    BIGINT  NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, revoked_at BIGINT,
-  home                 TEXT                            -- migration 0041; the last home directory a report named
+  home                 TEXT,                           -- migration 0041; the last home directory a report named
+  worktree_root        TEXT                            -- migration 0045; NULL inherits default_worktree_root
 );
 CREATE UNIQUE INDEX machines_name_live ON machines (name) WHERE revoked_at IS NULL;
 
@@ -170,7 +171,7 @@ Steps 2 to 4 give the repository's **project path**, which is the same for every
 
 **First use pins a checkout.** The first launch into a checkout (the launch item's repository and path, when the launch is stored; a directory launch pins nothing), or the first report that says a checkout is `ready` at the path the machine resolves to now, gives the machine a row of its own with that path when it has none. The console writes `project.updated` with `checkout` `{"repository_id", "machine_id", "path", "pinned": true}` and moves no revision, since the path is the one the machine already resolves to. So a change of the coordinator machine, of its rows or of the `default_coordinator_machine` setting moves only the machines that never used the checkout, and a checkout in use never moves under its sessions. Removing a machine's row (`DELETE .../checkouts/{machine}`) lets it follow the layout again until its next use pins it there. So a project whose home repository sits at `~/development/acme` on the coordinator machine, with its other repositories checked out inside it (`~/development/acme/docs`), has the same layout on every machine without a row for each. The API names where a project path came from as `checkout_path_source`: `owner` (step 2), `coordinator` (step 3) or `url` (step 4).
 
-`checkout_path` is NULL (the owner set none) or, as the store checks: `~/` followed by a relative path, or an absolute path; clean (no `.` or `..` segment, no empty segment, no trailing slash), at most 1024 bytes, with no control character, and neither `/`, the home itself (`~/` alone), nor the worktree root `~/development/.worktrees` or a path inside it, written below the home or out in full (any path with the segments `development/.worktrees`). The table's CHECK keeps only the prefix. The store keeps it as given, never expanded.
+`checkout_path` is NULL (the owner set none) or, as the store checks: `~/` followed by a relative path, or an absolute path; clean (no `.` or `..` segment, no empty segment, no trailing slash), at most 1024 bytes, with no control character, and neither `/`, the home itself (`~/` alone), nor the console's default worktree root (`default_worktree_root`, `~/development/.worktrees` unless the owner set another, [terminal.md](./terminal.md#worktrees)) or a path inside it, written below the home or out in full (for a home-relative default, any path with its segments, `development/.worktrees` by default), nor a path that, expanded with a live machine's home, lies inside that machine's worktree root. A machine's own path (`PUT .../checkouts/{machine}`) has the same shape and is not inside that machine's worktree root. The table's CHECK keeps only the prefix. The store keeps it as given, never expanded.
 
 Every place that needs a repository's path on a machine takes this one resolution (`store.RepositoryCheckoutPath`, and for many sessions at once `store.RepositoryPlaces` with `store.ExpandCheckoutPath`): desired state's registry, a launch and the clone it makes of a missing checkout ([terminal.md](./terminal.md#worktrees)), a directory launch's repository and the session views, launch options, the brief, the Files tab and the tracker's read. Resolution reads no disk: whether the path holds the repository is what `atcd` reports for each repository of the registry ([worker-protocol.md](./worker-protocol.md#heartbeat), `checkouts`).
 
@@ -216,6 +217,7 @@ The runtime settings are the owner's, not the host's: rows of `console_settings`
 | Key | Value | No row means | Read by |
 |---|---|---|---|
 | `time_zone` | An IANA zone name (`"Europe/Berlin"`), one that `time.LoadLocation` loads using Go’s host lookup with embedded fallback, which is all the rollup needs, because it computes the days in Go ([Storage](#storage)); never `""` or `"Local"`. Changes freely; usage is stored in UTC slots ([Retention](#retention)) | Not settled yet: the console settles it at start ([deployment.md](./deployment.md#atc-tower-serve)), so a running console always has one | Display-day boundaries and the 03:30 local retention run ([Retention](#retention)), "today" in the usage views ([metrics.md](./metrics.md#live-usage-in-the-console)) |
+| `default_worktree_root` | A clean absolute or `~/`-relative path | `~/development/.worktrees` | New worktrees on machines without an override |
 | `default_worker_cap` | An integer from 0 to 100 | 2 (`DefaultWorkerCap`) | The limits, for a machine whose `worker_cap` is NULL |
 | `default_coordinator_machine` | A machine ID | The only live machine when exactly one machine is live (not revoked), else none | Starting a coordinator for a project with no `coordinator_machine_id` ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
 | `new_machines_run_workers` | A boolean | `true` when `ATC_TOWER_MODE` is `local`, `false` when it is `fleet` | Registration of a new machine |
@@ -1018,6 +1020,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `machine.availability_changed` (atcd) | machine | machine | `available`, `reasons` (array) |
 | `machine.revoked` | owner | machine | none |
 | `machine.workers_allowed_changed` | owner | machine | `allow_workers` |
+| `machine.worktree_root_changed` | owner | machine | `worktree_root` (`null`: inherit the console default) |
 | `machine.worker_cap_changed` | owner | machine | `worker_cap` (`null`: back to the default) |
 | `provider.login_started` | owner | machine | `login_id`, `provider`, `method` (`claudeai`, `console` or `device`), `sessions` (how many live sessions of the provider the machine had) ([console-api.md](./console-api.md#subscriptions-and-provider-sign-in)) |
 | `provider.login_finished` | owner (canceled) or system | machine | `login_id`, `provider`, `method`, `outcome` (`signed_in`, `failed`, `timed_out`, `canceled`), `reason`. Never the code, the link, the device code or the CLI's message |
@@ -1122,3 +1125,7 @@ Migration `0041_repository_checkout_path.sql` adds `repositories.checkout_path`,
 Migration `0042_notice_subjects.sql` also adds `messages.notice_kind` (non-null text, empty by default): `acknowledgement` explicitly marks a console notice that asks a session to reply, and `input_waiting` marks a notice about unsent terminal input so its reply dialog warns that delivery may wait. Existing idle-worker warnings referenced by `idle_worker_watches.notice_id` are marked acknowledgement by ID, never by text. It adds `messages.about_lane_id` (nullable text, `REFERENCES sessions (lane_id) ON DELETE SET NULL`) and the partial index `messages_about`, which keeps the `SET NULL` of a deleted session cheap. It links each unrequested-end notice already in the owner's inbox, whose text has the fixed form `Worker <handle> (lane:<id>) on <machine> ended without a stop request`, to the session it names when that session exists; every other stored message names no session, so its Reply in the inbox is off ([messaging.md](./messaging.md#replies-to-notices-of-the-console)). The column needs no new table, so the copy order of the SQLite-to-Postgres copy is unchanged.
 
 Migration `0046_linear_scope.sql` permits a NULL Linear tracker reference for viewer or explicit-project scope. No credential or issue storage is added. Validation still requires a team for the legacy team scope.
+
+## Configurable worktree roots
+
+The `default_worktree_root` runtime setting defaults to `~/development/.worktrees`. The nullable `machines.worktree_root` overrides it per machine. A change bumps the affected desired revisions without rewriting lane paths. Root path validation, the places a root may not be, and inheritance follow terminal.md, “Worktrees”. A lane's persisted worktree is its `worktree_path` while `launch_spec` names it as `worktree.path` and its `worktree_state` is not `removed`; it belongs to the project `launch_spec.project.id` names, whatever `project_id` discovery sets.
