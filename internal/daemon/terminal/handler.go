@@ -60,6 +60,8 @@ type Handler struct {
 	// worktreeMu serializes worktree removals: the end of a session, the daily sweep and the owner's request can
 	// ask for the same one.
 	worktreeMu sync.Mutex
+	// worktreePaths serializes what runs against the worktree at one path: a removal, and the add of a launch.
+	worktreePaths pathLocks
 	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
 	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.

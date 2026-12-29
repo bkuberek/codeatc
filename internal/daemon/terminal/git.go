@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -27,7 +28,8 @@ func (e *gitError) Error() string {
 }
 
 // git runs a git command in dir (or the current directory when empty) with GIT_TERMINAL_PROMPT=0, so a
-// credential prompt fails instead of waiting for a keyboard nobody holds, and a limit of time.
+// credential prompt fails instead of waiting for a keyboard nobody holds, with its messages in English
+// (clonelock.GitEnv), and a limit of time.
 func (h *Handler) git(ctx context.Context, env []string, limit time.Duration, dir string, args ...string) (string, error) {
 	path, ok := h.cfg.Prober.Lookup("git")
 	if !ok {
@@ -40,7 +42,7 @@ func (h *Handler) git(ctx context.Context, env []string, limit time.Duration, di
 	defer cancel()
 	cmd := exec.CommandContext(ctx, path, args...)
 	cmd.Dir = dir
-	cmd.Env = append(slicesClone(env), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = clonelock.GitEnv(env)
 	cmd.WaitDelay = 2 * time.Second
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -57,8 +59,6 @@ func (h *Handler) git(ctx context.Context, env []string, limit time.Duration, di
 	}
 	return stdout.String(), &gitError{args: args, detail: detail}
 }
-
-func slicesClone(s []string) []string { return append([]string(nil), s...) }
 
 // failure is a launch that cannot go on: the code of session.launch_failed and what to tell the owner.
 type failure struct {
@@ -169,6 +169,13 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, "check-ref-format", "--branch", spec.Branch); err != nil {
 		return ws, fail(protocol.LaunchWorktreeFailed, "the branch name %q is not valid: %v", spec.Branch, err)
 	}
+	// A worktree that Git still holds locked as initializing is one whose add did not finish, as when atcd restarted
+	// in the middle of it: the launch never runs in it.
+	if h.ownedWorktreePath(spec.Path) && h.initializingWorktree(ctx, env, spec.Path) {
+		if failed := h.recoverInterruptedWorktree(ctx, item, checkout); failed != nil {
+			return ws, failed
+		}
+	}
 	// A retried launch finds its worktree already there, on the same branch.
 	if h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch) {
 		return ws, nil
@@ -183,14 +190,78 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	if err := os.MkdirAll(filepath.Dir(spec.Path), 0o755); err != nil {
 		return ws, fail(protocol.LaunchWorktreeFailed, "the parent of %s cannot be made: %v", spec.Path, err)
 	}
+	// A removal of the worktree at this path waits until the add is over, so it never finds the add half done.
+	unlockPath := h.lockWorktreePath(spec.Path)
+	defer unlockPath()
 	args := []string{"worktree", "add", spec.Path, spec.Branch}
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+spec.Branch); err != nil {
 		args = []string{"worktree", "add", "-b", spec.Branch, spec.Path, base}
 	}
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, args...); err != nil {
-		return ws, fail(protocol.LaunchWorktreeFailed, "%v", err)
+		return ws, h.addFailure(item, err)
 	}
 	return ws, nil
+}
+
+// recoverInterruptedWorktree deals with the lane's worktree when Git holds it locked as initializing (terminal.md,
+// "Worktrees", Creation). The lane's ledger entry is brought up to date, never replaced, so what it records of a
+// retained worktree, a pending child cleanup or an exit report stays; then the cleanup of an ended lane runs. It
+// returns nil when the worktree is removed, so the launch adds a new one, and the failure to report when it is kept
+// or when the lane's earlier launch is not over.
+func (h *Handler) recoverInterruptedWorktree(ctx context.Context, item protocol.LaunchItem, checkout string) *failure {
+	spec := item.Worktree
+	if old, ok := h.ledger.get(item.LaneID); ok && (old.State == stateLive || old.CleanupPending || old.PendingExit != nil) {
+		return fail(protocol.LaunchWorktreeFailed, "the worktree at %s is locked as initializing and the lane's earlier launch has not finished ending; launch again once it has", spec.Path)
+	}
+	point := func(e *entry) {
+		e.Checkout, e.WorktreePath, e.Branch = checkout, spec.Path, spec.Branch
+		if e.Worktree == worktreeNone {
+			e.Worktree = worktreePresent
+		}
+	}
+	found, err := h.ledger.update(item.LaneID, point)
+	if err == nil && !found {
+		e := entry{LaneID: item.LaneID, LaunchID: item.LaunchID, Generation: item.Generation, State: stateClosed}
+		point(&e)
+		err = h.ledger.put(e)
+	}
+	if err != nil {
+		return fail(protocol.LaunchWorktreeFailed, "the worktree at %s is locked as initializing and cannot be recorded for cleanup: %v", spec.Path, err)
+	}
+	reason := "it could not be cleaned"
+	if out := h.cleanWorktree(ctx, item.LaneID); out != nil {
+		if out.Outcome == protocol.WorktreeOutcomeRemoved {
+			return nil
+		}
+		reason = out.Reason
+	}
+	return fail(protocol.LaunchWorktreeFailed, "the worktree at %s was left by a git worktree add that did not finish, and it is kept (%s); inspect it, run `git worktree unlock %s` in %s, then remove it or commit and push its work, and launch again", spec.Path, reason, spec.Path, checkout)
+}
+
+// heldBranch matches the line Git ends `git worktree add` with when the branch is checked out in another worktree.
+var heldBranch = regexp.MustCompile(`(?m)is already (?:checked out|used by worktree) at '(.+)'\s*$`)
+
+// addFailure is the failure of a `git worktree add`: Git's own error, except that when Git says the branch is checked
+// out at the worktree of another lane this atcd launched, which has ended, it names that lane and the worktree and
+// says how to free the branch.
+func (h *Handler) addFailure(item protocol.LaunchItem, err error) *failure {
+	var gitErr *gitError
+	if errors.As(err, &gitErr) {
+		if held := heldBranch.FindStringSubmatch(gitErr.detail); held != nil {
+			for _, e := range h.ledger.all() {
+				if e.LaneID != item.LaneID && e.State != stateLive && e.Worktree != worktreeNone && e.WorktreePath != "" && sameWorktreePath(e.WorktreePath, held[1]) {
+					return fail(protocol.LaunchWorktreeFailed, "branch %q is checked out by ended lane %s at %s; review that worktree and remove it with `git worktree remove` (unlock it first if it is locked), or run `git worktree prune` if its directory is gone, then launch again", item.Worktree.Branch, e.LaneID, e.WorktreePath)
+				}
+			}
+		}
+	}
+	return fail(protocol.LaunchWorktreeFailed, "%v", err)
+}
+
+// sameWorktreePath says whether two paths name the same worktree, by the directory when both exist and by the path
+// with its links followed when one is gone.
+func sameWorktreePath(a, b string) bool {
+	return clonelock.SameDirectory(a, b) || resolvePath(a) == resolvePath(b)
 }
 
 // isWorktreeOf says whether path is a worktree of the checkout's repository that has the branch checked out.
