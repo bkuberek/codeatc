@@ -39,3 +39,35 @@ func TestSelfCommandReplacementPreservesTTLAndSurvivesStaleDrop(t *testing.T) {
 		t.Fatalf("repeat drop: %v, %v", dropped, err)
 	}
 }
+
+func TestRestoreSelfCommandPreservesTTLAndNewerReplacement(t *testing.T) {
+	f, _, _, coord, _ := pendingFixture(t)
+	c, _, err := f.QueueSelfCommand(f.ctx, store.SelfCommand{LaneID: coord.LaneID, Generation: coord.Generation, Command: "/compact", Text: "/compact", ActorKind: store.ActorSession, ActorID: coord.LaneID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if claimed, err := f.DropSelfCommand(f.ctx, c); err != nil || !claimed {
+		t.Fatalf("claim=%v %v", claimed, err)
+	}
+	f.clock.Advance(time.Minute)
+	if err := f.RestoreSelfCommand(f.ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := f.ListSelfCommands(f.ctx)
+	if err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], c) {
+		t.Fatalf("restored=%+v %v", rows, err)
+	}
+	replacement := c
+	replacement.Text = "/compact newer"
+	next, _, err := f.QueueSelfCommand(f.ctx, replacement)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.RestoreSelfCommand(f.ctx, c); err != nil {
+		t.Fatal(err)
+	}
+	rows, err = f.ListSelfCommands(f.ctx)
+	if err != nil || len(rows) != 1 || !reflect.DeepEqual(rows[0], next) {
+		t.Fatalf("replacement=%+v %v", rows, err)
+	}
+}

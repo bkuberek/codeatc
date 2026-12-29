@@ -32,6 +32,7 @@ func TestSelfCommandSurvivesModuleRestart(t *testing.T) {
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("stored: %+v, %v", rows, err)
 			}
+			coordinators.StopSupervisor(r.coord)
 			fresh := coordinators.RestartSelfCommands(r.coord)
 			if expire {
 				r.clock.Advance(coordinators.SelfCommandTTL + time.Millisecond)

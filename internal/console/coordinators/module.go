@@ -12,6 +12,7 @@
 package coordinators
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"sync/atomic"
@@ -30,6 +31,8 @@ const DefaultTick = 5 * time.Second
 
 // Module is the coordinators feature.
 type Module struct {
+	loopCancel context.CancelFunc
+	loopDone   chan struct{}
 	queueMu    sync.Mutex
 	randomIntN func(int) int
 	term       *terminal.Module
@@ -163,7 +166,15 @@ func (m *Module) Register(r *console.Routes) error {
 	r.Owner("GET /v1/launch-queue", m.listQueue)
 	r.Owner("DELETE /v1/launch-queue/{queue_id}", m.deleteQueue)
 	r.Machine(protocol.PatternLabQueue, m.postLabQueue)
-	r.Go(m.loop)
+	loopCtx, cancel := context.WithCancel(context.Background())
+	m.loopCancel, m.loopDone = cancel, make(chan struct{})
+	r.Go(func(ctx context.Context) {
+		defer close(m.loopDone)
+		defer cancel()
+		stop := context.AfterFunc(ctx, cancel)
+		defer stop()
+		m.loop(loopCtx)
+	})
 	return nil
 }
 

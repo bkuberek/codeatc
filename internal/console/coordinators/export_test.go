@@ -57,3 +57,11 @@ func SubmitQueueWithoutApproval(ctx context.Context, m *Module, launch terminal.
 	defer m.queueMu.Unlock()
 	return m.submitQueue(ctx, queueRequest{Launch: launch, Input: raw, TTL: "1m"}, by, nil, "", "")
 }
+
+// StopSupervisor cancels and joins the original loop before a simulated restart.
+func StopSupervisor(m *Module) { m.loopCancel(); <-m.loopDone }
+
+// DispatchSelfCommands tests dispatch outcomes with an observed queue snapshot.
+func DispatchSelfCommands(ctx context.Context, m *Module, rows []store.SelfCommand, typeCommand func(context.Context, string, protocol.PaneInput, bool) error) {
+	m.dispatchSelfCommands(ctx, rows, typeCommand)
+}

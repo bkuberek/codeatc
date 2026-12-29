@@ -45,7 +45,10 @@ text = EXCLUDED.text, instructions_bytes = EXCLUDED.instructions_bytes, requeste
 actor_kind = EXCLUDED.actor_kind, actor_id = EXCLUDED.actor_id`, c.LaneID, c.Generation, c.Command, c.Text, c.InstructionsBytes, c.RequestedAt, c.ActorKind, c.ActorID)
 		return mapErr(err)
 	})
-	return c, previous, err
+	if err != nil {
+		return c, previous, fmt.Errorf("store: queue self command: %w", err)
+	}
+	return c, previous, nil
 }
 
 // ListSelfCommands reads the durable queue each coordinator tick, including after restart.
@@ -60,4 +63,13 @@ func (q *Queries) DropSelfCommand(ctx context.Context, c SelfCommand) (bool, err
 		return false, fmt.Errorf("store: drop self command: %w", mapErr(err))
 	}
 	return tag.RowsAffected() != 0, nil
+}
+
+// RestoreSelfCommand retries a known pre-dispatch failure without replacing newer work.
+func (q *Queries) RestoreSelfCommand(ctx context.Context, c SelfCommand) error {
+	_, err := q.exec(ctx, `INSERT INTO self_commands (`+selfCommandCols+`) VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (lane_id) DO NOTHING`, c.LaneID, c.Generation, c.Command, c.Text, c.InstructionsBytes, c.RequestedAt, c.ActorKind, c.ActorID)
+	if err != nil {
+		return fmt.Errorf("store: restore self command: %w", mapErr(err))
+	}
+	return nil
 }

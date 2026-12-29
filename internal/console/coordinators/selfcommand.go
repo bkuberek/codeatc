@@ -63,6 +63,10 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 		}
 		return
 	}
+	m.dispatchSelfCommands(ctx, pending, m.term.Type)
+}
+
+func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfCommand, typeCommand func(context.Context, string, protocol.PaneInput, bool) error) {
 	now := time.UnixMilli(m.nowMs())
 	for _, sc := range pending {
 		lane := sc.LaneID
@@ -82,16 +86,29 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 			}
 			continue
 		}
-		if err := m.term.Type(ctx, lane, protocol.PaneInput{Command: true, Text: sc.Text, Enter: true}, false); err != nil {
-			if errors.Is(err, terminal.ErrCommandDispatched) && m.dropSelfCommand(ctx, sc) {
+		if !m.dropSelfCommand(ctx, sc) {
+			continue
+		}
+		if err := typeCommand(ctx, lane, protocol.PaneInput{Command: true, Text: sc.Text, Enter: true}, false); err != nil {
+			var failure *protocol.Error
+			if !errors.Is(err, terminal.ErrCommandDispatched) && errors.As(err, &failure) && (failure.Code() == protocol.CodeBusy || failure.Code() == protocol.CodeNoPane || failure.Code() == protocol.CodeMachineUnreachable) {
+				restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				restoreErr := m.st.RestoreSelfCommand(restoreCtx, sc)
+				cancel()
+				if restoreErr != nil {
+					m.log.Warn("coordinator self command could not be restored", "error", restoreErr)
+					m.notifyLane(context.WithoutCancel(ctx), s, "Your "+sc.Command+" was dropped because its retry could not be stored.")
+				}
+			} else {
 				toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.Command, "", s, s)
-				m.notifyLane(ctx, s, toCoordinator)
-				m.notifyOwner(ctx, s.LaneID, toOwner)
+				noticeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+				m.notifyLane(noticeCtx, s, toCoordinator)
+				m.notifyOwner(noticeCtx, s.LaneID, toOwner)
+				cancel()
 			}
 			m.log.Warn("a coordinator's command for itself could not be typed yet", "lane", lane, "command", sc.Command, "error", err)
 			continue
 		}
-		m.dropSelfCommand(ctx, sc)
 		if sc.Command == protocol.CommandRename {
 			name := strings.TrimSpace(strings.TrimPrefix(sc.Text, protocol.CommandRename))
 			if _, err := m.st.UpdateSession(ctx, lane, store.SessionUpdate{Title: &name, Actor: store.Actor{Kind: sc.ActorKind, ID: sc.ActorID}}); err != nil {
@@ -108,7 +125,9 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 
 // dropSelfCommand forgets a command, unless a newer one replaced it meanwhile, and says whether it did.
 func (m *Module) dropSelfCommand(ctx context.Context, sc store.SelfCommand) bool {
-	dropped, err := m.st.DropSelfCommand(ctx, sc)
+	claimCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	dropped, err := m.st.DropSelfCommand(claimCtx, sc)
 	if err != nil {
 		m.log.Warn("coordinator self command could not be dropped", "lane", sc.LaneID, "error", err)
 	}
