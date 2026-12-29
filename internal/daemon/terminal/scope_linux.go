@@ -2,7 +2,9 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -35,11 +37,43 @@ func dedicatedScope(pane, parent, caller string) string {
 
 func (systemScopes) Alive(scope string) bool { return scopeAlive(scope) }
 
+func (systemScopes) Members(scope string) ([]int, error) {
+	return scopeMembers("/sys/fs/cgroup", scope)
+}
+
 func (systemScopes) Stop(ctx context.Context, scope string) error {
-	if scope != "" && scope == launchScope(os.Getpid()) {
+	return stopOtherScope(ctx, scope, launchScope(os.Getpid()), scopeAlive, execRun)
+}
+
+// stopOtherScope stops a launch scope unless it is the daemon's own, own being the scope atcd runs in.
+func stopOtherScope(ctx context.Context, scope, own string, alive func(string) bool, run RunFunc) error {
+	if scope != "" && scope == own {
 		return fmt.Errorf("refusing to stop the daemon's own scope")
 	}
-	return stopScope(ctx, scope)
+	return stopScopeUsing(ctx, scope, alive, run)
+}
+
+// scopeMembers reads the PIDs of a scope's cgroup.procs under a cgroup v2 root. A scope that is gone has none.
+func scopeMembers(root, scope string) ([]int, error) {
+	if !validScope(scope) {
+		return nil, nil
+	}
+	data, err := os.ReadFile(filepath.Join(root, scope, "cgroup.procs"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var pids []int
+	for field := range strings.FieldsSeq(string(data)) {
+		pid, err := strconv.Atoi(field)
+		if err != nil {
+			return nil, fmt.Errorf("read %s: %w", scope, err)
+		}
+		pids = append(pids, pid)
+	}
+	return pids, nil
 }
 
 // launchScope accepts only a dedicated tmux pane scope, never a shared user service.
@@ -79,10 +113,6 @@ func scopeAlive(scope string) bool {
 	}
 	data, err := os.ReadFile(filepath.Join("/sys/fs/cgroup", scope, "cgroup.events"))
 	return err == nil && strings.Contains(string(data), "populated 1")
-}
-
-func stopScope(ctx context.Context, scope string) error {
-	return stopScopeUsing(ctx, scope, scopeAlive, execRun)
 }
 
 func stopScopeUsing(ctx context.Context, scope string, alive func(string) bool, run RunFunc) error {

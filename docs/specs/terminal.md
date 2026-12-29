@@ -504,9 +504,42 @@ All viewers of one session and generation share one `pane` relay; the console cl
 
 ## Stop
 
-A managed stop also ends the launch's children, including helpers that detached from its terminal. On Linux, record the pane's dedicated `tmux-spawn-*.scope` from its cgroup at launch and stop that scope after the provider's graceful window. Never stop a shared service, the daemon's own scope, or the tmux server's scope. Scope resolution uses the recorded pane PID, never the caller's PID. Tests inject scope operations or use only dedicated scopes they created. Without a dedicated scope, retain descendants by PID and start time and recheck that identity before signaling; an observed stop still signals only its provider. Child cleanup finishes before reporting the stop or removing a worktree.
+A managed stop also ends the launch's children, including helpers that detached from its terminal. Child cleanup finishes before reporting the stop or removing a worktree. An observed stop still signals only its provider.
 
-After grace, also collect the current user's processes that started no earlier than the launch and carry its exact `ATC_LANE_ID` and `ATC_GENERATION`. Read these fields through the existing local, ownership-checked environment reader; retain no other environment values. Use the launch generation from the ledger, since a conversation reset can advance the lane's generation. This catches reparented children on macOS and Linux without a dedicated scope. Without a dedicated scope, including on macOS, a child that both escapes recorded ancestry and scrubs its inherited markers can escape cleanup. Never infer ownership from a process name or working directory. A missing or dead pane still triggers cleanup from the persisted launch record; a live foreign pane refuses cleanup as before.
+**Which processes are the launch's.**
+
+- On Linux, record the pane's dedicated `tmux-spawn-*.scope` from its cgroup at launch. Scope resolution uses the recorded pane PID, never the caller's PID. Never record a scope shared with the pane's parent or with `atcd`.
+- Retain the launch's descendants by PID and start time. Prune a retained identity once its process is gone or its start time changed, keep at most 256, and rewrite `launches.json` only when the set changed. Upkeep reads the process table once per pass for every live lane.
+- Collect the current user's processes that started no earlier than the launch and carry its exact `ATC_LANE_ID` and `ATC_GENERATION`. Read these fields through the local, ownership-checked environment reader. Use the launch generation from the ledger, since a conversation reset can advance the lane's generation. This catches reparented children on macOS and on Linux without a dedicated scope.
+- Never infer ownership from a process name or working directory.
+
+**Processes a stop never kills**, even when they carry the lane's markers or run in its scope:
+
+- a tmux process (executable or command name `tmux`), whatever its environment: a tmux server started from a lane serves sessions that outlive it;
+- `atcd` itself and its ancestors;
+- a process of another user. It is skipped and logged. A signal refused with `EPERM` is treated the same way, so it never blocks a stop;
+- a Codex helper (`app-server`, `pid-update-loop`, or an executable under `~/.codex/packages/app-server-daemon/`) that serves the user's real `CODEX_HOME`: its `CODEX_HOME` is unset, empty, or the same directory as `atcd`'s (default `~/.codex`). The owner's IDE, other terminals and other lanes share it;
+- a Codex helper whose environment or command line cannot be read.
+
+A Codex helper whose `CODEX_HOME` is any other directory is private to the lane, and the stop ends it.
+
+**Order.** A graceful stop gives the provider and its children the graceful window. It ends that wait as soon as no killable child is left and the scope is empty, instead of sleeping out the window. Then it:
+
+1. Reads the scope's `cgroup.procs`. When the scope holds none of the protected processes above, it stops the scope as a unit (`systemctl --user kill --kill-whom=all --signal=KILL`, then `stop`). The daemon's own scope is refused again here.
+2. When the scope holds a protected process, it does not touch the unit. It sends `SIGKILL` to each of the scope's other members, by PID and start time.
+3. Sends `SIGKILL` to every remaining child from the list above. Every signal rechecks the exact PID and start time against a fresh process table.
+
+The stop succeeds once no killable child is left and the scope is empty or holds only protected processes.
+
+**A cleanup that fails.** `atcd` records the cleanup as pending in the launch's `launches.json` entry before it signals the provider, and clears it only when cleanup succeeds. While it is pending, upkeep never reports the lane's exit, closes its entry, or removes its worktree, and a start watch that finds the pane dead keeps the worktree. When upkeep finds the provider dead, it first retries the cleanup as a `kill`. It reports the exit only after a retry succeeds. A failure is logged and retried on every pass. This covers a scope kill that times out, a child that outlives the kill wait, and an `atcd` restart in the middle of a stop. An idle stop that never signaled the provider clears the mark.
+
+**Limits.**
+
+- Without a dedicated scope, a child that both escapes recorded ancestry and scrubs its inherited markers can escape cleanup. This includes macOS.
+- The scope is read from the cgroup v2 hierarchy at `/sys/fs/cgroup`. On a cgroup v1 or hybrid host there is no dedicated scope, and cleanup uses the retained descendants and markers.
+- A process that ends on its own, without a stop, leaves its detached children running.
+
+A missing or dead pane still triggers cleanup from the persisted launch record; a live foreign pane refuses cleanup as before.
 
 Stopping ends the provider process. What else it removes depends on whether the console launched the session.
 
@@ -515,15 +548,16 @@ Managed session, `mode: "graceful"`:
 1. Read the pane. If it is already dead, skip to step 4.
 2. Send `SIGTERM` to the tracked provider process, only after checking its PID and start time against a fresh process table. It must be the pane's root process or descend through proven wrappers. Resolve every process on that path through `Source.Exe` (lsof/readlink), cached by PID and start time, before applying discovery's wrapper rule. Comm `node`/`nodejs` proves a wrapper; otherwise require a known executable different from the native owner. A native parent named `codex` remains a worker across versioned paths, even when a tool shell execs away and leaves a direct child. A non-exec’d shell between the root launcher and owner refuses the stop. Unknown executable identity otherwise refuses a descendant stop; a proven forking launch wrapper can retain the root PID after a handoff. An unrelated process is never signaled.
 3. Wait 10 seconds; if it is still alive, send `SIGKILL` and wait 2 more seconds.
-4. Report `session.stopped` with `mode`, `end_reason` (`exited` if it was already dead, `stopped` after `SIGTERM`, `killed` after `SIGKILL`), the exit code and the signal. The console ends the lane on this event.
-5. Run `kill-session` on the session whose `@lab_lane` is the lane, addressed by the tmux session ID found when the stop began, so a rename during the stop changes nothing; a missing session is not an error.
-6. Run the worktree cleanup checks.
+4. Clean up the launch's children (above). If cleanup fails, report nothing; the stop is retried with the next snapshot.
+5. Report `session.stopped` with `mode`, `end_reason` (`exited` if it was already dead, `stopped` after `SIGTERM`, `killed` after `SIGKILL`), the exit code and the signal. The console ends the lane on this event.
+6. Run `kill-session` on the session whose `@lab_lane` is the lane, addressed by the tmux session ID found when the stop began, so a rename during the stop changes nothing; a missing session is not an error.
+7. Run the worktree cleanup checks.
 
 `mode: "kill"` skips step 2 and sends `SIGKILL` at once.
 
-Observed session: the console accepts the stop only with `observed_confirmed: true`, which the UI sets after you type the machine name (`403 observed_confirmation_required` otherwise). `atcd` applies steps 2 to 4 to the provider process alone, after it checks the process's PID and start time against the process table. It never kills a tmux session, a pane, or the shell around the process, and never touches the working directory.
+Observed session: the console accepts the stop only with `observed_confirmed: true`, which the UI sets after you type the machine name (`403 observed_confirmation_required` otherwise). `atcd` applies steps 2, 3 and 5 to the provider process alone, after it checks the process's PID and start time against the process table. It never kills a tmux session, a pane, or the shell around the process, and never touches the working directory.
 
-A stop item whose PID and start time are not the pane's current process (the process the console tracks is gone, and the PID may be another process's now) signals nothing and is reported as `exited`. When the pane is still alive, running that other process, `atcd` skips steps 5 and 6 as well: closing the session would signal the process (`SIGHUP`) and its worktree may be in use. Upkeep closes the session once its pane dies. A `kill` request after a `graceful` one escalates at the console, and `atcd` applies the item it reads. `atcd` applies a stop once per lane and generation (`stop:<lane>:<generation>` in the journal), and still applies stops while the machine takes no launches.
+A stop item whose PID and start time are not the pane's current process (the process the console tracks is gone, and the PID may be another process's now) signals nothing and is reported as `exited`. When the pane is still alive, running that other process, `atcd` skips steps 4, 6 and 7 as well: closing the session would signal the process (`SIGHUP`) and its worktree may be in use. Upkeep closes the session once its pane dies. A `kill` request after a `graceful` one escalates at the console, and `atcd` applies the item it reads. `atcd` applies a stop once per lane and generation (`stop:<lane>:<generation>` in the journal), and still applies stops while the machine takes no launches.
 
 A stop of a session that already ended changes nothing. Stopping all workers of a project issues a graceful stop for every managed `worker` session of that project.
 
@@ -541,7 +575,7 @@ When a daemon's `session.launch_failed` ends a worker lane, the console sends it
 | Machine asleep during a session | Same | The session keeps its last state with freshness `last_reported`. Attach and pane routes answer `machine_unreachable`. On wake, discovery reports the real state. |
 | CLI signed out | Preflight check answers `signed_out` | `not_logged_in`; no tmux session is created, and the machine's manifest shows the provider as signed out. |
 | CLI exits at start | The pane is dead within 30 seconds | `exited_at_start` with the exit code (or the signal in the detail) and the last 40 lines of the pane (at most 4 KiB) as `screen_tail`. The console ends the lane as `launch_failed`, also when `launch_started` came first, which it does when the process was still there at step 6. The dead pane stays for 10 minutes so you can read it in the pane view, then `atcd` kills the session. |
-| Process of a managed session ends later | The upkeep, every 15 seconds, finds a dead pane | `atcd` reads the pane's exit status or signal and its last 40 lines, cleans the worktree, logs the end at info level, and reports `session.process_exited` (see [Exit reports](#exit-reports)), once the launch's start watch is over. The pane stays for 10 minutes for reading, then `atcd` closes the session. Discovery reports the end of the process as well. |
+| Process of a managed session ends later | The upkeep, every 15 seconds, finds a dead pane | `atcd` reads the pane's exit status or signal and its last 40 lines, cleans the worktree, logs the end at info level, and reports `session.process_exited` (see [Exit reports](#exit-reports)), once the launch's start watch is over. A child cleanup that a failed stop left pending runs first, and holds the worktree and the report until it succeeds ([Stop](#stop)); otherwise the detached children of a process that ends on its own keep running. The pane stays for 10 minutes for reading, then `atcd` closes the session. Discovery reports the end of the process as well. |
 | Duplicate launch on retry | Same `launch_id` | The console's launch route answers `200` with the existing session for an identical request, and `409 launch_id_conflict` for a different one. `atcd` finds the journal record or the existing session of the lane (by `@lab_lane`) with the same `@lab_launch` and reports `launch_started` again with the same PID. |
 | `atcd` crashes mid-launch | Restart finds the lane's session with this `@lab_launch` and no journal outcome | Reported as `launch_started` (step 2 of the launch flow). |
 | Lane still running | The lane's session is alive with another `@lab_launch` | `lane_busy`; the running process is untouched. |

@@ -3,6 +3,8 @@ package terminal
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -72,5 +74,51 @@ func TestScopeCommandFailureKeepsCleanupIncomplete(t *testing.T) {
 		func(_ context.Context, _ string, _ ...string) ([]byte, error) { calls++; return nil, failure })
 	if !errors.Is(err, failure) || calls != 1 {
 		t.Fatalf("scope kill failure = %v, calls = %d", err, calls)
+	}
+}
+
+// TestStopRefusesTheDaemonsOwnScope uses invented scope paths and a fake runner: it resolves no unit from this
+// process and reaches no systemd.
+func TestStopRefusesTheDaemonsOwnScope(t *testing.T) {
+	const own = "/user.slice/tmux-spawn-own.scope"
+	const lane = "/user.slice/tmux-spawn-alpha.scope"
+	var calls [][]string
+	run := func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		calls = append(calls, args)
+		return nil, nil
+	}
+	alive := func(string) bool { return true }
+	if err := stopOtherScope(t.Context(), own, own, alive, run); err == nil {
+		t.Fatal("the daemon's own scope was not refused")
+	}
+	if len(calls) != 0 {
+		t.Fatalf("a refused scope reached systemctl: %v", calls)
+	}
+	if err := stopOtherScope(t.Context(), lane, own, func(string) bool { return len(calls) == 0 }, run); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) == 0 || calls[0][len(calls[0])-1] != "tmux-spawn-alpha.scope" {
+		t.Fatalf("the lane's scope was not stopped: %v", calls)
+	}
+}
+
+func TestScopeMembersReadsCgroupProcs(t *testing.T) {
+	root := t.TempDir()
+	const scope = "/user.slice/tmux-spawn-alpha.scope"
+	if err := os.MkdirAll(filepath.Join(root, scope), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, scope, "cgroup.procs"), []byte("41\n42\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	got, err := scopeMembers(root, scope)
+	if err != nil || !reflect.DeepEqual(got, []int{41, 42}) {
+		t.Fatalf("members = %v, %v", got, err)
+	}
+	if got, err := scopeMembers(root, "/user.slice/tmux-spawn-gone.scope"); err != nil || got != nil {
+		t.Fatalf("a gone scope has members %v, %v", got, err)
+	}
+	if got, err := scopeMembers(root, "/user.slice/atcd.service"); err != nil || got != nil {
+		t.Fatalf("a service was read as a launch scope: %v, %v", got, err)
 	}
 }

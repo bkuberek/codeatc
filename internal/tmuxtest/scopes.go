@@ -8,4 +8,5 @@ type NoScopes struct{}
 
 func (NoScopes) Pane(int) string                    { return "" }
 func (NoScopes) Alive(string) bool                  { return false }
+func (NoScopes) Members(string) ([]int, error)      { return nil, nil }
 func (NoScopes) Stop(context.Context, string) error { return nil }

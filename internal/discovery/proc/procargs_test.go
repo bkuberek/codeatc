@@ -67,3 +67,24 @@ func TestProcessArgsLaneEnvironmentNeverUsesArgv(t *testing.T) {
 		}
 	}
 }
+
+func TestProcessArgsKeepQuotedPromptAsOneArgument(t *testing.T) {
+	args := []string{"codex", "app-server crashes on start, investigate", "--model", "alpha"}
+	got, err := processArgs(processArgsFixture(args, []string{"HOME=/home/user"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != len(args) || got[1] != args[1] {
+		t.Fatalf("argv = %q, want %q", got, args)
+	}
+	flags := FlagsOf(got)
+	for _, flag := range flags {
+		if flag == "app-server" {
+			t.Fatalf("a quoted prompt read as the app-server helper: %q", flags)
+		}
+	}
+	helper, err := processArgs(processArgsFixture([]string{"codex", "app-server", "daemon"}, nil))
+	if err != nil || len(FlagsOf(helper)) != 1 || FlagsOf(helper)[0] != "app-server" {
+		t.Fatalf("helper flags = %q, %v", FlagsOf(helper), err)
+	}
+}

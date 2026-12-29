@@ -24,9 +24,10 @@ func main() {
 const (
 	// fakeRecordEnv names the file the fake writes what it was started with to.
 	fakeRecordEnv = "ATC_FAKE_RECORD"
-	// fakeModeEnv is "idle" (the default), "stubborn" (ignores SIGTERM), "exit" (exits at once with status 3) or
+	// fakeModeEnv is "idle" (the default), "stubborn" (ignores SIGTERM), "exit" (exits at once with status 3),
 	// "hookreview" (a fake Codex stops at "Hooks need review" until Escape is pressed, as Codex does with a hook it
-	// does not trust).
+	// does not trust) or "daemon-child" (starts a stubborn child in a new session, which writes its record to the
+	// record file with ".child" appended).
 	fakeModeEnv = "ATC_FAKE_MODE"
 	// fakeCodexEnv is how a fake Codex shows its thread: "lock" (the writer lock and the rollout, the default),
 	// "rollout" (the rollout alone), "two" (two rollouts for the directory, no lock) or "none".

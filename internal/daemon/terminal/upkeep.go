@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
+	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/redact"
 	"github.com/bkuberek/codeatc/internal/tmux"
@@ -57,13 +58,7 @@ func (h *Handler) reap(ctx context.Context) {
 	h.reapShells(ctx)
 	h.flushExits(ctx)
 	entries := h.ledger.all()
-	for _, e := range entries {
-		if e.State == stateLive {
-			if err := h.rememberChildren(ctx, e); err != nil {
-				h.cfg.Logger.Warn("launch children could not be recorded", "lane", e.LaneID, "error", err)
-			}
-		}
-	}
+	h.rememberAllChildren(ctx, entries)
 	watching := false
 	for _, e := range entries {
 		if e.State == stateLive || e.State == stateDead {
@@ -109,8 +104,14 @@ func (h *Handler) reap(ctx context.Context) {
 		case stateLive:
 			switch {
 			case serverGone || !found:
+				if !h.finishCleanup(ctx, e) {
+					continue
+				}
 				h.endGone(ctx, e, serverGone)
 			case pane.Dead:
+				if !h.finishCleanup(ctx, e) {
+					continue
+				}
 				h.exited(ctx, e, pane, now)
 			}
 		case stateDead:
@@ -118,6 +119,9 @@ func (h *Handler) reap(ctx context.Context) {
 			case serverGone || !found:
 				h.closeEntry(ctx, e)
 			case now.Sub(time.UnixMilli(e.DeadAt)) >= h.cfg.Timing.DeadPaneKept:
+				if !h.finishCleanup(ctx, e) {
+					continue
+				}
 				// The pane found by @lab_lane names its session, whatever a rename called it since the launch.
 				if err := h.console.Close(ctx, cmp.Or(pane.SessionID, pane.Session)); err != nil && ctx.Err() == nil {
 					h.cfg.Logger.Warn("a dead pane could not be closed", "lane", e.LaneID, "error", err)
@@ -195,6 +199,9 @@ func (h *Handler) flushExits(ctx context.Context) {
 func (h *Handler) flushExit(ctx context.Context, laneID string) {
 	e, ok := h.ledger.get(laneID)
 	if !ok || e.PendingExit == nil {
+		return
+	}
+	if !h.finishCleanup(ctx, e) {
 		return
 	}
 	if !e.PendingExit.WorktreeDone {
@@ -302,6 +309,9 @@ func (h *Handler) endGone(ctx context.Context, e entry, serverGone bool) {
 // closeEntry ends the ledger entry of a session whose tmux session is closed, cleans its worktree and drops the
 // entry when nothing is left to clean or to report.
 func (h *Handler) closeEntry(ctx context.Context, e entry) {
+	if !h.finishCleanup(ctx, e) {
+		return
+	}
 	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State = stateClosed }); err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
 	}
@@ -321,9 +331,34 @@ func (h *Handler) sweepWorktrees(ctx context.Context) {
 		if e.State == stateLive || e.Worktree == worktreeNone {
 			continue
 		}
+		if !h.finishCleanup(ctx, e) {
+			continue
+		}
 		h.cleanWorktree(ctx, e.LaneID)
 		if again, ok := h.ledger.get(e.LaneID); ok && again.State == stateClosed && again.Worktree == worktreeNone && again.PendingExit == nil {
 			_ = h.ledger.forget(e.LaneID)
+		}
+	}
+}
+
+// rememberAllChildren retains the descendants of every live launch from one read of the process table.
+func (h *Handler) rememberAllChildren(ctx context.Context, entries []entry) {
+	var table *proc.Table
+	for _, e := range entries {
+		if e.State != stateLive {
+			continue
+		}
+		if table == nil {
+			var err error
+			if table, err = h.cfg.Procs.Table(ctx); err != nil {
+				if ctx.Err() == nil {
+					h.cfg.Logger.Warn("launch children could not be recorded", "error", err)
+				}
+				return
+			}
+		}
+		if err := h.rememberChildren(table, e); err != nil {
+			h.cfg.Logger.Warn("launch children could not be recorded", "lane", e.LaneID, "error", err)
 		}
 	}
 }

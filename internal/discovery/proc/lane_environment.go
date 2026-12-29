@@ -11,11 +11,20 @@ type LaneEnvironment struct {
 	Generation string
 	Project    string
 	Role       string
+	// CodexHome is CODEX_HOME, and CodexHomeSet says the variable is present. Managed child cleanup uses it to tell
+	// a lane's private Codex helper from the user's shared one.
+	CodexHome    string
+	CodexHomeSet bool
 }
 
 // LaneEnvironmentSource is optional; unreadable environments leave discovery unchanged.
 type LaneEnvironmentSource interface {
 	LaneEnvironment(context.Context, int) (LaneEnvironment, error)
+}
+
+// OwnerSource is optional: it reads the user a process runs as.
+type OwnerSource interface {
+	Owner(context.Context, int) (int, error)
 }
 
 // ParseLaneEnvironment copies only the managed lane allowlist, so retained
@@ -36,6 +45,8 @@ func ParseLaneEnvironment(data string) LaneEnvironment {
 			out.Project = strings.Clone(value)
 		case "ATC_ROLE":
 			out.Role = strings.Clone(value)
+		case "CODEX_HOME":
+			out.CodexHome, out.CodexHomeSet = strings.Clone(value), true
 		}
 	}
 	return out
@@ -57,4 +68,12 @@ func (s *testFiltered) LaneEnvironment(ctx context.Context, pid int) (LaneEnviro
 		return reader.LaneEnvironment(ctx, pid)
 	}
 	return LaneEnvironment{}, ErrGone
+}
+
+// Owner forwards to the wrapped source.
+func (s *testFiltered) Owner(ctx context.Context, pid int) (int, error) {
+	if reader, ok := s.Source.(OwnerSource); ok {
+		return reader.Owner(ctx, pid)
+	}
+	return 0, ErrGone
 }

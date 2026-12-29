@@ -32,6 +32,8 @@ func (s *isolatedScopes) Alive(unit string) bool {
 	return s.alive[unit]
 }
 
+func (s *isolatedScopes) Members(string) ([]int, error) { return nil, nil }
+
 func (s *isolatedScopes) Stop(_ context.Context, unit string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

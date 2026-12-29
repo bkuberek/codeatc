@@ -50,8 +50,18 @@ func (s psSource) Probe(ctx context.Context, pid int) (Proc, error) {
 	return ProbeOutcome(pid, out, err)
 }
 
-// Flags is `ps -o args= -p <pid>`, with the values dropped.
+// Flags reads argv from kern.procargs2 at its exact argc boundaries, so a quoted prompt that holds spaces stays one
+// argument, and keeps its flags. A process the kernel does not let this user read falls back to
+// `ps -o args= -p <pid>`, split at whitespace.
 func (s psSource) Flags(ctx context.Context, pid int) ([]string, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if data, err := s.sysctlRaw("kern.procargs2", pid); err == nil {
+		if args, err := processArgs(data); err == nil {
+			return FlagsOf(args), nil
+		}
+	}
 	out, err := s.run(ctx, nil, "ps", "-o", "args=", "-p", strconv.Itoa(pid))
 	if err != nil && !exitedWithStatus(err) {
 		return nil, fmt.Errorf("ps args: %w", err)
@@ -155,4 +165,16 @@ func (s psSource) TestProcess(ctx context.Context, pid int) (bool, error) {
 func (s psSource) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, error) {
 	observation, err := s.environment(ctx, pid)
 	return observation.lane, err
+}
+
+// Owner is the effective user of a process, from its kernel credentials.
+func (s psSource) Owner(ctx context.Context, pid int) (int, error) {
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	info, err := s.sysctlInfo("kern.proc.pid", pid)
+	if err != nil {
+		return 0, err
+	}
+	return int(info.Eproc.Ucred.Uid), nil
 }

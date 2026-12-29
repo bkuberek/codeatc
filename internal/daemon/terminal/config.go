@@ -32,6 +32,8 @@ import (
 type Scopes interface {
 	Pane(int) string
 	Alive(string) bool
+	// Members lists the PIDs in a scope's cgroup.procs, so a stop can see a tmux server or shared daemon there.
+	Members(string) ([]int, error)
 	Stop(context.Context, string) error
 }
 

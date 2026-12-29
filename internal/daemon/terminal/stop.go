@@ -87,7 +87,15 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 		return result, err
 	}
 	if e, ok := h.ledger.get(item.LaneID); ok {
+		// A pane that was dead or gone before any signal still leaves its children; the mark holds the upkeep back
+		// until their cleanup succeeds.
+		if err := h.setCleanupPending(e.LaneID, e.LaunchID, true); err != nil {
+			return stopResult{}, err
+		}
 		if err := h.stopChildren(ctx, e, item.Mode, began); err != nil {
+			return stopResult{}, err
+		}
+		if err := h.setCleanupPending(e.LaneID, e.LaunchID, false); err != nil {
 			return stopResult{}, err
 		}
 	}
@@ -131,8 +139,14 @@ func (h *Handler) stopManagedProcess(ctx context.Context, item protocol.StopItem
 	if !h.idleStopAllowed(item) {
 		return stopResult{}, errIdleStopChanged
 	}
-	if e, ok := h.ledger.get(item.LaneID); ok {
-		if err := h.rememberChildren(ctx, e); err != nil {
+	e, tracked := h.ledger.get(item.LaneID)
+	if tracked {
+		if err := h.rememberChildren(table, e); err != nil {
+			return stopResult{}, err
+		}
+		// Recorded before any signal, so that neither a failed cleanup nor a restart lets the upkeep report the end
+		// and remove the worktree while children run (terminal.md, "Stop").
+		if err := h.setCleanupPending(e.LaneID, e.LaunchID, true); err != nil {
 			return stopResult{}, err
 		}
 	}
@@ -162,6 +176,12 @@ func (h *Handler) stopManagedProcess(ctx context.Context, item protocol.StopItem
 		return err != nil || p.Dead || !h.processExists(item.PID)
 	}, send)
 	if err != nil {
+		if tracked && errors.Is(err, errIdleStopChanged) {
+			// The idle guard refused the first signal: nothing was signaled, so no cleanup is pending.
+			if clearErr := h.setCleanupPending(e.LaneID, e.LaunchID, false); clearErr != nil {
+				h.cfg.Logger.Error("launches.json could not be written", "error", clearErr)
+			}
+		}
 		return stopResult{}, err
 	}
 	// The pane learns how its process ended when tmux reaps it, a moment after the process is gone.
@@ -234,12 +254,17 @@ func signalProcess(pid int, signal syscall.Signal) error {
 
 // waitFor polls until done is true or the limit passes, and reports whether it was true.
 func (h *Handler) waitFor(ctx context.Context, limit time.Duration, done func() bool) bool {
+	return h.waitEvery(ctx, limit, stopPoll, done)
+}
+
+// waitEvery is waitFor with its own polling interval.
+func (h *Handler) waitEvery(ctx context.Context, limit, poll time.Duration, done func() bool) bool {
 	deadline := time.Now().Add(limit)
 	for {
 		if done() {
 			return true
 		}
-		if time.Now().After(deadline) || !h.sleep(ctx, stopPoll) {
+		if time.Now().After(deadline) || !h.sleep(ctx, poll) {
 			return false
 		}
 	}
