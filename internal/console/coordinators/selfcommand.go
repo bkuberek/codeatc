@@ -86,6 +86,10 @@ func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfC
 			}
 			continue
 		}
+		if ctx.Err() != nil {
+			// Shutting down: leave the row for the next start rather than claim a command that cannot be typed.
+			return
+		}
 		if !m.dropSelfCommand(ctx, sc) {
 			continue
 		}
