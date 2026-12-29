@@ -256,3 +256,23 @@ func TestAReleasedAdoptedWorkerSeenAgainStaysTheOwners(t *testing.T) {
 		t.Fatalf("released and seen again = %s role %s coordinator %v, %v; want a new driven lane", back.LaneID, back.Role, back.CoordinatorLaneID, err)
 	}
 }
+
+func TestManagedWorkerKeepsLaunchProject(t *testing.T) {
+	h := newHarness(t)
+	d := h.joined("alpha")
+	worker, row := startedClaude(h, d)
+	other, err := h.st.CreateProject(h.ctx(), store.NewProject{Slug: "beta", Name: "beta", Repositories: []store.NewRepository{{Slug: "repo", RepoURL: "git@github.com:example/atc-tower.git"}}}, ownerLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	row.ProjectID = other.ID
+	row.StateAt = h.nowMs() + 10
+	d.upload(d.event(protocol.EventSessionUpdated, worker.LaneID, 1, row))
+	got, err := h.st.GetSession(h.ctx(), worker.LaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deref(got.ProjectID) != deref(worker.ProjectID) {
+		t.Fatal("discovery moved managed worker to another project")
+	}
+}

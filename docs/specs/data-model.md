@@ -1129,3 +1129,5 @@ Migration `0046_linear_scope.sql` permits a NULL Linear tracker reference for vi
 ## Configurable worktree roots
 
 The `default_worktree_root` runtime setting defaults to `~/development/.worktrees`. The nullable `machines.worktree_root` overrides it per machine. A change bumps the affected desired revisions without rewriting lane paths. Root path validation, the places a root may not be, and inheritance follow terminal.md, “Worktrees”. A lane's persisted worktree is its `worktree_path` while `launch_spec` names it as `worktree.path` and its `worktree_state` is not `removed`; it belongs to the project `launch_spec.project.id` names, whatever `project_id` discovery sets.
+
+Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
