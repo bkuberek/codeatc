@@ -23,14 +23,14 @@ func (d *Delivery) Waiting(lane string, generation int, notice bool) []localapi.
 		if p.item.LaneID != lane || p.item.Generation != generation || (notice && p.noticed) {
 			continue
 		}
-		out = append(out, localapi.WaitingMessage{ID: p.item.ID, From: senderText(p.item.From, p.item.Schedule), Kind: p.item.Kind})
+		out = append(out, localapi.WaitingMessage{Body: p.item.Body, ID: p.item.ID, From: senderText(p.item.From, p.item.Schedule), Kind: p.item.Kind})
 		p.noticed = p.noticed || notice
 	}
 	for _, w := range d.watching {
 		if w.rec.Lane != lane || w.rec.Generation != generation || (notice && w.noticed) {
 			continue
 		}
-		out = append(out, localapi.WaitingMessage{ID: w.id, From: w.from, Kind: w.kind, HandedOff: true})
+		out = append(out, localapi.WaitingMessage{Body: w.body, ID: w.id, From: w.from, Kind: w.kind, HandedOff: true})
 		w.noticed = w.noticed || notice
 	}
 	// Message IDs are ULIDs, so their order is the order they were sent in.

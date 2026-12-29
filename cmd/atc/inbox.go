@@ -83,6 +83,10 @@ func waitingText(messages []localapi.WaitingMessage) string {
 			b.WriteString(" (handed off: it arrives when the current turn ends)")
 		}
 		b.WriteByte('\n')
+		if m.Body != "" {
+			b.WriteString(m.Body)
+			b.WriteByte('\n')
+		}
 	}
 	return b.String()
 }
@@ -136,7 +140,6 @@ func noticeText(messages []localapi.WaitingMessage) string {
 		}
 		b.WriteString(messageLine(m))
 	}
-	b.WriteString(". Codex delivers atc messages only when the current turn ends. If one may change what you are " +
-		"doing, finish the step you are on and end your turn to receive it.")
+	b.WriteString(". Codex delivers atc messages only when the current turn ends. Read the body now with atc inbox; reading does not change delivery state.")
 	return b.String()
 }
