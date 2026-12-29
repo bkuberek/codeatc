@@ -280,9 +280,7 @@ func (p *terminalPage) decode(expr string, into any) {
 }
 
 // pointOf answers where the centre of the element an expression answers is, once it has stopped moving and is the
-// topmost element there. It scrolls the element to the middle of the screen only when it cannot be pressed where it is:
-// the radar's frame is sized from the room below its top, so a scroll that is not needed changes the layout at the next
-// redraw, under the press.
+// topmost element there. It scrolls the element to the middle of the screen only when it cannot be pressed where it is.
 func (p *terminalPage) pointOf(expr string) (x, y float64) {
 	p.t.Helper()
 	p.read(`window.__pointWait = {}, ''`)

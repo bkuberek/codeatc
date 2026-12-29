@@ -9,8 +9,9 @@
 
    radar.js measures the room and sets the custom properties the layouts use on the frame (layoutFrame): --radar-size
    (the square's side), --radar-bar (the row above the square, or 0), --radar-rail (the rail at its left, or 0),
-   --radar-height (the frame's), --radar-panel-height (a panel below the square), --radar-drawer-top and
-   --radar-drawer-height (a drawer's place in the frame). It sets the frame's layout as a class (radar-below,
+   --radar-height (the frame's), --radar-panel-height (a panel below the square), --radar-readout (the width of the
+   readout's model, which caps the readout over the corners), --radar-drawer-top and --radar-drawer-height (a drawer's
+   place in the frame). It sets the frame's layout as a class (radar-below,
    radar-beside or radar-drawer) and the bar's place as another (radar-dock-over, radar-dock-top or radar-dock-side). */
 
 /* --- the page --- */
@@ -70,13 +71,19 @@
 .radar-dock-over .radar-bar > * { pointer-events: auto; }
 /* A row: B tall above the square and as wide as it, the readout 8 px in from its left and the controls 6 px in from its right. */
 .radar-dock-top .radar-bar { grid-column: 1 / -1; grid-row: 1; align-items: center; justify-content: space-between; padding: 0 6px 0 8px; }
-/* A rail: B wide at the square's left and as tall as it, the controls on top, the readout under them. */
+/* A rail: B wide at the square's left and as tall as it, the controls on top, the readout under them (radar.js puts the
+   controls' group first in the bar on a rail, so that the order on the screen is the tab order). */
 .radar-dock-side .radar-bar { grid-column: 1; grid-row: 1 / -1; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; padding: 6px 0; }
-.radar-dock-side .radar-actions { order: -1; }
 
 /* The readout: a count per state, each a dot drawn as the state's blips are, the number and the state's word. */
 .radar-hud { display: flex; min-width: 0; }
-.radar-dock-over .radar-hud { flex-direction: column; align-items: flex-start; }
+/* Over the corners the readout is at most as wide as the model the bar's place was decided from (--radar-readout, set by
+   radar.js): a word wider than the model, from a fallback font or a larger minimum font size, is cut with an ellipsis, and
+   the count's title names it whole. */
+.radar-dock-over .radar-hud { flex-direction: column; align-items: flex-start; max-width: var(--radar-readout, 128px); }
+.radar-dock-over .radar-hud-item { max-width: 100%; }
+.radar-dock-over .radar-hud-n { flex: none; }
+.radar-dock-over .radar-hud-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 2px; margin-block: -2px; }
 .radar-dock-top .radar-hud { flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; }
 .radar-dock-side .radar-hud { flex: 0 1 auto; flex-direction: column; align-items: center; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 .radar-hud::-webkit-scrollbar { display: none; }

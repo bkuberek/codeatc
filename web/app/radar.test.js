@@ -749,3 +749,87 @@ test('a drawer starts beneath the bar and the open options, and ends 8 px above 
   assert.strictEqual(R.drawerSpan(400, 'over', 48, 30).top, 56, 'options that reach less far change nothing');
   assert.strictEqual(R.drawerSpan(100, 'side', 48, 300).height, 0, 'never negative');
 });
+
+// --- the bar's place keeps itself: the corners hold on until they fail and are taken back with room to spare ---
+
+// smallest is the smallest square whose corners hold the bar clear, for the model of the given words and controls.
+function smallest(words, controls, coarse) {
+  const model = R.barModel(!!coarse, words, controls);
+  for (let side = R.BAR_OVER; side < 4000; side++) if (R.cornersHold(side, model)) return side;
+  throw new Error('no square holds the bar');
+}
+
+test('the bar leaves the corners as soon as they fail and returns only with BAR_RETURN px of the square to spare', () => {
+  const T = smallest(SESSION_WORDS, 4);
+  assert.ok(R.BAR_RETURN > 52, 'more than a banner is tall');
+  // A Beside frame on a wide window: the square is min(H, W - P), so H sets it.
+  const at = (height, dock) => R.layoutFrame(frame({ width: 2560, height, dock }));
+  // With no memory, or the corners as the last place, the rule is the plain one.
+  for (const dock of [undefined, 'over']) {
+    assert.deepStrictEqual([at(T, dock).dock, at(T, dock).size], ['over', T]);
+    assert.strictEqual(at(T - 1, dock).dock, 'side', 'one px under, the corners are left');
+  }
+  // From a rail or a row, the corners are taken back only when they hold on a square BAR_RETURN px smaller.
+  for (const dock of ['side', 'top']) {
+    assert.strictEqual(at(T, dock).dock, 'side', 'a square that holds the bar is not enough to go back');
+    assert.strictEqual(at(T + R.BAR_RETURN - 1, dock).dock, 'side');
+    assert.strictEqual(at(T + R.BAR_RETURN, dock).dock, 'over');
+    assert.strictEqual(at(T - 1, dock).dock, 'side');
+  }
+});
+
+test('a banner appearing and going does not move the bar, and a large change of room does', () => {
+  const T = smallest(SESSION_WORDS, 4), banner = 52;
+  const place = (height, dock) => R.layoutFrame(frame({ width: 2560, height, dock })).dock;
+  // The review's case: the corners hold with 19 px to spare, and a banner takes 52.
+  for (const spare of [0, 1, 19, 51, 52, 63]) {
+    const open = T + spare;
+    let dock = place(open, undefined);
+    assert.strictEqual(dock, 'over', 'the corners hold at ' + open);
+    for (let round = 0; round < 3; round++) {
+      const withBanner = place(open - banner, dock);
+      assert.strictEqual(withBanner, spare >= banner ? 'over' : 'side', 'a banner under ' + open);
+      const gone = place(open, withBanner);
+      assert.strictEqual(gone, withBanner, 'the banner going leaves the bar where it was (spare ' + spare + ')');
+      dock = gone;
+    }
+  }
+  // A real change of room moves it: 200 px more or less.
+  assert.strictEqual(place(T + 200, 'side'), 'over');
+  assert.strictEqual(place(T - 200, 'over'), 'side');
+  // A narrower window moves it too (Below: the square is the width).
+  assert.strictEqual(R.layoutFrame(frame({ width: T + 200, height: T + 200, dock: 'top' })).dock, 'over');
+  assert.strictEqual(R.layoutFrame(frame({ width: T - 200, height: T + 200, dock: 'over' })).dock, 'top');
+});
+
+test('the bar never changes place on its own: the place of the rule is a fixed point at every size', () => {
+  for (const words of [SESSION_WORDS, R.READOUT.work.map((s) => s[1])]) {
+    for (let width = 300; width <= 2800; width += 29) {
+      for (const height of [0, 210, 390, 600, 900, 1100, 1300, 1500, 2000]) {
+        for (const first of [undefined, 'over', 'top', 'side']) {
+          const once = R.layoutFrame(frame({ width, height, words, dock: first }));
+          const twice = R.layoutFrame(frame({ width, height, words, dock: once.dock }));
+          assert.strictEqual(twice.dock, once.dock, JSON.stringify([width, height, first, once.dock]));
+          assert.strictEqual(twice.layout, once.layout);
+          assert.strictEqual(twice.size, once.size);
+        }
+      }
+    }
+  }
+});
+
+test('the place with a memory is still a place the corners hold, or a row or a rail', () => {
+  for (let width = 300; width <= 2800; width += 31) {
+    for (const height of [0, 390, 900, 1300, 2000]) {
+      for (const dock of ['over', 'top', 'side']) {
+        const fit = R.layoutFrame(frame({ width, height, dock }));
+        if (fit.dock === 'over') {
+          assert.ok(R.cornersHold(fit.size, R.barModel(false, SESSION_WORDS, 4)), JSON.stringify([width, height, dock, fit]));
+          assert.ok(fit.bar === 0 && fit.rail === 0);
+        } else {
+          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, 48);
+        }
+      }
+    }
+  }
+});

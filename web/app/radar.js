@@ -280,8 +280,10 @@
   // layoutFrame takes the measures and answers the layout, the place and the sizes the frame's custom properties carry.
 
   // BAR_OVER is the smallest square whose corners may hold the bar; BAR_EDGE how far in from the square's top and side
-  // edges the bar's groups lie there; CLEAR how far outside the rim the nearest point of each group must be.
-  var BAR_OVER = 640, BAR_EDGE = 10, CLEAR = 8, PANEL_REM = 22, FRAME_GAP = 16;
+  // edges the bar's groups lie there; CLEAR how far outside the rim the nearest point of each group must be; BAR_RETURN
+  // how many px of the square the corners need to spare before the bar goes back to them from a row or a rail (more than
+  // a banner is tall, so that one banner appearing and going does not move the bar back and forth).
+  var BAR_OVER = 640, BAR_EDGE = 10, CLEAR = 8, BAR_RETURN = 64, PANEL_REM = 22, FRAME_GAP = 16;
 
   // barThickness is B, the bar's thickness as a row or a rail: 48 px, or 56 px for a coarse pointer.
   function barThickness(coarse) { return coarse ? 56 : 48; }
@@ -327,9 +329,12 @@
   }
 
   // layoutFrame lays the frame out. m: {width (W, the frame's width less its padding), height (H: the window's inner
-  // height less the frame's top and a 20 px margin, or in full screen less the frame's padding; typing on a phone holds
-  // it, layoutHeight), coarse, rem (a rem in px), words (the readout's words), controls, panelShown (whether Details
-  // shows the panel; null when the owner has not decided and the layout does: shown Below and Beside)}.
+  // height less the frame's top in the page and a 20 px margin, or in full screen less the frame's padding; typing on a
+  // phone holds it, layoutHeight), coarse, rem (a rem in px), words (the readout's words), controls, panelShown (whether
+  // Details shows the panel; null when the owner has not decided and the layout does: shown Below and Beside), dock (the
+  // bar's place at the last layout of the frame in the same mode, 'over', 'top' or 'side'; none for the first)}. The bar
+  // leaves the corners as soon as they no longer hold it, and goes back to them from a row or a rail only when they hold
+  // it on a square BAR_RETURN px smaller.
   // It answers {layout ('below', 'beside' or 'drawer'), dock ('over', 'top' or 'side'), size (the square's side S),
   // bar (the row above the square, 0 unless the bar is a row), rail (the rail at its left, 0 unless a rail), thickness
   // (B), height (the frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
@@ -340,9 +345,11 @@
     function squareOf(raw) { return Math.max(floor, Math.floor(raw)); }
     var shown = m.panelShown === null || m.panelShown === undefined ? null : !!m.panelShown;
     var out = { layout: 'below', dock: 'over', bar: 0, rail: 0, thickness: B };
+    var spare = m.dock === 'top' || m.dock === 'side' ? BAR_RETURN : 0;
+    function corners(side) { return side - spare >= BAR_OVER && cornersHold(side - spare, model); }
     if (H >= 0.85 * W) {
       out.size = squareOf(W);
-      if (!(out.size >= BAR_OVER && cornersHold(out.size, model))) { out.dock = 'top'; out.bar = B; }
+      if (!corners(out.size)) { out.dock = 'top'; out.bar = B; }
       out.panelShown = shown === null ? true : shown;
       out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem);
       out.height = out.bar + out.size + (out.panelShown ? FRAME_GAP + out.panelHeight : 0);
@@ -355,7 +362,7 @@
       return { beside: beside, shown: show, size: squareOf(Math.min(H, beside && show ? room - panel : room)) };
     }
     var first = fit(W), pick = first;
-    if (first.size >= BAR_OVER && cornersHold(first.size, model)) {
+    if (corners(first.size)) {
       out.dock = 'over';
     } else {
       out.dock = 'side'; out.rail = B;
@@ -1004,6 +1011,7 @@
       pageControls.forEach(function (control, i) {
         var place = controlPlaces[i];
         if (place.parentNode) place.parentNode.replaceChild(control, place);
+        else control.remove();
       });
       pageControls = []; controlPlaces = [];
     }
@@ -1060,6 +1068,7 @@
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
       labelFull();
       watchAbove();
+      lastDock = '';
       W = 0; resize(); redraw();
     }
     function toggleFull() {
@@ -1118,7 +1127,7 @@
     // controlBounds are the rectangles the bar's groups take over the square's corners, each with a four-pixel margin, in
     // the scope's own coordinates: the sector names and the labels keep clear of them. They are the groups at their widest
     // (barModel), so that they do not change with the counts. A row and a rail lie outside the square and have none.
-    var controlBounds = [], boundsKey = '', scopeAt = { x: 0, y: 0 }, pageTop = null;
+    var controlBounds = [], boundsKey = '', scopeAt = { x: 0, y: 0 }, pageTop = null, lastDock = '';
     function overlapsControls(rect) {
       return controlBounds.some(function (c) { return rect.x < c.x + c.w && c.x < rect.x + rect.w && rect.y < c.y + c.h && c.y < rect.y + rect.h; });
     }
@@ -1147,17 +1156,22 @@
       var bottom = full ? parseFloat(style.paddingBottom) || 0 : 0;
       var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var measured = Math.max(0, root.innerHeight - (full ? top + bottom : Math.max(0, rect.top) + 20));
+      // The room under the frame's top in the page, which scrolling does not change.
+      var atTop = rect.top + (root.scrollY || 0);
+      var measured = Math.max(0, root.innerHeight - (full ? top + bottom : Math.max(0, atTop) + 20));
       var height = layoutHeight(typing, lastLayout, width, measured);
       if (height === measured) lastLayout = { width: width, height: height };
       var coarse = !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
-      var fit = layoutFrame({ width: width, height: height, coarse: coarse, rem: rem, words: TONES.map(function (t) { return t[1]; }),
-        controls: actions.children.length, panelShown: panelInitialized ? panelVisible : null });
+      var words = TONES.map(function (t) { return t[1]; });
+      var fit = layoutFrame({ width: width, height: height, coarse: coarse, rem: rem, words: words,
+        controls: actions.children.length, panelShown: panelInitialized ? panelVisible : null, dock: lastDock });
+      lastDock = fit.dock;
       // Short touch landscape only compacts the shell and the page's heading; it changes no layout.
       frameEl.classList.toggle('radar-short', !full && coarse && root.innerWidth > root.innerHeight && root.innerHeight <= 500);
       ['below', 'beside', 'drawer'].forEach(function (k) { frameEl.classList.toggle('radar-' + k, k === fit.layout); });
       ['over', 'top', 'side'].forEach(function (k) { frameEl.classList.toggle('radar-dock-' + k, k === fit.dock); });
+      orderBar(fit.dock);
       if (!panelInitialized) {
         panelInitialized = true;
         panelVisible = fit.panelShown;
@@ -1170,6 +1184,8 @@
       frameEl.style.setProperty('--radar-rail', fit.rail + 'px');
       frameEl.style.setProperty('--radar-height', fit.height + 'px');
       frameEl.style.setProperty('--radar-panel-height', fit.panelHeight + 'px');
+      var model = barModel(coarse, words, actions.children.length);
+      frameEl.style.setProperty('--radar-readout', model.readout.w + 'px');
       fitToolbar();
       // A drawer starts beneath the bar and beneath the options while they are open.
       var square = box.getBoundingClientRect(), options = toolbarControls.hidden ? null : toolbarControls.getBoundingClientRect();
@@ -1177,10 +1193,19 @@
       frameEl.style.setProperty('--radar-drawer-top', top + drawer.top + 'px');
       frameEl.style.setProperty('--radar-drawer-height', drawer.height + 'px');
       scopeAt = { x: square.left - rect.left, y: square.top - rect.top };
-      controlBounds = fit.dock !== 'over' ? [] : cornerRects(side, barModel(coarse, TONES.map(function (t) { return t[1]; }), actions.children.length)).map(function (r) {
+      controlBounds = fit.dock !== 'over' ? [] : cornerRects(side, model).map(function (r) {
         return { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 };
       });
-      pageTop = rect.top + (root.scrollY || 0);
+      pageTop = atTop;
+    }
+    // orderBar puts the bar's groups in the order they show, which is the tab order: the readout, then the controls, except
+    // on a rail, which has the controls above the readout. Only the controls' group moves; it keeps the focus it had.
+    function orderBar(dock) {
+      var rail = dock === 'side';
+      if (rail ? bar.firstChild === actions : bar.lastChild === actions) return;
+      var held = root.document.activeElement, kept = held && actions.contains(held) ? held : null;
+      if (rail) bar.insertBefore(actions, hud); else bar.appendChild(actions);
+      if (kept && root.document.activeElement !== kept) kept.focus({ preventScroll: true });
     }
     function syncPanelLayout() {
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
@@ -2064,6 +2089,7 @@
     // spotlight on a state that no shown blip is in any more ends.
     var hudParts = Object.create(null);
     function syncHud() {
+      var held = root.document.activeElement, focused = held && held.parentNode === hud ? held : null;
       var counts = Object.create(null);
       blips.forEach(function (b) { counts[b.tone] = (counts[b.tone] || 0) + 1; });
       if (spot && !counts[spot]) spot = '';
@@ -2085,7 +2111,18 @@
         part.button.title = names.title;
       });
       box.dataset.spotlight = spot;
+      // A count that has the focus and goes (no blip is in its state any more) hands it to the first count left, or to the
+      // bar's first control when none is left, so that the focus does not fall to the page.
+      if (focused && focused.hidden) {
+        var next = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button');
+        if (next) next.focus({ preventScroll: true });
+      }
     }
+    // Escape on a count ends the spotlight, as it does on the scope; with no spotlight it goes on to the window-cover
+    // fallback's way out of full screen.
+    hud.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && spot) { e.preventDefault(); setSpot(''); }
+    });
     // setSpot spotlights a state, or ends the spotlight with ''. It changes the drawing and nothing else.
     function setSpot(tone) {
       if (spot === tone) return;
@@ -2493,7 +2530,7 @@
     itemSignature: itemSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness,
+    fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };

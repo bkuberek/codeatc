@@ -16,8 +16,10 @@ import (
 
 // radarRule reads how the radar sits and says what differs from the rule of "Layout and panel" (console-api.md, "The
 // radar"): the frame's layout, the bar's place and the square's side must be those LabRadar.layoutFrame gives for the
-// frame's measured width W and height H (within 1 px), the square must sit after the frame's padding and its bar (a row above
-// it, a rail at its left), and each place must look as it is described: over the corners, the readout 10 px in from the top
+// frame's measured width W and height H (H is the room under the frame's top in the page, which scrolling does not change),
+// within 1 px, with the bar's place given to the rule as its memory, so that the place must be one the rule keeps at these
+// measures; the square must sit after the frame's padding and its bar (a row above it, a rail at its left), and each place
+// must look as it is described: over the corners, the readout 10 px in from the top
 // and left edges and the controls 10 px in from the top and right edges; a row, B tall and as wide as the square, wholly above
 // it; a rail, B wide and as tall as the square, wholly at its left. page is "sessions" or "work", whose readouts differ. It
 // answers {bad: [what differs], layout, dock, size}.
@@ -28,11 +30,11 @@ func radarRule(page string) string {
  const full = f.classList.contains('radar-max'), cs = getComputedStyle(f), r = f.getBoundingClientRect(), bad = [];
  const pad = (k) => full ? parseFloat(cs['padding' + k]) || 0 : 0;
  const width = r.width - pad('Left') - pad('Right');
- const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : Math.max(0, r.top) + 20));
+ const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : Math.max(0, r.top + scrollY) + 20));
  const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48;
- const fit = LabRadar.layoutFrame({width, height, coarse, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
-   words: LabRadar.READOUT.` + page + `.map((s) => s[1]), controls: document.querySelectorAll('.radar-actions button').length, panelShown: !panel.hidden});
  const layout = ['below', 'beside', 'drawer'].find((k) => f.classList.contains('radar-' + k)), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k));
+ const fit = LabRadar.layoutFrame({width, height, coarse, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
+   words: LabRadar.READOUT.` + page + `.map((s) => s[1]), controls: document.querySelectorAll('.radar-actions button').length, panelShown: !panel.hidden, dock});
  const s = scope.getBoundingClientRect(), b = bar.getBoundingClientRect(), hud = document.querySelector('.radar-hud').getBoundingClientRect(), act = document.querySelector('.radar-actions').getBoundingClientRect();
  const near = (a, c, tol = 1.5) => Math.abs(a - c) <= tol;
  if (layout !== fit.layout) bad.push('layout ' + layout + ', the rule gives ' + fit.layout + ' for ' + width + 'x' + height);
@@ -443,7 +445,8 @@ const barAndCircle = `(() => {
 })()`
 
 // tabOrder presses Tab from the scope through the readout's counts and the controls, and says what each key landed on: "count"
-// for a count, a control by its name; the scope, then the counts, then the controls is the order in every place of the bar.
+// for a count, a control by its name. The order is the one the bar shows: the counts, then the controls, except on a rail,
+// which has the controls above the counts.
 func (p *terminalPage) tabOrder() []string {
 	p.t.Helper()
 	counts, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-hud-item:not([hidden])').length)`))
@@ -473,8 +476,8 @@ func (p *terminalPage) tabOrder() []string {
 // under 420 px) and no rectangle of the bar comes within 8 px of the rim. The bar is over the corners at 2560x1300, a row above
 // the square at 390x844, and a rail at its left at 844x390 and at 1440x900, where the corners cannot hold the readout's full
 // column clear of the circle; the row and the rail lie wholly outside the square. The controls are one group in the order Filters,
-// Message sessions (Sessions Radar), Details, Full screen, and the tab order runs from the scope through the readout's counts to
-// the controls. With ATC_BROWSER_SHOTS set it keeps a screenshot of each, with the options closed and open.
+// Message sessions (Sessions Radar), Details, Full screen, and the tab order runs from the scope through the bar in the order it
+// shows: the readout's counts and then the controls, or on a rail the controls and then the counts. With ATC_BROWSER_SHOTS set it keeps a screenshot of each, with the options closed and open.
 func TestRadarControlsClearTheCircle(t *testing.T) {
 	path := chromium(t)
 	w := newWorkWorld(t)
@@ -551,9 +554,13 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							}
 							if !open {
 								tabs := p.tabOrder()
-								n := len(tabs) - len(got.Order)
-								if n < 1 || !slices.Equal(tabs[n:], got.Order) || slices.ContainsFunc(tabs[:n], func(stop string) bool { return stop != "count" }) {
-									t.Errorf("%s %s: Tab from the scope lands on %v, not on the counts and then %v", page, state, tabs, got.Order)
+								counts := slices.Repeat([]string{"count"}, len(tabs)-len(got.Order))
+								want := slices.Concat(counts, got.Order)
+								if got.Dock == "side" {
+									want = slices.Concat(got.Order, counts)
+								}
+								if len(counts) < 1 || !slices.Equal(tabs, want) {
+									t.Errorf("%s %s: Tab from the scope lands on %v, not on %v, in the order the %s bar shows", page, state, tabs, want, got.Dock)
 								}
 							}
 							p.read(`window.scrollTo(0, 0), ''`)
