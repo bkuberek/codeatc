@@ -42,20 +42,58 @@ func ValidFolderAccess(s string) bool { return s == FolderAccessRead || s == Fol
 // ValidFolderAttach checks a folder's attach.
 func ValidFolderAttach(s string) bool { return s == AttachAlways || s == AttachOnRequest }
 
-// WorktreeRoot is the directory below a machine's home that holds every worktree of its launches.
-func WorktreeRoot(home string) string { return path.Join(home, "development", ".worktrees") }
+// DefaultWorktreeRoot is the default location of new worktrees relative to a machine home.
+const DefaultWorktreeRoot = "~/development/.worktrees"
+
+// WorktreeRoot expands a configured root, or the default, against the machine home.
+func WorktreeRoot(home string, configured ...string) string {
+	root := DefaultWorktreeRoot
+	if len(configured) > 0 && configured[0] != "" {
+		root = configured[0]
+	}
+	if strings.HasPrefix(root, "~/") {
+		if home == "" {
+			return ""
+		}
+		return path.Join(home, strings.TrimPrefix(root, "~/"))
+	}
+	return root
+}
+
+// ValidateWorktreeRoot checks the clean absolute or home-relative root shape.
+func ValidateWorktreeRoot(root string) error {
+	if len(root) > 1024 {
+		return errors.New("worktree root is longer than 1024 bytes")
+	}
+	absolute := root
+	if strings.HasPrefix(root, "~/") {
+		absolute = "/" + strings.TrimPrefix(root, "~/")
+	}
+	if err := ValidDirectory(absolute); err != nil {
+		return err
+	}
+	if absolute == "/" {
+		return errors.New("worktree root is not / or the home directory")
+	}
+	return nil
+}
 
 // RefusedFolderPlace is the rule of folders.md, "Paths", that a folder path breaks beyond its shape: a place no
 // launch may name (RefusedPlace), or the worktree root or a path inside it. p is a clean absolute path and home the
 // machine's home ("" when unknown, which leaves only the root's check). It returns the rule and whether p is refused.
 func RefusedFolderPlace(p, home string, foldCase bool) (string, bool) {
+	return RefusedFolderPlaceAtRoot(p, home, foldCase, WorktreeRoot(home))
+}
+
+// RefusedFolderPlaceAtRoot applies folder exclusions using the configured worktree root.
+func RefusedFolderPlaceAtRoot(p, home string, foldCase bool, root string) (string, bool) {
 	if rule, refused := RefusedPlace(p, home, foldCase); refused {
 		return rule, true
 	}
-	if home == "" {
+	if root == "" {
 		return "", false
 	}
-	root, dir := WorktreeRoot(path.Clean(home)), path.Clean(p)
+	dir := path.Clean(p)
 	if foldCase {
 		root, dir = strings.ToLower(root), strings.ToLower(dir)
 	}

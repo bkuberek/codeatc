@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -164,6 +165,30 @@ func TestProjectsOfDesiredStateReachTheSource(t *testing.T) {
 	d := specDesired(t)
 	r.console.SetDesired(d)
 	eventually(t, "the registry", func() bool { return len(host.Projects()) == len(d.Projects) })
+}
+
+// The worktree root of desired state reaches the host as the console names it: a path, "" for none, which atcd never
+// replaces with the default root, and the default root below the home only when the console names no root at all.
+func TestWorktreeRootOfDesiredStateReachesTheHost(t *testing.T) {
+	r := newRig(t)
+	home := shortDir(t)
+	r.start(func(c *daemon.Config) { c.Home = home })
+	roots := r.source.Host(t).(interface{ WorktreeRoot() string })
+	for _, c := range []struct {
+		sent *string
+		want string
+	}{
+		{new("/srv/worktrees"), "/srv/worktrees"},
+		{new(""), ""},
+		{nil, filepath.Join(home, "development", ".worktrees")},
+		{new(""), ""},
+	} {
+		// Each case names another root than the one before, so the host's answer shows the snapshot was applied.
+		d := specDesired(t)
+		d.WorktreeRoot = c.sent
+		r.console.SetDesired(d)
+		eventually(t, "the worktree root "+c.want, func() bool { return roots.WorktreeRoot() == c.want })
+	}
 }
 
 func TestWatchStreamThatGoesQuietIsReconnected(t *testing.T) {

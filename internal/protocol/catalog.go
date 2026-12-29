@@ -13,6 +13,7 @@ const (
 	EventMachineAvailabilityChanged   = "machine.availability_changed"
 	EventMachineRevoked               = "machine.revoked"
 	EventMachineWorkersAllowedChanged = "machine.workers_allowed_changed"
+	EventMachineWorktreeRootChanged   = "machine.worktree_root_changed"
 	EventMachineWorkerCapChanged      = "machine.worker_cap_changed"
 
 	EventProviderLoginStarted  = "provider.login_started"
@@ -122,6 +123,7 @@ var catalog = []EventInfo{
 	entry[NoData](EventMachineRevoked, WriterConsole, SubjectMachine, ActorOwner),
 	entry[MachineWorkersAllowedChanged](EventMachineWorkersAllowedChanged, WriterConsole, SubjectMachine, ActorOwner),
 	entry[MachineWorkerCapChanged](EventMachineWorkerCapChanged, WriterConsole, SubjectMachine, ActorOwner),
+	entry[MachineWorktreeRootChanged](EventMachineWorktreeRootChanged, WriterConsole, SubjectMachine, ActorOwner),
 	entry[ProviderLogin](EventProviderLoginStarted, WriterConsole, SubjectMachine, ActorOwner),
 	entry[ProviderLoginFinished](EventProviderLoginFinished, WriterConsole, SubjectMachine, ActorOwner, ActorSystem),
 

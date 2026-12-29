@@ -592,3 +592,10 @@ func TestCommandPrintsAmbiguousSubmissionWarning(t *testing.T) {
 		t.Fatalf("ambiguous command retried %d times", len(f.commands))
 	}
 }
+
+func TestLaunchTextIncludesComputedWorktreePath(t *testing.T) {
+	reply := protocol.LabLaunchReply{LaneID: "lane", Machine: "alpha", Project: "demo", WorktreePath: "/srv/trees/demo/repo/lane", Created: true}
+	if text := launchText(reply); !strings.Contains(text, reply.WorktreePath) {
+		t.Fatalf("launch text omits path: %s", text)
+	}
+}

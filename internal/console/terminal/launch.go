@@ -420,10 +420,20 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 	if project.TrackerKind == protocol.TrackerBeads || protocol.APITracker(project.TrackerKind) {
 		item.TrackerKind = project.TrackerKind
 	}
+	if req.CoordinatorScope && len(req.AddDirs) > 0 {
+		item.AddDirRoots, err = m.coordinatorRoots(ctx, machine, project)
+		if err != nil {
+			return protocol.LaunchItem{}, err
+		}
+	}
 	item.ExpiresAt = item.RequestedAt + store.DefaultLaunchTTL.Milliseconds()
 	if mode == protocol.ModeWorktree {
-		if home == "" {
-			return protocol.LaunchItem{}, protocol.Invalid("the console does not know the machine's home directory yet, so it cannot place a worktree there")
+		root, why, err := m.routes.Store().ResolveWorktreeRoot(ctx, machine)
+		if err != nil {
+			return protocol.LaunchItem{}, err
+		}
+		if root == "" {
+			return protocol.LaunchItem{}, protocol.Invalid("%s has no worktree root to place a worktree in: %s", machine.Name, why)
 		}
 		branch := req.Branch
 		switch {
@@ -434,17 +444,18 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 			branch = "lab/" + strings.ToLower(laneID)
 		}
 		item.Worktree = &protocol.WorktreeSpec{
-			Path:   WorktreePath(home, project.Slug, repo.Slug, laneID),
+			Path:   path.Join(root, project.Slug, repo.Slug, laneID),
 			Branch: branch, BaseRef: "origin/" + repo.DefaultBranch,
 		}
 	}
 	return item, item.Validate()
 }
 
-// WorktreePath is where a lane's worktree of a repository lives on a machine (terminal.md, "Worktrees"):
-// <home>/development/.worktrees/<project slug>/<repository slug>/<lane id>.
+// WorktreePath is where a lane's worktree of a repository lives below the default worktree root of a machine
+// (terminal.md, "Worktrees"): <home>/development/.worktrees/<project slug>/<repository slug>/<lane id>. A launch
+// places it below the machine's own root (store.MachineWorktreeRoot).
 func WorktreePath(home, projectSlug, repositorySlug, laneID string) string {
-	return path.Join(home, "development", ".worktrees", projectSlug, repositorySlug, laneID)
+	return path.Join(protocol.WorktreeRoot(home), projectSlug, repositorySlug, laneID)
 }
 
 // repository finds the repository of the project a launch names, by ID or slug, or the project's home repository

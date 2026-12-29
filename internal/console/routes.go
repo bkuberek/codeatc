@@ -37,6 +37,7 @@ func (c *Console) routes() {
 	c.handleOwner("GET /v1/machines", c.listMachines, true, routeConfig{})
 	c.handleOwner("GET /v1/machines/{id}", c.getMachine, true, routeConfig{})
 	c.handleOwner(protocol.PatternRevokeMachine, c.revokeMachine, true, routeConfig{})
+	c.handleOwner("PUT /v1/machines/{id}/worktree-root", c.putWorktreeRoot, true, routeConfig{})
 	c.handleOwner("PUT /v1/machines/{id}/worker-cap", c.putWorkerCap, true, routeConfig{})
 	c.handleOwner("GET /v1/settings", c.getSettings, true, routeConfig{})
 	c.handleOwner("PATCH /v1/settings", c.patchSettings, true, routeConfig{})

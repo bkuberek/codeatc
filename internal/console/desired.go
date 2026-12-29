@@ -37,7 +37,12 @@ func (c *Console) handleDesired(w http.ResponseWriter, r *http.Request, m store.
 // reads again when the revision moves, and never holds a revision newer than what it has seen.
 func (c *Console) buildDesired(ctx context.Context, m store.Machine) (protocol.DesiredState, error) {
 	state := protocol.DesiredState{Rev: m.DesiredRev, AcceptLaunches: m.CapacityAvailable}
-	var err error
+	// The root is always named, "" when the machine has none, so atcd never falls back to the default root.
+	root, err := c.st.MachineWorktreeRoot(ctx, m)
+	if err != nil {
+		return state, err
+	}
+	state.WorktreeRoot = &root
 	if state.SubscriptionHMACSecret, err = c.st.SubscriptionSecret(ctx); err != nil {
 		return state, err
 	}
@@ -120,6 +125,10 @@ func (c *Console) desiredProjects(ctx context.Context, m store.Machine) ([]proto
 			return nil, err
 		}
 		ref := protocol.ProjectRef{ID: p.ID, Slug: p.Slug}
+		ref.WorktreePaths, err = c.st.PersistedWorktreePaths(ctx, p.ID, m.ID)
+		if err != nil {
+			return nil, err
+		}
 		for _, r := range repos {
 			// The machine's own path, else the project path below its home (data-model.md, "Checkout paths").
 			checkout, ok := own[r.ID], true

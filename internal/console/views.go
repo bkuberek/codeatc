@@ -28,17 +28,19 @@ const (
 
 // MachineView is a machine as the owner API shows it. It holds no credential digest.
 type MachineView struct {
-	Subscriptions []store.MachineSubscription `json:"subscriptions"`
-	ID            string                      `json:"id"`
-	Name          string                      `json:"name"`
-	Status        string                      `json:"status"`
-	Reachable     bool                        `json:"reachable"`
-	OS            string                      `json:"os,omitempty"`
-	Arch          string                      `json:"arch,omitempty"`
-	LabdVersion   string                      `json:"labd_version,omitempty"`
-	Protocol      int                         `json:"protocol,omitempty"`
-	Epoch         int64                       `json:"epoch"`
-	AllowWorkers  bool                        `json:"allow_workers"`
+	WorktreeRoot          *string                     `json:"worktree_root"`
+	EffectiveWorktreeRoot string                      `json:"effective_worktree_root"`
+	Subscriptions         []store.MachineSubscription `json:"subscriptions"`
+	ID                    string                      `json:"id"`
+	Name                  string                      `json:"name"`
+	Status                string                      `json:"status"`
+	Reachable             bool                        `json:"reachable"`
+	OS                    string                      `json:"os,omitempty"`
+	Arch                  string                      `json:"arch,omitempty"`
+	LabdVersion           string                      `json:"labd_version,omitempty"`
+	Protocol              int                         `json:"protocol,omitempty"`
+	Epoch                 int64                       `json:"epoch"`
+	AllowWorkers          bool                        `json:"allow_workers"`
 	// WorkerCap is the machine's own cap of workers, nil for none; EffectiveWorkerCap is the cap the limits apply.
 	WorkerCap          *int   `json:"worker_cap"`
 	EffectiveWorkerCap int    `json:"effective_worker_cap"`
@@ -79,6 +81,7 @@ type MachineCheckout struct {
 func machineView(m store.Machine, live int, s store.Settings) MachineView {
 	v := MachineView{
 		ID: m.ID, Name: m.Name, Reachable: m.Reachable, Epoch: m.Epoch, AllowWorkers: m.AllowWorkers,
+		WorktreeRoot: m.WorktreeRoot, EffectiveWorktreeRoot: store.EffectiveWorktreeRoot(m, s),
 		WorkerCap: m.WorkerCap, EffectiveWorkerCap: store.EffectiveWorkerCap(m, s),
 		CapacityAvailable: m.CapacityAvailable, DesiredRev: m.DesiredRev, EventsHighWater: m.EventsHighWater,
 		LastBeatAt: m.LastBeatAt, ReportedAt: m.ReportedAt, CreatedAt: m.CreatedAt, RevokedAt: m.RevokedAt,
