@@ -1830,18 +1830,33 @@
       }
     }
 
+    var shownCard = null;
     function showCard() {
       var b = byId[activeId()];
       syncItemSelection();
-      U.clear(card);
       prompt.hidden = !!b;
-      if (!b || !b.card) { card.classList.add('hidden'); return; }
-      card.appendChild(b.card());
-      var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } };
+      if (!b || !b.card) { U.clear(card); shownCard = null; card.classList.add('hidden'); return; }
+      var content = b.card();
+      var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { if (byId[b.id]) open(byId[b.id]); } };
       var actions = h('div', { class: 'btn-row radar-card-actions' },
         root.LabUI && root.LabUI.action ? root.LabUI.action('button', openProps) : h('button', openProps));
       if (b.actions) b.actions().forEach(function (action) { actions.appendChild(action); });
-      card.appendChild(actions);
+      // Compare what the card shows, excluding relative time; a canvas's pixels are not part of outerHTML.
+      var copy = content.cloneNode(true);
+      copy.querySelectorAll('.radar-relative-time').forEach(function (n) { n.textContent = ''; });
+      var sig = JSON.stringify([b.id, b.href, b.actionKey, Array.from(content.querySelectorAll('canvas')).map(function (n) { return n.toDataURL(); }), copy.outerHTML, actions.outerHTML]);
+      if (!shownCard || shownCard.sig !== sig) {
+        var focused = card.contains(root.document.activeElement) ? root.document.activeElement.getAttribute('aria-label') : null;
+        U.clear(card); card.appendChild(content); card.appendChild(actions);
+        shownCard = { sig: sig };
+        if (focused) Array.from(card.querySelectorAll('button, a')).some(function (n) {
+          if (n.getAttribute('aria-label') !== focused) return false;
+          n.focus({ preventScroll: true }); return true;
+        });
+      } else {
+        var times = content.querySelectorAll('.radar-relative-time');
+        card.querySelectorAll('.radar-relative-time').forEach(function (n, i) { n.textContent = times[i].textContent; });
+      }
       card.classList.remove('hidden');
     }
 
@@ -1864,7 +1879,11 @@
       selectedRow = row;
     }
 
+    var rowSignatures = Object.create(null);
     function itemRow(b) {
+      var sig = itemSignature(b), old = itemRows[b.id];
+      if (old && rowSignatures[b.id] === sig) return old;
+      rowSignatures[b.id] = sig;
       var progress = b.progress;
       var bar = null;
       if (progress && progress.total > 0) {
@@ -1882,6 +1901,7 @@
           var dot = h('span', { class: 'radar-item-session', role: 'img', 'aria-label': label, title: label });
           dot.style.backgroundColor = color; return dot;
         })));
+      if (old) old.replaceWith(row);
       itemRows[b.id] = row;
       markRow(row, b.id);
       return row;
@@ -1975,12 +1995,24 @@
       var scroll = itemsScroll;
       var focused = root.document.activeElement;
       var focusedId = focused && itemsList.contains(focused) ? focused.getAttribute('data-blip') : '';
-      U.clear(itemsList); itemRows = Object.create(null); selectedRow = null;
+      var keep = Object.create(null), sections = [];
       var groups = groupBlips(order, opts.itemGroups);
-      groups.forEach(function (group) {
-        itemsList.appendChild(h('section', { class: 'radar-item-group', 'data-state': group.key },
-          h('h3', { text: group.name + ' · ' + group.blips.length }), group.blips.map(itemRow)));
+      groups.forEach(function (group, i) {
+        var section = Array.from(itemsList.children).find(function (n) { return n.getAttribute('data-state') === group.key; });
+        if (!section) section = h('section', { class: 'radar-item-group', 'data-state': group.key }, h('h3'));
+        section.firstChild.textContent = group.name + ' · ' + group.blips.length;
+        group.blips.forEach(function (b, j) {
+          var row = itemRow(b);
+          if (section.children[j + 1] !== row) section.insertBefore(row, section.children[j + 1] || null);
+          keep[b.id] = true;
+        });
+        sections.push(section);
+        if (itemsList.children[i] !== section) itemsList.insertBefore(section, itemsList.children[i] || null);
       });
+      Object.keys(itemRows).forEach(function (id) {
+        if (!keep[id]) { itemRows[id].remove(); delete itemRows[id]; delete rowSignatures[id]; }
+      });
+      Array.from(itemsList.children).forEach(function (n) { if (sections.indexOf(n) < 0) n.remove(); });
       if (!groups.length) itemsList.appendChild(h('p', { class: 'note', text: 'No items shown.' }));
       // Setting the scroll lays out every row, so only a list the owner scrolled gets it back.
       if (scroll) itemsList.scrollTop = scroll;
@@ -2230,7 +2262,12 @@
     };
   }
 
+  function itemSignature(b) {
+    return JSON.stringify([b.label, b.title || b.sub || '', b.progress, b.marks || [], b.markLabels || []]);
+  }
+
   var Radar = {
+    itemSignature: itemSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
