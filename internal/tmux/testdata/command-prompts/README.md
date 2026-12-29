@@ -82,3 +82,23 @@ Styled `tmux capture-pane -e -p` captures of Claude Code 2.1.353 in a disposable
 - `claude-2.1.353-real-suggestion-typed-draft.ansi`: the same composer after literal draft text was typed. The suggestion disappears and the draft has no dim attribute.
 
 The tests derive mixed draft/suggestion and unstyled cases from these captures and label them as derived. The existing `codex-0.172.0-real-idle-placeholder.ansi` provides the real Codex hint contrast. An unstyled suggestion remains input: its wording cannot distinguish it from a draft. These captures confirm the existing styled reader's behavior; they do not establish the cause of the reported field blockage.
+
+## X59 session state captures
+
+Styled `tmux capture-pane -p -e` captures of Codex CLI 0.172.0 and Claude Code 2.1.353 on Linux, each in a disposable tmux server with a temporary home (and `CODEX_HOME`), a dummy key, and a loopback-only fake model endpoint. The endpoint held a response stream open to keep a turn running, or returned a scripted tool call to raise a permission dialog. The scratch working directory is replaced with `/tmp/example`; in the narrow captures, its wrapped and truncated fragments are replaced with `example`. Panes were 120 columns unless named narrow.
+
+- `codex-0.172.0-real-busy-empty.ansi`: a running turn with `• Working (6s • esc to interrupt)` above an empty composer whose footer still reads `← for agents · ? for shortcuts`.
+- `codex-0.172.0-real-busy-draft.ansi`: the same turn with a typed draft; the footer reads `tab to queue message`.
+- `codex-0.172.0-real-busy-command.ansi`: a turn running a command, with `◦ Working (8s • esc to interrupt) · 1 background terminal running …`.
+- `codex-0.172.0-real-busy-narrow.ansi`: a running turn in a 24-column pane, where the status reads `◦ Working (5s • esc to …`.
+- `codex-0.172.0-real-idle-after-turn.ansi`: idle after a finished turn (`• Done.`, `Worked for <1s • …`).
+- `codex-0.172.0-real-dialog-command.ansi`: `Would you like to run the following command?` with numbered choices and `Press enter to confirm or esc to cancel`.
+- `codex-0.172.0-real-dialog-edits.ansi`: `Would you like to make the following edits?` for a patch the model ran through `exec_command`.
+- `claude-2.1.353-real-dialog-create.ansi`, `claude-2.1.353-real-dialog-edit.ansi`, `claude-2.1.353-real-dialog-bash.ansi`: `Do you want to create notes.md?`, `Do you want to make this edit to main.go?`, and `Do you want to proceed?`, each above `tab to amend · esc to cancel`.
+- `claude-2.1.353-real-dialog-bash-narrow.ansi`: the Bash dialog in a 60-column pane, where two choices wrap onto deeper-indented rows.
+- `claude-2.1.353-real-busy-tip.ansi`: a running turn with a `⎿ Tip:` row between the spinner and the input's rule.
+- `claude-2.1.353-real-busy-tip-narrow.ansi`: the same in a 26-column pane: the spinner frame is `*`, the tip wraps onto three rows, and the footer is cut to `es…`, so only the spinner row shows the running turn.
+- `claude-2.1.353-real-idle-after-turn.ansi`: idle after a rejected edit, with the `⏸ manual mode on · ? for shortcuts` footer.
+- `claude-2.1.353-real-background-agent.ansi`: the main turn finished while a background agent runs: an empty input, `✻ Waiting for 1 background agent to finish` above it, and the agent list below the footer. The registry said `busy` at the time.
+
+The Codex captures show a `⚠ 1 warning · f2 to view` notice, right-aligned in the footer, because the temporary `CODEX_HOME` lay under `/tmp`. Tests also remove the notice to get the plain footer a session without warnings shows. The other dialog and transcript layouts in `TestScreenRecognition` (a boxed dialog, transcript views quoting a dialog, numbered drafts) are derived and named as such.

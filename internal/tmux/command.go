@@ -218,7 +218,7 @@ func commandInputEnd(lines []string, prompt int, marker string) int {
 	footer := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-1], ""))
 	metadata := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-2], ""))
 	separator := strings.TrimSpace(commandANSI.ReplaceAllString(lines[end-3], ""))
-	if footer == "← for agents · ? for shortcuts" && strings.Count(metadata, " · ") >= 1 && separator == "" {
+	if codexIdleFooter(footer) && strings.Count(metadata, " · ") >= 1 && separator == "" {
 		return end - 2
 	}
 	return len(lines)
@@ -431,6 +431,9 @@ func commandRunning(screen string) bool {
 		return true
 	}
 	lines := strings.Split(plain, "\n")
+	if commandStatusBusy(lines) {
+		return true
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		if strings.HasPrefix(strings.TrimSpace(lines[i]), "›") {
 			for _, line := range lines[i+1:] {
@@ -459,6 +462,49 @@ func commandRunning(screen string) bool {
 			if strings.ContainsRune("✻✽✢✳✶✷✹✺✼✵·", first) && !commandFinished.MatchString(status) {
 				return true
 			}
+		}
+	}
+	return false
+}
+
+// commandStatusRows bounds how far above the input the status rows are read. Claude Code puts a tip or a
+// wrapped tip between its spinner and the input's upper rule; Codex puts queued messages under its status.
+const commandStatusRows = 8
+
+// commandCodexStatus is Codex's working status row: a bullet, a header, and the elapsed time, as in
+// "• Working (6s • esc to interrupt)". A narrow pane truncates the interrupt hint but keeps the timer.
+var commandCodexStatus = regexp.MustCompile(`^[•◦]\s+(?:Working\b|.*esc to interrupt|\S.*\(\s*(?:[0-9]+h\s*)?(?:[0-9]+m\s*)?[0-9]+s\b)`)
+
+// commandStatusBusy reads the status rows directly above the lowest input marker, up to the previous
+// prompt row: Codex's working status or a Claude Code spinner that has not finished says a turn runs,
+// whatever the footer shows. A busy screen read as idle could receive input meant for an idle agent, so
+// any one of these rows is enough. Conversation text quoting a hint is not a status row.
+func commandStatusBusy(lines []string) bool {
+	input := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		line := strings.TrimSpace(lines[i])
+		if strings.HasPrefix(line, "❯") || strings.HasPrefix(line, "›") {
+			input = i
+			break
+		}
+	}
+	seen := 0
+	for i := input - 1; i >= 0 && seen < commandStatusRows; i-- {
+		line := strings.TrimSpace(lines[i])
+		if line == "" || commandRule(line) {
+			continue
+		}
+		if strings.HasPrefix(line, "❯") || strings.HasPrefix(line, "›") {
+			return false
+		}
+		seen++
+		if commandCodexStatus.MatchString(line) {
+			return true
+		}
+		first, _ := utf8.DecodeRuneInString(line)
+		spinner := strings.ContainsRune("✻✽✢✳✶✷✹✺✼✵", first) || (strings.ContainsRune("·*", first) && strings.Contains(line, "…"))
+		if spinner && !commandFinished.MatchString(line) {
+			return true
 		}
 	}
 	return false
@@ -902,4 +948,11 @@ func commandRemoved(original, remaining string) string {
 		suffix++
 	}
 	return string(before[prefix : len(before)-suffix])
+}
+
+// codexIdleFooter is Codex's idle footer, with or without the notices it aligns to the right, such as
+// "⚠ 1 warning · f2 to view".
+func codexIdleFooter(footer string) bool {
+	rest, ok := strings.CutPrefix(footer, "← for agents · ? for shortcuts")
+	return ok && (rest == "" || strings.HasPrefix(rest, "  "))
 }

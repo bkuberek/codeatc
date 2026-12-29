@@ -1,0 +1,40 @@
+[1;2m[38;5;255m[48;5;238m› [0m[38;5;255m[48;5;238mwait[39m [38;5;255mfor[39m [38;5;255mthe[39m [38;5;255mbuild[39m
+[1m[49m•[0m [1mExited (status -1)[0m [38;2;137;180;250msleep[38;2;205;214;244m 300[39m
+[2m  └ (no output)[0m
+
+[2m  Worked for 10s • 10:19 PM
+[0m
+[38;5;255m[48;5;238m [39m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;238mkeep going[39m
+[38;5;255m [39m
+[49m
+[38;5;1m■ stream disconnected before completion: Transport error: network error: error decoding response body[39m
+
+[38;5;255m[48;5;238m [39m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;238madd[39m [38;5;255mthe[39m [38;5;255mnotes[39m [38;5;255mfile[39m
+[38;5;255m [39m
+[49m
+[2m• [0mDone.
+
+[2m  Worked for <1s • 10:25 PM
+[0m
+[38;5;255m[48;5;238m [39m
+[1;2m[38;5;255m› [0m[38;5;255m[48;5;238madd the notes file now[39m
+[38;5;255m [39m
+[49m
+[2m• [0;1mAdded[0m docs/notes.md ([38;5;2m+1[39m [38;5;1m-0[39m)
+[48;5;22m    [2m1 [0m[38;5;2m[48;5;22m+[38;5;189mexample[39m
+[2m[49m    + Show details
+[0m
+
+  [1mWould you like to make the following edits?[0m
+
+  Description: [3mApply proposed file edits[0m
+  Destination: [1m/tmp/example/docs/notes.md[0m
+
+
+[1;7m› 1. Yes, proceed (y)
+[0m  2. Yes, and don't ask again for these files ([1ma[0m)
+  3. No, and tell Codex what to do differently ([1mesc[0m)
+
+  [2mPress [0;1menter[0;2m to confirm or [0;1mesc[0;2m to cancel
