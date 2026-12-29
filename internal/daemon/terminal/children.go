@@ -174,14 +174,14 @@ func (h *Handler) protector(ctx context.Context, table *proc.Table) func(proc.Pr
 			uid, err := owner.Owner(ctx, p.PID)
 			switch {
 			case err != nil:
-				return "unreadable owner"
+				return h.unreadableChild(ctx, p.PID, err, "unreadable owner")
 			case uid != os.Getuid():
 				return "another user"
 			}
 		}
 		flags, err := h.cfg.Procs.Flags(ctx, p.PID)
 		if err != nil {
-			return "unreadable command line"
+			return h.unreadableChild(ctx, p.PID, err, "unreadable command line")
 		}
 		if !h.codexHelper(p, flags) {
 			return ""
@@ -199,6 +199,18 @@ func (h *Handler) protector(ctx context.Context, table *proc.Table) func(proc.Pr
 		}
 		return ""
 	}
+}
+
+func (h *Handler) unreadableChild(ctx context.Context, pid int, err error, reason string) string {
+	if errors.Is(err, proc.ErrGone) || errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrNotExist) {
+		return "already exited"
+	}
+	if reader, ok := h.cfg.Procs.(proc.Prober); ok {
+		if _, probeErr := reader.Probe(ctx, pid); errors.Is(probeErr, proc.ErrGone) {
+			return "already exited"
+		}
+	}
+	return reason
 }
 
 // isTmux says a process is tmux: a server started from a lane serves sessions that outlive it.
@@ -259,7 +271,12 @@ func (r *cleanupRun) protected(h *Handler, e entry, key protocol.ProcessKey, rea
 		return
 	}
 	r.logged[key] = true
-	h.cfg.Logger.Info("a stop leaves a process of the launch running", "lane", e.LaneID, "pid", key.PID,
+	if reason == "already exited" {
+		h.cfg.Logger.Debug("a process of the launch already exited", "lane", e.LaneID, "pid", key.PID,
+			"process_started_at", key.ProcessStartedAt)
+		return
+	}
+	h.cfg.Logger.Warn("a stop leaves a process of the launch running", "lane", e.LaneID, "pid", key.PID,
 		"process_started_at", key.ProcessStartedAt, "reason", reason)
 }
 
