@@ -9,7 +9,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const U = require('./util.js');
 
-const sheets = [path.join(__dirname, '../usage/usage.css'), path.join(__dirname, 'app.css')].map((f) => fs.readFileSync(f, 'utf8'));
+// usage.css, app.css, then radar.css: the radar's own rules, which the display toggles' test reads.
+const sheets = [path.join(__dirname, '../usage/usage.css'), path.join(__dirname, 'app.css'), path.join(__dirname, 'radar.css')].map((f) => fs.readFileSync(f, 'utf8'));
 
 // rootBlocks returns the declarations of the :root rules of a sheet: those outside any @media, and those inside the dark
 // scheme's @media.
@@ -213,7 +214,7 @@ test.after(() => {
 
 
 test('radar display toggles distinguish on and off with readable text and borders in both themes', () => {
-  const css = sheets[1];
+  const css = sheets[2];
   const overlay = css.match(/\.radar-toolbar-controls \{[^}]*background: rgba\(([^)]+)\)/)[1].split(',').map(Number);
   const night = mix(rgbToHex(overlay.slice(0, 3)), overlay[3], '#0d1a2b');
   const states = {};

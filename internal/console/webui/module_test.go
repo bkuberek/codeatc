@@ -163,7 +163,7 @@ func TestTheUIServesItsFilesToTheOwnerOnly(t *testing.T) {
 	}
 	u.signIn()
 	for path, want := range map[string]string{
-		"/ui/app/app.js": "LabUtil", "/ui/app/api.js": "LabAPI", "/ui/app/app.css": ".topbar", "/ui/app/terminal.js": "resize",
+		"/ui/app/app.js": "LabUtil", "/ui/app/api.js": "LabAPI", "/ui/app/app.css": ".topbar", "/ui/app/radar.css": ".radar-frame", "/ui/app/terminal.js": "resize",
 		"/ui/vendor/xterm/xterm.js": "Terminal", "/ui/vendor/xterm/xterm.css": ".xterm", "/ui/vendor/xterm/addon-fit.js": "FitAddon",
 	} {
 		if got := u.get(path); got.StatusCode != http.StatusOK || !strings.Contains(got.Body, want) {

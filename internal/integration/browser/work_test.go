@@ -489,9 +489,28 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 				t.Errorf("the radar = %+v, %v", rl, err)
 			}
 			waitFor(`document.querySelector('.radar-toolbar .work-filters') && document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
+			// The frame's layout, the bar's place and the square's side are those the rule gives for its measured width and height.
+			waitFor(radarRuleHolds("work"))
+			waitFor("(" + barClearOfCircle + ").length === 0")
+			waitFor("(" + radarControlSizes + ").length === 0")
 			if size.width >= 1100 {
-				waitFor(`(() => { var f = document.querySelector('.radar-frame').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return Math.abs(s.left-f.left) < 2 && p.width >= 350 && p.right <= f.right + 1 && s.bottom <= innerHeight - 20; })()`)
+				// A desk has the square at the left of the frame, after its bar, and the panel beside it, within the frame.
+				waitFor(`(() => { var f = document.querySelector('.radar-frame').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect(), b = document.querySelector('.radar-bar').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return Math.abs(Math.min(s.left, b.left)-f.left) < 2 && p.width >= 350 && p.right <= f.right + 1 && s.bottom <= innerHeight - 20; })()`)
 			}
+			// The readout counts the shown items by state with the Work radar's words, and a pressed count spotlights its state.
+			radarDriver{t: t, read: func(js string) string {
+				t.Helper()
+				out, err := chromedp.Run(ctx, evaluate[string](js))
+				if err != nil {
+					t.Fatalf("%s: %v", js, err)
+				}
+				return out
+			}, waitFor: waitFor, press: func(key string) {
+				t.Helper()
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(key)); err != nil {
+					t.Fatal(err)
+				}
+			}}.checkReadout([]string{"warn:1", "info:1", "ok:1", "idle:2", "faint:3", "done:1"}, "warn", "B2-sqlite", "#ffb547", "A5-work", size.name != "phone", 3.6)
 			waitFor(`document.querySelectorAll('.radar-item').length === ` + fmt.Sprint(len(taskFiles)))
 			if size.mobile {
 				waitFor(`document.querySelector('.work-head').getBoundingClientRect().height < 180`)
@@ -535,7 +554,8 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
 			eval(`__browserClick(document.querySelector('.radar-full'))`)
 			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
-			waitFor(controlsOnScope)
+			waitFor(radarRuleHolds("work"))
+			waitFor("(" + barClearOfCircle + ").length === 0")
 			if size.mobile {
 				eval(`(() => { var b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') __browserClick(b); })()`)
 				waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.top >= s.bottom && p.height > 0 && p.bottom <= innerHeight; })()`)

@@ -826,7 +826,7 @@
       var R = root.LabRadar;
       if (!radar) {
         var legend = workLegend();
-        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, label: 'Work items on the radar', empty: 'No item matches the filters.', groupWords: { warn: 'blocked' }, onOpen: function (b) { detail(b.item); } });
+        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, states: R.READOUT.work, label: 'Work items on the radar', empty: 'No item matches the filters.', groupWords: { warn: 'blocked' }, onOpen: function (b) { detail(b.item); } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
       radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.lane, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
@@ -897,28 +897,36 @@
       header();
       if (radar && mode() !== 'radar') radar.hideControls();
       var restore = UI.captureState(body);
-      U.clear(body);
+      // The items host, and the radar in it, stays in the page while it shows again: a press on the radar (or on its bar)
+      // that a redraw falls into does not click if the radar is taken out of the page and put back, however briefly. What
+      // lies above it is rebuilt before it, and what lies below it is added after it, which is the order of a clean page.
+      var keep = view && view.items.length ? itemsHost : null;
+      Array.prototype.slice.call(body.childNodes).forEach(function (child) { if (child !== keep) body.removeChild(child); });
+      var before = keep && keep.parentNode === body ? keep : null;
+      function put(node) { body.insertBefore(node, before); }
       if (!view) { body.appendChild(UI.loading()); return; }
       if (view.tracker && view.tracker.kind === 'none') {
-        body.appendChild(h('p', { class: 'note', text: 'This project has no tracker: the items are what its sessions named with atc_progress. Choose Beads or task files in Settings to see the whole backlog.' }));
+        put(h('p', { class: 'note', text: 'This project has no tracker: the items are what its sessions named with atc_progress. Choose Beads or task files in Settings to see the whole backlog.' }));
       } else if (view.reading && !view.items.length) {
-        body.appendChild(h('p', { class: 'note', text: 'Reading the tracker…' }));
+        put(h('p', { class: 'note', text: 'Reading the tracker…' }));
       }
-      if (view.dropped) body.appendChild(h('p', { class: 'note', text: omissionNotice(view) }));
+      if (view.dropped) put(h('p', { class: 'note', text: omissionNotice(view) }));
       index();
       var ready = readyPanel(view.items);
-      if (ready && mode() !== 'radar') body.appendChild(ready);
+      if (ready && mode() !== 'radar') put(ready);
       var strip = ownerStrip(view.items);
-      if (strip && mode() !== 'radar') body.appendChild(strip);
+      if (strip && mode() !== 'radar') put(strip);
       if (view.items.length) {
         var controls = filters(view.items);
-        body.appendChild(controls);
-        body.appendChild(itemsHost);
+        // The radar takes the controls into its options once it has drawn, and they are never in the page above it while it
+        // measures: they would take room from its square, which it would give back at the next frame.
+        if (mode() !== 'radar') put(controls);
+        if (itemsHost.parentNode !== body) body.appendChild(itemsHost);
         drawItems();
         if (radar && mode() === 'radar') radar.setControls([controls]);
         else if (radar) radar.hideControls();
       } else if (!view.reading && view.tracker && view.tracker.kind !== 'none' && !view.error) {
-        body.appendChild(h('p', { class: 'note empty', text: 'The tracker holds no item.' }));
+        put(h('p', { class: 'note empty', text: 'The tracker holds no item.' }));
       }
       var free = view.sessions_free || [];
       if (free.length) {

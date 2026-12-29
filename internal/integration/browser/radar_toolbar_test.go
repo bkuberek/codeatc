@@ -5,6 +5,8 @@ package browser
 import (
 	"fmt"
 	"slices"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/chromedp/cdproto/network"
@@ -12,29 +14,78 @@ import (
 	"github.com/chromedp/chromedp/kb"
 )
 
-// Both overlay layers stay inside the scope; an open panel never intersects the toolbar.
-const controlsOnScope = `(() => {
- const a=document.querySelector('.radar-actions').getBoundingClientRect(),s=document.querySelector('.radar-scope').getBoundingClientRect();
- return a.left>=s.left && a.right<=s.right && a.top>=s.top && a.bottom<=s.bottom && a.right>=s.right-8 && a.top<=s.top+8;
+// radarRule reads how the radar sits and says what differs from the rule of "Layout and panel" (console-api.md, "The
+// radar"): the frame's layout, the bar's place and the square's side must be those LabRadar.layoutFrame gives for the
+// frame's measured width W and height H (within 1 px), the square must sit after the frame's padding and its bar (a row above
+// it, a rail at its left), and each place must look as it is described: over the corners, the readout 10 px in from the top
+// and left edges and the controls 10 px in from the top and right edges; a row, B tall and as wide as the square, wholly above
+// it; a rail, B wide and as tall as the square, wholly at its left. page is "sessions" or "work", whose readouts differ. It
+// answers {bad: [what differs], layout, dock, size}.
+func radarRule(page string) string {
+	return `(() => {
+ const f = document.querySelector('.radar-frame'), panel = document.querySelector('.radar-panel'), scope = document.querySelector('.radar-scope'), bar = document.querySelector('.radar-bar');
+ if (!f || !panel || !scope || !bar || typeof LabRadar === 'undefined') return {bad: ['the radar is not on the page']};
+ const full = f.classList.contains('radar-max'), cs = getComputedStyle(f), r = f.getBoundingClientRect(), bad = [];
+ const pad = (k) => full ? parseFloat(cs['padding' + k]) || 0 : 0;
+ const width = r.width - pad('Left') - pad('Right');
+ const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : Math.max(0, r.top) + 20));
+ const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48;
+ const fit = LabRadar.layoutFrame({width, height, coarse, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
+   words: LabRadar.READOUT.` + page + `.map((s) => s[1]), controls: document.querySelectorAll('.radar-actions button').length, panelShown: !panel.hidden});
+ const layout = ['below', 'beside', 'drawer'].find((k) => f.classList.contains('radar-' + k)), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k));
+ const s = scope.getBoundingClientRect(), b = bar.getBoundingClientRect(), hud = document.querySelector('.radar-hud').getBoundingClientRect(), act = document.querySelector('.radar-actions').getBoundingClientRect();
+ const near = (a, c, tol = 1.5) => Math.abs(a - c) <= tol;
+ if (layout !== fit.layout) bad.push('layout ' + layout + ', the rule gives ' + fit.layout + ' for ' + width + 'x' + height);
+ if (dock !== fit.dock) bad.push('the bar is ' + dock + ', the rule gives ' + fit.dock + ' for ' + width + 'x' + height);
+ if (!near(s.width, fit.size) || !near(s.height, fit.size)) bad.push('the square is ' + s.width + 'x' + s.height + ', the rule gives ' + fit.size + ' for ' + width + 'x' + height);
+ if (!near(s.left, r.left + pad('Left') + fit.rail) || !near(s.top, r.top + pad('Top') + fit.bar)) bad.push('the square is at ' + s.left + ',' + s.top + ', not after the padding, the rail and the row');
+ if (dock === 'over' && !(near(hud.left, s.left + 10) && near(hud.top, s.top + 10) && near(act.right, s.right - 10) && near(act.top, s.top + 10))) bad.push('the groups are not 10 px in from the corners');
+ if (dock === 'top' && !(near(b.height, B) && near(b.width, s.width) && b.bottom <= s.top + 0.5 && near(b.left, s.left) && near(hud.left, s.left + 8) && near(act.right, s.right - 6) &&
+   near(hud.top + hud.height / 2, b.top + b.height / 2, 2.5) && near(act.top + act.height / 2, b.top + b.height / 2, 2.5))) bad.push('the row is not B tall above the square with its groups 8 px and 6 px in');
+ if (dock === 'side' && !(near(b.width, B) && near(b.height, s.height) && b.right <= s.left + 0.5 && near(b.top, s.top) && near(act.left + act.width / 2, b.left + B / 2, 2.5) && act.bottom <= hud.top + 0.5)) bad.push('the rail is not B wide at the left of the square with the controls above the readout');
+ return {bad: bad.slice(0, 4), layout, dock, size: s.width};
+})()`
+}
+
+// radarRuleHolds waits on radarRule: nothing differs.
+func radarRuleHolds(page string) string { return "(" + radarRule(page) + ").bad.length === 0" }
+
+// barClearOfCircle lists the rectangles of the bar (the readout and each count, the controls' group and each control) that
+// come within 8 px of the circle, which is half the square less 26 px (20 px under 420 px): the bar never lies on it.
+const barClearOfCircle = `(() => {
+ const s = document.querySelector('.radar-scope').getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2, rim = s.width / 2 - (s.width < 420 ? 20 : 26), bad = [];
+ for (const e of document.querySelectorAll('.radar-hud, .radar-hud-item:not([hidden]), .radar-actions, .radar-actions button')) {
+   const r = e.getBoundingClientRect();
+   if (r.width === 0 || r.height === 0) continue;
+   const nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
+   if (Math.hypot(cx - nx, cy - ny) < rim + 8 - 0.5) bad.push((e.getAttribute('aria-label') || e.className) + ' comes within 8 px of the rim');
+ }
+ return bad;
 })()`
 
+// radarControlSizes lists the controls and counts of the bar that are smaller than they should be: every control 36x36 px
+// (44x44 for a coarse pointer) with an aria-label and a title, every count at least 28 px high (36).
+const radarControlSizes = `(() => {
+ const coarse = matchMedia('(pointer: coarse)').matches, side = coarse ? 44 : 36, count = coarse ? 36 : 28, bad = [];
+ for (const b of document.querySelectorAll('.radar-actions button')) {
+   const r = b.getBoundingClientRect();
+   if (!b.getAttribute('aria-label') || !b.title) bad.push('a control has no name or title');
+   if (Math.abs(r.width - side) > 0.5 || Math.abs(r.height - side) > 0.5) bad.push((b.getAttribute('aria-label') || b.className) + ' is ' + r.width + 'x' + r.height);
+ }
+ for (const b of document.querySelectorAll('.radar-hud-item:not([hidden])')) {
+   if (b.getBoundingClientRect().height < count - 0.5) bad.push(b.getAttribute('aria-label') + ' is ' + b.getBoundingClientRect().height + ' high');
+ }
+ return bad;
+})()`
+
+// The options lie inside the square, clear of the controls; an open panel never intersects them.
 const toolbarClearOfCaption = `(() => {
  const toolbar=document.querySelector('.radar-toolbar-controls'), panel=document.querySelector('.radar-panel'), caption=document.querySelector('.radar-caption');
  if(!toolbar || toolbar.hidden || panel.hidden) return false;
- const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect();
- return a.width>0 && a.height>0 && b.height>0 && c.height>0 && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom &&
+ const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect(),act=document.querySelector('.radar-actions').getBoundingClientRect();
+ const clearOfControls = a.bottom<=act.top || act.bottom<=a.top || a.right<=act.left || act.right<=a.left;
+ return a.width>0 && a.height>0 && b.height>0 && c.height>0 && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom && clearOfControls &&
    (a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left);
-})()`
-
-// In height-constrained frames the old row's entire 52/58 pixels now belong to the square.
-const scopeReclaimsControlRow = `(() => {
- const f=document.querySelector('.radar-frame'),s=document.querySelector('.radar-scope').getBoundingClientRect(),r=f.getBoundingClientRect(),full=f.classList.contains('radar-max');
- const inset=full?12:0,available=innerHeight-Math.max(0,r.top)-24-inset,width=r.width-2*inset;
- const panel=document.querySelector('.radar-panel'),panelWidth=f.classList.contains('radar-beside')&&!panel.hidden ? 22*parseFloat(getComputedStyle(document.documentElement).fontSize)+16:0;
- const limit=width-panelWidth,row=matchMedia('(pointer: coarse)').matches?58:52;
- if(available>=limit || available<240) return true;
- const oldSide=Math.floor(Math.max(Math.min(240,width),Math.min(available-row,limit)));
- return s.width>=oldSide+row-2 && s.top<=r.top+inset+1;
 })()`
 
 // A Work redraw measures once before moving its replacement filters into the
@@ -59,6 +110,25 @@ func (p *terminalPage) waitForToolbarLayout(condition string) {
 	}
 }
 
+// stageBoxes reads where the square, the bar and a panel beside or below it stand: opening or closing the options leaves them
+// where they are; only a drawer moves, to start beneath the options.
+const stageBoxes = `(() => {
+ const q = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10); };
+ return JSON.stringify([q('.radar-scope'), q('.radar-bar'), document.querySelector('.radar-frame').classList.contains('radar-drawer') ? null : q('.radar-panel')]);
+})()`
+
+// drawerBelowOptions says the drawer, when the frame has one, starts beneath the open options (8 px below them).
+const drawerBelowOptions = `(() => {
+ if (!document.querySelector('.radar-frame').classList.contains('radar-drawer')) return true;
+ const o = document.querySelector('.radar-toolbar-controls').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect();
+ return p.top >= o.bottom + 7.5 && p.height > 0;
+})()`
+
+// The options never cover the caption, the card or the panel's rows, in normal and full-screen mode on both radars: with the
+// options open and Details shown they lie inside the square, clear of the controls, and never meet the panel; a drawer starts
+// beneath them; and collapsing and expanding them leaves the square, the bar and a panel beside or below where they are.
+// At each size the square, the layout and the bar's place are those the rule gives for the frame's measured width and height,
+// and no part of the bar lies on the circle.
 func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 	path := chromium(t)
 	w := newWorkWorld(t)
@@ -69,8 +139,10 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 		name          string
 		width, height int64
 		mobile        bool
+		layout        string // the layout of the normal frame
 	}{
-		{"desk", 1440, 1000, false}, {"phone-below", 390, 1300, true}, {"phone-drawer", 390, 650, true}, {"desk-drawer", 900, 600, false}, {"short", 756, 210, false},
+		{"desk", 1440, 1000, false, "beside"}, {"phone-below", 390, 1300, true, "below"}, {"phone-short", 390, 650, true, "below"},
+		{"desk-medium", 900, 600, false, "beside"}, {"short", 756, 210, false, "beside"}, {"desk-drawer", 700, 500, false, "drawer"},
 	} {
 		for _, scheme := range []string{"light", "dark"} {
 			t.Run(run.name+"-"+scheme, func(t *testing.T) {
@@ -97,6 +169,8 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 					p.waitFor(`document.querySelector('` + mode + `')`)
 					p.read(`String(__browserClick(document.querySelector('` + mode + `')))`)
 					p.waitFor(`document.querySelector('.radar-scope [role=option]')`)
+					p.waitFor(radarRuleHolds(page))
+					p.waitFor(`document.querySelector('.radar-` + run.layout + `')`)
 					for _, full := range []bool{false, true} {
 						state := "normal"
 						if full {
@@ -104,15 +178,16 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 							p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 							p.waitFor(`document.querySelector('.radar-max')`)
 						}
-						p.waitFor(controlsOnScope)
-						p.waitFor(scopeReclaimsControlRow)
+						p.waitFor(radarRuleHolds(page))
+						p.waitFor("(" + barClearOfCircle + ").length === 0")
 						p.shoot(page + "-" + state + "-collapsed")
 						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
        const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
-						p.waitForToolbarLayout(toolbarClearOfCaption)
+						p.waitForToolbarLayout("(" + toolbarClearOfCaption + ") && " + drawerBelowOptions + " && " + radarRuleHolds(page))
+						p.waitFor("(" + barClearOfCircle + ").length === 0")
 						p.shoot(page + "-" + state)
-						// Closing or reopening filters leaves the square unchanged and the caption clear.
+						// Closing or reopening filters leaves the square, the bar and the panel beside or below unchanged.
 						// Exercise the same pending fit as a Work snapshot without relying on its arrival time.
 						if page == "work" && !full {
 							p.read(`__browserClick(document.querySelector('[data-mode="radar"]')); 'ok'`)
@@ -120,11 +195,12 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 						// Capture and activate atomically, so a redraw cannot fall between them.
 						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && (() => {
                             window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width;
+                            window.__stageBoxes=` + stageBoxes + `;
                             __browserClick(document.querySelector('.radar-toolbar-toggle')); return true;
                         })()`)
-						p.waitForToolbarLayout(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
+						p.waitForToolbarLayout(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1`)
+						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && ` + drawerBelowOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 					}
 					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)
@@ -137,25 +213,49 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 	}
 }
 
-// The controls in the scope's top-right corner cover none of the text the canvas draws: the sector names outside the rim,
-// and the label of a blip near the top of the circle, which stays inside the rim (console-api.md, "A blip", Labels). A
-// blip at the rim itself is drawn, and its label is drawn inside the rim clear of the controls, or left out.
+// barRectsJS are the rectangles the canvas's names and labels must keep clear of, in the scope's own coordinates, as the rule of
+// "The bar" takes them: over the corners, the readout at its widest (every state of the page present) and the controls, each
+// with a 4 px margin; none for a row or a rail, which lie outside the square.
+const barRectsJS = `(() => {
+ const frame = host.querySelector('.radar-frame'), scope = host.querySelector('.radar-scope').getBoundingClientRect();
+ if (!frame.classList.contains('radar-dock-over')) return [];
+ const model = LabRadar.barModel(matchMedia('(pointer: coarse)').matches, LabRadar.READOUT.sessions.map((s) => s[1]), host.querySelectorAll('.radar-actions button').length);
+ return LabRadar.cornerRects(scope.width, model).map((r) => ({left: r.x - 4, right: r.x + r.w + 4, top: r.y - 4, bottom: r.y + r.h + 4}));
+})()`
+
+// The bar covers none of the text the canvas draws: the sector names outside the rim, and the label of a blip near the top of the
+// circle, which stays inside the rim (console-api.md, "A blip", Labels). A blip at the rim itself is drawn, and its label is drawn
+// inside the rim clear of the bar, or left out. The bar lies on the scope only over the corners of a large square, which the
+// "wide" probe is (1,100 px in a tall window): there the readout's column and the controls' group are in two corners, and no
+// name or label crosses either.
 func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 	path := chromium(t)
 	w := newWorld(t)
 	cookie := w.signIn()
-	for _, size := range []string{"desk", "phone"} {
+	for _, size := range []string{"desk", "phone", "wide"} {
 		t.Run(size, func(t *testing.T) {
-			p := (&terminalWorld{world: w}).openTerminalPage(t, path, size, "dark", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+			kind := size
+			if size == "wide" {
+				kind = "desk"
+			}
+			p := (&terminalWorld{world: w}).openTerminalPage(t, path, kind, "dark", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
 			if size == "phone" {
 				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(2))); err != nil {
 					t.Fatal(err)
 				}
 			}
+			// Four sectors put the names of two at the diagonals, where the corners' groups are: the wide probe's names must keep clear.
+			probeWidth, keyCount := "356", "8"
+			if size == "wide" {
+				probeWidth, keyCount = "1100", "4"
+				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(1300, 1500)); err != nil {
+					t.Fatal(err)
+				}
+			}
 			p.navigate(w.base + "/#/")
 			p.waitFor(`typeof LabRadar !== 'undefined' && document.querySelector('.session-list')`)
-			p.read(`(() => {
- const host=document.createElement('div'); host.id='radar-overlay-probe';host.style.cssText='position:fixed;top:80px;left:0;width:356px;z-index:20';document.body.appendChild(host);
+			p.read(strings.ReplaceAll(strings.ReplaceAll(`(() => {
+ const host=document.createElement('div'); host.id='radar-overlay-probe';host.style.cssText='position:fixed;top:80px;left:0;width:__WIDTH__px;z-index:20';document.body.appendChild(host);
  const original=CanvasRenderingContext2D.prototype.fillText, draws=window.__overlayDraws=[];
  CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
    if(/^(sector |corner )/i.test(text)){
@@ -167,48 +267,50 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  };
  const probe=window.__overlayProbe=LabRadar.scope({label:'Corner labels',toolbar:{storageKey:'corner-probe'}});
  host.appendChild(probe.node);
- const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'], sectors=LabRadar.sectors(keys);
+ const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'].slice(0,__KEYS__), sectors=LabRadar.sectors(keys);
  let id='';for(let i=0;i<10000;i++){const candidate='corner-'+i,angle=LabRadar.angleIn(sectors[0],candidate);if(angle>-1.45&&angle<-1.25){id=candidate;break;}}
  if(!id)throw new Error('No corner fixture');
  window.__cornerId=id;
  probe.update([{id,sector:'alpha',r:.75,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})), 'Corner fixture');
  probe.attached();
  window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;};return 'ok';
-})()`)
-			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>/^sector /i.test(d.text)).length>=8`)
+})()`, "__WIDTH__", probeWidth), "__KEYS__", keyCount))
+			// The bar is over the corners on the wide probe, a row above the square on the narrow ones.
+			p.waitFor(`document.querySelector('#radar-overlay-probe .radar-frame').classList.contains('radar-dock-over') === ` + fmt.Sprint(size == "wide"))
+			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>/^sector /i.test(d.text)).length>=` + keyCount)
 			// The sectors' names are drawn in upper case, whatever case the page gives them.
 			if got := p.read(`JSON.stringify(window.__overlayDraws.filter(d=>/^sector /i.test(d.text) && d.text!==d.text.toUpperCase()).map(d=>d.text))`); got != "[]" {
 				t.Fatal("sector names not in upper case:", got)
 			}
 			if got := p.read(`(() => {
- const host=document.querySelector('#radar-overlay-probe'),scope=host.querySelector('.radar-scope').getBoundingClientRect(),controls=host.querySelector('.radar-actions').getBoundingClientRect();
- return String(window.__overlayDraws.every(d=>d.right<=controls.left-scope.left || d.left>=controls.right-scope.left || d.bottom<=controls.top-scope.top || d.top>=controls.bottom-scope.top));
+ const host=document.querySelector('#radar-overlay-probe'),groups=` + barRectsJS + `;
+ return String(window.__overlayDraws.every(d=>groups.every((g)=>d.right<=g.left || d.left>=g.right || d.bottom<=g.top || d.top>=g.bottom)));
 })()`); got != "true" {
-				t.Fatal("corner controls overlap a drawn sector name or blip label")
+				t.Fatal("the bar overlaps a drawn sector name or blip label")
 			}
 			// The same blip at the rim (r 1): once it has stood still, a frame draws its body, and its label only inside the
 			// rim and clear of the controls.
-			p.read(`(() => {
+			p.read(strings.ReplaceAll(`(() => {
  const host=document.querySelector('#radar-overlay-probe'),canvas=host.querySelector('.radar-scope canvas'),proto=CanvasRenderingContext2D.prototype,arc=proto.arc,fill=proto.fill,clear=proto.clearRect;
  let last=null;window.__edge={frame:0,fills:[]};
  proto.clearRect=function(...a){if(this.canvas===canvas){window.__edge={frame:window.__edge.frame+1,fills:[]};window.__overlayDraws.splice(0,window.__overlayDraws.length,...window.__overlayDraws.filter(d=>d.text!=='corner agent'));}return clear.apply(this,a);};
  proto.arc=function(x,y,r,...a){if(this.canvas===canvas)last={x,y,r};return arc.call(this,x,y,r,...a);};
  proto.fill=function(...a){if(this.canvas===canvas&&last)window.__edge.fills.push(last);return fill.apply(this,a);};
  const stop=window.__overlayStop;window.__overlayStop=()=>{proto.arc=arc;proto.fill=fill;proto.clearRect=clear;stop();};
- const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'];
+ const keys=['alpha','beta','gamma','delta','epsilon','zeta','eta','theta'].slice(0,__KEYS__);
  window.__overlayProbe.update([{id:window.__cornerId,sector:'alpha',r:1,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})),'Edge fixture');
  window.__still={};return 'ok';
-})()`)
+})()`, "__KEYS__", keyCount))
 			p.waitFor(`(() => { const s=window.__still,q=window.__overlayProbe.position(window.__cornerId),k=q?q.x.toFixed(2)+','+q.y.toFixed(2):''; s.n=k&&s.k===k?(s.n||0)+1:0; s.k=k; s.f=window.__edge.frame; return s.n>=3; })()`)
 			p.waitFor(`window.__edge.frame>=window.__still.f+2 && window.__edge.fills.some(f=>{const q=window.__overlayProbe.position(window.__cornerId);return Math.hypot(f.x-q.x,f.y-q.y)<0.5&&Math.abs(f.r-4.5)<0.01;})`)
 			if got := p.read(`(() => {
- const host=document.querySelector('#radar-overlay-probe'),scope=host.querySelector('.radar-scope').getBoundingClientRect(),controls=host.querySelector('.radar-actions').getBoundingClientRect();
+ const host=document.querySelector('#radar-overlay-probe'),scope=host.querySelector('.radar-scope').getBoundingClientRect(),groups=` + barRectsJS + `;
  const q=window.__overlayProbe.position(window.__cornerId),C=scope.width/2,R=Math.hypot(q.x-C,q.y-C)+0.5,labels=window.__overlayDraws.filter(d=>d.text==='corner agent');
- const clear=(d)=>d.right<=controls.left-scope.left||d.left>=controls.right-scope.left||d.bottom<=controls.top-scope.top||d.top>=controls.bottom-scope.top;
+ const clear=(d)=>groups.every((g)=>d.right<=g.left||d.left>=g.right||d.bottom<=g.top||d.top>=g.bottom);
  const inside=(d)=>[[d.left,d.top],[d.right,d.top],[d.left,d.bottom],[d.right,d.bottom]].every(([x,y])=>Math.hypot(x-C,y-C)<=R);
  return labels.every(d=>clear(d)&&inside(d))?'ok':JSON.stringify(labels);
 })()`); got != "ok" {
-				t.Fatal("the label of a blip at the rim runs past the rim or under the controls:", got)
+				t.Fatal("the label of a blip at the rim runs past the rim or under the bar:", got)
 			}
 			p.read(`window.__overlayStop(); 'ok'`)
 			if errors := p.errs(); len(errors) > 0 {
@@ -317,29 +419,62 @@ const installRim = `(() => {
   return 'ok';
 })()`
 
-// controlsAndCircle says which frame controls meet the circle (the nearest point of each button's rectangle to the
-// circle's centre is inside it), and where Filters stands.
-const controlsAndCircle = `(() => {
+// barAndCircle checks the bar against the circle the scope's canvas draws: its radius is half the square's side less 26 px
+// (20 px under 420 px), within 0.5 px; no rectangle of the bar (the readout, each count, the controls' group and each control)
+// comes within 8 px of the rim; a row and a rail lie wholly outside the square. It answers the bar's place and the
+// controls' order too.
+const barAndCircle = `(() => {
  const rim = window.__rim, canvas = document.querySelector('.radar-scope canvas');
  if (!rim) return {bad: ['the circle is not drawn yet']};
  const box = canvas.getBoundingClientRect(), cx = box.left + rim.x, cy = box.top + rim.x, bad = [];
- const short = document.querySelector('.radar-frame').classList.contains('radar-short');
- const buttons = [...document.querySelectorAll('.radar-actions button')];
- for (const b of buttons) {
-   const r = b.getBoundingClientRect(), nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
-   if (short && r.left < box.right && r.right > box.left && r.top < box.bottom && r.bottom > box.top) bad.push((b.getAttribute('aria-label') || b.className) + ' meets the plotting square');
-   if (Math.hypot(cx - nx, cy - ny) < rim.r) bad.push((b.getAttribute('aria-label') || b.className) + ' meets the circle');
+ const s = document.querySelector('.radar-scope').getBoundingClientRect(), want = s.width / 2 - (s.width < 420 ? 20 : 26);
+ if (Math.abs(rim.r - want) > 0.5) bad.push('the circle is ' + rim.r + ' px, the rule gives ' + want);
+ for (const e of document.querySelectorAll('.radar-hud, .radar-hud-item:not([hidden]), .radar-actions, .radar-actions button')) {
+   const r = e.getBoundingClientRect();
+   if (r.width === 0 || r.height === 0) continue;
+   const nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
+   if (Math.hypot(cx - nx, cy - ny) < rim.r + 8 - 0.5) bad.push((e.getAttribute('aria-label') || e.className) + ' comes within 8 px of the rim');
  }
- const filters = document.querySelector('.radar-toolbar-toggle').getBoundingClientRect(), others = buttons.filter((b) => !b.classList.contains('radar-toolbar-toggle')).map((b) => b.getBoundingClientRect());
- return {bad, short, split: document.querySelector('.radar-frame').classList.contains('radar-controls-split'),
-   filtersAlone: others.every((o) => filters.right <= o.left) && filters.right <= cx, order: buttons.map((b) => b.getAttribute('aria-label') || b.className)};
+ const f = document.querySelector('.radar-frame'), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k)), b = document.querySelector('.radar-bar').getBoundingClientRect();
+ if (dock === 'top' && b.bottom > s.top + 0.5) bad.push('the row is not above the square');
+ if (dock === 'side' && b.right > s.left + 0.5) bad.push('the rail is not at the left of the square');
+ const buttons = [...document.querySelectorAll('.radar-actions button')];
+ return {bad: bad.slice(0, 4), dock, order: buttons.map((b) => (b.getAttribute('aria-label') || b.className).replace(/,.*/, '')), group: document.querySelectorAll('.radar-actions').length};
 })()`
 
-// The frame controls keep off the scope's circle: at a desk, phone upright and phone on its side, in normal and full-screen
-// mode, on the Sessions and Work radars, no button's rectangle meets the circle, and where the right corner's group would
-// reach it Filters stands alone in the left corner. In normal short landscape, all controls stay outside the plotting
-// square without a split. The others keep the order of the tab. With ATC_BROWSER_SHOTS set it
-// keeps a screenshot of each, with the options closed and open.
+// tabOrder presses Tab from the scope through the readout's counts and the controls, and says what each key landed on: "count"
+// for a count, a control by its name; the scope, then the counts, then the controls is the order in every place of the bar.
+func (p *terminalPage) tabOrder() []string {
+	p.t.Helper()
+	counts, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-hud-item:not([hidden])').length)`))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button').length)`))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	p.read(`document.querySelector('.radar-scope').focus(); ''`)
+	p.waitFor(`document.activeElement === document.querySelector('.radar-scope')`)
+	var got []string
+	for i := 0; i < counts+controls; i++ {
+		before := p.read(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '')`)
+		if err := chromedp.Do(p.ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+			p.t.Fatal(err)
+		}
+		p.waitFor(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '') !== ` + strconv.Quote(before))
+		got = append(got, p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`))
+	}
+	return got
+}
+
+// The bar keeps off the scope's circle: at a desk, phone upright and phone on its side, in normal and full-screen mode, on the
+// Sessions and Work radars, with the options closed and open, the circle's radius is half the square's side less 26 px (20 px
+// under 420 px) and no rectangle of the bar comes within 8 px of the rim. The bar is over the corners at 2560x1300, a row above
+// the square at 390x844, and a rail at its left at 844x390 and at 1440x900, where the corners cannot hold the readout's full
+// column clear of the circle; the row and the rail lie wholly outside the square. The controls are one group in the order Filters,
+// Message sessions (Sessions Radar), Details, Full screen, and the tab order runs from the scope through the readout's counts to
+// the controls. With ATC_BROWSER_SHOTS set it keeps a screenshot of each, with the options closed and open.
 func TestRadarControlsClearTheCircle(t *testing.T) {
 	path := chromium(t)
 	w := newWorkWorld(t)
@@ -349,8 +484,9 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 	for _, size := range []struct {
 		name          string
 		width, height int64
-		mobile, split bool
-	}{{"desk", 1440, 900, false, false}, {"portrait", 390, 844, true, true}, {"landscape", 844, 390, true, true}} {
+		mobile        bool
+		dock          string // the bar's place in normal mode, on Sessions
+	}{{"wide", 2560, 1300, false, "over"}, {"desk", 1440, 900, false, "side"}, {"portrait", 390, 844, true, "top"}, {"landscape", 844, 390, true, "side"}} {
 		for _, scheme := range []string{"light", "dark"} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
 				kind := "desk"
@@ -395,24 +531,30 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							p.read(fmt.Sprintf(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') !== %q) __browserClick(t); return ''; })()`, fmt.Sprint(open)))
 							p.waitFor(fmt.Sprintf(`document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === '%v'`, open))
 							var got struct {
-								Bad          []string
-								Split        bool
-								Short        bool
-								FiltersAlone bool
-								Order        []string
+								Bad   []string
+								Dock  string
+								Order []string
+								Group int
 							}
-							p.waitFor(`(` + controlsAndCircle + `).bad.length === 0`)
-							p.decode(controlsAndCircle, &got)
-							short := size.mobile && size.width > size.height && size.height <= 500 && !full
-							if got.Short != short {
-								t.Errorf("%s %s: short mode %v (want %v)", page, state, got.Short, short)
+							p.waitFor(`(` + barAndCircle + `).bad.length === 0 && ` + radarRuleHolds(page))
+							p.waitFor("(" + radarControlSizes + ").length === 0")
+							p.decode(barAndCircle, &got)
+							if !full && page == "sessions" && got.Dock != size.dock {
+								t.Errorf("%s %s: the bar is %s (want %s)", page, state, got.Dock, size.dock)
 							}
-							wantSplit := size.split && !short
-							if got.Split != wantSplit || (got.Split && !got.FiltersAlone) {
-								t.Errorf("%s %s options %s: split %v (want %v), Filters alone on the left %v", page, state, want, got.Split, wantSplit, got.FiltersAlone)
+							wantOrder := []string{"Filters", "Message sessions", "Details"}
+							if page == "work" {
+								wantOrder = []string{"Filters", "Details"}
 							}
-							if page == "sessions" && !slices.Equal(got.Order[:3], []string{"Filters", "Message sessions", "Details"}) {
-								t.Errorf("the controls are in the order %v", got.Order)
+							if got.Group != 1 || !slices.Equal(got.Order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(got.Order[len(got.Order)-1], "ull screen") {
+								t.Errorf("%s %s: the controls are %d group(s) in the order %v", page, state, got.Group, got.Order)
+							}
+							if !open {
+								tabs := p.tabOrder()
+								n := len(tabs) - len(got.Order)
+								if n < 1 || !slices.Equal(tabs[n:], got.Order) || slices.ContainsFunc(tabs[:n], func(stop string) bool { return stop != "count" }) {
+									t.Errorf("%s %s: Tab from the scope lands on %v, not on the counts and then %v", page, state, tabs, got.Order)
+								}
 							}
 							p.read(`window.scrollTo(0, 0), ''`)
 							p.shoot(page + "-" + state + "-" + want)
