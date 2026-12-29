@@ -1,0 +1,40 @@
+
+[3m[38;5;248m∷ Interrupted · What should Claude do instead?[0m
+
+[38;5;248m[48;5;236m❯ [38;5;231mstart the watcher in the background[39m
+
+[49m  [38;5;248mRan [1m1[0m[38;5;248m shell command[39m
+
+[3m[38;5;248m∷ Interrupted · What should Claude do instead?[0m
+
+[38;5;248m[48;5;236m❯ [38;5;231mreport status[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mBaked for 0s · done 10:24 PM
+
+[48;5;236m❯ [38;5;231mreview the repository in the background[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent to finish[39m
+
+[38;5;114m●[39m Agent "Review the example" finished[38;5;248m · 0s[39m
+
+[38;5;231m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mCogitated for 0s · done 10:24 PM[39m
+
+[38;5;248m[48;5;236m❯ [38;5;231mreview again in the background[39m
+
+[38;5;231m[49m●[39m Done.
+
+[38;5;248m✻[39m [38;5;248mWaiting for [1m1[0m[38;5;248m background agent to finish[39m
+
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m❯ [7m [0m
+[38;5;244m────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+[39m  [38;5;248m⏸ manual mode on · [38;5;44m2 background tasks[38;5;248m · ↓ to manage[39m
+
+  [1m● main[0m
+  [38;5;248m◯ general-purpose[39m  [38;5;248mReview the example[39m                                                               [38;5;248m44s · ↑ 1 tokens[39m

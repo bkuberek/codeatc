@@ -476,7 +476,8 @@ func (e *Engine) threadInputs(held map[string]int) []merge.Thread {
 
 // sampleCPU adds the CPU time of each working session's process and its descendants, and advances the
 // session's last_activity_at when they used ActivityCPUStep more than at the last advance. It runs with
-// the process scan and reads only the processes of sessions that are working or waiting.
+// the process scan and reads only the processes of sessions that are working or waiting, or idle only by
+// the visible prompt fallback, whose provider still says working.
 func (e *Engine) sampleCPU(ctx context.Context, tableFresh bool) {
 	if !tableFresh {
 		return
@@ -485,7 +486,7 @@ func (e *Engine) sampleCPU(ctx context.Context, tableFresh bool) {
 	owners := map[string][]int{}
 	for _, key := range sortedKeys(e.records) {
 		r := e.records[key]
-		if r.state != protocol.StateWorking && r.state != protocol.StateWaitingForInput {
+		if r.state != protocol.StateWorking && r.state != protocol.StateWaitingForInput && r.reason != ReasonIdleByScreen {
 			continue
 		}
 		set := append([]int{r.proc.PID}, e.table.Descendants(r.proc.PID)...)

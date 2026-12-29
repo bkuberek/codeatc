@@ -109,20 +109,24 @@ func TestRealTmuxScreenStateFallback(t *testing.T) {
 				now = now.Add(6 * time.Second)
 			}
 			check(protocol.StateWorking)
-			idle := "claude-2.1.353-default-idle-empty.ansi"
+			// Real captures of each provider: its idle composer, a permission dialog, and a busy screen whose
+			// working status sits above an empty input.
+			idle, dialog, dialogText := "claude-2.1.353-default-idle-empty.ansi", "claude-2.1.353-real-dialog-bash.ansi", "Do you want to proceed?"
+			busy := promptCapture(t, "claude-2.1.353-real-busy-tip.ansi")
 			fragment := "shift+tab to cycle"
 			if provider == protocol.ProviderCodex {
-				idle = "codex-0.172.0-real-idle-placeholder.ansi"
+				idle, dialog, dialogText = "codex-0.172.0-real-idle-placeholder.ansi", "codex-0.172.0-real-dialog-command.ansi", "Would you like to run"
+				busy = withoutNotice(t, promptCapture(t, "codex-0.172.0-real-busy-empty.ansi"))
 				fragment = "Ask Codex"
 			}
 			show("idle", promptCapture(t, idle), fragment)
 			check(protocol.StateWorking)
 			now = now.Add(30 * time.Second)
 			check(protocol.StateIdle)
-			show("dialog", "Do you want to proceed?\r\n❯ 1. Yes\r\n  2. No\r\nEsc to cancel", "Do you want to proceed?")
+			show("dialog", promptCapture(t, dialog), dialogText)
 			check(protocol.StateWaitingForInput)
 			// An answer reaches the real pane and dismisses the fake dialog.
-			show("busy", "• Working (esc to interrupt)\r\n› \r\n  tab to queue message", "esc to interrupt")
+			show("busy", busy, "esc to interrupt")
 			check(protocol.StateWorking)
 			now = now.Add(time.Minute)
 			check(protocol.StateWorking)

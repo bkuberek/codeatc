@@ -418,9 +418,10 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 		}
 	}
 	e.updateBinding(r, s)
+	// Activity is read first: the visible prompt fallback refuses an idle correction while it advances.
+	e.updateActivity(r, s)
 	s.State = e.screenState(ctx, r, s)
 	e.updateState(r, s)
-	e.updateActivity(r, s)
 	e.markWorking(r)
 
 	r.version = e.versionOf(ctx, s)

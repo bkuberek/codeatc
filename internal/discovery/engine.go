@@ -108,7 +108,9 @@ type Engine struct {
 	tableRetry   time.Time
 	sockets      []string
 	panes        map[string][]dtmux.Pane
-	paneBy       map[int]dtmux.Pane
+	// screenSkip is the cycle (Stats.Steps) in which a screen capture on a socket timed out.
+	screenSkip map[string]int
+	paneBy     map[int]dtmux.Pane
 
 	regs        map[int]*regFile
 	procInfo    map[string]*procInfo
