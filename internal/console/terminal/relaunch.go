@@ -113,14 +113,15 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		return out, protocol.Invalid("the console relaunches the sessions it launched, not an observed one")
 	case s.State != store.StateEnded:
 		return out, protocol.Invalid("the session is still live: stop it first")
-	case s.ProjectID == nil:
-		return out, protocol.Invalid("the session names no project")
 	}
 	var spec storedSpec
 	if err := json.Unmarshal(s.LaunchSpec, &spec); err != nil {
 		return out, protocol.Invalid("the session's last launch cannot be read, so it cannot be repeated")
 	}
 	last := spec.LaunchItem
+	if last.Project.ID == "" {
+		return out, protocol.Invalid("the session names no launch project")
+	}
 	// The task the lane was given last: the opening prompt the spec keeps, or the last launch's prompt for a spec
 	// stored before it was kept.
 	opening := spec.OpeningPrompt
@@ -132,7 +133,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		launchID = protocol.NewULID()
 	}
 	next := LaunchRequest{
-		LaunchID: launchID, Machine: s.MachineID, Project: *s.ProjectID, Provider: s.Provider, Role: s.Role, Name: last.Name,
+		LaunchID: launchID, Machine: s.MachineID, Project: last.Project.ID, Provider: s.Provider, Role: s.Role, Name: last.Name,
 		Repository: cmpOr(req.Repository, last.Project.Repository), Mode: last.Mode, Directory: last.Directory, IssueRef: last.Issue(), Prompt: opening, Model: last.Model, Effort: last.Effort,
 		PermissionMode: last.PermissionMode, CoordinatorLaneID: last.CoordinatorLaneID, ExpiresInMs: req.ExpiresInMs,
 		AddDirs: last.AddDirs, CodexConfig: last.CodexConfig, CoordinatorScope: req.CoordinatorScope,
@@ -218,7 +219,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		Override: stored.Override, Overridden: stored.Overridden,
 	}
 	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
-		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: deref(s.ProjectID), Provider: s.Provider, Role: s.Role, Spec: r.Spec}
+		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec}
 		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
 			return err
 		}
