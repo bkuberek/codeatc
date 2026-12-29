@@ -523,7 +523,7 @@ A managed stop also ends the launch's children, including helpers that detached 
 
 A Codex helper whose `CODEX_HOME` is any other directory is private to the lane, and the stop ends it.
 
-Child cleanup logs failed owner or command-line reads at debug as "already exited" when the error or a fresh process probe confirms the process is gone (including a zombie). A live process with unreadable ownership remains a warning. This classification does not change signal eligibility.
+Child cleanup logs failed owner or command-line reads at debug as "already exited" when the error or a fresh process probe confirms the process is gone (including a zombie). A process still running whose owner or command line cannot be read is logged at info as left running, as other protected processes are. This classification does not change signal eligibility.
 
 **Order.** A graceful stop gives the provider and its children the graceful window. It ends that wait as soon as no killable child is left and the scope is empty, instead of sleeping out the window. Then it:
 

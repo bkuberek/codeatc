@@ -276,7 +276,7 @@ func (r *cleanupRun) protected(h *Handler, e entry, key protocol.ProcessKey, rea
 			"process_started_at", key.ProcessStartedAt)
 		return
 	}
-	h.cfg.Logger.Warn("a stop leaves a process of the launch running", "lane", e.LaneID, "pid", key.PID,
+	h.cfg.Logger.Info("a stop leaves a process of the launch running", "lane", e.LaneID, "pid", key.PID,
 		"process_started_at", key.ProcessStartedAt, "reason", reason)
 }
 
