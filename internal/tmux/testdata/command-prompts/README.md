@@ -102,3 +102,7 @@ Styled `tmux capture-pane -p -e` captures of Codex CLI 0.172.0 and Claude Code 2
 - `claude-2.1.353-real-background-agent.ansi`: the main turn finished while a background agent runs: an empty input, `✻ Waiting for 1 background agent to finish` above it, and the agent list below the footer. The registry said `busy` at the time.
 
 The Codex captures show a `⚠ 1 warning · f2 to view` notice, right-aligned in the footer, because the temporary `CODEX_HOME` lay under `/tmp`. Tests also remove the notice to get the plain footer a session without warnings shows. The other dialog and transcript layouts in `TestScreenRecognition` (a boxed dialog, transcript views quoting a dialog, numbered drafts) are derived and named as such.
+
+## Monitor permission dialog
+
+`claude-2.1.353-monitor-dialog.txt` is a captured background-agent Monitor permission dialog. Session identifiers, machine and session names, and scratch paths are replaced with examples. It retains the dashed command separator, side-prefixed command, background-agent stop hint, and labeled final pane rule that distinguish this layout.
