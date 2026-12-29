@@ -1,5 +1,5 @@
 // Package app embeds the console's web UI: the single page that is the home page (index.html), the terminal page,
-// the scripts and styles of both, the brand's logo and icons (copies of the CodeATC brand's files: favicon.svg, which
+// the scripts and styles of both (the radar's one stylesheet, radar.css, loads after app.css), the brand's logo and icons (copies of the CodeATC brand's files: favicon.svg, which
 // follows the scheme, the wordmark for a light and a dark background, and app-icon.svg and icon-maskable.svg, from
 // which scripts/render-icons.sh draws the PNGs), the brand's fonts (Inter, Space Grotesk and JetBrains Mono, the
 // Latin subset of each variable font, under the SIL Open Font License 1.1, whose text is beside each font), the web
@@ -13,7 +13,7 @@ import "embed"
 // Files holds the pages, scripts, styles, icons, manifest and service worker.
 //
 //go:embed health.js
-//go:embed index.html terminal.html app.css util.js api.js ui.js live.js launch.js radar.js sessions.js pane.js accounts.js checkouts.js machines.js projects.js selection.js override.js markdown.js files.js requests.js messages.js conversation.js broadcast.js control.js schedules.js stats.js work.js folders.js roles.js browse.js notifications.js settings.js credits.js app.js termsize.js termfiles.js termlinks.js terminal.js
+//go:embed index.html terminal.html app.css radar.css util.js api.js ui.js live.js launch.js radar.js sessions.js pane.js accounts.js checkouts.js machines.js projects.js selection.js override.js markdown.js files.js requests.js messages.js conversation.js broadcast.js control.js schedules.js stats.js work.js folders.js roles.js browse.js notifications.js settings.js credits.js app.js termsize.js termfiles.js termlinks.js terminal.js
 //go:embed sw.js manifest.webmanifest favicon.svg app-icon.svg icon-maskable.svg favicon-32.png apple-touch-icon.png icon-192.png icon-512.png icon-maskable-192.png icon-maskable-512.png
 //go:embed wordmark-on-light.svg wordmark-on-dark.svg inter.woff2 space-grotesk.woff2 jetbrains-mono.woff2 inter-OFL.txt space-grotesk-OFL.txt jetbrains-mono-OFL.txt
 var Files embed.FS

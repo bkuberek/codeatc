@@ -10,7 +10,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Normal landscape is deliberately separate from the native fullscreen contract.
+// Normal landscape is deliberately separate from the native fullscreen contract: the frame is Beside with the bar a rail at the
+// square's left, the shell and the page's heading are compact, and the radar's labels stay inside the square.
 func TestRadarShortLandscape(t *testing.T) {
 	path := chromium(t)
 	w := newWorkWorld(t)
@@ -37,7 +38,7 @@ func TestRadarShortLandscape(t *testing.T) {
 					p.waitFor(`document.querySelector('.radar-short.radar-beside .radar-scope [role=option]') && document.fonts.status==='loaded'`)
 					p.waitFor(`(() => {
       const frame=document.querySelector('.radar-frame'),s=frame.querySelector('.radar-scope').getBoundingClientRect(),a=frame.querySelector('.radar-actions').getBoundingClientRect(),panel=frame.querySelector('.radar-panel'),r=panel.getBoundingClientRect();
-      return !panel.hidden && a.left>=0 && a.right<=innerWidth && a.bottom<=s.top && Math.abs(s.right+16-r.left)<2 && Math.abs(r.height-s.height)<2 && s.bottom<=innerHeight && s.bottom>=innerHeight-26 && r.right<=innerWidth && getComputedStyle(panel).overflowY==='auto' && document.documentElement.scrollWidth<=innerWidth && document.querySelector('.topbar').getBoundingClientRect().height<=46;
+      return !panel.hidden && a.left>=0 && a.right<=s.left+0.5 && Math.abs(s.right+16-r.left)<2 && Math.abs(r.height-s.height)<2 && (s.width<=240.5 || (s.bottom<=innerHeight && s.bottom>=innerHeight-26)) && r.right<=innerWidth && getComputedStyle(panel).overflowY==='auto' && document.documentElement.scrollWidth<=innerWidth && document.querySelector('.topbar').getBoundingClientRect().height<=46;
      })()`)
 					p.shoot(page)
 					// Read actual glyph bounds after transforms, including rotated sector names.

@@ -51,13 +51,17 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						for _, details := range []bool{false, true} {
 							p.read(fmt.Sprintf(`(()=>{const b=document.querySelector('.radar-panel-toggle');if(b.getAttribute('aria-expanded')!==%q)__browserClick(b);document.querySelector('.radar-scope').focus();return 'ok';})()`, fmt.Sprint(details)))
 							p.waitFor(fmt.Sprintf(`document.querySelector('.radar-panel').hidden===%t`, !details))
-							p.waitFor(controlsOnScope)
-							p.waitFor(`(() => {const rim=window.__landscapeRim,s=document.querySelector('.radar-scope').getBoundingClientRect(),c=document.querySelector('.radar-actions').getBoundingClientRect();if(!rim)return false;const x=s.left+rim.x,y=s.top+rim.y,dx=Math.max(c.left-x,0,x-c.right),dy=Math.max(c.top-y,0,y-c.bottom);return Math.hypot(dx,dy)-rim.r>=8;})()`)
+							p.waitFor(radarRuleHolds(page))
+							// The frame is Beside, with the bar a 56 px rail at the safe left edge, wholly outside the square; the square is the
+							// full available height from the safe top edge and starts at the rail's right edge, with Details shown or hidden.
 							p.waitFor(`(() => {
-        const f=document.querySelector('.radar-frame'),s=document.querySelector('.radar-scope').getBoundingClientRect(),css=getComputedStyle(f);
+        const f=document.querySelector('.radar-frame'),s=document.querySelector('.radar-scope').getBoundingClientRect(),b=document.querySelector('.radar-bar').getBoundingClientRect(),css=getComputedStyle(f);
         const top=parseFloat(css.paddingTop),bottom=parseFloat(css.paddingBottom),left=parseFloat(css.paddingLeft);
-        return Math.abs(s.height-(innerHeight-top-bottom))<2 && Math.abs(s.width-s.height)<2 && Math.abs(s.top-top)<2 && Math.abs(s.left-left)<2;
+        return f.classList.contains('radar-dock-side') && Math.abs(b.width-56)<1 && Math.abs(b.left-left)<1 && Math.abs(b.height-s.height)<2 && b.right<=s.left+0.5 &&
+          Math.abs(s.height-(innerHeight-top-bottom))<2 && Math.abs(s.width-s.height)<2 && Math.abs(s.top-top)<2 && Math.abs(s.left-(left+56))<2;
        })()`)
+							// The circle is half the square's side less 26 px (20 px under 420 px), whatever the bar does.
+							p.waitFor(`(() => {const rim=window.__landscapeRim,s=document.querySelector('.radar-scope').getBoundingClientRect();return !!rim && Math.abs(rim.r-(s.width/2-(s.width<420?20:26)))<0.5;})()`)
 							p.waitFor(`document.querySelector('.radar-beside') && matchMedia('(pointer: coarse)').matches && devicePixelRatio===3`)
 							if details {
 								p.waitFor(`(() => {
@@ -67,15 +71,16 @@ func TestRadarPhoneLandscape(t *testing.T) {
 							}
 							p.shoot(fmt.Sprintf("%s-details-%t", page, details))
 						}
-						// A narrower remaining width uses a drawer without reducing the height-sized scope.
+						// A narrower remaining width is a Drawer, whose square keeps the 390 px height.
 						if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(650, 390, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
 							t.Fatal(err)
 						}
 						p.waitFor(`document.querySelector('.radar-drawer') && document.querySelector('.radar-scope').getBoundingClientRect().height===390`)
-						// Inject nonzero resolved safe-area padding; headless Chromium has no physical notch.
+						// Inject nonzero resolved safe-area padding (top 8, right 24, bottom 12, left 20); headless Chromium has no physical
+						// notch. The square starts 76 px from the left (the inset and the rail) and 8 px from the top, and is 370 px tall.
 						p.read(`document.querySelector('.radar-frame').style.padding='8px 24px 12px 20px'; dispatchEvent(new Event('resize')); 'ok'`)
-						p.waitFor(`(() => {const r=document.querySelector('.radar-scope').getBoundingClientRect();return r.left===20 && r.top===8 && r.height===370;})()`)
-						p.waitFor(controlsOnScope)
+						p.waitFor(`(() => {const r=document.querySelector('.radar-scope').getBoundingClientRect();return r.left===76 && r.top===8 && r.height===370;})()`)
+						p.waitFor(radarRuleHolds(page))
 						p.read(`document.querySelector('.radar-frame').style.padding=''; __browserClick(document.querySelector('.radar-full')); 'ok'`)
 						p.waitFor(`!document.querySelector('.radar-max')`)
 						if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(frame.width, frame.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
@@ -97,14 +102,16 @@ func TestRadarPhoneLandscape(t *testing.T) {
 	}
 }
 
-// enterRadarFullscreen preserves browser hit testing and transient user activation.
+// radarFullscreenStarted says that the radar's full screen has started. lift() replaces the frame with a placeholder
+// before requestFullscreen settles, so the frame under <body> counts as started too: a late success cannot be toggled off.
+const radarFullscreenStarted = `!!document.querySelector('.radar-max') || document.querySelector('.radar-frame')?.parentElement === document.body || !!document.fullscreenElement`
+
+// enterRadarFullscreen preserves browser hit testing and transient user activation. It presses once: the page must be
+// settled before the call, and a press that does not start full screen fails the test.
 // View/font readiness alone does not settle the radar's animation-frame resize.
 func (p *terminalPage) enterRadarFullscreen(keyboard bool) {
 	p.t.Helper()
-	// lift() replaces the frame with a placeholder before requestFullscreen
-	// settles. Treat that as started too, so a late success cannot be toggled off.
-	const started = `!!document.querySelector('.radar-max') || document.querySelector('.radar-frame')?.parentElement === document.body || !!document.fullscreenElement`
-	if p.read(`String(`+started+`)`) == "true" {
+	if p.read(`String(`+radarFullscreenStarted+`)`) == "true" {
 		return
 	}
 	p.read(`String(window.__fullscreenProbe = {})`)
@@ -130,5 +137,5 @@ func (p *terminalPage) enterRadarFullscreen(keyboard bool) {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	p.waitFor(started)
+	p.waitFor(radarFullscreenStarted)
 }

@@ -591,7 +591,7 @@
           } });
           sectorControl.appendChild(sectorButtons[mode]);
         });
-        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, states: root.LabRadar.READOUT.sessions, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
           command: {
             conversation: function (blip, o) {
               var session = sessions.filter(function (s) { return s.lane_id === blip.id; })[0] || { lane_id: blip.id, handle: blip.label };
