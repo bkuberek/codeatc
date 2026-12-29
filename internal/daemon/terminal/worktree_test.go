@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,5 +139,39 @@ func TestTheDailySweepRemovesAWorktreeThatWasKeptEarlier(t *testing.T) {
 	again.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
 	if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
 		t.Errorf("the worktree is still there: %v", err)
+	}
+}
+
+func TestLockedWorktreeIsRetriedAfterUnlock(t *testing.T) {
+	r := newRig(t, func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/locked")
+	started := r.launched(item)
+	git(t, rp.checkout, "worktree", "lock", item.Worktree.Path)
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	r.waitEvent(protocol.EventSessionStopped, 1)
+	kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
+	if kept.Reason != protocol.KeptRemoveFailed {
+		t.Fatalf("locked worktree outcome = %+v", kept)
+	}
+	git(t, rp.checkout, "worktree", "unlock", item.Worktree.Path)
+	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+}
+
+func TestInitializingWorktreeLockIsRecovered(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/initializing")
+	started := r.launched(item)
+	dir := strings.TrimSpace(git(t, item.Worktree.Path, "rev-parse", "--absolute-git-dir"))
+	if err := os.WriteFile(filepath.Join(dir, "locked"), []byte("initializing\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
+		t.Fatalf("worktree remains: %v", err)
 	}
 }

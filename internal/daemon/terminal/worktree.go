@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/redact"
 )
 
 // removal is one worktree to remove, whoever asked for it: the end of its session, atcd's start, the daily sweep or
@@ -70,7 +71,8 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 
 	kept := func(reason, detail string) {
 		out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeKept, Reason: reason}
-		h.cfg.Logger.Info("a worktree was kept", "lane", r.laneID, "reason", reason)
+		detail, _ = redact.Text(truncate(detail, stderrLimit))
+		h.cfg.Logger.Info("a worktree was kept", "lane", r.laneID, "reason", reason, "detail", detail)
 		h.emit(protocol.EventSessionWorktreeKept, r.laneID, r.generation, protocol.WorktreeKept{
 			Path: r.path, Reason: reason, Detail: truncate(detail, stderrLimit),
 		})
@@ -144,6 +146,12 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 		return
 	}
 
+	if e, ok := h.ledger.get(r.laneID); ok && e.State != stateLive && e.WorktreePath == r.path && h.ownedWorktreePath(r.path) && h.initializingWorktree(ctx, env, r.path) {
+		if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "unlock", r.path); err != nil {
+			kept(protocol.KeptRemoveFailed, err.Error())
+			return
+		}
+	}
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "remove", r.path); err != nil {
 		kept(protocol.KeptRemoveFailed, err.Error())
 		return
@@ -229,4 +237,24 @@ func (h *Handler) retainWorktree(lane string) {
 	if h.emit(protocol.EventSessionWorktreeKept, lane, e.Generation, protocol.WorktreeKept{Path: e.WorktreePath, Reason: protocol.KeptRetained, Detail: "Retained after an automatic idle stop; remove explicitly when review is complete."}) {
 		_, _ = h.ledger.update(lane, func(e *entry) { e.Worktree = worktreeKept })
 	}
+}
+
+func (h *Handler) ownedWorktreePath(path string) bool {
+	root := protocol.WorktreeRoot(h.cfg.Home)
+	if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
+		if configured := provider.WorktreeRoot(); configured != "" {
+			root = configured
+		}
+	}
+	rel, err := filepath.Rel(resolvePath(root), resolvePath(path))
+	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
+}
+
+func (h *Handler) initializingWorktree(ctx context.Context, env []string, path string) bool {
+	dir, err := h.git(ctx, env, h.cfg.Timing.GitLimit, path, "rev-parse", "--absolute-git-dir")
+	if err != nil {
+		return false
+	}
+	reason, err := os.ReadFile(filepath.Join(strings.TrimSpace(dir), "locked"))
+	return err == nil && strings.TrimSpace(string(reason)) == "initializing"
 }

@@ -170,8 +170,24 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 		return ws, fail(protocol.LaunchWorktreeFailed, "the branch name %q is not valid: %v", spec.Branch, err)
 	}
 	// A retried launch finds its worktree already there, on the same branch.
+	if h.ownedWorktreePath(spec.Path) && h.initializingWorktree(ctx, env, spec.Path) {
+		if old, ok := h.ledger.get(item.LaneID); ok && old.State == stateLive {
+			return ws, fail(protocol.LaunchWorktreeFailed, "worktree initialization is still owned by a live lane")
+		}
+		if err := h.ledger.put(entry{LaneID: item.LaneID, LaunchID: item.LaunchID, Generation: item.Generation, State: stateClosed, Checkout: checkout, WorktreePath: spec.Path, Branch: spec.Branch, Worktree: worktreePresent}); err != nil {
+			return ws, fail(protocol.LaunchWorktreeFailed, "cannot record interrupted worktree initialization: %v", err)
+		}
+		h.cleanWorktree(ctx, item.LaneID)
+		return ws, fail(protocol.LaunchWorktreeFailed, "worktree initialization was interrupted; safe cleanup attempted; retry the launch")
+	}
 	if h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch) {
 		return ws, nil
+	}
+
+	for _, e := range h.ledger.all() {
+		if e.State != stateLive && e.Worktree != worktreeNone && e.Branch == spec.Branch && e.Checkout == checkout {
+			return ws, fail(protocol.LaunchWorktreeFailed, "branch %q is held by ended lane %s at %s; review and remove that worktree before retrying; if Git reports it locked, explicitly unlock it first", spec.Branch, e.LaneID, e.WorktreePath)
+		}
 	}
 
 	base := spec.BaseRef
