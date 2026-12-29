@@ -341,7 +341,7 @@
     var list = h('div'), more = h('div', { class: 'btn-row' });
     var bar = h('div', { class: 'select-bar hidden', role: 'region', 'aria-label': 'Selected messages' });
     var title = h('h1', { text: 'Inbox' });
-    var loaded = [], next = '';
+    var loaded = [], next = '', revision = 0;
     var fresh = {}; // what was unread when this view first showed it
     var selected = {}; // the IDs of the selected messages
     // cards keeps each drawn message's card by its ID, with what it was drawn from, so a redraw keeps the cards that
@@ -381,7 +381,8 @@
     function shown() { return loaded.filter(function (m) { return !waiting || m.needs_answer; }); }
 
     function cardFor(m) {
-      var sig = JSON.stringify(m) + '|' + !!fresh[m.id] + '|' + !!selected[m.id] + '|' + U.ago(m.created_at);
+      var rendered = Object.assign({}, m, { unread: !!(m.unread || fresh[m.id]) });
+      var sig = JSON.stringify(rendered) + '|' + !!selected[m.id];
       var had = cards[m.id];
       if (had && had.sig === sig) return had.node;
       var node = messageCard(m, load, { fresh: fresh, selection: selection });
@@ -432,15 +433,19 @@
     // load reads the inbox again, as many messages as the view has loaded (the older pages too), so a live refresh
     // neither shrinks the list to its first page nor drops what is selected on the pages after it.
     function load() {
+      var request = ++revision;
       return API.inbox(params('', Sel.refreshLimit(loaded.length, PAGE, MOST))).then(function (r) {
+        if (request !== revision) return;
         loaded = r.messages || [];
         next = r.next || '';
         draw(r);
         markShown();
-      }, function (e) { U.clear(list); list.appendChild(UI.errorBox(e)); });
+      }, function (e) { if (request !== revision) return; U.clear(list); list.appendChild(UI.errorBox(e)); });
     }
     function loadMore() {
+      var request = ++revision;
       return API.inbox(params(next)).then(function (r) {
+        if (request !== revision) return;
         loaded = loaded.concat(r.messages || []);
         next = r.next || '';
         draw(r);
