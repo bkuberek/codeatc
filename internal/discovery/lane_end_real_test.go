@@ -241,17 +241,39 @@ func childrenOf(t *testing.T, pid int) []int {
 	return nil
 }
 
-// waitGone waits until no process has the PID: tmux reaps its panes' processes.
+// waitGone waits for discovery's evidence of exit. A zombie still has a PID until its parent reaps it,
+// so kill(pid, 0) can succeed even though the session must end.
 func waitGone(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
-		if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	probe := proc.System().(proc.Prober)
+	var err error
+	for ctx.Err() == nil {
+		if _, err = probe.Probe(ctx, pid); errors.Is(err, proc.ErrGone) {
 			return
 		}
 		time.Sleep(20 * time.Millisecond)
 	}
-	t.Fatalf("process %d did not go", pid)
+	t.Fatalf("process %d did not exit: last probe error: %v", pid, err)
+}
+
+// The exit wait must complete even when the parent has not reaped the process: discovery already considers it gone.
+func TestWaitGoneAcceptsAnUnreapedChild(t *testing.T) {
+	if _, err := os.Stat("/proc/self/stat"); err != nil {
+		t.Skip("zombies are read from Linux's /proc")
+	}
+	child := exec.Command("sh", "-c", "exit 0")
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = child.Wait() })
+	pid := child.Process.Pid
+	waitZombie(t, pid)
+	waitGone(t, pid)
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("unreaped child no longer has its PID: %v", err)
+	}
 }
 
 // A session's process that exited but that its parent has not reaped yet is a zombie: it runs no more, so its session
