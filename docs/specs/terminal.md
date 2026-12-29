@@ -275,7 +275,7 @@ A dotted key (`a.b`) is refused unless the allowlist names it whole. The model s
 
 **Storage.** The options are fields of the launch item (`add_dirs`, `codex_config`), which the console stores with the session (`sessions.launch_spec`) and which `atcd` reads from desired state. A relaunch repeats them with the rest of the last launch, and so does a coordinator's restart; `POST /v1/projects/{project}/coordinator` and `POST /v1/sessions/{lane_id}/relaunch` replace them when the request names them (an empty list or object clears them). The session's JSON shows them as `launch_options`.
 
-The prompt goes as the last argument when it is at most 8 KiB, because a tmux client command must fit one message to the server (about 16 KiB, as RopeShift's `pasteThreshold` comment explains). A longer prompt is written to `~/.local/state/atcd/launch/<launch_id>/prompt.md` (mode `0600`), and the argument becomes `Read your assignment in <that path> and follow it.`
+Every nonempty launch prompt, for Claude Code and Codex including resumes, is written to `~/.local/state/atcd/launch/<launch_id>/prompt.md` (mode `0600`), and the last argument is `Read your assignment in <that path> and follow it.` The brief itself never appears in launch argv, avoiding process-list disclosure and accidental process-pattern matches. An empty prompt creates no file and adds no argument.
 
 ## Resuming a conversation
 

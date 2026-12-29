@@ -158,10 +158,6 @@ func (h *Handler) launchEnvironment(ctx context.Context, item protocol.LaunchIte
 // envBinary is where `env` is on every machine atcd runs on.
 const envBinary = "/usr/bin/env"
 
-// maxPromptArgument is the longest prompt that goes as an argument: a tmux client command has to fit one message
-// to the server, about 16 KiB (terminal.md, "Launch command").
-const maxPromptArgument = 8 << 10
-
 // permissionFlags maps a launch's permission mode to the provider's flags (terminal.md, "Launch command").
 //
 // Codex 0.177.3 has no --full-auto: its `codex --help` lists --sandbox and --ask-for-approval, and the
@@ -322,10 +318,9 @@ func paneCommand(vars *variables, cli string, args []string) []string {
 	return append(command, args...)
 }
 
-// promptFile writes a prompt that is too long for an argument to ~/.local/state/atcd/launch/<launch_id>/prompt.md
-// (mode 0600), and returns the argument that points to it.
+// promptArgument keeps every nonempty brief in a private file, off process command lines.
 func (h *Handler) promptArgument(launchID, prompt string) (string, error) {
-	if len(prompt) <= maxPromptArgument {
+	if prompt == "" {
 		return prompt, nil
 	}
 	dir := filepath.Join(h.host.Paths().Dir, "launch", launchID)

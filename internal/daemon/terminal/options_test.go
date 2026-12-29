@@ -40,7 +40,7 @@ func TestAClaudeLaunchGetsOneAddDirBeforeItsSessionID(t *testing.T) {
 	r.applyLaunch(item)
 	bound := decode[protocol.ProviderSessionBound](t, r.waitEvent(protocol.EventSessionProviderSessionBound, 1))
 	name := item.Handle
-	want := []string{"--add-dir", dirs[0], dirs[1], "--session-id", bound.ProviderSessionID, "--name", name, "--remote-control", name, "--settings", `{"promptSuggestionEnabled":false}`, "fix it"}
+	want := []string{"--add-dir", dirs[0], dirs[1], "--session-id", bound.ProviderSessionID, "--name", name, "--remote-control", name, "--settings", `{"promptSuggestionEnabled":false}`, promptInstruction(r, item)}
 	if rec := r.record(); !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}
@@ -72,7 +72,7 @@ func TestACodexLaunchGetsItsOptionsBeforeResume(t *testing.T) {
 				want = append(want, "resume", tc.resume)
 			}
 			if tc.prompt != "" {
-				want = append(want, tc.prompt)
+				want = append(want, promptInstruction(r, item))
 			}
 			rec := r.record()
 			if !slices.Equal(rec.Args, want) {
