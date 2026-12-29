@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"syscall"
@@ -28,7 +29,7 @@ func TestUnreadableChildProbe(t *testing.T) {
 			for _, probeErr := range []error{nil, proc.ErrGone, syscall.EPERM} {
 				source := &proc.Static{Procs: proc.NewTable([]proc.Proc{{PID: 50}}), ProbeErr: probeErr}
 				want := reason
-				if probeErr == proc.ErrGone {
+				if errors.Is(probeErr, proc.ErrGone) {
 					want = "already exited"
 				}
 				h := &Handler{cfg: Config{Procs: source}}
