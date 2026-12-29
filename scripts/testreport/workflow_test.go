@@ -23,10 +23,12 @@ for arg; do
 done
 printf '%s\n' "$endpoint" >>"$FIXTURE/calls"
 case "$endpoint" in
-  */attempts/1) cat "$FIXTURE/run.json" ;;
+  */attempts/[0-9]|*/attempts/[0-9][0-9]) cat "$FIXTURE/run.json" ;;
   */jobs\?*) cat "$FIXTURE/jobs.jsonl" ;;
   */artifacts\?*) cat "$FIXTURE/artifacts.jsonl" ;;
   */artifacts/10/zip) cat "$FIXTURE/artifact.zip" ;;
+  */artifacts/11/zip) cat "$FIXTURE/selection.zip" ;;
+  */artifacts/12/zip) echo 'unexpected provenance attempt' >&2; exit 1 ;;
   */labels/*) echo '{}' ;;
   */issues\?*) cat "$FIXTURE/open.jsonl" ;;
   */issues|*/comments)
@@ -42,6 +44,7 @@ esac
 
 type ledgerFixture struct {
 	dir, script string
+	attempt     string
 }
 
 func writeFixture(t *testing.T, path string, data []byte) {
@@ -128,7 +131,11 @@ func (f ledgerFixture) run(t *testing.T, failWrite bool) error {
 	if failWrite {
 		fail = "1"
 	}
-	cmd.Env = append(os.Environ(), "PATH="+f.dir+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_TOKEN=", "REPO=example/repo", "RUN_ID=123", "RUN_ATTEMPT=1", "RUNNER_TEMP="+f.dir, "GITHUB_STEP_SUMMARY="+filepath.Join(f.dir, "summary"), "FIXTURE="+f.dir, "FAIL_WRITE="+fail)
+	attempt := f.attempt
+	if attempt == "" {
+		attempt = "1"
+	}
+	cmd.Env = append(os.Environ(), "PATH="+f.dir+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_TOKEN=", "REPO=example/repo", "RUN_ID=123", "RUN_ATTEMPT="+attempt, "RUNNER_TEMP="+f.dir, "GITHUB_STEP_SUMMARY="+filepath.Join(f.dir, "summary"), "FIXTURE="+f.dir, "FAIL_WRITE="+fail)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Logf("ledger: %v\n%s", err, output)
@@ -166,6 +173,12 @@ func TestLedgerTimeoutTracksPauseAndContinue(t *testing.T) {
 				f.put(t, "jobs.jsonl", fmt.Sprintf("{\"id\":1,\"name\":\"unit (sqlite)\",\"conclusion\":%q}\n", conclusion))
 				if err := f.run(t, false); err != nil {
 					t.Fatal(err)
+				}
+				if conclusion == "cancelled" {
+					if f.read(t, "writes.jsonl") != "" {
+						t.Fatal("cancelled job recorded")
+					}
+					return
 				}
 				lines := strings.Split(strings.TrimSpace(f.read(t, "writes.jsonl")), "\n")
 				if len(lines) != 1 || !strings.Contains(lines[0], `"title":"CI failure: TestHang in example.com/tr"`) {
@@ -289,13 +302,13 @@ func TestLedgerRecognizesBrowserShardReports(t *testing.T) {
 func TestLedgerStressAndInfrastructure(t *testing.T) {
 	for _, tc := range []struct{ name, event, branch, job, changed, stream, title string }{
 		{"dispatch", "workflow_dispatch", "topic", "stress (sqlite, chunk 0)", "", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},
-		{"push", "push", "main", "stress (sqlite, chunk 0)", "", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},
 		{"pr unchanged", "pull_request", "topic", "stress (sqlite, chunk 0)", "./internal/alpha\t-\t^(TestBeta)$\n", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},
 		{"pr changed", "pull_request", "topic", "stress (sqlite, chunk 0)", "./internal/alpha\t-\t^(TestAlpha)$\n", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, ""},
 		{"pr invalid provenance", "pull_request", "topic", "stress (sqlite, chunk 0)", "bad", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, ""},
 		{"main infrastructure", "push", "main", "lint", "", "", "CI failure: job lint"},
 		{"branch infrastructure", "workflow_dispatch", "topic", "lint", "", "", ""},
-		{"main empty report", "push", "main", "unit (sqlite)", "", "", "CI failure: job unit (sqlite)"},
+		{"main missing report", "push", "main", "unit (sqlite)", "", "", ""},
+		{"main aggregate", "push", "main", "tests", "", "", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f := newLedgerFixture(t, "")
@@ -327,12 +340,22 @@ func TestLedgerStressAndInfrastructure(t *testing.T) {
 				}
 				return
 			}
-			var request struct{ Title string }
+			var request struct{ Title, Body string }
 			if err := json.Unmarshal([]byte(writes), &request); err != nil {
 				t.Fatal(err)
 			}
 			if request.Title != tc.title {
 				t.Fatalf("got %q want %q", request.Title, tc.title)
+			}
+			if strings.HasPrefix(tc.title, "CI failure: job ") {
+				for _, want := range []string{"Job `lint` failed in run 123 without a failed test report.", "| Conclusion | failure |", "| Attempt | 1 |", "/job/1"} {
+					if !strings.Contains(request.Body, want) {
+						t.Fatalf("job body missing %q: %s", want, request.Body)
+					}
+				}
+				if strings.Contains(request.Body, "| Package |") || strings.Contains(request.Body, "failure of the test") {
+					t.Fatal("job described as test")
+				}
 			}
 		})
 	}
@@ -348,5 +371,154 @@ func TestLedgerMainJobDedupesWhileOpen(t *testing.T) {
 	}
 	if !strings.Contains(f.read(t, "calls"), "/issues/41/comments") || !strings.Contains(f.read(t, "writes.jsonl"), "It failed again.") {
 		t.Fatal("existing job issue was not updated")
+	}
+}
+
+// zipReport streams archive members through the workflow's actual report reader.
+func (f ledgerFixture) zipReport(t *testing.T, members map[string]string) {
+	t.Helper()
+	var archive bytes.Buffer
+	zw := zip.NewWriter(&archive)
+	for name, data := range members {
+		w, err := zw.Create(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := w.Write([]byte(data)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := zw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	writeFixture(t, filepath.Join(f.dir, "artifact.zip"), archive.Bytes())
+}
+
+func TestLedgerAttemptAndCancellation(t *testing.T) {
+	for _, tc := range []struct {
+		name, runConclusion, jobAttempt, started, jobConclusion string
+		missing                                                 bool
+	}{
+		{"carried attempt", "failure", "1", "2026-01-02T00:00:00Z", "failure", false},
+		{"carried start", "failure", "2", "2026-01-01T00:00:00Z", "failure", false},
+		{"missing report", "failure", "2", "2026-01-02T00:00:00Z", "failure", true},
+		{"cancelled run", "cancelled", "2", "2026-01-02T00:00:00Z", "failure", false},
+		{"cancelled job", "failure", "2", "2026-01-02T00:00:00Z", "cancelled", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLedgerFixture(t, "")
+			f.attempt = "2"
+			f.put(t, "run.json", fmt.Sprintf(`{"head_sha":"%s","head_branch":"main","event":"push","conclusion":%q,"run_started_at":"2026-01-02T00:00:00Z","head_repository":{"full_name":"example/repo"}}`, strings.Repeat("a", 40), tc.runConclusion))
+			f.put(t, "jobs.jsonl", fmt.Sprintf(`{"id":1,"name":"unit (sqlite)","conclusion":%q,"run_attempt":%s,"started_at":%q}`, tc.jobConclusion, tc.jobAttempt, tc.started))
+			if !tc.missing {
+				f.put(t, "artifacts.jsonl", `{"id":10,"name":"go-test-json-unit-sqlite-attempt-2","size_in_bytes":100,"expired":false}`)
+			}
+			if err := f.run(t, false); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.read(t, "writes.jsonl"); got != "" {
+				t.Fatalf("unexpected carried or cancelled issue: %s", got)
+			}
+		})
+	}
+}
+
+func TestLedgerStressRerunProvenance(t *testing.T) {
+	for _, tc := range []struct {
+		name, artifacts, changed string
+		want                     bool
+	}{
+		{"earlier selection", "1", "./internal/alpha\t-\t^(TestBeta)$\n", true},
+		{"newest selection", "1,2,4", "./internal/alpha\t-\t^(TestAlpha)$\n", false},
+		{"missing selection", "", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newLedgerFixture(t, "")
+			f.attempt = "3"
+			f.put(t, "jobs.jsonl", `{"id":1,"name":"stress (sqlite, chunk 0)","conclusion":"failure","run_attempt":3}`)
+			artifacts := `{"id":10,"name":"stress-results-attempt-3-sqlite-0","size_in_bytes":100,"expired":false}` + "\n"
+			for _, n := range strings.Split(tc.artifacts, ",") {
+				if n != "" {
+					id := 12
+					if tc.name == "earlier selection" || n == "2" {
+						id = 11
+					}
+					artifacts += fmt.Sprintf("{\"id\":%d,\"name\":\"stress-changed-attempt-%s\",\"size_in_bytes\":100,\"expired\":false}\n", id, n)
+				}
+			}
+			f.put(t, "artifacts.jsonl", artifacts)
+			f.zipReport(t, map[string]string{"stress-changed": tc.changed})
+			if err := os.Rename(filepath.Join(f.dir, "artifact.zip"), filepath.Join(f.dir, "selection.zip")); err != nil {
+				t.Fatal(err)
+			}
+			f.zipReport(t, map[string]string{"stress-changed": tc.changed, "results-sqlite-0.jsonl": `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`})
+			if err := f.run(t, false); err != nil {
+				t.Fatal(err)
+			}
+			if got := f.read(t, "writes.jsonl") != ""; got != tc.want {
+				t.Fatalf("writes=%s", f.read(t, "writes.jsonl"))
+			}
+			if tc.name == "newest selection" && !strings.Contains(f.read(t, "ledger/changed.tsv"), "TestAlpha") {
+				t.Fatal("selection not read")
+			}
+			if tc.name == "missing selection" && !strings.Contains(f.read(t, "summary"), "provenance unavailable") {
+				t.Fatal("missing summary")
+			}
+		})
+	}
+}
+
+func TestLedgerHostileStressAndRootDedupe(t *testing.T) {
+	f := newLedgerFixture(t, "")
+	f.put(t, "run.json", `{"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_branch":"topic","event":"workflow_dispatch","head_repository":{"full_name":"example/repo"}}`)
+	f.put(t, "jobs.jsonl", "{\"id\":1,\"name\":\"stress (sqlite, chunk 0)\",\"conclusion\":\"failure\"}\n{\"id\":2,\"name\":\"unit (sqlite)\",\"conclusion\":\"failure\"}\n")
+	f.put(t, "artifacts.jsonl", "{\"id\":10,\"name\":\"stress-results-attempt-1-sqlite-0\",\"size_in_bytes\":100,\"expired\":false}\n{\"id\":10,\"name\":\"go-test-json-unit-sqlite-attempt-1\",\"size_in_bytes\":100,\"expired\":false}\n")
+	var stream strings.Builder
+	for _, name := range []string{"Test@alpha", "Test`alpha", "TestAlpha\n::add-mask::hidden", strings.Repeat("A", 20000), "Test$(touch injected)"} {
+		b, err := json.Marshal(map[string]any{"Package": "./internal/alpha", "Name": name, "Fail": 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		stream.Write(b)
+		stream.WriteByte('\n')
+	}
+	stream.WriteString("::stop-commands::alpha\n" + strings.Repeat("[", 20000) + "\n")
+	stream.WriteString(`{"Package":"./../../etc","Name":"TestTraversal","Fail":1}` + "\n")
+	stream.WriteString(`{"Package":"./.","Name":"TestAlpha","Fail":1,"Output":"@alpha ::add-mask::secret"}` + "\n")
+	f.zipReport(t, map[string]string{"results-sqlite-0.jsonl": stream.String(), "go-test.json": "{\"Action\":\"fail\",\"Package\":\"github.com/example/repo\",\"Test\":\"TestAlpha\"}\n"})
+	if err := f.run(t, false); err != nil {
+		t.Fatal(err)
+	}
+	writes := f.read(t, "writes.jsonl")
+	var request struct{ Title, Body string }
+	if err := json.Unmarshal([]byte(writes), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Title != "CI failure: TestAlpha in github.com/example/repo" {
+		t.Fatalf("root did not dedupe: %s", writes)
+	}
+	for _, hostile := range []string{"@alpha", "::", "Traversal", "injected"} {
+		if strings.Contains(writes, hostile) {
+			t.Fatalf("hostile data escaped: %s", hostile)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(f.dir, "ledger", "injected")); !os.IsNotExist(err) {
+		t.Fatal("shell injection")
+	}
+}
+
+func TestLedgerAggregateDoesNotDuplicateTestFailure(t *testing.T) {
+	f := newLedgerFixture(t, "{\"Action\":\"fail\",\"Package\":\"example.com/alpha\",\"Test\":\"TestAlpha\"}\n")
+	f.put(t, "run.json", `{"head_sha":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","head_branch":"main","event":"push","head_repository":{"full_name":"example/repo"}}`)
+	f.put(t, "jobs.jsonl", "{\"id\":1,\"name\":\"unit (sqlite)\",\"conclusion\":\"failure\"}\n{\"id\":2,\"name\":\"tests\",\"conclusion\":\"failure\"}\n")
+	if err := f.run(t, false); err != nil {
+		t.Fatal(err)
+	}
+	var request struct{ Title string }
+	if err := json.Unmarshal([]byte(f.read(t, "writes.jsonl")), &request); err != nil {
+		t.Fatal(err)
+	}
+	if request.Title != "CI failure: TestAlpha in example.com/alpha" {
+		t.Fatal(request.Title)
 	}
 }
