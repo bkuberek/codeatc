@@ -17,6 +17,7 @@ import (
 // the worktree sweep runs daily at SweepHour local time (terminal.md, "Worktrees" and "Failure cases").
 func (h *Handler) upkeep(ctx context.Context) {
 	h.reap(ctx)
+	h.sweepWorktrees(ctx)
 
 	ticker := time.NewTicker(h.cfg.Timing.ReapEvery)
 	defer ticker.Stop()
@@ -56,7 +57,6 @@ func untilNextSweep(now time.Time, hour int) time.Duration {
 func (h *Handler) reap(ctx context.Context) {
 	h.reapShells(ctx)
 	h.flushExits(ctx)
-	h.sweepWorktrees(ctx)
 	entries := h.ledger.all()
 	h.rememberAllChildren(ctx, entries)
 	watching := false
@@ -321,7 +321,7 @@ func (h *Handler) closeEntry(ctx context.Context, e entry) {
 	}
 }
 
-// sweepWorktrees cleans the worktrees of every session that is no longer live on each reap and daily, so that
+// sweepWorktrees cleans the worktrees of every session that is no longer live: at atcd's start, and daily, so that
 // a worktree kept earlier (its owner pushed since) is removed once it passes the checks.
 func (h *Handler) sweepWorktrees(ctx context.Context) {
 	for _, e := range h.ledger.all() {

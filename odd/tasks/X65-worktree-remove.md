@@ -19,3 +19,5 @@ Real Git/tmux regressions recover an initializing lock and preserve a human lock
 ## Not done
 
 The original kept worktree is left for its owner to review and unlock. Linux runtime verification belongs to CI; this change was developed on macOS.
+
+Coordinator change: the worktree sweep stays at atcd's start and daily, as before. Running it on every reap (every 15 s) would re-check every worktree kept on purpose and emit a session.worktree_kept event each time. The interrupted-initialization lock is left by an atcd restart, so the start sweep and the launch-time check recover it.

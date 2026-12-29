@@ -733,6 +733,6 @@ Conditional idle stops are sent only to daemons advertising `idle_worker_stops`,
 
 Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged. A launch spec stored before it named a project falls back to the session's `project_id` for relaunch.
 
-Ended lanes retry worktree cleanup on every reap, including when no panes remain. Git locks are respected. Removal failures log bounded, credential-redacted details. A branch held by an ended lane fails launch with that lane, its worktree path, and instructions to review and remove the worktree (unlocking it explicitly if locked).
+A worktree kept because its removal failed is tried again at atcd's start and by the daily sweep. Git locks are respected. Removal failures log bounded, credential-redacted details. A branch held by an ended lane fails launch with that lane, its worktree path, and instructions to review and remove the worktree (unlocking it explicitly if locked).
 
 For its recorded ended lane under the current worktree root, atcd may unlock Git's exact initializing lock after the normal safety checks pass, then remove normally. Other lock reasons remain protected. A launch finding its own worktree with this interrupted-initialization lock fails and records the worktree for safe cleanup rather than launching in it.

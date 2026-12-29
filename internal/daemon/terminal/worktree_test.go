@@ -142,21 +142,22 @@ func TestTheDailySweepRemovesAWorktreeThatWasKeptEarlier(t *testing.T) {
 	}
 }
 
-func TestLockedWorktreeIsRetriedAfterUnlock(t *testing.T) {
-	r := newRig(t, func(o *rigOptions) { o.timing.ReapEvery = 100 * time.Millisecond })
+func TestAWorktreeLockedForAnotherReasonIsKept(t *testing.T) {
+	r := newRig(t)
 	rp := r.newRepo("demo")
 	item := r.launchItem(rp)
 	r.worktreeOf(&item, "lab/locked")
 	started := r.launched(item)
-	git(t, rp.checkout, "worktree", "lock", item.Worktree.Path)
+	git(t, rp.checkout, "worktree", "lock", "--reason", "kept by a person", item.Worktree.Path)
 	r.applyStop(stopItem(item, started, protocol.StopGraceful))
 	r.waitEvent(protocol.EventSessionStopped, 1)
 	kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
 	if kept.Reason != protocol.KeptRemoveFailed {
 		t.Fatalf("locked worktree outcome = %+v", kept)
 	}
-	git(t, rp.checkout, "worktree", "unlock", item.Worktree.Path)
-	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	if _, err := os.Stat(item.Worktree.Path); err != nil {
+		t.Fatalf("a worktree locked for another reason was removed: %v", err)
+	}
 }
 
 func TestInitializingWorktreeLockIsRecovered(t *testing.T) {
