@@ -155,6 +155,9 @@ const (
 	// FeatureLaunchOptions: the launch item's add_dirs and codex_config.
 	FeatureLaunchOptions = "launch_options"
 	FeatureLaunchEffort  = "launch_effort"
+	// FeatureAllPermissionModes: a launch item's permission_mode beyond Claude's default, acceptEdits, plan and
+	// bypassPermissions and Codex's default, full_auto and bypass (terminal.md, "Launch command").
+	FeatureAllPermissionModes = "all_permission_modes"
 	// FeatureTerminals: the terminals and terminal_closes items and terminal relays.
 	FeatureTerminals = "terminals"
 	// FeatureTmuxRename: the tmux_renames item.
@@ -176,7 +179,7 @@ const (
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin, FeatureCheckouts}
+var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin, FeatureCheckouts, FeatureAllPermissionModes}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32

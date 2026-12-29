@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -185,19 +186,19 @@ var permissionFlags = map[string]map[string][]string{
 }
 
 // readOnlyFlags are the Codex permission flags of a launch in a folder the session may not write (folders.md, "Who
-// writes"): the sandbox reads everything and writes nothing. full_auto keeps its approval policy; default gains the
-// read-only sandbox; bypass has no sandbox to narrow, and the rule is the opening prompt's.
+// writes"): the sandbox reads everything and writes nothing. A mode that narrows (protocol.CodexNarrowsToReadOnly)
+// takes --sandbox read-only in place of its sandbox and keeps its approval policy, and default gains it; any other
+// keeps its flags, and the rule is the opening prompt's.
 func readOnlyFlags(mode string, flags []string) []string {
-	if strings.HasPrefix(mode, "workspace-write:") {
-		return []string{"--sandbox", "read-only", "--ask-for-approval", strings.TrimPrefix(mode, "workspace-write:")}
+	if !protocol.CodexNarrowsToReadOnly(mode) {
+		return flags
 	}
-	switch mode {
-	case "full_auto":
-		return []string{"--sandbox", "read-only", "--ask-for-approval", "never"}
-	case "default":
-		return []string{"--sandbox", "read-only"}
+	if i := slices.Index(flags, "--sandbox"); i >= 0 && i+1 < len(flags) {
+		narrowed := slices.Clone(flags)
+		narrowed[i+1] = "read-only"
+		return narrowed
 	}
-	return flags
+	return append([]string{"--sandbox", "read-only"}, flags...)
 }
 
 // claudeName is the name Claude Code shows for the session, and Remote Control uses: the name the launch gives, else

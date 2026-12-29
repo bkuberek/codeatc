@@ -132,6 +132,10 @@ func (l LabLaunch) Validate() error {
 		return errors.New("machine names the machine to launch on (atc_hosts lists them)")
 	case (l.Role == "" || l.Provider != "") && !ValidProvider(l.Provider):
 		return errors.New("provider is claude or codex")
+	case l.Role != "" && l.PermissionMode != "":
+		return errors.New("a role's session runs with the project's permission mode: name no permission_mode with role")
+	case l.PermissionMode != "" && !ValidPermissionMode(l.Provider, l.PermissionMode):
+		return fmt.Errorf("permission_mode %q is not one %s takes", l.PermissionMode, l.Provider)
 	case l.Mode != "" && !oneOf(l.Mode, ModeWorktree, ModeCheckout, ModeDirectory):
 		return errors.New("mode is worktree, checkout or directory")
 	case l.Directory != "" && ValidDirectory(l.Directory) != nil:

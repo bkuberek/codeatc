@@ -52,8 +52,10 @@
     } else if (f.type === 'custom') {
       // A control of its own, such as the attachments of a message: f.node is its element, f.get() its value,
       // and f.mount(form) lets it listen on the whole form (a paste, say). f.find(name) answers the {node, wrap}
-      // of a field inside it, so that a refusal can be shown under that field.
+      // of a field inside it, so that a refusal can be shown under that field. f.labelFor is the control inside it
+      // that the label names.
       control = f.node;
+      if (f.labelFor) f.labelFor.id = id;
     } else {
       control = h('input', {
         id: id, name: f.name, type: f.type || 'text', placeholder: f.placeholder, autocomplete: 'off', autocapitalize: 'off',

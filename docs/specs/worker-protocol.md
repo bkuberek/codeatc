@@ -177,6 +177,7 @@ Each `atcd` process start opens a new epoch. The console increments `machines.ep
 | `folders` | A launch item's `folder` and `folders`, a registry project's `folders`, a `files` tracker read rooted in a folder, and `folder` relays (release A6, [folders.md](./folders.md)) | A launch with folders is refused, `409 folders_unsupported`; Check says the machine's `atcd` must be upgraded |
 | `provider_login` | `providers` and `login` relays: checking the provider CLIs now and signing one in from the browser ([terminal.md](./terminal.md#provider-sign-in)) | Refresh and Sign in on the machine's Subscriptions panel are off, and the routes refuse `409 login_unsupported` |
 | `checkouts` | The report's `checkouts` and `clone` relays (release P6, [Heartbeat](#heartbeat)) | The machine's checkouts are `unknown`, and Clone here refuses `409 clone_unsupported` |
+| `all_permission_modes` | A launch item's `permission_mode` beyond Claude's `default`, `acceptEdits`, `plan` and `bypassPermissions` and Codex's `default`, `full_auto` and `bypass` ([terminal.md](./terminal.md#launch-command)) | A launch with another mode, its own or the project's, is refused, `409 permission_mode_unsupported` |
 
 The console keeps the list of the machine's current session in memory and in `manifest` (as `features`), and ignores a name it does not know. The protocol number does not change: an `atcd` without the field gets no item it cannot apply, and an older console ignores the field.
 

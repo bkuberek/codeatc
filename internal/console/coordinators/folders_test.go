@@ -173,11 +173,11 @@ func (r *rig) specOf(lane string) protocol.LaunchItem {
 // is refused.
 func TestLaunchesTakeFolders(t *testing.T) {
 	r := newRig(t)
-	alpha := r.machine("alpha", protocol.FeatureFolders, protocol.FeatureLaunchOptions)
+	alpha := r.machine("alpha", protocol.FeatureFolders, protocol.FeatureLaunchOptions, protocol.FeatureAllPermissionModes)
 	home := alpha.home()
 	r.machine("beta")
 	p := r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "https://github.com/example/lyra"}},
-		"autonomy": "autonomous", "worker_prompt": "Be careful."})
+		"autonomy": "autonomous", "worker_prompt": "Be careful.", "codex_permission_mode": "approve_for_me"})
 	r.folder("/v1/projects/lyra/folders", map[string]any{"slug": "notes", "name": "Notes", "paths": map[string]string{"alpha": home + "/notes"}}, http.StatusCreated)
 	r.folder("/v1/projects/lyra/folders", map[string]any{"slug": "journal", "name": "Journal", "access": "write", "git_push": true,
 		"attach": "always", "paths": map[string]string{"alpha": home + "/journal"}}, http.StatusCreated)

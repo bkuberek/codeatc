@@ -230,8 +230,9 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	if item.Provider == protocol.ProviderCodex {
 		atc, _ := h.cfg.Prober.Lookup("atc")
 		notice = codexNotice(atc, cliVersion)
-		// A Codex sandbox that writes (default and full_auto outside a read folder) keeps off its read folders.
-		if item.PermissionMode != "bypass" && (item.Folder == nil || item.Folder.Write) {
+		// A workspace-write sandbox outside a read folder keeps its writable roots off the read folders. A read-only
+		// sandbox writes nothing, and danger-full-access and bypass have no sandbox to narrow.
+		if protocol.CodexWorkspaceWrite(item.PermissionMode) && (item.Folder == nil || item.Folder.Write) {
 			narrow, warnings := codexReadOnlyFolders(h.codexConfig(vars), vars.values["TMPDIR"], ws.dir, addDirs, ws.readOnly)
 			notice = append(narrow, notice...)
 			ws.warnings = append(ws.warnings, warnings...)

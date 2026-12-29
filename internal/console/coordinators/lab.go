@@ -178,8 +178,16 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 			return protocol.LabLaunchReply{}, err
 		}
 	}
-	// The options are checked before the limits and before an approval is made (coordinators.md, "Launch options").
+	// The permission mode and the options are checked before the limits and before an approval is made
+	// (coordinators.md, "Launch options").
+	permission, err := m.term.CheckPermission(ctx, workerRequest(p, target, c.session.LaneID, in), target, p)
+	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	if err := m.term.CheckOptions(ctx, in.Options(), in.Provider, target, p, true); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	if err := terminal.RequirePermission(in.Provider, permission, target); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if err := terminal.ValidateIssue(p.TrackerKind, in.IssueRef); err != nil {

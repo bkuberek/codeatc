@@ -141,7 +141,7 @@
 
   function permissionField(provider, value, name, providerName, label) {
     value = value || '';
-    var mode = h('select', { name: name || 'permission_mode', 'aria-label': label || 'Permission mode' });
+    var mode = h('select', { name: name || 'permission_mode' });
     var sandbox = h('select', { name: (name || 'permission_mode') + '_sandbox', 'aria-label': 'Codex sandbox' });
     var approval = h('select', { name: (name || 'permission_mode') + '_approval', 'aria-label': 'Codex approval' });
     var node = h('div', null, mode, sandbox, approval), current = provider;
@@ -163,7 +163,7 @@
     function visibility() { sandbox.hidden = approval.hidden = current !== 'codex' || mode.value !== 'custom'; }
     mode.addEventListener('change', visibility);
     follow(provider);
-    return { name: name || 'permission_mode', label: label || 'Permission mode', type: 'custom', value: value, node: node,
+    return { name: name || 'permission_mode', label: label || 'Permission mode', type: 'custom', value: value, node: node, labelFor: mode,
       get: function () { return current === 'codex' && mode.value === 'custom' ? sandbox.value + ':' + approval.value : mode.value; },
       mount: function (host) { if (providerName) followProvider(host, providerName, provider, follow); },
     };
