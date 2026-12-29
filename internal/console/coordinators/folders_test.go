@@ -184,12 +184,15 @@ func TestLaunchesTakeFolders(t *testing.T) {
 	r.folder("/v1/projects/lyra/folders", map[string]any{"slug": "data", "name": "Data", "paths": map[string]string{"beta": "/srv/data"}}, http.StatusCreated)
 	coord := r.coordinator(alpha, p.ID)
 
-	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Folders: []string{"notes"}, Prompt: "read the notes",
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", PermissionMode: "approve_for_me", Folders: []string{"notes"}, Prompt: "read the notes",
 		AddDirs: []string{home + "/notes/sub"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	item := r.specOf(reply.LaneID)
+	if item.PermissionMode != "approve_for_me" {
+		t.Fatalf("permission mode = %q", item.PermissionMode)
+	}
 	want := []protocol.FolderRef{{Slug: "notes", Path: home + "/notes"}, {Slug: "journal", Path: home + "/journal", Write: true}}
 	if !slices.Equal(item.Folders, want) || item.Folder != nil {
 		t.Fatalf("folders = %+v", item.Folders)

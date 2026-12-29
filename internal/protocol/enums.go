@@ -236,8 +236,8 @@ const (
 
 // Permission modes by provider (terminal.md, "Launch command").
 var (
-	claudePermissionModes = []string{"default", "acceptEdits", "plan", "bypassPermissions"}
-	codexPermissionModes  = []string{"default", "full_auto", "bypass"}
+	claudePermissionModes = []string{"default", "acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"}
+	codexPermissionModes  = []string{"default", "full_auto", "bypass", "approve_for_me"}
 )
 
 // ValidPermissionMode says whether mode is an allowed permission mode for the provider.
@@ -246,7 +246,8 @@ func ValidPermissionMode(provider, mode string) bool {
 	case ProviderClaude:
 		return slices.Contains(claudePermissionModes, mode)
 	case ProviderCodex:
-		return slices.Contains(codexPermissionModes, mode)
+		sandbox, approval, pair := strings.Cut(mode, ":")
+		return slices.Contains(codexPermissionModes, mode) || pair && slices.Contains([]string{"read-only", "workspace-write", "danger-full-access"}, sandbox) && slices.Contains([]string{"on-request", "never"}, approval)
 	}
 	return false
 }

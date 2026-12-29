@@ -165,18 +165,22 @@ const maxPromptArgument = 8 << 10
 //
 // Codex 0.177.3 has no --full-auto: its `codex --help` lists --sandbox and --ask-for-approval, and the
 // mode that flag stood for, low-friction sandboxed automatic execution, is those two options set to
-// workspace-write and on-request.
+// workspace-write and never.
 var permissionFlags = map[string]map[string][]string{
 	protocol.ProviderClaude: {
 		"default":           nil,
+		"auto":              {"--permission-mode", "auto"},
+		"manual":            {"--permission-mode", "manual"},
+		"dontAsk":           {"--permission-mode", "dontAsk"},
 		"acceptEdits":       {"--permission-mode", "acceptEdits"},
 		"plan":              {"--permission-mode", "plan"},
 		"bypassPermissions": {"--permission-mode", "bypassPermissions"},
 	},
 	protocol.ProviderCodex: {
-		"default":   nil,
-		"full_auto": {"--sandbox", "workspace-write", "--ask-for-approval", "never"},
-		"bypass":    {"--dangerously-bypass-approvals-and-sandbox"},
+		"approve_for_me": {"--approve-for-me"},
+		"default":        nil,
+		"full_auto":      {"--sandbox", "workspace-write", "--ask-for-approval", "never"},
+		"bypass":         {"--dangerously-bypass-approvals-and-sandbox"},
 	},
 }
 
@@ -184,6 +188,9 @@ var permissionFlags = map[string]map[string][]string{
 // writes"): the sandbox reads everything and writes nothing. full_auto keeps its approval policy; default gains the
 // read-only sandbox; bypass has no sandbox to narrow, and the rule is the opening prompt's.
 func readOnlyFlags(mode string, flags []string) []string {
+	if strings.HasPrefix(mode, "workspace-write:") {
+		return []string{"--sandbox", "read-only", "--ask-for-approval", strings.TrimPrefix(mode, "workspace-write:")}
+	}
 	switch mode {
 	case "full_auto":
 		return []string{"--sandbox", "read-only", "--ask-for-approval", "never"}
@@ -235,6 +242,10 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 		return nil, err
 	}
 	flags, ok := permissionFlags[item.Provider][item.PermissionMode]
+	if item.Provider == protocol.ProviderCodex && strings.Contains(item.PermissionMode, ":") && protocol.ValidPermissionMode(item.Provider, item.PermissionMode) {
+		sandbox, approval, _ := strings.Cut(item.PermissionMode, ":")
+		flags, ok = []string{"--sandbox", sandbox, "--ask-for-approval", approval}, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("permission mode %q is not allowed for %s", item.PermissionMode, item.Provider)
 	}

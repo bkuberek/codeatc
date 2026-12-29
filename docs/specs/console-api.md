@@ -728,3 +728,5 @@ The inbox's notice browser test (`TestANoticeOfTheConsoleTakesAReplyInTheInbox`)
 ### Clear input release capability
 
 Clear input is enabled in v0.14.0 after the X6 review fixes. The console release switch defaults to on, and session payloads expose `clear_input: true` so the session page, terminal page, and radar can offer the guarded action. CLI `--clear` and MCP `clear: true` use the same guarded path. Disabling the release switch still returns HTTP `409 feature_disabled` before pane lookup and hides the controls through `clear_input: false`.
+
+Permission modes use the values and aliases in [terminal.md](./terminal.md#launch-command), in the API, CLI and MCP. Project Workers settings show descriptions for every Claude mode and Codex sandbox and approval selectors, plus defaults, automatic review and bypass. The same project defaults apply to workers and coordinators. Saving an unchanged alias preserves its bytes.

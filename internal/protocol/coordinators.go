@@ -51,8 +51,9 @@ const (
 // LabLaunch is what `atc_launch` asks for. Only Machine and Provider are required of a coordinator, whose project
 // is its own; the owner names the project.
 type LabLaunch struct {
-	Queue bool   `json:"queue,omitempty"`
-	TTL   string `json:"ttl,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	Queue          bool   `json:"queue,omitempty"`
+	TTL            string `json:"ttl,omitempty"`
 	// LaunchID makes the request idempotent; the tool makes one per call.
 	LaunchID string `json:"launch_id,omitempty"`
 	// Machine is a machine's name or ID.

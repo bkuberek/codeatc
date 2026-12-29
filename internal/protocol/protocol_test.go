@@ -626,12 +626,12 @@ func TestDesiredStateValidation(t *testing.T) {
 	if err := live.Validate(); err != nil {
 		t.Errorf("a live relay needs no pane: %v", err)
 	}
-	for _, mode := range []string{"default", "acceptEdits", "plan", "bypassPermissions"} {
+	for _, mode := range []string{"default", "acceptEdits", "auto", "manual", "dontAsk", "plan", "bypassPermissions"} {
 		if !protocol.ValidPermissionMode("claude", mode) {
 			t.Errorf("claude mode %s refused", mode)
 		}
 	}
-	for _, mode := range []string{"default", "full_auto", "bypass"} {
+	for _, mode := range []string{"default", "full_auto", "bypass", "approve_for_me", "read-only:on-request", "read-only:never", "workspace-write:on-request", "workspace-write:never", "danger-full-access:on-request", "danger-full-access:never"} {
 		if !protocol.ValidPermissionMode("codex", mode) {
 			t.Errorf("codex mode %s refused", mode)
 		}

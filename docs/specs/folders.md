@@ -210,3 +210,5 @@ On a phone the cards stack, the actions wrap under them, and the dialog is a bot
 - The browser test of the Folders panel at 1440x1000 and 390x844.
 
 **Acceptance (release A6):** a notes folder on one machine appears in the brief of the project's coordinator, a worker launched with it reads it, a Codex worker cannot write a `read` folder, and a session started by hand inside it lands in the project.
+
+Explicit Codex `workspace-write:<approval>` modes narrow to `read-only:<approval>` when launched in a read folder. `danger-full-access:<approval>` and `approve_for_me`, like `bypass`, retain their provider flags and carry folder restrictions in the brief. Automatic review cannot be narrowed with `--sandbox read-only`: the provider rejects combining that flag with `--approve-for-me`.
