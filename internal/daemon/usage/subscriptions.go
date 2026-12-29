@@ -30,14 +30,10 @@ type subscriptionDetector struct {
 	current        map[string]protocol.UsageSubscription
 	wake           chan struct{}
 	since          map[string]int64
-	emails         map[string]emailLookup // by provider
-	mismatchLogged bool
-	claudeFile     protocol.UsageSubscription
-	claudeCached   protocol.UsageSubscription
-	claudeChecked  time.Time
-	claudeFailed   bool
-	claudeKnown    bool
-	refresh        bool
+	emails         map[string]emailLookup // Codex's, by provider
+	claude         claudeState
+	mismatchLogged bool // the log line about a stale Claude file has been written
+	refresh        bool // the next Claude lookup runs whatever its age (set by WakeSubscriptions)
 
 	// Test hooks: nil runs the real CLI.
 	claudeStatus func(ctx context.Context, env []string) ([]byte, error)
@@ -93,7 +89,7 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 		c.subscriptions.since = map[string]int64{}
 		// Every key changes with the secret, so no lookup stands for the new ones.
 		c.subscriptions.emails = map[string]emailLookup{}
-		c.subscriptions.claudeKnown = false
+		c.subscriptions.claude = claudeState{}
 	}
 	c.subscriptions.mu.Unlock()
 	if changed {
@@ -105,8 +101,9 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 	return nil
 }
 
-// WakeSubscriptions checks live subscriptions after sign-in or a panel refresh.
-// A wake already pending stands for this one.
+// WakeSubscriptions runs subscription detection now, after a provider sign-in changed an account (terminal.md,
+// "Provider sign-in"), and has it ask the Claude CLI who is signed in again whatever the age of the last answer. A
+// wake already pending stands for this one.
 func (c *Collector) WakeSubscriptions() {
 	c.subscriptions.mu.Lock()
 	c.subscriptions.refresh = true
@@ -122,30 +119,33 @@ func subscriptionFingerprint(secret, provider, account, org, plan string) protoc
 	if protocol.ValidSubscriptionPlan(plan) {
 		result.PlanType = plan
 	}
-	key, err := hex.DecodeString(secret)
-	if err != nil || len(key) != 32 || strings.TrimSpace(account) == "" {
-		return result
+	if strings.TrimSpace(account) != "" {
+		result.SubscriptionKey = subscriptionDigest(secret, "codeatc-subscription-v1", provider, account, org)
 	}
-	payload, _ := json.Marshal([]string{"codeatc-subscription-v1", provider, account, org})
-	mac := hmac.New(sha256.New, key)
-	_, _ = mac.Write(payload)
-	result.SubscriptionKey = hex.EncodeToString(mac.Sum(nil))
 	return result
 }
 
-// readClaudeSubscription decodes only metadata; credential fields are never inspected or returned. It reads them
-// where the agents' environment env puts them: under CLAUDE_CONFIG_DIR when it is set, else ~/.claude and
-// ~/.claude.json.
-func readClaudeSubscription(home string, env []string, secret string) protocol.UsageSubscription {
-	sub, _ := readClaudeFileSubscription(home, env, secret)
-	return sub
+// subscriptionDigest returns the lowercase hexadecimal HMAC-SHA-256 of the UTF-8 JSON array of parts under the
+// console's secret, or "" when the secret is not 32 bytes of hexadecimal.
+func subscriptionDigest(secret string, parts ...string) string {
+	key, err := hex.DecodeString(secret)
+	if err != nil || len(key) != 32 {
+		return ""
+	}
+	payload, _ := json.Marshal(parts)
+	mac := hmac.New(sha256.New, key)
+	_, _ = mac.Write(payload)
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
-func readClaudeFileSubscription(home string, env []string, secret string) (protocol.UsageSubscription, string) {
+// readClaudeFile decodes only metadata; credential fields are never inspected or returned. It reads them where the
+// agents' environment env puts them: under CLAUDE_CONFIG_DIR when it is set, else ~/.claude and ~/.claude.json.
+func readClaudeFile(home string, env []string, secret string) claudeFile {
 	type metadata struct {
 		Account      string `json:"accountUuid"`
 		Organization string `json:"organizationUuid"`
 		Plan         string `json:"subscriptionType"`
+		Email        string `json:"emailAddress"`
 	}
 	var credentials struct {
 		OAuth metadata `json:"claudeAiOauth"`
@@ -163,7 +163,11 @@ func readClaudeFileSubscription(home string, env []string, secret string) (proto
 	if m.Account == "" {
 		m.Account, m.Organization = config.OAuth.Account, config.OAuth.Organization
 	}
-	return subscriptionFingerprint(secret, protocol.ProviderClaude, m.Account, m.Organization, m.Plan), m.Organization
+	return claudeFile{
+		subscription: subscriptionFingerprint(secret, protocol.ProviderClaude, m.Account, m.Organization, m.Plan),
+		organization: m.Organization,
+		email:        strings.ToLower(strings.TrimSpace(config.OAuth.Email)),
+	}
 }
 
 func readMetadata(path string, dst any) bool {
@@ -395,31 +399,6 @@ func runClaudeAuthStatus(ctx context.Context, command string, env []string) ([]b
 		return nil, err
 	}
 	return out.buf.Bytes(), nil
-}
-
-// parseClaudeAuthStatus reads the JSON that `claude auth status --json` prints. It decodes the first JSON object
-// in raw (text before the first '{' is skipped) into {"loggedIn": bool, "email": string}. No object, a decode
-// error, or a missing loggedIn is an error. loggedIn false is "". A trimmed email that is not
-// ValidSubscriptionEmail is "".
-func parseClaudeAuthStatus(raw []byte) (string, error) {
-	start := bytes.IndexByte(raw, '{')
-	if start < 0 {
-		return "", errors.New("the status has no JSON object")
-	}
-	var status struct {
-		LoggedIn *bool  `json:"loggedIn"`
-		Email    string `json:"email"`
-	}
-	if err := json.NewDecoder(bytes.NewReader(raw[start:])).Decode(&status); err != nil {
-		return "", errors.New("the status is not what atcd reads")
-	}
-	if status.LoggedIn == nil {
-		return "", errors.New("the status does not say whether an account is logged in")
-	}
-	if !*status.LoggedIn {
-		return "", nil
-	}
-	return validEmail(status.Email), nil
 }
 
 // errNoClaude is the failure of a lookup when there is no claude command to run.

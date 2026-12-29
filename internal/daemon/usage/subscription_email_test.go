@@ -30,37 +30,6 @@ const (
 	rateLimitsGamma = `{"accountId":"account-gamma","rateLimits":{"planType":"pro"}}`
 )
 
-func TestParseClaudeAuthStatus(t *testing.T) {
-	maxStatus := fixture(t, "claude-auth-status-max.json")
-	for _, tc := range []struct {
-		name    string
-		raw     []byte
-		want    string
-		wantErr bool
-	}{
-		{name: "max", raw: maxStatus, want: testEmail},
-		{name: "text before the object", raw: append([]byte("Checking the login...\n"), maxStatus...), want: testEmail},
-		{name: "signed out", raw: fixture(t, "claude-auth-status-signed-out.json")},
-		{name: "no email", raw: fixture(t, "claude-auth-status-no-email.json")},
-		{name: "not an address", raw: []byte(`{"loggedIn": true, "email": "not an address"}`)},
-		{name: "a space inside", raw: []byte(`{"loggedIn": true, "email": "a b@example.com"}`)},
-		{name: "padded", raw: []byte(`{"loggedIn": true, "email": "  alice@example.com "}`), want: testEmail},
-		{name: "signed out with an email", raw: []byte(`{"loggedIn": false, "email": "alice@example.com"}`)},
-		{name: "text", raw: []byte("Logged in"), wantErr: true},
-		{name: "empty", raw: nil, wantErr: true},
-		{name: "no loggedIn", raw: []byte(`{"email":"alice@example.com"}`), wantErr: true},
-		{name: "a broken object", raw: []byte(`{"loggedIn": tru`), wantErr: true},
-		{name: "an email that is not text", raw: []byte(`{"loggedIn": true, "email": 5}`), wantErr: true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, err := parseClaudeAuthStatus(tc.raw)
-			if (err != nil) != tc.wantErr || got != tc.want {
-				t.Errorf("parseClaudeAuthStatus = %q, %v; want %q, error %v", got, err, tc.want, tc.wantErr)
-			}
-		})
-	}
-}
-
 func TestParseCodexAccount(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -430,8 +399,8 @@ exit 1
 		if err != nil {
 			t.Fatalf("a non-zero exit is not an error: %v", err)
 		}
-		if email, err := parseClaudeAuthStatus(out); err != nil || email != "" {
-			t.Errorf("email = %q, %v", email, err)
+		if status, err := parseClaudeIdentity(out); err != nil || status.LoggedIn == nil || *status.LoggedIn {
+			t.Errorf("status = %+v, %v; want signed out", status, err)
 		}
 	})
 
@@ -645,7 +614,8 @@ func TestClaudeIdentityFollowsLiveSignIn(t *testing.T) {
 			e.clock.Advance(10 * time.Minute)
 			e.poll()
 			switched := e.c.subscription(protocol.ProviderClaude)
-			if switched.SubscriptionKey == first.SubscriptionKey || switched.Email != "bob@example.com" {
+			if want := claudeLiveSubscription(e.secret, "org-beta", "bob@example.com", "max"); switched.SubscriptionKey != want.SubscriptionKey ||
+				switched.SubscriptionKey == first.SubscriptionKey || switched.Email != "bob@example.com" {
 				t.Fatalf("switch: %+v", switched)
 			}
 			e.clock.Advance(10 * time.Minute)
@@ -661,9 +631,8 @@ func TestClaudeIdentityFollowsLiveSignIn(t *testing.T) {
 			e.claude.set(nil, errors.New("unavailable"))
 			e.clock.Advance(10 * time.Minute)
 			e.poll()
-			fallback := e.c.subscription(protocol.ProviderClaude)
-			if fallback.SubscriptionKey != first.SubscriptionKey || fallback.Email != "" {
-				t.Fatalf("fallback: %+v", fallback)
+			if kept := e.c.subscription(protocol.ProviderClaude); kept != switched {
+				t.Fatalf("a failed lookup moved the machine: %+v, want %+v", kept, switched)
 			}
 			e.claude.set([]byte(`{"loggedIn":false}`), nil)
 			e.clock.Advance(10 * time.Minute)
@@ -747,8 +716,8 @@ func TestClaudeIdentityLookupCadence(t *testing.T) {
 	e.c.WakeSubscriptions()
 	e.poll()
 	calls(5)
-	if e.c.subscription(protocol.ProviderClaude).Email != "" {
-		t.Fatal("failed lookup retained email")
+	if got := e.c.subscription(protocol.ProviderClaude).Email; got != testEmail {
+		t.Fatalf("a failed lookup changed the email of the same files to %q", got)
 	}
 	e.clock.Advance(10*time.Minute - time.Millisecond)
 	e.poll()
