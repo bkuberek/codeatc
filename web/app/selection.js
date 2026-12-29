@@ -114,9 +114,36 @@
     return text.charAt(0).toUpperCase() + text.slice(1) + '.';
   }
 
+  // reads runs the inbox view's reads one at a time, in the order they were asked (console-api.md, the inbox's refresh):
+  // a live refresh asked while "Older messages" reads waits for it and then reads as many messages as the view has,
+  // and a page asked while a refresh reads waits for the refresh, so neither drops the other. A refresh asked while
+  // another waits to start joins it. reset (a change of the filter) skips the page reads asked before it: more passes
+  // its read a current() that says whether the filter is still the one the page was asked for.
+  function reads() {
+    var chain = Promise.resolve(), waiting = null, scope = 0;
+    function run(fn) {
+      var p = chain.then(function () { return fn(); });
+      chain = p.catch(function () {});
+      return p;
+    }
+    return {
+      refresh: function (fn) {
+        if (waiting) return waiting;
+        waiting = run(function () { waiting = null; return fn(); });
+        return waiting;
+      },
+      more: function (fn) {
+        var at = scope;
+        function current() { return at === scope; }
+        return run(function () { if (current()) return fn(current); });
+      },
+      reset: function () { scope++; },
+    };
+  }
+
   var S = {
     MAX_MARK: MAX_MARK, MAX_ANSWER: MAX_ANSWER, awaiting: awaiting, openRequest: openRequest, prune: prune, summary: summary, resolutionLabel: resolutionLabel,
-    replyText: replyText, markOutcome: markOutcome, canReply: canReply, noticeReply: noticeReply, refreshLimit: refreshLimit,
+    replyText: replyText, markOutcome: markOutcome, canReply: canReply, noticeReply: noticeReply, refreshLimit: refreshLimit, reads: reads,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = S; else root.LabSelection = S;
 })(typeof window !== 'undefined' ? window : globalThis);
