@@ -202,7 +202,9 @@ func (h *Handler) protector(ctx context.Context, table *proc.Table) func(proc.Pr
 }
 
 func (h *Handler) unreadableChild(ctx context.Context, pid int, err error, reason string) string {
-	if errors.Is(err, proc.ErrGone) || errors.Is(err, syscall.ESRCH) || errors.Is(err, os.ErrNotExist) {
+	// Only an error that says the process is gone counts by itself; any other (a missing file, such as a missing ps)
+	// needs a fresh probe to say so, so a live process is never logged as exited.
+	if errors.Is(err, proc.ErrGone) || errors.Is(err, syscall.ESRCH) {
 		return "already exited"
 	}
 	if reader, ok := h.cfg.Procs.(proc.Prober); ok {
