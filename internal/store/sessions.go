@@ -691,6 +691,7 @@ type Relaunch struct {
 
 	LaneID      string
 	LaunchID    string
+	ProjectID   string // Validated immutable launch project; empty preserves legacy callers.
 	Reason      string // StartResume or StartRelaunch
 	Spec        json.RawMessage
 	ExpiresAt   int64
@@ -748,9 +749,9 @@ func (q *Queries) RelaunchSession(ctx context.Context, r Relaunch) (Session, err
 UPDATE sessions SET state = 'pending', state_reason = NULL, state_source = 'console', state_at = $2,
   generation = $3, provider_session_id = NULL, launch_id = $4, launch_spec = $5, launch_expires_at = $6,
   pid = NULL, process_started_at = NULL, client_pid = NULL, tmux_target = NULL, stop_requested_at = NULL, stop_requested_by = NULL, stop_mode = NULL, stop_idle_state_at = NULL, stop_keep_worktree = FALSE, idle_stop_invalidated_at = NULL,
-  ended_at = NULL, end_reason = NULL, updated_at = $2, approval_id = COALESCE($7, approval_id)
+  ended_at = NULL, end_reason = NULL, updated_at = $2, approval_id = COALESCE($7, approval_id), project_id = COALESCE($8, project_id)
 WHERE lane_id = $1 RETURNING `+sessionCols,
-			r.LaneID, now, gen, r.LaunchID, nullJSON(r.Spec), expires, nullString(r.ApprovalID))
+			r.LaneID, now, gen, r.LaunchID, nullJSON(r.Spec), expires, nullString(r.ApprovalID), nullString(r.ProjectID))
 		if err != nil {
 			return fmt.Errorf("store: relaunch %s: %w", r.LaneID, err)
 		}

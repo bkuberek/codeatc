@@ -213,7 +213,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 	}
 	addDirs, codexConfig := recordedOptions(item)
 	out.Relaunch = store.Relaunch{
-		LaneID: s.LaneID, LaunchID: next.LaunchID, Reason: reason, Spec: stored.Spec, ExpiresAt: stored.ExpiresAt, RequestedBy: by,
+		LaneID: s.LaneID, LaunchID: next.LaunchID, ProjectID: last.Project.ID, Reason: reason, Spec: stored.Spec, ExpiresAt: stored.ExpiresAt, RequestedBy: by,
 		PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, AddDirs: addDirs, CodexConfig: codexConfig,
 		ResumeSkipped: req.ResumeSkipped, ContextPct: req.ContextPct, ScheduleID: req.ScheduleID,
 		Override: stored.Override, Overridden: stored.Overridden,

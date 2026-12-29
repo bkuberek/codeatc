@@ -229,4 +229,12 @@ func TestRelaunchUsesLaunchProjectAfterSessionProjectDrift(t *testing.T) {
 	if item.Project.ID != other.ID {
 		t.Fatalf("relaunch project = %s, want %s", item.Project.ID, other.ID)
 	}
+	relaunched, err := e.st.RelaunchSession(e.ctx(), prepared.Relaunch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if relaunched.ProjectID == nil || *relaunched.ProjectID != other.ID {
+		t.Fatalf("membership not restored: %+v", relaunched.ProjectID)
+	}
+
 }

@@ -346,3 +346,5 @@ Linear snapshot project names are untrusted tracker data: briefs quote and escap
 ## Configurable worktree roots
 
 The worktree part of the `add_dirs` boundary uses the machine’s effective configured worktree root. After changing it, only individual persisted old lane paths of the project remain allowed, never the old project root or unrecorded siblings. A lane's path stays with the project its launch item names, even when discovery later reports the session in another project that lists the same repository.
+
+Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
