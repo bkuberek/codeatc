@@ -119,8 +119,14 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		return out, protocol.Invalid("the session's last launch cannot be read, so it cannot be repeated")
 	}
 	last := spec.LaunchItem
+	// The launch project is the lane's: discovery never moves a managed lane, and migration 0047 repaired the ones
+	// it had moved. A spec that names no project (stored before launch items carried one) falls back to the
+	// session's own project, the only record such a lane has.
+	if last.Project.ID == "" && s.ProjectID != nil {
+		last.Project.ID = *s.ProjectID
+	}
 	if last.Project.ID == "" {
-		return out, protocol.Invalid("the session names no launch project")
+		return out, protocol.Invalid("the session names no project")
 	}
 	// The task the lane was given last: the opening prompt the spec keeps, or the last launch's prompt for a spec
 	// stored before it was kept.

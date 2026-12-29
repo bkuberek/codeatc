@@ -689,4 +689,4 @@ Automatic idle stops set `keep_worktree` in the stop request and desired-state i
 
 Conditional idle stops are sent only to daemons advertising `idle_worker_stops`, which promises both fresh-state guarding and persistent retention. Older daemons receive no automatic idle-stop item; explicit owner stops are unaffected.
 
-Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.
+Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged. A launch spec stored before it named a project falls back to the session's `project_id` for relaunch.
