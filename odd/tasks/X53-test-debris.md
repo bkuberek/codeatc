@@ -19,3 +19,5 @@ Passed: discovery/tmux, discovery, daemon/discover, discovery/merge and fixtures
 ## Not done
 
 No existing socket files or containers were deleted. The unrelated pending-environment assertion is reported separately rather than broadening this task. The full 24-hour expiry interval was not waited out in the smoke test.
+
+Coordinator review: treat only ENOENT and ECONNREFUSED as absent sockets. Timeouts and other probe errors fall through to tmux so a busy live server cannot disappear because its connect probe timed out. An injected timeout regression verifies tmux is still called.

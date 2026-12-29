@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	labtmux "github.com/bkuberek/codeatc/internal/tmux"
@@ -77,6 +78,7 @@ type observerSource struct {
 	options labtmux.Options
 	// found remembers where tmux was found, so that a cycle looks it up with one stat.
 	found toolpath.Cache
+	dial  func(context.Context, string, string) (net.Conn, error)
 }
 
 // NewSource returns the Source for the socket directory dir, running tmux with the given options. Every
@@ -109,15 +111,18 @@ func (s *observerSource) binary() (labtmux.Options, error) {
 }
 
 func (s *observerSource) ListPanes(ctx context.Context, socketPath string) ([]Pane, error) {
-	dialer := net.Dialer{Timeout: 100 * time.Millisecond}
-	conn, err := dialer.DialContext(ctx, "unix", socketPath)
-	if err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
+	dial := s.dial
+	if dial == nil {
+		dialer := &net.Dialer{Timeout: 100 * time.Millisecond}
+		dial = dialer.DialContext
+	}
+	conn, err := dial(ctx, "unix", socketPath)
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) {
 		return nil, ErrNoServer
 	}
-	_ = conn.Close()
+	if err == nil {
+		_ = conn.Close()
+	}
 	options, err := s.binary()
 	if err != nil {
 		return nil, err

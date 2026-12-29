@@ -395,3 +395,4 @@ Every test-owned tmux server registers cleanup before it starts. A test binary t
 A managed lane belongs to the project in its immutable launch specification. Discovery reports a discovered project only for observed sessions; the console never changes a managed lane’s project from a discovery row. Relaunch uses the stored launch project, including when two projects share a repository.
 
 Dead socket files are never removed by discovery. Before invoking tmux, discovery probes the Unix socket with a bounded connect; a socket without a listener is skipped each cycle without spawning tmux. A new listener at the same path is discovered on the next cycle.
+Only connect errors ENOENT and ECONNREFUSED prove there is no listener. A timeout or other probe failure falls through to tmux, preserving discovery of a busy live server.
