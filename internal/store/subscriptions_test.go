@@ -505,3 +505,52 @@ func TestClearingTheOwnersNameGoesBackToTheEmailOrAGeneratedName(t *testing.T) {
 		t.Errorf("a refused name changed the subscription: %+v", sub)
 	}
 }
+
+func TestClaudeAccountSwitchAndEmailRepair(t *testing.T) {
+	f := newFixture(t)
+	alpha, beta := f.machine(t, "alpha"), f.machine(t, "beta")
+	oldKey, newKey := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	detect := func(machine, key, email string) {
+		t.Helper()
+		if err := f.DetectSubscription(f.ctx, machine, "claude", key, "max", email); err != nil {
+			t.Fatal(err)
+		}
+	}
+	detect(alpha.ID, oldKey, "bob@example.com") // Previously mislabeled by stale metadata.
+	detect(beta.ID, oldKey, "alice@example.com")
+	oldID, err := f.ResolveSubscription(f.ctx, alpha.ID, "claude", oldKey, "max")
+	if err != nil || oldID == nil {
+		t.Fatal("old subscription missing", err)
+	}
+	lane := f.started(t, alpha.ID, "", 1)
+	minute := f.ms() / 60000 * 60000
+	if err := f.AddUsageMinute(f.ctx, store.UsageMinute{MachineID: alpha.ID, Provider: "claude", LaneID: &lane.LaneID, MinuteAt: minute, InputTokens: 17, SubscriptionID: oldID}); err != nil {
+		t.Fatal(err)
+	}
+	detect(alpha.ID, newKey, "bob@example.com")
+	newID, err := f.ResolveSubscription(f.ctx, alpha.ID, "claude", newKey, "max")
+	if err != nil || newID == nil || *newID == *oldID {
+		t.Fatal("machine did not switch", err)
+	}
+	subs, err := f.ListSubscriptions(f.ctx)
+	if err != nil || len(subs) != 2 {
+		t.Fatal("expected two accounts", err)
+	}
+	for _, sub := range subs {
+		want := "alice@example.com"
+		if sub.ID == *newID {
+			want = "bob@example.com"
+		}
+		if sub.Email == nil || *sub.Email != want || sub.Name != want {
+			t.Fatalf("wrong label: %+v", sub)
+		}
+	}
+	usage, err := f.SubscriptionUsage(f.ctx, store.SeriesQuery{From: minute, To: minute + 60000, StepMs: 60000})
+	if err != nil || len(usage) != 1 || usage[0].SubscriptionID != *oldID || usage[0].Tokens != 17 {
+		t.Fatalf("history changed: %+v %v", usage, err)
+	}
+	betaID, err := f.ResolveSubscription(f.ctx, beta.ID, "claude", oldKey, "max")
+	if err != nil || betaID == nil || *betaID != *oldID {
+		t.Fatal("other machine moved", err)
+	}
+}

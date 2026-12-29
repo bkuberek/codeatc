@@ -75,6 +75,8 @@ The shapes are in [worker-protocol.md](./worker-protocol.md#join-tokens-and-the-
 
 Machine and fleet views use the newer in-memory `last_beat_at` and report (including `reported_at` and warnings) when available. Until the first beat after a restart, the API shows the stored checkpoint. The startup grace period never creates a synthetic heartbeat in the API. Session freshness and `unreachable` follow the reachability transitions decided from the live heartbeat.
 
+Claude identity follows the live sign-in according to [metrics.md](./metrics.md#subscription-detection-and-assignment): metadata changes and a wake (including console sign-in) trigger a check, otherwise a successful answer is checked again after five minutes, with ten minutes between failed checks. Switching moves the machine to the newly detected subscription while keeping the old subscription's label and historical usage. A correct nonempty email report for a digest replaces its stored email, repairing stale labels while preserving owner names. No migration rewrites history.
+
 ### Subscriptions and provider sign-in
 
 The logins module (`internal/console/logins`) adds the owner's view of each machine's provider accounts and the routes that sign a provider CLI in on the machine without a terminal. Every route is an owner route of the browser (the identity, the session cookie, and the Origin check on each `POST`); no daemon route, `atc` command, MCP tool or `atcd` socket route reaches them ([security.md](./security.md#provider-sign-in)). `{id}` is a machine's ID or name; a revoked or unknown machine is `404 not_found`.

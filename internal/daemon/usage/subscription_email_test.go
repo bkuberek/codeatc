@@ -542,7 +542,7 @@ func (e *emailRig) signInClaude(t *testing.T, account string) {
 		t.Fatal(err)
 	}
 	e.credPath = filepath.Join(dir, ".credentials.json")
-	data := `{"claudeAiOauth":{"accountUuid":"` + account + `","organizationUuid":"org-alpha","subscriptionType":"max"}}`
+	data := `{"claudeAiOauth":{"accountUuid":"` + account + `","organizationUuid":"00000000-0000-0000-0000-000000000001","subscriptionType":"max"}}`
 	if err := os.WriteFile(e.credPath, []byte(data), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -621,110 +621,57 @@ func TestDetectionLogsNoAccountOnFailure(t *testing.T) {
 	}
 }
 
-func TestTheClaudeEmailLookupIsCachedPerKey(t *testing.T) {
-	e := newEmailRig(t)
-	calls := func() int { return int(e.claude.calls.Load()) }
-	last := func() protocol.UsageSubscription {
-		t.Helper()
-		reports := e.reports(t, protocol.ProviderClaude)
-		if len(reports) == 0 {
-			t.Fatal("no Claude report")
-		}
-		return reports[len(reports)-1]
-	}
-
-	// With no credentials file there is no key, so nothing is looked up.
-	e.poll()
-	if calls() != 0 {
-		t.Fatalf("%d lookups without a key", calls())
-	}
-
-	// Two passes within an hour: one lookup, and the second pass reports nothing.
-	e.signInClaude(t, "account-alpha")
-	e.poll()
-	reported := len(e.reports(t, protocol.ProviderClaude))
-	e.clock.Advance(time.Minute)
-	e.poll()
-	if calls() != 1 || len(e.reports(t, protocol.ProviderClaude)) != reported || last().Email != testEmail {
-		t.Fatalf("calls = %d, reports %d -> %d, last = %+v", calls(), reported, len(e.reports(t, protocol.ProviderClaude)), last())
-	}
-
-	// An hour after the answer, it asks again; the same answer reports nothing.
-	e.clock.Advance(claudeEmailEvery)
-	e.poll()
-	if calls() != 2 || len(e.reports(t, protocol.ProviderClaude)) != reported {
-		t.Fatalf("calls = %d, reports = %d", calls(), len(e.reports(t, protocol.ProviderClaude)))
-	}
-
-	// A failure keeps the email, and the next lookup waits ten minutes.
-	e.claude.set(nil, errors.New("the command failed"))
-	e.clock.Advance(claudeEmailEvery)
-	e.poll()
-	if calls() != 3 || last().Email != testEmail || len(e.reports(t, protocol.ProviderClaude)) != reported {
-		t.Fatalf("calls = %d, last = %+v", calls(), last())
-	}
-	e.clock.Advance(claudeEmailRetry - time.Minute)
-	e.poll()
-	if calls() != 3 {
-		t.Fatalf("a lookup came %v after a failure", claudeEmailRetry-time.Minute)
-	}
-	e.clock.Advance(time.Minute)
-	e.poll()
-	if calls() != 4 {
-		t.Fatalf("calls = %d, want a retry %v after the failure", calls(), claudeEmailRetry)
-	}
-	if last().Email != testEmail {
-		t.Fatalf("a failed retry changed the email: %+v", last())
-	}
-
-	// A wake asks at once, whatever the age; it is used up by that one lookup.
-	e.claude.set(fixture(t, "claude-auth-status-max.json"), nil)
-	e.c.WakeSubscriptions()
-	e.poll()
-	if calls() != 5 {
-		t.Fatalf("calls = %d after a wake", calls())
-	}
-	e.poll()
-	if calls() != 5 {
-		t.Fatalf("calls = %d, the wake was not used up", calls())
-	}
-
-	// A wake with no key keeps the refresh for the next lookup.
-	if err := os.Remove(e.credPath); err != nil {
-		t.Fatal(err)
-	}
-	e.c.WakeSubscriptions()
-	e.poll()
-	if calls() != 5 {
-		t.Fatalf("calls = %d with no key", calls())
-	}
-	e.signInClaude(t, "account-alpha")
-	e.poll()
-	if calls() != 6 {
-		t.Fatalf("calls = %d, want the wake kept for the next lookup", calls())
-	}
-
-	// Another account is another key: a lookup, and a failure there reports no email.
-	e.claude.set(nil, errors.New("the command failed"))
-	e.signInClaude(t, "account-beta")
-	before := last()
-	e.poll()
-	if calls() != 7 {
-		t.Fatalf("calls = %d, want a lookup for a new key", calls())
-	}
-	after := last()
-	if after.SubscriptionKey == before.SubscriptionKey || after.Email != "" {
-		t.Fatalf("report for the new key = %+v (before %+v)", after, before)
-	}
-
-	// A new secret changes every key: a lookup again.
-	e.claude.set(fixture(t, "claude-auth-status-max.json"), nil)
-	if err := e.c.Apply(context.Background(), protocol.DesiredState{SubscriptionHMACSecret: strings.Repeat("cd", 32)}); err != nil {
-		t.Fatal(err)
-	}
-	e.poll()
-	if calls() != 8 || last().Email != testEmail {
-		t.Fatalf("calls = %d, last = %+v", calls(), last())
+func TestClaudeIdentityFollowsLiveSignIn(t *testing.T) {
+	for _, credentials := range []bool{false, true} {
+		t.Run(fmt.Sprint("credentials=", credentials), func(t *testing.T) {
+			e := newEmailRig(t)
+			const org = "00000000-0000-0000-0000-000000000001"
+			if credentials {
+				e.signInClaude(t, "account-alpha")
+			} else {
+				data := `{"oauthAccount":{"accountUuid":"account-alpha","organizationUuid":"` + org + `"}}`
+				if err := os.WriteFile(filepath.Join(e.home, ".claude.json"), []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			e.clock.Advance(10 * time.Minute)
+			e.poll()
+			first := e.c.subscription(protocol.ProviderClaude)
+			want := subscriptionFingerprint(e.secret, protocol.ProviderClaude, "account-alpha", org, "")
+			if first.SubscriptionKey != want.SubscriptionKey || first.Email != testEmail {
+				t.Fatalf("matching identity: %+v", first)
+			}
+			e.claude.set([]byte(`{"loggedIn":true,"orgId":"org-beta","email":"bob@example.com","subscriptionType":"max"}`), nil)
+			e.clock.Advance(10 * time.Minute)
+			e.poll()
+			switched := e.c.subscription(protocol.ProviderClaude)
+			if switched.SubscriptionKey == first.SubscriptionKey || switched.Email != "bob@example.com" {
+				t.Fatalf("switch: %+v", switched)
+			}
+			e.clock.Advance(10 * time.Minute)
+			e.poll()
+			if strings.Count(e.logs.String(), "Claude live organization differs") != 1 {
+				t.Fatal("mismatch must log once")
+			}
+			for _, private := range []string{"org-beta", "bob@example.com", "account-alpha", testEmail} {
+				if strings.Contains(e.logs.String(), private) {
+					t.Fatal("private metadata in logs")
+				}
+			}
+			e.claude.set(nil, errors.New("unavailable"))
+			e.clock.Advance(10 * time.Minute)
+			e.poll()
+			fallback := e.c.subscription(protocol.ProviderClaude)
+			if fallback.SubscriptionKey != first.SubscriptionKey || fallback.Email != "" {
+				t.Fatalf("fallback: %+v", fallback)
+			}
+			e.claude.set([]byte(`{"loggedIn":false}`), nil)
+			e.clock.Advance(10 * time.Minute)
+			e.poll()
+			if e.c.subscription(protocol.ProviderClaude).SubscriptionKey != "" {
+				t.Fatal("signed out identity retained")
+			}
+		})
 	}
 }
 
@@ -771,4 +718,46 @@ func TestACodexAccountReadFailureKeepsTheEmail(t *testing.T) {
 	if len(got) != 4 || got[3].Email != "" || got[3].SubscriptionKey == key || got[2].Email != testEmail {
 		t.Fatalf("reports = %+v", got)
 	}
+}
+
+func TestClaudeIdentityLookupCadence(t *testing.T) {
+	e := newEmailRig(t)
+	e.signInClaude(t, "account-alpha")
+	e.poll()
+	calls := func(want int32) {
+		t.Helper()
+		if got := e.claude.calls.Load(); got != want {
+			t.Fatalf("calls = %d, want %d", got, want)
+		}
+	}
+	calls(1)
+	e.clock.Advance(5*time.Minute - time.Millisecond)
+	e.poll()
+	calls(1)
+	e.clock.Advance(time.Millisecond)
+	e.poll()
+	calls(2)
+	e.c.WakeSubscriptions()
+	e.poll()
+	calls(3)
+	e.signInClaude(t, "account-beta")
+	e.poll()
+	calls(4)
+	e.claude.set(nil, errors.New("unavailable"))
+	e.c.WakeSubscriptions()
+	e.poll()
+	calls(5)
+	if e.c.subscription(protocol.ProviderClaude).Email != "" {
+		t.Fatal("failed lookup retained email")
+	}
+	e.clock.Advance(10*time.Minute - time.Millisecond)
+	e.poll()
+	calls(5)
+	e.clock.Advance(time.Millisecond)
+	e.poll()
+	calls(6)
+	e.claude.set(fixture(t, "claude-auth-status-max.json"), nil)
+	e.c.WakeSubscriptions()
+	e.poll()
+	calls(7)
 }
