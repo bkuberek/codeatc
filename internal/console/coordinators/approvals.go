@@ -110,10 +110,23 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 			a.ID, p.Slug, in.Provider, in.Role, target.Name, serves, named, describeOptions(&opts), a.ID,
 			time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), cmpOr(prompt, "(the role's brief)"))
 	}
-	return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s worker on %s for %s%s, in %s on %s%s.\n"+
+	return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s worker on %s for %s%s, in %s on %s%s%s.\n"+
 		"Approve or deny it in the console (POST /v1/approvals/%s/approve or /deny); it expires at %s.\n\nOpening prompt:\n%s",
-		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describeOptions(&opts), a.ID,
+		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describePermission(p, in), describeOptions(&opts), a.ID,
 		time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), prompt)
+}
+
+// describePermission is what the approval's message says of a permission mode the launch names, beside the project's
+// for the provider, "" when it names none.
+func describePermission(p store.Project, in protocol.LabLaunch) string {
+	if in.PermissionMode == "" {
+		return ""
+	}
+	projectMode := p.ClaudePermissionMode
+	if in.Provider == protocol.ProviderCodex {
+		projectMode = p.CodexPermissionMode
+	}
+	return fmt.Sprintf("; permission mode %s (project default %s)", in.PermissionMode, projectMode)
 }
 
 // approvalReply is atc_launch's answer for an approval: waiting, or what the owner's decision made of it.

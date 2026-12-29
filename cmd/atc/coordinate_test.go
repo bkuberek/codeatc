@@ -198,13 +198,13 @@ func TestMCPCoordinatorTools(t *testing.T) {
 // atc launch passes -model, -name and the other flags to atcd as the launch.
 func TestLabLaunchFlags(t *testing.T) {
 	f := startCoordLabd(t)
-	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "-name", "alpha-app-reader", "Fix it.")
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "-model", "gpt-5.2", "--effort", "xhigh", "--permission-mode", "read-only:never", "-name", "alpha-app-reader", "Fix it.")
 	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
 		t.Fatalf("atc launch = %d %q %q", status, stdout, stderr)
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
+	if len(f.launches) != 1 || f.launches[0].Model != "gpt-5.2" || f.launches[0].Effort != "xhigh" || f.launches[0].PermissionMode != "read-only:never" || f.launches[0].Name != "alpha-app-reader" || f.launches[0].Provider != "codex" {
 		t.Errorf("atcd got %+v", f.launches)
 	}
 }
