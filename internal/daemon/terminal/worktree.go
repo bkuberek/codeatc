@@ -10,6 +10,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/redact"
@@ -66,15 +67,16 @@ func (h *Handler) cleanWorktree(ctx context.Context, laneID string) *protocol.Wo
 func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.WorktreeOutcome) {
 	h.worktreeMu.Lock()
 	defer h.worktreeMu.Unlock()
+	defer h.lockWorktreePath(r.path)()
 	env := h.cfg.Environ()
 	out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeRemoved}
 
 	kept := func(reason, detail string) {
 		out = protocol.WorktreeOutcome{Path: r.path, Outcome: protocol.WorktreeOutcomeKept, Reason: reason}
-		detail, _ = redact.Text(truncate(detail, stderrLimit))
+		detail = keptDetail(detail)
 		h.cfg.Logger.Info("a worktree was kept", "lane", r.laneID, "reason", reason, "detail", detail)
 		h.emit(protocol.EventSessionWorktreeKept, r.laneID, r.generation, protocol.WorktreeKept{
-			Path: r.path, Reason: reason, Detail: truncate(detail, stderrLimit),
+			Path: r.path, Reason: reason, Detail: detail,
 		})
 		_, _ = h.ledger.update(r.laneID, func(e *entry) { e.Worktree = worktreeKept })
 	}
@@ -146,14 +148,26 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 		return
 	}
 
-	if e, ok := h.ledger.get(r.laneID); ok && e.State != stateLive && e.WorktreePath == r.path && h.ownedWorktreePath(r.path) && h.initializingWorktree(ctx, env, r.path) {
+	// The only lock atcd lifts is the initializing lock of a worktree its ledger records for an ended lane, under the
+	// current worktree root, after the checks above passed. Other locks keep the worktree.
+	unlocked := false
+	if e, ok := h.ledger.get(r.laneID); ok && e.State != stateLive && e.Worktree != worktreeNone && e.WorktreePath == r.path &&
+		h.ownedWorktreePath(r.path) && h.initializingWorktree(ctx, env, r.path) {
 		if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "unlock", r.path); err != nil {
 			kept(protocol.KeptRemoveFailed, err.Error())
 			return
 		}
+		unlocked = true
 	}
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "remove", r.path); err != nil {
-		kept(protocol.KeptRemoveFailed, err.Error())
+		detail := err.Error()
+		if unlocked {
+			// The worktree is still there: it is locked again, as it was.
+			if _, lockErr := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "lock", "--reason", initializingLock, r.path); lockErr != nil {
+				detail += "; the worktree could not be locked again: " + lockErr.Error()
+			}
+		}
+		kept(protocol.KeptRemoveFailed, detail)
 		return
 	}
 	branchDeleted := false
@@ -239,6 +253,18 @@ func (h *Handler) retainWorktree(lane string) {
 	}
 }
 
+// keptDetail is what a kept worktree reports of why: the text with what looks like a credential taken out, then cut
+// to the limit, so a credential the cut would split is gone before it.
+func keptDetail(text string) string {
+	text, _ = redact.Text(text)
+	return truncate(text, stderrLimit)
+}
+
+// initializingLock is the reason Git gives the lock it holds on a worktree while `git worktree add` runs, and
+// leaves behind when that does not finish.
+const initializingLock = "initializing"
+
+// ownedWorktreePath says whether path lies below the current worktree root, with links followed on both sides.
 func (h *Handler) ownedWorktreePath(path string) bool {
 	root := protocol.WorktreeRoot(h.cfg.Home)
 	if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
@@ -250,11 +276,49 @@ func (h *Handler) ownedWorktreePath(path string) bool {
 	return err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
+// initializingWorktree says whether Git holds the worktree at path locked for exactly the reason "initializing".
 func (h *Handler) initializingWorktree(ctx context.Context, env []string, path string) bool {
 	dir, err := h.git(ctx, env, h.cfg.Timing.GitLimit, path, "rev-parse", "--absolute-git-dir")
 	if err != nil {
 		return false
 	}
 	reason, err := os.ReadFile(filepath.Join(strings.TrimSpace(dir), "locked"))
-	return err == nil && strings.TrimSpace(string(reason)) == "initializing"
+	return err == nil && strings.TrimSpace(string(reason)) == initializingLock
+}
+
+// pathLocks hands out one lock for each worktree path, with paths compared by the real path of their directory.
+type pathLocks struct {
+	mu   sync.Mutex
+	held map[string]*pathLock
+}
+
+type pathLock struct {
+	mu    sync.Mutex
+	users int
+}
+
+// lockWorktreePath waits for the lock of the worktree at path and returns the function that gives it back.
+func (h *Handler) lockWorktreePath(path string) (unlock func()) {
+	key := filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path))
+	paths := &h.worktreePaths
+	paths.mu.Lock()
+	if paths.held == nil {
+		paths.held = map[string]*pathLock{}
+	}
+	l := paths.held[key]
+	if l == nil {
+		l = &pathLock{}
+		paths.held[key] = l
+	}
+	l.users++
+	paths.mu.Unlock()
+	l.mu.Lock()
+	return func() {
+		l.mu.Unlock()
+		paths.mu.Lock()
+		if l.users--; l.users == 0 {
+			delete(paths.held, key)
+		}
+		paths.mu.Unlock()
+	}
 }

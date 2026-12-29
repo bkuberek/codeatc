@@ -1,6 +1,7 @@
 package terminal_test
 
 import (
+	"context"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -15,11 +17,26 @@ import (
 // the test sets up first.
 func worktreeRig(t *testing.T, branch string, prepare func(wt string), stops ...func(*protocol.StopItem)) (*rig, repo, protocol.LaunchItem) {
 	t.Helper()
-	r := newRig(t)
+	return stoppedWorktree(t, newRig(t), false, branch, prepare, stops...)
+}
+
+// settledWorktreeRig is worktreeRig for a test that counts the events of the launches and stops, or that relies on
+// what a stop records: its rig watches a start briefly, and the stop waits until that is over, so the stop is the only
+// thing that ends the launch and no report of a process that died at start can come between.
+func settledWorktreeRig(t *testing.T, opts []func(*rigOptions), branch string, prepare func(wt string), stops ...func(*protocol.StopItem)) (*rig, repo, protocol.LaunchItem) {
+	t.Helper()
+	return stoppedWorktree(t, newRig(t, append([]func(*rigOptions){fastStart()}, opts...)...), true, branch, prepare, stops...)
+}
+
+func stoppedWorktree(t *testing.T, r *rig, settle bool, branch string, prepare func(wt string), stops ...func(*protocol.StopItem)) (*rig, repo, protocol.LaunchItem) {
+	t.Helper()
 	rp := r.newRepo("demo")
 	item := r.launchItem(rp)
 	r.worktreeOf(&item, branch)
 	started := r.launched(item)
+	if settle {
+		r.settled(item)
+	}
 	if prepare != nil {
 		prepare(item.Worktree.Path)
 	}
@@ -30,6 +47,12 @@ func worktreeRig(t *testing.T, branch string, prepare func(wt string), stops ...
 	r.applyStop(stop)
 	r.waitEvent(protocol.EventSessionStopped, 1)
 	return r, rp, item
+}
+
+// settled waits until the start watch of a launch is over.
+func (r *rig) settled(item protocol.LaunchItem) {
+	r.t.Helper()
+	waitFor(r.t, "the start watch to end", func() bool { return !r.handler.InStartWatch(item.LaneID, item.LaunchID) })
 }
 
 func TestAWorktreeWithUncommittedChangesIsKept(t *testing.T) {
@@ -158,6 +181,9 @@ func TestAWorktreeLockedForAnotherReasonIsKept(t *testing.T) {
 	if _, err := os.Stat(item.Worktree.Path); err != nil {
 		t.Fatalf("a worktree locked for another reason was removed: %v", err)
 	}
+	if got := worktreeLock(t, item.Worktree.Path); got != "kept by a person" {
+		t.Errorf("the lock reason is now %q", got)
+	}
 }
 
 func TestInitializingWorktreeLockIsRecovered(t *testing.T) {
@@ -174,5 +200,457 @@ func TestInitializingWorktreeLockIsRecovered(t *testing.T) {
 	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
 	if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
 		t.Fatalf("worktree remains: %v", err)
+	}
+}
+
+// worktreeLock is the reason Git holds the worktree locked for, or "" when it is not locked.
+func worktreeLock(t *testing.T, wt string) string {
+	t.Helper()
+	dir := git(t, wt, "rev-parse", "--absolute-git-dir")
+	reason, err := os.ReadFile(filepath.Join(dir, "locked"))
+	if os.IsNotExist(err) {
+		return ""
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	return strings.TrimSpace(string(reason))
+}
+
+// addInterrupted leaves the worktree of a launch item as a git worktree add that did not finish leaves it: on its
+// branch, locked as initializing. noCheckout leaves it with no files checked out.
+func addInterrupted(t *testing.T, rp repo, item protocol.LaunchItem, noCheckout bool) {
+	t.Helper()
+	args := []string{"worktree", "add", "-b", item.Worktree.Branch, item.Worktree.Path, "origin/main"}
+	if noCheckout {
+		args = append(args[:2], append([]string{"--no-checkout"}, args[2:]...)...)
+	}
+	git(t, rp.checkout, args...)
+	git(t, rp.checkout, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+}
+
+// writeNotes leaves uncommitted work in a worktree.
+func writeNotes(t *testing.T, wt string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(wt, "notes.md"), []byte("unsaved\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// relaunch is the next generation of a launch: the same lane and worktree, a new launch.
+func relaunch(item protocol.LaunchItem) protocol.LaunchItem {
+	item.LaunchID, item.Generation = protocol.NewULID(), item.Generation+1
+	return item
+}
+
+// slowReap keeps the upkeep from looking at the panes again while a test changes what the ledger records.
+func slowReap() func(*rigOptions) {
+	return func(o *rigOptions) { o.timing.ReapEvery = time.Hour }
+}
+
+// holdBack makes git worktree remove fail, as a removal that something else prevents does, and passes every other Git
+// command to the real one. It returns the function that puts the real Git back.
+func (r *rig) holdBack(t *testing.T) (restore func()) {
+	t.Helper()
+	link := filepath.Join(r.bin, "git")
+	target, err := os.Readlink(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The link goes first: writing through it would overwrite the real Git.
+	if err := os.Remove(link); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\nif [ \"$1\" = worktree ] && [ \"$2\" = remove ]; then\n\techo 'fatal: remove refused' >&2\n\texit 1\nfi\nexec '" +
+		strings.ReplaceAll(target, "'", `'\''`) + "' \"$@\"\n"
+	f, err := os.OpenFile(link, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o755)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(script); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return func() {
+		if err := os.Remove(link); err != nil {
+			t.Fatal(err)
+		}
+		mustLink(t, target, link)
+	}
+}
+
+func TestAnInterruptedWorktreeThatPassesTheChecksIsRemovedAndTheLaunchGoesOn(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/restarted")
+	addInterrupted(t, rp, item, false)
+
+	r.applyLaunch(item)
+	removedEvent := r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	if removed := decode[protocol.WorktreeRemoved](t, removedEvent); removed.Path != item.Worktree.Path {
+		t.Errorf("worktree_removed = %+v", removed)
+	}
+	startedEvent := r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+	started := decode[protocol.LaunchStarted](t, startedEvent)
+	if removedEvent.Seq > startedEvent.Seq {
+		t.Error("the launch started before the interrupted worktree was removed")
+	}
+	if started.WorktreePath != item.Worktree.Path || started.Branch != "lab/restarted" {
+		t.Errorf("launch_started = %+v", started)
+	}
+	if got := git(t, item.Worktree.Path, "rev-parse", "--abbrev-ref", "HEAD"); got != "lab/restarted" {
+		t.Errorf("the new worktree is on %q", got)
+	}
+	if got := worktreeLock(t, item.Worktree.Path); got != "" {
+		t.Errorf("the new worktree is locked for %q", got)
+	}
+	if got := len(r.events.ofType(protocol.EventSessionWorktreeKept)); got != 0 {
+		t.Errorf("%d worktree_kept events", got)
+	}
+}
+
+func TestAnInterruptedWorktreeThatCleanupKeepsFailsEveryLaunchAndStaysLocked(t *testing.T) {
+	cases := []struct {
+		name   string
+		reason string
+		leave  func(t *testing.T, rp repo, item protocol.LaunchItem)
+	}{
+		{name: "uncommitted work", reason: protocol.KeptUncommitted, leave: func(t *testing.T, rp repo, item protocol.LaunchItem) {
+			addInterrupted(t, rp, item, false)
+			writeNotes(t, item.Worktree.Path)
+		}},
+		{name: "an incomplete checkout", reason: protocol.KeptUncommitted, leave: func(t *testing.T, rp repo, item protocol.LaunchItem) {
+			addInterrupted(t, rp, item, true)
+		}},
+		{name: "a commit on no remote", reason: protocol.KeptUnpushed, leave: func(t *testing.T, rp repo, item protocol.LaunchItem) {
+			addInterrupted(t, rp, item, false)
+			writeNotes(t, item.Worktree.Path)
+			git(t, item.Worktree.Path, "add", ".")
+			git(t, item.Worktree.Path, "commit", "-m", "work")
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			r := newRig(t)
+			rp := r.newRepo("demo")
+			item := r.launchItem(rp)
+			r.worktreeOf(&item, "lab/interrupted")
+			tc.leave(t, rp, item)
+
+			for n, launch := range []protocol.LaunchItem{item, relaunch(item)} {
+				r.applyLaunch(launch)
+				failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, n+1))
+				if failed.Code != protocol.LaunchWorktreeFailed || failed.LaunchID != launch.LaunchID {
+					t.Fatalf("launch_failed = %+v", failed)
+				}
+				for _, want := range []string{item.Worktree.Path, tc.reason, "git worktree unlock " + item.Worktree.Path, "commit and push"} {
+					if !strings.Contains(failed.Detail, want) {
+						t.Errorf("the detail %q does not hold %q", failed.Detail, want)
+					}
+				}
+				if got := worktreeLock(t, item.Worktree.Path); got != "initializing" {
+					t.Errorf("after launch %d the worktree is locked for %q", n+1, got)
+				}
+			}
+			kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
+			if kept.Reason != tc.reason || kept.Path != item.Worktree.Path {
+				t.Errorf("worktree_kept = %+v", kept)
+			}
+			if got := len(r.events.ofType(protocol.EventSessionLaunchStarted)); got != 0 {
+				t.Errorf("%d launches started in an interrupted worktree", got)
+			}
+			if got := len(r.events.ofType(protocol.EventSessionWorktreeRemoved)); got != 0 {
+				t.Errorf("%d worktree_removed events for a worktree with work in it", got)
+			}
+			if _, err := os.Stat(item.Worktree.Path); err != nil {
+				t.Errorf("the worktree is gone: %v", err)
+			}
+		})
+	}
+}
+
+func TestAnInterruptedWorktreeKeepsWhatTheLedgerRecordsOfTheLane(t *testing.T) {
+	// An idle stop retained the worktree; Git's lock then says its add did not finish. The relaunch updates the lane's
+	// entry, so the retention stays and the clean, pushed worktree is not removed.
+	r, _, item := settledWorktreeRig(t, nil, "lab/retained", nil, func(stop *protocol.StopItem) { stop.KeepWorktree = true })
+	if kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1)); kept.Reason != protocol.KeptRetained {
+		t.Fatalf("worktree_kept = %+v", kept)
+	}
+	git(t, item.Project.CheckoutPath, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+
+	next := relaunch(item)
+	r.applyLaunch(next)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchWorktreeFailed || !strings.Contains(failed.Detail, protocol.KeptRetained) {
+		t.Errorf("launch_failed = %+v", failed)
+	}
+	if _, err := os.Stat(item.Worktree.Path); err != nil {
+		t.Errorf("the retained worktree is gone: %v", err)
+	}
+	if e, ok := r.handler.LedgerOf(item.LaneID); !ok || !e.KeepWorktree || e.Worktree != "kept" {
+		t.Errorf("the ledger entry is now %+v", e)
+	}
+}
+
+func TestAnInterruptedWorktreeOfALaneThatHasNotEndedIsLeftAlone(t *testing.T) {
+	cases := map[string]func(e *terminal.LedgerEntry){
+		"a live launch":                    func(e *terminal.LedgerEntry) { e.State = "live" },
+		"a child cleanup still pending":    func(e *terminal.LedgerEntry) { e.CleanupPending = true },
+		"an exit report not yet journaled": func(e *terminal.LedgerEntry) { e.PendingExit = &terminal.LedgerPendingExit{ID: protocol.NewULID()} },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			// Retained and clean: the checks would pass, so only the lane's state keeps the worktree.
+			r, _, item := settledWorktreeRig(t, []func(*rigOptions){slowReap()}, "lab/ending", nil, func(stop *protocol.StopItem) { stop.KeepWorktree = true })
+			r.waitEvent(protocol.EventSessionWorktreeKept, 1)
+			git(t, item.Project.CheckoutPath, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+			if !r.handler.EditLedger(item.LaneID, func(e *terminal.LedgerEntry) { e.KeepWorktree = false; change(e) }) {
+				t.Fatal("the lane has no ledger entry")
+			}
+
+			r.applyLaunch(relaunch(item))
+			failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+			if failed.Code != protocol.LaunchWorktreeFailed || !strings.Contains(failed.Detail, "has not finished ending") {
+				t.Errorf("launch_failed = %+v", failed)
+			}
+			if got := worktreeLock(t, item.Worktree.Path); got != "initializing" {
+				t.Errorf("the worktree is locked for %q", got)
+			}
+			if got := len(r.events.ofType(protocol.EventSessionWorktreeRemoved)); got != 0 {
+				t.Errorf("%d worktree_removed events", got)
+			}
+		})
+	}
+}
+
+func TestTheInitializingLockIsLiftedOnlyForAnEndedLaneWithAWorktreeOnRecord(t *testing.T) {
+	cases := map[string]func(e *terminal.LedgerEntry){
+		"a live lane":                       func(e *terminal.LedgerEntry) { e.State = "live" },
+		"a lane with no worktree on record": func(e *terminal.LedgerEntry) { e.Worktree = "" },
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			r, _, item := settledWorktreeRig(t, []func(*rigOptions){slowReap()}, "lab/gate", nil, func(stop *protocol.StopItem) { stop.KeepWorktree = true })
+			r.waitEvent(protocol.EventSessionWorktreeKept, 1)
+			git(t, item.Project.CheckoutPath, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+			var before terminal.LedgerEntry
+			r.handler.EditLedger(item.LaneID, func(e *terminal.LedgerEntry) { before = *e; change(e) })
+
+			// The checks pass; only the lane's record keeps the lock in place, so Git refuses the removal.
+			request := protocol.WorktreeRemoval{LaneID: item.LaneID, Generation: 1, Path: item.Worktree.Path, RequestedAt: time.Now().UnixMilli()}
+			r.apply(protocol.DesiredState{Rev: 5, WorktreeRemovals: []protocol.WorktreeRemoval{request}})
+			kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 2))
+			if kept.Reason != protocol.KeptRemoveFailed || !strings.Contains(kept.Detail, "locked") {
+				t.Errorf("worktree_kept = %+v", kept)
+			}
+			if got := worktreeLock(t, item.Worktree.Path); got != "initializing" {
+				t.Errorf("the worktree is locked for %q", got)
+			}
+
+			// With the lane's record back, the same lock is lifted and the worktree goes.
+			r.handler.EditLedger(item.LaneID, func(e *terminal.LedgerEntry) { *e = before })
+			request.RequestedAt++
+			r.apply(protocol.DesiredState{Rev: 6, WorktreeRemovals: []protocol.WorktreeRemoval{request}})
+			r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+			if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
+				t.Errorf("the worktree remains: %v", err)
+			}
+		})
+	}
+}
+
+func TestTheInitializingLockOfAWorktreeOutsideTheRootIsNotLifted(t *testing.T) {
+	cases := map[string]func(r *rig, item *protocol.LaunchItem){
+		"a path beside the root": func(r *rig, item *protocol.LaunchItem) {
+			item.Worktree.Path = filepath.Join(r.home, "elsewhere", item.LaneID)
+		},
+		"a link below the root to a directory outside it": func(r *rig, item *protocol.LaunchItem) {
+			outside := filepath.Join(r.home, "outside")
+			link := filepath.Join(filepath.Dir(item.Worktree.Path), "link")
+			if err := os.MkdirAll(outside, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(outside, link); err != nil {
+				t.Fatal(err)
+			}
+			item.Worktree.Path = filepath.Join(link, item.LaneID)
+		},
+	}
+	for name, place := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, fastStart())
+			rp := r.newRepo("demo")
+			item := r.launchItem(rp)
+			r.worktreeOf(&item, "lab/outside")
+			place(r, &item)
+			started := r.launched(item)
+			r.settled(item)
+			git(t, item.Project.CheckoutPath, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+			r.applyStop(stopItem(item, started, protocol.StopGraceful))
+			kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
+			if kept.Reason != protocol.KeptRemoveFailed {
+				t.Errorf("worktree_kept = %+v", kept)
+			}
+			if got := worktreeLock(t, item.Worktree.Path); got != "initializing" {
+				t.Errorf("the worktree is locked for %q", got)
+			}
+		})
+	}
+}
+
+func TestAFailedRemoveAfterTheUnlockLocksTheWorktreeAgain(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/relock")
+	started := r.launched(item)
+	r.settled(item)
+	git(t, rp.checkout, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
+	restore := r.holdBack(t)
+
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
+	if kept.Reason != protocol.KeptRemoveFailed || !strings.Contains(kept.Detail, "remove refused") {
+		t.Errorf("worktree_kept = %+v", kept)
+	}
+	if got := worktreeLock(t, item.Worktree.Path); got != "initializing" {
+		t.Errorf("the worktree is locked for %q after the failed removal", got)
+	}
+
+	// Locked as before, it is removed once the removal can work.
+	restore()
+	r.apply(protocol.DesiredState{Rev: 5, WorktreeRemovals: []protocol.WorktreeRemoval{{
+		LaneID: item.LaneID, Generation: 1, Path: item.Worktree.Path, RequestedAt: time.Now().UnixMilli(),
+	}}})
+	r.waitEvent(protocol.EventSessionWorktreeRemoved, 1)
+	if _, err := os.Stat(item.Worktree.Path); !os.IsNotExist(err) {
+		t.Errorf("the worktree remains: %v", err)
+	}
+}
+
+func TestAKeptWorktreeReportsALockReasonWithoutACredential(t *testing.T) {
+	token := "ghp_" + strings.Repeat("a", 36)
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/secret")
+	started := r.launched(item)
+	r.settled(item)
+	git(t, rp.checkout, "worktree", "lock", "--reason", "held by "+token, item.Worktree.Path)
+
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
+	if kept.Reason != protocol.KeptRemoveFailed || !strings.Contains(kept.Detail, "[redacted:github_token]") {
+		t.Errorf("worktree_kept = %+v", kept)
+	}
+	if strings.Contains(kept.Detail, token) {
+		t.Error("the event carries the credential")
+	}
+	if logs := r.logs.String(); strings.Contains(logs, token) || !strings.Contains(logs, "[redacted:github_token]") {
+		t.Errorf("the log does not hide the credential or lacks the detail:\n%s", logs)
+	}
+}
+
+func TestARelaunchStartsAfterTheOwnerRemovedTheKeptWorktree(t *testing.T) {
+	r, rp, item := settledWorktreeRig(t, nil, "lab/relaunch", func(wt string) { writeNotes(t, wt) })
+	r.waitEvent(protocol.EventSessionWorktreeKept, 1)
+	// The owner reviewed the worktree and removed it, as the kept report says; the ledger still lists it.
+	git(t, rp.checkout, "worktree", "remove", "--force", item.Worktree.Path)
+
+	r.applyLaunch(relaunch(item))
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 2))
+	if started.WorktreePath != item.Worktree.Path || started.Branch != "lab/relaunch" {
+		t.Errorf("launch_started = %+v", started)
+	}
+	if got := len(r.events.ofType(protocol.EventSessionLaunchFailed)); got != 0 {
+		t.Errorf("%d launches failed", got)
+	}
+}
+
+func TestALaunchOnTheBranchOfAWorktreeTheOwnerRemovedStarts(t *testing.T) {
+	r, rp, item := settledWorktreeRig(t, nil, "lab/shared", func(wt string) { writeNotes(t, wt) })
+	r.waitEvent(protocol.EventSessionWorktreeKept, 1)
+	git(t, rp.checkout, "worktree", "remove", "--force", item.Worktree.Path)
+
+	other := r.launchItem(rp)
+	r.worktreeOf(&other, "lab/shared")
+	r.applyLaunch(other)
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 2))
+	if started.WorktreePath != other.Worktree.Path {
+		t.Errorf("launch_started = %+v", started)
+	}
+}
+
+func TestABranchHeldByAnEndedLaneNamesItsLaneAndWorktree(t *testing.T) {
+	r, rp, item := settledWorktreeRig(t, nil, "lab/shared", func(wt string) { writeNotes(t, wt) })
+	r.waitEvent(protocol.EventSessionWorktreeKept, 1)
+
+	other := r.launchItem(rp)
+	r.worktreeOf(&other, "lab/shared")
+	r.applyLaunch(other)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchWorktreeFailed || failed.LaunchID != other.LaunchID {
+		t.Fatalf("launch_failed = %+v", failed)
+	}
+	for _, want := range []string{item.LaneID, item.Worktree.Path, "git worktree remove", "unlock it first", "git worktree prune"} {
+		if !strings.Contains(failed.Detail, want) {
+			t.Errorf("the detail %q does not hold %q", failed.Detail, want)
+		}
+	}
+
+	// The steps free the branch.
+	git(t, rp.checkout, "worktree", "remove", "--force", item.Worktree.Path)
+	again := relaunch(other)
+	r.applyLaunch(again)
+	started := decode[protocol.LaunchStarted](t, r.waitEvent(protocol.EventSessionLaunchStarted, 2))
+	if started.WorktreePath != other.Worktree.Path {
+		t.Errorf("launch_started = %+v", started)
+	}
+}
+
+func TestABranchHeldByAWorktreeAtcdDoesNotKnowKeepsGitsError(t *testing.T) {
+	cases := map[string]func(t *testing.T, r *rig, rp repo){
+		"a worktree made by hand": func(t *testing.T, _ *rig, rp repo) {
+			git(t, rp.checkout, "worktree", "add", "-b", "lab/shared", filepath.Join(filepath.Dir(rp.checkout), "by-hand"), "origin/main")
+		},
+		"a live lane": func(_ *testing.T, r *rig, rp repo) {
+			live := r.launchItem(rp)
+			r.worktreeOf(&live, "lab/shared")
+			r.launched(live)
+		},
+	}
+	for name, hold := range cases {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t)
+			rp := r.newRepo("demo")
+			hold(t, r, rp)
+			other := r.launchItem(rp)
+			r.worktreeOf(&other, "lab/shared")
+			r.applyLaunch(other)
+			failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+			if failed.Code != protocol.LaunchWorktreeFailed || !strings.Contains(failed.Detail, "already") || strings.Contains(failed.Detail, "ended lane") {
+				t.Errorf("launch_failed = %+v", failed)
+			}
+		})
+	}
+}
+
+func TestGitCommandsRunWithEnglishMessages(t *testing.T) {
+	r := newRig(t)
+	rp := r.newRepo("demo")
+	owner := []string{"HOME=" + r.home, "LANG=de_DE.UTF-8", "LC_ALL=de_DE.UTF-8", "LC_MESSAGES=de_DE.UTF-8", "LANGUAGE=de:fr"}
+	out, err := r.handler.Git(context.Background(), owner, 10*time.Second, rp.checkout,
+		"-c", `alias.envdump=!printf '%s|%s|%s' "$LC_ALL" "${LANGUAGE-unset}" "$GIT_TERMINAL_PROMPT"`, "envdump")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "C|unset|0"; out != want {
+		t.Errorf("Git ran with LC_ALL, LANGUAGE and GIT_TERMINAL_PROMPT as %q, want %q", out, want)
 	}
 }
