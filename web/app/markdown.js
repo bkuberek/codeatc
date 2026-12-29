@@ -99,8 +99,9 @@
   }
 
   // findBackticks finds the next run of exactly n backticks at or after from.
-  function findBackticks(s, from, n) {
+  function findBackticks(s, from, n, work) {
     for (var j = from; j < s.length; j++) {
+      if (work) work();
       if (s.charAt(j) !== '`') continue;
       var run = 1;
       while (s.charAt(j + run) === '`') run++;
@@ -111,10 +112,11 @@
   }
 
   // matchLink reads [text](destination "title") at i. It answers {end, node} or null (the bracket is then text).
-  function matchLink(s, i, depth, noLinks) {
+  function matchLink(s, i, depth, noLinks, work) {
     var j = i + 1, level = 1;
     var limit = Math.min(s.length, i + MAX_LINK_TEXT + 2);
     for (; j < limit; j++) {
+      if (work) work();
       var c = s.charAt(j);
       if (c === '\\') { j++; continue; }
       if (c === '[') level++;
@@ -125,6 +127,7 @@
     var k = j + 2, parens = 1;
     var stop = Math.min(s.length, k + MAX_LINK_URL + 64);
     for (; k < stop; k++) {
+      if (work) work();
       var d = s.charAt(k);
       if (d === '\\') { k++; continue; }
       if (d === '(') parens++;
@@ -264,15 +267,18 @@
 
   function parseLinkText(src, opts) {
     var s = String(src === undefined || src === null ? '' : src).replace(/\u0000/g, '');
+    // Optional test hook counts scanner and lookahead iterations, independent of elapsed time.
+    var work = opts && opts.scanStep;
     var out = [], buf = '', i = 0;
     function flush() { if (buf) { out.push(text(buf)); buf = ''; } }
     while (i < s.length) {
+      if (work) work();
       var c = s.charAt(i);
       if (c === '\\' && i + 1 < s.length && PUNCT.test(s.charAt(i + 1)) && /[\[`<]/.test(s.charAt(i + 1))) { buf += s.charAt(i + 1); i += 2; continue; }
       if (c === '`') {
         var run = 1;
-        while (s.charAt(i + run) === '`') run++;
-        var end = findBackticks(s, i + run, run);
+        while (s.charAt(i + run) === '`') { if (work) work(); run++; }
+        var end = findBackticks(s, i + run, run, work);
         if (end < 0) { buf += s.slice(i, i + run); i += run; continue; }
         var inner = s.slice(i + run, end), shown = s.slice(i, end + run);
         var made = opts && opts.code && run === 1 && inner.indexOf('\n') < 0 ? opts.code(inner) : null;
@@ -282,7 +288,7 @@
         continue;
       }
       if (c === '[') {
-        var link = matchLink(s, i, MAX_DEPTH, false);
+        var link = matchLink(s, i, MAX_DEPTH, false, work);
         if (link && (link.node.tag === 'a' || link.node.tag === 'rel')) { flush(); out.push(link.node); i = link.end; continue; }
         buf += c; i++; continue;
       }
