@@ -150,8 +150,11 @@ traffic visible without interrupting the coordinator's review sequence.
 
 Radio traffic and the reviewer team link use the live Harbor story's real
 message delivery and `for_lane` launch. Recorder scenes wait for these facts,
-then capture radio, team links, runway, ground stop, context, nesting, Work
-lanes and stale head, launch queue, and notifications in both themes.
+then capture radio, a coordinator lighting its team, Needs attention, runway,
+ground stop, context, nesting, Work lanes and stale head, launch queue, and
+notifications in both themes. The Lumen worker's permission prompt is the
+session that waits for input in the radar's Needs attention, beside the inbox's
+questions and the Lumen launch that waits for approval.
 
 ### History
 
@@ -167,12 +170,12 @@ Every time is relative to the demo's start, so the dates look current in any rec
 
 Everything is recorded in each scheme it is given (`--schemes`, both `light` and `dark` by default), with the browser's `prefers-color-scheme` emulated, so the website can show the one that matches its visitor. It writes:
 
-- screenshots at 1440×900, at 1440×900 with a device scale factor of 2, and at 390×844;
+- screenshots at 1440×900, at 1440×900 with a device scale factor of 2, and at 390×844; a scene that names the phone on its side is taken at 844×390 instead (`radar-side`), where the radar's frame is immersive ([console-api.md, "The radar"](./console-api.md#the-radar)), under the phone's file suffix;
 - clips of 10 to 30 seconds, as WebM from Playwright's recorder and as MP4 when `ffmpeg` is on the `PATH`. A clip of a part of a page (Harbor's Work board, roles, files and stats) brings the page there before it starts filming, so no two clips open on the same frame, and a scene that ends early holds its last view until the clip has its length;
 - a poster frame for each clip, taken from the encoded clip: its first frame, or a chosen moment where the first frame says little (`coordinator-launch` at 24 s, `work-board` at 4 s, `file-browser` at 15 s, `stats` at 7 s). Screenshots and posters are WebP when `ffmpeg` is there; without it the poster is a screenshot of the clip's last moment;
 - `index.json` in the website's media contract (`version: 1`, `base`, and `items` with `id`, `kind`, `title`, `caption`, `src`, `poster`, `width`, `height`, `duration`, `device`, `featured`, `size`, and `scheme`). A clip's `duration` is its encoded file's length in seconds, to a tenth, as `ffprobe` reads it, not the storyboard's planned length. `scheme` (`light` or `dark`) is optional and new: an item without it is light, as every item was before. A light item keeps its old `id` and file names; its dark twin has the same `id` and file names with `-dark` at the end of the name (`live-sessions-dark.mp4`, `sessions-desk-dark.webp`, `live-sessions-dark-poster.webp`), so a reader that knows nothing of schemes sees the light set as before and the dark items as more items.
 
-The output goes to `~/development/lab-console-workspace/codeatc-website/public/media/demo` by default, or to `--out`; the repository never holds the media, except the Sessions page's poster in each scheme, copied to `docs/assets/demo-sessions-light.webp` and `demo-sessions-dark.webp` for the README. The browser is the Chromium headless shell under `~/.cache/ms-playwright`, or `--browser`. [scripts/demo-record/README.md](../../scripts/demo-record/README.md) lists the storyboard and the options.
+The output goes to `~/development/codeatc-workspace/codeatc-website/public/media/demo` by default, or to `--out`; the repository never holds the media, except the Sessions page's poster in each scheme, copied to `docs/assets/demo-sessions-light.webp` and `demo-sessions-dark.webp` for the README. The browser is the Chromium headless shell under `~/.cache/ms-playwright`, or `--browser`. [scripts/demo-record/README.md](../../scripts/demo-record/README.md) lists the storyboard and the options.
 
 ## Tests
 

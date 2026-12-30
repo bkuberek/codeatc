@@ -494,6 +494,7 @@ func (q *Queries) ReplaceNotificationCiphertext(ctx context.Context, table, id, 
 var messageNotices = map[string]string{
 	"restart_exhausted": "A standing role exhausted its restart budget",
 	"worker_ended":      "A worker ended without a stop request",
+	"worker_dialog":     "A worker waits on a dialog before its first prompt",
 }
 
 // AboutInbox reports whether the job's source is a message of the owner's inbox: a message, or a notice whose source

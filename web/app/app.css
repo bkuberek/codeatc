@@ -829,6 +829,22 @@ table.machine-rows tr.state-unreachable .machine-name .title-link { color: var(-
 .work-filters input[type=search], .work-filters select { min-height: 36px; padding: 4px 8px; border: 1px solid var(--field-line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); font: inherit; font-size: 14px; }
 .work-filters input[type=search] { flex: 1 1 14rem; min-width: 10rem; }
 .work-filters select { max-width: 14rem; }
+/* A multi-select (LabUI.multiSelect): a button naming the choice that opens a checklist below it; in the row on a phone. */
+.multi-select { position: relative; max-width: 14rem; }
+.multi-select > summary.multi-select-button { list-style: none; display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 8px; border: 1px solid var(--field-line); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); font-size: 14px; cursor: pointer; user-select: none; }
+.multi-select > summary.multi-select-button::-webkit-details-marker { display: none; }
+.multi-select-value { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.multi-select-caret { flex: none; width: 7px; height: 7px; margin: 0 2px 3px 4px; border-right: 1.5px solid var(--muted); border-bottom: 1.5px solid var(--muted); transform: rotate(45deg); transition: transform .15s; }
+.multi-select[open] .multi-select-caret { transform: translate(0, 3px) rotate(225deg); }
+.multi-select-active > summary.multi-select-button { border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--accent-line); }
+.multi-select > summary.multi-select-button:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 2px; }
+.multi-select-pop { position: absolute; z-index: 40; top: calc(100% + 4px); left: 0; min-width: 100%; width: max-content; max-width: min(20rem, calc(100vw - 32px)); max-height: min(60vh, 22rem); overflow: auto; padding: 6px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); box-shadow: var(--pop-shadow); }
+.multi-select-pop.multi-select-end { left: auto; right: 0; }
+.multi-select-actions { display: flex; gap: 6px; padding: 2px 2px 6px; border-bottom: 1px solid var(--line); margin-bottom: 4px; }
+.multi-select-list { list-style: none; margin: 0; padding: 0; }
+.multi-select-option { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 2px 6px; border-radius: var(--radius-xs); font-size: 14px; cursor: pointer; }
+.multi-select-option:hover { background: var(--panel-2); }
+.multi-select-option input { flex: none; width: 18px; height: 18px; min-height: 0; margin: 0; accent-color: var(--accent-line); }
 .work-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; color: var(--ink); }
 .work-check input { width: 18px; height: 18px; min-height: 0; }
 .work-ready { border: 1px solid var(--line); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; }
@@ -921,6 +937,12 @@ dialog.modal.work-sheet { width: min(40rem, calc(100vw - 24px)); margin: 0 0 0 a
   .work-board { grid-auto-columns: calc(100% - 28px); scroll-snap-type: x mandatory; }
   .work-col { scroll-snap-align: start; }
   .work-filters select, .work-filters input[type=search] { flex: 1 1 100%; max-width: none; }
+  .work-filters .multi-select { flex: 1 1 calc(50% - 4px); max-width: none; }
+  .multi-select > summary.multi-select-button { min-height: 44px; }
+  .multi-select[open] { flex-basis: 100%; }
+  .multi-select-pop { position: static; width: auto; max-width: none; max-height: none; margin-top: 4px; box-shadow: none; }
+  .multi-select-option { min-height: 44px; }
+  .multi-select-actions .btn { min-height: 44px; flex: 1 1 0; }
   dialog.modal.work-sheet { width: 100%; height: auto; max-height: calc(100dvh - var(--safe-top) - 12px); margin: auto 0 0; border-radius: 20px 20px 0 0; }
   .work-owner-list li { flex-wrap: wrap; }
   dialog.modal.work-answer-sheet { width: 100%; max-height: calc(100dvh - var(--safe-top) - 12px); margin: auto 0 0; border-radius: 20px 20px 0 0; }

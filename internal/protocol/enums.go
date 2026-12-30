@@ -40,6 +40,9 @@ const (
 const (
 	StateReasonAwaitingPermission = "awaiting_permission"
 	StateReasonAwaitingInput      = "awaiting_input"
+	// StateReasonAwaitingDialog is a dialog Claude Code shows before its first prompt: folder trust, theme, login or an API
+	// key (terminal.md, "First-run dialogs"). Nothing is typed at it but an answer.
+	StateReasonAwaitingDialog = "awaiting_dialog"
 )
 
 // Why a session ended (data-model.md, sessions.end_reason).
