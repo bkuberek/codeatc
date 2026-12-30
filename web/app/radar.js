@@ -890,9 +890,38 @@
     return rows;
   }
 
-  // detailsLabel is the name of the Details control: with the number of rows of Needs attention while the panel is hidden.
-  function detailsLabel(n) {
-    return 'Details' + (n > 0 ? ', ' + n + (n === 1 ? ' needs' : ' need') + ' your attention' : '');
+  // attentionLabel is the name of the attention control: the number of rows of Needs attention.
+  function attentionLabel(n) {
+    return n + (n === 1 ? ' needs' : ' need') + ' your attention';
+  }
+
+  // stayingPlaces says which nodes of a wanted order keep their place: places[i] is the current index of the i-th wanted
+  // node (-1 for a new one), and the nodes that stay are a longest run whose current indices rise, so the fewest move.
+  function stayingPlaces(places) {
+    var tails = [], prev = new Array(places.length), stay = places.map(function () { return false; });
+    places.forEach(function (p, i) {
+      if (p < 0) return;
+      var lo = 0, hi = tails.length;
+      while (lo < hi) { var mid = (lo + hi) >> 1; if (places[tails[mid]] < p) lo = mid + 1; else hi = mid; }
+      prev[i] = lo > 0 ? tails[lo - 1] : -1;
+      tails[lo] = i;
+    });
+    for (var i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) stay[i] = true;
+    return stay;
+  }
+
+  // placeChildren makes parent's children the nodes of want, in order: the children not wanted are removed first, and
+  // only the nodes whose place changed are moved, so a kept node that did not move keeps its focus and a press on it.
+  function placeChildren(parent, want) {
+    var wanted = new Set(want);
+    Array.prototype.slice.call(parent.children).forEach(function (c) { if (!wanted.has(c)) c.remove(); });
+    var at = new Map();
+    Array.prototype.forEach.call(parent.children, function (c, i) { at.set(c, i); });
+    var stay = stayingPlaces(want.map(function (n) { return at.has(n) ? at.get(n) : -1; }));
+    for (var i = want.length - 1, next = null; i >= 0; i--) {
+      if (!stay[i]) parent.insertBefore(want[i], next);
+      next = want[i];
+    }
   }
 
   // ATTENTION_CAP is the most rows Needs attention lists (the owner's first, then the blips').
@@ -1000,21 +1029,61 @@
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
-    // Details names what waits for the owner while the panel is hidden: the badge and the name change in place, so the
-    // control keeps its nodes (a press on it across an update still clicks).
+    // The attention control, beside Details, says how many rows of Needs attention wait while the section is not on
+    // screen: the panel hidden, or its rows scrolled away or below the phone's tab bar. It is built once and changes its
+    // text, hidden and labels in place, so a press on it across an update still clicks. Details stays a plain toggle.
     var attentionTotal = 0;
-    var detailsBadge = h('span', { class: 'radar-filter-count radar-details-count', 'aria-hidden': 'true', hidden: true });
+    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true' });
+    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', hidden: true, 'aria-label': 'Needs attention', title: 'Needs attention',
+      onclick: showAttention }, attentionCount);
+    // attentionSeen holds the rows of Needs attention that are on screen: at least 90 % of the 44 px row in the viewport,
+    // above the tab bar, and inside the panel's scroll box. Without IntersectionObserver the rows count as on screen
+    // whenever the panel shows.
+    var attentionSeen = new Set(), attentionWatched = new Set(), attentionIO = null, attentionMargin = -1;
+    function attentionOnScreen() { return !attentionIO || attentionSeen.size > 0; }
+    function watchAttention() {
+      if (!root.IntersectionObserver) return;
+      var bar = root.document.querySelector('.tabbar'), bottom = 0;
+      if (bar && !isFull()) {
+        var r = bar.getBoundingClientRect(), cs = root.getComputedStyle(bar);
+        if (r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden') bottom = Math.max(0, Math.ceil(root.innerHeight - r.top));
+      }
+      if (!attentionIO || bottom !== attentionMargin) {
+        if (attentionIO) attentionIO.disconnect();
+        attentionMargin = bottom; attentionSeen.clear(); attentionWatched.clear();
+        attentionIO = new root.IntersectionObserver(function (entries) {
+          entries.forEach(function (e) { if (e.isIntersecting && e.intersectionRatio >= 0.9) attentionSeen.add(e.target); else attentionSeen.delete(e.target); });
+          syncDetails();
+        }, { rootMargin: '0px 0px -' + bottom + 'px 0px', threshold: [0, 0.9, 1] });
+      }
+      var rows = new Set(Array.prototype.filter.call(attention.children, function (c) { return c.classList.contains('radar-attention-item'); }));
+      attentionWatched.forEach(function (row) { if (!rows.has(row)) { attentionIO.unobserve(row); attentionWatched.delete(row); attentionSeen.delete(row); } });
+      rows.forEach(function (row) { if (!attentionWatched.has(row)) { attentionIO.observe(row); attentionWatched.add(row); } });
+    }
     function syncDetails() {
-      var n = panelVisible ? 0 : attentionTotal;
-      setCount(detailsBadge, n); detailsBadge.hidden = !n;
-      var label = detailsLabel(n);
-      if (drawerButton.getAttribute('aria-label') !== label) { drawerButton.setAttribute('aria-label', label); drawerButton.title = label; }
+      var n = panelVisible && attentionOnScreen() ? 0 : attentionTotal;
+      setCount(attentionCount, n); attentionButton.hidden = !n;
+      var label = n ? attentionLabel(n) : 'Needs attention';
+      if (attentionButton.getAttribute('aria-label') !== label) { attentionButton.setAttribute('aria-label', label); attentionButton.title = label; }
+    }
+    // showAttention opens the panel if it is hidden, brings the first row of Needs attention to the middle of its
+    // scroll boxes and the window, and moves the focus to it.
+    function showAttention() {
+      if (!panelVisible) {
+        forcedPanel = false;
+        panelVisible = true; display.panel = true; persistDisplay();
+        syncPanel(); resize(); redraw();
+      }
+      var first = attention.querySelector('.radar-attention-item');
+      var target = first && first.matches('a, button') ? first : first && first.querySelector('button, a');
+      (first || attention).scrollIntoView({ block: 'center', inline: 'nearest' });
+      if (target) target.focus({ preventScroll: true });
     }
     var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'data-focus-key': 'radar-details', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
       forcedPanel = false;
       panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
       syncPanel(); resize(); redraw();
-    } }, controlIcon('panel'), detailsBadge);
+    } }, controlIcon('panel'));
     var forcedPanel = false;   // the composer opened a hidden panel, which closing it hides again
     // Message sessions: the broadcast composer, with the count of the chosen sessions as its badge.
     var messageButton = null, messageCount = null;
@@ -1048,7 +1117,7 @@
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(attentionButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
     // The list of a group ("A blip", Groups), beside its marker over the scope.
@@ -1287,6 +1356,7 @@
         return { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 };
       });
       pageTop = atTop;
+      watchAttention();
     }
     // orderBar puts the bar's groups in the order they show, which is the tab order: the readout, then the controls, except
     // on a rail, which has the controls above the readout. Only the controls' group moves; it keeps the focus it had.
@@ -2206,8 +2276,8 @@
       list.rows.forEach(function (b) { want.push(attentionRow(b)); keepBlip[b.id] = true; });
       if (list.more) { setCount(moreNote, list.more + ' more need attention; Items lists every one.'); want.push(moreNote); }
       if (!want.length) want.push(emptyNote);
-      want.forEach(function (n, i) { if (attention.children[i] !== n) attention.insertBefore(n, attention.children[i] || null); });
-      while (attention.children.length > want.length) attention.lastChild.remove();
+      placeChildren(attention, want);
+      watchAttention();
       Object.keys(ownerNodes).forEach(function (key) {
         if (keepOwner[key]) return;
         var n = ownerNodes[key]; delete ownerNodes[key];
@@ -2703,6 +2773,7 @@
         if (topRO) topRO.disconnect();
         if (topMO) topMO.disconnect();
         if (io) io.disconnect();
+        if (attentionIO) attentionIO.disconnect();
         root.document.removeEventListener('visibilitychange', onVisibility);
         if (reduce.removeEventListener) reduce.removeEventListener('change', onMotion);
         if (scheme && scheme.removeEventListener) scheme.removeEventListener('change', onScheme);
@@ -2716,7 +2787,7 @@
 
   var Radar = {
     itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
-    detailsLabel: detailsLabel, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
+    attentionLabel: attentionLabel, stayingPlaces: stayingPlaces, placeChildren: placeChildren, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,

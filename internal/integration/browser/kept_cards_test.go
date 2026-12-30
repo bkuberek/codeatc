@@ -187,3 +187,36 @@ func TestRadarKeepsUnchangedAttentionRows(t *testing.T) {
 	p.waitFor(`!document.querySelector('.radar-panel-sub').hidden && document.querySelector('.radar-panel-sub').textContent === 'Hands off' && document.querySelector('.radar-panel-title').firstChild === kept.title`)
 	p.read(`attScope.stop();attScope.node.remove(); 'ok'`)
 }
+
+// A row of Needs attention after a row that goes keeps its place in the page: the focus stays on it, and a press held on it
+// across the update still clicks (console-api.md, "Needs attention").
+func TestRadarAttentionRowKeepsFocusAndPressAcrossARemoval(t *testing.T) {
+	path := chromium(t)
+	w := newWorld(t)
+	cookie := w.signIn()
+	p := (&terminalWorld{world: w}).openTerminalPage(t, path, "desk", "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+	p.navigate(w.base + "/#/")
+	p.waitFor(`window.LabRadar`)
+	p.read(`(() => {
+   // The scope is fixed over the page, so the Sessions page loading under it never moves its rows.
+   window.focScope=LabRadar.scope({label:'Attention focus'});focScope.node.style.cssText='position:fixed;inset:0;z-index:1000;overflow:auto;background:#fff';document.body.appendChild(focScope.node);
+   window.focBlips=['one','two'].map(id=>({id,sector:'alpha',label:id,sub:'Sub '+id,title:'Task '+id,state:'idle',r:0.6,tone:'warn',
+     attention:'Waiting for input',attentionRank:0,attentionTone:'warn',card:()=>LabUtil.h('div',null,id)}));
+   focScope.setOwnerItems(LabRadar.inboxRows(2,1));focScope.update(focBlips,[{key:'alpha',name:'Alpha'}],'Two sessions');
+   window.focRows=()=>[...focScope.node.querySelectorAll('.radar-attention > *')];
+   window.focNames=()=>focRows().map(r=>r.getAttribute('data-owner')||r.getAttribute('data-blip'));
+   const panel=focScope.node.querySelector('.radar-panel');if(panel.hidden)focScope.node.querySelector('.radar-panel-toggle').click();
+   return 'ok';
+ })()`)
+	p.waitFor(`focNames().join() === 'inbox,approvals,one,two' && !focScope.node.querySelector('.radar-panel').hidden`)
+	// The Inbox row goes while the focus is on the last row: the row stays the same node, in the page, with the focus.
+	p.read(`window.focTwo = focRows()[3]; focTwo.focus(); focScope.setOwnerItems(LabRadar.inboxRows(0,1)); 'ok'`)
+	if got := p.read(`String(focNames().join() === 'approvals,one,two' && focRows()[2] === focTwo && document.activeElement === focTwo)`); got != "true" {
+		t.Fatalf("removing the Inbox row moved the focus off the row after it: %s", p.read(`focNames().join() + ' ' + (document.activeElement && (document.activeElement.getAttribute('data-blip') || document.activeElement.tagName))`))
+	}
+	// A press held on the same row while the Approvals row goes and an Inbox row of the same height comes in its place still
+	// clicks (the row does not move on the screen, so only taking it out of the page could drop the click): it selects its blip.
+	p.pressAcross(`.radar-attention-item[data-blip="two"]`, `focScope.setOwnerItems(LabRadar.inboxRows(1,0))`)
+	p.waitFor(`focNames().join() === 'inbox,one,two' && focRows()[2] === focTwo && focTwo.getAttribute('aria-pressed') === 'true'`)
+	p.read(`focScope.stop();focScope.node.remove(); 'ok'`)
+}

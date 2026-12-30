@@ -544,7 +544,9 @@
           onclick: function () { opts.state = opts.state === st ? '' : st; persist(); draw(); },
         }, UI.stateBadge(st), ' ' + counts[st]));
       });
-      if (view === 'radar' && loaded && !failure) { drawRadar(); restore(); return; }
+      var radarShown = view === 'radar' && loaded && !failure;
+      if (cfg.onRadar) cfg.onRadar(radarShown);
+      if (radarShown) { drawRadar(); restore(); return; }
       if (radar) { closeComposer(); radar.suspend(); radar.hideControls(); }
       U.clear(list);
       if (failure) { list.appendChild(UI.errorBox(failure)); restore(); return; }
@@ -772,7 +774,9 @@
     var ctx = { machines: [], projects: [], projectsById: {} };
     var notices = h('div', { class: 'session-notices' });
     var broadcastButton = h('button', { class: 'btn', type: 'button', text: 'Broadcast', 'aria-pressed': 'false', onclick: function () { sessionsList.broadcast(broadcastButton); } });
-    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); } });
+    // The view has the class sessions-radar while the radar is in the list: the banners are then Needs attention's owner rows.
+    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); },
+      onRadar: function (shown) { host.classList.toggle('sessions-radar', shown); } });
     host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
       h('div', { class: 'page-head-actions' }, sessionsList.viewControls,
         broadcastButton,
@@ -794,7 +798,7 @@
     }
     loadNotices();
     var stopNotices = Live.watch({ types: ['message.', 'approval.'], every: 30000 }, loadNotices);
-    return function () { sessionsList.stop(); stopNotices(); };
+    return function () { sessionsList.stop(); stopNotices(); host.classList.remove('sessions-radar'); };
   }
 
   // --- one session ---

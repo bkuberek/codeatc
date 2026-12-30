@@ -63,12 +63,12 @@ func (p *terminalPage) number(expr string) int {
 	return int(n + 0.5)
 }
 
-// above puts a block of the height in the page above the radar (where a banner or a page head would be), before the banners'
-// place so that the banners stay hidden (they hide only next to the radar), and answers it as removable: its ID says which.
+// above puts a block of the height in the page above the radar (where a banner or a page head would be) and answers it as
+// removable: its ID says which.
 func (p *terminalPage) above(id string, height int) {
 	p.t.Helper()
 	p.read(fmt.Sprintf(`(() => { const block = document.createElement('div'); block.id = %q; block.style.height = '%dpx';
-        const above = document.querySelector('.session-notices') || document.querySelector('.session-list'); above.parentNode.insertBefore(block, above); return ''; })()`, id, height))
+        const list = document.querySelector('.session-list'); list.parentNode.insertBefore(block, list); return ''; })()`, id, height))
 }
 
 func (p *terminalPage) removeAbove(id string) {

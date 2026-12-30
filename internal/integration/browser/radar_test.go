@@ -328,10 +328,12 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					// The readout counts the sessions by state, in its order; a count spotlights its state.
 					driver.checkReadout([]string{"warn:1", "ok:3", "info:1", "idle:2", "done:1"}, "warn", "harbor-worker-3", "#ffb547", "harbor-worker-2", size.name == "desk", 4.5)
 				}
-				if size.name == "phone" {
-					// The head stays at the top of the panel while it scrolls.
-					read(`(() => { const p = document.querySelector('.radar-panel'); window.__panelScrolls = p.scrollHeight > p.clientHeight + 40; if (window.__panelScrolls) p.scrollTop = 200; return ''; })()`)
-					waitFor(`!window.__panelScrolls || (() => { const p = document.querySelector('.radar-panel'); return p.scrollTop > 0 && Math.abs(p.querySelector('.radar-panel-head').getBoundingClientRect().top - (p.getBoundingClientRect().top + p.clientTop)) <= 1; })()`)
+				if size.name == "desk" {
+					// The head stays at the top of the panel while it scrolls: at 1440x900 the panel beside the square scrolls.
+					if scrolls := read(`(() => { const p = document.querySelector('.radar-panel'); window.__panelScrolls = p.scrollHeight > p.clientHeight + 40; if (window.__panelScrolls) p.scrollTop = 200; return String(window.__panelScrolls); })()`); scrolls != "true" {
+						t.Fatal("the panel at 1440x900 does not scroll, so its head's stickiness is not tested")
+					}
+					waitFor(`(() => { const p = document.querySelector('.radar-panel'); return p.scrollTop > 0 && Math.abs(p.querySelector('.radar-panel-head').getBoundingClientRect().top - (p.getBoundingClientRect().top + p.clientTop)) <= 1; })()`)
 					read(`document.querySelector('.radar-panel').scrollTop = 0, ''`)
 				}
 				if size.name == "wide" || size.name == "desk" || size.name == "phone" {
@@ -358,7 +360,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					// and no update come between, and scrolling alone prompts nothing.
 					const side = `document.querySelector('.radar-scope').getBoundingClientRect().width`
 					fit := read(`String(` + side + `)`)
-					read(`(() => { const block = document.createElement('div'); block.id = 'refit-block'; block.style.height = '120px'; const above = document.querySelector('.session-notices'); above.parentNode.insertBefore(block, above); return ''; })()`)
+					read(`(() => { const block = document.createElement('div'); block.id = 'refit-block'; block.style.height = '120px'; const list = document.querySelector('.session-list'); list.parentNode.insertBefore(block, list); return ''; })()`)
 					waitFor(`Math.abs(` + side + ` - (` + fit + ` - 120)) < 1.5`)
 					waitFor(radarRuleHolds("sessions"))
 					read(`document.getElementById('refit-block').remove(); ''`)
@@ -764,7 +766,8 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 
 // checkNeedsAttention checks the Sessions radar's Needs attention: the owner's rows first, as the console counts them, then the one
 // session that waits for input, which keeps its row (and the owner's rows theirs) while its state changes; the banners the owner's
-// rows take the place of show only in List view; and Details says how many rows wait while the panel is hidden. The panel is shown.
+// rows take the place of show only in List view; and the attention control says how many rows wait while they are off screen. The
+// panel is shown.
 func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	t, read, waitFor := d.t, d.read, d.waitFor
 	t.Helper()
@@ -803,23 +806,28 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	if got := read(`(document.querySelector('a[href="#/inbox"] .nav-badge') || {textContent: ''}).textContent`); got != read(`window.__navBadge`) {
 		t.Errorf("the navigation's Inbox badge changed from %q to %q", read(`window.__navBadge`), got)
 	}
-	// Details names the rows of Needs attention while the panel is hidden, in place, and shows nothing with the panel shown.
-	waitFor(`document.querySelector('.radar-panel-toggle .radar-details-count').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
-	read(`window.__details = document.querySelector('.radar-panel-toggle'), window.__detailsBadge = document.querySelector('.radar-panel-toggle .radar-details-count'), __browserClick(window.__details), ''`)
-	waitFor(`(() => { const n = document.querySelectorAll('.radar-attention > *').length, b = window.__detailsBadge, label = LabRadar.detailsLabel(n);
-		return document.querySelector('.radar-panel').hidden && !b.hidden && b.textContent === String(n) && window.__details.getAttribute('aria-label') === label && window.__details.title === label && b.getBoundingClientRect().width > 0; })()`)
+	// The attention control beside Details names the rows of Needs attention while they are off screen, in place; Details stays
+	// "Details". With the first row on screen it is hidden.
+	read(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'}), ''`)
+	waitFor(`document.querySelector('.radar-attention-toggle').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
+	read(`window.__details = document.querySelector('.radar-panel-toggle'), window.__attn = document.querySelector('.radar-attention-toggle'), window.__attnCount = window.__attn.firstChild, __browserClick(window.__details), ''`)
+	waitFor(`(() => { const n = document.querySelectorAll('.radar-attention > *').length, b = window.__attn, label = LabRadar.attentionLabel(n);
+		return document.querySelector('.radar-panel').hidden && !b.hidden && b.textContent === String(n) && b.getAttribute('aria-label') === label && b.title === label && b.getBoundingClientRect().width > 0 &&
+			window.__details.getAttribute('aria-label') === 'Details' && window.__details.getAttribute('aria-expanded') === 'false'; })()`)
 	// A hidden panel takes no room in any layout: it does not display and has no height, and a Below frame holds only the bar and the square.
 	waitFor(`(() => { const p = document.querySelector('.radar-panel'), f = document.querySelector('.radar-frame'), s = document.querySelector('.radar-stage');
 		if (!p.hidden || getComputedStyle(p).display !== 'none' || p.getBoundingClientRect().height !== 0) return false;
 		return !f.classList.contains('radar-below') || Math.abs(f.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom) <= 1; })()`)
-	// A change of the inbox's count updates it in place: the control and its badge are the same nodes.
-	read(`window.__before = window.__detailsBadge.textContent, ''`)
+	// A change of the inbox's count updates it in place: the control and its count are the same nodes.
+	read(`window.__before = window.__attn.textContent, ''`)
 	setState(store.StateIdle)
-	waitFor(`document.querySelector('.radar-panel-toggle') === window.__details && document.querySelector('.radar-panel-toggle .radar-details-count') === window.__detailsBadge && window.__detailsBadge.textContent === String(document.querySelectorAll('.radar-attention > *').length) && window.__detailsBadge.textContent !== window.__before`)
+	waitFor(`document.querySelector('.radar-attention-toggle') === window.__attn && window.__attn.firstChild === window.__attnCount && window.__attn.textContent === String(document.querySelectorAll('.radar-attention > *').length) && window.__attn.textContent !== window.__before`)
 	setState(store.StateWaitingForInput)
-	waitFor(`window.__detailsBadge.textContent === window.__before && document.querySelector('.radar-panel-toggle') === window.__details`)
-	read(`__browserClick(window.__details), ''`)
-	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__detailsBadge.hidden && window.__details.getAttribute('aria-label') === 'Details'`)
+	waitFor(`window.__attn.textContent === window.__before && document.querySelector('.radar-attention-toggle') === window.__attn && document.querySelector('.radar-panel-toggle') === window.__details`)
+	// Pressing it shows the panel and its first row, with the focus there, and goes.
+	read(`__browserClick(window.__attn), ''`)
+	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__attn.hidden && window.__details.getAttribute('aria-label') === 'Details' &&
+		window.__details.getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('.radar-attention > .radar-attention-item')`)
 	// A request the owner has not answered adds to the inbox's count: the Inbox row keeps its node and its text node and says so.
 	read(`window.__inbox = document.querySelector('.radar-attention-owner[data-owner=inbox]'), window.__inboxName = window.__inbox.querySelector('.radar-attention-name'), window.__inboxText = window.__inboxName.textContent, ''`)
 	live, err := w.st.ListSessions(t.Context(), store.SessionFilter{Live: true})

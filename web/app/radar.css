@@ -21,7 +21,7 @@
 .radar-layout { display: block; }
 .radar { margin: 0; width: 100%; }
 /* The Sessions page's banners (the messages and launches that wait) are Needs attention's owner rows while the radar shows. */
-.session-notices:has(+ .session-list.as-radar .radar) { display: none; }
+.view.sessions-radar .session-notices { display: none; }
 /* A height-sized scope on the left; the panel uses the rest of the desk. */
 .work-as-radar .work-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
 .work-as-radar .work-head .work-tracker { flex: 1; margin: 0; }
@@ -119,7 +119,8 @@
   .radar-hud-item { gap: 5px; padding: 0 7px 0 6px; }
 }
 
-/* The controls: one group, Filters, Message sessions (Sessions Radar), Details and Full screen. */
+/* The controls: one group, Filters, Message sessions (Sessions Radar), the attention count (while Needs attention is off
+   screen), Details and Full screen. */
 .radar-actions {
   display: flex; flex: none; box-sizing: border-box; padding: 3px; gap: 2px;
   background: rgba(10, 17, 31, .8); border: 1px solid var(--stage-line); border-radius: 12px;
@@ -136,6 +137,11 @@
 .radar-actions svg { width: 18px; height: 18px; }
 .radar-filter-count { position: absolute; top: 1px; right: 1px; font-size: 10px; line-height: 14px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
+.radar-actions .radar-attention-toggle { background: #3a2a0d; color: var(--beacon-400); }
+.radar-actions .radar-attention-toggle:hover { background: #4a3611; color: var(--beacon-400); }
+/* Hidden, it keeps its place, so no other control or the readout moves when it shows. */
+.radar-actions .radar-attention-toggle[hidden] { display: grid; visibility: hidden; }
+.radar-attention-count { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 @media (pointer: coarse) {
   .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
   .radar-hud-item { min-height: 36px; }
