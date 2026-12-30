@@ -9,7 +9,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const U = require('./util.js');
 
-const sheets = [path.join(__dirname, '../usage/usage.css'), path.join(__dirname, 'app.css')].map((f) => fs.readFileSync(f, 'utf8'));
+// usage.css, app.css, then radar.css: the radar's own rules, which the display toggles' test reads.
+const sheets = [path.join(__dirname, '../usage/usage.css'), path.join(__dirname, 'app.css'), path.join(__dirname, 'radar.css')].map((f) => fs.readFileSync(f, 'utf8'));
 
 // rootBlocks returns the declarations of the :root rules of a sheet: those outside any @media, and those inside the dark
 // scheme's @media.
@@ -132,6 +133,8 @@ test('a badge, a chip, a banner and the tab bar keep their text at 4.5:1 on thei
     check(theme, 'an active chip', tok(theme, 'ink'), mix(tok(theme, 'accent'), 0.14, panel), 4.5);
     check(theme, 'a banner', tok(theme, 'ink'), mix(tok(theme, 'warn'), 0.15, panel), 4.5);
     check(theme, 'the active tab', tok(theme, 'accent-ink'), mix(tok(theme, 'accent'), 0.22, tok(theme, 'bar')), 4.5);
+    check(theme, 'an owner row of Needs attention', tok(theme, 'ink'), mix(tok(theme, 'warn'), 0.08, panel), 4.5);
+    check(theme, 'an owner row of Needs attention under the pointer', tok(theme, 'ink'), mix(tok(theme, 'warn'), 0.15, panel), 4.5);
     check(theme, 'a selected row', tok(theme, 'ink'), mix(tok(theme, 'accent'), 0.14, panel), 4.5);
   }
 });
@@ -213,7 +216,7 @@ test.after(() => {
 
 
 test('radar display toggles distinguish on and off with readable text and borders in both themes', () => {
-  const css = sheets[1];
+  const css = sheets[2];
   const overlay = css.match(/\.radar-toolbar-controls \{[^}]*background: rgba\(([^)]+)\)/)[1].split(',').map(Number);
   const night = mix(rgbToHex(overlay.slice(0, 3)), overlay[3], '#0d1a2b');
   const states = {};

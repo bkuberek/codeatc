@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -157,40 +158,43 @@ func (h *Handler) launchEnvironment(ctx context.Context, item protocol.LaunchIte
 // envBinary is where `env` is on every machine atcd runs on.
 const envBinary = "/usr/bin/env"
 
-// maxPromptArgument is the longest prompt that goes as an argument: a tmux client command has to fit one message
-// to the server, about 16 KiB (terminal.md, "Launch command").
-const maxPromptArgument = 8 << 10
-
 // permissionFlags maps a launch's permission mode to the provider's flags (terminal.md, "Launch command").
 //
 // Codex 0.177.3 has no --full-auto: its `codex --help` lists --sandbox and --ask-for-approval, and the
 // mode that flag stood for, low-friction sandboxed automatic execution, is those two options set to
-// workspace-write and on-request.
+// workspace-write and never.
 var permissionFlags = map[string]map[string][]string{
 	protocol.ProviderClaude: {
 		"default":           nil,
+		"auto":              {"--permission-mode", "auto"},
+		"manual":            {"--permission-mode", "manual"},
+		"dontAsk":           {"--permission-mode", "dontAsk"},
 		"acceptEdits":       {"--permission-mode", "acceptEdits"},
 		"plan":              {"--permission-mode", "plan"},
 		"bypassPermissions": {"--permission-mode", "bypassPermissions"},
 	},
 	protocol.ProviderCodex: {
-		"default":   nil,
-		"full_auto": {"--sandbox", "workspace-write", "--ask-for-approval", "never"},
-		"bypass":    {"--dangerously-bypass-approvals-and-sandbox"},
+		"approve_for_me": {"--approve-for-me"},
+		"default":        nil,
+		"full_auto":      {"--sandbox", "workspace-write", "--ask-for-approval", "never"},
+		"bypass":         {"--dangerously-bypass-approvals-and-sandbox"},
 	},
 }
 
 // readOnlyFlags are the Codex permission flags of a launch in a folder the session may not write (folders.md, "Who
-// writes"): the sandbox reads everything and writes nothing. full_auto keeps its approval policy; default gains the
-// read-only sandbox; bypass has no sandbox to narrow, and the rule is the opening prompt's.
+// writes"): the sandbox reads everything and writes nothing. A mode that narrows (protocol.CodexNarrowsToReadOnly)
+// takes --sandbox read-only in place of its sandbox and keeps its approval policy, and default gains it; any other
+// keeps its flags, and the rule is the opening prompt's.
 func readOnlyFlags(mode string, flags []string) []string {
-	switch mode {
-	case "full_auto":
-		return []string{"--sandbox", "read-only", "--ask-for-approval", "never"}
-	case "default":
-		return []string{"--sandbox", "read-only"}
+	if !protocol.CodexNarrowsToReadOnly(mode) {
+		return flags
 	}
-	return flags
+	if i := slices.Index(flags, "--sandbox"); i >= 0 && i+1 < len(flags) {
+		narrowed := slices.Clone(flags)
+		narrowed[i+1] = "read-only"
+		return narrowed
+	}
+	return append([]string{"--sandbox", "read-only"}, flags...)
 }
 
 // claudeName is the name Claude Code shows for the session, and Remote Control uses: the name the launch gives, else
@@ -235,6 +239,10 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 		return nil, err
 	}
 	flags, ok := permissionFlags[item.Provider][item.PermissionMode]
+	if item.Provider == protocol.ProviderCodex && strings.Contains(item.PermissionMode, ":") && protocol.ValidPermissionMode(item.Provider, item.PermissionMode) {
+		sandbox, approval, _ := strings.Cut(item.PermissionMode, ":")
+		flags, ok = []string{"--sandbox", sandbox, "--ask-for-approval", approval}, true
+	}
 	if !ok {
 		return nil, fmt.Errorf("permission mode %q is not allowed for %s", item.PermissionMode, item.Provider)
 	}
@@ -310,10 +318,9 @@ func paneCommand(vars *variables, cli string, args []string) []string {
 	return append(command, args...)
 }
 
-// promptFile writes a prompt that is too long for an argument to ~/.local/state/atcd/launch/<launch_id>/prompt.md
-// (mode 0600), and returns the argument that points to it.
+// promptArgument keeps every nonempty brief in a private file, off process command lines.
 func (h *Handler) promptArgument(launchID, prompt string) (string, error) {
-	if len(prompt) <= maxPromptArgument {
+	if prompt == "" {
 		return prompt, nil
 	}
 	dir := filepath.Join(h.host.Paths().Dir, "launch", launchID)

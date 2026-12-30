@@ -10,22 +10,28 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // The runtime settings: rows of console_settings that the owner changes with no restart (data-model.md,
 // "Settings").
 const (
+	SettingDefaultWorktreeRoot       = "default_worktree_root"
 	SettingTimeZone                  = "time_zone"
 	SettingDefaultWorkerCap          = "default_worker_cap"
 	SettingDefaultCoordinatorMachine = "default_coordinator_machine"
 	SettingNewMachinesRunWorkers     = "new_machines_run_workers"
 	SettingMemoryFloorBytes          = "memory_floor_bytes"
+	// SettingUnreadBadge shows the inbox's unread count on the tab and the app icon (notifications.md, "The unread
+	// count outside the page").
+	SettingUnreadBadge = "unread_badge"
 )
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
-	SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine,
+	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
+	SettingDefaultCoordinatorMachine, SettingUnreadBadge,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -48,6 +54,7 @@ var ErrNoTimeZone = errors.New("the time zone is not settled")
 
 // Settings are the runtime settings as they are now: the stored value of each, or its default.
 type Settings struct {
+	DefaultWorktreeRoot string
 	// TimeZone is the IANA display zone, also used by wall-clock schedules and retention timing. Empty only before the console
 	// settles it at start.
 	TimeZone string
@@ -61,12 +68,15 @@ type Settings struct {
 	NewMachinesRunWorkers bool
 	// MemoryFloorBytes is the free memory below which a machine takes no new worker.
 	MemoryFloorBytes int64
+	// UnreadBadge shows the inbox's unread count in the tab's title, on the favicon and on the app's icon, and puts it
+	// in Web Push payloads.
+	UnreadBadge bool
 }
 
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes}
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -304,7 +314,7 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 		}
 		// The default coordinator machine's own checkout paths give the projects' layout, which every machine's
 		// registry holds (data-model.md, "Checkout paths").
-		if slices.Contains(changed, SettingDefaultCoordinatorMachine) {
+		if slices.Contains(changed, SettingDefaultCoordinatorMachine) || slices.Contains(changed, SettingDefaultWorktreeRoot) {
 			if err := tx.bumpAllDesiredRevs(ctx); err != nil {
 				return err
 			}
@@ -352,6 +362,20 @@ func (s *Store) storeSettings(apply func(*Settings), set map[string]bool) {
 // settingChecks are the checks of a new value that read the database, inside the change's transaction.
 func (q *Queries) settingChecks(ctx context.Context, key string, v any) error {
 	switch key {
+	case SettingDefaultWorktreeRoot:
+		// The default applies on every machine without an override, so each of them checks it (terminal.md,
+		// "Worktrees").
+		machines, err := q.ListMachines(ctx, false)
+		if err != nil {
+			return err
+		}
+		for _, machine := range machines {
+			if machine.WorktreeRoot == nil {
+				if err := q.validMachineWorktreeRoot(ctx, machine, v.(string), SettingDefaultWorktreeRoot); err != nil {
+					return err
+				}
+			}
+		}
 	case SettingDefaultCoordinatorMachine:
 		var live bool
 		err := q.db.QueryRow(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE id = $1 AND revoked_at IS NULL)", v).Scan(&live)
@@ -515,6 +539,11 @@ func validateSetting(key string, v any) error {
 		return nil
 	}
 	switch key {
+	case SettingDefaultWorktreeRoot:
+		root, ok := v.(string)
+		if !ok || protocol.ValidateWorktreeRoot(root) != nil {
+			return invalid("default_worktree_root is a clean absolute or home-relative directory")
+		}
 	case SettingTimeZone:
 		zone, ok := v.(string)
 		if !ok {
@@ -531,7 +560,7 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxMemoryFloorBytes {
 			return invalid("%s is an integer from 0 to %d", key, MaxMemoryFloorBytes)
 		}
-	case SettingNewMachinesRunWorkers:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
 		}
@@ -551,7 +580,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 	var v any
 	var err error
 	switch key {
-	case SettingTimeZone, SettingDefaultCoordinatorMachine:
+	case SettingTimeZone, SettingDefaultCoordinatorMachine, SettingDefaultWorktreeRoot:
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
@@ -563,7 +592,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingNewMachinesRunWorkers:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -578,6 +607,11 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 func applySetting(s *Settings, key string, v any, local bool) {
 	def := DefaultSettings(local)
 	switch key {
+	case SettingDefaultWorktreeRoot:
+		s.DefaultWorktreeRoot = def.DefaultWorktreeRoot
+		if v != nil {
+			s.DefaultWorktreeRoot = v.(string)
+		}
 	case SettingTimeZone:
 		if v != nil {
 			s.TimeZone = v.(string)
@@ -596,6 +630,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.NewMachinesRunWorkers = def.NewMachinesRunWorkers
 		if v != nil {
 			s.NewMachinesRunWorkers = v.(bool)
+		}
+	case SettingUnreadBadge:
+		s.UnreadBadge = def.UnreadBadge
+		if v != nil {
+			s.UnreadBadge = v.(bool)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""

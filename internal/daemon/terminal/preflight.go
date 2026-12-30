@@ -28,6 +28,22 @@ func (h *Handler) resolveAddDirs(item protocol.LaunchItem) ([]string, *failure) 
 		if failed != nil {
 			return nil, failed
 		}
+		if len(item.AddDirRoots) > 0 {
+			held := false
+			for _, root := range item.AddDirRoots {
+				if !protocol.Holds(root, dir) {
+					continue
+				}
+				realRoot, err := filepath.EvalSymlinks(root)
+				if err == nil && protocol.Holds(realRoot, resolved) {
+					held = true
+					break
+				}
+			}
+			if !held {
+				return nil, fail(protocol.LaunchAddDirRefused, "extra directory resolves outside the project roots")
+			}
+		}
 		out = append(out, resolved)
 	}
 	return out, nil
@@ -41,7 +57,7 @@ func (h *Handler) resolveAddDirs(item protocol.LaunchItem) ([]string, *failure) 
 func (h *Handler) resolveFolders(item protocol.LaunchItem) (string, []string, []string, *failure) {
 	var workdir string
 	if item.Folder != nil {
-		resolved, failed := h.resolveDir(item.Folder.Path, "the folder "+item.Folder.Slug, protocol.RefusedFolderPlace)
+		resolved, failed := h.resolveDir(item.Folder.Path, "the folder "+item.Folder.Slug, h.refusedFolderPlace)
 		if failed != nil {
 			return "", nil, nil, failed
 		}
@@ -49,7 +65,7 @@ func (h *Handler) resolveFolders(item protocol.LaunchItem) (string, []string, []
 	}
 	var dirs, readOnly []string
 	for _, f := range item.Folders {
-		resolved, failed := h.resolveDir(f.Path, "the folder "+f.Slug, protocol.RefusedFolderPlace)
+		resolved, failed := h.resolveDir(f.Path, "the folder "+f.Slug, h.refusedFolderPlace)
 		if failed != nil {
 			return "", nil, nil, failed
 		}
@@ -122,4 +138,19 @@ func (h *Handler) checkConversation(item protocol.LaunchItem) *failure {
 			item.Provider, item.ResumeProviderSessionID, holder)
 	}
 	return nil
+}
+
+func (h *Handler) refusedFolderPlace(p, home string, fold bool) (string, bool) {
+	root := protocol.WorktreeRoot(home)
+	if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
+		if configured := provider.WorktreeRoot(); configured != "" {
+			root = configured
+		}
+	}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
+		if why, refused := protocol.RefusedFolderPlaceAtRoot(p, home, fold, resolved); refused {
+			return why, true
+		}
+	}
+	return protocol.RefusedFolderPlaceAtRoot(p, home, fold, root)
 }

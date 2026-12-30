@@ -257,6 +257,8 @@ table.rows tr.proj-stripe > td:first-child { box-shadow: inset 4px 0 0 var(--pro
 .color-custom { display: flex; align-items: center; gap: 10px; }
 .field .color-custom input { width: 9rem; font-family: var(--font-mono); }
 .field .color-custom input[aria-invalid="true"] { border-color: var(--bad); }
+.field .color-custom input.color-picker { width: 38px; height: 38px; padding: 2px; cursor: pointer; }
+@media (pointer: coarse) { .field .color-custom input.color-picker { width: 44px; height: 44px; } }
 .color-preview .proj-dot { width: 20px; height: 20px; }
 .color-fact { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); }
 
@@ -1001,81 +1003,16 @@ a.version:hover { color: var(--ink); }
   .nav a .nav-badge { position: absolute; top: 5px; right: 0; min-width: 16px; font-size: 10px; line-height: 14px; padding: 1px 4px; }
 }
 
-/* the radar (console-api.md, "The radar"): a Night screen in both themes, as terminals are, with the legend and the
-   card in the theme's colours. The canvas draws the scope; the options beside it are for keyboards and screen readers. */
+/* The page header's view toggles: List | Radar on Sessions, List | Columns | Radar on Work. The radar's own styles are in radar.css. */
 .view-toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); }
 .seg-btn { font: inherit; font-size: 14px; font-weight: 550; min-height: 36px; padding: 6px 14px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line-strong); }
 .seg-btn:hover { background: var(--panel-2); }
 .seg-btn.active { background: var(--accent); color: var(--on-accent); }
 .seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.session-list.as-radar .sort-control { display: none; }
-.radar-layout { display: block; }
-.radar { margin: 0; width: 100%; }
-.radar-frame { position: relative; width: 100%; display: grid; grid-template-columns: var(--radar-size, min(65vw, 800px)) minmax(22rem, 1fr); gap: 16px; align-items: start; }
-.radar-frame .radar-scope { width: var(--radar-size, 100%); }
-.radar-full { position: absolute; top: 10px; right: 10px; z-index: 3; display: grid; place-items: center; width: 34px; height: 34px; padding: 0; border-radius: 8px; border: 1px solid #26344f; background: rgba(7, 11, 20, .72); color: #c9d3e6; cursor: pointer; }
-.radar-full:hover { color: #fff; border-color: #3a4b6c; }
-.radar-full:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.radar-full svg { width: 18px; height: 18px; }
-/* Full screen: the frame fills the screen (the Fullscreen API), or covers the window where only video may go full
-   screen; the scope is the largest square that fits. */
-.radar-frame.radar-max { position: fixed; inset: 0; z-index: 1000; width: auto; margin: 0; display: grid; grid-template-columns: var(--radar-size) minmax(22rem, 1fr); gap: 16px; align-content: start; background: var(--night); padding: 12px; color: #e8edf7; }
-.radar-frame.radar-max .radar-scope { width: var(--radar-size); border: 0; }
-.radar-frame.radar-max .radar-scope:focus-visible { box-shadow: none; }
-html.radar-maxed, html.radar-maxed body { overflow: hidden; }
-/* The toasts show above a full-screen radar: inside the frame in native full screen, above its fixed cover otherwise. */
-html.radar-maxed .toasts { z-index: 1100; }
-.radar-frame .toasts { bottom: max(16px, env(safe-area-inset-bottom)); }
-.radar-scope { position: relative; aspect-ratio: 1 / 1; width: 100%; border-radius: var(--radius); background: var(--night); border: 1px solid var(--ink-700); outline: none; touch-action: manipulation; }
-.radar-scope canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.radar-scope:focus-visible { box-shadow: 0 0 0 3px var(--focus); }
-.radar-empty { position: absolute; left: 50%; top: 50%; translate: -50% 40px; margin: 0; color: var(--ink-300); font-size: 14px; }
-.radar-caption { margin: 10px auto 0; max-width: 60ch; text-align: center; color: var(--muted); font-size: 13px; }
-.radar-card {
-  position: relative; width: 100%; max-width: none; box-sizing: border-box; padding: 10px 12px; border-radius: var(--radius-sm);
-  background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); font-size: 13px;
-}
-.radar-card .rc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.radar-card .rc-name { margin-top: 6px; font-family: var(--font-mono); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
-.radar-card .rc-title { color: var(--ink-2); overflow-wrap: anywhere; }
-.radar-card .rc-work { margin-top: 6px; color: var(--ink-2); }
-.radar-card .rc-bar { height: 5px; margin-top: 4px; border-radius: 3px; background: var(--line); overflow: hidden; }
-.radar-card .rc-bar span { display: block; height: 100%; width: var(--rc-pct, 0%); background: var(--ok); }
-.radar-card .rc-note { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--line-strong); color: var(--ink-2); overflow-wrap: anywhere; }
-.radar-card .rc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 8px 0 0; }
-.radar-card .rc-facts dt { color: var(--muted); }
-.radar-card .rc-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-/* The card's actions are one row of icon buttons of one size; Open is the first and has no margin of its own. */
-.radar-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
-.radar-card-actions > .btn { margin: 0; }
-.radar-card .rc-head { padding-right: 0; }
-.radar-card .rc-meta { display: block; margin-top: 6px; color: var(--muted); }
-.radar-legend { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; font-size: 13px; color: var(--ink-2); }
-.radar-legend h2 { font-size: 14px; margin: 0 0 6px; color: var(--ink); }
-.radar-legend p { margin: 0 0 8px; }
-.radar-legend h3 { margin: 12px 0 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-/* The key: the radar's own glyphs, each with its meaning. */
-.rl-keys { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
-.rl-keys li { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 10px; }
-.radar-glyph { display: block; flex: none; }
-/* A group's list: its members beside its marker, over the Night scope in both themes. */
-.radar-group { position: absolute; z-index: 4; box-sizing: border-box; width: max-content; min-width: 12rem; max-width: min(20rem, 80vw); overflow: auto; padding: 6px; border-radius: var(--radius-sm); background: rgba(7, 11, 20, .95); border: 1px solid #394b6b; color: #e8edf7; box-shadow: 0 10px 30px rgba(0, 0, 0, .45); font-size: 12px; }
-.radar-group[hidden] { display: none; }
-.radar-group-head { margin: 2px 6px 6px; font: 600 11px var(--font-mono); color: #a9b7cf; }
-.radar-group-rows { list-style: none; margin: 0; padding: 0; }
-.radar-group-item { display: grid; grid-template-columns: 8px minmax(0, 1fr); gap: 2px 8px; align-items: center; width: 100%; min-height: 36px; padding: 4px 8px; text-align: left; background: transparent; color: inherit; border: 1px solid transparent; border-radius: 6px; cursor: pointer; }
-.radar-group-item:hover, .radar-group-item[aria-pressed="true"] { background: #182238; border-color: #566480; }
-.radar-group-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.radar-group-item .radar-item-id { font: 600 12px var(--font-mono); overflow-wrap: anywhere; }
-.radar-group-dot { width: 8px; height: 8px; border-radius: 50%; }
-.radar-group-sub { grid-column: 2; color: #a9b7cf; font-size: 11px; overflow-wrap: anywhere; }
-@media (pointer: coarse) { .radar-group-item { min-height: 44px; } }
 @media (max-width: 720px) {
   .toolbar .view-toggle { grid-column: 1 / -1; order: -2; }
   .toolbar .view-toggle .seg-btn { flex: 1; min-height: 40px; }
-  .radar-frame { width: 100%; }
-  .radar-legend { padding: 10px 12px; }
 }
 /* the Work page uses the page's full width, for a board of many columns and a large radar */
 .view.wide { max-width: none; }
@@ -1083,8 +1020,6 @@ html.radar-maxed .toasts { z-index: 1100; }
 .ptab-link { text-decoration: none; display: inline-flex; align-items: center; }
 .work-summary-link { color: inherit; text-decoration: none; }
 .work-summary-link:hover { text-decoration: underline; }
-.radar-card .rc-meta.rc-always { display: block; }
-.radar-card .rc-chips { margin-top: 6px; }
 
 /* Project settings keeps related controls together and actions within reach. */
 .settings-layout { display: grid; grid-template-columns: 210px minmax(0, 1fr); gap: 28px; align-items: start; }
@@ -1122,114 +1057,8 @@ html.radar-maxed .toasts { z-index: 1100; }
 
 .project-settings-form .field.check .help { grid-column: 2 / -1; }
 
-/* Radar controls retain their nodes in normal and full-screen layouts. */
-.radar-display-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
-.radar-display-controls button { min-height: 38px; }
-.radar-toolbar[hidden], .radar-toolbar-controls[hidden], .radar-legend[hidden] { display: none; }
-.radar-toolbar { position: absolute; z-index: 4; top: max(10px, env(safe-area-inset-top)); right: 52px; max-width: calc(100% - 64px); }
-.radar-toolbar-toggle { min-height: 38px; }
-.radar-toolbar-controls { position: absolute; top: 44px; right: 0; width: min(680px, calc(var(--radar-size) - 64px)); max-height: calc(100dvh - 88px); overflow: auto; padding: 12px; border: 1px solid #566480; border-radius: 8px; background: rgba(7, 11, 20, .96); color: #e8edf7; }
-.radar-toolbar button, .radar-toolbar select, .radar-toolbar input { background: #10192b; color: #e8edf7; border-color: #566480; min-height: 38px; }
-.radar-toolbar .chip[aria-pressed="true"] { border-color: #4de3c1; background: #183a39; }
-.radar-toolbar .work-filters, .radar-toolbar .toolbar { margin: 0 0 8px; }
-.radar-toolbar .sort-control { display: none; }
-@media (max-width: 720px) {
-  .radar-display-controls { flex-wrap: nowrap; overflow-x: auto; max-width: 100%; padding-bottom: 3px; }
-  .radar-display-controls > * { flex-shrink: 0; }
-  .radar-toolbar .work-filters { flex-wrap: nowrap; overflow-x: auto; }
-  .radar-toolbar .work-filters > * { flex-shrink: 0; }
-}
-
-/* A height-sized scope on the left; the panel uses the rest of the desk. */
-.work-as-radar .work-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
-.work-as-radar .work-head .work-tracker { flex: 1; margin: 0; }
-.work-as-radar .work-head > .btn-row { margin: 0; }
 .session-view-controls { margin-bottom: 10px; }
 .session-view-controls:empty { display: none; }
-.radar-panel { min-width: 0; max-height: var(--radar-height); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); }
-.radar-panel > summary { display: none; cursor: pointer; min-height: 38px; align-items: center; font-weight: 600; }
-.radar-panel-body { display: grid; gap: 18px; }
-.radar-panel .radar-caption { margin: 0; max-width: none; text-align: left; font-size: 14px; }
-.radar-panel h2 { margin: 0 0 10px; font-size: 15px; }
-.radar-panel .radar-prompt { margin: 0; color: var(--muted); }
-.radar-attention { display: grid; gap: 6px; }
-.radar-attention-item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 38px; padding: 8px; text-align: left; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
-.radar-attention-item .sub { flex: 1 1 15rem; }
-.radar-reading > summary { cursor: pointer; min-height: 38px; padding-top: 8px; }
-.radar-reading .radar-legend { padding: 10px 0 0; border: 0; }
-.radar-reading .radar-legend h2 { display: none; }
-.radar-max .radar-panel { background: #10192b; color: #e8edf7; border-color: #566480; --panel: #10192b; --panel-2: #182238; --ink: #e8edf7; --ink-2: #c9d3e6; --muted: #a9b7cf; --line: #394b6b; --line-strong: #566480; }
-@media (max-width: 720px) {
-  .work-as-radar .work-head { gap: 6px; }
-  .work-as-radar .work-ref { max-width: 12rem; }
-}
-
-.view:has(.session-list.as-radar) { max-width: none; }
-
-.radar-toolbar { --ink: #e8edf7; --ink-2: #c9d3e6; --muted: #a9b7cf; --panel: #10192b; --panel-2: #182238; --line: #394b6b; --line-strong: #566480; }
-@media (max-width: 720px) {
-  .radar-toolbar .chips { flex-wrap: nowrap; overflow-x: auto; padding-bottom: 4px; }
-  .radar-toolbar .chips > * { flex-shrink: 0; }
-}
-
-/* The Items list uses wide panels without making the radar taller. */
-.radar-panel { max-height: var(--radar-size); box-sizing: border-box; }
-.radar-panel-body { display: flex; flex-direction: column; gap: 18px; }
-.radar-panel-overview { display: contents; }
-.radar-items { order: 1; min-width: 0; }
-.radar-reading { order: 2; }
-.radar-items > summary { min-height: 38px; cursor: pointer; font-weight: 600; }
-.radar-item-group + .radar-item-group { margin-top: 16px; }
-.radar-item-group h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
-.radar-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; width: 100%; min-height: 48px; padding: 9px 10px; text-align: left; background: transparent; color: var(--ink); border: 1px solid transparent; border-bottom-color: var(--line); border-radius: var(--radius-sm); cursor: pointer; }
-.radar-item[aria-pressed="true"] { border-color: var(--focus); background: var(--panel-2); }
-.radar-item:hover { background: var(--panel-2); }
-.radar-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.radar-item-id { font: 600 12px var(--font-mono); overflow-wrap: anywhere; }
-.radar-item-title { grid-column: 1 / -1; color: var(--ink-2); overflow-wrap: anywhere; }
-.radar-item-sessions { grid-column: 2; grid-row: 1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.radar-item-session { width: 8px; height: 8px; border-radius: 50%; }
-.radar-item-progress { grid-column: 1 / -1; display: block; height: 4px; background: var(--line-strong); border-radius: 4px; overflow: hidden; }
-.radar-item-progress-fill { display: block; height: 100%; background: var(--ok); }
-.radar-panel-wide .radar-panel-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
-.radar-panel-wide .radar-panel-overview { display: grid; gap: 18px; align-content: start; }
-.radar-panel-wide .radar-items > summary { list-style: none; pointer-events: none; }
-.radar-panel-wide .radar-items > summary::-webkit-details-marker { display: none; }
-.radar-panel-wide .radar-items { order: initial; }
-.radar-display-controls .chip[aria-pressed="true"] { color: #e8edf7; border-color: #4de3c1; background: #183a39; }
-.radar-display-controls .chip[aria-pressed="true"]::before { content: '✓ '; }
-.radar-display-controls .chip[aria-pressed="false"] { color: #a9b7cf; border-color: #71819e; background: transparent; }
-.radar-display-controls .chip[aria-pressed="false"]::before { content: '○ '; }
-
-.radar-max .radar-panel { max-height: var(--radar-size); }
-
-@media (max-width: 720px) {
-  .work-as-radar .work-head .work-tracker { flex: 1 0 100%; }
-  .work-as-radar .work-head > .btn-row { width: 100%; justify-content: space-between; }
-}
-
-/* Frame geometry is measured, including when the frame is lifted into full screen. */
-.radar-frame, .radar-frame.radar-max { box-sizing: border-box; height: var(--radar-height); padding-top: 0; --radar-inset: 0px; --radar-control-row: 52px; grid-template-columns: var(--radar-size) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); align-content: start; }
-.radar-frame.radar-max { height: auto; padding-top: 12px; --radar-inset: 12px; overflow: auto; }
-.radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); grid-template-rows: var(--radar-size) minmax(0, 1fr); }
-.radar-frame.radar-drawer { grid-template-columns: var(--radar-size); }
-.radar-frame .radar-panel { min-height: 0; height: var(--radar-size); max-height: var(--radar-size); }
-.radar-frame.radar-below .radar-panel { position: static; width: 100%; height: var(--radar-panel-height); max-height: var(--radar-panel-height); display: block; box-shadow: none; }
-.radar-frame .radar-panel[hidden] { display: none; }
-.radar-frame .radar-panel > summary { display: none; }
-.radar-frame.radar-drawer .radar-panel { position: absolute; z-index: 5; top: var(--radar-drawer-top, 52px); bottom: auto; right: 12px; width: min(24rem, calc(100% - 24px)); height: var(--radar-drawer-height, var(--radar-size)); max-height: var(--radar-drawer-height, var(--radar-size)); box-shadow: 0 12px 32px #0008; }
-.radar-actions { position: absolute; top: calc(var(--radar-content-top, 0px) + 4px); right: calc(100% - var(--radar-size) - var(--radar-inset) + 4px); z-index: 6; display: flex; gap: 6px; }
-.radar-frame .radar-actions button { position: relative; inset: auto; display: grid; place-items: center; width: 38px; height: 38px; min-height: 38px; padding: 0; border-radius: 8px; border: 1px solid #26344f; background: rgba(7, 11, 20, .96); color: #c9d3e6; cursor: pointer; }
-.radar-actions button:hover { color: #fff; border-color: #566480; }
-.radar-actions button:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.radar-actions svg { width: 18px; height: 18px; }
-.radar-filter-count { position: absolute; top: -3px; right: -3px; font-size: 10px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
-.radar-frame .radar-toolbar { top: 0; left: 0; right: 0; max-width: 100%; }
-.radar-toolbar-controls { top: calc(var(--radar-content-top, 0px) + var(--radar-control-row)); left: calc(var(--radar-inset) + 4px); right: auto; width: min(680px, calc(var(--radar-size) - 8px)); max-height: max(40px, calc(var(--radar-size) - var(--radar-control-row) - 88px)); box-sizing: border-box; }
-@media (pointer: coarse) {
-  .radar-frame, .radar-frame.radar-max { --radar-control-row: 58px; }
-  .radar-frame .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
-}
 
 /* Message file previews keep the conversation underneath them. */
 dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(760px, 85vw); max-width: 100vw; height: 100dvh; max-height: 100dvh; border-radius: 0; padding: 1.25rem; }
@@ -1296,8 +1125,8 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .page-head-views .seg-btn { min-height: 38px; }
 .page-head-views [hidden] { display: none; }
 @media (max-width: 720px) {
-  .view[data-level="top"] > .page-head-views { justify-content: space-between; }
-  .view[data-level="top"] > .page-head-views > h1 { position: static; width: auto; height: auto; clip-path: none; }
+  /* A section's page leaves its title to the top bar, which names it: the heading stays for screen readers. */
+  .view[data-level="top"] > .page-head-views { justify-content: flex-end; }
   .page-head-views { flex-wrap: wrap; gap: 8px; }
   .page-head-views > h1, .page-head-views > .head-main { flex: 1 1 64px; min-width: 0; }
   .page-head-views h1 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
@@ -1305,39 +1134,13 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
   .page-head-views .seg-btn { min-height: 44px; padding: 6px 9px; font-size: 13px; }
 }
 
-/* Full-screen landscape spends the viewport height on the scope, including the window-cover fallback. */
-@media (orientation: landscape) {
-  .radar-frame.radar-max { padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px); }
-}
-@media (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
-  .radar-panel { font-size: 12px; line-height: 1.4; padding: 10px; }
-  .radar-panel .radar-caption, .radar-panel .radar-card, .radar-panel .rc-name { font-size: 12px; }
-  .radar-panel h2 { font-size: 13px; margin-bottom: 6px; }
-  .radar-panel-body, .radar-panel-wide .radar-panel-overview { gap: 10px; }
-  .radar-panel .radar-card { padding: 8px; }
-}
-
-/* The radar's command center (console-api.md, "The radar"): the conversation of the pinned session and the broadcast
-   composer live in the panel, which scrolls; the colours are the panel's own variables, so the Night panel of full
-   screen and the theme's panel both read well. */
-.radar-conversation-slot { min-width: 0; }
-.radar-composer, .radar-composer-list { display: none; min-width: 0; }
-.radar-composing .radar-composer, .radar-composing .radar-composer-list { display: block; }
-.radar-composing .radar-prompt, .radar-composing .radar-card, .radar-composing .radar-conversation-slot, .radar-composing .radar-needs,
-.radar-composing .radar-reading, .radar-composing .radar-items { display: none; }
-.radar-composer-list { order: 1; }
-.radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
-.radar-item-check { color: var(--beacon-400); font-weight: 700; }
-.radar-conversation-hint { margin: 0; }
 
 .conv { display: grid; gap: 8px; min-width: 0; }
 .conv-content:not([hidden]) { display: grid; gap: 8px; min-width: 0; }
 .conv-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 12px; }
-.radar-panel .conv-head h2 { margin: 0; }
 .conv-inbox { font-size: 13px; }
 .conv-list-wrap { position: relative; display: grid; gap: 6px; }
 .conv-list { display: flex; flex-direction: column; gap: 8px; max-height: max(10rem, min(28rem, 45vh)); overflow-y: auto; overscroll-behavior: contain; padding: 2px; }
-.radar-below .conv-list { max-height: max(10rem, min(16rem, 35vh)); }
 .conv-older { justify-self: center; }
 .conv-new { position: absolute; left: 50%; bottom: 8px; translate: -50% 0; z-index: 2; box-shadow: var(--pop-shadow); }
 .conv-msg { max-width: 92%; min-width: 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); font-size: 13px; overflow-wrap: anywhere; color: var(--ink); }
@@ -1362,7 +1165,6 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 
 .bc-form { display: grid; gap: 10px; min-width: 0; }
 .bc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; }
-.radar-panel .bc-head h2 { margin: 0; }
 .bc-source { justify-self: start; }
 .bc-filter, .bc-chosen { display: grid; gap: 10px; }
 .bc-field { display: grid; gap: 4px; font-size: 13px; font-weight: 550; color: var(--ink-2); }
@@ -1387,36 +1189,6 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 @media (max-width: 720px) { dialog.modal.broadcast-dialog { width: 100%; } }
 .bc-role-hint { margin: -6px 0 0; }
 
-/* The radar's options fit the frame and the visible viewport at every width: selects share a row or take the whole width,
-   chips and toggles wrap, and the options scroll inside, bounded by the scope and by the room left in view (radar.js,
-   fitToolbar), so that no control runs past an edge and none is cut off. */
-.radar-toolbar-controls { overflow-x: hidden; overflow-y: auto; max-width: 100%; max-height: min(var(--radar-toolbar-room, 100dvh), max(40px, calc(var(--radar-size) - var(--radar-control-row) - 12px))); }
-.radar-drawer .radar-toolbar-controls { max-height: min(var(--radar-toolbar-room, 100dvh), max(40px, calc(var(--radar-size) - var(--radar-control-row) - 88px))); }
-.radar-toolbar .toolbar { display: flex; flex-wrap: wrap; gap: 8px; }
-.radar-toolbar .toolbar input[type=search] { flex: 1 1 100%; order: -1; min-width: 0; }
-.radar-toolbar .toolbar .filter-row, .radar-toolbar .work-filters { display: flex; flex-wrap: wrap; flex: 1 1 100%; gap: 8px; overflow: visible; margin: 0; padding: 0; max-width: 100%; }
-.radar-toolbar .toolbar .filter-row > *, .radar-toolbar .work-filters > * { flex: 0 1 auto; min-width: 0; max-width: 100%; }
-.radar-toolbar .toolbar select, .radar-toolbar .work-filters select { flex: 1 1 6.5rem; width: auto; min-width: 0; max-width: 100%; }
-.radar-toolbar .work-filters input[type=search] { flex: 1 1 100%; min-width: 0; max-width: 100%; }
-.radar-toolbar .chips, .radar-toolbar .radar-display-controls { flex-wrap: wrap; overflow: visible; max-width: 100%; padding-bottom: 0; }
-.radar-toolbar .chips > *, .radar-toolbar .radar-display-controls > * { flex-shrink: 1; max-width: 100%; }
-
-/* Where the controls in the scope's top-right corner would reach the circle, Filters sits alone in the top-left corner
-   (radar.js, `radar-controls-split`): the circle's own bound keeps its rim clear of both groups. */
-.radar-frame.radar-controls-split .radar-actions .radar-toolbar-toggle { position: absolute; top: 0; left: calc(100% - var(--radar-size) + 8px); }
-
-/* A short phone keeps the controls in their own row, not in the plotting square. */
-.radar-frame.radar-short { padding-top: var(--radar-control-row); }
-.radar-short .radar-actions { top: 4px; left: 4px; right: auto; }
-.radar-frame.radar-short .radar-toolbar-controls { top: var(--radar-control-row); max-height: min(var(--radar-toolbar-room, 100dvh), max(0px, calc(var(--radar-size) - 12px))); }
-@media (orientation: landscape) and (max-height: 500px) {
-  html:has(.radar-short) { --topbar-h: 44px; }
-  body:has(.radar-short) .topbar { min-height: calc(44px + var(--safe-top)); }
-  .view:has(.radar-short) { padding-top: 6px; padding-bottom: 12px; }
-  .view:has(.radar-short) .page-head { margin-bottom: 6px; gap: 6px; }
-  .view:has(.radar-short) .page-head h1 { font-size: 18px; }
-  .view:has(.radar-short) .work-head { margin-bottom: 6px; }
-}
 /* Checkouts (console-api.md, "Checkouts in the UI"): a repository on each machine, its state, and Clone here. */
 .checkouts { display: grid; gap: 6px; min-width: 0; }
 .checkout-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
@@ -1438,9 +1210,3 @@ dialog.modal.broadcast-dialog .bc-recipients { margin-top: 14px; }
 .checkout-group { border-top: 1px solid var(--line); padding-top: 12px; min-width: 0; }
 .checkout-group-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .checkout-group-head h3 { margin: 0; }
-
-/* Let desktop recipients use the full remaining panel column. */
-.radar-panel-wide.radar-composing .radar-panel-body { height: calc(var(--radar-size) - 34px); grid-template-rows: minmax(0, 1fr); }
-.radar-panel-wide.radar-composing .radar-composer-list { height: 100%; min-height: 0; }
-.radar-panel-wide.radar-composing .bc-recipients { height: 100%; min-height: 0; display: flex; flex-direction: column; }
-.radar-panel-wide.radar-composing .bc-list { flex: 1; max-height: none; min-height: 0; align-content: start; }

@@ -140,15 +140,26 @@ func (h *Handler) open(item protocol.RelayItem, key string) {
 			cancel()
 		}
 	}()
-	Serve(ctx, conn, Project{ID: item.ProjectID, Registry: h.host.Projects, Rules: h.rules})
+	Serve(ctx, conn, Project{ID: item.ProjectID, Registry: h.host.Projects, Rules: h.rules, WorktreeRoot: h.worktreeRoot})
+}
+
+// worktreeRoot is the machine's worktree root as the daemon's host keeps it from desired state, "" while the machine
+// has none, which grants nothing below the default root (worker-protocol.md, "Configurable worktree roots"). A host
+// that keeps no root has the default below the home.
+func (h *Handler) worktreeRoot() string {
+	if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
+		return provider.WorktreeRoot()
+	}
+	return protocol.WorktreeRoot(h.cfg.Home)
 }
 
 // Project is what one relay reads: a project of atcd's registry, read again at each request so a path the owner
 // changed applies at once, and the path check.
 type Project struct {
-	ID       string
-	Registry func() []protocol.ProjectRef
-	Rules    attachpath.Rules
+	WorktreeRoot func() string
+	ID           string
+	Registry     func() []protocol.ProjectRef
+	Rules        attachpath.Rules
 }
 
 // ref is the project's entry in the registry, false when the registry has none.
@@ -201,7 +212,7 @@ func (p Project) Roots() []protocol.Root {
 		}
 		roots[i].Branch = branchOf(roots[i].Path)
 		if roots[i].Kind == protocol.RootRepository {
-			roots[i].Worktrees = Worktrees(roots[i].Path)
+			roots[i].Worktrees = p.worktrees(ref, roots[i].Path)
 		}
 		n += 1 + len(roots[i].Worktrees)
 		if n > protocol.MaxRoots {
@@ -234,7 +245,7 @@ func (p Project) reader(slug, worktree string) (*files.Reader, error) {
 			if root.Kind != protocol.RootRepository {
 				return nil, missing("the folder " + slug + " has no worktrees")
 			}
-			dir = worktreeDir(Worktrees(root.Path), worktree)
+			dir = worktreeDir(p.worktrees(ref, root.Path), worktree)
 			if dir == "" {
 				return nil, missing("the checkout " + slug + " has no worktree " + worktree + " on this machine")
 			}
@@ -540,4 +551,54 @@ func headBranch(gitDir string) string {
 func readSmall(p string) (string, error) {
 	data, _, err := attachpath.ReadRegular(p, 4<<10)
 	return string(data), err
+}
+
+// worktrees are the worktrees Git lists for a checkout that the project may show (files.md, "Configurable worktree
+// roots"): each whose real path lies in the project's directory below the machine's worktree root, or is one of the
+// project's persisted lane worktrees on this machine. Git records real paths, so every side is compared after
+// resolving symbolic links. A worktree whose directory is gone, which is never read, is listed when the path Git
+// recorded is one of those places as written. With no worktree root only the persisted lanes are listed.
+func (p Project) worktrees(ref protocol.ProjectRef, checkout string) []protocol.Worktree {
+	all := Worktrees(checkout)
+	if p.WorktreeRoot == nil {
+		return all
+	}
+	var roots []string
+	if root := p.WorktreeRoot(); root != "" && filepath.IsAbs(root) {
+		roots = withRealPath(filepath.Join(root, ref.Slug))
+	}
+	lanes := map[string]bool{}
+	for _, lane := range ref.WorktreePaths {
+		if filepath.IsAbs(lane) {
+			for _, place := range withRealPath(filepath.Clean(lane)) {
+				lanes[place] = true
+			}
+		}
+	}
+	var allowed []protocol.Worktree
+	for _, tree := range all {
+		where, err := filepath.EvalSymlinks(tree.Path)
+		if err != nil {
+			if tree.Exists {
+				continue
+			}
+			where = filepath.Clean(tree.Path)
+		}
+		held := lanes[where]
+		for _, root := range roots {
+			held = held || protocol.Holds(root, where)
+		}
+		if held {
+			allowed = append(allowed, tree)
+		}
+	}
+	return allowed
+}
+
+// withRealPath is a clean absolute path and, when it exists and differs, its real path.
+func withRealPath(p string) []string {
+	if resolved, err := filepath.EvalSymlinks(p); err == nil && resolved != p {
+		return []string{p, resolved}
+	}
+	return []string{p}
 }

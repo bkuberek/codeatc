@@ -133,16 +133,26 @@
     return '';
   }
 
+  // A check timestamp changes the age text, not the account or its controls.
+  function cardSignature(machine, account) {
+    return JSON.stringify([machine.id, machine.name, machine.reachable, machine.login_supported,
+      account.provider, account.present, account.version, account.sign_in, !!account.checked_at,
+      account.subscription && [account.subscription.id, subscriptionText(account)],
+      (account.windows || []).map(function (w) { return [w.window_name, w.used_pct, w.at_least, !!w.resets_at]; }),
+      (account.sessions || []).map(function (s) { return [s.lane_id, s.handle, s.state]; }),
+      account.login && [account.login.id, running(account.login), stateSentence(account.login, machine.name)]]);
+  }
+
   var X = {
     PROVIDERS: PROVIDERS, METHODS: METHODS, REASONS: REASONS, providerName: providerName, signInBadge: signInBadge, running: running,
     buttonState: buttonState, refreshReason: refreshReason, windowName: windowName, windowText: windowText, meterKind: meterKind,
     subscriptionText: subscriptionText, sessionsSentence: sessionsSentence, stateSentence: stateSentence, safeLink: safeLink,
-    codeProblem: codeProblem, envNote: envNote,
+    codeProblem: codeProblem, envNote: envNote, cardSignature: cardSignature,
   };
 
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
-  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, placeChildren = root.LabPlace.placeChildren;
   var h = U.h;
 
   // --- the sign-in dialog ---
@@ -347,21 +357,22 @@
     }));
   }
 
-  function card(machine, a, onChange) {
+  function card(current, onChange) {
+    var machine = current.machine, a = current.account;
     var badge = signInBadge(a);
     var state = buttonState(a, machine);
     var actions = h('div', { class: 'btn-row wrap' });
     var sign = h('button', { type: 'button', class: 'btn', text: state.label, disabled: state.disabled, title: state.reason || null, 'data-provider': a.provider });
-    sign.addEventListener('click', function () { signInDialog(machine, a, null, onChange); });
+    sign.addEventListener('click', function () { signInDialog(current.machine, current.account, null, onChange); });
     actions.appendChild(sign);
     if (running(a.login)) {
-      actions.appendChild(h('button', { type: 'button', class: 'btn primary', text: 'Continue', onclick: function () { signInDialog(machine, a, a.login, onChange); } }));
+      actions.appendChild(h('button', { type: 'button', class: 'btn primary', text: 'Continue', onclick: function () { signInDialog(current.machine, current.account, current.account.login, onChange); } }));
     }
     var checked = a.checked_at ? 'checked ' + U.ago(a.checked_at) + (U.ago(a.checked_at) === 'now' ? '' : ' ago') : 'not checked yet';
     return h('article', { class: 'account-card', 'data-provider': a.provider },
       h('header', { class: 'account-head' },
         h('div', { class: 'account-title' }, UI.providerBadge(a.provider), ' ', UI.badge(badge.text, badge.kind)),
-        h('span', { class: 'note', text: [a.version ? CLI[a.provider] + ' ' + a.version : '', checked].filter(Boolean).join(' · ') })),
+        h('span', { class: 'note account-checked', text: [a.version ? CLI[a.provider] + ' ' + a.version : '', checked].filter(Boolean).join(' · ') })),
       h('p', { class: 'account-sub' }, h('span', { class: 'note', text: 'Subscription ' }), h('strong', { text: subscriptionText(a) })),
       windowsNode(a),
       sessionsNode(a),
@@ -377,30 +388,55 @@
     var node = UI.panel('Subscriptions', body, refresh);
     node.classList.add('accounts-panel');
     var machineID = m.id;
-    var reading = null;
-    var again = false;
+    var reads = root.LabSelection.reads();
+    var cards = Object.create(null);
+    var host = h('div', { class: 'account-cards' });
+    var warning = null, readError = null;
+    U.clear(body); body.appendChild(host);
 
     function draw(view) {
+      var focusedNode = body.contains(document.activeElement) ? document.activeElement : null;
+      if (readError) { readError.remove(); readError = null; }
       var ref = view.machine;
       var reason = refreshReason(ref);
       refresh.disabled = !!reason;
       refresh.title = reason || 'Check the providers on this machine now';
-      U.clear(body);
       var note = envNote(ref);
-      if (note) body.appendChild(h('p', { class: 'account-warning', role: 'status' }, UI.badge('env_refused', 'warn'), ' ', note));
-      body.appendChild(h('div', { class: 'account-cards' }, view.providers.map(function (a) { return card(ref, a, read); })));
+      if (note) {
+        if (!warning) { warning = h('p', { class: 'account-warning', role: 'status' }, UI.badge('env_refused', 'warn'), ' ', h('span')); body.insertBefore(warning, host); }
+        warning.lastChild.textContent = note;
+      } else if (warning) { warning.remove(); warning = null; }
+      var keep = Object.create(null), want = [];
+      view.providers.forEach(function (account) {
+        var sig = cardSignature(ref, account), old = cards[account.provider];
+        if (!old || old.sig !== sig) {
+          var focused = old && old.node.contains(document.activeElement);
+          var current = { machine: ref, account: account };
+          var node = card(current, read);
+          if (old) old.node.replaceWith(node);
+          cards[account.provider] = { sig: sig, node: node, current: current };
+          if (focused) node.querySelector('button').focus({ preventScroll: true });
+        } else {
+          old.current.machine = ref; old.current.account = account;
+          var checked = account.checked_at ? 'checked ' + U.ago(account.checked_at) + (U.ago(account.checked_at) === 'now' ? '' : ' ago') : 'not checked yet';
+          old.node.querySelector('.account-checked').textContent = [account.version ? CLI[account.provider] + ' ' + account.version : '', checked].filter(Boolean).join(' · ');
+          old.node.querySelectorAll('.account-window-text').forEach(function (n, j) { n.textContent = windowText(account.windows[j], Date.now(), U.until); });
+        }
+        want.push(cards[account.provider].node);
+        keep[account.provider] = true;
+      });
+      Object.keys(cards).forEach(function (id) { if (!keep[id]) delete cards[id]; });
+      placeChildren(host, want);
+      if (focusedNode && focusedNode.isConnected && document.activeElement !== focusedNode) focusedNode.focus({ preventScroll: true });
     }
 
     function read() {
-      if (reading) { again = true; return reading; }
-      reading = API.machineSubscriptions(machineID).then(draw, function (e) {
-        U.clear(body);
-        body.appendChild(UI.errorBox(e));
-      }).then(function () {
-        reading = null;
-        if (again) { again = false; read(); }
+      return reads.refresh(function () {
+        return API.machineSubscriptions(machineID).then(draw, function (e) {
+          if (readError) readError.remove();
+          readError = UI.errorBox(e); body.insertBefore(readError, host);
+        });
       });
-      return reading;
     }
 
     refresh.addEventListener('click', function () {
@@ -409,7 +445,7 @@
         .then(read);
     });
     read();
-    return { node: node, update: function () { read(); } };
+    return { node: node, update: read };
   }
 
   root.LabAccounts = { panel: panel, signInDialog: signInDialog, logic: X };

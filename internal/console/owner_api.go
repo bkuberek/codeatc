@@ -97,13 +97,17 @@ func (c *Console) machineViews(r *http.Request, includeRevoked bool) ([]MachineV
 	if err != nil {
 		return nil, err
 	}
+	roots, err := c.st.MachineWorktreeRoots(r.Context(), machines, settings)
+	if err != nil {
+		return nil, err
+	}
 	views := make([]MachineView, 0, len(machines))
 	for _, m := range machines {
 		live, err := c.st.CountSessions(r.Context(), store.SessionFilter{MachineID: m.ID, Live: true})
 		if err != nil {
 			return nil, err
 		}
-		v, err := c.machineWorkerView(r, m, live, settings)
+		v, err := c.machineWorkerView(r, m, live, settings, roots[m.ID])
 		if err != nil {
 			return nil, err
 		}
@@ -134,7 +138,11 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 	if err != nil {
 		return err
 	}
-	view, err := c.machineWorkerView(r, m, live, settings)
+	root, err := c.st.MachineWorktreeRoot(r.Context(), m)
+	if err != nil {
+		return err
+	}
+	view, err := c.machineWorkerView(r, m, live, settings, root)
 	if err != nil {
 		return err
 	}
@@ -142,9 +150,11 @@ func (c *Console) getMachine(w http.ResponseWriter, r *http.Request, _ Owner) er
 	return nil
 }
 
-func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings) (MachineView, error) {
+func (c *Console) machineWorkerView(r *http.Request, machine store.Machine, live int, settings store.Settings, root string) (MachineView, error) {
 	view := machineView(machine, live, settings)
 	view.Health = c.machineHealth(machine, view)
+	// The root as launches take it: also "" while it overlaps a checkout or folder of the machine.
+	view.EffectiveWorktreeRoot = root
 	subscriptions, e := c.st.MachineSubscriptions(r.Context())
 	if e != nil {
 		return view, e

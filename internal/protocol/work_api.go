@@ -37,6 +37,9 @@ func trackerValidator(kind string) TrackerValidator {
 
 func (c TrackerConfig) validateAPI(kind string) error {
 	api := APITracker(kind)
+	if kind != TrackerLinear && (c.Scope != "" || len(c.Projects) > 0 || c.AssignedToMe) {
+		return errors.New("scope, projects and assigned_to_me are Linear settings only")
+	}
 	if !api && (c.TokenFile != "" || c.Project != "" || c.Team != "" || c.Board != "" || c.URL != "" || c.Deployment != "") {
 		return errors.New("API tracker settings require an API tracker kind")
 	}

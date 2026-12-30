@@ -22,7 +22,7 @@ func newLinearReader(read protocol.WorkRead, config protocol.TrackerConfig, env 
 		}
 		return credential.Token, nil
 	}}
-	reader, err := linear.New(client.Query, linear.Config{Team: read.Ref, Project: config.Project, StateMap: config.StateMap, Now: env.Now})
+	reader, err := linear.New(client.Query, linear.Config{Team: read.Ref, Project: config.Project, Scope: config.Scope, Projects: config.Projects, AssignedToMe: config.AssignedToMe, StateMap: config.StateMap, Now: env.Now})
 	if err != nil {
 		return nil, readErr(protocol.CodeInvalid, "invalid Linear reader configuration")
 	}

@@ -162,7 +162,7 @@ func TestRadarSaturatedSectorGroups(t *testing.T) {
 	for _, run := range []struct {
 		size              string
 		width, ring, done int
-	}{{"desk", 600, 100, 150}, {"phone", 356, 40, 80}} {
+	}{{"desk", 600, 100, 150}, {"phone", 356, 70, 120}} {
 		for _, scheme := range []string{"light", "dark"} {
 			t.Run(run.size+"-"+scheme, func(t *testing.T) {
 				p := openProbe(t, w, cookie, run.size, scheme, true)

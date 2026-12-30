@@ -108,7 +108,7 @@ func TestMachineTerminalOverRelay(t *testing.T) {
 	if err := os.WriteFile(shell, []byte("#!/bin/sh\necho shell-ready\nexec /bin/sh -i\n"), 0700); err != nil {
 		t.Fatal(err)
 	}
-	handler := dterm.New(dterm.Config{Home: dir, SocketName: socket, Run: func(_ context.Context, name string, _ ...string) ([]byte, error) {
+	handler := dterm.New(dterm.Config{Home: dir, SocketName: socket, Scopes: tmuxtest.NoScopes{}, Run: func(_ context.Context, name string, _ ...string) ([]byte, error) {
 		switch name {
 		case "getent":
 			return []byte("test:x:1:1::/tmp:" + shell), nil

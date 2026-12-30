@@ -155,11 +155,17 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
   assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'no Teams toggle: a coordinator lights its team');
+  // Items and the key are open until the owner closes them: the old keys, which every save wrote, carry no choice.
+  const old = R.displayPrefs({ items: false, legend: false }, false);
+  assert.strictEqual(old.itemsClosed, false);
+  assert.strictEqual(old.legendClosed, false);
+  assert.strictEqual('items' in old, false);
+  assert.strictEqual('legend' in old, false);
 });
 
 test('display preferences restore only booleans without changing other page preferences', () => {
@@ -199,8 +205,9 @@ test('panel grouping retains unknown states, handles an empty radar, and restore
   assert.deepStrictEqual(R.groupBlips([], []), []);
   const groups = R.groupBlips([{ id: 'a' }, { id: 'b', state: 'custom_state' }], [['working', 'Working']]);
   assert.deepStrictEqual(groups.map(g => g.name), ['Unknown', 'custom state']);
-  assert.strictEqual(R.displayPrefs({ items: true }, false).items, true);
-  assert.strictEqual(R.displayPrefs({ items: 'true' }, false).items, false);
+  assert.strictEqual(R.displayPrefs({ itemsClosed: true }, false).itemsClosed, true);
+  assert.strictEqual(R.displayPrefs({ itemsClosed: 'true' }, false).itemsClosed, false);
+  assert.strictEqual(R.displayPrefs({ legendClosed: true }, false).legendClosed, true);
 });
 
 
@@ -557,4 +564,402 @@ test('the scope keeps its lines in a hierarchy, with the rim, the 30° ticks and
     const [a, b] = [L.ticks[i - 1], L.ticks[i]];
     assert.ok(a.width > b.width && a.length > b.length && a.alpha > b.alpha, 'ticks at ' + a.every + '° outweigh those at ' + b.every + '°');
   }
+});
+
+test('Items signatures follow displayed content and ignore placement and callbacks', () => {
+  const b = { id: 'one', label: 'alpha', title: 'Task', progress: { done: 1, total: 4 }, marks: ['red'], markLabels: ['Codex'] };
+  const sig = R.itemSignature(b);
+  assert.equal(R.itemSignature({ ...b, angle: 20, r: () => 0.5, card: () => {} }), sig);
+  for (const patch of [{ label: 'beta' }, { title: 'Changed' }, { progress: { done: 2, total: 4 } }, { marks: ['blue'] }, { markLabels: ['Claude Code'] }]) {
+    assert.notEqual(R.itemSignature({ ...b, ...patch }), sig);
+  }
+});
+
+// --- the stage's layout ("Layout and panel", "The bar") ---
+
+const SESSION_WORDS = R.READOUT.sessions.map((s) => s[1]);
+const frame = (over) => Object.assign({ width: 1392, height: 760, coarse: false, rem: 16, words: SESSION_WORDS, controls: 4, panelShown: null }, over);
+
+test('the readout names the states of each page, in order', () => {
+  assert.deepStrictEqual(R.READOUT.sessions.map((s) => s[1]), ['waiting', 'in trouble', 'working', 'starting', 'idle', 'done', 'ended']);
+  assert.deepStrictEqual(R.READOUT.work.map((s) => s[1]), ['blocked', 'in review', 'in progress', 'to do', 'backlog', 'done', 'canceled']);
+  // Every tone a blip can take has a count on its page, and no tone has two.
+  for (const states of [R.READOUT.sessions, R.READOUT.work]) {
+    assert.strictEqual(new Set(states.map((s) => s[0])).size, states.length);
+  }
+  const sessionTones = new Set(R.READOUT.sessions.map((s) => s[0]));
+  for (const tone of ['warn', 'bad', 'ok', 'info', 'idle', 'done', 'ended']) assert.ok(sessionTones.has(tone), tone);
+  const workTones = new Set(R.READOUT.work.map((s) => s[0]));
+  for (const state of ['todo', 'in_progress', 'blocked', 'in_review', 'done', 'canceled', 'backlog', 'unknown']) {
+    assert.ok(workTones.has(R.itemTone({ state })), 'a work item in ' + state + ' has a count');
+  }
+});
+
+test('a count is named and titled by its state and its number, pressed or not', () => {
+  assert.deepStrictEqual(R.readoutNames(3, 'working', false), { name: 'Spotlight 3 working', title: 'Spotlight the working ones' });
+  assert.deepStrictEqual(R.readoutNames(1, 'waiting', true), { name: 'Show all; spotlighting 1 waiting', title: 'Show every blip' });
+});
+
+test('a spotlight keeps lit the blips in its state, a team light those in the team, and both together those in both', () => {
+  const working = { id: 'a', tone: 'ok' }, waiting = { id: 'b', tone: 'warn' };
+  assert.strictEqual(R.spotlit(working, '', null), true, 'no spotlight and no team: every blip is lit');
+  assert.strictEqual(R.spotlit(working, 'warn', null), false);
+  assert.strictEqual(R.spotlit(waiting, 'warn', null), true);
+  assert.strictEqual(R.spotlit(working, '', new Set(['a'])), true);
+  assert.strictEqual(R.spotlit(waiting, '', new Set(['a'])), false);
+  assert.strictEqual(R.spotlit(working, 'ok', new Set(['b'])), false, 'in the state but not in the team');
+  assert.strictEqual(R.spotlit(waiting, 'warn', new Set(['b'])), true, 'in both');
+  assert.strictEqual(R.spotlit(waiting, 'ok', new Set(['b'])), false, 'in the team but not in the state');
+});
+
+test('the circle is half the square less 26 px, or 20 px under 420 px, and no control bounds it', () => {
+  assert.strictEqual(R.rimOf(800), 374);
+  assert.strictEqual(R.rimOf(420), 184);
+  assert.strictEqual(R.rimOf(419), 189.5);
+  assert.strictEqual(R.rimOf(390), 175);
+});
+
+test('the bar is 48 px thick, or 56 px for a coarse pointer', () => {
+  assert.strictEqual(R.barThickness(false), 48);
+  assert.strictEqual(R.barThickness(true), 56);
+});
+
+test('the corners hold the bar clear only on a large square, and the place never depends on the counts', () => {
+  const model = R.barModel(false, SESSION_WORDS, 4);
+  assert.strictEqual(model.readout.h, 7 * 28, 'a full column of counts, each 28 px');
+  assert.strictEqual(model.controls.w, 4 * 36 + 3 * 2 + 8);
+  const clear = [];
+  for (let side = 240; side <= 2400; side++) clear.push(R.cornersHold(side, model));
+  const first = clear.indexOf(true) + 240;
+  assert.ok(first > R.BAR_OVER, 'no square under 640 px holds it, and the smallest that does is larger: ' + first);
+  assert.ok(clear.slice(first - 240).every(Boolean), 'every larger square holds it too');
+  // The nearest point of each group's rectangle is at least 8 px outside the rim wherever the corners hold it.
+  for (const side of [first, first + 1, 1400, 2000]) {
+    const c = side / 2, rim = R.rimOf(side);
+    for (const r of R.cornerRects(side, model)) {
+      const nx = Math.max(r.x, Math.min(c, r.x + r.w)), ny = Math.max(r.y, Math.min(c, r.y + r.h));
+      assert.ok(Math.hypot(c - nx, c - ny) >= rim + 8, 'square ' + side);
+    }
+  }
+  // A square just under holds it no more: some rectangle comes within 8 px of the rim.
+  const under = first - 1, c = under / 2;
+  assert.ok(R.cornerRects(under, model).some((r) => {
+    const nx = Math.max(r.x, Math.min(c, r.x + r.w)), ny = Math.max(r.y, Math.min(c, r.y + r.h));
+    return Math.hypot(c - nx, c - ny) < R.rimOf(under) + 8;
+  }));
+});
+
+test('a coarse pointer has larger controls and counts in the model', () => {
+  const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 4);
+  assert.strictEqual(coarse.readout.h, 7 * 36);
+  assert.strictEqual(coarse.controls.w, 4 * 44 + 3 * 2 + 8);
+  assert.ok(coarse.controls.h > fine.controls.h);
+  assert.ok(R.barModel(false, SESSION_WORDS, 3).controls.w < fine.controls.w, 'Work has no Message sessions control');
+});
+
+test('Below: an upright frame has the square at the full width, with a row above it where the corners do not hold the bar', () => {
+  const phone = R.layoutFrame(frame({ width: 390, height: 700 }));
+  // A row is two lines: the readout's (36 px) above the controls' (B).
+  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 48 + 36, 0]);
+  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 84 - 16, 20 * 16), 'the room left, or 20 rem');
+  assert.strictEqual(phone.height, 84 + 390 + 16 + phone.panelHeight);
+  assert.strictEqual(phone.panelShown, true, 'a Below panel is shown unless the owner hid it');
+  // H ≥ 0.85 W is the line: a frame as tall as that is Below, a shade shorter is not.
+  assert.strictEqual(R.layoutFrame(frame({ width: 1000, height: 850 })).layout, 'below');
+  assert.notStrictEqual(R.layoutFrame(frame({ width: 1000, height: 849 })).layout, 'below');
+  const tablet = R.layoutFrame(frame({ width: 768, height: 1000 }));
+  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 84], 'a 768 px square is under what the corners need');
+  const huge = R.layoutFrame(frame({ width: 1400, height: 1400 }));
+  assert.deepStrictEqual([huge.layout, huge.dock, huge.size, huge.bar], ['below', 'over', 1400, 0]);
+  assert.strictEqual(huge.panelHeight, 20 * 16, 'a panel is at least 20 rem tall');
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 56 + 44);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 84 + 390, 'a hidden panel takes no room');
+});
+
+test('an upright window is Below whatever room is left under the frame, so an upright frame is never a drawer', () => {
+  // 768 x 1024 with 500 px above the frame leaves H = 504 < 0.85 W: on its side that is a Drawer, upright it is Below.
+  assert.strictEqual(R.layoutFrame(frame({ width: 736, height: 504 })).layout, 'drawer');
+  const up = R.layoutFrame(frame({ width: 736, height: 504, upright: true }));
+  assert.deepStrictEqual([up.layout, up.dock, up.size], ['below', 'top', 736]);
+  const phone = R.layoutFrame(frame({ width: 448, height: 300, coarse: true, upright: true }));
+  assert.deepStrictEqual([phone.layout, phone.size, phone.panelShown], ['below', 448, true]);
+});
+
+test('a rail is one column where it holds the controls and every count, else two where the width spares the second', () => {
+  const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 5);
+  assert.strictEqual(fine.rail, 7 * 35, 'a rail count is its dot above its number, 35 px');
+  assert.strictEqual(coarse.rail, 7 * 36, 'or 36 px for a coarse pointer');
+  // One column holds 6 + the controls + 6 + every count + 6.
+  const need = 6 + coarse.controls.w + 6 + coarse.rail + 6;
+  assert.strictEqual(R.railHolds(need, coarse), true);
+  assert.strictEqual(R.railHolds(need - 1, coarse), false);
+  // An Android phone on its side in Chrome (1040 x 300) and in the app (1040 x 420): two columns, the square the full height.
+  for (const height of [292, 412]) {
+    const fit = R.layoutFrame(frame({ width: 992, height, coarse: true, controls: 5 }));
+    assert.deepStrictEqual([fit.layout, fit.dock, fit.columns, fit.rail, fit.size], ['beside', 'side', 2, 112, height], 'height ' + height);
+  }
+  // 844 x 390: a second column would take 56 px from the square, so the rail keeps one and the readout scrolls with its cue.
+  const narrow = R.layoutFrame(frame({ width: 804, height: 382, coarse: true, controls: 5 }));
+  assert.deepStrictEqual([narrow.columns, narrow.rail, narrow.size], [1, 56, 380]);
+  // A rail that holds everything keeps one column.
+  const desk = R.layoutFrame(frame({ width: 1392, height: 760 }));
+  assert.deepStrictEqual([desk.columns, desk.rail], [1, 48]);
+  // A drawer's second column takes no width from the square either.
+  const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
+  assert.deepStrictEqual([drawer.layout, drawer.columns, drawer.rail, drawer.size], ['drawer', 2, 96, 400]);
+  // Over the corners and in a row there are no columns.
+  assert.strictEqual(R.layoutFrame(frame({ width: 2500, height: 1200 })).columns, 0);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700 })).columns, 0);
+});
+
+test('Beside: a 22 rem panel and a square of at least 85% of min(H, 480 px) fit side by side', () => {
+  const panel = 22 * 16 + 16;
+  // The line between Beside and Drawer, at the width the rail leaves: W - B - P ≥ 0.85 × min(H, 480).
+  const line = Math.ceil(0.85 * 480) + panel + 48;
+  assert.strictEqual(R.layoutFrame(frame({ width: line, height: 600 })).layout, 'beside');
+  assert.strictEqual(R.layoutFrame(frame({ width: line - 1, height: 600 })).layout, 'drawer');
+  // The square is min(H, W - B - P) beside the panel, and the rail is B wide.
+  const desk = R.layoutFrame(frame({ width: 1392, height: 760 }));
+  assert.deepStrictEqual([desk.layout, desk.dock, desk.size, desk.rail, desk.bar], ['beside', 'side', 760, 48, 0]);
+  assert.strictEqual(desk.panelHeight, 760);
+  assert.strictEqual(desk.height, 760);
+  const narrow = R.layoutFrame(frame({ width: 900, height: 600 }));
+  assert.deepStrictEqual([narrow.layout, narrow.dock, narrow.size], ['beside', 'side', 900 - 48 - panel], 'the width is the limit');
+  // Hiding Details gives the square the panel's width, up to H.
+  const hidden = R.layoutFrame(frame({ width: 900, height: 600, panelShown: false }));
+  assert.deepStrictEqual([hidden.layout, hidden.size, hidden.panelShown], ['beside', 600, false]);
+});
+
+test('Beside with a very large square holds the bar over the corners, and the rail is what the other places use', () => {
+  const wide = R.layoutFrame(frame({ width: 2500, height: 1200 }));
+  assert.deepStrictEqual([wide.layout, wide.dock, wide.size, wide.rail], ['beside', 'over', 1200, 0]);
+  // With the bar over the corners the panel takes the width, and no rail takes any: the square is min(H, W - P).
+  const limited = R.layoutFrame(frame({ width: 1500, height: 1200 }));
+  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1500 - 22 * 16 - 16]);
+  // The same frame a little narrower cannot hold it over the corners, so the bar is a rail, which takes its width from the square.
+  const railed = R.layoutFrame(frame({ width: 1400, height: 1150 }));
+  assert.deepStrictEqual([railed.layout, railed.dock, railed.size], ['beside', 'side', 1400 - 48 - 22 * 16 - 16]);
+});
+
+test('Drawer: the square takes the room and the panel is a drawer over its right side', () => {
+  const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
+  assert.deepStrictEqual([drawer.layout, drawer.dock, drawer.size, drawer.rail, drawer.panelShown], ['drawer', 'side', 400, 96, false], 'a Drawer starts hidden');
+  assert.strictEqual(drawer.height, 400);
+  assert.strictEqual(R.layoutFrame(frame({ width: 700, height: 400, panelShown: true })).panelShown, true);
+  assert.strictEqual(R.layoutFrame(frame({ width: 700, height: 400, panelShown: true })).size, 400, 'the drawer covers the square, it takes no width');
+});
+
+test('the square is a whole number of pixels and never less than min(240 px, W): a short frame scrolls', () => {
+  const short = R.layoutFrame(frame({ width: 756, height: 0 }));
+  assert.strictEqual(short.size, 240);
+  assert.strictEqual(short.height, 240, 'the frame is as tall as its square');
+  assert.strictEqual(R.layoutFrame(frame({ width: 200, height: 500 })).size, 200, 'a frame under 240 px wide takes its width');
+  assert.strictEqual(R.layoutFrame(frame({ width: 1000.7, height: 900.9 })).size % 1, 0);
+  assert.strictEqual(R.layoutFrame(frame({ width: 1392, height: 760.9 })).size, 760);
+});
+
+test('the layout never depends on which states are present: it takes the words of the page, not its counts', () => {
+  const a = R.layoutFrame(frame({ width: 1392, height: 760, words: SESSION_WORDS }));
+  const b = R.layoutFrame(frame({ width: 1392, height: 760, words: SESSION_WORDS.slice() }));
+  assert.deepStrictEqual(a, b);
+  const work = R.layoutFrame(frame({ width: 1392, height: 760, words: R.READOUT.work.map((s) => s[1]), controls: 3 }));
+  assert.strictEqual(work.layout, a.layout);
+  assert.strictEqual(work.size, a.size);
+});
+
+test('a layout that is no square larger than the frame lets no part of the bar lie on the circle', () => {
+  for (let width = 300; width <= 2600; width += 37) {
+    for (const height of [0, 210, 390, 600, 760, 900, 1200, 1500]) {
+      for (const coarse of [false, true]) {
+        const fit = R.layoutFrame(frame({ width, height, coarse }));
+        assert.ok(fit.size >= Math.min(240, width) && fit.size % 1 === 0, JSON.stringify([width, height, fit]));
+        if (fit.dock === 'over') {
+          assert.ok(fit.size >= R.BAR_OVER && fit.bar === 0 && fit.rail === 0, JSON.stringify([width, height, fit]));
+          assert.ok(R.cornersHold(fit.size, R.barModel(coarse, SESSION_WORDS, 4)), JSON.stringify([width, height, fit]));
+        } else {
+          if (fit.dock === 'top') assert.strictEqual(fit.bar, R.barThickness(coarse) + R.readoutLine(coarse), 'a row is B and the readout line');
+          else assert.strictEqual(fit.rail, fit.columns * R.barThickness(coarse), 'a rail is B a column');
+          // A rail of one column holds the controls and every count, or a second column would cost the square or the layout.
+          if (fit.dock === 'side' && fit.columns === 1 && !R.railHolds(fit.size, R.barModel(coarse, SESSION_WORDS, 4))) {
+            const two = R.layoutFrame(frame({ width: width - R.barThickness(coarse), height, coarse, panelShown: fit.panelShown }));
+            assert.ok(two.size < fit.size || two.layout !== fit.layout || two.dock !== 'side', JSON.stringify([width, height, coarse, fit, two]));
+          }
+          assert.strictEqual(fit.dock === 'top' ? fit.rail : fit.bar, 0);
+          assert.strictEqual(fit.dock === 'top', fit.layout === 'below', 'a row above in Below, a rail beside or in a drawer');
+        }
+      }
+    }
+  }
+});
+
+test('a drawer starts beneath the bar and the open options, and ends 8 px above the square', () => {
+  assert.deepStrictEqual(R.drawerSpan(700, 'over', 48, 0), { top: 56, height: 700 - 56 - 8 }, 'B + 8 px below the top when the bar is over the corners');
+  assert.deepStrictEqual(R.drawerSpan(400, 'side', 48, 0), { top: 8, height: 400 - 8 - 8 }, '8 px below the top beside a rail');
+  assert.deepStrictEqual(R.drawerSpan(400, 'side', 48, 120), { top: 128, height: 400 - 128 - 8 }, '8 px below the open options');
+  assert.strictEqual(R.drawerSpan(400, 'over', 48, 30).top, 56, 'options that reach less far change nothing');
+  assert.strictEqual(R.drawerSpan(100, 'side', 48, 300).height, 0, 'never negative');
+});
+
+// --- the bar's place keeps itself: the corners hold on until they fail and are taken back with room to spare ---
+
+// smallest is the smallest square whose corners hold the bar clear, for the model of the given words and controls.
+function smallest(words, controls, coarse) {
+  const model = R.barModel(!!coarse, words, controls);
+  for (let side = R.BAR_OVER; side < 4000; side++) if (R.cornersHold(side, model)) return side;
+  throw new Error('no square holds the bar');
+}
+
+test('the bar leaves the corners as soon as they fail and returns only with BAR_RETURN px of the square to spare', () => {
+  const T = smallest(SESSION_WORDS, 4);
+  assert.ok(R.BAR_RETURN > 52, 'more than a banner is tall');
+  // A Beside frame on a wide window: the square is min(H, W - P), so H sets it.
+  const at = (height, dock) => R.layoutFrame(frame({ width: 2560, height, dock }));
+  // With no memory, or the corners as the last place, the rule is the plain one.
+  for (const dock of [undefined, 'over']) {
+    assert.deepStrictEqual([at(T, dock).dock, at(T, dock).size], ['over', T]);
+    assert.strictEqual(at(T - 1, dock).dock, 'side', 'one px under, the corners are left');
+  }
+  // From a rail or a row, the corners are taken back only when they hold on a square BAR_RETURN px smaller.
+  for (const dock of ['side', 'top']) {
+    assert.strictEqual(at(T, dock).dock, 'side', 'a square that holds the bar is not enough to go back');
+    assert.strictEqual(at(T + R.BAR_RETURN - 1, dock).dock, 'side');
+    assert.strictEqual(at(T + R.BAR_RETURN, dock).dock, 'over');
+    assert.strictEqual(at(T - 1, dock).dock, 'side');
+  }
+});
+
+test('a banner appearing and going does not move the bar, and a large change of room does', () => {
+  const T = smallest(SESSION_WORDS, 4), banner = 52;
+  const place = (height, dock) => R.layoutFrame(frame({ width: 2560, height, dock })).dock;
+  // The review's case: the corners hold with 19 px to spare, and a banner takes 52.
+  for (const spare of [0, 1, 19, 51, 52, 63]) {
+    const open = T + spare;
+    let dock = place(open, undefined);
+    assert.strictEqual(dock, 'over', 'the corners hold at ' + open);
+    for (let round = 0; round < 3; round++) {
+      const withBanner = place(open - banner, dock);
+      assert.strictEqual(withBanner, spare >= banner ? 'over' : 'side', 'a banner under ' + open);
+      const gone = place(open, withBanner);
+      assert.strictEqual(gone, withBanner, 'the banner going leaves the bar where it was (spare ' + spare + ')');
+      dock = gone;
+    }
+  }
+  // A real change of room moves it: 200 px more or less.
+  assert.strictEqual(place(T + 200, 'side'), 'over');
+  assert.strictEqual(place(T - 200, 'over'), 'side');
+  // A narrower window moves it too (Below: the square is the width).
+  assert.strictEqual(R.layoutFrame(frame({ width: T + 200, height: T + 200, dock: 'top' })).dock, 'over');
+  assert.strictEqual(R.layoutFrame(frame({ width: T - 200, height: T + 200, dock: 'over' })).dock, 'top');
+});
+
+test('the bar never changes place on its own: the place of the rule is a fixed point at every size', () => {
+  for (const words of [SESSION_WORDS, R.READOUT.work.map((s) => s[1])]) {
+    for (let width = 300; width <= 2800; width += 29) {
+      for (const height of [0, 210, 390, 600, 900, 1100, 1300, 1500, 2000]) {
+        for (const first of [undefined, 'over', 'top', 'side']) {
+          const once = R.layoutFrame(frame({ width, height, words, dock: first }));
+          const twice = R.layoutFrame(frame({ width, height, words, dock: once.dock }));
+          assert.strictEqual(twice.dock, once.dock, JSON.stringify([width, height, first, once.dock]));
+          assert.strictEqual(twice.layout, once.layout);
+          assert.strictEqual(twice.size, once.size);
+        }
+      }
+    }
+  }
+});
+
+test('the place with a memory is still a place the corners hold, or a row or a rail', () => {
+  for (let width = 300; width <= 2800; width += 31) {
+    for (const height of [0, 390, 900, 1300, 2000]) {
+      for (const dock of ['over', 'top', 'side']) {
+        const fit = R.layoutFrame(frame({ width, height, dock }));
+        if (fit.dock === 'over') {
+          assert.ok(R.cornersHold(fit.size, R.barModel(false, SESSION_WORDS, 4)), JSON.stringify([width, height, dock, fit]));
+          assert.ok(fit.bar === 0 && fit.rail === 0);
+        } else {
+          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, fit.dock === 'top' ? 48 + 36 : 48 * fit.columns);
+        }
+      }
+    }
+  }
+});
+
+test("the panel's head counts what the scope shows, and says what the filters hide", () => {
+  const sessions = (over) => Object.assign({ count: 8, noun: ['session', 'sessions'], sectors: 2, sectorNoun: ['machine', 'machines'], total: 8, extras: [] }, over);
+  assert.deepStrictEqual(R.panelHead(sessions()), { title: '8 sessions · 2 machines', sub: '' });
+  assert.deepStrictEqual(R.panelHead(sessions({ count: 1, sectors: 1, total: 1 })), { title: '1 session · 1 machine', sub: '' });
+  assert.deepStrictEqual(R.panelHead(sessions({ count: 0, sectors: 0, sectorNoun: ['project', 'projects'] })), { title: '0 sessions · 0 projects', sub: '0 of 8 shown' });
+  assert.strictEqual(R.panelHead(sessions({ count: 3, extras: ['2 coordinators', '1 paused', 'Hands off'] })).sub, '2 coordinators · 1 paused · Hands off · 3 of 8 shown');
+  assert.strictEqual(R.panelHead(sessions({ extras: ['', '1 paused', ''] })).sub, '1 paused');
+  assert.strictEqual(R.panelHead(sessions({ count: 3, total: undefined })).sub, '', 'no total: no shown part');
+  assert.strictEqual(R.countWords(1, 'item', 'items'), '1 item');
+  assert.strictEqual(R.countWords(0, 'item', 'items'), '0 items');
+});
+
+test('a session needs attention when it waits, is blocked, or is in trouble, and never once it ended', () => {
+  const got = (s) => { const a = R.sessionAttention(s); return a && [a.reason, a.rank, a.tone]; };
+  assert.deepStrictEqual(got({ state: 'waiting_for_input' }), ['Waiting for input', 0, 'warn']);
+  assert.deepStrictEqual(got({ state: 'working', work_state: 'blocked' }), ['Blocked', 1, 'warn']);
+  assert.deepStrictEqual(got({ state: 'working', unreachable: true }), ['Unreachable', 2, 'bad']);
+  assert.deepStrictEqual(got({ state: 'waiting_for_input', unreachable: true }), ['Unreachable', 2, 'bad'], 'one row, the worse reason');
+  assert.deepStrictEqual(got({ state: 'working', stalled: true }), ['Stalled', 3, 'bad']);
+  assert.deepStrictEqual(got({ state: 'failed' }), ['Failed', 4, 'bad']);
+  assert.strictEqual(got({ state: 'ended', unreachable: true }), null);
+  for (const state of ['working', 'idle', 'starting']) assert.strictEqual(got({ state }), null, state);
+  assert.deepStrictEqual(got({ state: 'waiting_for_input', work_state: 'done' }), ['Waiting for input', 0, 'warn']);
+});
+
+test("Needs attention goes by rank, then in the keyboard's order, at most twenty", () => {
+  const b = (id, rank) => ({ id, attention: 'x', attentionRank: rank });
+  assert.deepStrictEqual(R.attentionList([{ id: 'none' }, b('a', 2), b('b', 0), b('c', 0), b('d', 1)]).rows.map(x => x.id), ['b', 'c', 'd', 'a']);
+  assert.deepStrictEqual(R.attentionList([b('late', undefined), b('four', 4)]).rows.map(x => x.id), ['four', 'late'], 'a missing rank sorts last');
+  const many = Array.from({ length: 25 }, (_, i) => b('s' + i, 0));
+  const list = R.attentionList(many, R.ATTENTION_CAP);
+  assert.strictEqual(list.rows.length, 20);
+  assert.strictEqual(list.more, 5);
+  assert.deepStrictEqual(list.rows.map(x => x.id), many.slice(0, 20).map(x => x.id));
+  assert.deepStrictEqual(R.attentionList([]), { rows: [], more: 0 });
+  assert.deepStrictEqual(R.attentionList(many, 0), { rows: [], more: 25 });
+  assert.deepStrictEqual(R.attentionList([b('a', 0), b('b', 1)], 20, { a: true }).rows.map(x => x.id), ['b'], 'a blip the owner rows list is left out');
+});
+
+test("a Needs attention row's signature follows what it shows and ignores placement and callbacks", () => {
+  const base = () => ({ id: 'x', label: 'x', sub: 's', attention: 'Blocked', attentionTone: 'warn', tone: 'warn', ring: '', marks: ['#fff'], context: { fraction: 0.5, hot: false },
+    roleInfo: { role: 'worker' }, shape: 'circle', paused: false, angle: 1, r: 0.4, card() {}, actions() {}, satellite: false, size: 4 });
+  const sig = R.attentionSignature(base());
+  for (const [k, v] of [['angle', 2], ['r', 0.9], ['card', () => 1], ['actions', () => 2], ['satellite', true], ['size', 9]]) {
+    assert.strictEqual(R.attentionSignature(Object.assign(base(), { [k]: v })), sig, k + ' is placement or a callback');
+  }
+  for (const [k, v] of [['label', 'y'], ['sub', 't'], ['attention', 'Failed'], ['attentionTone', 'bad'], ['tone', 'bad'], ['ring', '#000'], ['marks', ['#000']],
+    ['context', { fraction: 0.6, hot: false }], ['roleInfo', { role: 'coordinator', coordinator: true }], ['shape', 'square'], ['paused', true]]) {
+    assert.notStrictEqual(R.attentionSignature(Object.assign(base(), { [k]: v })), sig, k + ' is shown');
+  }
+});
+
+test("a row's glyph is its role's shape at its uncrowded size", () => {
+  const glyph = R.attentionGlyph({ id: 'x', tone: 'ok', roleInfo: { role: 'reviewer' }, shape: 'circle', ring: '#fff', marks: ['#000'], context: { fraction: 1 }, paused: true,
+    satellite: true, group: 3, size: 9, parent: 'p' });
+  assert.deepStrictEqual(Object.keys(glyph).sort(), ['context', 'id', 'marks', 'paused', 'ring', 'roleInfo', 'shape', 'tone']);
+  assert.strictEqual(R.blipKind(R.attentionGlyph({ satellite: true, roleInfo: { role: 'reviewer' } })), 'hex');
+});
+
+test("the inbox's and the approvals' counts are the owner's rows", () => {
+  assert.deepStrictEqual(R.inboxRows(0, 0), []);
+  assert.deepStrictEqual(R.inboxRows(1, 0), [{ key: 'inbox', badge: 'Inbox', href: '#/inbox', text: '1 message waits for your answer' }]);
+  assert.deepStrictEqual(R.inboxRows(2, 3).map(r => [r.key, r.href, r.text]), [
+    ['inbox', '#/inbox', '2 messages wait for your answer'], ['approvals', '#/approvals', '3 launches wait for your approval']]);
+  assert.strictEqual(R.inboxRows(0, 1)[0].text, '1 launch waits for your approval');
+});
+
+test('the attention control names the rows of Needs attention', () => {
+  assert.strictEqual(R.attentionLabel(1), '1 needs your attention');
+  assert.strictEqual(R.attentionLabel(3), '3 need your attention');
+  assert.strictEqual(R.attentionLabel(0), 'Nothing needs your attention');
+});
+
+test('the attention control is dim at 0, plain while a row shows and amber while rows wait off screen', () => {
+  assert.strictEqual(R.attentionState(0, false), 'none');
+  assert.strictEqual(R.attentionState(0, true), 'none');
+  assert.strictEqual(R.attentionState(2, true), 'shown');
+  assert.strictEqual(R.attentionState(2, false), 'waiting');
 });

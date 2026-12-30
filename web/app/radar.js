@@ -251,6 +251,161 @@
     return measured;
   }
 
+  // --- the readout ---
+
+  // READOUT are the states a page's readout counts, each [tone, word], in the readout's order. A blip is in the state of
+  // its tone. Sessions Radar: waiting (waiting for input or blocked), in trouble (unreachable or stalled), working,
+  // starting (starting or pending), idle, done, ended. The Work radar: blocked, in review, in progress, to do, backlog
+  // (backlog or unknown), done, canceled.
+  var READOUT = {
+    sessions: [['warn', 'waiting'], ['bad', 'in trouble'], ['ok', 'working'], ['info', 'starting'], ['idle', 'idle'], ['done', 'done'], ['ended', 'ended']],
+    work: [['warn', 'blocked'], ['info', 'in review'], ['ok', 'in progress'], ['idle', 'to do'], ['faint', 'backlog'], ['done', 'done'], ['ended', 'canceled']],
+  };
+
+  // readoutNames are what a count says: its accessible name and its title, "Spotlight 3 working" and "Spotlight the
+  // working ones", or, while its state is spotlit, "Show all; spotlighting 3 working" and "Show every blip".
+  function readoutNames(n, word, pressed) {
+    return pressed ? { name: 'Show all; spotlighting ' + n + ' ' + word, title: 'Show every blip' } : { name: 'Spotlight ' + n + ' ' + word, title: 'Spotlight the ' + word + ' ones' };
+  }
+
+  // spotlit says whether a blip stays lit under a spotlight (a state, or '' for none) and a team's light (focus, a Set
+  // of IDs, or null): only when it is in both.
+  function spotlit(b, spot, focus) { return (!focus || focus.has(b.id)) && (!spot || b.tone === spot); }
+
+  // --- the stage's layout ---
+  //
+  // One rule lays out the frame (console-api.md, "Layout and panel"): in normal and in full-screen mode, on Sessions and
+  // on Work. It picks one of three layouts, Below, Beside or Drawer, and one of three places for the bar (the readout of
+  // the states and the controls): over the square's corners, a row above it, or a rail at its left. The rule is pure:
+  // layoutFrame takes the measures and answers the layout, the place and the sizes the frame's custom properties carry.
+
+  // BAR_OVER is the smallest square whose corners may hold the bar; BAR_EDGE how far in from the square's top and side
+  // edges the bar's groups lie there; CLEAR how far outside the rim the nearest point of each group must be; BAR_RETURN
+  // how many px of the square the corners need to spare before the bar goes back to them from a row or a rail (more than
+  // a banner is tall, so that one banner appearing and going does not move the bar back and forth).
+  var BAR_OVER = 640, BAR_EDGE = 10, CLEAR = 8, BAR_RETURN = 64, PANEL_REM = 22, FRAME_GAP = 16;
+
+  // barThickness is B, the bar's thickness as a row or a rail: 48 px, or 56 px for a coarse pointer.
+  function barThickness(coarse) { return coarse ? 56 : 48; }
+
+  // readoutLine is the height of a row's readout line, which lies above its controls' line: a count and 8 px, so 36 px,
+  // or 44 px for a coarse pointer.
+  function readoutLine(coarse) { return coarse ? 44 : 36; }
+
+  // rimOf is the circle's radius on a square of a side: half of it less 26 px, or 20 px on a square under 420 px. No
+  // control bounds it.
+  function rimOf(side) { return side / 2 - (side < 420 ? 20 : 26); }
+
+  // barModel is the bar's two groups at their widest: the readout with every state of the page present, each count with
+  // three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
+  // counts at the time, so that it does not change when a state appears or disappears. A count is at least 28 px high
+  // (36 px for a coarse pointer), as a control is 36 px wide and high (44 px); the sizes of the stylesheet are these.
+  // words are the readout's words, controls the number of controls. On a rail a count is its dot above its number: 9 px,
+  // a 3 px gap, a 13 px number, 4 px of padding above and below and a 1 px border, so 35 px, or 36 px for a coarse
+  // pointer; the model's rail is the column of every state's count.
+  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2;
+  function barModel(coarse, words, controls) {
+    var count = coarse ? 36 : 28, button = coarse ? 44 : 36, longest = 0, n = (words || []).length;
+    (words || []).forEach(function (word) { longest = Math.max(longest, String(word).length); });
+    return {
+      // dot, number and word with their gaps and padding, one above another with no gap
+      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: n * count },
+      // the buttons with a 2 px gap, 3 px of padding and a 1 px border
+      controls: { w: controls * button + Math.max(0, controls - 1) * 2 + 8, h: button + 8 },
+      rail: n * Math.max(count, RAIL_COUNT),
+    };
+  }
+
+  // railHolds says whether one column of a rail holds the bar on a square of a side: the controls' column, 6 px from the
+  // rail's top, and under it, 6 px lower, the readout's column with every state of the page present, 6 px clear of its
+  // bottom. Like the corners, it never depends on the counts at the time.
+  function railHolds(side, model) { return 6 + model.controls.w + 6 + model.rail + 6 <= side; }
+
+  // cornerRects are the rectangles of the bar's groups over the corners of a square of a side, in the square's own
+  // coordinates: the readout in the top-left corner and the controls in the top-right, each BAR_EDGE in.
+  function cornerRects(side, model) {
+    return [
+      { x: BAR_EDGE, y: BAR_EDGE, w: model.readout.w, h: model.readout.h },
+      { x: side - BAR_EDGE - model.controls.w, y: BAR_EDGE, w: model.controls.w, h: model.controls.h },
+    ];
+  }
+
+  // cornersHold says whether the corners of a square hold the bar clear of the circle: the nearest point of each group's
+  // rectangle to the circle's centre is at least CLEAR outside the rim.
+  function cornersHold(side, model) {
+    var c = side / 2, limit = rimOf(side) + CLEAR;
+    return cornerRects(side, model).every(function (r) {
+      var nx = Math.max(r.x, Math.min(c, r.x + r.w)), ny = Math.max(r.y, Math.min(c, r.y + r.h));
+      return Math.hypot(c - nx, c - ny) >= limit;
+    });
+  }
+
+  // layoutFrame lays the frame out. m: {width (W, the frame's width less its padding), height (H: the window's inner
+  // height less the frame's top in the page and a 20 px margin; immersive, the window's inner height less 8 px and the
+  // tab bar; in full screen less the frame's padding; typing on a phone holds it, layoutHeight), upright (the window is
+  // taller than it is wide), coarse, rem (a rem in px), words (the readout's words), controls, panelShown (whether
+  // Details shows the panel; null when the owner has not decided and the layout does: shown Below and Beside), dock (the
+  // bar's place at the last layout of the frame in the same mode, 'over', 'top' or 'side'; none for the first)}. The bar
+  // leaves the corners as soon as they no longer hold it, and goes back to them from a row or a rail only when they hold
+  // it on a square BAR_RETURN px smaller.
+  // It answers {layout ('below', 'beside' or 'drawer'), dock ('over', 'top' or 'side'), size (the square's side S),
+  // bar (the row above the square, 0 unless the bar is a row: B and the readout's line), rail (the rail at its left, 0
+  // unless a rail: B, or 2 B with two columns), columns (a rail's columns, 0 unless a rail), thickness (B), height (the
+  // frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
+  function layoutFrame(m) {
+    var W = Math.max(0, m.width), H = Math.max(0, m.height), rem = m.rem || 16, B = barThickness(m.coarse);
+    var panel = PANEL_REM * rem + FRAME_GAP, model = barModel(m.coarse, m.words, m.controls);
+    var floor = Math.min(240, W);
+    function squareOf(raw) { return Math.max(floor, Math.floor(raw)); }
+    var shown = m.panelShown === null || m.panelShown === undefined ? null : !!m.panelShown;
+    var out = { layout: 'below', dock: 'over', bar: 0, rail: 0, columns: 0, thickness: B };
+    var spare = m.dock === 'top' || m.dock === 'side' ? BAR_RETURN : 0;
+    function corners(side) { return side - spare >= BAR_OVER && cornersHold(side - spare, model); }
+    // An upright frame is never a drawer: an upright window is Below whatever room is left under the frame's top.
+    if (H >= 0.85 * W || m.upright) {
+      out.size = squareOf(W);
+      if (!corners(out.size)) { out.dock = 'top'; out.bar = B + readoutLine(m.coarse); }
+      out.panelShown = shown === null ? true : shown;
+      out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem);
+      out.height = out.bar + out.size + (out.panelShown ? FRAME_GAP + out.panelHeight : 0);
+      return out;
+    }
+    // Beside or Drawer: first with the bar over the corners; where that square is under 640 px or the corners do not hold
+    // the bar clear, with a rail B wide, which takes its width from the square and the panel. A rail too short for the
+    // controls and every count in one column has two, the controls' and the readout's, 2 B wide, where the width spares
+    // the second column without a smaller square or another layout.
+    function fit(room) {
+      var beside = room - panel >= 0.85 * Math.min(H, 480), show = shown === null ? beside : shown;
+      return { beside: beside, shown: show, size: squareOf(Math.min(H, beside && show ? room - panel : room)) };
+    }
+    var first = fit(W), pick = first;
+    if (corners(first.size)) {
+      out.dock = 'over';
+    } else {
+      out.dock = 'side'; out.rail = B; out.columns = 1;
+      pick = fit(W - B);
+      if (!railHolds(pick.size, model)) {
+        var two = fit(W - 2 * B);
+        if (two.size >= pick.size && two.beside === pick.beside) { pick = two; out.rail = 2 * B; out.columns = 2; }
+      }
+    }
+    out.layout = pick.beside ? 'beside' : 'drawer';
+    out.size = pick.size;
+    out.panelShown = shown === null ? pick.beside : shown;
+    out.height = Math.max(H, out.size);
+    out.panelHeight = out.size;
+    return out;
+  }
+
+  // drawerSpan is where a Drawer's panel stands in the square, as its top and its height: the drawer starts B + 8 px
+  // below the square's top when the bar is over the corners and 8 px below it when the bar is a rail, or 8 px below
+  // the open options when they reach lower (optionsBottom, from the square's top, or 0 when they are closed), and ends
+  // 8 px above the square's bottom.
+  function drawerSpan(size, dock, thickness, optionsBottom) {
+    var top = Math.max(dock === 'over' ? thickness + 8 : 8, optionsBottom > 0 ? optionsBottom + 8 : 0);
+    return { top: top, height: Math.max(0, size - top - 8) };
+  }
+
   // --- the blip ---
   //
   // A blip says three things (console-api.md, "A blip"): who the session is by its shape (a worker's dot, a project
@@ -675,12 +830,18 @@
   }
 
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip), groupWords
-  // (the words a group's name counts its lost and waiting members with, {bad, warn})}. Its
-  // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
+  // (the words a group's name counts its lost and waiting members with, {bad, warn}), states (the readout's states, each
+  // [tone, word]; READOUT.sessions by default)}. Its
+  // update(blips, sectorList, caption, environment) draws the blips: environment is {head ({title, sub}: the panel's head),
+  // handsOff, sectorLabel}; each blip is {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, roleInfo (its role, which sets its shape), shape ('square' for a Work page's owner item), satellite and
   // parent (a nested session drawn beside its parent's blip), team (the IDs it serves), ring (a colour or ''), marks (the
   // providers' colours), size, label, sub, anchor (the project a coordinator's plate names on a small scope), text (what
-  // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), href}. position(id) answers
+  // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), attentionRank (0 first), attentionTone
+  // (the reason badge's tone), href}. setOwnerItems(rows) gives Needs attention the owner's rows, which it lists before the
+  // blips': each {key, badge, text, sub, href (a link), blip (the ID of the blip the row stands for, which Needs attention then
+  // lists once; the row selects it while it is shown), answer ({id, question}: the Answer control; opts.onAnswer(id) runs it)}.
+  // position(id) answers
   // where a blip is drawn, {x, y, reach} in CSS pixels of the canvas, or null.
   // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) moves the page's controls into the scope overlay.
   // hideControls() restores them when switching views; stop() removes listeners and restores controls.
@@ -688,7 +849,7 @@
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
@@ -717,8 +878,83 @@
     return groups.filter(function (group) { return group.blips.length; });
   }
 
+  // countWords is a count with its noun: "1 session", "3 sessions".
+  function countWords(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+  // panelHead is what the panel's head says: {title, sub}. p: {count, noun: [one, many], sectors, sectorNoun: [one, many],
+  // total (the loaded sessions or items, or undefined), extras (the page's parts, '' for one that does not apply)}.
+  function panelHead(p) {
+    var title = countWords(p.count, p.noun[0], p.noun[1]) + ' · ' + countWords(p.sectors, p.sectorNoun[0], p.sectorNoun[1]);
+    var parts = (p.extras || []).filter(Boolean);
+    if (typeof p.total === 'number' && p.count < p.total) parts.push(p.count + ' of ' + p.total + ' shown');
+    return { title: title, sub: parts.join(' · ') };
+  }
+
+  // sessionAttention says why a session needs the owner: {reason, rank (0 first), tone}, or null. An ended session needs
+  // nothing; of the reasons that hold, the first of the list wins.
+  function sessionAttention(s) {
+    if (s.state === 'ended') return null;
+    if (s.unreachable) return { reason: 'Unreachable', rank: 2, tone: 'bad' };
+    if (s.stalled) return { reason: 'Stalled', rank: 3, tone: 'bad' };
+    if (s.state === 'failed') return { reason: 'Failed', rank: 4, tone: 'bad' };
+    if (s.state === 'waiting_for_input') return { reason: 'Waiting for input', rank: 0, tone: 'warn' };
+    if (s.work_state === 'blocked') return { reason: 'Blocked', rank: 1, tone: 'warn' };
+    return null;
+  }
+
+  // inboxRows are the owner's rows of Needs attention and the Sessions page's banners: the messages that wait for an
+  // answer, then the launches that wait for approval, each only when there are some.
+  function inboxRows(awaiting, approvals) {
+    var rows = [];
+    if (awaiting > 0) rows.push({ key: 'inbox', badge: 'Inbox', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer' });
+    if (approvals > 0) rows.push({ key: 'approvals', badge: 'Approvals', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval' });
+    return rows;
+  }
+
+  // attentionLabel is the name of the attention control: the number of rows of Needs attention.
+  function attentionLabel(n) {
+    if (!n) return 'Nothing needs your attention';
+    return n + (n === 1 ? ' needs' : ' need') + ' your attention';
+  }
+
+  // attentionState is the attention control's look: none when no row waits (a dim 0), shown when a row of Needs
+  // attention is on screen (the controls' own style), and waiting (amber) when rows wait off screen.
+  function attentionState(n, onScreen) {
+    if (!n) return 'none';
+    return onScreen ? 'shown' : 'waiting';
+  }
+
+  // ATTENTION_CAP is the most rows Needs attention lists (the owner's first, then the blips').
+  var ATTENTION_CAP = 20;
+
+  // attentionList is what Needs attention lists of the blips: those with a reason, by rank and then in the order given
+  // (the keyboard's), leaving out those in skip (an object of IDs the owner's rows already list), at most cap of them, and
+  // how many more there are.
+  function attentionList(order, cap, skip) {
+    var rows = [];
+    (order || []).forEach(function (b, i) {
+      if (b.attention && !(skip && skip[b.id])) rows.push({ b: b, i: i, rank: typeof b.attentionRank === 'number' ? b.attentionRank : 9 });
+    });
+    rows.sort(function (p, q) { return p.rank - q.rank || p.i - q.i; });
+    var max = Math.max(0, cap === undefined ? ATTENTION_CAP : cap);
+    return { rows: rows.slice(0, max).map(function (r) { return r.b; }), more: Math.max(0, rows.length - max) };
+  }
+
+  // attentionGlyph is the blip a row or a card draws: its role's shape, never a satellite's or a group's, at its
+  // uncrowded size.
+  function attentionGlyph(b) {
+    return { id: b.id, tone: b.tone, roleInfo: b.roleInfo, shape: b.shape, ring: b.ring, marks: b.marks, context: b.context, paused: b.paused };
+  }
+
+  // attentionSignature is what a Needs attention row shows: its text and what its glyph draws; placement and callbacks
+  // are not.
+  function attentionSignature(b) {
+    return JSON.stringify([b.label, b.sub || '', b.attention, b.attentionTone || 'warn', blipKind(attentionGlyph(b)), b.tone, b.ring || '',
+      (b.marks || []).slice(0, 3), b.context ? [b.context.fraction, !!b.context.hot] : null, !!b.paused]);
+  }
+
   function scope(opts) {
-    var U = root.LabUtil;
+    var U = root.LabUtil, placeChildren = root.LabPlace.placeChildren;
     var h = U.h;
     opts = opts || {};
     var reduce = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : { matches: true, addEventListener: function () {} };
@@ -730,56 +966,128 @@
     var box = h('div', {
       class: 'radar-scope', tabindex: '0', role: 'listbox', 'aria-label': opts.label || 'Radar',
       'data-focus-key': 'radar-scope-' + hash32(opts.label || 'Radar').toString(36),
-      'aria-roledescription': 'radar', 'aria-describedby': null,
+      'aria-roledescription': 'radar',
     }, canvas, options, sectorText, radioLog);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
-    var caption = h('figcaption', { class: 'radar-caption' });
     // Full screen: the frame takes the whole screen through the Fullscreen API, or, where a browser offers it only to
     // video (iOS Safari), covers the window. The button, F on the scope, and Escape (or the browser's own exit) leave it.
-    var fullButton = h('button', { class: 'radar-full', type: 'button' });
+    var fullButton = h('button', { class: 'radar-full', type: 'button', 'data-focus-key': 'radar-full' });
     box.appendChild(empty);
     var actions = h('div', { class: 'radar-actions', role: 'group', 'aria-label': 'Radar controls' });
-    var frameEl = h('div', { class: 'radar-frame' }, box, actions);
+    // The bar holds the readout (one count per state) and the controls. The stage is the square with its bar, which lies
+    // over the square's corners, or is a row above it or a rail beside it ("Layout and panel"). The scope comes first, then
+    // the readout and the controls, which is the tab order.
+    var hud = h('div', { class: 'radar-hud', role: 'group', 'aria-label': 'States on the radar' });
+    // The more cue follows the readout where its counts do not all fit (a row or a rail): it says how many are out of
+    // view, and pressing it scrolls the readout to them, then back to the first.
+    var moreCount = h('span', { class: 'radar-hud-more-n' });
+    var more = h('button', { type: 'button', class: 'radar-hud-more', 'data-focus-key': 'radar-hud-more', hidden: true, onclick: showMoreStates }, moreCount);
+    var bar = h('div', { class: 'radar-bar' }, hud, more, actions);
+    var stage = h('div', { class: 'radar-stage' }, box, bar);
+    var frameEl = h('div', { class: 'radar-frame' }, stage);
     var toolbarConfig = opts.toolbar || {};
     var savedDisplay;
     try { savedDisplay = JSON.parse(root.localStorage.getItem(toolbarConfig.storageKey) || '{}'); } catch (e) { /* defaults */ }
     var display = displayPrefs(savedDisplay, reduce.matches);
+    // The readout's states, as the page names them, and the spotlit state ('' for none).
+    var TONES = opts.states || READOUT.sessions, spot = '';
     var controlsId = 'radar-controls-' + hash32(toolbarConfig.storageKey || opts.label || 'radar').toString(36);
+    // The caption is the screen reader's description of the scope: the figure's last child, in full screen too, where the
+    // frame leaves the figure.
+    var caption = h('figcaption', { id: controlsId + '-caption', class: 'radar-caption sr-only' });
+    box.setAttribute('aria-describedby', caption.id);
+    var headTitle = h('h2', { class: 'radar-panel-title' });
+    var headSub = h('p', { class: 'radar-panel-sub', hidden: true });
+    var head = h('header', { class: 'radar-panel-head' }, headTitle, headSub);
     var toolbarControls = h('div', { id: controlsId, class: 'radar-toolbar-controls' });
-    var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'aria-controls': controlsId, onclick: toggleToolbar });
+    var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'data-focus-key': 'radar-filters', 'aria-controls': controlsId, onclick: toggleToolbar });
     var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, toolbarControls);
-    var node = h('figure', { class: 'radar' }, frameEl);
-    frameEl.appendChild(toolbar);
+    var node = h('figure', { class: 'radar' }, frameEl, caption);
+    stage.appendChild(toolbar);
     var pageControls = [], controlPlaces = [];
     var displayControls = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Radar display' });
     var legend = toolbarConfig.legend;
     var filterCount = 0;
     var legendDisclosure = h('details', { class: 'radar-reading' }, h('summary', { text: 'Reading the radar' }), legend);
-    legendDisclosure.open = display.legend;
-    legendDisclosure.addEventListener('toggle', function () { display.legend = legendDisclosure.open; persistDisplay(); });
+    legendDisclosure.open = !display.legendClosed;
+    legendDisclosure.addEventListener('toggle', function () { display.legendClosed = !legendDisclosure.open; persistDisplay(); });
     var prompt = h('p', { class: 'radar-prompt', text: 'Pick a blip or an attention item to see its details.' });
     var attention = h('div', { class: 'radar-attention' });
     var itemsList = h('div', { class: 'radar-items-list' });
     var itemsDisclosure = h('details', { class: 'radar-items' }, h('summary', { text: 'Items' }), itemsList);
-    itemsDisclosure.open = display.items;
+    itemsDisclosure.open = !display.itemsClosed;
     itemsDisclosure.addEventListener('toggle', function () {
       if (panel.classList.contains('radar-panel-wide')) { if (!itemsDisclosure.open) itemsDisclosure.open = true; return; }
-      display.items = itemsDisclosure.open; persistDisplay();
+      display.itemsClosed = !itemsDisclosure.open; persistDisplay();
     });
     var command = opts.command || null;
     // The conversation of the pinned session sits under its card; the composer takes the panel below its head.
     var convSlot = h('div', { class: 'radar-conversation-slot' });
     var composerForm = h('div', { class: 'radar-composer' });
     var composerList = h('div', { class: 'radar-composer-list' });
-    var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card, convSlot, composerForm,
+    var overview = h('div', { class: 'radar-panel-overview' }, prompt, card, convSlot, composerForm,
       h('section', { 'aria-label': 'Needs attention', class: 'radar-needs' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
     var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure, composerList);
-    var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
+    var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), head, panelBody);
     var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
-    var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
+    // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
+    // when nothing waits, the count in the controls' own style while a row is on screen, and the count in amber while
+    // the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab bar). It is
+    // built once and changes its text, class and labels in place, so a press on it across an update still clicks.
+    // Details stays a plain toggle.
+    var attentionTotal = 0;
+    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true', text: '0' });
+    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0),
+      onclick: showAttention }, attentionCount);
+    // attentionSeen holds the rows of Needs attention that are on screen: at least 90 % of the 44 px row in the viewport,
+    // above the tab bar, and inside the panel's scroll box. Without IntersectionObserver the rows count as on screen
+    // whenever the panel shows.
+    var attentionSeen = new Set(), attentionWatched = new Set(), attentionIO = null, attentionMargin = -1;
+    function attentionOnScreen() { return !attentionIO || attentionSeen.size > 0; }
+    function watchAttention() {
+      if (!root.IntersectionObserver) return;
+      var bar = root.document.querySelector('.tabbar'), bottom = 0;
+      if (bar && !isFull()) {
+        var r = bar.getBoundingClientRect(), cs = root.getComputedStyle(bar);
+        if (r.height > 0 && cs.display !== 'none' && cs.visibility !== 'hidden') bottom = Math.max(0, Math.ceil(root.innerHeight - r.top));
+      }
+      if (!attentionIO || bottom !== attentionMargin) {
+        if (attentionIO) attentionIO.disconnect();
+        attentionMargin = bottom; attentionSeen.clear(); attentionWatched.clear();
+        attentionIO = new root.IntersectionObserver(function (entries) {
+          entries.forEach(function (e) { if (e.isIntersecting && e.intersectionRatio >= 0.9) attentionSeen.add(e.target); else attentionSeen.delete(e.target); });
+          syncDetails();
+        }, { rootMargin: '0px 0px -' + bottom + 'px 0px', threshold: [0, 0.9, 1] });
+      }
+      var rows = new Set(Array.prototype.filter.call(attention.children, function (c) { return c.classList.contains('radar-attention-item'); }));
+      attentionWatched.forEach(function (row) { if (!rows.has(row)) { attentionIO.unobserve(row); attentionWatched.delete(row); attentionSeen.delete(row); } });
+      rows.forEach(function (row) { if (!attentionWatched.has(row)) { attentionIO.observe(row); attentionWatched.add(row); } });
+    }
+    function syncDetails() {
+      var n = attentionTotal, state = attentionState(n, panelVisible && attentionOnScreen());
+      setCount(attentionCount, n);
+      attentionButton.classList.toggle('radar-attention-none', state === 'none');
+      attentionButton.classList.toggle('radar-attention-waiting', state === 'waiting');
+      var label = attentionLabel(n);
+      if (attentionButton.getAttribute('aria-label') !== label) { attentionButton.setAttribute('aria-label', label); attentionButton.title = label; }
+    }
+    // showAttention opens the panel if it is hidden, brings the first row of Needs attention (or, with none, the
+    // section that says nothing waits) to the middle of its scroll boxes and the window, and moves the focus to the row.
+    function showAttention() {
+      if (!panelVisible) {
+        forcedPanel = false;
+        panelVisible = true; display.panel = true; persistDisplay();
+        syncPanel(); resize(); redraw();
+      }
+      var first = attention.querySelector('.radar-attention-item');
+      var target = first && first.matches('a, button') ? first : first && first.querySelector('button, a');
+      (first || attention).scrollIntoView({ block: 'center', inline: 'nearest' });
+      if (target) target.focus({ preventScroll: true });
+    }
+    var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'data-focus-key': 'radar-details', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
       forcedPanel = false;
       panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
       syncPanel(); resize(); redraw();
@@ -789,8 +1097,15 @@
     var messageButton = null, messageCount = null;
     if (command) {
       messageCount = h('span', { class: 'radar-filter-count radar-chosen-count hidden', 'aria-hidden': 'true' });
-      messageButton = h('button', { type: 'button', class: 'radar-message-toggle', 'aria-controls': controlsId + '-panel', 'aria-label': 'Message sessions', title: 'Message sessions (M)', 'aria-expanded': 'false',
+      messageButton = h('button', { type: 'button', class: 'radar-message-toggle', 'data-focus-key': 'radar-message', 'aria-controls': controlsId + '-panel', 'aria-label': 'Message sessions', title: 'Message sessions (M)', 'aria-expanded': 'false',
         onclick: function () { command.onMessage(); } }, controlIcon('inbox'), messageCount);
+    }
+    // setCount puts a number in a count's own text node, so the count keeps its nodes: the one that was pressed stays the
+    // one that is released on.
+    function setCount(node, n) {
+      var text = String(n), first = node.firstChild;
+      if (first && first.nodeType === 3) { if (first.data !== text) first.data = text; }
+      else node.textContent = text;
     }
     function controlIcon(name) {
       return root.LabUI && root.LabUI.icon ? root.LabUI.icon(name) : h('span', { 'aria-hidden': 'true', text: name === 'panel' ? '☰' : name === 'inbox' ? '✉' : '▽' });
@@ -800,6 +1115,7 @@
       panel.hidden = !panelVisible;
       frameEl.classList.toggle('radar-drawer-open', panelVisible);
       drawerButton.setAttribute('aria-expanded', String(panelVisible));
+      syncDetails();
       syncConversation();
     }
     panel.addEventListener('toggle', function () {
@@ -809,7 +1125,7 @@
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton); actions.appendChild(attentionButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
     // The list of a group ("A blip", Groups), beside its marker over the scope.
@@ -822,10 +1138,15 @@
     function persistDisplay() {
       try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
     }
+    // The Filters control keeps its icon and its badge, which only change their text and their attributes: a press on a
+    // child that an update replaced would not click, and every draw of a page gives the count again.
+    optionsButton.appendChild(controlIcon('filter'));
+    var filterBadge = h('span', { class: 'radar-filter-count', 'aria-hidden': 'true', hidden: true });
+    optionsButton.appendChild(filterBadge);
     function syncToolbar() {
       var expanded = display[isFull() ? 'full' : 'normal'];
-      U.clear(optionsButton); optionsButton.appendChild(controlIcon('filter'));
-      if (filterCount) optionsButton.appendChild(h('span', { class: 'radar-filter-count', text: String(filterCount), 'aria-hidden': 'true' }));
+      setCount(filterBadge, filterCount);
+      filterBadge.hidden = !filterCount;
       optionsButton.setAttribute('aria-label', 'Filters' + (filterCount ? ', ' + filterCount + ' active' : ''));
       optionsButton.title = 'Filters (T)' + (filterCount ? ' · ' + filterCount : '');
       optionsButton.setAttribute('aria-expanded', String(expanded));
@@ -856,6 +1177,7 @@
       pageControls.forEach(function (control, i) {
         var place = controlPlaces[i];
         if (place.parentNode) place.parentNode.replaceChild(control, place);
+        else control.remove();
       });
       pageControls = []; controlPlaces = [];
     }
@@ -900,7 +1222,7 @@
     function lower() {
       if (frameEl.parentNode !== root.document.body) return;
       if (placeholder.parentNode) placeholder.parentNode.replaceChild(frameEl, placeholder);
-      else node.appendChild(frameEl);
+      else node.insertBefore(frameEl, caption);
     }
     function setFull(on) {
       if (on) lift();
@@ -911,6 +1233,8 @@
       syncToolbar();
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
       labelFull();
+      watchAbove();
+      lastDock = ''; immersed = false; held = null;
       W = 0; resize(); redraw();
     }
     function toggleFull() {
@@ -927,7 +1251,7 @@
       box.focus({ preventScroll: true });
     }
     function onFullscreenChange() { if (root.document.fullscreenElement !== frameEl && isFull() && !root.document.documentElement.classList.contains('radar-maxed')) setFull(false); }
-    function onDocKey(e) { if (e.key === 'Escape' && isFull() && !root.document.fullscreenElement && !active) { e.preventDefault(); setFull(false); } }
+    function onDocKey(e) { if (e.key === 'Escape' && !e.defaultPrevented && isFull() && !root.document.fullscreenElement && !active && !spot) { e.preventDefault(); setFull(false); } }
     fullButton.addEventListener('click', toggleFull);
     root.document.addEventListener('fullscreenchange', onFullscreenChange);
     root.document.addEventListener('keydown', onDocKey);
@@ -966,85 +1290,143 @@
 
     // --- geometry ---
 
-    // controlBounds are the rectangles of the frame controls in the scope's own coordinates, each with a four-pixel margin: the
-    // right group, and Filters alone in the left corner when the right corner's group would reach the circle.
-    var controlBounds = [], scopeAt = { x: 0, y: 0 };
+    // controlBounds are the rectangles the bar's groups take over the square's corners, each with a four-pixel margin, in
+    // the scope's own coordinates: the sector names and the labels keep clear of them. They are the groups at their widest
+    // (barModel), so that they do not change with the counts. A row and a rail lie outside the square and have none.
+    var controlBounds = [], boundsKey = '', scopeAt = { x: 0, y: 0 }, pageTop = null, lastDock = '';
     function overlapsControls(rect) {
       return controlBounds.some(function (c) { return rect.x < c.x + c.w && c.x < rect.x + rect.w && rect.y < c.y + c.h && c.y < rect.y + rect.h; });
     }
     function controlsBottom() { return controlBounds.reduce(function (m, c) { return Math.max(m, c.y + c.h); }, 0); }
     function px(r) { return T + r * (R - T); }
     // fitToolbar bounds the open options by the visible viewport: the room from the options' top edge to the bottom of what
-    // the owner sees (a phone's keyboard and browser bars excluded), so that a short viewport scrolls the options inside
-    // instead of running past the screen. The style adds the scope's own bound.
+    // the owner sees (a phone's keyboard and browser bars excluded), never under 120 px, so that a short viewport scrolls
+    // the options inside instead of running past the screen. The style adds the scope's own bound.
     function fitToolbar() {
       if (toolbarControls.hidden) return;
       var vv = root.visualViewport;
       var bottom = vv ? vv.offsetTop + vv.height : root.innerHeight;
-      var room = Math.max(0, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
+      var room = Math.max(120, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
       toolbarControls.style.setProperty('--radar-toolbar-room', room + 'px');
     }
+    // reachOf is how far an element fixed at the window's bottom reaches up into it (the tab bar of a phone, the page's
+    // floating Launch): the window's inner height less the element's top, or 0 when it does not show.
+    function reachOf(el) {
+      if (!el) return 0;
+      var cs = root.getComputedStyle(el), r = el.getBoundingClientRect();
+      if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || r.height <= 0 || r.top >= root.innerHeight) return 0;
+      return Math.max(0, Math.ceil(root.innerHeight - r.top));
+    }
+    // floatingAction is the page's main action where it floats over the page (a phone's Launch), or null.
+    function floatingAction() {
+      var found = null;
+      Array.prototype.forEach.call(root.document.querySelectorAll('.page-head .btn.primary'), function (b) { if (!found && reachOf(b) > 0) found = b; });
+      return found;
+    }
+    // A frame of 500 px or less on its side is immersive (console-api.md, "Size and full screen"): the page's top bar
+    // scrolls away with the page, the page scrolls once so that the frame's top is 4 px under the window's, and the frame
+    // takes the window's height less 8 px, following the browser's bars as they show and hide. immersed says the page
+    // has scrolled for the frame since it became immersive. The class radar-immersive is the one signal the style sheet
+    // reads. While the owner types (a text field of the panel has the focus, or the page marks a phone's keyboard up) and
+    // the width is the one of the last layout, the frame keeps the immersive state it had: a keyboard that shortens the
+    // window neither makes the frame immersive nor ends it, and the panel's tail stays as it was. held is
+    // {width, immersive, tail} of the last layout outside full screen, or null.
+    var immersed = false, held = null;
+    function isImmersive() { return !isFull() && root.innerWidth > root.innerHeight && root.innerHeight <= 500; }
+    function holding() {
+      var up = typing || (root.document.body.classList.contains('kb-open') && isTextField(root.document.activeElement));
+      return up && !!held && held.width === root.innerWidth;
+    }
+    // fitLayout lays the frame out (layoutFrame): it measures the room, takes the layout and the place of the bar, and
+    // hands the sizes to the style sheet as the frame's custom properties.
     function fitLayout() {
       if (!frameEl.isConnected) return;
       var rect = frameEl.getBoundingClientRect();
       var style = root.getComputedStyle(frameEl);
-      var left = isFull() ? parseFloat(style.paddingLeft) || 0 : 0;
-      var right = isFull() ? parseFloat(style.paddingRight) || 0 : 0;
-      var top = isFull() ? parseFloat(style.paddingTop) || 0 : 0;
-      var bottom = isFull() ? parseFloat(style.paddingBottom) || 0 : 0;
+      var full = isFull();
+      var left = full ? parseFloat(style.paddingLeft) || 0 : 0;
+      var right = full ? parseFloat(style.paddingRight) || 0 : 0;
+      var top = full ? parseFloat(style.paddingTop) || 0 : 0;
+      var bottom = full ? parseFloat(style.paddingBottom) || 0 : 0;
       var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      var measured = Math.max(0, root.innerHeight - Math.max(0, rect.top) - (isFull() ? top + bottom : 24));
+      // The room under the frame's top in the page, which scrolling does not change; immersive, the window's height less
+      // 8 px and the tab bar.
+      var hold = !full && holding();
+      var atTop = rect.top + (root.scrollY || 0), immersive = full ? false : hold ? held.immersive : isImmersive();
+      var tab = full ? 0 : reachOf(root.document.querySelector('.tabbar'));
+      var measured = Math.max(0, root.innerHeight - (full ? top + bottom : immersive ? 8 + tab : Math.max(0, atTop) + 20));
       var height = layoutHeight(typing, lastLayout, width, measured);
       if (height === measured) lastLayout = { width: width, height: height };
-      var coarse = root.matchMedia && root.matchMedia('(pointer: coarse)').matches;
-      var controlRow = coarse ? 58 : 52;
-      var short = !isFull() && coarse && root.innerWidth > root.innerHeight && root.innerHeight <= 500;
-      frameEl.classList.toggle('radar-short', short);
-      var plotHeight = Math.max(64, height - (short ? controlRow : 0));
-      frameEl.style.setProperty('--radar-content-top', top + 'px');
-      frameEl.style.setProperty('--radar-inset', left + 'px');
-      var portrait = height - 16 - 160 >= width;
-      var panelWidth = 22 * (parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16) + 16;
-      var landscapeFull = isFull() && root.innerWidth > root.innerHeight;
-      var beside = !portrait && (landscapeFull || short ? width - plotHeight >= panelWidth : width >= 1100);
-      frameEl.classList.toggle('radar-below', portrait);
-      frameEl.classList.toggle('radar-beside', beside);
-      frameEl.classList.toggle('radar-drawer', !portrait && !beside);
+      var coarse = !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
+      var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
+      var words = TONES.map(function (t) { return t[1]; });
+      var fit = layoutFrame({ width: width, height: height, upright: root.innerHeight > root.innerWidth, coarse: coarse, rem: rem, words: words,
+        controls: actions.children.length, panelShown: panelInitialized ? panelVisible : null, dock: lastDock });
+      lastDock = fit.dock;
+      frameEl.classList.toggle('radar-immersive', immersive);
+      ['below', 'beside', 'drawer'].forEach(function (k) { frameEl.classList.toggle('radar-' + k, k === fit.layout); });
+      ['over', 'top', 'side'].forEach(function (k) { frameEl.classList.toggle('radar-dock-' + k, k === fit.dock); });
+      frameEl.classList.toggle('radar-rail-split', fit.columns === 2);
+      orderBar(fit.dock);
       if (!panelInitialized) {
         panelInitialized = true;
-        panelVisible = portrait || beside;
+        panelVisible = fit.panelShown;
         display.panel = panelVisible;
         syncPanel();
       }
-      var side = Math.floor(Math.max(Math.min(short ? 64 : 240, width), portrait ? width : Math.min(plotHeight, width - (beside && panelVisible ? panelWidth : 0))));
+      var side = fit.size;
       frameEl.style.setProperty('--radar-size', side + 'px');
-      // Where the right corner's group of controls would reach the circle, Filters goes alone to the left corner.
-      var btn = (fullButton.getBoundingClientRect().width) || (root.matchMedia && root.matchMedia('(pointer: coarse)').matches ? 44 : 38);
-      var count = actions.children.length, mid = side / 2, rim0 = mid - (side < 420 ? 20 : 26);
-      var groupWidth = count * btn + (count - 1) * 6;
-      var nearX = Math.max(side - 4 - groupWidth - 4, Math.min(mid, side)), nearY = Math.min(mid, 4 + btn + 4);
-      var split = !short && count > 2 && Math.hypot(mid - nearX, mid - nearY) - 8 < rim0;
-      frameEl.classList.toggle('radar-controls-split', split);
-      frameEl.style.setProperty('--radar-height', Math.max(height, side + (short ? controlRow : 0)) + 'px');
-      frameEl.style.setProperty('--radar-panel-height', Math.max(0, height - side - 16) + 'px');
+      frameEl.style.setProperty('--radar-bar', fit.bar + 'px');
+      frameEl.style.setProperty('--radar-rail', fit.rail + 'px');
+      frameEl.style.setProperty('--radar-height', fit.height + 'px');
+      frameEl.style.setProperty('--radar-panel-height', fit.panelHeight + 'px');
+      // The panel's last rows scroll clear of a floating Launch: its body ends with the room the Launch takes above the
+      // panel's bottom where the frame rests (20 px above the window's bottom, immersive 4 px above the tab bar), and 8 px.
+      // A phone's keyboard hides the Launch and the tab bar; while the owner types the tail stays as it was.
+      var fab = full ? 0 : reachOf(floatingAction());
+      var tail = hold ? held.tail : fab ? Math.max(0, fab + 8 - (immersive ? 4 + tab : 20)) : 0;
+      held = full ? null : { width: root.innerWidth, immersive: immersive, tail: tail };
+      frameEl.style.setProperty('--radar-panel-tail', tail + 'px');
+      frameEl.style.setProperty('--radar-head-height', (panelVisible ? Math.ceil(head.getBoundingClientRect().height) : 0) + 'px');
+      var model = barModel(coarse, words, actions.children.length);
+      frameEl.style.setProperty('--radar-readout', model.readout.w + 'px');
       fitToolbar();
-      var drawerOffset = controlRow + (toolbarControls.hidden ? 0 : Math.ceil(toolbarControls.getBoundingClientRect().height) + 8);
-      frameEl.style.setProperty('--radar-drawer-top', top + drawerOffset + 'px');
-      frameEl.style.setProperty('--radar-drawer-height', Math.max(0, side - drawerOffset - 6) + 'px');
-      var scopeRect = box.getBoundingClientRect();
-      scopeAt = { x: scopeRect.left - rect.left, y: scopeRect.top - rect.top };
-      controlBounds = (split ? [optionsButton, actions] : [actions]).map(function (n) {
-        var r = n.getBoundingClientRect();
-        return { x: r.left - scopeRect.left - 4, y: r.top - scopeRect.top - 4, w: r.width + 8, h: r.height + 8 };
+      // A drawer starts beneath the bar and beneath the options while they are open.
+      var square = box.getBoundingClientRect(), options = toolbarControls.hidden ? null : toolbarControls.getBoundingClientRect();
+      var drawer = drawerSpan(side, fit.dock, fit.thickness, options ? Math.ceil(options.bottom - square.top) : 0);
+      frameEl.style.setProperty('--radar-drawer-top', top + drawer.top + 'px');
+      frameEl.style.setProperty('--radar-drawer-height', drawer.height + 'px');
+      scopeAt = { x: square.left - rect.left, y: square.top - rect.top };
+      controlBounds = fit.dock !== 'over' ? [] : cornerRects(side, model).map(function (r) {
+        return { x: r.x - 4, y: r.y - 4, w: r.w + 8, h: r.h + 8 };
       });
+      pageTop = atTop;
+      watchAttention();
+      // The page scrolls for an immersive frame once, after the layout has given it its height; leaving the immersive
+      // size (or full screen) lets it scroll again the next time.
+      if (!immersive) immersed = false;
+      else if (!immersed) {
+        immersed = true;
+        root.requestAnimationFrame(function () { if (!stopped && frameEl.isConnected && frameEl.classList.contains('radar-immersive')) frameEl.scrollIntoView({ block: 'start', inline: 'nearest' }); });
+      }
+      syncMore();
+    }
+    // orderBar puts the bar's groups in the order they show, which is the tab order: the readout, then the controls, except
+    // on a rail, which has the controls above the readout. Only the controls' group moves; it keeps the focus it had.
+    function orderBar(dock) {
+      var rail = dock === 'side';
+      if (rail ? bar.firstChild === actions : bar.lastChild === actions) return;
+      var held = root.document.activeElement, kept = held && actions.contains(held) ? held : null;
+      if (rail) bar.insertBefore(actions, hud); else bar.appendChild(actions);
+      if (kept && root.document.activeElement !== kept) kept.focus({ preventScroll: true });
     }
     function syncPanelLayout() {
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
       var wide = panel.getBoundingClientRect().width >= 48 * rem;
       if (panel.classList.contains('radar-panel-wide') === wide) return;
       panel.classList.toggle('radar-panel-wide', wide);
-      itemsDisclosure.open = wide || display.items;
+      itemsDisclosure.open = wide || !display.itemsClosed;
     }
     function resize() {
       fitLayout();
@@ -1053,21 +1435,20 @@
       var w = Math.round(rect.width);
       // A short window can put the normal frame below the viewport during rotation.
       if (w < 64) return false;
-      if (w === W && dpr === Math.min(2, root.devicePixelRatio || 1)) return false;
-      W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
-      labelMetrics = Object.create(null);
-      [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
-      canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
-      C = W / 2; R = C - (W < 420 ? 20 : 26);
-      // Keep the rim clear of every group of controls, including their four-pixel label exclusion margin.
-      controlBounds.forEach(function (c) {
-        var nearestX = Math.max(c.x, Math.min(C, c.x + c.w)), nearestY = Math.max(c.y, Math.min(C, c.y + c.h));
-        R = Math.min(R, Math.hypot(C - nearestX, C - nearestY) - 8);
-      });
-      R = Math.max(R, 60);
-      T = Math.max(10, R * 0.05);
+      var bounds = JSON.stringify(controlBounds), sameSize = w === W && dpr === Math.min(2, root.devicePixelRatio || 1);
+      if (sameSize && bounds === boundsKey) return false;
+      boundsKey = bounds;
+      if (!sameSize) {
+        W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
+        labelMetrics = Object.create(null);
+        [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
+        canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
+        // The circle is half the square less its margin for the sector names, wherever the bar is: no control bounds it.
+        C = W / 2; R = Math.max(rimOf(W), 60);
+        T = Math.max(10, R * 0.05);
+      }
       drawStatic();
-      arrange(Date.now());
+      if (!sameSize) arrange(Date.now());
       return true;
     }
 
@@ -1129,7 +1510,9 @@
       if (spaced) g.letterSpacing = W < 420 ? '0.5px' : '1px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
       var textHeight = W < 420 ? 12 : 14, at = R + (W < 420 ? 13 : 16);
-      function inside(box) { return box.x >= 1 && box.y >= 1 && box.x + box.w <= W - 1 && box.y + box.h <= W - 1; }
+      // A name across the left or right edge lies exactly 1 px in on a square under 420 px; the 0.01 px allows the
+      // rounding of its turned box, which would otherwise cut the name short for an edge it already keeps.
+      function inside(box) { var e = 0.01; return box.x >= 1 - e && box.y >= 1 - e && box.x + box.w <= W - 1 + e && box.y + box.h <= W - 1 + e; }
       // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until it is
       // clear of the controls. When no place is clear it answers null, or with anywhere the last place it tried, moved
       // under the controls.
@@ -1430,11 +1813,14 @@
       var focus = focusSet(lit), lightCountNow = focus ? focus.size - 1 : 0;
       if (lightCountNow !== lightCount) { lightCount = lightCountNow; box.dataset.teamLight = String(lightCount); }
       drawConnections(now, lit);
-      if (sweeping && !many) drawSweepLight(sweep, focus);
+      // A spotlight dims every blip in another state to 20%, and a team's light every blip outside the team; while both
+      // are on, a blip stays lit only in both.
+      function dimOf(b) { return spotlit(b, spot, focus) ? 1 : 0.2; }
+      if (sweeping && !many) drawSweepLight(sweep, dimOf);
       drawOrder.forEach(function (b) {
         var st = state[b.id];
         if (!st || groupOf[b.id]) return;
-        var dim = focus && !focus.has(b.id) ? 0.2 : 1;
+        var dim = dimOf(b);
         var place = places[b.id], parent = place && place.parent && state[place.parent];
         if (parent) {
           // A satellite's tether to its parent.
@@ -1449,7 +1835,8 @@
       groups.forEach(function (g) {
         var st = gstate[g.id];
         if (!st) return;
-        var dim = focus && !g.ids.some(function (id) { return focus.has(id); }) ? 0.2 : 1;
+        // A group stays lit while one of its members is.
+        var dim = g.ids.some(function (id) { return byId[id] && spotlit(byId[id], spot, focus); }) ? 1 : 0.2;
         st.reach = drawBlip(ctx, g.blip, st.x, st.y, { col: col, now: now, moving: moving, many: many, alpha: st.al * dim,
           lit: hoverGroup === g.id || g.ids.indexOf(lit) >= 0, marked: g.ids.some(function (id) { return chosen.has(id) || previewed.has(id); }) });
         g.ids.forEach(function (id) { if (state[id]) state[id].reach = st.reach; });
@@ -1460,15 +1847,15 @@
     }
 
     // drawSweepLight is the sweep's light: a soft halo in each blip's colour under the blips it has just passed, under
-    // the blips themselves so that it brightens them without covering them or dimming the rest. A team's light (focus)
-    // dims the halos of the blips outside it with them.
-    function drawSweepLight(sweep, focus) {
+    // the blips themselves so that it brightens them without covering them or dimming the rest. A blip that a spotlight
+    // or a team's light dims (dimOf answers 0.2) dims its halo with it.
+    function drawSweepLight(sweep, dimOf) {
       blips.forEach(function (b) {
         var st = state[b.id];
         if (!st || groupOf[b.id]) return;
         var light = sweepLight(sweep, Math.atan2(st.y - C, st.x - C));
         if (light <= 0) return;
-        ctx.globalAlpha = st.al * 0.3 * light * (focus && !focus.has(b.id) ? 0.2 : 1); ctx.fillStyle = col[b.tone] || col.idle;
+        ctx.globalAlpha = st.al * 0.3 * light * dimOf(b); ctx.fillStyle = col[b.tone] || col.idle;
         ctx.beginPath(); ctx.arc(st.x, st.y, blipSize(b, false) + 4, 0, TAU); ctx.fill();
       });
       ctx.globalAlpha = 1;
@@ -1527,7 +1914,8 @@
     // up to a cap the scope's size sets. A label never covers another label, another blip's disc, a control or the band
     // of the sector names: it is tried on the other side of its blip, then left out; a coordinator's plate moves along
     // its column with a line back to its station, and is left out where no place is free. Only the selected blip's label
-    // is always drawn. While a coordinator lights its team (focus), only the team is named.
+    // is always drawn. While a coordinator lights its team (focus), only the team is named, and while a state is spotlit
+    // only the blips in that state.
     var MONO = '"JetBrains Mono Variable", ui-monospace, monospace';
     function clip(text, n) { return text.length > n ? text.slice(0, n - 1) + '\u2026' : text; }
     function drawLabels(lit, focus) {
@@ -1540,6 +1928,8 @@
         if (!b.label || !state[b.id]) return false;
         if ((blipKind(b) === 'satellite' || groupOf[b.id] || b.tone === 'done' || b.tone === 'ended') && !selected) return false;
         if (focus && !focus.has(b.id)) return false;
+        // A spotlight names only the blips in its state, coordinators' plates too; the selected or hovered blip keeps its label.
+        if (spot && b.tone !== spot && !selected) return false;
         return display.titles || stations.has(b.id) || selected;
       }), lit, stations);
       if (!ranked.length) return;
@@ -1830,41 +2220,155 @@
       }
     }
 
+    var shownCard = null;
     function showCard() {
       var b = byId[activeId()];
       syncItemSelection();
-      U.clear(card);
       prompt.hidden = !!b;
-      if (!b || !b.card) { card.classList.add('hidden'); return; }
-      card.appendChild(b.card());
-      var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { open(b); } };
+      if (!b || !b.card) { U.clear(card); shownCard = null; card.classList.add('hidden'); return; }
+      var content = b.card();
+      var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { if (byId[b.id]) open(byId[b.id]); } };
       var actions = h('div', { class: 'btn-row radar-card-actions' },
         root.LabUI && root.LabUI.action ? root.LabUI.action('button', openProps) : h('button', openProps));
       if (b.actions) b.actions().forEach(function (action) { actions.appendChild(action); });
-      card.appendChild(actions);
+      // Compare what the card shows, excluding relative time; a canvas's pixels are not part of outerHTML.
+      var copy = content.cloneNode(true);
+      copy.querySelectorAll('.radar-relative-time').forEach(function (n) { n.textContent = ''; });
+      var sig = JSON.stringify([b.id, b.href, b.actionKey, Array.from(content.querySelectorAll('canvas')).map(function (n) { return n.toDataURL(); }), copy.outerHTML, actions.outerHTML]);
+      if (!shownCard || shownCard.sig !== sig) {
+        var focused = card.contains(root.document.activeElement) ? root.document.activeElement.getAttribute('aria-label') : null;
+        U.clear(card); card.appendChild(content); card.appendChild(actions);
+        shownCard = { sig: sig };
+        if (focused) Array.from(card.querySelectorAll('button, a')).some(function (n) {
+          if (n.getAttribute('aria-label') !== focused) return false;
+          n.focus({ preventScroll: true }); return true;
+        });
+      } else {
+        var times = content.querySelectorAll('.radar-relative-time');
+        card.querySelectorAll('.radar-relative-time').forEach(function (n, i) { n.textContent = times[i].textContent; });
+      }
       card.classList.remove('hidden');
     }
 
+    // Needs attention keeps its rows by identity: the owner's rows by their key, with their text, link and Answer changed in
+    // place, and a blip's row by its ID and its signature (attentionSignature), which is built again only when what it shows
+    // changed. A row that is pressed or focused is never replaced for a redraw that changes nothing it shows.
+    var ownerItems = [], ownerKey = '';
+    var attentionRows = Object.create(null), attentionSigs = Object.create(null), attentionPicks = Object.create(null);
+    var ownerNodes = Object.create(null), selectedAttention = null;
+    var moreNote = h('p', { class: 'note radar-attention-more' });
+    var emptyNote = h('p', { class: 'note radar-attention-empty', text: 'Nothing needs attention.' });
+    function pickAttention(id) { select(id, true); panel.open = true; }
+    function setOwnerItems(rows) {
+      var key = JSON.stringify(rows || []);
+      if (key === ownerKey) return;
+      ownerKey = key; ownerItems = rows || [];
+      drawAttention();
+    }
+    // ownerPick is the part of an owner item's row that selects its blip: a button while the blip is shown, else plain.
+    function ownerPick(n, id, selectable) {
+      var pick = selectable
+        ? h('button', { type: 'button', class: 'radar-attention-pick', 'data-blip': id, 'aria-pressed': id === activeId() ? 'true' : 'false', onclick: function () { pickAttention(id); } })
+        : h('span', { class: 'radar-attention-pick' });
+      pick.appendChild(n.badge); pick.appendChild(n.text);
+      return pick;
+    }
+    function ownerRow(item) {
+      var n = ownerNodes[item.key];
+      if (!n) {
+        n = ownerNodes[item.key] = { name: h('span', { class: 'radar-attention-name' }), sub: h('span', { class: 'sub', hidden: true }), badge: h('span', { class: 'badge badge-warn' }), request: '' };
+        n.text = h('span', { class: 'radar-attention-text' }, n.name, n.sub);
+        if (item.href) {
+          n.row = h('a', { class: 'radar-attention-item radar-attention-owner', 'data-owner': item.key, href: item.href, onclick: leaveFull }, n.badge, n.text);
+        } else {
+          n.row = h('div', { class: 'radar-attention-item radar-attention-owner radar-attention-owner-item', 'data-owner': item.key });
+        }
+      }
+      setCount(n.badge, item.badge || ''); setCount(n.name, item.text || ''); setCount(n.sub, item.sub || ''); n.sub.hidden = !item.sub;
+      if (item.href) { if (n.row.getAttribute('href') !== item.href) n.row.setAttribute('href', item.href); return n.row; }
+      var selectable = !!(item.blip && byId[item.blip]);
+      if (!n.pick || n.selectable !== selectable || n.blip !== item.blip) {
+        var pick = ownerPick(n, item.blip, selectable);
+        if (n.pick) { delete attentionPicks[n.blip]; n.pick.replaceWith(pick); } else n.row.insertBefore(pick, n.row.firstChild);
+        if (n.pick === selectedAttention) selectedAttention = null;
+        n.pick = pick; n.selectable = selectable; n.blip = item.blip;
+        if (selectable) attentionPicks[item.blip] = pick;
+      }
+      var request = item.answer ? item.answer.id : '';
+      if (!n.action || n.request !== request) {
+        n.request = request;
+        if (request && n.action && n.action.tagName === 'BUTTON') {
+          n.action.setAttribute('data-request', request);
+        } else {
+          var action = request
+            ? h('button', { type: 'button', class: 'btn small work-answer', text: 'Answer', 'data-request': request, onclick: function () { if (opts.onAnswer) opts.onAnswer(n.request); } })
+            : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' });
+          if (n.action) n.action.replaceWith(action); else n.row.appendChild(action);
+          n.action = action;
+        }
+      }
+      if (request) { if (n.action.title !== item.answer.question) n.action.title = item.answer.question || ''; }
+      return n.row;
+    }
+    function attentionRow(b) {
+      var sig = attentionSignature(b), old = attentionRows[b.id];
+      if (old && attentionSigs[b.id] === sig) return old;
+      var row = h('button', { type: 'button', class: 'radar-attention-item', 'data-blip': b.id, 'aria-pressed': b.id === activeId() ? 'true' : 'false',
+        onclick: function () { pickAttention(b.id); } },
+        root.LabRadar.glyph(attentionGlyph(b), 24),
+        h('span', { class: 'radar-attention-text' }, h('strong', { class: 'radar-attention-name', text: b.label }), b.sub ? h('span', { class: 'sub', text: b.sub }) : null),
+        h('span', { class: 'badge badge-' + (b.attentionTone || 'warn') + ' radar-attention-reason', text: b.attention }));
+      if (old) { old.replaceWith(row); if (old === selectedAttention) selectedAttention = null; }
+      attentionRows[b.id] = row; attentionSigs[b.id] = sig; attentionPicks[b.id] = row;
+      return row;
+    }
     function drawAttention() {
-      U.clear(attention);
-      var needs = blips.filter(function (b) { return b.attention; });
-      if (!needs.length) { attention.appendChild(h('p', { class: 'note', text: 'Nothing needs attention.' })); return; }
-      needs.forEach(function (b) {
-        attention.appendChild(h('button', { type: 'button', class: 'radar-attention-item', 'data-blip': b.id,
-          onclick: function () { select(b.id, true); panel.open = true; } },
-          h('span', { class: 'badge', text: b.attention }), h('span', { text: b.label }), h('span', { class: 'sub', text: b.sub || '' })));
+      var covered = Object.create(null);
+      ownerItems.forEach(function (item) { if (item.blip) covered[item.blip] = true; });
+      var list = attentionList(order, ATTENTION_CAP - ownerItems.length, covered);
+      attentionTotal = ownerItems.length + list.rows.length + list.more;
+      var want = ownerItems.map(ownerRow), keepOwner = Object.create(null), keepBlip = Object.create(null);
+      ownerItems.forEach(function (item) { keepOwner[item.key] = true; if (item.blip) keepBlip[item.blip] = true; });
+      list.rows.forEach(function (b) { want.push(attentionRow(b)); keepBlip[b.id] = true; });
+      if (list.more) { setCount(moreNote, list.more + ' more need attention; Items lists every one.'); want.push(moreNote); }
+      if (!want.length) want.push(emptyNote);
+      placeChildren(attention, want);
+      watchAttention();
+      Object.keys(ownerNodes).forEach(function (key) {
+        if (keepOwner[key]) return;
+        var n = ownerNodes[key]; delete ownerNodes[key];
+        if (n.pick && n.pick === selectedAttention) selectedAttention = null;
       });
+      Object.keys(attentionRows).forEach(function (id) {
+        if (list.rows.some(function (b) { return b.id === id; })) return;
+        if (attentionRows[id] === selectedAttention) selectedAttention = null;
+        delete attentionRows[id]; delete attentionSigs[id];
+      });
+      Object.keys(attentionPicks).forEach(function (id) { if (!keepBlip[id]) delete attentionPicks[id]; });
+      syncItemSelection();
+      syncDetails();
     }
 
     function syncItemSelection() {
-      var row = itemRows[activeId()] || null;
-      if (row === selectedRow) return;
-      if (selectedRow) selectedRow.setAttribute('aria-pressed', 'false');
-      if (row) row.setAttribute('aria-pressed', 'true');
-      selectedRow = row;
+      var id = activeId(), row = itemRows[id] || null;
+      if (row !== selectedRow) {
+        if (selectedRow) selectedRow.setAttribute('aria-pressed', 'false');
+        if (row) row.setAttribute('aria-pressed', 'true');
+        selectedRow = row;
+      }
+      var pick = attentionPicks[id] || null;
+      if (pick !== selectedAttention) {
+        if (selectedAttention) selectedAttention.setAttribute('aria-pressed', 'false');
+        if (pick) pick.setAttribute('aria-pressed', 'true');
+        selectedAttention = pick;
+      }
     }
 
+    var rowSignatures = Object.create(null);
     function itemRow(b) {
+      var sig = itemSignature(b), old = itemRows[b.id];
+      if (old && rowSignatures[b.id] === sig) return old;
+      rowSignatures[b.id] = sig;
       var progress = b.progress;
       var bar = null;
       if (progress && progress.total > 0) {
@@ -1882,10 +2386,103 @@
           var dot = h('span', { class: 'radar-item-session', role: 'img', 'aria-label': label, title: label });
           dot.style.backgroundColor = color; return dot;
         })));
+      if (old) old.replaceWith(row);
       itemRows[b.id] = row;
       markRow(row, b.id);
       return row;
     }
+
+    // --- the readout and its spotlight ---
+
+    // syncHud counts the shown blips by state (members of groups and satellites included) into the readout, which recounts
+    // on each update: a state with no blip has no count. A count is a button holding a dot drawn as the state's blips are,
+    // the number and the state's word. Its nodes stay as they are between updates, so that the focus stays on a count. A
+    // spotlight on a state that no shown blip is in any more ends.
+    var hudParts = Object.create(null);
+    function syncHud() {
+      var held = root.document.activeElement, focused = held && held.parentNode === hud ? held : null;
+      var counts = Object.create(null);
+      blips.forEach(function (b) { counts[b.tone] = (counts[b.tone] || 0) + 1; });
+      if (spot && !counts[spot]) spot = '';
+      TONES.forEach(function (state) {
+        var tone = state[0], word = state[1], n = counts[tone] || 0, part = hudParts[tone], on = spot === tone;
+        if (!part) {
+          part = hudParts[tone] = { n: -1, on: null, count: h('span', { class: 'radar-hud-n' }) };
+          part.button = h('button', { type: 'button', class: 'radar-hud-item', 'data-tone': tone, 'data-focus-key': 'radar-state-' + tone, onclick: function () { setSpot(spot === tone ? '' : tone); } },
+            h('span', { class: 'radar-hud-dot', 'aria-hidden': 'true' }), part.count, h('span', { class: 'radar-hud-word', 'aria-hidden': 'true', text: word }));
+          hud.appendChild(part.button);
+        }
+        if (part.n === n && part.on === on) return;
+        part.n = n; part.on = on;
+        var names = readoutNames(n, word, on);
+        part.button.hidden = !n;
+        setCount(part.count, n);
+        part.button.setAttribute('aria-pressed', String(on));
+        part.button.setAttribute('aria-label', names.name);
+        part.button.title = names.title;
+      });
+      box.dataset.spotlight = spot;
+      // A count that has the focus and goes (no blip is in its state any more) hands it to the first count left, or to the
+      // bar's first control when none is left, so that the focus does not fall to the page.
+      if (focused && focused.hidden) {
+        var next = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button');
+        if (next) next.focus({ preventScroll: true });
+      }
+      syncMore();
+    }
+    // Escape on a count ends the spotlight, as it does on the scope; with no spotlight it goes on to the window-cover
+    // fallback's way out of full screen.
+    hud.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && spot) { e.preventDefault(); setSpot(''); }
+    });
+    // setSpot spotlights a state, or ends the spotlight with ''. It changes the drawing and nothing else.
+    function setSpot(tone) {
+      if (spot === tone) return;
+      spot = tone;
+      syncHud(); redraw();
+    }
+    // outOfView are the shown counts that the readout's box does not hold whole, along its length: across on a row, down
+    // on a rail. Over the corners every count is in view.
+    function outOfView() {
+      if (frameEl.classList.contains('radar-dock-over')) return [];
+      var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect();
+      return Array.prototype.filter.call(hud.children, function (item) {
+        if (item.hidden) return false;
+        var r = item.getBoundingClientRect();
+        return down ? r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5 : r.left < box.left - 0.5 || r.right > box.right + 0.5;
+      });
+    }
+    // syncMore shows the more cue while a count is out of view and names how many: "+3", "3 more states". The cue takes
+    // room from the readout when it shows, and goes only when every count fits beside it, so it does not flap. A count
+    // out of view is transparent (radar-hud-out), so a count shows whole or not at all, and the cue counts it.
+    function syncMore() {
+      var out = moreOut();
+      Array.prototype.forEach.call(hud.children, function (item) { item.classList.toggle('radar-hud-out', out.indexOf(item) >= 0); });
+    }
+    function moreOut() {
+      var out = outOfView();
+      if (!out.length && !more.hidden) {
+        var had = root.document.activeElement === more;
+        more.hidden = true; out = outOfView();
+        if (had && !out.length) { var first = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button'); if (first) first.focus({ preventScroll: true }); }
+      }
+      if (out.length && more.hidden) { more.hidden = false; out = outOfView(); }
+      if (!out.length) return out;
+      setCount(moreCount, '+' + out.length);
+      var label = out.length + (out.length === 1 ? ' more state' : ' more states');
+      if (more.getAttribute('aria-label') !== label) { more.setAttribute('aria-label', label); more.title = label + ': show them'; }
+      return out;
+    }
+    // showMoreStates scrolls the readout so that the first count out of view after those in view leads it, or back to
+    // its start when the counts out of view are all before.
+    function showMoreStates() {
+      var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect();
+      var next = outOfView().find(function (item) { var r = item.getBoundingClientRect(); return down ? r.bottom > box.bottom + 0.5 : r.right > box.right + 0.5; });
+      var by = next ? (down ? next.getBoundingClientRect().top - box.top : next.getBoundingClientRect().left - box.left) : 0;
+      if (down) hud.scrollTop = next ? hud.scrollTop + by : 0; else hud.scrollLeft = next ? hud.scrollLeft + by : 0;
+      syncMore();
+    }
+    hud.addEventListener('scroll', function () { syncMore(); }, { passive: true });
 
     // --- chosen sessions and the composer's recipients ---
 
@@ -1930,7 +2527,7 @@
       Object.keys(itemRows).forEach(function (id) { markRow(itemRows[id], id); });
       syncGroupList();
       if (messageButton) {
-        messageCount.textContent = String(chosen.size);
+        setCount(messageCount, chosen.size);
         messageCount.classList.toggle('hidden', !chosen.size);
         messageButton.setAttribute('aria-label', 'Message sessions' + (chosen.size ? ', ' + chosen.size + ' chosen' : ''));
       }
@@ -1969,19 +2566,27 @@
 
     // itemsScroll is where the owner scrolled the Items list, kept as it scrolls: reading it while the page has changed
     // would lay out the whole page.
-    var itemsScroll = 0;
+    var itemsScroll = 0, itemsNote = h('p', { class: 'note', text: 'No items shown.' });
     itemsList.addEventListener('scroll', function () { itemsScroll = itemsList.scrollTop; }, { passive: true });
     function drawItems() {
       var scroll = itemsScroll;
       var focused = root.document.activeElement;
       var focusedId = focused && itemsList.contains(focused) ? focused.getAttribute('data-blip') : '';
-      U.clear(itemsList); itemRows = Object.create(null); selectedRow = null;
+      var keep = Object.create(null), sections = [];
       var groups = groupBlips(order, opts.itemGroups);
       groups.forEach(function (group) {
-        itemsList.appendChild(h('section', { class: 'radar-item-group', 'data-state': group.key },
-          h('h3', { text: group.name + ' · ' + group.blips.length }), group.blips.map(itemRow)));
+        var section = Array.from(itemsList.children).find(function (n) { return n.getAttribute('data-state') === group.key; });
+        if (!section) section = h('section', { class: 'radar-item-group', 'data-state': group.key }, h('h3'));
+        section.firstChild.textContent = group.name + ' · ' + group.blips.length;
+        var want = [section.firstChild];
+        group.blips.forEach(function (b) { want.push(itemRow(b)); keep[b.id] = true; });
+        placeChildren(section, want);
+        sections.push(section);
       });
-      if (!groups.length) itemsList.appendChild(h('p', { class: 'note', text: 'No items shown.' }));
+      Object.keys(itemRows).forEach(function (id) {
+        if (!keep[id]) { itemRows[id].remove(); delete itemRows[id]; delete rowSignatures[id]; }
+      });
+      placeChildren(itemsList, groups.length ? sections : [itemsNote]);
       // Setting the scroll lays out every row, so only a list the owner scrolled gets it back.
       if (scroll) itemsList.scrollTop = scroll;
       if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
@@ -2078,7 +2683,10 @@
         // Enter opens on its release, so that the rest of the key does not reach what the opening shows (a dialog's
         // first button would take it and close the dialog).
         case 'Enter': if (byId[active]) { e.preventDefault(); pressed = active; } return;
-        case 'Escape': if (active || openGroup) { e.preventDefault(); openGroup = ''; select('', true); } return;
+        // Escape ends a spotlight before it clears the selection.
+        case 'Escape':
+          if (spot) { e.preventDefault(); setSpot(''); } else if (active || openGroup) { e.preventDefault(); openGroup = ''; select('', true); }
+          return;
         case ' ': if (command && byId[active] && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); command.onToggle(active); } return;
         case 'f': case 'F': if (!e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toggleFull(); } return;
         default: return;
@@ -2133,6 +2741,8 @@
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';
+      var hd = environment && environment.head || { title: blips.length + ' shown', sub: '' };
+      setCount(headTitle, hd.title); setCount(headSub, hd.sub); headSub.hidden = !hd.sub;
       sectorText.setAttribute('aria-label', environment && environment.sectorLabel || 'Machine sectors');
       U.clear(sectorText);
       secs.forEach(function (sector) { if (sector.description) sectorText.appendChild(h('li', { text: sector.description })); });
@@ -2143,6 +2753,7 @@
       if (changedSecs || !W) { W = 0; }
       if (box.isConnected) { if (!resize()) arrange(dataNow); if (changedSecs) drawStatic(); }
       refreshGroups();
+      syncHud();
       drawItems(); showCard(); drawAttention(); syncConversation(); syncMarks();
       if (!running) resume();
     }
@@ -2166,15 +2777,46 @@
     });
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
-    if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); }
+    if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); ro.observe(head); }
     function onResize() { if (resize()) redraw(); }
-    function onFonts() { labelMetrics = Object.create(null); if (W) drawStatic(); redraw(); }
+    // The frame lays out again when its top moves within the page, as well as when its own size changes: content above
+    // it changes height (a loading placeholder replaced by the page, a banner shown or removed, a page head that wraps).
+    // Scrolling moves the frame in the window and not in the page, so it prompts nothing. A ResizeObserver watches
+    // what lies above the frame, which is its own previous siblings and those of each of its ancestors, and the page's
+    // body; a MutationObserver watches the ancestors' children, for what is inserted or removed above. Either only asks
+    // for a check by the next animation frame, which compares the frame's top in the page with that of its last layout.
+    var topRO = root.ResizeObserver ? new root.ResizeObserver(askRefit) : null;
+    var topMO = root.MutationObserver ? new root.MutationObserver(function () { watchAbove(); askRefit(); }) : null;
+    var refitAsked = false;
+    function askRefit() {
+      if (refitAsked || stopped) return;
+      refitAsked = true;
+      root.requestAnimationFrame(function () {
+        refitAsked = false;
+        if (stopped || !frameEl.isConnected) return;
+        var top = frameEl.getBoundingClientRect().top + (root.scrollY || 0);
+        if (pageTop === null || Math.abs(top - pageTop) >= 0.5) onResize();
+      });
+    }
+    function watchAbove() {
+      if (topRO) topRO.disconnect();
+      if (topMO) topMO.disconnect();
+      // Full screen lifts the frame under <body> at the window's top, where nothing above it can move it.
+      if (stopped || !frameEl.isConnected || isFull()) return;
+      var body = root.document.body;
+      for (var el = frameEl; el && el !== body && el.parentNode; el = el.parentNode) {
+        if (topMO && el.parentNode.nodeType === 1) topMO.observe(el.parentNode, { childList: true });
+        if (topRO) for (var sibling = el.previousElementSibling; sibling; sibling = sibling.previousElementSibling) topRO.observe(sibling);
+      }
+      if (topRO && body) topRO.observe(body);
+    }
+    function onFonts() { labelMetrics = Object.create(null); if (W) drawStatic(); redraw(); syncMore(); }
     var fonts = root.document.fonts;
     if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', onFonts);
     root.addEventListener('resize', onResize);
     root.addEventListener('scroll', fitToolbar, { passive: true });
     if (root.visualViewport) root.visualViewport.addEventListener('resize', onResize);
-    var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[0].isIntersecting; if (visible) resume(); else pause(); }) : null;
+    var io = root.IntersectionObserver ? new root.IntersectionObserver(function (es) { visible = es[es.length - 1].isIntersecting; if (visible) resume(); else pause(); }) : null;
     if (io) io.observe(box);
     function onVisibility() { if (root.document.hidden) pause(); else resume(); syncConversation(); }
     function onMotion() { pause(); state = {}; gstate = Object.create(null); resume(); }
@@ -2193,9 +2835,11 @@
       setFilterCount: function (count) { filterCount = count; syncToolbar(); },
       hideControls: restoreControls,
       // attached tells the radar that its node is in the page again, after a view put it back.
-      attached: function () { suspended = false; W = 0; resize(); resume(); syncConversation(); },
+      // The page scrolls for an immersive frame again, as when it comes back to the immersive size.
+      attached: function () { suspended = false; immersed = false; W = 0; resize(); watchAbove(); resume(); syncConversation(); },
       // suspend ends what the panel keeps running (the conversation's reads) while the radar is not on its page.
       suspend: function () { suspended = true; syncConversation(); },
+      setOwnerItems: setOwnerItems,
       setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
       // position answers where a blip is drawn: {x, y, reach} in CSS pixels of the canvas, or null.
       position: function (id) {
@@ -2222,7 +2866,10 @@
         root.document.removeEventListener('fullscreenchange', onFullscreenChange);
         root.document.removeEventListener('keydown', onDocKey);
         if (ro) ro.disconnect();
+        if (topRO) topRO.disconnect();
+        if (topMO) topMO.disconnect();
         if (io) io.disconnect();
+        if (attentionIO) attentionIO.disconnect();
         root.document.removeEventListener('visibilitychange', onVisibility);
         if (reduce.removeEventListener) reduce.removeEventListener('change', onMotion);
         if (scheme && scheme.removeEventListener) scheme.removeEventListener('change', onScheme);
@@ -2230,10 +2877,17 @@
     };
   }
 
+  function itemSignature(b) {
+    return JSON.stringify([b.label, b.title || b.sub || '', b.progress, b.marks || [], b.markLabels || []]);
+  }
+
   var Radar = {
+    itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
+    attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, layoutHeight: layoutHeight, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
+    fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
+    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

@@ -70,6 +70,7 @@ type record struct {
 	stateUnknown bool
 	// derived says a source has decided the state at least once, so starting is no longer the default.
 	derived bool
+	screen  screenObservation
 
 	activity time.Time
 	cpuBase  time.Duration
@@ -417,8 +418,10 @@ func (e *Engine) apply(ctx context.Context, s merge.Session) {
 		}
 	}
 	e.updateBinding(r, s)
-	e.updateState(r, s)
+	// Activity is read first: the visible prompt fallback refuses an idle correction while it advances.
 	e.updateActivity(r, s)
+	s.State = e.screenState(ctx, r, s)
+	e.updateState(r, s)
 	e.markWorking(r)
 
 	r.version = e.versionOf(ctx, s)
@@ -691,7 +694,7 @@ func (e *Engine) buildRow(r *record, s merge.Session) protocol.SessionRow {
 			row.LaunchID = pane.Launch
 		}
 	}
-	if e.cfg.Project != nil {
+	if r.kind != protocol.KindManaged && e.cfg.Project != nil {
 		if id := e.cfg.Project(s.CWD); protocol.ValidULID(id) {
 			row.ProjectID = id
 		}

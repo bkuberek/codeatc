@@ -6,11 +6,6 @@
   var h = U.h;
 
   var STATES = ['waiting_for_input', 'working', 'starting', 'pending', 'idle', 'ended'];
-  var PERMISSION_MODES = [
-    ['', 'The project’s default'], ['default', 'default'],
-    ['acceptEdits', 'Claude · acceptEdits'], ['plan', 'Claude · plan'], ['bypassPermissions', 'Claude · bypassPermissions'],
-    ['full_auto', 'Codex · full_auto'], ['bypass', 'Codex · bypass'],
-  ];
 
   function stored(key, fallback) {
     try { return Object.assign({}, fallback, JSON.parse(root.localStorage.getItem(key) || '{}')); } catch (e) { return fallback; }
@@ -90,7 +85,7 @@
       { name: 'issue_ref', label: 'Issue', value: prefill.issue_ref || '' },
       LL.modelField(prefill.provider || 'claude', prefill.model),
       LL.effortField(prefill.provider || 'claude', prefill.effort),
-      { name: 'permission_mode', label: 'Permission mode', type: 'select', value: prefill.permission_mode || '', options: withOption(PERMISSION_MODES, prefill.permission_mode, prefill.permission_mode), help: 'Claude and Codex take different modes; a wrong one fails the launch.' },
+      LL.permissionField(prefill.provider || 'claude', prefill.permission_mode || '', 'permission_mode', 'provider'),
       { name: 'prompt', label: 'Opening prompt', type: 'textarea', rows: 5, value: prefill.prompt || '' },
       LL.optionsSection(prefill.provider, prefill),
       opts.role === false ? null : LL.queueSection(),
@@ -302,22 +297,20 @@
     var c = U.contextInfo(s);
     var blip = radarBlip(s, ctx);
     return h('div', { class: 'rc' },
-      h('div', { class: 'rc-head' }, R.glyph(blip, 36), UI.stateBadge(s.state), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
+      h('div', { class: 'rc-head' }, R.glyph(blip, 36), UI.stateBadge(s.state), h('span', { class: 'rc-role', text: R.roleInfo(s.role).label }), ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused ? UI.badge('Paused', 'warn') : null, U.sessionFlags(s).filter(function (f) { return f === 'unreachable' || f === 'stalled'; }).map(function (f) { return UI.badge(f, 'bad'); })),
       h('div', { class: 'rc-name', text: s.handle || U.sessionName(s) }),
       s.handle && s.title && s.title !== s.handle ? h('div', { class: 'rc-title', text: s.title }) : null,
       work,
       s.work_note ? h('div', { class: 'rc-note', text: s.work_note }) : null,
       s.parent_lane_id ? h('div', { class: 'sub', text: 'started by ' + (s.parent_handle || U.shortId(s.parent_lane_id)) }) : null,
       s.state_reason === 'no_transcript' ? UI.badge('No transcript', 'warn') : null,
-      h('div', { class: 'rc-meta', text: [s.machine_name, projectName(ctx, s.project_id), s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider, c ? c.label : ''].filter(Boolean).join(' · ') }),
       h('dl', { class: 'rc-facts' },
-        h('dt', { text: 'Role' }), h('dd', { text: R.roleInfo(s.role).label }),
         h('dt', { text: 'Machine' }), h('dd', { text: s.machine_name }),
         h('dt', { text: 'Project' }), h('dd', null, s.project_id ? UI.projectChip(ctx.projectsById[s.project_id] || { id: s.project_id, slug: U.shortId(s.project_id) }) : 'None'),
         h('dt', { text: 'Provider' }), h('dd', null, UI.providerBadge(s.provider, s.provider === 'claude' ? 'Claude Code' : s.provider === 'codex' ? 'Codex' : s.provider)),
         c ? h('dt', { text: 'Tokens' }) : null, c ? h('dd', { text: c.tip + ' (' + c.pct + '%)' }) : null,
         s.state !== 'ended' && U.runningFor(s, now) ? h('dt', { text: 'Running' }) : null,
-        s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { text: U.runningFor(s, now) }) : null));
+        s.state !== 'ended' && U.runningFor(s, now) ? h('dd', { class: 'radar-relative-time', text: U.runningFor(s, now) }) : null));
   }
 
   function radarActions(session) {
@@ -345,7 +338,8 @@
   }
 
   // radarBlips turns the sessions the list shows into the radar's blips, sectors and caption.
-  function radarBlips(list, ctx, sectorMode) {
+  // total is the number of sessions loaded, which the panel's head weighs the shown ones against.
+  function radarBlips(list, ctx, sectorMode, total) {
     var projects = sectorMode === 'projects';
     var R = root.LabRadar;
     var tones = {};
@@ -355,13 +349,14 @@
     list.forEach(function (s) { if (s.role === 'worker' && s.coordinator_lane_id) team[s.coordinator_lane_id] = (team[s.coordinator_lane_id] || 0) + 1; });
     var blips = list.map(function (s) {
       var tone = R.sessionTone(s);
+      var need = R.sessionAttention(s);
       tones[tone] = (tones[tone] || 0) + 1;
       var st = R.steps(s);
       var role = R.roleInfo(s.role);
       var workers = role.coordinator && team[s.lane_id] ? team[s.lane_id] + (team[s.lane_id] === 1 ? ' worker' : ' workers') : '';
       return Object.assign(radarBlip(s, ctx), {
         satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '',
-        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: s.state === 'waiting_for_input' ? 'Waiting for input' : s.work_state === 'blocked' ? 'Blocked' : (s.unreachable || s.stalled || s.state === 'failed') ? 'Needs attention' : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
+        state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
         team: (s.role === 'worker' ? [s.coordinator_lane_id] : [s.for_lane]).filter(Boolean),
@@ -369,6 +364,7 @@
         sub: [role.coordinator || role.role === 'worker' ? '' : role.label.toLowerCase(), projectName(ctx, s.project_id), workers, st ? st.done + '/' + st.total : ''].filter(Boolean).join(' · '),
         rank: -(s.last_activity_at || s.state_at || 0),
         text: radarText(s, ctx), href: U.sessionHref(s),
+        actionKey: JSON.stringify([s.lane_id, s.generation, s.pane_id]),
         card: function () { return radarCard(s, ctx); },
         actions: function () { return radarActions(s); },
       });
@@ -389,7 +385,10 @@
     if (ctx.handsOff) caption += ' Hands off: ground stop.';
     if (paused) caption += ' ' + paused + ' paused project ' + (paused === 1 ? 'session.' : 'sessions.');
     caption += ' ' + sectors.map(function (sector) { return sector.description; }).filter(Boolean).join('. ');
-    return { blips: blips, sectors: sectors, caption: caption };
+    var coordinators = blips.filter(function (b) { return b.roleInfo.coordinator; }).length;
+    var head = R.panelHead({ count: list.length, noun: ['session', 'sessions'], sectors: sectorCount, sectorNoun: projects ? ['project', 'projects'] : ['machine', 'machines'], total: total,
+      extras: [coordinators ? R.countWords(coordinators, 'coordinator', 'coordinators') : '', paused ? paused + ' paused' : '', ctx.handsOff ? 'Hands off' : ''] });
+    return { blips: blips, sectors: sectors, caption: caption, head: head };
   }
 
   // radarLegend explains the radar's marks with the radar's own drawing of each: who (the shapes of the roles), how it
@@ -438,6 +437,8 @@
     var sectorMode = stored(key + '-sectors', { mode: 'machines' }).mode === 'projects' ? 'projects' : 'machines';
     var sectorButtons = {}, sectorControl = null, legend = null;
     var radar = null, radarBox = null, viewButtons = {};
+    // ownerRows are the messages and launches that wait for the owner, which the radar's Needs attention lists first.
+    var ownerRows = [];
     // The radar's command center: the chosen sessions (at most 50 lane IDs, in memory while the page lives), what is
     // known of each, and the broadcast composer while it is open in the panel.
     var chosen = [], chosenInfo = {}, composer = null, previewIds = [], opener = null;
@@ -543,7 +544,9 @@
           onclick: function () { opts.state = opts.state === st ? '' : st; persist(); draw(); },
         }, UI.stateBadge(st), ' ' + counts[st]));
       });
-      if (view === 'radar' && loaded && !failure) { drawRadar(); restore(); return; }
+      var radarShown = view === 'radar' && loaded && !failure;
+      if (cfg.onRadar) cfg.onRadar(radarShown);
+      if (radarShown) { drawRadar(); restore(); return; }
       if (radar) { closeComposer(); radar.suspend(); radar.hideControls(); }
       U.clear(list);
       if (failure) { list.appendChild(UI.errorBox(failure)); restore(); return; }
@@ -595,7 +598,7 @@
           } });
           sectorControl.appendChild(sectorButtons[mode]);
         });
-        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, states: root.LabRadar.READOUT.sessions, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
           command: {
             conversation: function (blip, o) {
               var session = sessions.filter(function (s) { return s.lane_id === blip.id; })[0] || { lane_id: blip.id, handle: blip.label };
@@ -604,17 +607,18 @@
             onToggle: toggleChosen, onMessage: toggleComposer, isChoosing: function () { return !!composer && composer.source() === 'chosen'; },
           } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
+        radar.setOwnerItems(ownerRows);
       }
       Object.keys(sectorButtons).forEach(function (mode) { sectorButtons[mode].setAttribute('aria-pressed', String(mode === sectorMode)); });
       radar.setControls([controls, summary, sectorControl], [opts.q.trim(), opts.machine, !cfg.project && opts.project, opts.provider, opts.state, opts.ended, opts.nested].filter(Boolean).length);
-      var data = radarBlips(visible(), ctx, sectorMode);
+      var data = radarBlips(visible(), ctx, sectorMode, sessions.length);
       data.caption += ' ' + data.blips.length + ' of ' + sessions.length + ' shown.';
       if (radarBox.parentNode !== list) {
         U.clear(list);
         list.appendChild(radarBox);
         radar.attached();
       }
-      radar.update(data.blips, data.sectors, data.caption, { handsOff: ctx.handsOff, sectorLabel: sectorMode === 'projects' ? 'Project sectors' : 'Machine sectors' });
+      radar.update(data.blips, data.sectors, data.caption, { head: data.head, handsOff: ctx.handsOff, sectorLabel: sectorMode === 'projects' ? 'Project sectors' : 'Machine sectors' });
       if (composer) composer.refresh(false);
     }
 
@@ -758,6 +762,8 @@
       viewControls: modeControls,
       broadcast: broadcast,
       reload: load,
+      // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner.
+      setNotices: function (awaiting, approvals) { ownerRows = root.LabRadar.inboxRows(awaiting, approvals); if (radar) radar.setOwnerItems(ownerRows); },
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
       stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
@@ -766,9 +772,11 @@
 
   function sessionsView(host) {
     var ctx = { machines: [], projects: [], projectsById: {} };
-    var notices = h('div');
+    var notices = h('div', { class: 'session-notices' });
     var broadcastButton = h('button', { class: 'btn', type: 'button', text: 'Broadcast', 'aria-pressed': 'false', onclick: function () { sessionsList.broadcast(broadcastButton); } });
-    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); } });
+    // The view has the class sessions-radar while the radar is in the list: the banners are then Needs attention's owner rows.
+    var sessionsList = sessionList({ key: 'lab-ui-sessions', views: true, onComposer: function (open) { broadcastButton.setAttribute('aria-pressed', String(open)); },
+      onRadar: function (shown) { host.classList.toggle('sessions-radar', shown); } });
     host.appendChild(h('div', { class: 'page-head page-head-views' }, h('h1', { text: 'Sessions' }),
       h('div', { class: 'page-head-actions' }, sessionsList.viewControls,
         broadcastButton,
@@ -779,8 +787,8 @@
 
     function drawNotices(awaiting, approvals) {
       U.clear(notices);
-      if (awaiting > 0) notices.appendChild(h('a', { class: 'banner', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer.' }));
-      if (approvals > 0) notices.appendChild(h('a', { class: 'banner', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval.' }));
+      root.LabRadar.inboxRows(awaiting, approvals).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
+      sessionsList.setNotices(awaiting, approvals);
     }
     function loadNotices() {
       return Promise.all([
@@ -790,7 +798,7 @@
     }
     loadNotices();
     var stopNotices = Live.watch({ types: ['message.', 'approval.'], every: 30000 }, loadNotices);
-    return function () { sessionsList.stop(); stopNotices(); };
+    return function () { sessionsList.stop(); stopNotices(); host.classList.remove('sessions-radar'); };
   }
 
   // --- one session ---

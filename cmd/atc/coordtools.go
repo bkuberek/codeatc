@@ -27,6 +27,7 @@ const (
 "name":{"type":"string","description":"The session's name: Claude Code shows it and Remote Control uses it. Default <project>-worker-<issue or lane>."},
 "prompt":{"type":"string","description":"The opening prompt: the task, the acceptance checks, and how to report (send answer to coordinator:<project>)."},
 "model":{"type":"string","description":"The model, when not the CLI's default."},
+"permission_mode":{"type":"string","description":"Provider permissions: Claude default (CLI settings), acceptEdits (allow edits), auto (review permissions), manual (ask), dontAsk (deny prompts), plan (inspect only), bypassPermissions (skip checks). Codex default (CLI settings), full_auto (workspace-write:never), bypass (no sandbox or approvals), approve_for_me (automatic review; cannot narrow to read-only), or <sandbox>:<approval>, with sandbox read-only/workspace-write/danger-full-access and approval on-request/never. Project default when absent. A coordinator may name only the project's mode or a narrower one; a wider one is refused."},
 "effort":{"type":"string","description":"Provider reasoning effort; empty uses the CLI default."},
 "mode":{"type":"string","enum":["worktree","checkout","directory"],"description":"worktree (the default) gives the worker a new worktree of its own; checkout runs it in the repository's checkout; directory runs it in the directory you name, as it is."},
 "directory":{"type":"string","description":"The worker's working directory on the machine: an absolute path to an existing directory, such as a worktree that is already set up. Naming it implies mode directory; the worker runs on that directory's own branch, so name no branch."},
@@ -266,6 +267,9 @@ func launchText(r protocol.LabLaunchReply) string {
 	repeat := ""
 	if !r.Created {
 		repeat = " (the console had this launch already)"
+	}
+	if r.WorktreePath != "" {
+		repeat += ", worktree " + r.WorktreePath
 	}
 	return fmt.Sprintf("launched lane:%s on %s, project %s, generation %d, state %s%s\n",
 		r.LaneID, r.Machine, r.Project, r.Generation, r.State, repeat)

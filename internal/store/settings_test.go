@@ -16,7 +16,7 @@ func TestSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := store.Settings{DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30}
+	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true}
 	if s != want || len(set) != 0 {
 		t.Fatalf("settings = %+v, set %v, want %+v and none set", s, set, want)
 	}
@@ -25,6 +25,30 @@ func TestSettingsDefaults(t *testing.T) {
 	}
 	if s, _ := f.GetSettings(f.ctx); !s.NewMachinesRunWorkers || !f.SettingsLocal() {
 		t.Fatalf("local settings = %+v", s)
+	}
+}
+
+// unread_badge is on with no row, turns off and on again, survives a fresh read of the table, and takes only a boolean
+// (notifications.md, "The unread count outside the page").
+func TestUnreadBadgeSetting(t *testing.T) {
+	f := newFixture(t)
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingUnreadBadge: "no"}, owner, nil); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("a string = %v, want invalid", err)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingUnreadBadge: false}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.LoadSettings(f.ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	if s, set, _ := f.SettingsState(f.ctx); s.UnreadBadge || !slices.Contains(set, store.SettingUnreadBadge) {
+		t.Fatalf("off = %+v, set %v", s, set)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingUnreadBadge: nil}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, set, _ := f.SettingsState(f.ctx); !s.UnreadBadge || slices.Contains(set, store.SettingUnreadBadge) {
+		t.Fatalf("after reset = %+v, set %v", s, set)
 	}
 }
 

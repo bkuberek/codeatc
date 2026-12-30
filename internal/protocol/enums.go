@@ -234,19 +234,143 @@ const (
 	WindowSourceCodex      = "codex_token_count"
 )
 
-// Permission modes by provider (terminal.md, "Launch command").
-var (
-	claudePermissionModes = []string{"default", "acceptEdits", "plan", "bypassPermissions"}
-	codexPermissionModes  = []string{"default", "full_auto", "bypass"}
-)
-
-// ValidPermissionMode says whether mode is an allowed permission mode for the provider.
+// ValidPermissionMode says whether mode is an allowed permission mode for the provider (terminal.md, "Launch
+// command").
 func ValidPermissionMode(provider, mode string) bool {
 	switch provider {
 	case ProviderClaude:
-		return slices.Contains(claudePermissionModes, mode)
+		_, ok := claudePermissionRank[mode]
+		return ok || mode == claudePlanMode
 	case ProviderCodex:
-		return slices.Contains(codexPermissionModes, mode)
+		_, ok := codexPermissionOf(mode)
+		return ok
+	}
+	return false
+}
+
+// CodePermissionModeUnsupported refuses a launch with a permission mode the machine's atcd does not take: one that needs
+// FeatureAllPermissionModes, to an atcd that does not name it.
+const CodePermissionModeUnsupported = "permission_mode_unsupported"
+
+// basicPermissionModes are the permission modes every atcd takes; any other needs an atcd that names
+// FeatureAllPermissionModes.
+var basicPermissionModes = map[string][]string{
+	ProviderClaude: {"default", "acceptEdits", "plan", "bypassPermissions"},
+	ProviderCodex:  {"default", "full_auto", "bypass"},
+}
+
+// PermissionModeNeedsFeature says whether a launch with the permission mode needs an atcd that names
+// FeatureAllPermissionModes (worker-protocol.md, "Open a session and negotiate"): every mode but Claude's default,
+// acceptEdits, plan and bypassPermissions and Codex's default, full_auto and bypass.
+func PermissionModeNeedsFeature(provider, mode string) bool {
+	return !slices.Contains(basicPermissionModes[provider], mode)
+}
+
+// claudePermissionRank orders Claude Code's permission modes from the narrowest (terminal.md, "Permission order"):
+// every mode but plan, which is within only itself, auto and bypassPermissions. default is the CLI's own default,
+// manual.
+var claudePermissionRank = map[string]int{"dontAsk": 0, "manual": 1, "default": 1, "acceptEdits": 2, "auto": 3, "bypassPermissions": 4}
+
+// claudePlanMode is the Claude mode that has no place in the rank: where auto mode is available, plan mode also runs
+// the commands the auto mode classifier approves, so it is wider than every mode below auto and narrower than none.
+const claudePlanMode = "plan"
+
+// claudeWithin says whether Claude's mode requested allows no more than the project's. plan is within itself, auto and
+// bypassPermissions, and nothing but plan is within plan.
+func claudeWithin(requested, project string) bool {
+	if requested == claudePlanMode || project == claudePlanMode {
+		if requested == project {
+			return true
+		}
+		p, ok := claudePermissionRank[project]
+		return requested == claudePlanMode && ok && p >= claudePermissionRank["auto"]
+	}
+	r, okRequested := claudePermissionRank[requested]
+	p, okProject := claudePermissionRank[project]
+	return okRequested && okProject && r <= p
+}
+
+// Codex's sandboxes and approval policies, each ranked from the narrowest (terminal.md, "Permission order"). Automatic
+// review (approve_for_me) ranks 1 among the approval policies, and bypass, which has neither, 3 in both.
+var (
+	codexSandboxRank  = map[string]int{"read-only": 0, "workspace-write": 1, "danger-full-access": 2}
+	codexApprovalRank = map[string]int{"on-request": 0, "never": 2}
+)
+
+// codexPermission is a Codex permission mode as the ranks of its sandbox and of its approval policy. narrows says a
+// launch in a folder it may not write runs it with the read-only sandbox.
+type codexPermission struct {
+	sandbox, approval int
+	narrows           bool
+}
+
+// codexPermissionOf reads a Codex permission mode: an alias, or a <sandbox>:<approval> pair. default is the CLI's own
+// default in a folder it trusts, as atcd's launches are: workspace-write with on-request approvals.
+func codexPermissionOf(mode string) (codexPermission, bool) {
+	switch mode {
+	case "default":
+		return codexPermission{sandbox: 1, approval: 0, narrows: true}, true
+	case "full_auto":
+		return codexPermission{sandbox: 1, approval: 2, narrows: true}, true
+	case "approve_for_me":
+		return codexPermission{sandbox: 1, approval: 1}, true
+	case "bypass":
+		return codexPermission{sandbox: 3, approval: 3}, true
+	}
+	sandbox, approval, pair := strings.Cut(mode, ":")
+	s, knownSandbox := codexSandboxRank[sandbox]
+	a, knownApproval := codexApprovalRank[approval]
+	if !pair || !knownSandbox || !knownApproval {
+		return codexPermission{}, false
+	}
+	return codexPermission{sandbox: s, approval: a, narrows: sandbox != "danger-full-access"}, true
+}
+
+// inReadFolder is the mode as atcd runs it in a folder the session may not write.
+func (c codexPermission) inReadFolder() codexPermission {
+	if c.narrows {
+		c.sandbox = codexSandboxRank["read-only"]
+	}
+	return c
+}
+
+// CodexNarrowsToReadOnly says whether a Codex launch in a folder it may not write runs its permission mode with the
+// read-only sandbox (folders.md, "Who writes"): default, full_auto and every read-only or workspace-write pair take
+// --sandbox read-only and keep their approval policy. bypass and the danger-full-access pairs have no sandbox to
+// narrow, and approve_for_me's --approve-for-me takes no --sandbox.
+func CodexNarrowsToReadOnly(mode string) bool {
+	c, ok := codexPermissionOf(mode)
+	return ok && c.narrows
+}
+
+// CodexWorkspaceWrite says whether a Codex permission mode runs the workspace-write sandbox, whose writable roots atcd
+// keeps off the folders a session may not write (folders.md, "Who writes"): default (unless the CLI's configuration
+// chooses another sandbox), full_auto, approve_for_me and the workspace-write pairs.
+func CodexWorkspaceWrite(mode string) bool {
+	c, ok := codexPermissionOf(mode)
+	return ok && c.sandbox == codexSandboxRank["workspace-write"]
+}
+
+// PermissionModeWithin says whether a launch with the permission mode requested allows no more than one with the
+// project's mode, for the provider (terminal.md, "Permission order"). A Claude mode is within another when it ranks no
+// higher, except plan, which is within only plan, auto and bypassPermissions. A Codex mode is within another when
+// neither its sandbox nor its approval policy is wider, so of two pairs neither may be within the other. readFolder says the
+// launch runs in a folder it may not write: both modes are compared as atcd runs them there. A mode the provider does
+// not take is within nothing, and holds nothing.
+func PermissionModeWithin(provider, requested, project string, readFolder bool) bool {
+	switch provider {
+	case ProviderClaude:
+		return claudeWithin(requested, project)
+	case ProviderCodex:
+		r, okRequested := codexPermissionOf(requested)
+		p, okProject := codexPermissionOf(project)
+		if !okRequested || !okProject {
+			return false
+		}
+		if readFolder {
+			r, p = r.inReadFolder(), p.inReadFolder()
+		}
+		return r.sandbox <= p.sandbox && r.approval <= p.approval
 	}
 	return false
 }

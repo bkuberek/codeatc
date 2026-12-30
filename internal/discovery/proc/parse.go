@@ -158,9 +158,14 @@ func FormatTable(procs []Proc, flags map[int][]string) string {
 
 // FlagsOf keeps the flags of a command line and drops their values and the program name. A word that
 // starts with a hyphen is a flag; `--name=value` keeps `--name`; a lone `--` and a lone `-` are dropped.
+// Only the first command word app-server or pid-update-loop survives the positional argument filter.
 func FlagsOf(args []string) []string {
 	var flags []string
 	for i, arg := range args {
+		if i == 1 && (arg == "app-server" || arg == "pid-update-loop") {
+			flags = append(flags, arg)
+			continue
+		}
 		if i == 0 || !strings.HasPrefix(arg, "-") || arg == "-" || arg == "--" {
 			continue
 		}

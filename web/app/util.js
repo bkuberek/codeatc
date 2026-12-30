@@ -139,6 +139,32 @@
     return { l: 0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s, c: Math.sqrt(a * a + b * b), h: h < 0 ? h + 360 : h };
   }
 
+  // hueHex is '#rrggbb' for a hue at the lightness and chroma of a project's dot in the light theme (0.6 and 0.17,
+  // `--proj-dot-l` and the dot's chroma in app.css), clipped to sRGB by lowering the chroma: what Settings' colour
+  // picker shows for a project that has no colour of its own, so the picker opens on the dot the pages draw.
+  function hueHex(hue) {
+    var rad = hue * Math.PI / 180;
+    function at(c) {
+      var a = c * Math.cos(rad), b = c * Math.sin(rad);
+      var l = Math.pow(0.6 + 0.3963377774 * a + 0.2158037573 * b, 3);
+      var m = Math.pow(0.6 - 0.1055613458 * a - 0.0638541728 * b, 3);
+      var s = Math.pow(0.6 - 0.0894841775 * a - 1.2914855480 * b, 3);
+      return [4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s, -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+        -0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s];
+    }
+    var lo = 0, hi = 0.17, rgb = at(hi);
+    function inGamut(v) { return v.every(function (x) { return x >= 0 && x <= 1; }); }
+    if (!inGamut(rgb)) {
+      for (var i = 0; i < 20; i++) { var mid = (lo + hi) / 2; if (inGamut(at(mid))) lo = mid; else hi = mid; }
+      rgb = at(lo);
+    }
+    return '#' + rgb.map(function (x) {
+      var v = Math.min(1, Math.max(0, x));
+      v = v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1 / 2.4) - 0.055;
+      return ('0' + Math.round(v * 255).toString(16)).slice(-2);
+    }).join('');
+  }
+
   function tail(path, parts) {
     if (!path) return '';
     var items = String(path).split('/').filter(Boolean);
@@ -464,7 +490,7 @@
   var U = {
     parseVersion: parseVersion, isReleaseVersion: isReleaseVersion, releaseURL: releaseURL, compareVersions: compareVersions, atcdFlag: atcdFlag, buildLine: buildLine,
     h: h, clear: clear, reportText: reportText, setText: setText, copyTo: copyTo, ago: ago, until: until, clock: clock, bytes: bytes, tokens: tokens, contextInfo: contextInfo,
-    shortId: shortId, projectHue: projectHue, PROJECT_COLORS: PROJECT_COLORS, normalizeColor: normalizeColor, oklch: oklch, tail: tail, query: query,
+    shortId: shortId, projectHue: projectHue, PROJECT_COLORS: PROJECT_COLORS, normalizeColor: normalizeColor, oklch: oklch, hueHex: hueHex, tail: tail, query: query,
     ulid: ulid, sortSessions: sortSessions, SORT_ORDERS: SORT_ORDERS, sortChoice: sortChoice, orderSessions: orderSessions, nestSessions: nestSessions, runningFor: runningFor, sessionName: sessionName, sessionFlags: sessionFlags,
     sessionRef: sessionRef, sessionHref: sessionHref, sessionPaneHref: sessionPaneHref, sessionTerminalHref: sessionTerminalHref, sessionMatches: sessionMatches,
     renameBody: renameBody, renameErrorField: renameErrorField, renameNotice: renameNotice, ansiSegments: ansiSegments,

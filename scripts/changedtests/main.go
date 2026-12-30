@@ -17,9 +17,11 @@ import (
 	"flag"
 	"fmt"
 	"go/ast"
+	"go/build"
 	"go/build/constraint"
 	"go/parser"
 	"go/token"
+	"io"
 	"maps"
 	"os"
 	"os/exec"
@@ -201,6 +203,9 @@ func selectTests(changed map[string]lineSet, read func(string) ([]byte, error), 
 			fs, tags, err := parseFile(path, src)
 			if err != nil {
 				fmt.Fprintf(os.Stderr, "changedtests: %s: %v\n", path, err)
+				continue
+			}
+			if !buildsOnCI(path, src, tags) {
 				continue
 			}
 			lines, touched := changed[filepath.ToSlash(path)]
@@ -477,4 +482,19 @@ func ciSelection(changed, available []testPackage, names []string, quarantine st
 		}
 	}
 	return result, nil
+}
+
+// ciGOOS and ciGOARCH are the platform the CI stress jobs run on.
+const ciGOOS, ciGOARCH = "linux", "amd64"
+
+// buildsOnCI says whether a test file is part of its package on the CI platform, with the build tags the gate passes
+// it and -race: a file such as ps_darwin_test.go, or one whose //go:build line needs another operating system, has
+// no tests there, so selecting them leaves the stress results incomplete. A file it cannot judge is kept.
+func buildsOnCI(path string, src []byte, tags []string) bool {
+	ctx := build.Default
+	ctx.GOOS, ctx.GOARCH, ctx.CgoEnabled = ciGOOS, ciGOARCH, true
+	ctx.BuildTags = append(slices.Clone(tags), "race")
+	ctx.OpenFile = func(string) (io.ReadCloser, error) { return io.NopCloser(bytes.NewReader(src)), nil }
+	ok, err := ctx.MatchFile(filepath.Dir(path), filepath.Base(path))
+	return err != nil || ok
 }

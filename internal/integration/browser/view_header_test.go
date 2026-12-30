@@ -30,8 +30,13 @@ func TestViewTogglesInPageHeaders(t *testing.T) {
 					p.navigate(url)
 					p.waitFor(`document.querySelector('.page-head .view-toggle [` + attribute + `="radar"]')`)
 					p.waitFor(`(() => {const h=document.querySelector('.page-head'),g=h.querySelector('.view-toggle'),a=h.querySelector('.page-head-actions');return !!g.closest('[role=group]') && a.contains(g) && !document.querySelector('.session-list .session-view-controls') && !document.querySelector('.work-head [data-mode]');})()`)
-					if size == "phone" {
+					if size == "phone" && page == "work" {
 						p.waitFor(`(() => {const h=document.querySelector('.page-head h1').getBoundingClientRect(),g=document.querySelector('.page-head .view-toggle').getBoundingClientRect();return h.width>40 && h.height>10 && Math.abs((h.top+h.bottom-g.top-g.bottom)/2)<8 && document.documentElement.scrollWidth<=innerWidth;})()`)
+					}
+					// On a phone the Sessions page leaves its title to the top bar: the heading stays for screen readers, visually hidden,
+					// and the toggles sit at the row's right.
+					if size == "phone" && page == "sessions" {
+						p.waitFor(`(() => {const h=document.querySelector('.page-head h1'),r=h.getBoundingClientRect(),g=document.querySelector('.page-head .page-head-actions').getBoundingClientRect(),bar=document.querySelector('.bar-title');return h.textContent==='Sessions' && r.width<=1 && r.height<=1 && bar.textContent==='Sessions' && bar.getBoundingClientRect().width>40 && Math.abs(g.right-document.querySelector('.page-head').getBoundingClientRect().right)<1 && document.documentElement.scrollWidth<=innerWidth;})()`)
 					}
 					p.shoot(page + "-header")
 					p.read(`window.__headerButton=document.querySelector('.page-head [` + attribute + `="radar"]');__headerButton.focus(); 'ok'`)

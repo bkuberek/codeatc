@@ -81,6 +81,28 @@ func (h *Handler) stop(item protocol.StopItem) {
 // process atcd started, wait. The session is addressed by its ID from there on, so a rename during the wait of up to
 // 12 seconds does not read as a session that is gone.
 func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stopResult, error) {
+	began := time.Now()
+	result, err := h.stopManagedProcess(ctx, item)
+	if err != nil || result.foreign {
+		return result, err
+	}
+	if e, ok := h.ledger.get(item.LaneID); ok {
+		// A pane that was dead or gone before any signal still leaves its children; the mark holds the upkeep back
+		// until their cleanup succeeds.
+		if err := h.setCleanupPending(e.LaneID, e.LaunchID, true); err != nil {
+			return stopResult{}, err
+		}
+		if err := h.stopChildren(ctx, e, item.Mode, began); err != nil {
+			return stopResult{}, err
+		}
+		if err := h.setCleanupPending(e.LaneID, e.LaunchID, false); err != nil {
+			return stopResult{}, err
+		}
+	}
+	return result, nil
+}
+
+func (h *Handler) stopManagedProcess(ctx context.Context, item protocol.StopItem) (stopResult, error) {
 	if h.tmuxMissing() {
 		return stopResult{endReason: protocol.EndExited}, nil
 	}
@@ -117,6 +139,17 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 	if !h.idleStopAllowed(item) {
 		return stopResult{}, errIdleStopChanged
 	}
+	e, tracked := h.ledger.get(item.LaneID)
+	if tracked {
+		if err := h.rememberChildren(table, e); err != nil {
+			return stopResult{}, err
+		}
+		// Recorded before any signal, so that neither a failed cleanup nor a restart lets the upkeep report the end
+		// and remove the worktree while children run (terminal.md, "Stop").
+		if err := h.setCleanupPending(e.LaneID, e.LaunchID, true); err != nil {
+			return stopResult{}, err
+		}
+	}
 	initiated := false
 	send := func(signal syscall.Signal) error {
 		if initiated || item.IdleStateAt == 0 {
@@ -143,6 +176,12 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 		return err != nil || p.Dead || !h.processExists(item.PID)
 	}, send)
 	if err != nil {
+		if tracked && errors.Is(err, errIdleStopChanged) {
+			// The idle guard refused the first signal: nothing was signaled, so no cleanup is pending.
+			if clearErr := h.setCleanupPending(e.LaneID, e.LaunchID, false); clearErr != nil {
+				h.cfg.Logger.Error("launches.json could not be written", "error", clearErr)
+			}
+		}
 		return stopResult{}, err
 	}
 	// The pane learns how its process ended when tmux reaps it, a moment after the process is gone.
@@ -215,12 +254,17 @@ func signalProcess(pid int, signal syscall.Signal) error {
 
 // waitFor polls until done is true or the limit passes, and reports whether it was true.
 func (h *Handler) waitFor(ctx context.Context, limit time.Duration, done func() bool) bool {
+	return h.waitEvery(ctx, limit, stopPoll, done)
+}
+
+// waitEvery is waitFor with its own polling interval.
+func (h *Handler) waitEvery(ctx context.Context, limit, poll time.Duration, done func() bool) bool {
 	deadline := time.Now().Add(limit)
 	for {
 		if done() {
 			return true
 		}
-		if time.Now().After(deadline) || !h.sleep(ctx, stopPoll) {
+		if time.Now().After(deadline) || !h.sleep(ctx, poll) {
 			return false
 		}
 	}

@@ -60,7 +60,8 @@ type linkLoop struct {
 	// wake carries a token when the machine woke from sleep.
 	wake <-chan struct{}
 
-	projects atomic.Pointer[[]protocol.ProjectRef]
+	projects     atomic.Pointer[[]protocol.ProjectRef]
+	worktreeRoot atomic.Pointer[desiredRoot]
 	// registry carries a token when a desired state changed the project registry, for the checkouts watcher.
 	registry chan struct{}
 	// cursor is the console's high-water mark as atcd knows it: every event up to it is confirmed.
@@ -121,8 +122,9 @@ func (l *linkLoop) run(ctx context.Context) error {
 // (the tmux_renames item), `owner_override` (a launch item with owner_override while it reports no capacity) and `work`
 // (work relays, BEADS_ACTOR and atc progress), and `folders` (a launch's folders, the registry's folders and folder
 // relays), `files` (files relays), `roles` (a launch item whose role is a project role's slug) and `terminal_files`
-// (the file_deliveries item), `launch_effort` (the effort flag), and `provider_login` (providers and login relays),
-// in KnownFeatures order.
+// (the file_deliveries item), `launch_effort` (the effort flag), `provider_login` (providers and login relays),
+// `checkouts` (the report's checkouts and clone relays) and `all_permission_modes` (every provider permission mode), in
+// KnownFeatures order.
 func features() []string {
 	return []string{
 		protocol.FeatureHandles,
@@ -139,6 +141,7 @@ func features() []string {
 		protocol.FeatureLaunchEffort,
 		protocol.FeatureProviderLogin,
 		protocol.FeatureCheckouts,
+		protocol.FeatureAllPermissionModes,
 	}
 }
 
@@ -487,6 +490,15 @@ func (e *epochRun) syncOnce() {
 		e.log.Warn("dropped an item of desired state that failed validation", "rev", clean.Rev, "reason", reason)
 	}
 	if !clean.Unchanged {
+		root := desiredRoot{}
+		if clean.WorktreeRoot != nil {
+			root = desiredRoot{root: *clean.WorktreeRoot, named: true}
+			if root.root != "" && (protocol.ValidateWorktreeRoot(root.root) != nil || root.root[0] != '/') {
+				e.log.Error("invalid worktree root in desired state")
+				return
+			}
+		}
+		e.worktreeRoot.Store(&root)
 		projects := clean.Projects
 		e.projects.Store(&projects)
 		select {
@@ -719,4 +731,11 @@ func isMarker(event protocol.Event) bool {
 	}
 	var minute protocol.UsageMinute
 	return json.Unmarshal(event.Data, &minute) == nil && minute.Dropped
+}
+
+// desiredRoot is the worktree root of the last desired state: named is false when the console sent none, as one that
+// predates configured roots does, and root is "" when the machine has none.
+type desiredRoot struct {
+	root  string
+	named bool
 }

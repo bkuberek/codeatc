@@ -31,7 +31,7 @@ func (m *Module) postLabCommand(w http.ResponseWriter, r *http.Request, machine 
 	}
 	req.LaneID = laneID
 	if c, p, err := m.coordinatorOf(ctx, machine, req.Epoch, req.From, "atc command"); err == nil && req.LaneID == c.session.LaneID && !req.Clear {
-		return m.queueSelfCommand(w, c, p, req.LabCommand)
+		return m.queueSelfCommand(ctx, w, c, p, req.LabCommand)
 	}
 	c, p, target, err := m.typingTarget(ctx, machine, req.Epoch, req.From, req.LaneID, "atc command", "send no command")
 	if err != nil {

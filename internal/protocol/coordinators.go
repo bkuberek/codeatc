@@ -51,8 +51,9 @@ const (
 // LabLaunch is what `atc_launch` asks for. Only Machine and Provider are required of a coordinator, whose project
 // is its own; the owner names the project.
 type LabLaunch struct {
-	Queue bool   `json:"queue,omitempty"`
-	TTL   string `json:"ttl,omitempty"`
+	PermissionMode string `json:"permission_mode,omitempty"`
+	Queue          bool   `json:"queue,omitempty"`
+	TTL            string `json:"ttl,omitempty"`
 	// LaunchID makes the request idempotent; the tool makes one per call.
 	LaunchID string `json:"launch_id,omitempty"`
 	// Machine is a machine's name or ID.
@@ -131,6 +132,10 @@ func (l LabLaunch) Validate() error {
 		return errors.New("machine names the machine to launch on (atc_hosts lists them)")
 	case (l.Role == "" || l.Provider != "") && !ValidProvider(l.Provider):
 		return errors.New("provider is claude or codex")
+	case l.Role != "" && l.PermissionMode != "":
+		return errors.New("a role's session runs with the project's permission mode: name no permission_mode with role")
+	case l.PermissionMode != "" && !ValidPermissionMode(l.Provider, l.PermissionMode):
+		return fmt.Errorf("permission_mode %q is not one %s takes", l.PermissionMode, l.Provider)
 	case l.Mode != "" && !oneOf(l.Mode, ModeWorktree, ModeCheckout, ModeDirectory):
 		return errors.New("mode is worktree, checkout or directory")
 	case l.Directory != "" && ValidDirectory(l.Directory) != nil:
@@ -183,11 +188,12 @@ func validCaller(epoch int64, from SendFrom) error {
 
 // LabLaunchReply says what the console did with a launch request.
 type LabLaunchReply struct {
-	MachineID string        `json:"machine_id,omitempty"`
-	Queued    bool          `json:"queued,omitempty"`
-	QueueID   string        `json:"queue_id,omitempty"`
-	Position  int           `json:"position,omitempty"`
-	Reasons   []LaunchBlock `json:"reasons,omitempty"`
+	WorktreePath string        `json:"worktree_path,omitempty"`
+	MachineID    string        `json:"machine_id,omitempty"`
+	Queued       bool          `json:"queued,omitempty"`
+	QueueID      string        `json:"queue_id,omitempty"`
+	Position     int           `json:"position,omitempty"`
+	Reasons      []LaunchBlock `json:"reasons,omitempty"`
 	// Status is launched or awaiting_approval.
 	Status     string `json:"status"`
 	LaunchID   string `json:"launch_id"`

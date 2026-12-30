@@ -29,7 +29,13 @@ func (h *Handler) serveFolder(ctx context.Context, conn *websocket.Conn, item pr
 	if !known {
 		s.send(ctx, protocol.NewErrorFrame("", protocol.CodeNotFound, "the path "+item.Folder.Path+" is not one of the project's folders on this machine"))
 	} else {
-		s.send(ctx, CheckFolder(item.Folder.Path, h.cfg.Home, runtime.GOOS))
+		root := protocol.WorktreeRoot(h.cfg.Home)
+		if provider, ok := h.host.(interface{ WorktreeRoot() string }); ok {
+			if configured := provider.WorktreeRoot(); configured != "" {
+				root = configured
+			}
+		}
+		s.send(ctx, CheckFolder(item.Folder.Path, h.cfg.Home, runtime.GOOS, root))
 	}
 	s.exit(ctx)
 }
@@ -37,7 +43,12 @@ func (h *Handler) serveFolder(ctx context.Context, conn *websocket.Conn, item pr
 // CheckFolder looks at a folder's path on this machine: whether it exists and is a directory, its real path, the rule
 // of the folder paths it breaks, given or real, under the home or its real path, and, when the folder holds .git
 // itself, its branch and its origin remote without credentials.
-func CheckFolder(path, home, goos string) protocol.FolderCheck {
+func CheckFolder(path, home, goos string, configured ...string) protocol.FolderCheck {
+	root := protocol.WorktreeRoot(home, configured...)
+	roots := []string{root}
+	if resolved, err := filepath.EvalSymlinks(root); err == nil && resolved != root {
+		roots = append(roots, resolved)
+	}
 	check := protocol.NewFolderCheck(path)
 	fold := protocol.FoldsCase(goos)
 	homes := []string{home}
@@ -46,8 +57,10 @@ func CheckFolder(path, home, goos string) protocol.FolderCheck {
 	}
 	refused := func(p string) string {
 		for _, h := range homes {
-			if rule, ok := protocol.RefusedFolderPlace(p, h, fold); ok {
-				return rule
+			for _, root := range roots {
+				if rule, ok := protocol.RefusedFolderPlaceAtRoot(p, h, fold, root); ok {
+					return rule
+				}
 			}
 		}
 		return ""

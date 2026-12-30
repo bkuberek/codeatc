@@ -24,6 +24,10 @@ import (
 const fakeAgentEnv = "ATC_FAKE_AGENT"
 
 func TestMain(m *testing.M) {
+	if os.Getenv(fakeAgentEnv) == "screen-replay" {
+		screenReplayAgent()
+		return
+	}
 	if os.Getenv(fakeAgentEnv) == "codex-parent" {
 		cmd := exec.Command("bash", "-lc", strconv.Quote(os.Args[0])+" --no-daemon")
 		cmd.Env = append(os.Environ(), fakeAgentEnv+"=codex-child")

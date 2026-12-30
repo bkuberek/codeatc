@@ -149,6 +149,7 @@ func (m *machine) launchHandler() daemon.DesiredHandler {
 	const socket = "queue-launch"
 	tmuxtest.Own(t, tmuxtest.Socket(m.tmux.base, socket))
 	handler := dterm.New(dterm.Config{SocketName: socket, TmuxTmpDir: m.tmux.base, Home: m.home.root,
+		Scopes: tmuxtest.NoScopes{},
 		Prober: &daemon.Prober{Dirs: []string{dir}, Timeout: 10 * time.Second},
 		Environ: func() []string {
 			return []string{"HOME=" + m.home.root, "USER=tester", "SHELL=/bin/sh", "PATH=" + dir + ":/usr/bin:/bin"}

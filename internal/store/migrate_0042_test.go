@@ -33,6 +33,9 @@ func TestMigration0042LinksUnrequestedEndNoticesToTheirWorker(t *testing.T) {
 	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
 		t.Fatal(err)
 	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN worktree_root TEXT"); err != nil {
+		t.Fatal(err)
+	}
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -65,6 +68,9 @@ func TestMigration0042LinksUnrequestedEndNoticesToTheirWorker(t *testing.T) {
 	if err := st.RawExec(t.Context(), `INSERT INTO idle_worker_watches
 (lane_id, generation, coordinator_generation, state_at, activity_at, idle_since, notice_id)
 VALUES ($1, 1, 1, 1, 1, 1, $2)`, worker.LaneID, rows[4].id); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN worktree_root"); err != nil {
 		t.Fatal(err)
 	}
 	if err := st.Migrate(t.Context()); err != nil {

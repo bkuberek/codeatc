@@ -162,3 +162,76 @@ test('a refresh of the inbox asks for every message loaded, the older pages too,
   assert.strictEqual(S.refreshLimit(150, 50, 1000), 150, 'three pages loaded are three pages read again');
   assert.strictEqual(S.refreshLimit(1700, 50, 1000), 1000);
 });
+
+// deferred is a promise the test settles by hand, to land a read's answer when it chooses.
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+const tick = () => new Promise((res) => setImmediate(res));
+
+test('reads: a refresh asked while an older page reads waits for it, so the page is kept', async () => {
+  const r = S.reads();
+  const log = [];
+  let loaded = 1;
+  const page = deferred();
+  const more = r.more((current) => page.promise.then(() => { if (current()) { loaded += 1; log.push('page'); } }));
+  const refresh = r.refresh(() => { log.push('refresh of ' + loaded); return Promise.resolve(); });
+  await tick();
+  assert.deepStrictEqual(log, [], 'the refresh did not start while the page read');
+  page.resolve();
+  await Promise.all([more, refresh]);
+  assert.deepStrictEqual(log, ['page', 'refresh of 2']);
+});
+
+test('reads: an older page asked while a refresh reads runs after it, not dropped', async () => {
+  const r = S.reads();
+  const log = [];
+  const first = deferred();
+  const refresh = r.refresh(() => first.promise.then(() => log.push('refresh')));
+  const more = r.more(() => { log.push('page'); return Promise.resolve(); });
+  await tick();
+  assert.deepStrictEqual(log, []);
+  first.resolve();
+  await Promise.all([refresh, more]);
+  assert.deepStrictEqual(log, ['refresh', 'page']);
+});
+
+test('reads: refreshes asked while one waits to start join it', async () => {
+  const r = S.reads();
+  let runs = 0;
+  const first = deferred();
+  const running = r.refresh(() => { runs++; return first.promise; });
+  await tick();
+  const a = r.refresh(() => { runs++; return Promise.resolve(); });
+  const b = r.refresh(() => { runs++; return Promise.resolve(); });
+  assert.strictEqual(a, b, 'the second waiting refresh joins the first');
+  first.resolve();
+  await Promise.all([running, a, b]);
+  assert.strictEqual(runs, 2, 'the running refresh and one more');
+});
+
+test('reads: a change of the filter skips an older page asked before it, waiting or landing', async () => {
+  const r = S.reads();
+  const log = [];
+  const page = deferred();
+  const inFlight = r.more((current) => page.promise.then(() => log.push(current() ? 'stale page kept' : 'stale page skipped')));
+  await tick();
+  const waiting = r.more(() => { log.push('queued stale page ran'); return Promise.resolve(); });
+  r.reset();
+  const fresh = r.refresh(() => { log.push('refresh'); return Promise.resolve(); });
+  page.resolve();
+  await Promise.all([inFlight, waiting, fresh]);
+  assert.deepStrictEqual(log, ['stale page skipped', 'refresh']);
+});
+
+test('reads: a failed read does not stop the next one', async () => {
+  const r = S.reads();
+  const failed = r.more(() => Promise.reject(new Error('down')));
+  let ran = false;
+  const after = r.refresh(() => { ran = true; return Promise.resolve(); });
+  await assert.rejects(failed, /down/);
+  await after;
+  assert.strictEqual(ran, true);
+});

@@ -21,6 +21,7 @@ import (
 // project, reads only them. Repositories lists every repository with a checkout path on this machine; a launch item
 // leaves it out.
 type ProjectRef struct {
+	WorktreePaths []string        `json:"worktree_paths,omitempty"`
 	ID            string          `json:"id"`
 	Slug          string          `json:"slug"`
 	RepoURL       string          `json:"repo_url"`
@@ -44,6 +45,11 @@ type RepositoryRef struct {
 
 // Validate requires the identity and absolute checkout paths.
 func (p ProjectRef) Validate() error {
+	for _, root := range p.WorktreePaths {
+		if err := ValidDirectory(root); err != nil {
+			return err
+		}
+	}
 	switch {
 	case !ValidULID(p.ID):
 		return errors.New("project id is a ULID")
@@ -98,11 +104,12 @@ type WorktreeSpec struct {
 // LaunchItem asks atcd to start one session. atcd applies it idempotently, keyed by LaunchID, and
 // reports session.launch_started or session.launch_failed.
 type LaunchItem struct {
-	LaunchID   string `json:"launch_id"`
-	LaneID     string `json:"lane_id"`
-	Generation int    `json:"generation"`
-	Provider   string `json:"provider"`
-	Role       string `json:"role"`
+	AddDirRoots []string `json:"add_dir_roots,omitempty"`
+	LaunchID    string   `json:"launch_id"`
+	LaneID      string   `json:"lane_id"`
+	Generation  int      `json:"generation"`
+	Provider    string   `json:"provider"`
+	Role        string   `json:"role"`
 	// Name is the session's name: Claude Code shows it and Remote Control uses it. The console sends the handle when
 	// the launch gave none. Codex has no name.
 	Name string `json:"name,omitempty"`
@@ -154,6 +161,11 @@ func (l LaunchItem) Issue() string {
 // Validate checks what the console must have settled before it hands a launch to a machine. atcd
 // fails a launch whose permission mode is not allowed with spawn_failed, so the console refuses one first.
 func (l LaunchItem) Validate() error {
+	for _, root := range l.AddDirRoots {
+		if err := ValidDirectory(root); err != nil {
+			return err
+		}
+	}
 	if _, err := ResolveIssue(l.IssueRef, l.BeadsIssue); err != nil {
 		return err
 	}
@@ -543,6 +555,9 @@ func (t TmuxRenameItem) Validate() error {
 // relays and worktree removals, never a lease payload. When the machine already holds the revision it
 // asked for, the answer is {"rev": N, "unchanged": true} and nothing else.
 type DesiredState struct {
+	// WorktreeRoot is the machine's worktree root, absolute (terminal.md, "Worktrees"): "" when the machine has none,
+	// and nil, absent, from a console that predates configured roots, for which atcd takes ~/development/.worktrees.
+	WorktreeRoot           *string             `json:"worktree_root,omitempty"`
 	SubscriptionHMACSecret string              `json:"subscription_hmac_secret,omitempty"`
 	Terminals              []TerminalItem      `json:"terminals,omitempty"`
 	TerminalCloses         []TerminalCloseItem `json:"terminal_closes,omitempty"`
@@ -592,6 +607,9 @@ func nonNil[T any](s []T) []T {
 
 // Validate checks every item of a snapshot. The console validates what it sends, and atcd what it receives.
 func (d DesiredState) Validate() error {
+	if d.WorktreeRoot != nil && *d.WorktreeRoot != "" && (ValidDirectory(*d.WorktreeRoot) != nil || *d.WorktreeRoot == "/") {
+		return errors.New("worktree_root is a clean absolute directory other than /, or empty for none")
+	}
 	if d.Rev < 0 {
 		return errors.New("rev is not negative")
 	}

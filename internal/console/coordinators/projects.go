@@ -557,9 +557,9 @@ func (in projectInput) check() error {
 	case in.SubscriptionCeilingPct != nil && (*in.SubscriptionCeilingPct < 1 || *in.SubscriptionCeilingPct > 100):
 		return protocol.Invalid("subscription_ceiling_pct is from 1 to 100")
 	case in.ClaudePermissionMode != nil && !protocol.ValidPermissionMode(protocol.ProviderClaude, *in.ClaudePermissionMode):
-		return protocol.Invalid("claude_permission_mode is default, acceptEdits, plan or bypassPermissions")
+		return protocol.Invalid("claude_permission_mode is default, acceptEdits, auto, manual, dontAsk, plan or bypassPermissions")
 	case in.CodexPermissionMode != nil && !protocol.ValidPermissionMode(protocol.ProviderCodex, *in.CodexPermissionMode):
-		return protocol.Invalid("codex_permission_mode is default, full_auto or bypass")
+		return protocol.Invalid("codex_permission_mode is default, full_auto, bypass, approve_for_me or sandbox:approval (read-only/workspace-write/danger-full-access and on-request/never)")
 	}
 	return nil
 }

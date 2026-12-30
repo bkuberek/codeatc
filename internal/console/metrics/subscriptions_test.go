@@ -163,3 +163,65 @@ func TestASubscriptionEventNamesTheSubscriptionByItsEmail(t *testing.T) {
 		t.Fatalf("clearing an unknown subscription: %d %s", res.StatusCode, res.Body)
 	}
 }
+
+// A Claude machine whose files were stale labeled its subscription with another account's email. A later report of the
+// same key with the right email repairs the label and keeps the owner's name. The account the machine switched to is
+// another subscription, and a report without an email never clears one.
+func TestASubscriptionEventRepairsAMislabeledEmail(t *testing.T) {
+	r := newRig(t)
+	r.join("alpha")
+	staleKey, liveKey := strings.Repeat("ab", 32), strings.Repeat("cd", 32)
+	report := func(key, email string) {
+		t.Helper()
+		r.emit(daemon.EventSpec{Type: protocol.EventUsageSubscription, At: t0,
+			Data: protocol.UsageSubscription{Provider: "claude", SubscriptionKey: key, PlanType: "max", Email: email}})
+		r.upload()
+	}
+	list := func() map[string]store.Subscription {
+		t.Helper()
+		var body struct {
+			Subscriptions []store.Subscription `json:"subscriptions"`
+		}
+		r.owner.getJSON("/v1/usage/subscriptions", &body)
+		byEmail := map[string]store.Subscription{}
+		for _, sub := range body.Subscriptions {
+			if sub.Email == nil {
+				t.Fatalf("a subscription has no email: %+v", sub)
+			}
+			byEmail[*sub.Email] = sub
+		}
+		if len(byEmail) != len(body.Subscriptions) {
+			t.Fatalf("two subscriptions share an email: %+v", body.Subscriptions)
+		}
+		return byEmail
+	}
+
+	report(staleKey, "bob@example.com")
+	mislabeled := list()["bob@example.com"]
+	if mislabeled.ID == "" || mislabeled.Name != "bob@example.com" {
+		t.Fatalf("subscription = %+v", mislabeled)
+	}
+	report(staleKey, "alice@example.com")
+	got := list()
+	if len(got) != 1 || got["alice@example.com"].ID != mislabeled.ID || got["alice@example.com"].Name != "alice@example.com" {
+		t.Fatalf("the label was not repaired: %+v", got)
+	}
+
+	// The owner's name stays through another repair, and an empty email changes nothing.
+	if res := r.owner.send(http.MethodPatch, "/v1/usage/subscriptions/"+mislabeled.ID, map[string]string{"name": "Personal"}); res.StatusCode != http.StatusOK {
+		t.Fatal(res.StatusCode, string(res.Body))
+	}
+	report(staleKey, "")
+	report(staleKey, "carol@example.com")
+	got = list()
+	if len(got) != 1 || got["carol@example.com"].ID != mislabeled.ID || got["carol@example.com"].Name != "Personal" {
+		t.Fatalf("the owner's name or the email changed wrongly: %+v", got)
+	}
+
+	// The key the machine switched to is a second subscription with its own email.
+	report(liveKey, "bob@example.com")
+	got = list()
+	if len(got) != 2 || got["bob@example.com"].ID == mislabeled.ID || got["carol@example.com"].ID != mislabeled.ID {
+		t.Fatalf("the switch was not a second subscription: %+v", got)
+	}
+}

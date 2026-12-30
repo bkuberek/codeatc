@@ -27,6 +27,7 @@ type fleet struct {
 	home    string
 	procs   *proc.Static
 	tmux    dtmux.StaticSource
+	screens *fleetScreens
 	fs      *countingFS
 	now     time.Time
 	engine  *discovery.Engine
@@ -99,9 +100,10 @@ func newFleet(t testing.TB, n int) *fleet {
 	}
 	f.procs = &proc.Static{Procs: proc.NewTable(procs), FlagsOf: flags, CwdOf: cwds, Held: held}
 	f.tmux[socket] = panes
+	f.screens = &fleetScreens{StaticSource: f.tmux, view: promptCapture(t, "claude-2.1.353-default-idle-empty.ansi"), captures: map[string]int{}}
 	engine, err := discovery.New(discovery.Config{
 		Home: f.home, StateDir: filepath.Join(f.home, ".local", "state", "atcd"), UID: 1000, SelfPID: 999999,
-		Procs: f.procs, Tmux: f.tmux, FS: f.fs, Clock: func() time.Time { return f.now },
+		Procs: f.procs, Tmux: f.screens, FS: f.fs, Clock: func() time.Time { return f.now },
 		CodexVersion: func(context.Context, proc.Proc) string { return "0.177.3" },
 	})
 	if err != nil {
@@ -109,6 +111,35 @@ func newFleet(t testing.TB, n int) *fleet {
 	}
 	f.engine = engine
 	return f
+}
+
+// fleetScreens counts the visible-screen captures of each pane. wedged makes each capture run past its
+// deadline, as on a tmux server that stopped answering.
+type fleetScreens struct {
+	dtmux.StaticSource
+	view     string
+	wedged   bool
+	captures map[string]int
+	deadline time.Duration
+}
+
+func (s *fleetScreens) Screen(ctx context.Context, socket, pane string) (string, error) {
+	s.captures[socket+":"+pane]++
+	if d, ok := ctx.Deadline(); ok && time.Until(d) > s.deadline {
+		s.deadline = time.Until(d)
+	}
+	if s.wedged {
+		return "", context.DeadlineExceeded
+	}
+	return s.view, nil
+}
+
+func (s *fleetScreens) total() int {
+	n := 0
+	for _, c := range s.captures {
+		n += c
+	}
+	return n
 }
 
 func (f *fleet) step(d time.Duration) []protocol.Event {
@@ -171,6 +202,7 @@ func TestResourceLimits(t *testing.T) {
 
 	// Steady state: 5 simulated minutes of half-second cycles, with nothing changing.
 	statBefore, readsBefore, bytesBefore := f.fs.statCalls, f.fs.reads, f.fs.bytes
+	f.screens.captures = map[string]int{}
 	procBefore := f.procs.Calls.Table.Load()
 	other := f.procs.Children() - procBefore
 	var mem runtime.MemStats
@@ -203,6 +235,20 @@ func TestResourceLimits(t *testing.T) {
 	if bytes := f.fs.bytes - bytesBefore; bytes > 0 {
 		t.Errorf("%d bytes read in a quiet %s", bytes, simulated)
 	}
+	// Each verified pane's visible screen is captured at most once per PanesInterval: one capture-pane
+	// child process each, 4 a second for 20 sessions, each under ScreenCaptureTimeout.
+	if len(f.screens.captures) != sessions {
+		t.Errorf("%d of %d panes were captured", len(f.screens.captures), sessions)
+	}
+	for pane, n := range f.screens.captures {
+		if n > int(simulated/discovery.PanesInterval)+1 {
+			t.Errorf("pane %s was captured %d times in %s, at most once per %s", pane, n, simulated, discovery.PanesInterval)
+		}
+	}
+	if f.screens.deadline <= 0 || f.screens.deadline > discovery.ScreenCaptureTimeout {
+		t.Errorf("a capture ran with %s left, want a deadline of at most %s", f.screens.deadline, discovery.ScreenCaptureTimeout)
+	}
+	capturesPerSecond := float64(f.screens.total()) / simulated.Seconds()
 	perSecond := float64(f.fs.statCalls-statBefore) / simulated.Seconds()
 	if perSecond > float64(sessions)*4 {
 		t.Errorf("%.0f stats per second for %d idle sessions", perSecond, sessions)
@@ -216,7 +262,7 @@ func TestResourceLimits(t *testing.T) {
 	if cpu > limit {
 		t.Errorf("%s of CPU for %s of discovery, limit %s", cpu, simulated, limit)
 	}
-	t.Logf("20 sessions: %s of CPU for %s simulated (%.2f%% of a core), %.1f stats/s", cpu, simulated, 100*cpu.Seconds()/simulated.Seconds(), perSecond)
+	t.Logf("20 sessions: %s of CPU for %s simulated (%.2f%% of a core), %.1f stats/s, %.1f screen captures/s", cpu, simulated, 100*cpu.Seconds()/simulated.Seconds(), perSecond, capturesPerSecond)
 
 	// Memory: under 96 MB resident. The heap is the part discovery controls.
 	runtime.GC()
@@ -298,4 +344,36 @@ func joinInput(t testing.TB, n int) (*proc.Table, []merge.ClaudeInput, map[int]d
 		claudes = append(claudes, merge.ClaudeInput{Proc: cl, Registry: &claude.Registry{PID: session, SessionID: "s" + strconv.Itoa(i), CWD: "/w", Status: "idle"}, Tail: tail})
 	}
 	return proc.NewTable(procs), claudes, panes
+}
+
+// TestScreenCaptureTimeoutSkipsTheSocket: a capture that runs past ScreenCaptureTimeout skips the other
+// panes of its socket for the rest of the cycle, so a wedged tmux server costs one timeout per cycle, and
+// the next cycle tries again.
+func TestScreenCaptureTimeoutSkipsTheSocket(t *testing.T) {
+	f := newFleet(t, 4)
+	for range 6 {
+		f.step(500 * time.Millisecond)
+	}
+	if rows := len(f.engine.Snapshot().Rows); rows != 4 {
+		t.Fatalf("found %d of 4 sessions", rows)
+	}
+	f.screens.wedged = true
+	for range 3 {
+		before := f.screens.total()
+		f.step(discovery.PanesInterval)
+		if n := f.screens.total() - before; n != 1 {
+			t.Fatalf("a wedged socket was captured %d times in one cycle, want 1", n)
+		}
+	}
+	for _, row := range f.engine.Snapshot().Rows {
+		if row.State != protocol.StateIdle {
+			t.Errorf("a failed capture changed the state: %+v", row)
+		}
+	}
+	f.screens.wedged = false
+	before := f.screens.total()
+	f.step(discovery.PanesInterval)
+	if n := f.screens.total() - before; n != 4 {
+		t.Fatalf("after the socket answered again, %d of 4 panes were captured", n)
+	}
 }

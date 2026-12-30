@@ -83,3 +83,16 @@ test('a refused env file is said, without its contents', () => {
   assert.match(note, /atcd on alpha refuses ~\/\.config\/atcd\/env/);
   assert.match(note, /sign-in checks are unknown, subscription detection waits/);
 });
+
+test('card signatures ignore check timestamps but include account and machine changes', () => {
+  const machine = { name: 'alpha', reachable: true, login_supported: true };
+  const account = { provider: 'codex', checked_at: 1, sign_in: 'signed_in', subscription: { id: 'one' }, windows: [] };
+  const sig = A.cardSignature(machine, account);
+  assert.equal(A.cardSignature(machine, { ...account, checked_at: 2000 }), sig);
+  assert.notEqual(A.cardSignature(machine, { ...account, subscription: { id: 'two' } }), sig);
+  assert.notEqual(A.cardSignature({ ...machine, reachable: false }, account), sig);
+  assert.notEqual(A.cardSignature(machine, { ...account, checked_at: null }), sig);
+  const withWindow = { ...account, windows: [{ window_name: 'weekly', used_pct: 10, observed_at: 1, resets_at: 1000 }] };
+  assert.equal(A.cardSignature(machine, withWindow), A.cardSignature(machine, { ...withWindow, windows: [{ ...withWindow.windows[0], observed_at: 2, resets_at: 2000 }] }));
+  assert.notEqual(A.cardSignature(machine, withWindow), A.cardSignature(machine, { ...withWindow, windows: [{ ...withWindow.windows[0], used_pct: 20 }] }));
+});

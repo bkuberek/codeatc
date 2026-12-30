@@ -173,23 +173,26 @@ func (r *rig) specOf(lane string) protocol.LaunchItem {
 // is refused.
 func TestLaunchesTakeFolders(t *testing.T) {
 	r := newRig(t)
-	alpha := r.machine("alpha", protocol.FeatureFolders, protocol.FeatureLaunchOptions)
+	alpha := r.machine("alpha", protocol.FeatureFolders, protocol.FeatureLaunchOptions, protocol.FeatureAllPermissionModes)
 	home := alpha.home()
 	r.machine("beta")
 	p := r.project(map[string]any{"slug": "lyra", "name": "Lyra", "repositories": []map[string]any{{"repo_url": "https://github.com/example/lyra"}},
-		"autonomy": "autonomous", "worker_prompt": "Be careful."})
+		"autonomy": "autonomous", "worker_prompt": "Be careful.", "codex_permission_mode": "approve_for_me"})
 	r.folder("/v1/projects/lyra/folders", map[string]any{"slug": "notes", "name": "Notes", "paths": map[string]string{"alpha": home + "/notes"}}, http.StatusCreated)
 	r.folder("/v1/projects/lyra/folders", map[string]any{"slug": "journal", "name": "Journal", "access": "write", "git_push": true,
 		"attach": "always", "paths": map[string]string{"alpha": home + "/journal"}}, http.StatusCreated)
 	r.folder("/v1/projects/lyra/folders", map[string]any{"slug": "data", "name": "Data", "paths": map[string]string{"beta": "/srv/data"}}, http.StatusCreated)
 	coord := r.coordinator(alpha, p.ID)
 
-	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", Folders: []string{"notes"}, Prompt: "read the notes",
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "codex", PermissionMode: "approve_for_me", Folders: []string{"notes"}, Prompt: "read the notes",
 		AddDirs: []string{home + "/notes/sub"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	item := r.specOf(reply.LaneID)
+	if item.PermissionMode != "approve_for_me" {
+		t.Fatalf("permission mode = %q", item.PermissionMode)
+	}
 	want := []protocol.FolderRef{{Slug: "notes", Path: home + "/notes"}, {Slug: "journal", Path: home + "/journal", Write: true}}
 	if !slices.Equal(item.Folders, want) || item.Folder != nil {
 		t.Fatalf("folders = %+v", item.Folders)

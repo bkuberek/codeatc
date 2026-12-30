@@ -1,6 +1,11 @@
 package terminal
 
-import "github.com/bkuberek/codeatc/internal/protocol"
+import (
+	"context"
+	"time"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+)
 
 // Stopping exposes stopping to the tests of package terminal_test: true until every step of a stop, the close of
 // its tmux session included, has run.
@@ -31,3 +36,23 @@ func (h *Handler) HoldStop(laneID string, generation int) func() {
 	h.mu.Unlock()
 	return func() { h.release(key) }
 }
+
+// Git runs a Git command the way the handler does, for the tests that read what environment it gets.
+func (h *Handler) Git(ctx context.Context, env []string, limit time.Duration, dir string, args ...string) (string, error) {
+	return h.git(ctx, env, limit, dir, args...)
+}
+
+// LedgerEntry is an entry of launches.json, for tests that set up a state a launch cannot reach in the time of a test.
+type LedgerEntry = entry
+
+// EditLedger changes a lane's ledger entry, and reports whether the lane has one.
+func (h *Handler) EditLedger(laneID string, change func(*LedgerEntry)) bool {
+	found, _ := h.ledger.update(laneID, change)
+	return found
+}
+
+// LedgerOf returns a copy of a lane's ledger entry.
+func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.get(laneID) }
+
+// LedgerPendingExit is the exit report an entry holds until it is journaled.
+type LedgerPendingExit = pendingExit

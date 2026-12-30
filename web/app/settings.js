@@ -64,6 +64,8 @@
       var zoneList = h('datalist', { id: 'zone-names' }, zoneNames().map(function (z) { return h('option', { value: z }); }));
       var zone = h('input', { type: 'text', list: 'zone-names', autocomplete: 'off', spellcheck: 'false', 'data-focus-key': 'zone' });
       zone.value = s.time_zone || '';
+      var worktreeRoot = h('input', { type: 'text', 'aria-label': 'Default worktree root', 'data-focus-key': 'worktree-root' });
+      worktreeRoot.value = s.default_worktree_root || defaults.default_worktree_root || '';
       var cap = h('input', { type: 'number', min: '0', max: '100', step: '1', 'data-focus-key': 'cap' });
       cap.value = s.default_worker_cap;
       var floor = h('input', { type: 'number', min: '0', step: '0.1', 'data-focus-key': 'floor' });
@@ -73,6 +75,7 @@
       floor.addEventListener('input', showFloorNote);
       showFloorNote();
       var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
+      var unreadBadge = h('input', { type: 'checkbox', checked: s.unread_badge !== false, 'aria-label': 'Show the unread count on the tab and app icon', 'data-focus-key': 'unread-badge' });
       var current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
       var coordinator = h('select', { 'data-focus-key': 'coordinator' },
         [h('option', { value: '', text: 'None', selected: current === '' })].concat(machines.map(function (m) {
@@ -82,13 +85,17 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, coordinator].forEach(function (c) {
+      [zone, cap, floor, runs, coordinator, worktreeRoot, unreadBadge].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
 
       function changes() {
         var patch = {};
+        // A cleared field resets the default root.
+        var rootValue = worktreeRoot.value.trim();
+        if (!rootValue) { if (isSet('default_worktree_root')) patch.default_worktree_root = null; }
+        else if (rootValue !== s.default_worktree_root) patch.default_worktree_root = rootValue;
         if (zone.value.trim() && zone.value.trim() !== s.time_zone) patch.time_zone = zone.value.trim();
         if (cap.value !== '' && Number(cap.value) !== s.default_worker_cap) patch.default_worker_cap = Number(cap.value);
         if (floor.value !== '') {
@@ -97,13 +104,25 @@
         }
         if (runs.checked !== !!s.new_machines_run_workers) patch.new_machines_run_workers = runs.checked;
         if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
+        if (unreadBadge.checked !== (s.unread_badge !== false)) patch.unread_badge = unreadBadge.checked;
         return patch;
       }
 
       function save(patch) {
         Object.keys(errors).forEach(function (k) { errors[k].textContent = ''; });
         if (!Object.keys(patch).length) { UI.toast('Nothing changed.'); return; }
-        API.updateSettings(patch).then(function () { editing = false; UI.toast('Settings saved.'); load(); }, function (err) {
+        API.updateSettings(patch).then(function (r) {
+          // The answer is the settings now: the panel compares the next change with it until load draws it anew.
+          if (r && r.settings) {
+            Object.keys(r.settings).forEach(function (k) { s[k] = r.settings[k]; });
+            set = r.set || [];
+            current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
+          }
+          root.dispatchEvent(new root.CustomEvent('atc:settings-saved', { detail: r }));
+          editing = false;
+          UI.toast('Settings saved.');
+          load();
+        }, function (err) {
           // A refusal names its setting so the error can appear beside that field.
           var key = Object.keys(patch).filter(function (k) { return (err.message || '').indexOf(k) >= 0; })[0];
           if (key && errors[key]) errors[key].textContent = UI.messageOf(err);
@@ -114,10 +133,12 @@
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
+        row('default_worktree_root', 'Default worktree root', worktreeRoot, h('p', { class: 'note', text: 'New worktrees go here unless the machine has its own root. Use ~/ or an absolute path.' })),
         row('default_worker_cap', 'Default worker cap', cap, h('p', { class: 'note', text: 'Workers of all projects a machine runs at a time, unless it has a cap of its own. The default is ' + defaults.default_worker_cap + '.' })),
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),
         row('default_coordinator_machine', 'Default coordinator machine', coordinator, coordinatorNote),
+        row('unread_badge', 'Show the unread count on the tab and app icon', unreadBadge, h('p', { class: 'note', text: 'The inbox\'s unread messages, in the tab\'s title, on its icon and on the installed app\'s icon where the browser can badge it. Android shows a dot while an alert is unread.' })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
     }
 

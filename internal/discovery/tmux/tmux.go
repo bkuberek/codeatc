@@ -1,6 +1,6 @@
 // Package tmux finds the tmux servers of the owner and lists their panes for session discovery
 // (session-discovery.md, "tmux sockets"). Reads go through the restricted tmux.Observer of internal/tmux,
-// so discovery runs only list-panes on any server, including the console's own.
+// so discovery lists panes and reads their visible screens on any server, including the console's own.
 package tmux
 
 import (
@@ -9,11 +9,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
+	"syscall"
+	"time"
 
 	labtmux "github.com/bkuberek/codeatc/internal/tmux"
 	"github.com/bkuberek/codeatc/internal/toolpath"
@@ -63,12 +66,19 @@ type Source interface {
 	ListPanes(ctx context.Context, socketPath string) ([]Pane, error)
 }
 
+// ScreenSource optionally supplies styled visible screens of verified session panes.
+// Sources without screens retain provider-only state derivation.
+type ScreenSource interface {
+	Screen(ctx context.Context, socketPath, target string) (string, error)
+}
+
 // observerSource reads the socket directory and lists panes through a restricted tmux.Observer.
 type observerSource struct {
 	dir     string
 	options labtmux.Options
 	// found remembers where tmux was found, so that a cycle looks it up with one stat.
 	found toolpath.Cache
+	dial  func(context.Context, string, string) (net.Conn, error)
 }
 
 // NewSource returns the Source for the socket directory dir, running tmux with the given options. Every
@@ -101,6 +111,18 @@ func (s *observerSource) binary() (labtmux.Options, error) {
 }
 
 func (s *observerSource) ListPanes(ctx context.Context, socketPath string) ([]Pane, error) {
+	dial := s.dial
+	if dial == nil {
+		dialer := &net.Dialer{Timeout: 100 * time.Millisecond}
+		dial = dialer.DialContext
+	}
+	conn, err := dial(ctx, "unix", socketPath)
+	if errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ENOENT) {
+		return nil, ErrNoServer
+	}
+	if err == nil {
+		_ = conn.Close()
+	}
 	options, err := s.binary()
 	if err != nil {
 		return nil, err
@@ -124,6 +146,19 @@ func (s *observerSource) ListPanes(ctx context.Context, socketPath string) ([]Pa
 		}
 	}
 	return panes, nil
+}
+
+// Screen reads only the visible pane, retaining styles that distinguish hints from drafts.
+func (s *observerSource) Screen(ctx context.Context, socketPath, target string) (string, error) {
+	options, err := s.binary()
+	if err != nil {
+		return "", err
+	}
+	observer, err := labtmux.NewObserver(socketPath, options)
+	if err != nil {
+		return "", err
+	}
+	return observer.Screen(ctx, target)
 }
 
 // SocketDir returns the directory that holds this user's tmux sockets: ${TMUX_TMPDIR:-/tmp}/tmux-<uid>.

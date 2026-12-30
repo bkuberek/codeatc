@@ -279,7 +279,29 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			eval(`document.querySelector('dialog.work-sheet').close()`)
 			// On the radar the owner items are squares, and the legend says so with the radar's own drawing of one.
 			eval(`__browserClick(document.querySelector('.page-head [data-mode="radar"]'))`)
-			eval(`document.querySelector('.radar-panel').open = true; document.querySelector('.radar-reading').open = true`)
+			eval(`document.querySelector('.radar-panel').open = true`)
+			// The key is open without being opened. Needs attention lists every open owner item first, in the strip's order, each with
+			// its Answer or "Not asked yet" (the request was answered), then the items that wait on the owner, then the blocked ones.
+			waitFor("the key", `document.querySelector('.radar-reading').open`)
+			const attentionRows = `[...document.querySelectorAll('.radar-attention > *')].map((r) => [r.getAttribute('data-owner') || 'blip', (r.querySelector('.radar-attention-name') || {}).textContent, ((r.querySelector('.radar-attention-reason') || r.querySelector('.work-answer, .work-not-asked') || r.querySelector('.badge') || {}).textContent || '') + (r.querySelector('canvas.radar-glyph') ? '+glyph' : '')].join('|'))`
+			waitFor("the owner items' rows", `(() => { const rows = `+attentionRows+`; return rows.length >= 7 && rows[0] === 'item:Print-budget|Print-budget|Not asked yet' && rows[1] === 'item:Mailing-list-consent|Mailing-list-consent|Not asked yet' &&
+				rows.slice(2, 5).map((r) => r.split('|')[1]).sort().join() === 'K1,K2,K3' && rows.slice(2, 5).every((r) => r.endsWith('|Waiting on you+glyph')) &&
+				rows.slice(5).map((r) => r.split('|')[1]).sort().join() === 'K4,K5' && rows.slice(5).every((r) => r.endsWith('|Blocked+glyph')); })()`)
+			// Pressing the row of a shown owner item selects its blip.
+			eval(`__browserClick(document.querySelector('.radar-attention-owner[data-owner="item:Print-budget"] .radar-attention-pick'))`)
+			waitFor("the owner item's selection", `(() => { const o = document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') || 'none'); return !!o && o.textContent.startsWith('Print-budget') && document.querySelector('.radar-attention-owner[data-owner="item:Print-budget"] .radar-attention-pick').getAttribute('aria-pressed') === 'true'; })()`)
+			// A new request for the owner item gives its row Answer, in place: the row is the same node.
+			eval(`window.__row = document.querySelector('.radar-attention-owner[data-owner="item:Print-budget"]')`)
+			secondID := ask()
+			waitFor("Answer on the row", `(() => { const row = document.querySelector('.radar-attention-owner[data-owner="item:Print-budget"]'); return row === window.__row && !!row.querySelector('.work-answer[data-request="`+secondID+`"]') && !row.querySelector('.work-not-asked'); })()`)
+			// A filter never hides an owner item: with the state filter showing nothing, the rows stay, as plain text with Answer, and no blip row remains.
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'in_review'; s.dispatchEvent(new Event('change')); })()`)
+			waitFor("the owner rows with the filter", `document.querySelectorAll('.radar-scope [role=option]').length === 0 && (() => { const rows = [...document.querySelectorAll('.radar-attention > *')]; return rows.length === 2 && rows.every((r) => r.classList.contains('radar-attention-owner') && !r.querySelector('button[data-blip]')) && rows[0] === window.__row && !!rows[0].querySelector('.work-answer[data-request="`+secondID+`"]') && !!rows[1].querySelector('.work-not-asked'); })()`)
+			eval(`__browserClick(document.querySelector('.radar-attention-owner[data-owner="item:Print-budget"] .work-answer'))`)
+			wait("dialog.work-answer-sheet .request-card .req-option")
+			eval(`document.querySelector('dialog.work-answer-sheet').close()`)
+			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			waitFor("the rows with no filter", `document.querySelectorAll('.radar-scope [role=option]').length > 0 && document.querySelector('.radar-attention-owner[data-owner="item:Print-budget"]') === window.__row && !!window.__row.querySelector('button[data-blip="Print-budget"]')`)
 			waitFor("the owner item's key", `[...document.querySelectorAll('.radar-legend .rl-keys li')].some((li) => li.textContent.includes('An owner item') && li.querySelector('canvas.radar-glyph') && li.getClientRects().length > 0)`)
 			shot("radar", true)
 			eval(`__browserClick(document.querySelector('.page-head [data-mode="board"]'))`)

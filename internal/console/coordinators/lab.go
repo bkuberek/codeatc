@@ -2,6 +2,7 @@ package coordinators
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -144,7 +145,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	}
 	launched, err := m.term.Launch(ctx, terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
-		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort,
+		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders,
 	}, store.OwnerActor(m.owner))
 	if err != nil {
@@ -178,8 +179,16 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 			return protocol.LabLaunchReply{}, err
 		}
 	}
-	// The options are checked before the limits and before an approval is made (coordinators.md, "Launch options").
+	// The permission mode and the options are checked before the limits and before an approval is made
+	// (coordinators.md, "Launch options").
+	permission, err := m.term.CheckPermission(ctx, workerRequest(p, target, c.session.LaneID, in), target, p)
+	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	if err := m.term.CheckOptions(ctx, in.Options(), in.Provider, target, p, true); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	if err := terminal.RequirePermission(in.Provider, permission, target); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	if err := terminal.ValidateIssue(p.TrackerKind, in.IssueRef); err != nil {
@@ -202,7 +211,7 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 func workerRequest(p store.Project, target store.Machine, coordinatorLane string, in protocol.LabLaunch) terminal.LaunchRequest {
 	return terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: target.ID, Project: p.ID, Repository: in.Repository, Provider: in.Provider,
-		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort,
+		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
 		Folder: in.Folder, Folders: in.Folders,
 	}
@@ -241,6 +250,13 @@ func (m *Module) launchedReply(ctx context.Context, s store.Session, created boo
 	reply := protocol.LabLaunchReply{
 		Status: protocol.LabLaunched, MachineID: s.MachineID, LaunchID: deref(s.LaunchID), LaneID: s.LaneID, Handle: s.Handle, ApprovalID: deref(s.ApprovalID),
 		State: s.State, Generation: s.Generation, ExpiresAt: deref(s.LaunchExpiresAt), Created: created,
+	}
+	reply.WorktreePath = deref(s.WorktreePath)
+	if reply.WorktreePath == "" {
+		var item protocol.LaunchItem
+		if json.Unmarshal(s.LaunchSpec, &item) == nil && item.Worktree != nil {
+			reply.WorktreePath = item.Worktree.Path
+		}
 	}
 	names, err := m.machineNames(ctx)
 	if err != nil {

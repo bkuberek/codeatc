@@ -119,6 +119,7 @@ type Source interface {
 	Table(ctx context.Context) (*Table, error)
 	// Flags returns the flags of a process's command line, with their values dropped: `--listen unix://`
 	// reads as `--listen`, `-a on-request` as `-a`, and `--model=x` as `--model`.
+	// The exact first command word app-server or pid-update-loop is retained to identify Codex helpers.
 	Flags(ctx context.Context, pid int) ([]string, error)
 	// Cwd returns the working directory of a process.
 	Cwd(ctx context.Context, pid int) (string, error)

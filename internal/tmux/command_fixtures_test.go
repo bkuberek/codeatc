@@ -67,3 +67,28 @@ func TestSyntheticCommandPromptStatusLayouts(t *testing.T) {
 		})
 	}
 }
+
+// Real X59 captures: a working status row above an empty input is a running turn whatever the footer
+// shows, and the idle input after a finished turn stays recognized with Codex's right-aligned notice.
+func TestRealStatusRowsAboveTheInput(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		empty bool
+	}{
+		{"codex-0.172.0-real-busy-empty.ansi", false},
+		{"codex-0.172.0-real-busy-draft.ansi", false},
+		{"codex-0.172.0-real-busy-command.ansi", false},
+		{"codex-0.172.0-real-busy-narrow.ansi", false},
+		{"claude-2.1.353-real-busy-tip.ansi", false},
+		{"claude-2.1.353-real-busy-tip-narrow.ansi", false},
+		{"claude-2.1.353-real-background-agent.ansi", false},
+		{"codex-0.172.0-real-idle-after-turn.ansi", true},
+		{"claude-2.1.353-real-idle-after-turn.ansi", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tmux.EmptyCommandPrompt(commandPromptFixture(t, tc.name)); got != tc.empty {
+				t.Fatalf("empty input=%v, want %v", got, tc.empty)
+			}
+		})
+	}
+}

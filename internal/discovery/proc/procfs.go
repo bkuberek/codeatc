@@ -338,3 +338,16 @@ func (p Procfs) LaneEnvironment(ctx context.Context, pid int) (LaneEnvironment, 
 	}
 	return ParseLaneEnvironment(string(data)), nil
 }
+
+// Owner is the user that owns /proc/<pid>, the process's effective user.
+func (p Procfs) Owner(_ context.Context, pid int) (int, error) {
+	info, err := os.Stat(filepath.Join(p.Root, strconv.Itoa(pid)))
+	if err != nil {
+		return 0, goneOr(err)
+	}
+	stat, ok := info.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, fmt.Errorf("no owner for process %d", pid)
+	}
+	return int(stat.Uid), nil
+}

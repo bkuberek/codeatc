@@ -433,7 +433,7 @@ func (a *applier) advance(ctx context.Context, tx *store.Tx, s store.Session, ro
 // nothing writes nothing, so a snapshot of unchanged sessions costs reads only. The role is the console's alone:
 // a row carries none, and nothing here writes it, so a session the owner made a project's coordinator stays one
 // whatever its machine reports (coordinators.md, "How the console applies this"). A coordinator's project is the
-// console's too: a row that resolves the session's directory to another project does not move it.
+// console's too, as is every managed lane's launch project: a discovered directory never moves either.
 func (a *applier) patch(ctx context.Context, tx *store.Tx, s store.Session, row protocol.SessionRow) (store.SessionUpdate, bool, error) {
 	u := store.SessionUpdate{Actor: a.actor()}
 	changed := false
@@ -465,7 +465,7 @@ func (a *applier) patch(ctx context.Context, tx *store.Tx, s store.Session, row 
 			set(&u.ParentLaneID, s.ParentLaneID, parent.LaneID)
 		}
 	}
-	if s.Role != store.RoleCoordinator {
+	if s.Kind == store.KindObserved && s.Role != store.RoleCoordinator {
 		set(&u.ProjectID, s.ProjectID, project)
 	}
 	set(&u.TerminalKind, s.TerminalKind, row.TerminalKind)

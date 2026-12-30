@@ -42,7 +42,7 @@ func TestAClaudeLaunchGetsEveryFolder(t *testing.T) {
 	r.applyLaunch(item)
 	bound := decode[protocol.ProviderSessionBound](t, r.waitEvent(protocol.EventSessionProviderSessionBound, 1))
 	want := []string{"--add-dir", extra[0], folders[0], folders[1], "--session-id", bound.ProviderSessionID,
-		"--name", item.Handle, "--remote-control", item.Handle, "--settings", `{"promptSuggestionEnabled":false}`, "read the notes"}
+		"--name", item.Handle, "--remote-control", item.Handle, "--settings", `{"promptSuggestionEnabled":false}`, promptInstruction(r, item)}
 	if rec := r.record(); !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}
@@ -68,13 +68,57 @@ func TestACodexLaunchGetsOnlyTheFoldersItMayWrite(t *testing.T) {
 	r.applyLaunch(item)
 	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
 	want := []string{"--no-daemon", "--add-dir", folders[1], "-c", trustedTable(t, rp.checkout),
-		"-c", `sandbox_workspace_write.writable_roots=["/opt/cache"]`, "start"}
+		"-c", `sandbox_workspace_write.writable_roots=["/opt/cache"]`, promptInstruction(r, item)}
 	rec := r.record()
 	if !slices.Equal(rec.Args, want) {
 		t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 	}
 	if slices.Contains(rec.Args, folders[0]) {
 		t.Error("a read folder was passed to Codex as --add-dir")
+	}
+}
+
+// The writable roots of the read folders are narrowed for a mode that runs the workspace-write sandbox. A read-only
+// sandbox writes nothing, and danger-full-access and bypass have no sandbox, so they get no sandbox_workspace_write
+// argument.
+func TestCodexWritableRootsFollowTheMode(t *testing.T) {
+	for _, tc := range []struct {
+		mode   string
+		flags  []string
+		narrow bool
+	}{
+		{"approve_for_me", []string{"--approve-for-me"}, true},
+		{"workspace-write:on-request", []string{"--sandbox", "workspace-write", "--ask-for-approval", "on-request"}, true},
+		{"read-only:never", []string{"--sandbox", "read-only", "--ask-for-approval", "never"}, false},
+		{"danger-full-access:never", []string{"--sandbox", "danger-full-access", "--ask-for-approval", "never"}, false},
+		{"bypass", []string{"--dangerously-bypass-approvals-and-sandbox"}, false},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			r, rp := codexRig(t, "none")
+			folders := folderDirs(t, r, "notes", "journal")
+			config := filepath.Join(r.home, ".codex", "config.toml")
+			if err := os.MkdirAll(filepath.Dir(config), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			roots := "[sandbox_workspace_write]\nwritable_roots = [\"" + r.home + "\", \"/opt/cache\"]\nexclude_slash_tmp = true\nexclude_tmpdir_env_var = true\n"
+			if err := os.WriteFile(config, []byte(roots), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			item := codexItem(r, rp, func(l *protocol.LaunchItem) {
+				l.PermissionMode, l.Prompt = tc.mode, "start"
+				l.Folders = []protocol.FolderRef{{Slug: "notes", Path: folders[0]}, {Slug: "journal", Path: folders[1], Write: true}}
+			})
+			r.applyLaunch(item)
+			r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+			want := append(append([]string{"--no-daemon", "--add-dir", folders[1]}, tc.flags...), "-c", trustedTable(t, rp.checkout))
+			if tc.narrow {
+				want = append(want, "-c", `sandbox_workspace_write.writable_roots=["/opt/cache"]`)
+			}
+			want = append(want, promptInstruction(r, item))
+			if rec := r.record(); !slices.Equal(rec.Args, want) {
+				t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
+			}
+		})
 	}
 }
 
@@ -104,7 +148,7 @@ func TestACodexLaunchInAReadFolderIsReadOnly(t *testing.T) {
 			if started.CWD != notes {
 				t.Errorf("the session started in %s, not the folder %s", started.CWD, notes)
 			}
-			want := append(append([]string{"--no-daemon"}, tc.flags...), "-c", trustedTable(t, notes), "read")
+			want := append(append([]string{"--no-daemon"}, tc.flags...), "-c", trustedTable(t, notes), promptInstruction(r, item))
 			if rec := r.record(); !slices.Equal(rec.Args, want) {
 				t.Errorf("the CLI ran with %q, want %q", rec.Args, want)
 			}

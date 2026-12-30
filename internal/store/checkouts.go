@@ -38,7 +38,7 @@ type ProjectPath struct {
 // ValidateCheckoutPath checks a checkout path the owner sets for every machine: ~/ and a relative path, or an
 // absolute path; clean, at most MaxCheckoutPathBytes, with no control character; neither /, the home itself, nor
 // the worktree root or a path inside it.
-func ValidateCheckoutPath(p string) error {
+func ValidateCheckoutPath(p string, roots ...string) error {
 	switch {
 	case p == "":
 		return invalid("a checkout path is not empty")
@@ -58,15 +58,26 @@ func ValidateCheckoutPath(p string) error {
 		return invalid("a checkout path is not the home directory or /")
 	}
 	segs := strings.Split(rel, "/")
-	for i, seg := range segs {
+	for _, seg := range segs {
 		if seg == "" || seg == "." || seg == ".." {
 			return invalid("a checkout path is clean: no empty, . or .. segment and no trailing slash")
 		}
-		// The worktree root ~/development/.worktrees, below the home or written out from it (/home/user/...).
-		if seg == ".worktrees" && i > 0 && segs[i-1] == "development" {
-			return invalid("a checkout path is not inside the worktree root ~/development/.worktrees")
+	}
+	if len(roots) == 0 {
+		roots = []string{protocol.DefaultWorktreeRoot}
+	}
+	for _, root := range roots {
+		if protocol.Holds(root, p) {
+			return invalid("a checkout path is inside the worktree root")
+		}
+		if strings.HasPrefix(root, "~/") {
+			suffix := "/" + strings.TrimPrefix(root, "~/")
+			if i := strings.Index(p, suffix); i >= 0 && protocol.Holds(suffix, p[i:]) {
+				return invalid("a checkout path is inside the worktree root")
+			}
 		}
 	}
+
 	return nil
 }
 
@@ -188,15 +199,16 @@ func (q *Queries) layoutPaths(ctx context.Context, p Project) (map[string]string
 	if err != nil || !ok {
 		return out, err
 	}
-	home := m.Home()
-	if home == "" {
-		return out, nil
-	}
 	rows, err := queryAll[RepositoryCheckout](ctx, q.db, `
 SELECT c.repository_id, c.machine_id, c.path FROM repository_checkouts c JOIN repositories r ON r.id = c.repository_id
 WHERE r.project_id = $1 AND c.machine_id = $2`, p.ID, m.ID)
 	if err != nil {
 		return nil, fmt.Errorf("store: layout paths: %w", err)
+	}
+	// Keep the shared layout read independent of whether a heartbeat has supplied the home yet.
+	home := m.Home()
+	if home == "" {
+		return out, nil
 	}
 	for _, row := range rows {
 		out[row.RepositoryID] = HomeRelative(row.Path, home)
@@ -222,7 +234,16 @@ func (q *Queries) MachineCheckoutRows(ctx context.Context, machineID string) (ma
 // every machine and writes project.updated. Setting the path it has writes nothing.
 func (q *Queries) SetRepositoryCheckoutPath(ctx context.Context, repositoryID, p, by string) (Repository, error) {
 	if p != "" {
-		if err := ValidateCheckoutPath(p); err != nil {
+		settings, err := q.GetSettings(ctx)
+		if err != nil {
+			return Repository{}, err
+		}
+		if err := ValidateCheckoutPath(p, settings.DefaultWorktreeRoot); err != nil {
+			return Repository{}, err
+		}
+	}
+	if p != "" {
+		if err := q.checkCheckoutRoot(ctx, p); err != nil {
 			return Repository{}, err
 		}
 	}
@@ -321,7 +342,11 @@ func pinKey(machineID, repositoryID string) string { return machineID + "/" + re
 // "Checkout paths"). It writes project.updated as the console when it pins, and moves no machine's revision: the
 // path is the one the machine resolves to already. It answers whether it wrote a row.
 func (q *Queries) pinCheckout(ctx context.Context, repositoryID, machineID, path string) (bool, error) {
-	if !strings.HasPrefix(path, "/") || ValidateCheckoutPath(path) != nil {
+	settings, err := q.GetSettings(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !strings.HasPrefix(path, "/") || ValidateCheckoutPath(path, settings.DefaultWorktreeRoot) != nil {
 		return false, nil
 	}
 	tag, err := q.exec(ctx, `

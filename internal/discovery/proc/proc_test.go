@@ -99,7 +99,7 @@ func TestTableAncestorsAndDescendants(t *testing.T) {
 
 func TestFlagsOfDropsValues(t *testing.T) {
 	got := proc.FlagsOf([]string{"/x/codex", "app-server", "--listen", "unix://", "-a", "on-request", "--model=gpt", "--", "-", "secret prompt"})
-	want := []string{"--listen", "-a", "--model"}
+	want := []string{"app-server", "--listen", "-a", "--model"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("flags = %v, want %v", got, want)
 	}

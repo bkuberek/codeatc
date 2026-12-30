@@ -85,7 +85,8 @@
   }
 
   // checkPath says why a path for every machine is refused, '' when it is fine: blank (the default), ~/ and a relative
-  // path, or an absolute path, clean, and not the home, / or the worktree root (store.ValidateCheckoutPath).
+  // path, or an absolute path, clean, and not the home or /. The console refuses a path inside a worktree root, which
+  // the owner configures (store.ValidateCheckoutPath).
   function checkPath(p) {
     p = String(p || '').trim();
     if (!p) return '';
@@ -95,10 +96,6 @@
     else return 'Start the path with ~/ (below each machine’s home) or / (the same absolute path everywhere).';
     if (!rel) return 'Name a directory, not the home directory or /.';
     if (rel.split('/').some(function (s) { return s === '' || s === '.' || s === '..'; })) return 'Use a clean path: no empty, . or .. part and no trailing slash.';
-    var segs = rel.split('/');
-    for (var i = 1; i < segs.length; i++) {
-      if (segs[i] === '.worktrees' && segs[i - 1] === 'development') return 'The worktree root ~/development/.worktrees holds worktrees, not checkouts.';
-    }
     return '';
   }
 

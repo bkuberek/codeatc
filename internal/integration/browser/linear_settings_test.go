@@ -67,6 +67,22 @@ func TestLinearTrackerSettings(t *testing.T) {
 			}
 			reloadPage(ctx, t)
 			wait(`document.querySelector('[aria-label="Tracker"]')?.value==='linear' && document.querySelector('[aria-label="Linear team key"]')?.value==='ENG' && document.querySelector('[aria-label="Linear key file on tracker machine"]')?.value==='/srv/credentials/linear.toml'`)
+			eval(`function setLinear(label,value){let n=document.querySelector('[aria-label="'+label+'"]');n.value=value;n.dispatchEvent(new Event('input',{bubbles:true}));}setLinear('Linear team key','');setLinear('Linear project UUID (optional)','');setLinear('Linear project UUIDs','00000000-0000-4000-8000-000000000001, 00000000-0000-4000-8000-000000000002');let scope=document.querySelector('[aria-label="Linear scope"]');scope.value='mine';scope.dispatchEvent(new Event('change',{bubbles:true}));let assigned=document.querySelector('[aria-label="Linear issues assigned to me"]');assigned.checked=true;assigned.dispatchEvent(new Event('change',{bubbles:true}));`)
+			wait(`!document.querySelector('.settings-save').classList.contains('hidden')`)
+			eval(`__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
+			wait(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			saved, err = w.st.GetProject(t.Context(), w.project.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = json.Unmarshal(saved.TrackerConfig, &config); err != nil {
+				t.Fatal(err)
+			}
+			if saved.TrackerRef != nil || config["scope"] != "mine" || config["assigned_to_me"] != true || len(config["projects"].([]any)) != 2 {
+				t.Fatalf("mine settings not saved: %+v", saved)
+			}
+			reloadPage(ctx, t)
+			wait(`document.querySelector('[aria-label="Linear scope"]')?.value==='mine' && document.querySelector('[aria-label="Linear issues assigned to me"]')?.checked && document.querySelector('[aria-label="Linear team key"]')?.value==='' && document.querySelector('[aria-label="Linear project UUIDs"]')?.value.includes('000000000002')`)
 			wait(`document.documentElement.scrollWidth<=innerWidth+1`)
 			eval(`document.querySelector('.tracker-linear').scrollIntoView({block:'center'})`)
 			if dir := os.Getenv(EnvShots); dir != "" {
@@ -78,7 +94,7 @@ func TestLinearTrackerSettings(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if err := os.WriteFile(filepath.Join(dir, "e2-linear-settings-"+size.name+".png"), image, 0o644); err != nil {
+				if err := os.WriteFile(filepath.Join(dir, "e6-linear-settings-"+size.name+".png"), image, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}

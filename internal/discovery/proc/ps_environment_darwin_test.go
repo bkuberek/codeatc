@@ -156,3 +156,40 @@ func TestDarwinTmuxChildWaitsForExec(t *testing.T) {
 		})
 	}
 }
+
+func TestDarwinFlagsKeepQuotedPromptAsOneArgument(t *testing.T) {
+	s := psSource{
+		run: func(context.Context, []string, string, ...string) ([]byte, error) {
+			t.Fatal("flags split ps output although kern.procargs2 was readable")
+			return nil, nil
+		},
+		sysctlRaw: func(name string, args ...int) ([]byte, error) {
+			if name != "kern.procargs2" || len(args) != 1 || args[0] != 42 {
+				t.Fatal("wrong argument query")
+			}
+			return processArgsFixture([]string{"codex", "app-server crashes on start, investigate", "--model", "alpha"}, nil), nil
+		},
+	}
+	flags, err := s.Flags(t.Context(), 42)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(flags) != 1 || flags[0] != "--model" {
+		t.Fatalf("flags = %q, want only --model", flags)
+	}
+}
+
+func TestDarwinOwnerReadsKernelCredentials(t *testing.T) {
+	s := psSource{sysctlInfo: func(name string, args ...int) (*unix.KinfoProc, error) {
+		if name != "kern.proc.pid" || len(args) != 1 || args[0] != 42 {
+			t.Fatal("wrong ownership query")
+		}
+		info := &unix.KinfoProc{}
+		info.Eproc.Ucred.Uid = 501
+		return info, nil
+	}}
+	uid, err := s.Owner(t.Context(), 42)
+	if err != nil || uid != 501 {
+		t.Fatalf("owner = %d, %v", uid, err)
+	}
+}

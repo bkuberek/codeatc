@@ -48,7 +48,8 @@ CREATE TABLE machines (
   desired_rev          BIGINT  NOT NULL DEFAULT 0,
   events_high_water    BIGINT  NOT NULL DEFAULT 0,
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, revoked_at BIGINT,
-  home                 TEXT                            -- migration 0041; the last home directory a report named
+  home                 TEXT,                           -- migration 0041; the last home directory a report named
+  worktree_root        TEXT                            -- migration 0045; NULL inherits default_worktree_root
 );
 CREATE UNIQUE INDEX machines_name_live ON machines (name) WHERE revoked_at IS NULL;
 
@@ -122,7 +123,7 @@ CREATE TABLE projects (
   codex_permission_mode    TEXT    NOT NULL DEFAULT 'default',
   color                    TEXT    CHECK (color ~ '^#[0-9a-f]{6}$'), -- migration 0010; the web UI's colour; NULL: none
   created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL, archived_at BIGINT,
-  CONSTRAINT projects_tracker_ref_check CHECK ((tracker_kind = 'none') = (tracker_ref IS NULL)),
+  CONSTRAINT projects_tracker_ref_check CHECK ((tracker_kind = 'none' AND tracker_ref IS NULL) OR (tracker_kind = 'linear') OR (tracker_kind <> 'none' AND tracker_ref IS NOT NULL)),
   CONSTRAINT projects_memory_ref_check  CHECK ((memory_kind = 'none') = (memory_ref IS NULL))
 );
 
@@ -170,7 +171,7 @@ Steps 2 to 4 give the repository's **project path**, which is the same for every
 
 **First use pins a checkout.** The first launch into a checkout (the launch item's repository and path, when the launch is stored; a directory launch pins nothing), or the first report that says a checkout is `ready` at the path the machine resolves to now, gives the machine a row of its own with that path when it has none. The console writes `project.updated` with `checkout` `{"repository_id", "machine_id", "path", "pinned": true}` and moves no revision, since the path is the one the machine already resolves to. So a change of the coordinator machine, of its rows or of the `default_coordinator_machine` setting moves only the machines that never used the checkout, and a checkout in use never moves under its sessions. Removing a machine's row (`DELETE .../checkouts/{machine}`) lets it follow the layout again until its next use pins it there. So a project whose home repository sits at `~/development/acme` on the coordinator machine, with its other repositories checked out inside it (`~/development/acme/docs`), has the same layout on every machine without a row for each. The API names where a project path came from as `checkout_path_source`: `owner` (step 2), `coordinator` (step 3) or `url` (step 4).
 
-`checkout_path` is NULL (the owner set none) or, as the store checks: `~/` followed by a relative path, or an absolute path; clean (no `.` or `..` segment, no empty segment, no trailing slash), at most 1024 bytes, with no control character, and neither `/`, the home itself (`~/` alone), nor the worktree root `~/development/.worktrees` or a path inside it, written below the home or out in full (any path with the segments `development/.worktrees`). The table's CHECK keeps only the prefix. The store keeps it as given, never expanded.
+`checkout_path` is NULL (the owner set none) or, as the store checks: `~/` followed by a relative path, or an absolute path; clean (no `.` or `..` segment, no empty segment, no trailing slash), at most 1024 bytes, with no control character, and neither `/`, the home itself (`~/` alone), nor the console's default worktree root (`default_worktree_root`, `~/development/.worktrees` unless the owner set another, [terminal.md](./terminal.md#worktrees)) or a path inside it, written below the home or out in full (for a home-relative default, any path with its segments, `development/.worktrees` by default), nor a path that, expanded with a live machine's home, lies inside that machine's worktree root. A machine's own path (`PUT .../checkouts/{machine}`) has the same shape and is not inside that machine's worktree root. The table's CHECK keeps only the prefix. The store keeps it as given, never expanded.
 
 Every place that needs a repository's path on a machine takes this one resolution (`store.RepositoryCheckoutPath`, and for many sessions at once `store.RepositoryPlaces` with `store.ExpandCheckoutPath`): desired state's registry, a launch and the clone it makes of a missing checkout ([terminal.md](./terminal.md#worktrees)), a directory launch's repository and the session views, launch options, the brief, the Files tab and the tracker's read. Resolution reads no disk: whether the path holds the repository is what `atcd` reports for each repository of the registry ([worker-protocol.md](./worker-protocol.md#heartbeat), `checkouts`).
 
@@ -216,10 +217,12 @@ The runtime settings are the owner's, not the host's: rows of `console_settings`
 | Key | Value | No row means | Read by |
 |---|---|---|---|
 | `time_zone` | An IANA zone name (`"Europe/Berlin"`), one that `time.LoadLocation` loads using Go’s host lookup with embedded fallback, which is all the rollup needs, because it computes the days in Go ([Storage](#storage)); never `""` or `"Local"`. Changes freely; usage is stored in UTC slots ([Retention](#retention)) | Not settled yet: the console settles it at start ([deployment.md](./deployment.md#atc-tower-serve)), so a running console always has one | Display-day boundaries and the 03:30 local retention run ([Retention](#retention)), "today" in the usage views ([metrics.md](./metrics.md#live-usage-in-the-console)) |
+| `default_worktree_root` | A clean absolute or `~/`-relative path | `~/development/.worktrees` | New worktrees on machines without an override |
 | `default_worker_cap` | An integer from 0 to 100 | 2 (`DefaultWorkerCap`) | The limits, for a machine whose `worker_cap` is NULL |
 | `default_coordinator_machine` | A machine ID | The only live machine when exactly one machine is live (not revoked), else none | Starting a coordinator for a project with no `coordinator_machine_id` ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
 | `new_machines_run_workers` | A boolean | `true` when `ATC_TOWER_MODE` is `local`, `false` when it is `fleet` | Registration of a new machine |
 | `memory_floor_bytes` | An integer from 0 to 1 TiB (2^40) | 4 GiB (`DefaultMemoryFloorBytes`) | The limits and the brief |
+| `unread_badge` | A boolean | `true` | The web UI's unread count in the tab's title, the favicon and the app badge ([console-api.md](./console-api.md#web-ui)), and the `unread` of a Web Push payload ([notifications.md](./notifications.md#the-unread-count-outside-the-page)). It is the owner's, so it holds on every device: the service worker cannot read a page's storage, and a push carries 0 while it is off, which clears the badge |
 
 A row always holds a valid value: the owner API checks it before the write, and the store refuses a key it does not know. Resetting a setting deletes its row, so the default applies again; `time_zone` cannot be reset. A stored machine ID that names a revoked machine counts as no row. Later specs add keys to this table: the API refuses a key it does not know, and the console ignores a stored row whose key it does not know, with one log line at start, so a key a newer release wrote does not stop an older one.
 
@@ -613,6 +616,25 @@ CREATE TABLE pending_commands (
 
 A row is written when the command is queued (replacing the lane's earlier one) and deleted when `atcd` reports it typed, when it expires, or when its worker ends or moves to another generation; nothing updates it. The console is its only writer, so the coordinators module reads it once at start and keeps the expiries in memory, reading it again only when the timer of the earliest expiry fires: a waiting command costs no read and no write. The text lives only while the command waits: the events keep the size of the instructions, never their text.
 
+## Coordinator self commands
+
+A coordinator's command for itself waits in `self_commands`, separately from `pending_commands`, because the console types it rather than the daemon. Migration 0048 creates this table on SQLite and Postgres:
+
+```sql
+CREATE TABLE self_commands (
+  lane_id            TEXT PRIMARY KEY REFERENCES sessions (lane_id) ON DELETE CASCADE,
+  generation         INT NOT NULL,
+  command            TEXT NOT NULL CHECK (command IN ('/compact', '/rename')),
+  text               TEXT NOT NULL,
+  instructions_bytes INT NOT NULL,
+  requested_at       BIGINT NOT NULL,
+  actor_kind         TEXT NOT NULL,
+  actor_id           TEXT NOT NULL
+);
+```
+
+One row per lane survives console shutdown. Queueing replaces it atomically, returning the previous command; identical text in the same generation retains the first `requested_at`. The console reads rows each tick and types them at an idle prompt. A conditional delete matching the lane, generation, request time and text preserves newer replacements. Ended lanes and changed generations are dropped silently; an untyped command past its one-hour TTL is dropped with a notice to the coordinator. Text is retained only while waiting; command events retain instruction sizes, never their text.
+
 ## Approvals
 
 An approval holds one launch a coordinator proposed under the `supervised` autonomy level, until you decide it.
@@ -832,6 +854,7 @@ The console's database may share a Postgres server with other applications, so p
 | Allowed machines at registration in `local` mode | None of its own | Only when a new machine registers with `allow_workers` true: one `UPDATE projects` of the projects whose list is empty or names only revoked machines, and an event per project changed |
 | `machines.worker_cap` | None of its own: the column comes with the machine rows the limit check, `atc_hosts` and the machine views read already | Only the owner's change, one `UPDATE` and one event, and none when the value is unchanged |
 | `new_machines_run_workers` | None: registration reads the memory copy | None: registration already inserts the machine row, and only its value changes |
+| `unread_badge` | One `count(*)` of the inbox's unread messages (`CountInboxUnread`, over the partial index `messages_unread`) per Web Push attempt, just before it sends, while the setting is on; the setting itself comes from the memory copy, in the push worker and the settings answer alike | Only the owner's change |
 | `default_coordinator_machine` | One machine read when a coordinator starts without a machine of its own, which the start did already | Only the owner's change |
 | Tracker and memory columns, `brief_template` | None of their own: they come with the project row that launches, the brief and `atc_project` read already | Only the owner's edits of a project |
 | `sessions.issue_ref` | None: a rename | None: a rename |
@@ -1018,6 +1041,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `machine.availability_changed` (atcd) | machine | machine | `available`, `reasons` (array) |
 | `machine.revoked` | owner | machine | none |
 | `machine.workers_allowed_changed` | owner | machine | `allow_workers` |
+| `machine.worktree_root_changed` | owner | machine | `worktree_root` (`null`: inherit the console default) |
 | `machine.worker_cap_changed` | owner | machine | `worker_cap` (`null`: back to the default) |
 | `provider.login_started` | owner | machine | `login_id`, `provider`, `method` (`claudeai`, `console` or `device`), `sessions` (how many live sessions of the provider the machine had) ([console-api.md](./console-api.md#subscriptions-and-provider-sign-in)) |
 | `provider.login_finished` | owner (canceled) or system | machine | `login_id`, `provider`, `method`, `outcome` (`signed_in`, `failed`, `timed_out`, `canceled`), `reason`. Never the code, the link, the device code or the CLI's message |
@@ -1120,3 +1144,11 @@ Migration `0040_subscription_emails.sql` adds `subscriptions.email` (nullable te
 Migration `0041_repository_checkout_path.sql` adds `repositories.checkout_path`, nullable with no default and a CHECK of its prefix (`~/` or `/`), and `machines.home`, filled from the home volume of each machine's checkpointed report, in both dialects ([Checkout paths](#checkout-paths)). Every repository starts without an owner path, and the rows of `repository_checkouts` stay as they are. Then it pins the checkouts in use, so no machine switches paths: for each machine that is not revoked and has a home, a directory that a session's launch item (`project.checkout_path`), a session's `cwd` or a `projects` volume of the report shows is evidence of use when it lies below `<home>/development/`. Its first two segments below that are `<owner>/<repo>`, and when they are the last two path segments of one of the repositories' URLs (once trimmed of `/` and `.git`; of the session's project when it names one), and that pair of machine and repository has no row, the migration adds the row `<home>/development/<owner>/<repo>`, the path that pair resolves to before the migration. Each dialect does it in one statement, with its own JSON functions. A directory elsewhere, such as the path of a row removed since, is no evidence.
 
 Migration `0042_notice_subjects.sql` also adds `messages.notice_kind` (non-null text, empty by default): `acknowledgement` explicitly marks a console notice that asks a session to reply, and `input_waiting` marks a notice about unsent terminal input so its reply dialog warns that delivery may wait. Existing idle-worker warnings referenced by `idle_worker_watches.notice_id` are marked acknowledgement by ID, never by text. It adds `messages.about_lane_id` (nullable text, `REFERENCES sessions (lane_id) ON DELETE SET NULL`) and the partial index `messages_about`, which keeps the `SET NULL` of a deleted session cheap. It links each unrequested-end notice already in the owner's inbox, whose text has the fixed form `Worker <handle> (lane:<id>) on <machine> ended without a stop request`, to the session it names when that session exists; every other stored message names no session, so its Reply in the inbox is off ([messaging.md](./messaging.md#replies-to-notices-of-the-console)). The column needs no new table, so the copy order of the SQLite-to-Postgres copy is unchanged.
+
+Migration `0046_linear_scope.sql` permits a NULL Linear tracker reference for viewer or explicit-project scope. No credential or issue storage is added. Validation still requires a team for the legacy team scope.
+
+## Configurable worktree roots
+
+The `default_worktree_root` runtime setting defaults to `~/development/.worktrees`. The nullable `machines.worktree_root` overrides it per machine. A change bumps the affected desired revisions without rewriting lane paths. Root path validation, the places a root may not be, and inheritance follow terminal.md, “Worktrees”. A lane's persisted worktree is its `worktree_path` while `launch_spec` names it as `worktree.path` and its `worktree_state` is not `removed`; it belongs to the project `launch_spec.project.id` names, whatever `project_id` discovery sets.
+
+Managed lane ownership and relaunch admission use the immutable `launch_spec.project.id`. Migration 0047 repairs existing managed sessions whose launch project exists, changing only `project_id`; relaunch restores that membership atomically with the next generation. Observed sessions and missing launch projects are unchanged.

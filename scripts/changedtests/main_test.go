@@ -68,9 +68,32 @@ func TestInABrowser(t *testing.T) {
 }
 `
 
+const darwinNamedFile = `package pkg
+
+import "testing"
+
+func TestOnlyOnDarwinByName(t *testing.T) {
+	_ = helper()
+}
+`
+
+const darwinTaggedFile = `//go:build darwin
+
+package pkg
+
+import "testing"
+
+func TestOnlyOnDarwinByTag(t *testing.T) {
+	_ = helper()
+}
+`
+
 func selectFrom(t *testing.T, changed map[string]lineSet, direct bool) []testPackage {
 	t.Helper()
-	files := map[string]string{"pkg/a_test.go": plainFile, "pkg/browser_test.go": browserFile}
+	files := map[string]string{
+		"pkg/a_test.go": plainFile, "pkg/browser_test.go": browserFile,
+		"pkg/ps_darwin_test.go": darwinNamedFile, "pkg/mac_test.go": darwinTaggedFile,
+	}
 	read := func(path string) ([]byte, error) {
 		src, ok := files[path]
 		if !ok {
@@ -78,7 +101,9 @@ func selectFrom(t *testing.T, changed map[string]lineSet, direct bool) []testPac
 		}
 		return []byte(src), nil
 	}
-	list := func(string) ([]string, error) { return []string{"pkg/a_test.go", "pkg/browser_test.go"}, nil }
+	list := func(string) ([]string, error) {
+		return []string{"pkg/a_test.go", "pkg/browser_test.go", "pkg/ps_darwin_test.go", "pkg/mac_test.go"}, nil
+	}
 	return selectTests(changed, read, list, direct)
 }
 
@@ -175,5 +200,22 @@ func TestCISelectionAddsNamesAndExcludesOnlyQuarantinedPairs(t *testing.T) {
 	got, err = ciSelection(changed[:1], nil, nil, "pkg TestAlpha 1 alpha 2026-12-26\npkg TestBeta 2 beta 2026-12-26")
 	if err != nil || len(got) != 0 {
 		t.Fatalf("all quarantined: %v, %v", got, err)
+	}
+}
+
+func TestTestsThatDoNotBuildOnTheCIPlatformAreLeftOut(t *testing.T) {
+	// A changed darwin-only file, by its name or by its build line, has no tests on the Linux runners, and the helper
+	// both of them call selects only the tests that build there.
+	got := selectFrom(t, map[string]lineSet{"pkg/ps_darwin_test.go": wholeFile, "pkg/mac_test.go": wholeFile}, false)
+	if len(got) != 0 {
+		t.Errorf("selected %+v, want nothing", got)
+	}
+	got = selectFrom(t, map[string]lineSet{"pkg/a_test.go": {5: true}}, false)
+	for _, p := range got {
+		for _, name := range p.Tests {
+			if strings.HasPrefix(name, "TestOnlyOnDarwin") {
+				t.Errorf("selected %s, which does not build on %s/%s", name, ciGOOS, ciGOARCH)
+			}
+		}
 	}
 }

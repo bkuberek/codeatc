@@ -56,7 +56,7 @@
     var badges = {};
     var navLinks = {};
     var tabLinks = {};
-    var counts = { inbox: 0, approvals: 0, inboxTitle: '' };
+    var counts = { inbox: 0, inboxSince: null, approvals: 0, inboxTitle: '' };
 
     // --- the top bar ---
     var up = null;
@@ -137,9 +137,14 @@
     // The inbox's badge counts the messages to the owner that the owner has not read; its tooltip also says how many
     // instructions wait for an answer. The More tab carries the pending approvals and the requests at the owner, since Approvals is in its menu.
     function refreshBadges() {
+      // since is when this read began; an answer older than the one shown is dropped.
+      var since = Date.now();
       API.inbox(1).then(function (r) {
+        if (counts.inboxSince !== null && since < counts.inboxSince) return;
         counts.inbox = r.unread || 0;
+        counts.inboxSince = since;
         setBadge('inbox', counts.inbox);
+        showUnread();
         var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
         navLinks.inbox.title = 'Inbox, ' + tip;
         tabLinks.inbox.title = tip;
@@ -155,6 +160,36 @@
         setBadge('more', counts.approvals);
       });
     }
+    // The inbox's count also shows on the tab and the app icon while the owner's unread_badge setting is on
+    // (console-api.md, "Web UI"): the title, the favicon's dot and the app badge, from the count read above.
+    var pageTitle = 'CodeATC', unreadOn = null, unreadShown = 0;
+    function showTitle() { document.title = root.LabUnread.title(pageTitle, unreadShown); }
+    function showUnread() {
+      if (unreadOn === null || counts.inboxSince === null) return;
+      unreadShown = root.LabUnread.show(counts.inbox, unreadOn, counts.inboxSince);
+      showTitle();
+    }
+    // Only the latest read of the setting counts: an earlier answer that lands later is dropped, and a save's own
+    // answer (the atc:settings-saved event of settings.js) applies at once and drops every read begun before it. A
+    // failed read keeps the last value; before any value, the setting's default, on.
+    var settingSeq = 0;
+    function applyUnreadSetting(s) {
+      unreadOn = !(s && s.unread_badge === false);
+      showUnread();
+    }
+    function readUnreadSetting() {
+      var seq = ++settingSeq;
+      API.settings().then(function (r) {
+        if (seq === settingSeq) applyUnreadSetting(r.settings);
+      }, function () { if (seq === settingSeq && unreadOn === null) applyUnreadSetting(null); });
+    }
+    readUnreadSetting();
+    Live.watch({ types: ['console.settings_changed'] }, readUnreadSetting);
+    root.addEventListener('atc:settings-saved', function (e) {
+      if (!e.detail || !e.detail.settings) return;
+      settingSeq++;
+      applyUnreadSetting(e.detail.settings);
+    });
     refreshBadges();
     Live.watch({ types: ['message.', 'approval.', 'request.', 'console.'], every: 60000 }, refreshBadges);
     root.addEventListener('atc:inbox-read', refreshBadges);
@@ -179,7 +214,7 @@
       if (titleWatch) { titleWatch.disconnect(); titleWatch = null; }
       var heading = main.querySelector('.page-head h1');
       if (!heading) return;
-      function copy() { U.setText(title, heading.textContent.trim()); document.title = heading.textContent.trim() + ' · CodeATC'; }
+      function copy() { U.setText(title, heading.textContent.trim()); pageTitle = heading.textContent.trim(); showTitle(); }
       copy();
       if (level === 'top' && root.MutationObserver) {
         titleWatch = new root.MutationObserver(copy);
@@ -238,7 +273,7 @@
       } catch (e) {
         main.appendChild(UI.errorBox(e));
       }
-      if (level === 'top') followHeading(level); else document.title = (found.title || 'CodeATC') + ' · CodeATC';
+      if (level === 'top') followHeading(level); else { pageTitle = found.title || 'CodeATC'; showTitle(); }
       root.scrollTo(0, 0);
     }
     // enter plays the short fade of a page that opens; a live refresh of the same page does not.

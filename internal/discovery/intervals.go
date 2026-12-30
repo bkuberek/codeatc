@@ -19,6 +19,12 @@ const (
 	ProcessScanInterval = 3 * time.Second
 	// PanesInterval is how often list-panes runs on each live socket.
 	PanesInterval = 5 * time.Second
+	// ScreenIdleDebounce is the consecutive idle-screen evidence needed to correct
+	// a missing provider completion. It is independent of tool duration.
+	ScreenIdleDebounce = 30 * time.Second
+	// ScreenCaptureTimeout bounds one capture-pane. A capture that runs past it skips the rest of that
+	// socket's captures in the cycle, so a wedged tmux server delays a cycle by this much at most.
+	ScreenCaptureTimeout = 2 * time.Second
 	// SocketEnumInterval is how often the tmux socket directory is read.
 	SocketEnumInterval = 30 * time.Second
 	// TailWorkingInterval is how often the transcript or rollout of a working or waiting session is
