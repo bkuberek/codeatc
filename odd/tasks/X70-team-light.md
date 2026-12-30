@@ -29,3 +29,15 @@ On Linux with a disposable `HOME` and SQLite, in the headless shell of Chromium 
 - `go test -tags browser -run 'Radar|Work|Conversation|Sessions|Inbox|Broadcast|OwnerBlockers|Kept|ViewToggles|Header' ./internal/integration/browser/`: every test passed but `TestRadarOperations`, which expected the links-only light of 1 and was updated as above (498 s).
 - Stress gate, `scripts/stress.sh -tags browser` (`-race`, two CPUs beside two busy loops, 20 runs each): `TestRadarBlipSystem` and `TestRadarRolesAndProjectTeamColors`, 40 runs in 234 s; `TestRadarOperations`, 20 runs in 830 s. All passed.
 - `golangci-lint run` (2.15.0): no issues.
+
+## Review fixes
+
+- **The light was quadratic, and ran every frame.** `lightSet` scanned every blip once per level of nesting, so a reverse-ordered chain of 1,000 nested sessions under a coordinator admitted one session a pass: about 12 ms a call on a Linux desk (the review measured 121 ms on its machine), on every frame drawn while the coordinator was hovered or pinned. It now builds indexes of the blips by ID, project, link and parent (`LabRadar.lightIndex`) and visits each lit blip once: 0.16 ms a call on the same chain. The radar keeps the index per update of the blips and the lit set until the blips, the lit coordinator or the toggle change, so a frame under a lit coordinator computes nothing.
+- The behaviour does not change: the review accepted both judgment calls (a linked worker of another project stays lit; a lone coordinator fades in with the arrival animation).
+
+### Tests
+
+- `node --test web/app/*.test.js`: new, the linear light against the first, quadratic one (kept in the test) for every blip of the fixture and of 50 seeded random lists of 40 blips, with and without a prebuilt index; and a reverse-ordered chain of 1,000 nested sessions lit in fewer than 20 field reads a blip (counted through a proxy, not timed), where the first light reads more than 100 a blip.
+- `go test -tags browser -run 'Radar|Work|Conversation|Sessions|Inbox|Broadcast|OwnerBlockers|Kept|ViewToggles|Header' ./internal/integration/browser/`: passed (714 s).
+- Stress gate, `scripts/stress.sh -tags browser` (`-race`, two CPUs beside two busy loops, 20 runs each): `TestRadarBlipSystem`, `TestRadarRolesAndProjectTeamColors` and `TestRadarOperations`, 60 runs in 1041 s, all passed.
+- `golangci-lint run` (2.15.0): no issues.

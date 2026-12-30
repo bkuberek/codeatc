@@ -276,16 +276,31 @@
   // the blips linked to it (blip.team), and the satellites and nested sessions of all of them (blip.parent), however deep.
   // The project decides as well as the links, because a link goes stale when a coordinator restarts after its roles or
   // workers launched. Null when id is not a station's; a coordinator with nothing else to light still lights itself.
-  function lightSet(blips, id) {
-    var b = blips.find(function (o) { return o.id === id; });
+  // index is lightIndex(blips), built once per list of blips; without it lightSet builds its own. The work is linear in
+  // the blips: the seeds come from the indexes and each lit blip's children are visited once.
+  function lightSet(blips, id, index) {
+    var ix = index || lightIndex(blips), b = ix.byId[id];
     if (!b || blipKind(b) !== 'station') return null;
-    var set = new Set([id]);
-    blips.forEach(function (o) { if ((b.project && o.project === b.project) || (o.team || []).indexOf(id) >= 0) set.add(o.id); });
-    for (var grew = true; grew;) {
-      grew = false;
-      blips.forEach(function (o) { if (o.parent && !set.has(o.id) && set.has(o.parent)) { set.add(o.id); grew = true; } });
-    }
+    var set = new Set([id]), queue = [id];
+    function light(o) { if (!set.has(o.id)) { set.add(o.id); queue.push(o.id); } }
+    if (b.project) (ix.byProject[b.project] || []).forEach(light);
+    (ix.byLink[id] || []).forEach(light);
+    for (var i = 0; i < queue.length; i++) (ix.children[queue[i]] || []).forEach(light);
     return set;
+  }
+
+  // lightIndex indexes blips for lightSet: each by its ID (the first of an ID), by its project, by each coordinator it
+  // links to (blip.team), and under its parent.
+  function lightIndex(blips) {
+    var ix = { byId: Object.create(null), byProject: Object.create(null), byLink: Object.create(null), children: Object.create(null) };
+    function push(map, key, o) { (map[key] || (map[key] = [])).push(o); }
+    blips.forEach(function (o) {
+      if (!(o.id in ix.byId)) ix.byId[o.id] = o;
+      if (o.project) push(ix.byProject, o.project, o);
+      (o.team || []).forEach(function (t) { push(ix.byLink, t, o); });
+      if (o.parent) push(ix.children, o.parent, o);
+    });
+    return ix;
   }
 
   // --- the stage's layout ---
@@ -1778,9 +1793,14 @@
     }
 
     // focusSet is what the blip under the pointer or pinned lights, when it is a coordinator and the light is on: its
-    // project, its team and their satellites (lightSet). Null otherwise.
+    // project, its team and their satellites (lightSet). Null otherwise. The draw asks every frame, so the answer is kept
+    // until the blips, the coordinator or the toggle change, and the index until the blips do.
+    var lightCache = { blips: null, index: null, id: null, set: null };
     function focusSet(id) {
-      return display.team && byId[id] ? lightSet(blips, id) : null;
+      if (!display.team || !byId[id]) return null;
+      if (lightCache.blips !== blips) { lightCache.blips = blips; lightCache.index = lightIndex(blips); lightCache.id = null; }
+      if (lightCache.id !== id) { lightCache.id = id; lightCache.set = lightSet(blips, id, lightCache.index); }
+      return lightCache.set;
     }
 
     function draw(now, sweep) {
@@ -2889,7 +2909,7 @@
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
-    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
+    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

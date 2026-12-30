@@ -984,3 +984,70 @@ test('the attention control names the rows of Needs attention', () => {
   assert.strictEqual(R.attentionLabel(1), '1 needs your attention');
   assert.strictEqual(R.attentionLabel(3), '3 need your attention');
 });
+
+// oldLightSet is lightSet as X70 first wrote it (quadratic on a reverse-ordered chain), kept to check the linear one.
+function oldLightSet(blips, id) {
+  const b = blips.find((o) => o.id === id);
+  if (!b || R.blipKind(b) !== 'station') return null;
+  const set = new Set([id]);
+  blips.forEach((o) => { if ((b.project && o.project === b.project) || (o.team || []).indexOf(id) >= 0) set.add(o.id); });
+  for (let grew = true; grew;) {
+    grew = false;
+    blips.forEach((o) => { if (o.parent && !set.has(o.id) && set.has(o.parent)) { set.add(o.id); grew = true; } });
+  }
+  return set;
+}
+
+test('the linear light lights what the first one did, on the fixture and on random teams', () => {
+  const coord = { coordinator: true }, worker = { role: 'worker' };
+  const ids = (set) => set && [...set].sort();
+  const fixture = [
+    { id: 'c1', roleInfo: coord, project: 'alpha' },
+    { id: 'planner', roleInfo: { role: 'planner' }, project: 'alpha', team: ['old-c1'] },
+    { id: 'owned', roleInfo: worker, project: 'alpha', team: [] },
+    { id: 'linked', roleInfo: worker, project: 'beta', team: ['c1'] },
+    { id: 'sat', roleInfo: worker, satellite: true, parent: 'linked', project: 'beta' },
+    { id: 'deep', roleInfo: worker, satellite: true, parent: 'sat', project: '' },
+    { id: 'c2', roleInfo: coord, project: 'beta' },
+    { id: 'other', roleInfo: worker, project: 'beta', team: ['c2'] },
+    { id: 'lone', roleInfo: coord, project: 'gamma' },
+    { id: 'noproject', roleInfo: coord, project: '' },
+    { id: 'stray', roleInfo: worker, project: '', team: [] },
+  ];
+  // A seeded generator, so that a failure repeats.
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const lists = [fixture];
+  for (let k = 0; k < 50; k++) {
+    const list = [];
+    for (let i = 0; i < 40; i++) {
+      const id = 'b' + i, kind = rand(4);
+      list.push({ id, roleInfo: kind === 0 ? coord : worker, project: ['', 'alpha', 'beta'][rand(3)],
+        team: rand(2) ? ['b' + rand(40)] : [], parent: kind === 3 ? 'b' + rand(40) : undefined, satellite: kind === 3 });
+    }
+    lists.push(list);
+  }
+  lists.forEach((list) => {
+    const index = R.lightIndex(list);
+    list.concat([{ id: 'missing' }]).forEach((b) => {
+      assert.deepStrictEqual(ids(R.lightSet(list, b.id)), ids(oldLightSet(list, b.id)), b.id);
+      assert.deepStrictEqual(ids(R.lightSet(list, b.id, index)), ids(oldLightSet(list, b.id)), b.id + ' with an index');
+    });
+  });
+});
+
+test('a coordinator lights a reverse-ordered chain of 1,000 nested sessions in linear work', () => {
+  // The coordinator comes last and each session's parent comes after it, so the first light admitted one a pass.
+  // Each blip counts the fields read from it, a measure of the work that no load on the machine changes.
+  let reads = 0;
+  const count = (o) => new Proxy(o, { get(t, k) { reads++; return t[k]; } });
+  const n = 1000, blips = [];
+  for (let i = n - 1; i >= 1; i--) blips.push(count({ id: 's' + i, roleInfo: { role: 'worker' }, satellite: true, parent: i === 1 ? 'c' : 's' + (i - 1), project: '' }));
+  blips.push(count({ id: 'c', roleInfo: { coordinator: true }, project: 'alpha' }));
+  const set = R.lightSet(blips, 'c');
+  assert.strictEqual(set.size, n);
+  assert.ok(reads < 20 * n, reads + ' reads for ' + n + ' blips');
+  reads = 0;
+  oldLightSet(blips, 'c');
+  assert.ok(reads > 100 * n, 'the first light read ' + reads + ': the bound would catch it');
+});
