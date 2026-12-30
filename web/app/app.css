@@ -1123,8 +1123,8 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .page-head-views .seg-btn { min-height: 38px; }
 .page-head-views [hidden] { display: none; }
 @media (max-width: 720px) {
-  .view[data-level="top"] > .page-head-views { justify-content: space-between; }
-  .view[data-level="top"] > .page-head-views > h1 { position: static; width: auto; height: auto; clip-path: none; }
+  /* A section's page leaves its title to the top bar, which names it: the heading stays for screen readers. */
+  .view[data-level="top"] > .page-head-views { justify-content: flex-end; }
   .page-head-views { flex-wrap: wrap; gap: 8px; }
   .page-head-views > h1, .page-head-views > .head-main { flex: 1 1 64px; min-width: 0; }
   .page-head-views h1 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }

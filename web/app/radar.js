@@ -288,6 +288,10 @@
   // barThickness is B, the bar's thickness as a row or a rail: 48 px, or 56 px for a coarse pointer.
   function barThickness(coarse) { return coarse ? 56 : 48; }
 
+  // readoutLine is the height of a row's readout line, which lies above its controls' line: a count and 8 px, so 36 px,
+  // or 44 px for a coarse pointer.
+  function readoutLine(coarse) { return coarse ? 44 : 36; }
+
   // rimOf is the circle's radius on a square of a side: half of it less 26 px, or 20 px on a square under 420 px. No
   // control bounds it.
   function rimOf(side) { return side / 2 - (side < 420 ? 20 : 26); }
@@ -296,18 +300,26 @@
   // three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
   // counts at the time, so that it does not change when a state appears or disappears. A count is at least 28 px high
   // (36 px for a coarse pointer), as a control is 36 px wide and high (44 px); the sizes of the stylesheet are these.
-  // words are the readout's words, controls the number of controls.
-  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5;
+  // words are the readout's words, controls the number of controls. On a rail a count is its dot above its number: 9 px,
+  // a 3 px gap, a 13 px number, 4 px of padding above and below and a 1 px border, so 35 px, or 36 px for a coarse
+  // pointer; the model's rail is the column of every state's count.
+  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2;
   function barModel(coarse, words, controls) {
-    var count = coarse ? 36 : 28, button = coarse ? 44 : 36, longest = 0;
+    var count = coarse ? 36 : 28, button = coarse ? 44 : 36, longest = 0, n = (words || []).length;
     (words || []).forEach(function (word) { longest = Math.max(longest, String(word).length); });
     return {
       // dot, number and word with their gaps and padding, one above another with no gap
-      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: (words || []).length * count },
+      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: n * count },
       // the buttons with a 2 px gap, 3 px of padding and a 1 px border
       controls: { w: controls * button + Math.max(0, controls - 1) * 2 + 8, h: button + 8 },
+      rail: n * Math.max(count, RAIL_COUNT),
     };
   }
+
+  // railHolds says whether one column of a rail holds the bar on a square of a side: the controls' column, 6 px from the
+  // rail's top, and under it, 6 px lower, the readout's column with every state of the page present, 6 px clear of its
+  // bottom. Like the corners, it never depends on the counts at the time.
+  function railHolds(side, model) { return 6 + model.controls.w + 6 + model.rail + 6 <= side; }
 
   // cornerRects are the rectangles of the bar's groups over the corners of a square of a side, in the square's own
   // coordinates: the readout in the top-left corner and the controls in the top-right, each BAR_EDGE in.
@@ -329,34 +341,39 @@
   }
 
   // layoutFrame lays the frame out. m: {width (W, the frame's width less its padding), height (H: the window's inner
-  // height less the frame's top in the page and a 20 px margin, or in full screen less the frame's padding; typing on a
-  // phone holds it, layoutHeight), coarse, rem (a rem in px), words (the readout's words), controls, panelShown (whether
+  // height less the frame's top in the page and a 20 px margin; immersive, the window's inner height less 8 px and the
+  // tab bar; in full screen less the frame's padding; typing on a phone holds it, layoutHeight), upright (the window is
+  // taller than it is wide), coarse, rem (a rem in px), words (the readout's words), controls, panelShown (whether
   // Details shows the panel; null when the owner has not decided and the layout does: shown Below and Beside), dock (the
   // bar's place at the last layout of the frame in the same mode, 'over', 'top' or 'side'; none for the first)}. The bar
   // leaves the corners as soon as they no longer hold it, and goes back to them from a row or a rail only when they hold
   // it on a square BAR_RETURN px smaller.
   // It answers {layout ('below', 'beside' or 'drawer'), dock ('over', 'top' or 'side'), size (the square's side S),
-  // bar (the row above the square, 0 unless the bar is a row), rail (the rail at its left, 0 unless a rail), thickness
-  // (B), height (the frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
+  // bar (the row above the square, 0 unless the bar is a row: B and the readout's line), rail (the rail at its left, 0
+  // unless a rail: B, or 2 B with two columns), columns (a rail's columns, 0 unless a rail), thickness (B), height (the
+  // frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
   function layoutFrame(m) {
     var W = Math.max(0, m.width), H = Math.max(0, m.height), rem = m.rem || 16, B = barThickness(m.coarse);
     var panel = PANEL_REM * rem + FRAME_GAP, model = barModel(m.coarse, m.words, m.controls);
     var floor = Math.min(240, W);
     function squareOf(raw) { return Math.max(floor, Math.floor(raw)); }
     var shown = m.panelShown === null || m.panelShown === undefined ? null : !!m.panelShown;
-    var out = { layout: 'below', dock: 'over', bar: 0, rail: 0, thickness: B };
+    var out = { layout: 'below', dock: 'over', bar: 0, rail: 0, columns: 0, thickness: B };
     var spare = m.dock === 'top' || m.dock === 'side' ? BAR_RETURN : 0;
     function corners(side) { return side - spare >= BAR_OVER && cornersHold(side - spare, model); }
-    if (H >= 0.85 * W) {
+    // An upright frame is never a drawer: an upright window is Below whatever room is left under the frame's top.
+    if (H >= 0.85 * W || m.upright) {
       out.size = squareOf(W);
-      if (!corners(out.size)) { out.dock = 'top'; out.bar = B; }
+      if (!corners(out.size)) { out.dock = 'top'; out.bar = B + readoutLine(m.coarse); }
       out.panelShown = shown === null ? true : shown;
       out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem);
       out.height = out.bar + out.size + (out.panelShown ? FRAME_GAP + out.panelHeight : 0);
       return out;
     }
     // Beside or Drawer: first with the bar over the corners; where that square is under 640 px or the corners do not hold
-    // the bar clear, with a rail B wide, which takes its width from the square and the panel.
+    // the bar clear, with a rail B wide, which takes its width from the square and the panel. A rail too short for the
+    // controls and every count in one column has two, the controls' and the readout's, 2 B wide, where the width spares
+    // the second column without a smaller square or another layout.
     function fit(room) {
       var beside = room - panel >= 0.85 * Math.min(H, 480), show = shown === null ? beside : shown;
       return { beside: beside, shown: show, size: squareOf(Math.min(H, beside && show ? room - panel : room)) };
@@ -365,8 +382,12 @@
     if (corners(first.size)) {
       out.dock = 'over';
     } else {
-      out.dock = 'side'; out.rail = B;
+      out.dock = 'side'; out.rail = B; out.columns = 1;
       pick = fit(W - B);
+      if (!railHolds(pick.size, model)) {
+        var two = fit(W - 2 * B);
+        if (two.size >= pick.size && two.beside === pick.beside) { pick = two; out.rail = 2 * B; out.columns = 2; }
+      }
     }
     out.layout = pick.beside ? 'beside' : 'drawer';
     out.size = pick.size;
@@ -949,7 +970,11 @@
     // over the square's corners, or is a row above it or a rail beside it ("Layout and panel"). The scope comes first, then
     // the readout and the controls, which is the tab order.
     var hud = h('div', { class: 'radar-hud', role: 'group', 'aria-label': 'States on the radar' });
-    var bar = h('div', { class: 'radar-bar' }, hud, actions);
+    // The more cue follows the readout where its counts do not all fit (a row or a rail): it says how many are out of
+    // view, and pressing it scrolls the readout to them, then back to the first.
+    var moreCount = h('span', { class: 'radar-hud-more-n' });
+    var more = h('button', { type: 'button', class: 'radar-hud-more', 'data-focus-key': 'radar-hud-more', hidden: true, onclick: showMoreStates }, moreCount);
+    var bar = h('div', { class: 'radar-bar' }, hud, more, actions);
     var stage = h('div', { class: 'radar-stage' }, box, bar);
     var frameEl = h('div', { class: 'radar-frame' }, stage);
     var toolbarConfig = opts.toolbar || {};
@@ -1197,7 +1222,7 @@
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
       labelFull();
       watchAbove();
-      lastDock = '';
+      lastDock = ''; immersed = false;
       W = 0; resize(); redraw();
     }
     function toggleFull() {
@@ -1272,6 +1297,26 @@
       var room = Math.max(120, Math.floor(bottom - toolbarControls.getBoundingClientRect().top - 12));
       toolbarControls.style.setProperty('--radar-toolbar-room', room + 'px');
     }
+    // reachOf is how far an element fixed at the window's bottom reaches up into it (the tab bar of a phone, the page's
+    // floating Launch): the window's inner height less the element's top, or 0 when it does not show.
+    function reachOf(el) {
+      if (!el) return 0;
+      var cs = root.getComputedStyle(el), r = el.getBoundingClientRect();
+      if (cs.position !== 'fixed' || cs.display === 'none' || cs.visibility === 'hidden' || r.height <= 0 || r.top >= root.innerHeight) return 0;
+      return Math.max(0, Math.ceil(root.innerHeight - r.top));
+    }
+    // floatingAction is the page's main action where it floats over the page (a phone's Launch), or null.
+    function floatingAction() {
+      var found = null;
+      Array.prototype.forEach.call(root.document.querySelectorAll('.page-head .btn.primary'), function (b) { if (!found && reachOf(b) > 0) found = b; });
+      return found;
+    }
+    // A frame of 500 px or less on its side is immersive (console-api.md, "Size and full screen"): the page's top bar
+    // scrolls away with the page, the page scrolls once so that the frame's top is 4 px under the window's, and the frame
+    // takes the window's height less 8 px, following the browser's bars as they show and hide. immersed says the page
+    // has scrolled for the frame since it became immersive.
+    var immersed = false;
+    function isImmersive() { return !isFull() && root.innerWidth > root.innerHeight && root.innerHeight <= 500; }
     // fitLayout lays the frame out (layoutFrame): it measures the room, takes the layout and the place of the bar, and
     // hands the sizes to the style sheet as the frame's custom properties.
     function fitLayout() {
@@ -1285,21 +1330,23 @@
       var bottom = full ? parseFloat(style.paddingBottom) || 0 : 0;
       var width = Math.max(0, rect.width - left - right);
       if (width <= 0) return;
-      // The room under the frame's top in the page, which scrolling does not change.
-      var atTop = rect.top + (root.scrollY || 0);
-      var measured = Math.max(0, root.innerHeight - (full ? top + bottom : Math.max(0, atTop) + 20));
+      // The room under the frame's top in the page, which scrolling does not change; immersive, the window's height less
+      // 8 px and the tab bar.
+      var atTop = rect.top + (root.scrollY || 0), immersive = isImmersive();
+      var tab = full ? 0 : reachOf(root.document.querySelector('.tabbar'));
+      var measured = Math.max(0, root.innerHeight - (full ? top + bottom : immersive ? 8 + tab : Math.max(0, atTop) + 20));
       var height = layoutHeight(typing, lastLayout, width, measured);
       if (height === measured) lastLayout = { width: width, height: height };
       var coarse = !!(root.matchMedia && root.matchMedia('(pointer: coarse)').matches);
       var rem = parseFloat(root.getComputedStyle(root.document.documentElement).fontSize) || 16;
       var words = TONES.map(function (t) { return t[1]; });
-      var fit = layoutFrame({ width: width, height: height, coarse: coarse, rem: rem, words: words,
+      var fit = layoutFrame({ width: width, height: height, upright: root.innerHeight > root.innerWidth, coarse: coarse, rem: rem, words: words,
         controls: actions.children.length, panelShown: panelInitialized ? panelVisible : null, dock: lastDock });
       lastDock = fit.dock;
-      // Short touch landscape only compacts the shell and the page's heading; it changes no layout.
-      frameEl.classList.toggle('radar-short', !full && coarse && root.innerWidth > root.innerHeight && root.innerHeight <= 500);
+      frameEl.classList.toggle('radar-immersive', immersive);
       ['below', 'beside', 'drawer'].forEach(function (k) { frameEl.classList.toggle('radar-' + k, k === fit.layout); });
       ['over', 'top', 'side'].forEach(function (k) { frameEl.classList.toggle('radar-dock-' + k, k === fit.dock); });
+      frameEl.classList.toggle('radar-rail-split', fit.columns === 2);
       orderBar(fit.dock);
       if (!panelInitialized) {
         panelInitialized = true;
@@ -1313,6 +1360,10 @@
       frameEl.style.setProperty('--radar-rail', fit.rail + 'px');
       frameEl.style.setProperty('--radar-height', fit.height + 'px');
       frameEl.style.setProperty('--radar-panel-height', fit.panelHeight + 'px');
+      // The panel's last rows scroll clear of a floating Launch: its body ends with the room the Launch takes above the
+      // panel's bottom where the frame rests (20 px above the window's bottom, immersive 4 px above the tab bar), and 8 px.
+      var fab = full ? 0 : reachOf(floatingAction());
+      frameEl.style.setProperty('--radar-panel-tail', (fab ? Math.max(0, fab + 8 - (immersive ? 4 + tab : 20)) : 0) + 'px');
       frameEl.style.setProperty('--radar-head-height', (panelVisible ? Math.ceil(head.getBoundingClientRect().height) : 0) + 'px');
       var model = barModel(coarse, words, actions.children.length);
       frameEl.style.setProperty('--radar-readout', model.readout.w + 'px');
@@ -1328,6 +1379,14 @@
       });
       pageTop = atTop;
       watchAttention();
+      // The page scrolls for an immersive frame once, after the layout has given it its height; leaving the immersive
+      // size (or full screen) lets it scroll again the next time.
+      if (!immersive) immersed = false;
+      else if (!immersed) {
+        immersed = true;
+        root.requestAnimationFrame(function () { if (!stopped && frameEl.isConnected && isImmersive()) frameEl.scrollIntoView({ block: 'start', inline: 'nearest' }); });
+      }
+      syncMore();
     }
     // orderBar puts the bar's groups in the order they show, which is the tab order: the readout, then the controls, except
     // on a rail, which has the controls above the readout. Only the controls' group moves; it keeps the focus it had.
@@ -1427,7 +1486,9 @@
       if (spaced) g.letterSpacing = W < 420 ? '0.5px' : '1px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
       var textHeight = W < 420 ? 12 : 14, at = R + (W < 420 ? 13 : 16);
-      function inside(box) { return box.x >= 1 && box.y >= 1 && box.x + box.w <= W - 1 && box.y + box.h <= W - 1; }
+      // A name across the left or right edge lies exactly 1 px in on a square under 420 px; the 0.01 px allows the
+      // rounding of its turned box, which would otherwise cut the name short for an edge it already keeps.
+      function inside(box) { var e = 0.01; return box.x >= 1 - e && box.y >= 1 - e && box.x + box.w <= W - 1 + e && box.y + box.h <= W - 1 + e; }
       // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until it is
       // clear of the controls. When no place is clear it answers null, or with anywhere the last place it tried, moved
       // under the controls.
@@ -2343,6 +2404,7 @@
         var next = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button');
         if (next) next.focus({ preventScroll: true });
       }
+      syncMore();
     }
     // Escape on a count ends the spotlight, as it does on the scope; with no spotlight it goes on to the window-cover
     // fallback's way out of full screen.
@@ -2355,6 +2417,42 @@
       spot = tone;
       syncHud(); redraw();
     }
+    // outOfView are the shown counts that the readout's box does not hold whole, along its length: across on a row, down
+    // on a rail. Over the corners every count is in view.
+    function outOfView() {
+      if (frameEl.classList.contains('radar-dock-over')) return [];
+      var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect();
+      return Array.prototype.filter.call(hud.children, function (item) {
+        if (item.hidden) return false;
+        var r = item.getBoundingClientRect();
+        return down ? r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5 : r.left < box.left - 0.5 || r.right > box.right + 0.5;
+      });
+    }
+    // syncMore shows the more cue while a count is out of view and names how many: "+3", "3 more states". The cue takes
+    // room from the readout when it shows, and gives it back only when every count fits without it, so it does not flap.
+    function syncMore() {
+      var out = outOfView();
+      if (!out.length && !more.hidden) {
+        var had = root.document.activeElement === more;
+        more.hidden = true; out = outOfView();
+        if (had && !out.length) { var first = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button'); if (first) first.focus({ preventScroll: true }); }
+      }
+      if (out.length && more.hidden) { more.hidden = false; out = outOfView(); }
+      if (!out.length) return;
+      setCount(moreCount, '+' + out.length);
+      var label = out.length + (out.length === 1 ? ' more state' : ' more states');
+      if (more.getAttribute('aria-label') !== label) { more.setAttribute('aria-label', label); more.title = label + ': show them'; }
+    }
+    // showMoreStates scrolls the readout so that the first count out of view after those in view leads it, or back to
+    // its start when the counts out of view are all before.
+    function showMoreStates() {
+      var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect();
+      var next = outOfView().find(function (item) { var r = item.getBoundingClientRect(); return down ? r.bottom > box.bottom + 0.5 : r.right > box.right + 0.5; });
+      var by = next ? (down ? next.getBoundingClientRect().top - box.top : next.getBoundingClientRect().left - box.left) : 0;
+      if (down) hud.scrollTop = next ? hud.scrollTop + by : 0; else hud.scrollLeft = next ? hud.scrollLeft + by : 0;
+      syncMore();
+    }
+    hud.addEventListener('scroll', function () { syncMore(); }, { passive: true });
 
     // --- chosen sessions and the composer's recipients ---
 
@@ -2757,7 +2855,7 @@
     attentionLabel: attentionLabel, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
+    fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };

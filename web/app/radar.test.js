@@ -659,20 +659,57 @@ test('a coarse pointer has larger controls and counts in the model', () => {
 
 test('Below: an upright frame has the square at the full width, with a row above it where the corners do not hold the bar', () => {
   const phone = R.layoutFrame(frame({ width: 390, height: 700 }));
-  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 48, 0]);
-  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 48 - 16, 20 * 16), 'the room left, or 20 rem');
-  assert.strictEqual(phone.height, 48 + 390 + 16 + phone.panelHeight);
+  // A row is two lines: the readout's (36 px) above the controls' (B).
+  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 48 + 36, 0]);
+  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 84 - 16, 20 * 16), 'the room left, or 20 rem');
+  assert.strictEqual(phone.height, 84 + 390 + 16 + phone.panelHeight);
   assert.strictEqual(phone.panelShown, true, 'a Below panel is shown unless the owner hid it');
   // H ≥ 0.85 W is the line: a frame as tall as that is Below, a shade shorter is not.
   assert.strictEqual(R.layoutFrame(frame({ width: 1000, height: 850 })).layout, 'below');
   assert.notStrictEqual(R.layoutFrame(frame({ width: 1000, height: 849 })).layout, 'below');
   const tablet = R.layoutFrame(frame({ width: 768, height: 1000 }));
-  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 48], 'a 768 px square is under what the corners need');
+  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 84], 'a 768 px square is under what the corners need');
   const huge = R.layoutFrame(frame({ width: 1400, height: 1400 }));
   assert.deepStrictEqual([huge.layout, huge.dock, huge.size, huge.bar], ['below', 'over', 1400, 0]);
   assert.strictEqual(huge.panelHeight, 20 * 16, 'a panel is at least 20 rem tall');
-  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 56);
-  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 48 + 390, 'a hidden panel takes no room');
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 56 + 44);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 84 + 390, 'a hidden panel takes no room');
+});
+
+test('an upright window is Below whatever room is left under the frame, so an upright frame is never a drawer', () => {
+  // 768 x 1024 with 500 px above the frame leaves H = 504 < 0.85 W: on its side that is a Drawer, upright it is Below.
+  assert.strictEqual(R.layoutFrame(frame({ width: 736, height: 504 })).layout, 'drawer');
+  const up = R.layoutFrame(frame({ width: 736, height: 504, upright: true }));
+  assert.deepStrictEqual([up.layout, up.dock, up.size], ['below', 'top', 736]);
+  const phone = R.layoutFrame(frame({ width: 448, height: 300, coarse: true, upright: true }));
+  assert.deepStrictEqual([phone.layout, phone.size, phone.panelShown], ['below', 448, true]);
+});
+
+test('a rail is one column where it holds the controls and every count, else two where the width spares the second', () => {
+  const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 5);
+  assert.strictEqual(fine.rail, 7 * 35, 'a rail count is its dot above its number, 35 px');
+  assert.strictEqual(coarse.rail, 7 * 36, 'or 36 px for a coarse pointer');
+  // One column holds 6 + the controls + 6 + every count + 6.
+  const need = 6 + coarse.controls.w + 6 + coarse.rail + 6;
+  assert.strictEqual(R.railHolds(need, coarse), true);
+  assert.strictEqual(R.railHolds(need - 1, coarse), false);
+  // An Android phone on its side in Chrome (1040 x 300) and in the app (1040 x 420): two columns, the square the full height.
+  for (const height of [292, 412]) {
+    const fit = R.layoutFrame(frame({ width: 992, height, coarse: true, controls: 5 }));
+    assert.deepStrictEqual([fit.layout, fit.dock, fit.columns, fit.rail, fit.size], ['beside', 'side', 2, 112, height], 'height ' + height);
+  }
+  // 844 x 390: a second column would take 56 px from the square, so the rail keeps one and the readout scrolls with its cue.
+  const narrow = R.layoutFrame(frame({ width: 804, height: 382, coarse: true, controls: 5 }));
+  assert.deepStrictEqual([narrow.columns, narrow.rail, narrow.size], [1, 56, 380]);
+  // A rail that holds everything keeps one column.
+  const desk = R.layoutFrame(frame({ width: 1392, height: 760 }));
+  assert.deepStrictEqual([desk.columns, desk.rail], [1, 48]);
+  // A drawer's second column takes no width from the square either.
+  const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
+  assert.deepStrictEqual([drawer.layout, drawer.columns, drawer.rail, drawer.size], ['drawer', 2, 96, 400]);
+  // Over the corners and in a row there are no columns.
+  assert.strictEqual(R.layoutFrame(frame({ width: 2500, height: 1200 })).columns, 0);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700 })).columns, 0);
 });
 
 test('Beside: a 22 rem panel and a square of at least 85% of min(H, 480 px) fit side by side', () => {
@@ -706,7 +743,7 @@ test('Beside with a very large square holds the bar over the corners, and the ra
 
 test('Drawer: the square takes the room and the panel is a drawer over its right side', () => {
   const drawer = R.layoutFrame(frame({ width: 700, height: 400 }));
-  assert.deepStrictEqual([drawer.layout, drawer.dock, drawer.size, drawer.rail, drawer.panelShown], ['drawer', 'side', 400, 48, false], 'a Drawer starts hidden');
+  assert.deepStrictEqual([drawer.layout, drawer.dock, drawer.size, drawer.rail, drawer.panelShown], ['drawer', 'side', 400, 96, false], 'a Drawer starts hidden');
   assert.strictEqual(drawer.height, 400);
   assert.strictEqual(R.layoutFrame(frame({ width: 700, height: 400, panelShown: true })).panelShown, true);
   assert.strictEqual(R.layoutFrame(frame({ width: 700, height: 400, panelShown: true })).size, 400, 'the drawer covers the square, it takes no width');
@@ -740,7 +777,13 @@ test('a layout that is no square larger than the frame lets no part of the bar l
           assert.ok(fit.size >= R.BAR_OVER && fit.bar === 0 && fit.rail === 0, JSON.stringify([width, height, fit]));
           assert.ok(R.cornersHold(fit.size, R.barModel(coarse, SESSION_WORDS, 4)), JSON.stringify([width, height, fit]));
         } else {
-          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, R.barThickness(coarse), 'a row or a rail is B thick');
+          if (fit.dock === 'top') assert.strictEqual(fit.bar, R.barThickness(coarse) + R.readoutLine(coarse), 'a row is B and the readout line');
+          else assert.strictEqual(fit.rail, fit.columns * R.barThickness(coarse), 'a rail is B a column');
+          // A rail of one column holds the controls and every count, or a second column would cost the square or the layout.
+          if (fit.dock === 'side' && fit.columns === 1 && !R.railHolds(fit.size, R.barModel(coarse, SESSION_WORDS, 4))) {
+            const two = R.layoutFrame(frame({ width: width - R.barThickness(coarse), height, coarse, panelShown: fit.panelShown }));
+            assert.ok(two.size < fit.size || two.layout !== fit.layout || two.dock !== 'side', JSON.stringify([width, height, coarse, fit, two]));
+          }
           assert.strictEqual(fit.dock === 'top' ? fit.rail : fit.bar, 0);
           assert.strictEqual(fit.dock === 'top', fit.layout === 'below', 'a row above in Below, a rail beside or in a drawer');
         }
@@ -834,7 +877,7 @@ test('the place with a memory is still a place the corners hold, or a row or a r
           assert.ok(R.cornersHold(fit.size, R.barModel(false, SESSION_WORDS, 4)), JSON.stringify([width, height, dock, fit]));
           assert.ok(fit.bar === 0 && fit.rail === 0);
         } else {
-          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, 48);
+          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, fit.dock === 'top' ? 48 + 36 : 48 * fit.columns);
         }
       }
     }

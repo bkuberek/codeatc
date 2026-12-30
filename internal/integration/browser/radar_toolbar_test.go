@@ -16,13 +16,15 @@ import (
 
 // radarRule reads how the radar sits and says what differs from the rule of "Layout and panel" (console-api.md, "The
 // radar"): the frame's layout, the bar's place and the square's side must be those LabRadar.layoutFrame gives for the
-// frame's measured width W and height H (H is the room under the frame's top in the page, which scrolling does not change),
-// within 1 px, with the bar's place given to the rule as its memory, so that the place must be one the rule keeps at these
-// measures; the square must sit after the frame's padding and its bar (a row above it, a rail at its left), and each place
-// must look as it is described: over the corners, the readout 10 px in from the top
-// and left edges and the controls 10 px in from the top and right edges; a row, B tall and as wide as the square, wholly above
-// it; a rail, B wide and as tall as the square, wholly at its left. page is "sessions" or "work", whose readouts differ. It
-// answers {bad: [what differs], layout, dock, size}.
+// frame's measured width W and height H (H is the room under the frame's top in the page, which scrolling does not change;
+// for an immersive frame the window's height less 8 px and the tab bar), within 1 px, with the bar's place given to the rule
+// as its memory, so that the place must be one the rule keeps at these measures; the square must sit after the frame's
+// padding and its bar (a row above it, a rail at its left), and each place must look as it is described: over the corners,
+// the readout 10 px in from the top and left edges and the controls 10 px in from the top and right edges; a row, B and the
+// readout's line tall and as wide as the square, wholly above it, the readout centred in its first line and the controls in
+// its second; a rail, B wide a column and as tall as the square, wholly at its left, with the controls above the readout in
+// one column or the controls' column at the left of the readout's in two. page is "sessions" or "work", whose readouts
+// differ. It answers {bad: [what differs], layout, dock, size, columns}.
 func radarRule(page string) string {
 	return `(() => {
  const f = document.querySelector('.radar-frame'), panel = document.querySelector('.radar-panel'), scope = document.querySelector('.radar-scope'), bar = document.querySelector('.radar-bar');
@@ -30,11 +32,15 @@ func radarRule(page string) string {
  const full = f.classList.contains('radar-max'), cs = getComputedStyle(f), r = f.getBoundingClientRect(), bad = [];
  const pad = (k) => full ? parseFloat(cs['padding' + k]) || 0 : 0;
  const width = r.width - pad('Left') - pad('Right');
- const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : Math.max(0, r.top + scrollY) + 20));
- const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48;
+ const tabbar = document.querySelector('.tabbar'), tb = tabbar && tabbar.getBoundingClientRect(), tcs = tabbar && getComputedStyle(tabbar);
+ const tab = !full && tb && tb.height > 0 && tcs.display !== 'none' && tcs.visibility !== 'hidden' && tb.top < innerHeight ? Math.ceil(innerHeight - tb.top) : 0;
+ const immersive = f.classList.contains('radar-immersive');
+ const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : immersive ? 8 + tab : Math.max(0, r.top + scrollY) + 20));
+ const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48, line = coarse ? 44 : 36;
+ if (immersive !== (!full && innerWidth > innerHeight && innerHeight <= 500)) bad.push('immersive is ' + immersive + ' at ' + innerWidth + 'x' + innerHeight);
  const layout = ['below', 'beside', 'drawer'].find((k) => f.classList.contains('radar-' + k)), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k));
  const fit = LabRadar.layoutFrame({width, height, coarse, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
-   words: LabRadar.READOUT.` + page + `.map((s) => s[1]), controls: document.querySelectorAll('.radar-actions button').length, panelShown: !panel.hidden, dock});
+   words: LabRadar.READOUT.` + page + `.map((s) => s[1]), controls: document.querySelectorAll('.radar-actions button').length, panelShown: !panel.hidden, dock, upright: innerHeight > innerWidth});
  const s = scope.getBoundingClientRect(), b = bar.getBoundingClientRect(), hud = document.querySelector('.radar-hud').getBoundingClientRect(), act = document.querySelector('.radar-actions').getBoundingClientRect();
  const near = (a, c, tol = 1.5) => Math.abs(a - c) <= tol;
  if (layout !== fit.layout) bad.push('layout ' + layout + ', the rule gives ' + fit.layout + ' for ' + width + 'x' + height);
@@ -42,10 +48,13 @@ func radarRule(page string) string {
  if (!near(s.width, fit.size) || !near(s.height, fit.size)) bad.push('the square is ' + s.width + 'x' + s.height + ', the rule gives ' + fit.size + ' for ' + width + 'x' + height);
  if (!near(s.left, r.left + pad('Left') + fit.rail) || !near(s.top, r.top + pad('Top') + fit.bar)) bad.push('the square is at ' + s.left + ',' + s.top + ', not after the padding, the rail and the row');
  if (dock === 'over' && !(near(hud.left, s.left + 10) && near(hud.top, s.top + 10) && near(act.right, s.right - 10) && near(act.top, s.top + 10))) bad.push('the groups are not 10 px in from the corners');
- if (dock === 'top' && !(near(b.height, B) && near(b.width, s.width) && b.bottom <= s.top + 0.5 && near(b.left, s.left) && near(hud.left, s.left + 8) && near(act.right, s.right - 6) &&
-   near(hud.top + hud.height / 2, b.top + b.height / 2, 2.5) && near(act.top + act.height / 2, b.top + b.height / 2, 2.5))) bad.push('the row is not B tall above the square with its groups 8 px and 6 px in');
- if (dock === 'side' && !(near(b.width, B) && near(b.height, s.height) && b.right <= s.left + 0.5 && near(b.top, s.top) && near(act.left + act.width / 2, b.left + B / 2, 2.5) && act.bottom <= hud.top + 0.5)) bad.push('the rail is not B wide at the left of the square with the controls above the readout');
- return {bad: bad.slice(0, 4), layout, dock, size: s.width};
+ if (dock === 'top' && !(near(b.height, B + line) && near(fit.bar, B + line) && near(b.width, s.width) && b.bottom <= s.top + 0.5 && near(b.left, s.left) && near(hud.left, s.left + 8) && near(act.right, s.right - 6) &&
+   near(hud.top + hud.height / 2, b.top + line / 2, 2.5) && near(act.top + act.height / 2, b.top + line + B / 2, 2.5))) bad.push('the row is not a readout line and B tall above the square with its groups 8 px and 6 px in');
+ const split = f.classList.contains('radar-rail-split');
+ if (dock === 'side' && split !== (fit.columns === 2)) bad.push('the rail has ' + (split ? 2 : 1) + ' columns, the rule gives ' + fit.columns);
+ if (dock === 'side' && !(near(b.width, fit.rail) && near(b.height, s.height) && b.right <= s.left + 0.5 && near(b.top, s.top) && near(act.left + act.width / 2, b.left + B / 2, 2.5) &&
+   (split ? near(hud.left + hud.width / 2, b.left + 1.5 * B, 2.5) && hud.top >= b.top - 0.5 : act.bottom <= hud.top + 0.5))) bad.push('the rail is not B a column at the left of the square with the controls above or beside the readout');
+ return {bad: bad.slice(0, 4), layout, dock, size: s.width, columns: fit.columns};
 })()`
 }
 
@@ -457,17 +466,17 @@ const barAndCircle = `(() => {
  return {bad: bad.slice(0, 4), dock, order: buttons.map((b) => (b.getAttribute('aria-label') || b.className).replace(/,.*/, '')), group: document.querySelectorAll('.radar-actions').length};
 })()`
 
-// tabOrder presses Tab from the scope through the readout's counts and the controls (the attention control, which can show or go
-// while the keys run, is not counted), and says what each key landed on: "count"
-// for a count, a control by its name. The order is the one the bar shows: the counts, then the controls, except on a rail,
-// which has the controls above the counts.
+// tabOrder presses Tab from the scope through the readout's counts, the more cue while it shows, and the controls (the attention
+// control, which can show or go while the keys run, is not counted), and says what each key landed on: "count" for a count,
+// "more" for the cue, a control by its name. The order is the one the bar shows: the counts and the cue, then the controls,
+// except on a rail, which has the controls above or beside the counts.
 func (p *terminalPage) tabOrder() []string {
 	p.t.Helper()
 	counts, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-hud-item:not([hidden])').length)`))
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button:not([hidden]):not(.radar-attention-toggle)').length)`))
+	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button:not([hidden]):not(.radar-attention-toggle)').length + document.querySelectorAll('.radar-hud-more:not([hidden])').length)`))
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -480,7 +489,7 @@ func (p *terminalPage) tabOrder() []string {
 			p.t.Fatal(err)
 		}
 		p.waitFor(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '') !== ` + strconv.Quote(before))
-		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
+		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.classList.contains('radar-hud-more') ? 'more' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
 		got = append(got, landed)
 		if !strings.HasSuffix(landed, "your attention") {
 			n++
@@ -580,10 +589,14 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 								// The attention control is left out: focusing the scope and the bar can scroll Needs attention on or off screen,
 								// which shows or hides it while the keys run.
 								tabs := slices.DeleteFunc(p.tabOrder(), isAttention)
-								counts := slices.Repeat([]string{"count"}, len(tabs)-len(order))
-								want := slices.Concat(counts, order)
+								var more []string
+								if slices.Contains(tabs, "more") {
+									more = []string{"more"}
+								}
+								counts := slices.Repeat([]string{"count"}, len(tabs)-len(order)-len(more))
+								want := slices.Concat(counts, more, order)
 								if got.Dock == "side" {
-									want = slices.Concat(order, counts)
+									want = slices.Concat(order, counts, more)
 								}
 								if len(counts) < 1 || !slices.Equal(tabs, want) {
 									t.Errorf("%s %s: Tab from the scope lands on %v, not on %v, in the order the %s bar shows", page, state, tabs, want, got.Dock)

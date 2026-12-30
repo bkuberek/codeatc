@@ -11,8 +11,10 @@
    (the square's side), --radar-bar (the row above the square, or 0), --radar-rail (the rail at its left, or 0),
    --radar-height (the frame's), --radar-panel-height (a panel below the square), --radar-readout (the width of the
    readout's model, which caps the readout over the corners), --radar-drawer-top and --radar-drawer-height (a drawer's
-   place in the frame). It sets the frame's layout as a class (radar-below,
-   radar-beside or radar-drawer) and the bar's place as another (radar-dock-over, radar-dock-top or radar-dock-side). */
+   place in the frame), --radar-panel-tail (the room a floating Launch takes at the panel's bottom). It sets the frame's
+   layout as a class (radar-below, radar-beside or radar-drawer), the bar's place as another (radar-dock-over,
+   radar-dock-top or radar-dock-side), radar-rail-split for a rail of two columns, and radar-immersive for a frame of
+   500 px or less on its side, which takes the window's height while the page's top bar scrolls away. */
 
 /* --- the page --- */
 
@@ -36,7 +38,7 @@
 /* --- the frame --- */
 
 .radar-frame {
-  --radar-b: 48px;
+  --radar-b: 48px; --radar-line: 36px;
   --stage-bg: #070b14; --stage-ink: #e8edf7; --stage-ink-2: #c2cbdd; --stage-muted: #a9b7cf; --stage-line: #26344f; --stage-line-2: #394b6b;
   position: relative; box-sizing: border-box; width: 100%; height: var(--radar-height, auto);
   display: grid; gap: 16px; align-items: start; align-content: start;
@@ -44,7 +46,7 @@
 }
 .radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); }
 .radar-frame.radar-drawer { grid-template-columns: calc(var(--radar-rail, 0px) + var(--radar-size, 600px)); }
-@media (pointer: coarse) { .radar-frame { --radar-b: 56px; } }
+@media (pointer: coarse) { .radar-frame { --radar-b: 56px; --radar-line: 44px; } }
 
 /* --- the stage: the square and its bar --- */
 
@@ -71,11 +73,26 @@
   justify-content: space-between; align-items: flex-start; pointer-events: none;
 }
 .radar-dock-over .radar-bar > * { pointer-events: auto; }
-/* A row: B tall above the square and as wide as it, the readout 8 px in from its left and the controls 6 px in from its right. */
-.radar-dock-top .radar-bar { grid-column: 1 / -1; grid-row: 1; align-items: center; justify-content: space-between; padding: 0 6px 0 8px; }
-/* A rail: B wide at the square's left and as tall as it, the controls on top, the readout under them (radar.js puts the
-   controls' group first in the bar on a rail, so that the order on the screen is the tab order). */
+/* A row: above the square and as wide as it, two lines: the readout's (--radar-line), 8 px in from the left with the more
+   cue at its end, and under it the controls' (B), 6 px in from the right. */
+.radar-dock-top .radar-bar {
+  grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: var(--radar-line) var(--radar-b);
+  align-items: center; gap: 0 6px; padding: 0 6px 0 8px;
+}
+.radar-dock-top .radar-hud { grid-column: 1; grid-row: 1; }
+.radar-dock-top .radar-hud-more { grid-column: 2; grid-row: 1; }
+.radar-dock-top .radar-actions { grid-column: 1 / -1; grid-row: 2; justify-self: end; }
+/* A rail: B wide at the square's left and as tall as it, the controls on top, the readout under them and the more cue
+   last (radar.js puts the controls' group first in the bar on a rail, so that the order on the screen is the tab order). */
 .radar-dock-side .radar-bar { grid-column: 1; grid-row: 1 / -1; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; padding: 6px 0; }
+/* A rail of two columns, 2 B wide: the controls' column at the left, the readout's beside it with the more cue under it. */
+.radar-rail-split .radar-bar {
+  display: grid; grid-template-columns: var(--radar-b) var(--radar-b); grid-template-rows: minmax(0, 1fr) auto;
+  justify-items: center; align-items: start; gap: 6px 0;
+}
+.radar-rail-split .radar-actions { grid-column: 1; grid-row: 1 / -1; }
+.radar-rail-split .radar-hud { grid-column: 2; grid-row: 1; max-height: 100%; }
+.radar-rail-split .radar-hud-more { grid-column: 2; grid-row: 2; }
 
 /* The readout: a count per state, each a dot drawn as the state's blips are, the number and the state's word. */
 .radar-hud { display: flex; min-width: 0; }
@@ -89,6 +106,16 @@
 .radar-dock-top .radar-hud { flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; }
 .radar-dock-side .radar-hud { flex: 0 1 auto; flex-direction: column; align-items: center; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; }
 .radar-hud::-webkit-scrollbar { display: none; }
+/* The more cue: how many counts are out of view, at the readout's end. */
+.radar-hud-more {
+  flex: none; box-sizing: border-box; min-width: 36px; min-height: 28px; padding: 0 8px; margin: 0;
+  font: 650 12px/1 var(--font-mono); color: var(--stage-ink); font-variant-numeric: tabular-nums;
+  background: rgba(122, 162, 255, .12); border: 1px solid var(--stage-line-2); border-radius: 999px; cursor: pointer;
+}
+.radar-hud-more:hover { background: rgba(122, 162, 255, .2); }
+.radar-hud-more:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
+.radar-bar .radar-hud-more[hidden] { display: none; }
+.radar-dock-side .radar-hud-more { min-width: 0; width: calc(var(--radar-b) - 12px); padding: 0; }
 .radar-hud-item {
   display: inline-flex; align-items: center; gap: 6px; flex: none; box-sizing: border-box; min-height: 28px; padding: 0 9px 0 7px; margin: 0;
   font: 500 12px/1 var(--font-body); color: var(--stage-ink-2); background: transparent;
@@ -144,7 +171,7 @@
 .radar-attention-count { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 @media (pointer: coarse) {
   .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
-  .radar-hud-item { min-height: 36px; }
+  .radar-hud-item, .radar-hud-more { min-height: 36px; }
 }
 
 /* --- the options: a sheet over the square, dropped from the bar --- */
@@ -220,7 +247,7 @@
 .radar-panel .radar-panel-title { margin: 0; font: 600 17px/1.25 var(--font-display); letter-spacing: -0.01em; text-transform: none; color: var(--ink); }
 .radar-panel-sub { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
 .radar-panel-sub[hidden] { display: none; }
-.radar-panel-body { display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; padding: 16px; }
+.radar-panel-body { display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; padding: 16px 16px calc(16px + var(--radar-panel-tail, 0px)); }
 .radar-panel-overview { display: contents; }
 .radar-panel h2, .radar-items > summary, .radar-reading > summary { font: 600 13px/1.2 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
 .radar-panel h2 { margin: 0 0 10px; }
@@ -348,7 +375,7 @@ html.radar-maxed .toasts { z-index: 1100; }
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
   .radar-panel { font-size: 12px; line-height: 1.4; }
   .radar-panel .radar-card, .radar-panel .rc-name { font-size: 12px; }
-  .radar-panel-body { padding: 10px; gap: 10px; }
+  .radar-panel-body { padding: 10px 10px calc(10px + var(--radar-panel-tail, 0px)); gap: 10px; }
   .radar-panel-head { padding: 8px 10px; }
   .radar-panel .radar-panel-title { font-size: 15px; }
   .radar-panel-sub { font-size: 12px; }
@@ -357,12 +384,14 @@ html.radar-maxed .toasts { z-index: 1100; }
   .radar-panel-wide .radar-panel-overview { gap: 10px; }
   .radar-panel .radar-card { padding: 8px; }
 }
-/* On a landscape phone at most 500 px high the shell and the page's heading are compact. */
+/* A frame of 500 px or less on its side is immersive: the top bar is not sticky, so it scrolls away with the page, which
+   radar.js scrolls once to put the frame 4 px under the window's top; the shell and the page's heading are compact. */
 @media (orientation: landscape) and (max-height: 500px) {
-  html:has(.radar-short) { --topbar-h: 44px; }
-  body:has(.radar-short) .topbar { min-height: calc(44px + var(--safe-top)); }
-  .view:has(.radar-short) { padding-top: 6px; padding-bottom: 12px; }
-  .view:has(.radar-short) .page-head { margin-bottom: 6px; gap: 6px; }
-  .view:has(.radar-short) .page-head h1 { font-size: 18px; }
-  .view:has(.radar-short) .work-head { margin-bottom: 6px; }
+  html:has(.radar-immersive) { --topbar-h: 44px; }
+  body:has(.radar-immersive) .topbar { position: static; min-height: calc(44px + var(--safe-top)); }
+  .radar-frame.radar-immersive { scroll-margin-top: 4px; }
+  .view:has(.radar-immersive) { padding-top: 6px; padding-bottom: 12px; }
+  .view:has(.radar-immersive) .page-head { margin-bottom: 6px; gap: 6px; }
+  .view:has(.radar-immersive) .page-head h1 { font-size: 18px; }
+  .view:has(.radar-immersive) .work-head { margin-bottom: 6px; }
 }
