@@ -159,6 +159,9 @@ func (a *applier) applyRow(ctx context.Context, tx *store.Tx, row protocol.Sessi
 	if s, err = a.advance(ctx, tx, s, row); err != nil {
 		return res, err
 	}
+	if err = a.dialogSeen(ctx, tx, s); err != nil {
+		return res, err
+	}
 	if byLane {
 		res.confirmed = s.LaneID
 	} else {

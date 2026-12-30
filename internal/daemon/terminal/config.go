@@ -73,6 +73,10 @@ type Timing struct {
 	// reported (the watch goes on in the background until CodexHookWait). Codex 0.172 draws the composer about a
 	// second before the dialog. The defaults are 20 and 5 seconds.
 	CodexHookWait, CodexHookQuiet time.Duration
+	// ClaudeDialogWait is how long, from its start, a Claude Code launch watches its screen for a first-run dialog
+	// (terminal.md, "First-run dialogs"), and ClaudeDialogQuiet how long its prompt must show with no dialog before the
+	// watch ends early. The defaults are 60 and 5 seconds.
+	ClaudeDialogWait, ClaudeDialogQuiet time.Duration
 	// DeadPaneKept is how long a dead pane stays readable before atcd closes its session. The default is 10 minutes.
 	DeadPaneKept time.Duration
 	// ReapEvery is how often atcd looks at the panes of the sessions it launched. The default is 15 seconds.
@@ -111,6 +115,8 @@ func (t Timing) withDefaults() Timing {
 	set(&t.CodexBind, 120*time.Second)
 	set(&t.CodexHookWait, 20*time.Second)
 	set(&t.CodexHookQuiet, 5*time.Second)
+	set(&t.ClaudeDialogWait, 60*time.Second)
+	set(&t.ClaudeDialogQuiet, 5*time.Second)
 	set(&t.DeadPaneKept, 10*time.Minute)
 	set(&t.ReapEvery, 15*time.Second)
 	set(&t.EnterDelay, protocol.PaneEnterDelay)

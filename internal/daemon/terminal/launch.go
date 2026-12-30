@@ -319,6 +319,12 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		h.emit(protocol.EventSessionProviderSessionBound, item.LaneID, item.Generation, protocol.ProviderSessionBound{
 			Generation: item.Generation, ProviderSessionID: sessionID, Method: protocol.BindFlag,
 		})
+		// After the launch is reported, so a dialog it waits on is reported after it.
+		h.wg.Add(1)
+		go func() {
+			defer h.wg.Done()
+			h.watchClaudeDialogs(ctx, item, ws, facts.session, launchedAt.Add(h.cfg.Timing.ClaudeDialogWait))
+		}()
 	case protocol.ProviderCodex:
 		handedOver = true
 		h.wg.Add(1)

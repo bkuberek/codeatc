@@ -518,6 +518,10 @@ func (e *Engine) updateState(r *record, s merge.Session) {
 		switch {
 		case r.state == "":
 			r.state, r.reason, r.source, r.stateAt = protocol.StateStarting, "", protocol.SourceProcess, e.now
+		case r.reason == protocol.StateReasonAwaitingDialog:
+			// A first-run dialog was answered before the provider wrote anything: the session starts again.
+			r.derived = false
+			r.state, r.reason, r.source, r.stateAt = protocol.StateStarting, "", protocol.SourceProcess, laterThan(e.now, r.stateAt)
 		case r.state == protocol.StateStarting && r.kind == protocol.KindObserved && e.now.Sub(s.Proc.Start) >= NoTranscriptAfter && !e.hasTranscript(r, s):
 			r.state, r.reason, r.source, r.stateAt = protocol.StateIdle, "no_transcript", protocol.SourceProcess, e.now
 		case r.derived:
@@ -838,4 +842,13 @@ func (e *Engine) hasTranscript(r *record, s merge.Session) bool {
 		return t != nil && t.path != ""
 	}
 	return len(s.Threads) != 0
+}
+
+// laterThan is now, or a millisecond after the state it replaces when that is dated later: the console keeps the
+// state with the newest state_at.
+func laterThan(now, replaced time.Time) time.Time {
+	if !now.After(replaced) {
+		return replaced.Add(time.Millisecond)
+	}
+	return now
 }

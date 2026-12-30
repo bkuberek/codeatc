@@ -1369,3 +1369,16 @@ func (q *Queries) WorktreeOutcome(ctx context.Context, laneID string, removed bo
 	}
 	return nil
 }
+
+// ClaimDialogNotice records that the console tells the owner and the coordinator about a dialog the session waits on
+// before its first prompt in this generation (migration 0050; terminal.md, "First-run dialogs"), and says whether it
+// is the first to: atcd's session.dialog_waiting and discovery's awaiting_dialog each claim it, and only the first
+// tells anyone. A lane the console does not know claims nothing.
+func (q *Queries) ClaimDialogNotice(ctx context.Context, laneID string, generation int) (bool, error) {
+	tag, err := q.exec(ctx, `UPDATE sessions SET dialog_noticed_generation = $2
+WHERE lane_id = $1 AND (dialog_noticed_generation IS NULL OR dialog_noticed_generation <> $2)`, laneID, generation)
+	if err != nil {
+		return false, fmt.Errorf("store: claim dialog notice: %w", mapErr(err))
+	}
+	return tag.RowsAffected() == 1, nil
+}

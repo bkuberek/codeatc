@@ -318,6 +318,8 @@ func (m *Module) sameLaunch(existing store.Session, machine store.Machine, item 
 		l.IssueRef = l.Issue()
 		l.BeadsIssue = l.IssueRef
 		l.RequestedAt, l.ExpiresAt, l.Generation, l.LaneID, l.LaunchID, l.OwnerOverride = 0, 0, 0, "", "", false
+		l.TrustOwnDirs = false // the project's setting, which desired state reads anew
+
 		out, _ := json.Marshal(l)
 		return out
 	}
@@ -415,6 +417,9 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 		RequestedAt: m.routes.Store().Now().UnixMilli(), AddDirs: req.AddDirs, CodexConfig: req.CodexConfig,
 		Folder: folders.folder, Folders: folders.folders,
 	}
+	// An older atcd ignores the field, and a newer one takes it absent as off (worker-protocol.md, "Desired state").
+	// Desired state replaces it with the project's setting at the time it is built.
+	item.TrustOwnDirs = project.TrustOwnWorktrees
 	// A Beads project's launch gets BEADS_ACTOR (terminal.md, "Environment"); atcd reads the field from release A5.
 	if project.TrackerKind == protocol.TrackerBeads || protocol.APITracker(project.TrackerKind) {
 		item.TrackerKind = project.TrackerKind

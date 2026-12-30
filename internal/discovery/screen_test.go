@@ -294,3 +294,28 @@ func TestClaudeBackgroundWorkIsNotIdleByScreen(t *testing.T) {
 		t.Fatalf("main turn missed its completion=%+v", row)
 	}
 }
+
+// A dialog Claude Code shows before its first prompt counts only while the provider has said nothing: the login menu
+// typed with /login, or any start dialog, in a session whose provider decided a state is not awaiting_dialog.
+func TestClaudeStartDialogNeedsAnUndecidedProvider(t *testing.T) {
+	for _, capture := range []string{"login", "mcp", "adddir"} {
+		t.Run(capture, func(t *testing.T) {
+			raw, err := os.ReadFile(filepath.Join("..", "tmux", "testdata", "first-run", "claude-2.1.353-"+capture+".ansi"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			screen := &screenSource{view: string(raw)}
+			r := newRigWith(t, caseNamed(t, claudeWorking), func(cfg *discovery.Config) {
+				screen.Source, cfg.Tmux = cfg.Tmux, screen
+			})
+			r.step(0)
+			row := r.engine.Snapshot().Rows[0]
+			if screen.reads == 0 {
+				t.Fatal("the screen was never read")
+			}
+			if row.StateReason == protocol.StateReasonAwaitingDialog {
+				t.Fatalf("a decided session reads as a start dialog: %+v", row)
+			}
+		})
+	}
+}

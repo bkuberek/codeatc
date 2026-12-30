@@ -63,10 +63,12 @@ func TestRadarOperations(t *testing.T) {
 				p.read(`String(__browserClick(document.querySelector('.radar-item[data-blip="` + worker.LaneID + `"]')))`)
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLinks==='1'`)
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-				// Radio is a display toggle; the team lines need none: they show for the selected blip, and a pinned coordinator lights its team.
+				// Radio is a display toggle; the team lines need none: they show for the selected blip, and a pinned coordinator lights its project.
 				p.waitFor(`document.querySelector('[data-display="radio"]').getAttribute('aria-pressed')==='true' && !document.querySelector('[data-display="teams"]')`)
 				p.read(`String(__browserClick(document.querySelector('.radar-item[data-blip="` + coordinator.LaneID + `"]')))`)
-				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLinks==='1' && document.querySelector('.radar-scope').dataset.teamLight==='1'`)
+				// The coordinator lights its project: every other harbor session shown, its worker among them.
+				p.waitFor(`(() => { const box = document.querySelector('.radar-scope'), harbor = [...box.querySelectorAll('[role=option]')].filter((o) => o.textContent.includes(', project harbor,')).length;
+				  return box.dataset.teamLinks === '1' && box.dataset.teamLit === '` + coordinator.LaneID + `' && harbor > 2 && box.dataset.teamLight === String(harbor - 1); })()`)
 				// Send through the owner API: the normal live SSE feed supplies only message metadata to the scope.
 				p.read(`(()=>{LabAPI.send('lane:` + worker.LaneID + `','Radio test body stays outside radar').then(()=>window.radioSent=true);return 'sending';})()`)
 				p.waitFor(`window.radioSent && document.querySelector('.radar-radio-log [data-radio]')`)

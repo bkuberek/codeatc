@@ -204,7 +204,7 @@ A managed Claude launch passes `--session-id <uuid>`, so its binding uses method
 |---|---|---|
 | `starting` | The process exists, but its provider session is not bound yet | Not applicable (initial) |
 | `working` | A turn is in progress: the model generates or a tool runs | `turn_started` |
-| `waiting_for_input` | A turn is blocked on a person: a permission prompt, a question, or a plan approval | `awaiting_permission` when the source says so, else `awaiting_input` |
+| `waiting_for_input` | A turn is blocked on a person: a permission prompt, a question, or a plan approval | `awaiting_permission` when the source says so, else `awaiting_input`; `awaiting_dialog` for a Claude Code dialog before the first prompt (below) |
 | `idle` | The last turn finished, and the CLI waits for the next prompt | `turn_finished` |
 | `ended` | The owner process exited, or a daemon thread went dormant | `process_exited` |
 
@@ -245,6 +245,8 @@ A recognized open permission or confirmation menu overrides any live provider st
 - A question stands within 12 rows above choice 1, with no prompt row between: `Do you want to …?` (Claude Code's `proceed`, `make this edit to <file>`, and `create <file>`), `Would you like to …?` (Codex's `run the following command` and `make the following edits`), `Allow …?`, or a folder trust question. A boxed dialog is read inside its side borders.
 
 Quoted conversation, a numbered list in an answer, a bare prompt, or a busy spinner alone is not a dialog.
+
+A Claude Code dialog before its first prompt (folder trust, theme, login, an API key from the environment, and the ones `atcd` does not read, such as added directories or an MCP server of the repository, seen as [terminal.md](./terminal.md#first-run-dialogs) describes) reports `waiting_for_input` with the reason `awaiting_dialog`, ahead of a permission menu, only while the provider has decided no state. The same menu typed with `/login` in a running session, or a heading of one quoted in a permission menu's preview, is not one: the session keeps its provider's state, or reports the permission menu. Such a process has usually written no registry file, so it would otherwise stay `starting` and no one would see it wait. `atc answer` reaches it, and `atc command`, which types only at a prompt, refuses it. When the next capture shows no such dialog and the provider still says nothing, the session is `starting` again, dated after the dialog, until its registry or transcript decides.
 
 When the provider says `working` but a recognized idle composer with its idle footer and no busy indicator remains visible for at least 30 seconds across consecutive successful captures, discovery reports `idle`, reason `idle_by_screen`. A busy indicator is any status row directly above the lowest input, up to the previous prompt row: Codex's working status (`• Working (6s • esc to interrupt)`, with any header, recognized by its elapsed time when a narrow pane truncates the hint), or a Claude Code spinner that has not finished, with a tip or other rows between it and the input's rule. The interrupt hint in the footer, and Codex's `tab to queue message`, are busy indicators too. These rules are the shared composer parser's, which `atc command` and input clearing also use.
 

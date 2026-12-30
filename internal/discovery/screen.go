@@ -29,6 +29,10 @@ type screenObservation struct {
 	pane       string
 	idle       bool
 	dialog     bool
+	// firstRun says the screen shows a dialog Claude Code shows before its first prompt (terminal.md, "First-run
+	// dialogs"), recognized or not (tmux.StartDialog). It counts only while the provider has said nothing: the same
+	// menu typed with /login in a running session, or quoted in a permission menu, is not one.
+	firstRun bool
 }
 
 type screenEvidence struct {
@@ -84,22 +88,26 @@ func (e *Engine) screenState(ctx context.Context, r *record, s merge.Session) me
 		// Provider activity clears idle conclusions immediately without
 		// turning every appended record into another capture-pane subprocess.
 		// A dialog remains authoritative until a new capture shows it dismissed.
-		*o = screenObservation{evidence: evidence, generation: r.generation, pane: pane, readAt: o.readAt, dialog: o.dialog}
+		*o = screenObservation{evidence: evidence, generation: r.generation, pane: pane, readAt: o.readAt, dialog: o.dialog, firstRun: o.firstRun}
 	}
 	if (o.readAt.IsZero() || e.now.Sub(o.readAt) >= e.iv.Panes) && e.screenSkip[s.Pane.SocketPath] != e.stats.Steps {
 		view, err := e.captureScreen(ctx, reader, s.Pane.SocketPath, s.Pane.PaneID)
 		o.readAt = e.now
 		if err != nil {
-			o.idle, o.dialog, o.idleSince = false, false, time.Time{}
+			o.idle, o.dialog, o.firstRun, o.idleSince = false, false, false, time.Time{}
 			return s.State
 		}
-		o.dialog = permissionDialog(view)
-		o.idle = !o.dialog && idleScreen(view)
+		o.firstRun = tmux.StartDialog(view)
+		o.dialog = !o.firstRun && permissionDialog(view)
+		o.idle = !o.dialog && !o.firstRun && idleScreen(view)
 		if !o.idle {
 			o.idleSince = time.Time{}
 		} else if o.idleSince.IsZero() {
 			o.idleSince, o.activity = e.now, r.activity
 		}
+	}
+	if o.firstRun && !s.State.Decided() {
+		return merge.Derived{State: protocol.StateWaitingForInput, Reason: protocol.StateReasonAwaitingDialog, Source: protocol.SourceProcess, At: o.readAt}
 	}
 	if o.dialog {
 		return merge.Derived{State: protocol.StateWaitingForInput, Reason: protocol.StateReasonAwaitingPermission, Source: protocol.SourceProcess, At: o.readAt}

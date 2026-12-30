@@ -15,7 +15,7 @@ It starts `bin/atc-tower demo` in a directory of its own (`atc-demo-record` in t
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--out DIR` | `~/development/lab-console-workspace/codeatc-website/public/media/demo` | Where the media go. It must be outside this repository |
+| `--out DIR` | `~/development/codeatc-workspace/codeatc-website/public/media/demo` | Where the media go. It must be outside this repository |
 | `--bin PATH` | `bin/atc-tower` | The binary that runs the demo |
 | `--demo-dir DIR` | `atc-demo-record` in the temporary directory | The demo's directory |
 | `--listen ADDR` | `127.0.0.1:18741` | The demo console's address |
@@ -42,7 +42,7 @@ index.json                                                       every item
 
 ## Storyboard
 
-Screenshots, each at the three sizes: runway and its queued launch, project ground stop, Work lanes and stale review head, notification destination, context near compaction, nested helper, reviewer team links, radio traffic, the sessions list, the sessions radar, the machines, one machine, machine health, a project, its Work board, its work radar, its file browser, its stats, its roles, the inbox, the approvals with an owner request and its HTML artifact, usage, schedules, a coordinator's pane, and a session's terminal.
+Screenshots, each at the three sizes: runway and its queued launch, project ground stop, Work lanes and stale review head, notification destination, context near compaction, nested helper, a coordinator lighting its team on the radar, the radar's Needs attention with a waiting session's card, radio traffic, the sessions list, the radar command center, the machines, one machine, machine health, a project, its Work columns, its work radar, its file browser, its stats, its roles, the inbox with its unread count on the tab, a project's colour in its settings, the approvals with an owner request and its HTML artifact, usage, schedules, a coordinator's pane, and a session's terminal. The radar on a phone on its side (`radar-side`) is taken at 844×390 only.
 
 Clips, in this order:
 
@@ -50,9 +50,10 @@ Clips, in this order:
 |---|---|---|
 | `fleet-overview` | 16 | The machines page, then one machine's page |
 | `live-sessions` | 20 | The sessions list updating as the agents work |
-| `radar` | 18 | The sessions radar, then four sessions' cards, one after another, by the keyboard |
-| `coordinator-launch` | 30 | The story restarts; the Harbor coordinator plans and launches two workers |
+| `radar` | 26 | The radar command center: the Harbor coordinator lights its team, a waiting session is picked from Needs attention, the bar spotlights the working ones, then three sessions' cards by the keyboard (featured) |
+| `coordinator-launch` | 30 | The story restarts; the Harbor coordinator plans and launches two workers (featured) |
 | `work-board` | 14 | Harbor's Work page, as columns |
+| `work-radar` | 14 | Harbor's Work page as a radar, three items' cards by the keyboard |
 | `roles` | 12 | Harbor's roles |
 | `file-browser` | 20 | Harbor's Files tab, into a file |
 | `stats` | 18 | Harbor's stats panel over 30 days |
@@ -60,6 +61,7 @@ Clips, in this order:
 | `approvals` | 16 | The owner approves a supervised launch |
 | `inbox-answer` | 22 | The owner answers a worker's question, then the inbox |
 | `phone-sessions` | 12 | The sessions list on a phone |
+| `phone-radar-side` | 15 | The radar on a phone on its side (844×390), immersive |
 | `phone-terminal` | 15 | A Codex session's terminal on a phone |
 
 The approval and the answer change the demo, so they come last; the demo asks again in a later run of its story.
