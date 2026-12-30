@@ -31,7 +31,7 @@
 
   // --- the page's side ---
 
-  var links = null, mark = null, wanted = 0, badged = null;
+  var links = null, mark = null, wanted = 0;
 
   // iconLinks are the page's icon links, with what they held, so a count of 0 gives them back.
   function iconLinks() {
@@ -72,10 +72,9 @@
     }, function () { /* the plain favicon stays */ });
   }
 
-  // appBadge sets the installed app's badge where the browser has the Badging API; a refusal changes nothing.
+  // appBadge sets the installed app's badge where the browser has the Badging API; a refusal changes nothing. It sets
+  // the badge on every read, since the service worker sets it from pushes too, so the page's last value may be stale.
   function appBadge(n) {
-    if (badged === n) return;
-    badged = n;
     var nav = root.navigator;
     try {
       var done = n ? (nav.setAppBadge ? nav.setAppBadge(n) : null) : (nav.clearAppBadge ? nav.clearAppBadge() : null);
@@ -83,18 +82,20 @@
     } catch (e) { /* the same */ }
   }
 
-  // tellWorker gives the service worker the count, which closes its alerts at 0, whatever the setting.
-  function tellWorker(n) {
+  // tellWorker gives the service worker the count and since, the time the read of it began; at 0 the worker closes its
+  // inbox alerts shown before since, whatever the setting.
+  function tellWorker(n, since) {
     var sw = root.navigator.serviceWorker;
-    if (sw && sw.controller) sw.controller.postMessage({ type: 'unread', count: n });
+    if (sw && sw.controller) sw.controller.postMessage({ type: 'unread', count: n, since: since });
   }
 
-  // show applies the unread count: the favicon and the app badge while enabled, and answers the count the title shows.
-  function show(unread, enabled) {
+  // show applies the unread count read from since: the favicon and the app badge while enabled (cleared while not), and
+  // answers the count the title shows.
+  function show(unread, enabled, since) {
     var n = enabled ? count(unread) : 0;
     favicon(n);
     appBadge(n);
-    tellWorker(count(unread));
+    tellWorker(count(unread), since);
     return n;
   }
 

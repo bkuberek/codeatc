@@ -111,7 +111,18 @@
       function save(patch) {
         Object.keys(errors).forEach(function (k) { errors[k].textContent = ''; });
         if (!Object.keys(patch).length) { UI.toast('Nothing changed.'); return; }
-        API.updateSettings(patch).then(function () { editing = false; UI.toast('Settings saved.'); load(); }, function (err) {
+        API.updateSettings(patch).then(function (r) {
+          // The answer is the settings now: the panel compares the next change with it until load draws it anew.
+          if (r && r.settings) {
+            Object.keys(r.settings).forEach(function (k) { s[k] = r.settings[k]; });
+            set = r.set || [];
+            current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
+          }
+          root.dispatchEvent(new root.CustomEvent('atc:settings-saved', { detail: r }));
+          editing = false;
+          UI.toast('Settings saved.');
+          load();
+        }, function (err) {
           // A refusal names its setting so the error can appear beside that field.
           var key = Object.keys(patch).filter(function (k) { return (err.message || '').indexOf(k) >= 0; })[0];
           if (key && errors[key]) errors[key].textContent = UI.messageOf(err);

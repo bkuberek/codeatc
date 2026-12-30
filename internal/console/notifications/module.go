@@ -32,6 +32,8 @@ type Module struct {
 	logger  *slog.Logger
 	mu      sync.Mutex
 	now     func() time.Time
+	// sent, when set, takes the place of the network in a test: it gets each payload dispatch sends.
+	sent func(store.NotificationDestination, envelope) sendResult
 }
 
 func New() *Module { return &Module{} }
@@ -488,6 +490,10 @@ func (m *Module) test(w http.ResponseWriter, r *http.Request, _ console.Owner) e
 
 // prepareDelivery snapshots credentials and keys under m.mu; the returned send runs without it.
 func (m *Module) prepareDelivery(ctx context.Context, d store.NotificationDestination, p envelope) func() sendResult {
+	if m.sent != nil {
+		sent := m.sent
+		return func() sendResult { return sent(d, p) }
+	}
 	c, err := m.decrypt(d)
 	keys, now := m.keys, m.now()
 	return func() (result sendResult) {

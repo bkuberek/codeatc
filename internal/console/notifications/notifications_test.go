@@ -478,8 +478,8 @@ func TestRetryBudgetsAndSevenDayQuietExpiry(t *testing.T) {
 }
 
 // TestUnreadCountRidesOnWebPushOnly proves that a Web Push payload carries the inbox's unread count while the
-// unread_badge setting is on, that no other provider's envelope carries it, and that the setting off leaves it out
-// (notifications.md, "The unread count outside the page").
+// unread_badge setting is on and 0 while it is off, and that no other provider's envelope carries it (notifications.md,
+// "The unread count outside the page").
 func TestUnreadCountRidesOnWebPushOnly(t *testing.T) {
 	st := storetest.New(t)
 	m := &Module{st: st}
@@ -509,7 +509,80 @@ func TestUnreadCountRidesOnWebPushOnly(t *testing.T) {
 	if _, err := st.ChangeSettings(ctx, map[string]any{store.SettingUnreadBadge: false}, "owner", nil); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := m.unreadFor(ctx, "webpush"); err != nil || n != nil {
-		t.Fatalf("webpush unread with the setting off = %v, %v; want none", n, err)
+	if n, err := m.unreadFor(ctx, "webpush"); err != nil || n == nil || *n != 0 {
+		t.Fatalf("webpush unread with the setting off = %v, %v; want 0", n, err)
+	}
+	if n, err := m.unreadFor(ctx, "webhook"); err != nil || n != nil {
+		t.Fatalf("webhook unread with the setting off = %v, %v; want none", n, err)
+	}
+}
+
+// TestDispatchSendsAFreshUnreadCountAndTheInboxFlag proves that the Web Push payload dispatch sends carries the unread
+// count and the inbox flag, and that a retry of the frozen payload carries the count of its own attempt
+// (notifications.md, "The unread count outside the page").
+func TestDispatchSendsAFreshUnreadCountAndTheInboxFlag(t *testing.T) {
+	clock := storetest.NewClock(time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC))
+	st := storetest.New(t, store.WithClock(clock.Now))
+	ctx := t.Context()
+	v, err := openVault(t.TempDir(), false)
+	must(t, err)
+	var sent []envelope
+	m := &Module{st: st, v: v, now: clock.Now, sent: func(d store.NotificationDestination, p envelope) sendResult {
+		if d.Provider != "webpush" {
+			t.Errorf("sent to %s", d.Provider)
+		}
+		sent = append(sent, p)
+		if len(sent) == 1 {
+			return sendResult{Status: 503, Code: "http_503", Transient: true}
+		}
+		return sendResult{Status: 201}
+	}}
+	must(t, m.loadKeys(ctx))
+	// An unread message from before the destination has no alert, but counts.
+	earlier, _, err := st.CreateMessage(ctx, store.NewMessage{Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 1, Kind: store.MsgNotice, Body: "Earlier"})
+	must(t, err)
+	raw, _ := json.Marshal(credentials{Subscription: &webpush.Subscription{Endpoint: "https://fcm.googleapis.com/fcm/send/example", Keys: webpush.Keys{P256dh: "key", Auth: "auth"}}})
+	id := st.NewID()
+	secret, err := v.seal(id, "webpush", raw)
+	must(t, err)
+	must(t, st.SaveNotificationDestination(ctx, store.NotificationDestination{ID: id, Provider: "webpush", Label: "Example phone", Enabled: true, Primary: true, Secret: secret}, true, store.SystemActor))
+	_, _, err = st.CreateMessage(ctx, store.NewMessage{Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 2, Kind: store.MsgInstruction, Body: "Review the plan"})
+	must(t, err)
+	clock.Advance(15 * time.Second)
+	must(t, m.dispatch(ctx))
+	if len(sent) != 1 || sent[0].Unread == nil || *sent[0].Unread != 2 || !sent[0].Inbox {
+		t.Fatalf("first attempt = %+v; want unread 2 and the inbox flag", sent)
+	}
+	_, err = st.MarkInboxRead(ctx, []string{earlier.ID}, false)
+	must(t, err)
+	clock.Advance(time.Minute)
+	must(t, m.dispatch(ctx))
+	if len(sent) != 2 || sent[1].ID != sent[0].ID || sent[1].Body != sent[0].Body {
+		t.Fatalf("retry = %+v; want the frozen payload again", sent)
+	}
+	if sent[1].Unread == nil || *sent[1].Unread != 1 || !sent[1].Inbox {
+		t.Fatalf("retry unread = %v, inbox %v; want 1 and the inbox flag", sent[1].Unread, sent[1].Inbox)
+	}
+}
+
+// TestOnlyInboxSourcesAreAboutTheInbox proves which alerts the service worker may close once the inbox is read: those of
+// messages and of the notices whose source is an inbox message, never a request's, an approval's or an event notice's.
+func TestOnlyInboxSourcesAreAboutTheInbox(t *testing.T) {
+	for _, c := range []struct {
+		job  store.NotificationJob
+		want bool
+	}{
+		{store.NotificationJob{Kind: "message"}, true},
+		{store.NotificationJob{Kind: "notice", Transition: "worker_ended"}, true},
+		{store.NotificationJob{Kind: "notice", Transition: "restart_exhausted"}, true},
+		{store.NotificationJob{Kind: "notice", Transition: "session.launch_failed"}, false},
+		{store.NotificationJob{Kind: "notice", Transition: "launch.dequeued"}, false},
+		{store.NotificationJob{Kind: "request"}, false},
+		{store.NotificationJob{Kind: "approval"}, false},
+		{store.NotificationJob{Kind: "test"}, false},
+	} {
+		if got := c.job.AboutInbox(); got != c.want {
+			t.Errorf("%s %s: AboutInbox = %v, want %v", c.job.Kind, c.job.Transition, got, c.want)
+		}
 	}
 }

@@ -56,7 +56,7 @@
     var badges = {};
     var navLinks = {};
     var tabLinks = {};
-    var counts = { inbox: 0, approvals: 0, inboxTitle: '' };
+    var counts = { inbox: 0, inboxSince: null, approvals: 0, inboxTitle: '' };
 
     // --- the top bar ---
     var up = null;
@@ -137,8 +137,12 @@
     // The inbox's badge counts the messages to the owner that the owner has not read; its tooltip also says how many
     // instructions wait for an answer. The More tab carries the pending approvals and the requests at the owner, since Approvals is in its menu.
     function refreshBadges() {
+      // since is when this read began; an answer older than the one shown is dropped.
+      var since = Date.now();
       API.inbox(1).then(function (r) {
+        if (counts.inboxSince !== null && since < counts.inboxSince) return;
         counts.inbox = r.unread || 0;
+        counts.inboxSince = since;
         setBadge('inbox', counts.inbox);
         showUnread();
         var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
@@ -161,18 +165,31 @@
     var pageTitle = 'CodeATC', unreadOn = null, unreadShown = 0;
     function showTitle() { document.title = root.LabUnread.title(pageTitle, unreadShown); }
     function showUnread() {
-      if (unreadOn === null) return;
-      unreadShown = root.LabUnread.show(counts.inbox, unreadOn);
+      if (unreadOn === null || counts.inboxSince === null) return;
+      unreadShown = root.LabUnread.show(counts.inbox, unreadOn, counts.inboxSince);
       showTitle();
     }
+    // Only the latest read of the setting counts: an earlier answer that lands later is dropped, and a save's own
+    // answer (the atc:settings-saved event of settings.js) applies at once and drops every read begun before it. A
+    // failed read keeps the last value; before any value, the setting's default, on.
+    var settingSeq = 0;
+    function applyUnreadSetting(s) {
+      unreadOn = !(s && s.unread_badge === false);
+      showUnread();
+    }
     function readUnreadSetting() {
+      var seq = ++settingSeq;
       API.settings().then(function (r) {
-        unreadOn = !(r.settings && r.settings.unread_badge === false);
-        showUnread();
-      }, function () { if (unreadOn === null) { unreadOn = true; showUnread(); } });
+        if (seq === settingSeq) applyUnreadSetting(r.settings);
+      }, function () { if (seq === settingSeq && unreadOn === null) applyUnreadSetting(null); });
     }
     readUnreadSetting();
     Live.watch({ types: ['console.settings_changed'] }, readUnreadSetting);
+    root.addEventListener('atc:settings-saved', function (e) {
+      if (!e.detail || !e.detail.settings) return;
+      settingSeq++;
+      applyUnreadSetting(e.detail.settings);
+    });
     refreshBadges();
     Live.watch({ types: ['message.', 'approval.', 'request.', 'console.'], every: 60000 }, refreshBadges);
     root.addEventListener('atc:inbox-read', refreshBadges);

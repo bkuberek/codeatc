@@ -35,19 +35,27 @@ test('the favicon dot says the count, 9+ past 9', () => {
   assert.equal(decodeURIComponent(url.slice('data:image/svg+xml,'.length)), three);
 });
 
-// worker loads sw.js with a fake registration and navigator; badge says whether the Badging API is there.
+// worker loads sw.js with a fake registration, navigator and clock; badge says whether the Badging API is there. The
+// shade holds what showNotification showed, with its options.
 function worker(badge, refuse) {
-  const listeners = {}, calls = [], closed = [];
+  const listeners = {}, calls = [], closed = [], shade = [];
+  const clock = { now: 1000 };
   const navigator = {};
   if (badge) {
     navigator.setAppBadge = (n) => { calls.push(['set', n]); return refuse ? Promise.reject(new Error('NotAllowedError')) : Promise.resolve(); };
     navigator.clearAppBadge = () => { calls.push(['clear']); return Promise.resolve(); };
   }
-  const shade = [{ close: () => closed.push('alpha') }, { close: () => closed.push('beta') }];
+  const showNotification = (title, options) => {
+    const i = shade.findIndex((n) => n.tag === options.tag);
+    if (i >= 0) shade.splice(i, 1);
+    const n = { tag: options.tag, data: options.data, close: () => { closed.push(options.tag); shade.splice(shade.indexOf(n), 1); } };
+    shade.push(n);
+    return Promise.resolve();
+  };
   const self = { location: { origin: 'https://console.example.ts.net' }, navigator, addEventListener: (name, fn) => { listeners[name] = fn; },
-    registration: { showNotification: () => Promise.resolve(), getNotifications: () => Promise.resolve(shade) },
+    registration: { showNotification, getNotifications: () => Promise.resolve(shade.slice()) },
     clients: { matchAll: () => Promise.resolve([]) } };
-  vm.runInContext(fs.readFileSync(__dirname + '/sw.js', 'utf8'), vm.createContext({ self, URL, Response, console }));
+  vm.runInContext(fs.readFileSync(__dirname + '/sw.js', 'utf8'), vm.createContext({ self, URL, Response, console, Date: { now: () => clock.now } }));
   async function push(data) {
     let promise;
     listeners.push({ data: { json: () => data }, waitUntil: (p) => { promise = p; } });
@@ -58,7 +66,7 @@ function worker(badge, refuse) {
     listeners.message({ data, waitUntil: (p) => { promise = p; } });
     if (promise) await promise;
   }
-  return { push, message, calls, closed };
+  return { push, message, calls, closed, shade, clock };
 }
 
 test('a push with the unread count badges the app icon', async () => {
@@ -75,17 +83,84 @@ test('a push with the count still shows its alert where the Badging API is missi
   const missing = worker(false);
   await missing.push({ id: 'alpha', body: 'Done', unread: 4 });
   assert.deepEqual(missing.calls, []);
+  assert.equal(missing.shade.length, 1);
   const refused = worker(true, true);
   await refused.push({ id: 'alpha', body: 'Done', unread: 4 });
   assert.deepEqual(refused.calls, [['set', 4]]);
+  assert.equal(refused.shade.length, 1);
 });
 
-test('the page reading 0 unread closes every alert the worker showed', async () => {
+test('an alert keeps the inbox flag and the time it was shown', async () => {
   const w = worker(true);
-  await w.message({ type: 'unread', count: 2 });
-  await w.message({ type: 'other', count: 0 });
+  await w.push({ id: 'alpha', body: 'Done', inbox: true, unread: 1 });
+  await w.push({ id: 'beta', body: 'A launch is waiting for approval' });
+  await w.push({ id: 'gamma', body: 'Done', inbox: 'yes' });
+  assert.deepEqual(w.shade.map((n) => [n.tag, n.data.inbox, n.data.shown]), [['alpha', true, 1000], ['beta', false, 1000], ['gamma', false, 1000]]);
+});
+
+test('the page reading 0 unread closes only the inbox alerts shown before its read', async () => {
+  const w = worker(true);
+  await w.push({ id: 'message', body: 'Review the plan', inbox: true, unread: 1 });
+  await w.push({ id: 'approval', body: 'A launch is waiting for approval', unread: 1 });
+  await w.push({ id: 'request', body: 'Which branch?', unread: 1 });
+  await w.push({ id: 'failed', body: 'A session failed', unread: 1 });
+  w.clock.now = 2000;
+  await w.message({ type: 'unread', count: 2, since: 2000 });
+  await w.message({ type: 'other', count: 0, since: 2000 });
+  await w.message({ type: 'unread', count: 0 });
+  await w.message({ type: 'unread', count: 0, since: '2000' });
   await w.message(null);
   assert.deepEqual(w.closed, []);
-  await w.message({ type: 'unread', count: 0 });
-  assert.deepEqual(w.closed, ['alpha', 'beta']);
+  // A new message's alert arrives after the page began its read of 0 and before it posted the count: it stays.
+  await w.push({ id: 'later', body: 'Another plan', inbox: true, unread: 1 });
+  await w.message({ type: 'unread', count: 0, since: 1500 });
+  assert.deepEqual(w.closed, ['message']);
+  assert.deepEqual(w.shade.map((n) => n.tag), ['approval', 'request', 'failed', 'later']);
+  await w.message({ type: 'unread', count: 0, since: 2000 });
+  assert.deepEqual(w.closed, ['message', 'later']);
+  assert.deepEqual(w.shade.map((n) => n.tag), ['approval', 'request', 'failed']);
+});
+
+// page loads unread.js with a fake document, navigator and service worker.
+function page() {
+  const badges = [], posted = [];
+  const link = (href, type, sizes) => {
+    const attrs = { rel: 'icon', href, type };
+    if (sizes) attrs.sizes = sizes;
+    return { attrs, getAttribute: (k) => (k in attrs ? attrs[k] : null), setAttribute: (k, v) => { attrs[k] = v; }, removeAttribute: (k) => { delete attrs[k]; } };
+  };
+  const links = [link('/ui/brand/favicon.svg', 'image/svg+xml'), link('/ui/brand/favicon-32.png', 'image/png', '32x32')];
+  const window = {
+    document: { querySelectorAll: () => links },
+    fetch: () => Promise.resolve({ ok: true, text: () => Promise.resolve('<svg viewBox="0 0 64 64"></svg>') }),
+    navigator: {
+      setAppBadge: (n) => { badges.push(n); return Promise.resolve(); },
+      clearAppBadge: () => { badges.push(0); return Promise.resolve(); },
+      serviceWorker: { controller: { postMessage: (m) => posted.push(JSON.parse(JSON.stringify(m))) } },
+    },
+  };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/unread.js', 'utf8'), { window, encodeURIComponent, Promise });
+  return { U: window.LabUnread, badges, posted, links };
+}
+
+test('the page sets the badge on every read, so a stale badge from a push never sticks', () => {
+  const p = page();
+  assert.equal(p.U.show(0, true, 100), 0);
+  // A delayed push sets the badge to 3 here; the page's next read of 0 clears it again.
+  assert.equal(p.U.show(0, true, 200), 0);
+  assert.equal(p.U.show(3, true, 300), 3);
+  assert.equal(p.U.show(3, true, 400), 3);
+  assert.deepEqual(p.badges, [0, 0, 3, 3]);
+  assert.deepEqual(p.posted, [{ type: 'unread', count: 0, since: 100 }, { type: 'unread', count: 0, since: 200 },
+    { type: 'unread', count: 3, since: 300 }, { type: 'unread', count: 3, since: 400 }]);
+});
+
+test('the setting off clears the badge and the icon, and still tells the worker the count', () => {
+  const p = page();
+  p.U.show(5, true, 100);
+  assert.equal(p.U.show(5, false, 200), 0);
+  assert.deepEqual(p.badges, [5, 0]);
+  assert.deepEqual(p.links.map((l) => l.attrs.href), ['/ui/brand/favicon.svg', '/ui/brand/favicon-32.png']);
+  assert.equal(p.links[1].attrs.sizes, '32x32');
+  assert.deepEqual(p.posted.at(-1), { type: 'unread', count: 5, since: 200 });
 });

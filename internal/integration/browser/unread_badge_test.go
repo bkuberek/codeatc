@@ -100,8 +100,10 @@ func TestTheUnreadCountShowsOnTheTabAndIcon(t *testing.T) {
 		return `(()=>{const l=[...document.querySelectorAll('link[rel~="icon"]')]; return l.length===2 && l.every(x=>x.type==='image/svg+xml' && !x.hasAttribute('sizes') && x.href.startsWith('data:image/svg+xml,') && decodeURIComponent(x.href.slice(19)).includes('>` + text + `</text></svg>'))})()`
 	}
 	lastBadge := func(v int) string { return fmt.Sprintf(`(window.badges||[]).at(-1)===%d`, v) }
-	save := `[...document.querySelectorAll('.panel button.btn.primary')].find(b=>b.textContent==='Save').click()`
 	box := `document.querySelector('input[data-focus-key="unread-badge"]')`
+	// toggle flips the box and saves in one task, so a redraw of the panel between the two (a live refresh of Settings)
+	// cannot drop the change.
+	toggle := `(()=>{const b=` + box + `; b.click(); [...b.closest('.panel').querySelectorAll('button.btn.primary')].find(x=>x.textContent==='Save').click()})()`
 
 	// On: the title leads with the count, the favicon has the dot (9+ past 9) and the app badge has the count.
 	wait(`document.title===` + jsQuoted("("+n+") Sessions · CodeATC"))
@@ -143,8 +145,7 @@ func TestTheUnreadCountShowsOnTheTabAndIcon(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	run(box + `.click()`)
-	run(save)
+	run(toggle)
 	wait(`document.title==='Settings · CodeATC'`)
 	wait(icons(""))
 	wait(lastBadge(0))
@@ -154,8 +155,7 @@ func TestTheUnreadCountShowsOnTheTabAndIcon(t *testing.T) {
 	}
 
 	// On again: all three come back.
-	run(box + `.click()`)
-	run(save)
+	run(toggle)
 	wait(`document.title===` + jsQuoted("("+n+") Settings · CodeATC"))
 	wait(icons("9+"))
 	wait(lastBadge(unread))

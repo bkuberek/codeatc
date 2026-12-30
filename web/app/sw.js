@@ -109,7 +109,7 @@ self.addEventListener('push', function (event) {
   var route = safeNotificationURL(data.url);
   var shown = self.registration.showNotification('CodeATC', {
     body: Array.from(data.body).slice(0, 240).join(''), tag: data.id,
-    icon: '/ui/brand/icon-192.png', data: { url: route },
+    icon: '/ui/brand/icon-192.png', data: { url: route, inbox: data.inbox === true, shown: Date.now() },
   });
   // The payload carries the inbox's unread count while the owner's unread_badge setting is on (notifications.md,
   // "The unread count outside the page"), so the app's icon follows new alerts while the app is closed.
@@ -128,13 +128,18 @@ function appBadge(n) {
   } catch (e) { return Promise.resolve(); }
 }
 
-// The open page tells the worker each unread count it reads; at 0 every alert the worker showed is about something
-// read, so it closes them all, which also clears the dot Android draws on the icon while an alert is in the shade.
+// The open page tells the worker each unread count it reads, with since, the time the read began. At 0 every inbox
+// alert shown before since is about something read, so the worker closes those, which also clears the dot Android
+// draws on the icon while an alert is in the shade. An alert about an approval, a request or a failed session carries
+// no inbox flag and stays, and so does an inbox alert shown after since.
 self.addEventListener('message', function (event) {
   var data = event.data;
-  if (!data || data.type !== 'unread' || data.count !== 0) return;
+  if (!data || data.type !== 'unread' || data.count !== 0 || typeof data.since !== 'number' || !isFinite(data.since)) return;
   event.waitUntil(self.registration.getNotifications().then(function (list) {
-    list.forEach(function (n) { n.close(); });
+    list.forEach(function (n) {
+      var d = n.data || {};
+      if (d.inbox === true && typeof d.shown === 'number' && d.shown <= data.since) n.close();
+    });
   }));
 });
 function safeNotificationURL(raw) {
