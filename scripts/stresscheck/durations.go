@@ -67,11 +67,18 @@ func parseDurations(data []byte, selected []test) (map[test]int, error) {
 	return result, scanner.Err()
 }
 func loadDurations(selected []test) map[test]int {
-	result := mainDurations(selected)
-	for t, v := range runDurations(selected) {
-		if result[t] == 0 {
-			result[t] = v
-		}
+	return combineDurations(mainDurations(selected), runDurations(selected))
+}
+
+// combineDurations keeps, for each test, the larger of main's and this run's measurement, so a change that slows a test
+// plans with its own, slower duration (X69). A run can only make its own plan more conservative.
+func combineDurations(onMain, thisRun map[test]int) map[test]int {
+	result := make(map[test]int, len(onMain)+len(thisRun))
+	for t, v := range onMain {
+		result[t] = v
+	}
+	for t, v := range thisRun {
+		result[t] = max(result[t], v)
 	}
 	return result
 }
