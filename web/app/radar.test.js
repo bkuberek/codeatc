@@ -155,11 +155,13 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
-  assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'no Teams toggle: a coordinator lights its team');
+  assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'the old Teams toggle carries no choice');
+  assert.strictEqual(R.displayPrefs({ team: false }, false).team, false, 'Light a coordinator\'s project off is remembered');
+  assert.strictEqual(R.displayPrefs({ teams: false }, false).team, true, 'the old Teams toggle does not turn the light off');
   // Items and the key are open until the owner closes them: the old keys, which every save wrote, carry no choice.
   const old = R.displayPrefs({ items: false, legend: false }, false);
   assert.strictEqual(old.itemsClosed, false);
@@ -610,6 +612,33 @@ test('a spotlight keeps lit the blips in its state, a team light those in the te
   assert.strictEqual(R.spotlit(working, 'ok', new Set(['b'])), false, 'in the state but not in the team');
   assert.strictEqual(R.spotlit(waiting, 'warn', new Set(['b'])), true, 'in both');
   assert.strictEqual(R.spotlit(waiting, 'ok', new Set(['b'])), false, 'in the team but not in the state');
+});
+
+test('a coordinator lights its project, its linked team, and their satellites and nested sessions', () => {
+  const coord = { coordinator: true }, role = { role: 'planner' }, worker = { role: 'worker' };
+  const blips = [
+    { id: 'c1', roleInfo: coord, project: 'alpha' },
+    // A planner whose for_lane names the coordinator's old lane, and a worker the owner launched: no link, same project.
+    { id: 'planner', roleInfo: role, project: 'alpha', team: ['old-c1'] },
+    { id: 'owned', roleInfo: worker, project: 'alpha', team: [] },
+    // A worker it launched in another project, its satellite and a session nested under that satellite.
+    { id: 'linked', roleInfo: worker, project: 'beta', team: ['c1'] },
+    { id: 'sat', roleInfo: worker, satellite: true, parent: 'linked', project: 'beta' },
+    { id: 'deep', roleInfo: worker, satellite: true, parent: 'sat', project: '' },
+    // Another project's coordinator and worker.
+    { id: 'c2', roleInfo: coord, project: 'beta' },
+    { id: 'other', roleInfo: worker, project: 'beta', team: ['c2'] },
+    { id: 'lone', roleInfo: coord, project: 'gamma' },
+    { id: 'noproject', roleInfo: coord, project: '' },
+    { id: 'stray', roleInfo: worker, project: '', team: [] },
+  ];
+  const ids = (set) => set && [...set].sort();
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'c1')), ['c1', 'deep', 'linked', 'owned', 'planner', 'sat']);
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'c2')), ['c2', 'deep', 'linked', 'other', 'sat'], 'its project takes in the other coordinator\'s worker there');
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'lone')), ['lone'], 'a lone coordinator still lights itself');
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'noproject')), ['noproject'], 'no project: only its links, not every session without one');
+  assert.strictEqual(R.lightSet(blips, 'linked'), null, 'a worker lights nothing');
+  assert.strictEqual(R.lightSet(blips, 'missing'), null);
 });
 
 test('the circle is half the square less 26 px, or 20 px under 420 px, and no control bounds it', () => {
