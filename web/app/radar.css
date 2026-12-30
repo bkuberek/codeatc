@@ -165,10 +165,12 @@
 .radar-actions svg { width: 18px; height: 18px; }
 .radar-filter-count { position: absolute; top: 1px; right: 1px; font-size: 10px; line-height: 14px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
-.radar-actions .radar-attention-toggle { background: #3a2a0d; color: var(--beacon-400); }
-.radar-actions .radar-attention-toggle:hover { background: #4a3611; color: var(--beacon-400); }
-/* Hidden, it keeps its place, so no other control or the readout moves when it shows. */
-.radar-actions .radar-attention-toggle[hidden] { display: grid; visibility: hidden; }
+/* The attention control always shows its count: dim at 0, in the controls' own style while a row of Needs attention is
+   on screen, and amber while rows wait off screen. */
+.radar-actions .radar-attention-none { color: #7d8aa3; }
+.radar-actions .radar-attention-none .radar-attention-count { font-weight: 500; }
+.radar-actions .radar-attention-waiting { background: #3a2a0d; color: var(--beacon-400); }
+.radar-actions .radar-attention-waiting:hover { background: #4a3611; color: var(--beacon-400); }
 .radar-attention-count { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 @media (pointer: coarse) {
   .radar-actions button { width: 44px; height: 44px; min-height: 44px; }

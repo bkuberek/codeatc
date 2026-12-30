@@ -913,7 +913,15 @@
 
   // attentionLabel is the name of the attention control: the number of rows of Needs attention.
   function attentionLabel(n) {
+    if (!n) return 'Nothing needs your attention';
     return n + (n === 1 ? ' needs' : ' need') + ' your attention';
+  }
+
+  // attentionState is the attention control's look: none when no row waits (a dim 0), shown when a row of Needs
+  // attention is on screen (the controls' own style), and waiting (amber) when rows wait off screen.
+  function attentionState(n, onScreen) {
+    if (!n) return 'none';
+    return onScreen ? 'shown' : 'waiting';
   }
 
   // ATTENTION_CAP is the most rows Needs attention lists (the owner's first, then the blips').
@@ -1025,12 +1033,14 @@
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
-    // The attention control, beside Details, says how many rows of Needs attention wait while the section is not on
-    // screen: the panel hidden, or its rows scrolled away or below the phone's tab bar. It is built once and changes its
-    // text, hidden and labels in place, so a press on it across an update still clicks. Details stays a plain toggle.
+    // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
+    // when nothing waits, the count in the controls' own style while a row is on screen, and the count in amber while
+    // the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab bar). It is
+    // built once and changes its text, class and labels in place, so a press on it across an update still clicks.
+    // Details stays a plain toggle.
     var attentionTotal = 0;
-    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true' });
-    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', hidden: true, 'aria-label': 'Needs attention', title: 'Needs attention',
+    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true', text: '0' });
+    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0),
       onclick: showAttention }, attentionCount);
     // attentionSeen holds the rows of Needs attention that are on screen: at least 90 % of the 44 px row in the viewport,
     // above the tab bar, and inside the panel's scroll box. Without IntersectionObserver the rows count as on screen
@@ -1057,13 +1067,15 @@
       rows.forEach(function (row) { if (!attentionWatched.has(row)) { attentionIO.observe(row); attentionWatched.add(row); } });
     }
     function syncDetails() {
-      var n = panelVisible && attentionOnScreen() ? 0 : attentionTotal;
-      setCount(attentionCount, n); attentionButton.hidden = !n;
-      var label = n ? attentionLabel(n) : 'Needs attention';
+      var n = attentionTotal, state = attentionState(n, panelVisible && attentionOnScreen());
+      setCount(attentionCount, n);
+      attentionButton.classList.toggle('radar-attention-none', state === 'none');
+      attentionButton.classList.toggle('radar-attention-waiting', state === 'waiting');
+      var label = attentionLabel(n);
       if (attentionButton.getAttribute('aria-label') !== label) { attentionButton.setAttribute('aria-label', label); attentionButton.title = label; }
     }
-    // showAttention opens the panel if it is hidden, brings the first row of Needs attention to the middle of its
-    // scroll boxes and the window, and moves the focus to it.
+    // showAttention opens the panel if it is hidden, brings the first row of Needs attention (or, with none, the
+    // section that says nothing waits) to the middle of its scroll boxes and the window, and moves the focus to the row.
     function showAttention() {
       if (!panelVisible) {
         forcedPanel = false;
@@ -1113,7 +1125,7 @@
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(attentionButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton); actions.appendChild(attentionButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
     // The list of a group ("A blip", Groups), beside its marker over the scope.
@@ -2871,7 +2883,7 @@
 
   var Radar = {
     itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
-    attentionLabel: attentionLabel, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
+    attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,

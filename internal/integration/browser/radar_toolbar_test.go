@@ -466,9 +466,9 @@ const barAndCircle = `(() => {
  return {bad: bad.slice(0, 4), dock, order: buttons.map((b) => (b.getAttribute('aria-label') || b.className).replace(/,.*/, '')), group: document.querySelectorAll('.radar-actions').length};
 })()`
 
-// tabOrder presses Tab from the scope through the readout's counts, the more cue while it shows, and the controls (the attention
-// control, which can show or go while the keys run, is not counted), and says what each key landed on: "count" for a count,
-// "more" for the cue, a control by its name. The order is the one the bar shows: the counts and the cue, then the controls,
+// tabOrder presses Tab from the scope through the readout's counts, the more cue while it shows, and the controls, and says what
+// each key landed on: "count" for a count, "more" for the cue, a control by its name, and "attention" for the attention control,
+// whose name follows the rows of Needs attention. The order is the one the bar shows: the counts and the cue, then the controls,
 // except on a rail, which has the controls above or beside the counts.
 func (p *terminalPage) tabOrder() []string {
 	p.t.Helper()
@@ -476,24 +476,21 @@ func (p *terminalPage) tabOrder() []string {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button:not([hidden]):not(.radar-attention-toggle)').length + document.querySelectorAll('.radar-hud-more:not([hidden])').length)`))
+	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button:not([hidden])').length + document.querySelectorAll('.radar-hud-more:not([hidden])').length)`))
 	if err != nil {
 		p.t.Fatal(err)
 	}
 	p.read(`document.querySelector('.radar-scope').focus(); ''`)
 	p.waitFor(`document.activeElement === document.querySelector('.radar-scope')`)
 	var got []string
-	for n := 0; n < counts+controls; {
-		before := p.read(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '')`)
+	for range counts + controls {
+		p.read(`window.__tabFrom = document.activeElement, ''`)
 		if err := chromedp.Do(p.ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
 			p.t.Fatal(err)
 		}
-		p.waitFor(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '') !== ` + strconv.Quote(before))
-		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.classList.contains('radar-hud-more') ? 'more' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
+		p.waitFor(`document.activeElement !== window.__tabFrom`)
+		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.classList.contains('radar-hud-more') ? 'more' : a.classList.contains('radar-attention-toggle') ? 'attention' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
 		got = append(got, landed)
-		if !strings.HasSuffix(landed, "your attention") {
-			n++
-		}
 	}
 	return got
 }
@@ -503,7 +500,7 @@ func (p *terminalPage) tabOrder() []string {
 // under 420 px) and no rectangle of the bar comes within 8 px of the rim. The bar is over the corners at 2560x1300, a row above
 // the square at 390x844, and a rail at its left at 844x390 and at 1440x900, where the corners cannot hold the readout's full
 // column clear of the circle; the row and the rail lie wholly outside the square. The controls are one group in the order Filters,
-// Message sessions (Sessions Radar), the attention control while it shows, Details, Full screen, and the tab order runs from the scope through the bar in the order it
+// Message sessions (Sessions Radar), Details, Full screen and the attention control, and the tab order runs from the scope through the bar in the order it
 // shows: the readout's counts and then the controls, or on a rail the controls and then the counts. With ATC_BROWSER_SHOTS set it keeps a screenshot of each, with the options closed and open.
 func TestRadarControlsClearTheCircle(t *testing.T) {
 	path := chromium(t)
@@ -576,19 +573,16 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							if page == "work" {
 								wantOrder = []string{"Filters", "Details"}
 							}
-							// The attention control shows while Needs attention is off screen, just before Details.
-							isAttention := func(s string) bool { return strings.HasSuffix(s, "your attention") }
-							order := slices.DeleteFunc(slices.Clone(got.Order), isAttention)
-							if i := slices.IndexFunc(got.Order, isAttention); i >= 0 && (i+1 >= len(got.Order) || got.Order[i+1] != "Details") {
-								t.Errorf("%s %s: the attention control is not just before Details: %v", page, state, got.Order)
+							// The attention control always shows, the last of the group, after Full screen; its name follows the rows.
+							order := slices.Clone(got.Order)
+							if n := len(order); n > 0 && strings.HasSuffix(order[n-1], "your attention") {
+								order[n-1] = "attention"
 							}
-							if got.Group != 1 || len(order) < len(wantOrder) || !slices.Equal(order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(order[len(order)-1], "ull screen") {
+							if n := len(order); got.Group != 1 || n != len(wantOrder)+2 || !slices.Equal(order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(order[n-2], "ull screen") || order[n-1] != "attention" {
 								t.Errorf("%s %s: the controls are %d group(s) in the order %v", page, state, got.Group, got.Order)
 							}
 							if !open {
-								// The attention control is left out: focusing the scope and the bar can scroll Needs attention on or off screen,
-								// which shows or hides it while the keys run.
-								tabs := slices.DeleteFunc(p.tabOrder(), isAttention)
+								tabs := p.tabOrder()
 								var more []string
 								if slices.Contains(tabs, "more") {
 									more = []string{"more"}
