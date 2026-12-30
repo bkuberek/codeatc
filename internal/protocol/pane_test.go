@@ -180,3 +180,32 @@ func TestCommandPaneInputRequiresASeparateEnter(t *testing.T) {
 		}
 	}
 }
+
+// A guarded Enter names its request, the session's generation and one slash-command line, and an atcd decodes it.
+func TestCommandEnterFrame(t *testing.T) {
+	data, err := protocol.EncodeFrame(protocol.NewCommandEnter("r1", 2, "/compact keep the plan"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	frame, err := protocol.DecodeConsoleFrame(data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := frame.(protocol.CommandEnter); !ok || got.ReqID != "r1" || got.Generation != 2 || got.Text != "/compact keep the plan" {
+		t.Fatalf("decoded %#v", frame)
+	}
+	for _, bad := range []protocol.CommandEnter{
+		protocol.NewCommandEnter("", 1, "/compact"),
+		protocol.NewCommandEnter("r1", 0, "/compact"),
+		protocol.NewCommandEnter("r1", 1, "compact"),
+		protocol.NewCommandEnter("r1", 1, "/compact\nrm"),
+		protocol.NewCommandEnter("r1", 1, "/"+strings.Repeat("x", protocol.MaxPaneText)),
+	} {
+		if _, err := protocol.EncodeFrame(bad); err == nil {
+			t.Errorf("%+v encoded", bad)
+		}
+	}
+	if !slices.Contains(protocol.KnownFeatures, protocol.FeatureCommandEnter) {
+		t.Fatal("command_enter is not a known feature")
+	}
+}

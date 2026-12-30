@@ -72,6 +72,9 @@ type Module struct {
 	// once per ended generation (restartresume.go); resumeReads counts the reads that work it out, for the tests.
 	resumes     map[string]resumeVerdict
 	resumeReads atomic.Int64
+	// selfAttempts counts, for each stored command of a coordinator for itself, the attempts that typed nothing
+	// (selfcommand.go).
+	selfAttempts map[string]selfAttempt
 }
 
 var (
@@ -95,7 +98,7 @@ func WithRoleRandomSource(source func(int) int) Option {
 // too.
 func New(term *terminal.Module, opts ...Option) *Module {
 	m := &Module{term: term, tick: DefaultTick, wake: make(chan struct{}, 1), gaveUp: map[string]int{}, failures: map[string]launchVerdict{}, warned: map[string]string{},
-		commandDue: map[string]pendingDue{}, commandFire: make(chan struct{}, 1)}
+		commandDue: map[string]pendingDue{}, commandFire: make(chan struct{}, 1), selfAttempts: map[string]selfAttempt{}}
 	for _, opt := range opts {
 		opt(m)
 	}
