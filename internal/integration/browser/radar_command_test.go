@@ -911,8 +911,8 @@ func (r *commandRun) paging() {
 
 // keyboardLeavesTheLayout is the phone's keyboard: while a text field of the conversation has the focus, a viewport
 // that shrinks leaves the layout as it was; when the field loses the focus the frame lays out again at the measured
-// height: a Drawer, where the viewport is short enough to leave Below (the frame in normal mode), and otherwise a shorter
-// panel under the square (full screen, where every upright frame is Below).
+// height: the layout the rule gives there, which for an upright window is Below (an upright frame is never a drawer),
+// with a shorter panel under the square where the panel is above its 20 rem floor.
 func (r *commandRun) keyboardLeavesTheLayout() {
 	p := r.p
 	p.waitFor(`document.activeElement === document.querySelector('.conv-text')`)
@@ -922,8 +922,8 @@ func (r *commandRun) keyboardLeavesTheLayout() {
 	}
 	const panelHeight = `parseFloat(document.querySelector('.radar-frame').style.getPropertyValue('--radar-panel-height'))`
 	panel := p.read(`String(` + panelHeight + `)`)
-	// A viewport short enough to leave Below in normal mode (an upright frame is Below unless its height is under 0.85 of its
-	// width), and still taller than it is wide, so that the page stays upright.
+	// A viewport short enough that H is under 0.85 W in normal mode, and still taller than it is wide, so that the page
+	// stays upright and the frame Below.
 	r.emulate(r.c.height - 450)
 	p.waitFor(fmt.Sprintf(`innerHeight === %d`, r.c.height-450))
 	if got, err := chromedp.Run(p.ctx, chromedp.Evaluate[bool](`new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))`, chromedp.EvalAwaitPromise)); err != nil || !got {
@@ -933,8 +933,14 @@ func (r *commandRun) keyboardLeavesTheLayout() {
 	if after := r.layout(); after.Layout != before.Layout || after.X != before.X || after.W != before.W || after.H != before.H {
 		r.t.Errorf("the keyboard changed the layout from %+v to %+v", before, after)
 	}
+	// Each layout sets the frame's height; the layouts after the blur are counted.
+	p.read(`(() => { if (!window.__layoutHook) { const set = CSSStyleDeclaration.prototype.setProperty;
+		CSSStyleDeclaration.prototype.setProperty = function (k, ...rest) { if (k === '--radar-height') window.__layouts++; return set.call(this, k, ...rest); };
+		window.__layoutHook = true; } window.__layouts = 0; return ''; })()`)
 	p.read(`document.activeElement.blur(), ''`)
-	p.waitFor(`document.querySelector('.radar-frame').classList.contains('radar-drawer') || ` + panelHeight + ` < ` + panel)
+	// The frame lays out again at the measured height. In normal mode the layout is the rule's there (full screen scrolls
+	// the frame to the field, which the rule's placement check does not model).
+	p.waitFor(`window.__layouts > 0 && (!!document.querySelector('.radar-max') || ` + radarRuleHolds("sessions") + `) && document.querySelector('.radar-frame').classList.contains('radar-below') && (` + panelHeight + ` < ` + panel + ` || ` + panelHeight + ` === 20 * parseFloat(getComputedStyle(document.documentElement).fontSize))`)
 	r.emulate(r.c.height)
 	p.waitFor(fmt.Sprintf(`innerHeight === %d && document.querySelector('.radar-frame').classList.contains('radar-below')`, r.c.height))
 }

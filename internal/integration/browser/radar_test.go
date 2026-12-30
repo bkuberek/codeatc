@@ -806,14 +806,13 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	if got := read(`(document.querySelector('a[href="#/inbox"] .nav-badge') || {textContent: ''}).textContent`); got != read(`window.__navBadge`) {
 		t.Errorf("the navigation's Inbox badge changed from %q to %q", read(`window.__navBadge`), got)
 	}
-	// The attention control beside Details names the rows of Needs attention while they are off screen, in place; Details stays
-	// "Details". With the first row on screen it is hidden.
+	// The attention control, the last of the bar, names the rows of Needs attention in place: in the controls' own style with the
+	// first row on screen, in amber while they are off screen; Details stays "Details".
 	read(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'}), ''`)
-	waitFor(`document.querySelector('.radar-attention-toggle').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
+	waitFor(attentionControlIs("shown") + ` && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
 	read(`window.__details = document.querySelector('.radar-panel-toggle'), window.__attn = document.querySelector('.radar-attention-toggle'), window.__attnCount = window.__attn.firstChild, __browserClick(window.__details), ''`)
-	waitFor(`(() => { const n = document.querySelectorAll('.radar-attention > *').length, b = window.__attn, label = LabRadar.attentionLabel(n);
-		return document.querySelector('.radar-panel').hidden && !b.hidden && b.textContent === String(n) && b.getAttribute('aria-label') === label && b.title === label && b.getBoundingClientRect().width > 0 &&
-			window.__details.getAttribute('aria-label') === 'Details' && window.__details.getAttribute('aria-expanded') === 'false'; })()`)
+	waitFor(`document.querySelector('.radar-panel').hidden && document.querySelector('.radar-attention-toggle') === window.__attn && ` + attentionControlIs("waiting") + ` &&
+		window.__details.getAttribute('aria-label') === 'Details' && window.__details.getAttribute('aria-expanded') === 'false'`)
 	// A hidden panel takes no room in any layout: it does not display and has no height, and a Below frame holds only the bar and the square.
 	waitFor(`(() => { const p = document.querySelector('.radar-panel'), f = document.querySelector('.radar-frame'), s = document.querySelector('.radar-stage');
 		if (!p.hidden || getComputedStyle(p).display !== 'none' || p.getBoundingClientRect().height !== 0) return false;
@@ -821,12 +820,12 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	// A change of the inbox's count updates it in place: the control and its count are the same nodes.
 	read(`window.__before = window.__attn.textContent, ''`)
 	setState(store.StateIdle)
-	waitFor(`document.querySelector('.radar-attention-toggle') === window.__attn && window.__attn.firstChild === window.__attnCount && window.__attn.textContent === String(document.querySelectorAll('.radar-attention > *').length) && window.__attn.textContent !== window.__before`)
+	waitFor(`document.querySelector('.radar-attention-toggle') === window.__attn && window.__attn.firstChild === window.__attnCount && window.__attn.textContent !== window.__before && ` + attentionControlIs("waiting"))
 	setState(store.StateWaitingForInput)
 	waitFor(`window.__attn.textContent === window.__before && document.querySelector('.radar-attention-toggle') === window.__attn && document.querySelector('.radar-panel-toggle') === window.__details`)
-	// Pressing it shows the panel and its first row, with the focus there, and goes.
+	// Pressing it shows the panel and its first row, with the focus there, and keeps its count in the controls' own style.
 	read(`__browserClick(window.__attn), ''`)
-	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__attn.hidden && window.__details.getAttribute('aria-label') === 'Details' &&
+	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && ` + attentionControlIs("shown") + ` && window.__details.getAttribute('aria-label') === 'Details' &&
 		window.__details.getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('.radar-attention > .radar-attention-item')`)
 	// A request the owner has not answered adds to the inbox's count: the Inbox row keeps its node and its text node and says so.
 	read(`window.__inbox = document.querySelector('.radar-attention-owner[data-owner=inbox]'), window.__inboxName = window.__inbox.querySelector('.radar-attention-name'), window.__inboxText = window.__inboxName.textContent, ''`)

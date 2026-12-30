@@ -52,13 +52,14 @@ func TestRadarPhoneLandscape(t *testing.T) {
 							p.read(fmt.Sprintf(`(()=>{const b=document.querySelector('.radar-panel-toggle');if(b.getAttribute('aria-expanded')!==%q)__browserClick(b);document.querySelector('.radar-scope').focus();return 'ok';})()`, fmt.Sprint(details)))
 							p.waitFor(fmt.Sprintf(`document.querySelector('.radar-panel').hidden===%t`, !details))
 							p.waitFor(radarRuleHolds(page))
-							// The frame is Beside, with the bar a 56 px rail at the safe left edge, wholly outside the square; the square is the
-							// full available height from the safe top edge and starts at the rail's right edge, with Details shown or hidden.
+							// The frame is Beside, with the bar a rail of 56 px a column at the safe left edge, wholly outside the square (two
+							// columns where the rule gives them, which radarRule checks); the square is the full available height from the safe
+							// top edge and starts at the rail's right edge, with Details shown or hidden.
 							p.waitFor(`(() => {
         const f=document.querySelector('.radar-frame'),s=document.querySelector('.radar-scope').getBoundingClientRect(),b=document.querySelector('.radar-bar').getBoundingClientRect(),css=getComputedStyle(f);
-        const top=parseFloat(css.paddingTop),bottom=parseFloat(css.paddingBottom),left=parseFloat(css.paddingLeft);
-        return f.classList.contains('radar-dock-side') && Math.abs(b.width-56)<1 && Math.abs(b.left-left)<1 && Math.abs(b.height-s.height)<2 && b.right<=s.left+0.5 &&
-          Math.abs(s.height-(innerHeight-top-bottom))<2 && Math.abs(s.width-s.height)<2 && Math.abs(s.top-top)<2 && Math.abs(s.left-(left+56))<2;
+        const top=parseFloat(css.paddingTop),bottom=parseFloat(css.paddingBottom),left=parseFloat(css.paddingLeft),rail=f.classList.contains('radar-rail-split')?112:56;
+        return f.classList.contains('radar-dock-side') && Math.abs(b.width-rail)<1 && Math.abs(b.left-left)<1 && Math.abs(b.height-s.height)<2 && b.right<=s.left+0.5 &&
+          Math.abs(s.height-(innerHeight-top-bottom))<2 && Math.abs(s.width-s.height)<2 && Math.abs(s.top-top)<2 && Math.abs(s.left-(left+rail))<2;
        })()`)
 							// The circle is half the square's side less 26 px (20 px under 420 px), whatever the bar does.
 							p.waitFor(`(() => {const rim=window.__landscapeRim,s=document.querySelector('.radar-scope').getBoundingClientRect();return !!rim && Math.abs(rim.r-(s.width/2-(s.width<420?20:26)))<0.5;})()`)
@@ -77,9 +78,10 @@ func TestRadarPhoneLandscape(t *testing.T) {
 						}
 						p.waitFor(`document.querySelector('.radar-drawer') && document.querySelector('.radar-scope').getBoundingClientRect().height===390`)
 						// Inject nonzero resolved safe-area padding (top 8, right 24, bottom 12, left 20); headless Chromium has no physical
-						// notch. The square starts 76 px from the left (the inset and the rail) and 8 px from the top, and is 370 px tall.
+						// notch. The drawer's rail has two columns, which take nothing from its square: the square starts 132 px from the
+						// left (the inset and the rail) and 8 px from the top, and is 370 px tall.
 						p.read(`document.querySelector('.radar-frame').style.padding='8px 24px 12px 20px'; dispatchEvent(new Event('resize')); 'ok'`)
-						p.waitFor(`(() => {const r=document.querySelector('.radar-scope').getBoundingClientRect();return r.left===76 && r.top===8 && r.height===370;})()`)
+						p.waitFor(`(() => {const r=document.querySelector('.radar-scope').getBoundingClientRect();return r.left===132 && r.top===8 && r.height===370 && !!document.querySelector('.radar-rail-split');})()`)
 						p.waitFor(radarRuleHolds(page))
 						p.read(`document.querySelector('.radar-frame').style.padding=''; __browserClick(document.querySelector('.radar-full')); 'ok'`)
 						p.waitFor(`!document.querySelector('.radar-max')`)
