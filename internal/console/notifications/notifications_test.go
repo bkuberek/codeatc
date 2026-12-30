@@ -329,7 +329,7 @@ func TestBatchRetryAndSuppressionAfterRead(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("batch not sent")
 	}
-	if payload := delivered.Load(); payload.Kind != "message" || payload.Count != 1 || payload.OccurredAt != dueAt || !strings.Contains(payload.Body, msg.Body) {
+	if payload := delivered.Load(); payload.Kind != "message" || payload.Count != 1 || payload.Unread != nil || payload.OccurredAt != dueAt || !strings.Contains(payload.Body, msg.Body) {
 		t.Fatalf("unexpected batch at collection deadline: %+v", payload)
 	}
 	entries, err := st.NotificationLog(t.Context(), "retrying", "", id)
@@ -474,5 +474,42 @@ func TestRetryBudgetsAndSevenDayQuietExpiry(t *testing.T) {
 	must(t, err)
 	if len(entries) != 2 {
 		t.Fatal("expiry metadata missing")
+	}
+}
+
+// TestUnreadCountRidesOnWebPushOnly proves that a Web Push payload carries the inbox's unread count while the
+// unread_badge setting is on, that no other provider's envelope carries it, and that the setting off leaves it out
+// (notifications.md, "The unread count outside the page").
+func TestUnreadCountRidesOnWebPushOnly(t *testing.T) {
+	st := storetest.New(t)
+	m := &Module{st: st}
+	ctx := t.Context()
+	for i := range 2 {
+		if _, _, err := st.CreateMessage(ctx, store.NewMessage{Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: int64(i + 1), Kind: store.MsgNotice, Body: "Done"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	n, err := m.unreadFor(ctx, "webpush")
+	if err != nil || n == nil || *n != 2 {
+		t.Fatalf("webpush unread = %v, %v; want 2", n, err)
+	}
+	raw, _ := json.Marshal(envelope{ID: "alpha", Body: "Done", Unread: n})
+	if !strings.Contains(string(raw), `"unread":2`) {
+		t.Fatalf("payload %s has no unread", raw)
+	}
+	for _, provider := range []string{"webhook", "ntfy", "email"} {
+		if n, err := m.unreadFor(ctx, provider); err != nil || n != nil {
+			t.Fatalf("%s unread = %v, %v; want none", provider, n, err)
+		}
+	}
+	raw, _ = json.Marshal(envelope{ID: "alpha", Body: "Done"})
+	if strings.Contains(string(raw), "unread") {
+		t.Fatalf("envelope without a count has one: %s", raw)
+	}
+	if _, err := st.ChangeSettings(ctx, map[string]any{store.SettingUnreadBadge: false}, "owner", nil); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := m.unreadFor(ctx, "webpush"); err != nil || n != nil {
+		t.Fatalf("webpush unread with the setting off = %v, %v; want none", n, err)
 	}
 }

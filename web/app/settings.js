@@ -75,6 +75,7 @@
       floor.addEventListener('input', showFloorNote);
       showFloorNote();
       var runs = h('input', { type: 'checkbox', checked: !!s.new_machines_run_workers, 'data-focus-key': 'runs' });
+      var unreadBadge = h('input', { type: 'checkbox', checked: s.unread_badge !== false, 'aria-label': 'Show the unread count on the tab and app icon', 'data-focus-key': 'unread-badge' });
       var current = isSet('default_coordinator_machine') && s.default_coordinator_machine ? s.default_coordinator_machine.id : '';
       var coordinator = h('select', { 'data-focus-key': 'coordinator' },
         [h('option', { value: '', text: 'None', selected: current === '' })].concat(machines.map(function (m) {
@@ -84,7 +85,7 @@
         ? h('p', { class: 'note', text: 'With none set, a coordinator starts on ' + s.default_coordinator_machine.name + ', the only machine.' })
         : null;
 
-      [zone, cap, floor, runs, coordinator, worktreeRoot].forEach(function (c) {
+      [zone, cap, floor, runs, coordinator, worktreeRoot, unreadBadge].forEach(function (c) {
         c.addEventListener('focus', function () { editing = true; });
         c.addEventListener('blur', function () { editing = false; });
       });
@@ -103,6 +104,7 @@
         }
         if (runs.checked !== !!s.new_machines_run_workers) patch.new_machines_run_workers = runs.checked;
         if (coordinator.value !== current) patch.default_coordinator_machine = coordinator.value || null;
+        if (unreadBadge.checked !== (s.unread_badge !== false)) patch.unread_badge = unreadBadge.checked;
         return patch;
       }
 
@@ -125,6 +127,7 @@
         row('memory_floor_bytes', 'Memory floor (GiB)', floor, floorNote),
         row('new_machines_run_workers', 'New machines run workers', runs),
         row('default_coordinator_machine', 'Default coordinator machine', coordinator, coordinatorNote),
+        row('unread_badge', 'Show the unread count on the tab and app icon', unreadBadge, h('p', { class: 'note', text: 'The inbox\'s unread messages, in the tab\'s title, on its icon and on the installed app\'s icon where the browser can badge it. Android shows a dot while an alert is unread.' })),
         h('div', { class: 'btn-row' }, h('button', { class: 'btn primary', type: 'button', text: 'Save', onclick: function () { save(changes()); } }))));
     }
 

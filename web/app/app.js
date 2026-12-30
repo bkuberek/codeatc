@@ -140,6 +140,7 @@
       API.inbox(1).then(function (r) {
         counts.inbox = r.unread || 0;
         setBadge('inbox', counts.inbox);
+        showUnread();
         var tip = counts.inbox + ' unread' + (r.awaiting ? ', ' + r.awaiting + ' waiting for your answer' : '');
         navLinks.inbox.title = 'Inbox, ' + tip;
         tabLinks.inbox.title = tip;
@@ -155,6 +156,23 @@
         setBadge('more', counts.approvals);
       });
     }
+    // The inbox's count also shows on the tab and the app icon while the owner's unread_badge setting is on
+    // (console-api.md, "Web UI"): the title, the favicon's dot and the app badge, from the count read above.
+    var pageTitle = 'CodeATC', unreadOn = null, unreadShown = 0;
+    function showTitle() { document.title = root.LabUnread.title(pageTitle, unreadShown); }
+    function showUnread() {
+      if (unreadOn === null) return;
+      unreadShown = root.LabUnread.show(counts.inbox, unreadOn);
+      showTitle();
+    }
+    function readUnreadSetting() {
+      API.settings().then(function (r) {
+        unreadOn = !(r.settings && r.settings.unread_badge === false);
+        showUnread();
+      }, function () { if (unreadOn === null) { unreadOn = true; showUnread(); } });
+    }
+    readUnreadSetting();
+    Live.watch({ types: ['console.settings_changed'] }, readUnreadSetting);
     refreshBadges();
     Live.watch({ types: ['message.', 'approval.', 'request.', 'console.'], every: 60000 }, refreshBadges);
     root.addEventListener('atc:inbox-read', refreshBadges);
@@ -179,7 +197,7 @@
       if (titleWatch) { titleWatch.disconnect(); titleWatch = null; }
       var heading = main.querySelector('.page-head h1');
       if (!heading) return;
-      function copy() { U.setText(title, heading.textContent.trim()); document.title = heading.textContent.trim() + ' · CodeATC'; }
+      function copy() { U.setText(title, heading.textContent.trim()); pageTitle = heading.textContent.trim(); showTitle(); }
       copy();
       if (level === 'top' && root.MutationObserver) {
         titleWatch = new root.MutationObserver(copy);
@@ -238,7 +256,7 @@
       } catch (e) {
         main.appendChild(UI.errorBox(e));
       }
-      if (level === 'top') followHeading(level); else document.title = (found.title || 'CodeATC') + ' · CodeATC';
+      if (level === 'top') followHeading(level); else { pageTitle = found.title || 'CodeATC'; showTitle(); }
       root.scrollTo(0, 0);
     }
     // enter plays the short fade of a page that opens; a live refresh of the same page does not.

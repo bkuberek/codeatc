@@ -107,9 +107,34 @@ self.addEventListener('push', function (event) {
   try { data = event.data.json(); } catch (e) { return; }
   if (!data || typeof data.body !== 'string' || typeof data.id !== 'string') return;
   var route = safeNotificationURL(data.url);
-  event.waitUntil(self.registration.showNotification('CodeATC', {
+  var shown = self.registration.showNotification('CodeATC', {
     body: Array.from(data.body).slice(0, 240).join(''), tag: data.id,
     icon: '/ui/brand/icon-192.png', data: { url: route },
+  });
+  // The payload carries the inbox's unread count while the owner's unread_badge setting is on (notifications.md,
+  // "The unread count outside the page"), so the app's icon follows new alerts while the app is closed.
+  var unread = data.unread;
+  event.waitUntil(typeof unread === 'number' ? shown.then(function () { return appBadge(unread); }) : shown);
+});
+
+// appBadge sets or clears the app's badge where the Badging API is; where it is missing or refuses, nothing more.
+function appBadge(n) {
+  var nav = self.navigator;
+  if (typeof n !== 'number' || !isFinite(n) || n < 0) return Promise.resolve();
+  n = Math.floor(n);
+  try {
+    var done = n > 0 ? (nav && nav.setAppBadge ? nav.setAppBadge(n) : null) : (nav && nav.clearAppBadge ? nav.clearAppBadge() : null);
+    return Promise.resolve(done).catch(function () { /* not allowed */ });
+  } catch (e) { return Promise.resolve(); }
+}
+
+// The open page tells the worker each unread count it reads; at 0 every alert the worker showed is about something
+// read, so it closes them all, which also clears the dot Android draws on the icon while an alert is in the shade.
+self.addEventListener('message', function (event) {
+  var data = event.data;
+  if (!data || data.type !== 'unread' || data.count !== 0) return;
+  event.waitUntil(self.registration.getNotifications().then(function (list) {
+    list.forEach(function (n) { n.close(); });
   }));
 });
 function safeNotificationURL(raw) {

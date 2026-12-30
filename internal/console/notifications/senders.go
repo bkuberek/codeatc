@@ -47,6 +47,9 @@ type envelope struct {
 	Body       string `json:"body"`
 	URL        string `json:"url,omitempty"`
 	Count      int    `json:"count"`
+	// Unread is the inbox's unread count, on Web Push only and only while the unread_badge setting is on, so the
+	// service worker can badge the app's icon while the app is closed.
+	Unread *int `json:"unread,omitempty"`
 }
 type sendResult struct {
 	Status    int           `json:"http_status"`
