@@ -349,13 +349,9 @@
       return built;
     }
 
-    // reconcile makes the list hold the nodes in order, moving and replacing only what differs, so that the rest keeps
-    // its place under the owner's scroll.
-    function reconcile(want) {
-      var keep = new Set(want);
-      Array.prototype.slice.call(list.children).forEach(function (c) { if (!keep.has(c)) list.removeChild(c); });
-      want.forEach(function (n, i) { if (list.children[i] !== n) list.insertBefore(n, list.children[i] || null); });
-    }
+    // reconcile makes the list hold the nodes in order, moving only what changed place, so that the rest keeps its
+    // place under the owner's scroll, and a focus or a press on it.
+    function reconcile(want) { root.LabPlace.placeChildren(list, want); }
 
     function draw() {
       var live = {};
