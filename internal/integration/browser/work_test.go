@@ -607,8 +607,12 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelector('.radar-panel-toggle .radar-details-count').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
 			eval(`window.__details = document.querySelector('.radar-panel-toggle'), window.__detailsBadge = window.__details.querySelector('.radar-details-count'), __browserClick(window.__details)`)
 			waitFor(`document.querySelector('.radar-panel').hidden && !window.__detailsBadge.hidden && window.__detailsBadge.textContent === '2' && window.__details.getAttribute('aria-label') === 'Details, 2 need your attention' && window.__details.title === 'Details, 2 need your attention' && document.querySelector('.radar-panel-toggle') === window.__details && window.__details.querySelector('.radar-details-count') === window.__detailsBadge`)
+			// A hidden panel takes no room in any layout: no display, no height, and a Below frame holds only the bar and the square.
+			waitFor(`(() => { const p = document.querySelector('.radar-panel'), f = document.querySelector('.work .radar-frame'), s = f.querySelector('.radar-stage');
+				if (!p.hidden || getComputedStyle(p).display !== 'none' || p.getBoundingClientRect().height !== 0) return false;
+				return !f.classList.contains('radar-below') || Math.abs(f.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom) <= 1; })()`)
 			eval(`__browserClick(window.__details)`)
-			waitFor(`!document.querySelector('.radar-panel').hidden && window.__detailsBadge.hidden && window.__details.getAttribute('aria-label') === 'Details'`)
+			waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__detailsBadge.hidden && window.__details.getAttribute('aria-label') === 'Details'`)
 			if got, err := chromedp.Run(ctx, evaluate[bool](`(() => { var b = document.querySelector('.radar-attention-item'); if (!b) return false; __browserClick(b); const o = document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') || 'none'); return !!o && o.textContent.startsWith('B2-sqlite') && !document.querySelector('.radar-card').classList.contains('hidden') && b.getAttribute('aria-pressed') === 'true'; })()`)); err != nil || !got {
 				t.Errorf("attention selection = %v, %v", got, err)
 			}

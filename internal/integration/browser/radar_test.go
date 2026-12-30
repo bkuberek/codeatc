@@ -808,6 +808,10 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	read(`window.__details = document.querySelector('.radar-panel-toggle'), window.__detailsBadge = document.querySelector('.radar-panel-toggle .radar-details-count'), __browserClick(window.__details), ''`)
 	waitFor(`(() => { const n = document.querySelectorAll('.radar-attention > *').length, b = window.__detailsBadge, label = LabRadar.detailsLabel(n);
 		return document.querySelector('.radar-panel').hidden && !b.hidden && b.textContent === String(n) && window.__details.getAttribute('aria-label') === label && window.__details.title === label && b.getBoundingClientRect().width > 0; })()`)
+	// A hidden panel takes no room in any layout: it does not display and has no height, and a Below frame holds only the bar and the square.
+	waitFor(`(() => { const p = document.querySelector('.radar-panel'), f = document.querySelector('.radar-frame'), s = document.querySelector('.radar-stage');
+		if (!p.hidden || getComputedStyle(p).display !== 'none' || p.getBoundingClientRect().height !== 0) return false;
+		return !f.classList.contains('radar-below') || Math.abs(f.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom) <= 1; })()`)
 	// A change of the inbox's count updates it in place: the control and its badge are the same nodes.
 	read(`window.__before = window.__detailsBadge.textContent, ''`)
 	setState(store.StateIdle)
@@ -815,7 +819,7 @@ func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
 	setState(store.StateWaitingForInput)
 	waitFor(`window.__detailsBadge.textContent === window.__before && document.querySelector('.radar-panel-toggle') === window.__details`)
 	read(`__browserClick(window.__details), ''`)
-	waitFor(`!document.querySelector('.radar-panel').hidden && window.__detailsBadge.hidden && window.__details.getAttribute('aria-label') === 'Details'`)
+	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__detailsBadge.hidden && window.__details.getAttribute('aria-label') === 'Details'`)
 	// A request the owner has not answered adds to the inbox's count: the Inbox row keeps its node and its text node and says so.
 	read(`window.__inbox = document.querySelector('.radar-attention-owner[data-owner=inbox]'), window.__inboxName = window.__inbox.querySelector('.radar-attention-name'), window.__inboxText = window.__inboxName.textContent, ''`)
 	live, err := w.st.ListSessions(t.Context(), store.SessionFilter{Live: true})

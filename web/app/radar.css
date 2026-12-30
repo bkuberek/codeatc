@@ -199,7 +199,8 @@
 /* --- the panel --- */
 
 .radar-panel { box-sizing: border-box; min-width: 0; min-height: 0; height: var(--radar-size, 600px); max-height: var(--radar-size, 600px); overflow: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); }
-.radar-panel[hidden] { display: none; }
+/* A hidden panel takes no room in any layout: the layout rules below set display, so this has the higher specificity. */
+.radar-frame .radar-panel[hidden] { display: none; }
 .radar-panel > summary { display: none; cursor: pointer; min-height: 38px; align-items: center; font-weight: 600; }
 /* Below the square: as tall as the room left, scrolling inside; the page (in full screen, the frame) scrolls to reach it. */
 .radar-below .radar-panel { position: static; width: 100%; height: var(--radar-panel-height, auto); max-height: var(--radar-panel-height, none); display: block; box-shadow: none; }
