@@ -106,6 +106,10 @@ func (c *Collector) pollLimits(ctx context.Context) int {
 	if scan.Ignored > 0 {
 		c.log().Debug("status line drop files ignored", "files", scan.Ignored)
 	}
+	if sessions, due := c.watch.silent(scan.Files, c.now()); due {
+		c.log().Warn("live Claude sessions have no status line drop file: the status line writes none for atcd, so Claude's windows, cost and context are not read on this machine",
+			"sessions", sessions, "dir", c.limits.dir, "after", SilentStatusLineAfter.String())
+	}
 	return c.emitWindows(ctx, c.limits.due(scan.Windows, c.now()))
 }
 
