@@ -1,7 +1,7 @@
 // Package checkout is what atcd does at a repository's checkout path (data-model.md, "Checkout paths";
 // worker-protocol.md, "Heartbeat" and "On-demand relay WebSocket"): it says whether the path holds the repository,
-// and clones the repository into a missing path. Git runs with no shell, with GIT_TERMINAL_PROMPT=0, in the
-// environment the caller gives, so it uses the machine's own configuration, credential helper and SSH agent. No
+// and clones the repository into a missing path. Git runs with no shell, with GIT_TERMINAL_PROMPT=0 and LC_ALL=C,
+// in the environment the caller gives, so it uses the machine's own configuration, credential helper and SSH agent. No
 // remote URL leaves this package: a check answers a state, and a clone's message has any user and password of a
 // URL removed.
 package checkout
@@ -36,7 +36,21 @@ const (
 	CloneLimit = 10 * time.Minute
 )
 
-// Git is how a check or a clone runs Git: its path and its environment, to which GIT_TERMINAL_PROMPT=0 is added.
+// GitEnv is the environment atcd runs a Git command with: env without LANGUAGE, with LC_ALL=C so that Git's messages
+// are English whatever language the owner's machine uses (atcd compares the lock reason of a worktree, reads the
+// progress of a clone and quotes errors), and with GIT_TERMINAL_PROMPT=0, so a credential prompt fails instead of
+// waiting for a keyboard nobody holds.
+func GitEnv(env []string) []string {
+	out := make([]string, 0, len(env)+2)
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "LANGUAGE=") {
+			out = append(out, kv)
+		}
+	}
+	return append(out, "LC_ALL=C", "GIT_TERMINAL_PROMPT=0")
+}
+
+// Git is how a check or a clone runs Git: its path and its environment, as GitEnv makes it.
 type Git struct {
 	Path string // "" looks git up on PATH
 	Env  []string
@@ -53,7 +67,7 @@ func (g Git) command(ctx context.Context, args ...string) (*exec.Cmd, error) {
 		}
 	}
 	cmd := exec.CommandContext(ctx, path, args...)
-	cmd.Env = append(append([]string(nil), g.Env...), "GIT_TERMINAL_PROMPT=0")
+	cmd.Env = GitEnv(g.Env)
 	cmd.WaitDelay = 2 * time.Second
 	return cmd, nil
 }

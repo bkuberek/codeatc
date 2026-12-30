@@ -259,3 +259,22 @@ func TestCheckoutDirectoryIdentity(t *testing.T) {
 		}
 	}
 }
+
+func TestGitEnvMakesGitSpeakEnglishAndNeverAsk(t *testing.T) {
+	owner := []string{"HOME=/home/user", "LANG=de_DE.UTF-8", "LC_ALL=de_DE.UTF-8", "LANGUAGE=de:fr", "LC_MESSAGES=de_DE.UTF-8"}
+	got := checkout.GitEnv(owner)
+	last := map[string]string{}
+	for _, kv := range got {
+		name, value, _ := strings.Cut(kv, "=")
+		last[name] = value
+	}
+	if _, set := last["LANGUAGE"]; set {
+		t.Errorf("LANGUAGE is still set: %v", got)
+	}
+	if last["LC_ALL"] != "C" || last["GIT_TERMINAL_PROMPT"] != "0" || last["HOME"] != "/home/user" || last["LANG"] != "de_DE.UTF-8" {
+		t.Errorf("env = %v", got)
+	}
+	if len(owner) != 5 || owner[4] != "LC_MESSAGES=de_DE.UTF-8" {
+		t.Errorf("the owner's environment was changed: %v", owner)
+	}
+}
