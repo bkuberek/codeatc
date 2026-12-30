@@ -895,35 +895,6 @@
     return n + (n === 1 ? ' needs' : ' need') + ' your attention';
   }
 
-  // stayingPlaces says which nodes of a wanted order keep their place: places[i] is the current index of the i-th wanted
-  // node (-1 for a new one), and the nodes that stay are a longest run whose current indices rise, so the fewest move.
-  function stayingPlaces(places) {
-    var tails = [], prev = new Array(places.length), stay = places.map(function () { return false; });
-    places.forEach(function (p, i) {
-      if (p < 0) return;
-      var lo = 0, hi = tails.length;
-      while (lo < hi) { var mid = (lo + hi) >> 1; if (places[tails[mid]] < p) lo = mid + 1; else hi = mid; }
-      prev[i] = lo > 0 ? tails[lo - 1] : -1;
-      tails[lo] = i;
-    });
-    for (var i = tails.length ? tails[tails.length - 1] : -1; i >= 0; i = prev[i]) stay[i] = true;
-    return stay;
-  }
-
-  // placeChildren makes parent's children the nodes of want, in order: the children not wanted are removed first, and
-  // only the nodes whose place changed are moved, so a kept node that did not move keeps its focus and a press on it.
-  function placeChildren(parent, want) {
-    var wanted = new Set(want);
-    Array.prototype.slice.call(parent.children).forEach(function (c) { if (!wanted.has(c)) c.remove(); });
-    var at = new Map();
-    Array.prototype.forEach.call(parent.children, function (c, i) { at.set(c, i); });
-    var stay = stayingPlaces(want.map(function (n) { return at.has(n) ? at.get(n) : -1; }));
-    for (var i = want.length - 1, next = null; i >= 0; i--) {
-      if (!stay[i]) parent.insertBefore(want[i], next);
-      next = want[i];
-    }
-  }
-
   // ATTENTION_CAP is the most rows Needs attention lists (the owner's first, then the blips').
   var ATTENTION_CAP = 20;
 
@@ -954,7 +925,7 @@
   }
 
   function scope(opts) {
-    var U = root.LabUtil;
+    var U = root.LabUtil, placeChildren = root.LabPlace.placeChildren;
     var h = U.h;
     opts = opts || {};
     var reduce = root.matchMedia ? root.matchMedia('(prefers-reduced-motion: reduce)') : { matches: true, addEventListener: function () {} };
@@ -2467,7 +2438,7 @@
 
     // itemsScroll is where the owner scrolled the Items list, kept as it scrolls: reading it while the page has changed
     // would lay out the whole page.
-    var itemsScroll = 0;
+    var itemsScroll = 0, itemsNote = h('p', { class: 'note', text: 'No items shown.' });
     itemsList.addEventListener('scroll', function () { itemsScroll = itemsList.scrollTop; }, { passive: true });
     function drawItems() {
       var scroll = itemsScroll;
@@ -2475,23 +2446,19 @@
       var focusedId = focused && itemsList.contains(focused) ? focused.getAttribute('data-blip') : '';
       var keep = Object.create(null), sections = [];
       var groups = groupBlips(order, opts.itemGroups);
-      groups.forEach(function (group, i) {
+      groups.forEach(function (group) {
         var section = Array.from(itemsList.children).find(function (n) { return n.getAttribute('data-state') === group.key; });
         if (!section) section = h('section', { class: 'radar-item-group', 'data-state': group.key }, h('h3'));
         section.firstChild.textContent = group.name + ' · ' + group.blips.length;
-        group.blips.forEach(function (b, j) {
-          var row = itemRow(b);
-          if (section.children[j + 1] !== row) section.insertBefore(row, section.children[j + 1] || null);
-          keep[b.id] = true;
-        });
+        var want = [section.firstChild];
+        group.blips.forEach(function (b) { want.push(itemRow(b)); keep[b.id] = true; });
+        placeChildren(section, want);
         sections.push(section);
-        if (itemsList.children[i] !== section) itemsList.insertBefore(section, itemsList.children[i] || null);
       });
       Object.keys(itemRows).forEach(function (id) {
         if (!keep[id]) { itemRows[id].remove(); delete itemRows[id]; delete rowSignatures[id]; }
       });
-      Array.from(itemsList.children).forEach(function (n) { if (sections.indexOf(n) < 0) n.remove(); });
-      if (!groups.length) itemsList.appendChild(h('p', { class: 'note', text: 'No items shown.' }));
+      placeChildren(itemsList, groups.length ? sections : [itemsNote]);
       // Setting the scroll lays out every row, so only a list the owner scrolled gets it back.
       if (scroll) itemsList.scrollTop = scroll;
       if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
@@ -2787,7 +2754,7 @@
 
   var Radar = {
     itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
-    attentionLabel: attentionLabel, stayingPlaces: stayingPlaces, placeChildren: placeChildren, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
+    attentionLabel: attentionLabel, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,

@@ -152,7 +152,7 @@
 
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
-  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, placeChildren = root.LabPlace.placeChildren;
   var h = U.h;
 
   // --- the sign-in dialog ---
@@ -406,8 +406,8 @@
         if (!warning) { warning = h('p', { class: 'account-warning', role: 'status' }, UI.badge('env_refused', 'warn'), ' ', h('span')); body.insertBefore(warning, host); }
         warning.lastChild.textContent = note;
       } else if (warning) { warning.remove(); warning = null; }
-      var keep = Object.create(null);
-      view.providers.forEach(function (account, i) {
+      var keep = Object.create(null), want = [];
+      view.providers.forEach(function (account) {
         var sig = cardSignature(ref, account), old = cards[account.provider];
         if (!old || old.sig !== sig) {
           var focused = old && old.node.contains(document.activeElement);
@@ -422,11 +422,11 @@
           old.node.querySelector('.account-checked').textContent = [account.version ? CLI[account.provider] + ' ' + account.version : '', checked].filter(Boolean).join(' · ');
           old.node.querySelectorAll('.account-window-text').forEach(function (n, j) { n.textContent = windowText(account.windows[j], Date.now(), U.until); });
         }
-        var kept = cards[account.provider].node;
-        if (host.children[i] !== kept) host.insertBefore(kept, host.children[i] || null);
+        want.push(cards[account.provider].node);
         keep[account.provider] = true;
       });
-      Object.keys(cards).forEach(function (id) { if (!keep[id]) { cards[id].node.remove(); delete cards[id]; } });
+      Object.keys(cards).forEach(function (id) { if (!keep[id]) delete cards[id]; });
+      placeChildren(host, want);
       if (focusedNode && focusedNode.isConnected && document.activeElement !== focusedNode) focusedNode.focus({ preventScroll: true });
     }
 

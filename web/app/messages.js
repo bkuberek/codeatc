@@ -408,7 +408,7 @@
       var nodes = messages.map(function (m) { keep[m.id] = true; return cardFor(m); });
       Object.keys(cards).forEach(function (id) { if (!keep[id]) delete cards[id]; });
       if (!messages.length) nodes = [h('p', { class: 'note empty', text: waiting ? 'Nothing waits for you.' : 'No message.' })];
-      list.replaceChildren.apply(list, nodes);
+      root.LabPlace.placeChildren(list, nodes);
       if (next) more.appendChild(h('button', { class: 'btn', type: 'button', text: 'Older messages', onclick: loadMore }));
       drawBar();
       restore();

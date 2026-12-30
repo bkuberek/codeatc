@@ -384,7 +384,8 @@
         entry.li.remove();
         delete chosenRowsById[id];
       });
-      rows.forEach(function (r, i) {
+      var want = [];
+      rows.forEach(function (r) {
         var entry = chosenRowsById[r.id];
         if (!entry) {
           var button = UI.action('button', { type: 'button', class: 'btn small', text: 'Close', onclick: function () { opts.chosen.remove(r.id); } });
@@ -392,8 +393,9 @@
         }
         var sig = [r.handle, r.project, r.state, r.hidden, byProject[r.project] ? byProject[r.project].color || '' : ''].join('|');
         if (entry.sig !== sig) { fillRow(entry, r, byProject); entry.sig = sig; }
-        if (chosenList.children[i] !== entry.li) chosenList.insertBefore(entry.li, chosenList.children[i] || null);
+        want.push(entry.li);
       });
+      root.LabPlace.placeChildren(chosenList, want);
       if (held >= 0) {
         var near = chosenList.children[Math.min(held, chosenList.children.length - 1)];
         var target = near ? near.querySelector('button') : sourceButtons.chosen;

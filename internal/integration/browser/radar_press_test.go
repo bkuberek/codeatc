@@ -16,7 +16,7 @@ import (
 )
 
 // pressAcross holds the mouse down on the element, runs the script that redraws the page, waits for two animation frames
-// (the radar lays out again by the next one) and lets the mouse go. The browser drops the click of a press whose element,
+// (the radar lays out again by the next one) and lets the mouse go. A page without a radar has no square to compare. The browser drops the click of a press whose element,
 // or an ancestor or a child of it, is taken out of the page and put back in between.
 func (p *terminalPage) pressAcross(selector, redraw string) {
 	p.t.Helper()
@@ -26,7 +26,7 @@ func (p *terminalPage) pressAcross(selector, redraw string) {
 	p.do(chromedp.MouseEvent(input.DispatchMouseEventTypeMouseMoved, x, y),
 		chromedp.MouseEvent(input.DispatchMouseEventTypeMousePressed, x, y, chromedp.ButtonLeft, chromedp.ClickCount(1)))
 	// The redraw leaves the radar's square as it was, in the same task: what it gives up until the next frame would show.
-	p.read(`(() => { const square = () => document.querySelector('.radar-scope').getBoundingClientRect().width; const before = square();
+	p.read(`(() => { const square = () => { const s = document.querySelector('.radar-scope'); return s ? s.getBoundingClientRect().width : 0; }; const before = square();
         ` + redraw + `; window.__squares = [before, square()]; return ''; })()`)
 	p.read(`requestAnimationFrame(() => requestAnimationFrame(() => { window.__frames = 2; })), ''`)
 	p.waitFor(`window.__frames === 2`)

@@ -172,7 +172,7 @@
 
   // ----- DOM -----
 
-  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, C = root.LabCharts;
+  var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, C = root.LabCharts, placeChildren = root.LabPlace.placeChildren;
   var h = U.h;
 
   function badgeNode(state, extra) {
@@ -213,16 +213,15 @@
   function tileSet(host) {
     var nodes = {};
     return function (list) {
-      var keep = {};
-      list.forEach(function (t, i) {
+      var keep = {}, want = [];
+      list.forEach(function (t) {
         keep[t.key] = true;
         if (!nodes[t.key]) nodes[t.key] = tileNode(t);
         nodes[t.key].set(t);
-        if (host.children[i] !== nodes[t.key].node) host.insertBefore(nodes[t.key].node, host.children[i] || null);
+        want.push(nodes[t.key].node);
       });
-      Object.keys(nodes).forEach(function (k) {
-        if (!keep[k]) { host.removeChild(nodes[k].node); delete nodes[k]; }
-      });
+      Object.keys(nodes).forEach(function (k) { if (!keep[k]) delete nodes[k]; });
+      placeChildren(host, want);
     };
   }
 
