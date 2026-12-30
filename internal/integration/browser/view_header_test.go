@@ -46,11 +46,12 @@ func TestViewTogglesInPageHeaders(t *testing.T) {
 					p.waitFor(`document.querySelector('.radar-scope') && document.querySelector('.page-head [` + attribute + `="radar"]').getAttribute('aria-pressed')==='true' && document.activeElement===__headerButton`)
 					p.shoot(page + "-radar-header")
 					if page == "work" {
-						p.read(`window.__focusedScope=document.querySelector('.radar-scope');__focusedScope.focus();const filter=document.querySelector('.work-filters [aria-label="Any state"]');filter.value='in_review';filter.dispatchEvent(new Event('change')); 'ok'`)
+						p.read(`window.__focusedScope=document.querySelector('.radar-scope');__focusedScope.focus();'ok'`)
+						p.read(workFilterJS("state", "in_review"))
 						if got := p.read(`String(document.activeElement===__focusedScope)`); got != "true" {
 							t.Fatal("radar loses keyboard focus when Work redraws")
 						}
-						p.read(`(()=>{const filter=document.querySelector('.work-filters [aria-label="Any state"]');filter.value='';filter.dispatchEvent(new Event('change'));return 'ok';})()`)
+						p.read(workFilterJS("state"))
 					}
 
 					p.navigate(url)

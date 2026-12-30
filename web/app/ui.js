@@ -419,6 +419,80 @@
     return dlg;
   }
 
+  // multiSelect is a filter that takes several values: a button naming the choice (opts.any with none, the value's name
+  // with one, "3 states" with several) that opens a checklist of the values with All and None. A change calls
+  // onChange(values), in the options' order, at once. Escape closes the checklist and puts focus back on the button; a
+  // press outside it closes it too. It is a <details data-key>, so captureState keeps it open across a redraw.
+  // opts: {key, name, any, noun: [one, many], options: [[value, text]], selected: [value], focusKey, onChange(values)}.
+  // A selected value missing from the options stays listed, so it can be cleared.
+  function multiSelect(opts) {
+    var options = (opts.options || []).slice();
+    var names = Object.create(null);
+    options.forEach(function (o) { names[o[0]] = o[1]; });
+    (opts.selected || []).forEach(function (v) { if (!(v in names)) { names[v] = v; options.push([v, v]); } });
+    var chosen = Object.create(null);
+    (opts.selected || []).forEach(function (v) { chosen[v] = true; });
+    var focusKey = opts.focusKey || 'multi-' + opts.key;
+    function values() { return options.filter(function (o) { return chosen[o[0]]; }).map(function (o) { return o[0]; }); }
+    function valueText() {
+      var v = values();
+      if (!v.length) return opts.any;
+      return v.length === 1 ? names[v[0]] : v.length + ' ' + opts.noun[1];
+    }
+    var value = h('span', { class: 'multi-select-value', text: valueText() });
+    var summary = h('summary', { class: 'multi-select-button', 'data-focus-key': focusKey },
+      h('span', { class: 'sr-only', text: opts.name + ': ' }), value, h('span', { class: 'multi-select-caret', 'aria-hidden': 'true' }));
+    var boxes = options.map(function (o) {
+      return h('input', { type: 'checkbox', value: o[0], checked: !!chosen[o[0]], 'data-focus-key': focusKey + ':' + o[0] });
+    });
+    function changed() {
+      boxes.forEach(function (b) { b.checked = !!chosen[b.value]; });
+      value.textContent = valueText();
+      node.classList.toggle('multi-select-active', values().length > 0);
+      if (opts.onChange) opts.onChange(values());
+    }
+    function setAll(on) {
+      options.forEach(function (o) { if (on) chosen[o[0]] = true; else delete chosen[o[0]]; });
+      changed();
+    }
+    boxes.forEach(function (b) {
+      b.addEventListener('change', function () { if (b.checked) chosen[b.value] = true; else delete chosen[b.value]; changed(); });
+    });
+    var pop = h('div', { class: 'multi-select-pop', role: 'group', 'aria-label': opts.name },
+      h('div', { class: 'multi-select-actions' },
+        h('button', { type: 'button', class: 'btn small', 'data-focus-key': focusKey + ':all', text: 'All', 'aria-label': 'All ' + opts.noun[1], onclick: function () { setAll(true); } }),
+        h('button', { type: 'button', class: 'btn small', 'data-focus-key': focusKey + ':none', text: 'None', 'aria-label': 'No ' + opts.noun[0] + ' chosen', onclick: function () { setAll(false); } })),
+      h('ul', { class: 'multi-select-list' }, options.map(function (o, i) {
+        return h('li', null, h('label', { class: 'multi-select-option' }, boxes[i], h('span', { text: o[1] })));
+      })));
+    var node = h('details', { class: 'multi-select' + (values().length ? ' multi-select-active' : ''), 'data-key': focusKey, 'data-filter': opts.key }, summary, pop);
+    node.addEventListener('toggle', function () {
+      pop.classList.remove('multi-select-end');
+      if (!node.open) return;
+      var r = pop.getBoundingClientRect();
+      if (r.right > (root.innerWidth || document.documentElement.clientWidth)) pop.classList.add('multi-select-end');
+    });
+    node.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && node.open) {
+        e.preventDefault();
+        node.open = false;
+        summary.focus();
+        return;
+      }
+      if (!node.open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') || !boxes.length) return;
+      var at = boxes.indexOf(document.activeElement);
+      var next = e.key === 'ArrowDown' ? (at < 0 ? 0 : Math.min(at + 1, boxes.length - 1)) : (at <= 0 ? 0 : at - 1);
+      e.preventDefault();
+      boxes[next].focus();
+    });
+    return node;
+  }
+
+  // A press outside an open multi-select's checklist closes it.
+  if (root.document && root.document.addEventListener) root.document.addEventListener('pointerdown', function (e) {
+    root.document.querySelectorAll('details.multi-select[open]').forEach(function (d) { if (!d.contains(e.target)) d.open = false; });
+  }, true);
+
   // table builds a table that becomes a list of cards on a phone. cols: [{label, cell(row) -> node|string, cls}].
   // opts: {empty, scrollKey, cls, rowClass(row), stripe(row), onRow(row), sort: {order, dir, onSort(key)}}. cls is a
   // class of the table, for a card of its own shape. stripe answers a colour ('#rrggbb') that the row, or the card,
@@ -550,7 +624,7 @@
 
   root.LabUI = {
     action: action, setAction: setAction, clearInputDialog: clearInputDialog, clearInputMessage: clearInputMessage,
-    toast: toast, toastParent: toastParent, placeToasts: placeToasts, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
+    toast: toast, toastParent: toastParent, placeToasts: placeToasts, form: form, fieldGroup: fieldGroup, notice: notice, sheet: sheet, multiSelect: multiSelect, icon: icon, brandMark: brandMark, brandWordmark: brandWordmark, stateBadge: stateBadge, badge: badge, contextLabel: contextLabel, contextBar: contextBar, link: link, providerBadge: providerBadge,
     projectChip: projectChip, projectDot: projectDot, projectColor: projectColor, table: table, facts: facts, versionLink: versionLink,
     panel: panel, copyButton: copyButton, captureState: captureState, errorBox: errorBox, loading: loading, run: run, messageOf: messageOf,
   };

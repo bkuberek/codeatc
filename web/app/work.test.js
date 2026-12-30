@@ -39,7 +39,7 @@ test('the preferences persist and survive what they cannot read', () => {
   assert.ok(store.has(W.PREFS_KEY));
   const back = W.loadPrefs(storage);
   assert.equal(back.mode, 'list');
-  assert.equal(back.state, 'blocked');
+  assert.deepEqual(back.state, ['blocked']);
   assert.equal(back.ready, true);
   store.set(W.PREFS_KEY, '{not json');
   assert.equal(W.loadPrefs(storage).mode, '');
@@ -78,6 +78,9 @@ test('the board shows canceled only on request, unknown only when present, and t
   assert.deepEqual(cols[5].items.map((x) => x.id).sort(), ['ledger', 'new']);
   cols = W.columns(items.concat([item('u', { state: 'unknown' })]), Object.assign({}, f, { state: 'canceled' }), NOW);
   assert.deepEqual(cols.map((c) => c.state).slice(-2), ['canceled', 'unknown']);
+  // With several states chosen, Canceled shows when they include it.
+  assert.ok(W.columns(items, Object.assign({}, f, { state: ['todo', 'canceled'] }), NOW).some((c) => c.state === 'canceled'));
+  assert.ok(!W.columns(items, Object.assign({}, f, { state: ['todo', 'done'] }), NOW).some((c) => c.state === 'canceled'));
   const many = [];
   for (let i = 0; i < 45; i++) many.push(item('d' + i, { state: 'done', closed_at: NOW - i * 1000 }));
   const done = W.columns(many, f, NOW).filter((c) => c.state === 'done')[0];
@@ -164,6 +167,8 @@ test('the radar shows what the columns show: recent done only, canceled only whe
   ];
   assert.deepEqual(W.radarShown(items, f, NOW).map((x) => x.id).sort(), ['a', 'b', 'e']);
   assert.deepEqual(W.radarShown(items, Object.assign({}, f, { state: 'canceled' }), NOW).map((x) => x.id).sort(), ['a', 'b', 'd', 'e']);
+  const two = Object.assign({}, f, { state: ['in_progress', 'canceled'] });
+  assert.deepEqual(W.radarShown(W.filterItems(items, two, NOW), two, NOW).map((x) => x.id).sort(), ['a', 'd']);
   assert.deepEqual(W.MODES.map((m) => m[1]), ['List', 'Columns', 'Radar']);
 });
 
@@ -333,7 +338,51 @@ test('lane filter combines with other filters and retains empty or missing lanes
   let saved;
   const storage={getItem:()=>saved,setItem:(k,v)=>saved=v};
   W.savePrefs(storage,prefs);
-  assert.equal(W.loadPrefs(storage).lane,prefs.lane);
+  assert.deepEqual(W.loadPrefs(storage).lane,['assigned:alpha']);
+});
+
+test('lane, state, label and assignee take several values: any value within a filter, every filter with a choice', () => {
+  const items = [
+    item('a', { state: 'in_progress', labels: ['ui'], assignee: 'alpha' }),
+    item('b', { state: 'in_review', labels: ['api', 'db'], assignee: 'beta' }),
+    item('c', { state: 'blocked', labels: ['db'], assignee: 'alpha' }),
+    item('d', { state: 'todo' }),
+  ];
+  const f = W.loadPrefs(null);
+  const ids = (over) => W.filterItems(items, Object.assign({}, f, over), NOW).map((x) => x.id);
+  assert.deepEqual(ids({ state: [] }), ['a', 'b', 'c', 'd'], 'no choice passes every item');
+  assert.deepEqual(ids({ state: ['in_progress', 'in_review'] }), ['a', 'b']);
+  assert.deepEqual(ids({ label: ['ui', 'db'] }), ['a', 'b', 'c']);
+  assert.deepEqual(ids({ assignee: ['alpha', 'beta'] }), ['a', 'b', 'c']);
+  assert.deepEqual(ids({ lane: ['assigned:beta', 'unassigned'] }), ['b', 'd']);
+  assert.deepEqual(ids({ state: ['blocked', 'in_review'], label: ['db'], assignee: ['alpha'] }), ['c'], 'filters combine');
+  assert.deepEqual(ids({ state: ['todo'], label: ['ui'] }), [], 'an item must pass every filter with a choice');
+  assert.deepEqual(W.lanes([], items, ['assigned:beta', 'assigned:missing']).map((g) => g.name), ['beta', 'missing'],
+    'only the chosen lanes show, a missing one empty');
+});
+
+test('a saved single value reads as a one-value array, and a malformed one as no choice', () => {
+  let saved = JSON.stringify({ state: 'blocked', label: 'ui', assignee: 'alpha', lane: 'assigned:alpha', mode: 'list' });
+  const storage = { getItem: () => saved, setItem: (k, v) => { saved = v; } };
+  const p = W.loadPrefs(storage);
+  assert.deepEqual([p.state, p.label, p.assignee, p.lane], [['blocked'], ['ui'], ['alpha'], ['assigned:alpha']]);
+  assert.equal(p.mode, 'list');
+  saved = JSON.stringify({ state: '', label: 3, assignee: [1, '', 'beta', 'beta'], lane: { a: 1 } });
+  const q = W.loadPrefs(storage);
+  assert.deepEqual([q.state, q.label, q.assignee, q.lane], [[], [], ['beta'], []]);
+  saved = 'null';
+  assert.deepEqual(W.loadPrefs(storage).state, []);
+  W.savePrefs(storage, Object.assign(W.loadPrefs(storage), { state: ['todo', 'canceled'] }));
+  assert.deepEqual(JSON.parse(saved).state, ['todo', 'canceled']);
+  assert.deepEqual(W.loadPrefs(storage).state, ['todo', 'canceled']);
+});
+
+test('the radar\'s filter count counts the filters with a choice, not the values', () => {
+  const f = W.loadPrefs(null);
+  assert.equal(W.filterCount(f), 0);
+  assert.equal(W.filterCount(Object.assign({}, f, { state: ['todo', 'blocked', 'done'] })), 1);
+  assert.equal(W.filterCount(Object.assign({}, f, { state: ['todo'], lane: ['a', 'b'], label: ['x'], assignee: ['y'], text: ' z ', session: 'has', ready: true, older: true })), 8);
+  assert.equal(W.filterCount(Object.assign({}, f, { text: '   ', state: [] })), 0);
 });
 
 
@@ -416,4 +465,24 @@ test('an item needs the owner first, then it is blocked or in review', () => {
   assert.deepStrictEqual(got(item('A2', { state: 'blocked' })), ['Blocked', 2, 'warn']);
   assert.deepStrictEqual(got(item('A3', { state: 'in_review' })), ['In review', 3, 'info']);
   assert.strictEqual(got(item('A4', { state: 'todo' })), null);
+});
+
+test('Hide done is the state filter without done: one choice, never out of step', () => {
+  const f = W.loadPrefs(null);
+  const all = W.STATES.map((s) => s[0]);
+  assert.equal(W.hidesDone(f), false, 'no choice shows done');
+  const hidden = W.hideDoneStates(f, true);
+  assert.deepEqual(hidden, all.filter((s) => s !== 'done' && s !== 'canceled'), 'checked with no choice: every open state, canceled left out');
+  assert.ok(!W.columns([], { ...f, state: hidden }, NOW).some((c) => c.state === 'canceled'), 'Canceled stays hidden under Hide done');
+  assert.deepEqual(W.hideDoneStates({ state: ['todo', 'canceled', 'done'] }, true), ['todo', 'canceled'], 'a ticked Canceled stays');
+  assert.deepEqual(W.hideDoneStates({ state: all.filter((s) => s !== 'done') }, false), all, 'with Canceled ticked, clearing keeps the explicit choice');
+  assert.equal(W.hidesDone({ state: hidden }), true);
+  assert.deepEqual(W.hideDoneStates({ state: hidden }, false), [], 'cleared again: every state is no choice');
+  assert.deepEqual(W.hideDoneStates({ state: ['blocked', 'done'] }, true), ['blocked']);
+  assert.deepEqual(W.hideDoneStates({ state: ['blocked'] }, false), ['blocked', 'done']);
+  assert.equal(W.hidesDone({ state: ['blocked', 'done'] }), false, 'ticking Done in the checklist clears Hide done');
+  assert.equal(W.hidesDone({ state: ['blocked'] }), true, 'a choice without done hides done');
+  const items = [item('a', { state: 'done', closed_at: NOW - DAY }), item('b', { state: 'todo' }), item('c', { state: 'canceled' })];
+  assert.deepEqual(W.filterItems(items, { ...f, state: hidden }, NOW).map((x) => x.id), ['b']);
+  assert.equal(W.filterCount({ ...f, state: hidden }), 1, 'Hide done is the state filter, counted once');
 });
