@@ -52,8 +52,8 @@ type options struct {
 	requestWait time.Duration
 	// paneKeepalive is the silence after which the pane stream writes a comment (15 seconds).
 	paneKeepalive time.Duration
-	// commandQuiet and commandLimit time CheckCommand: how long a screen stays the same before it is read (a second),
-	// and the longest it waits for that (five seconds).
+	// commandQuiet and commandLimit time ReadCommandScreen: how long what a screen says stays the same before it is
+	// decided on (a second), and the longest it waits for that (five seconds).
 	commandQuiet, commandLimit time.Duration
 }
 
@@ -77,7 +77,7 @@ func WithRequestWait(d time.Duration) Option { return func(o *options) { o.reque
 // WithPaneKeepalive sets the silence after which the pane stream writes a comment.
 func WithPaneKeepalive(d time.Duration) Option { return func(o *options) { o.paneKeepalive = d } }
 
-// WithCommandCheck sets how long CheckCommand waits for a screen that stays the same, and at most.
+// WithCommandCheck sets how long ReadCommandScreen waits for a screen that says the same, and at most.
 func WithCommandCheck(quiet, limit time.Duration) Option {
 	return func(o *options) { o.commandQuiet, o.commandLimit = quiet, limit }
 }

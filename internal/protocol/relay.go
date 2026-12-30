@@ -19,6 +19,7 @@ const (
 	FrameLane             = "lane"
 	FrameInput            = "input"
 	FrameScrollback       = "scrollback"
+	FrameCommandEnter     = "command_enter"
 	FrameScrollbackResult = "scrollback_result"
 	FrameAck              = "ack"
 	FrameError            = "error"
@@ -224,6 +225,38 @@ func (s Scrollback) Validate() error {
 	return nil
 }
 
+// CommandEnter asks atcd for one guarded Enter on a command left unsent in a pane (terminal.md, "Slash command
+// input"): atcd presses it only if the relay's session is in Generation and its screen still shows exactly Text, unsent,
+// above an idle prompt, and then confirms the submission as after a command's own Enter. Only an atcd that names
+// FeatureCommandEnter is sent one.
+type CommandEnter struct {
+	Type       string `json:"type"`
+	ReqID      string `json:"req_id"`
+	Generation int    `json:"generation"`
+	Text       string `json:"text"`
+}
+
+// NewCommandEnter returns a command_enter frame.
+func NewCommandEnter(reqID string, generation int, text string) CommandEnter {
+	return CommandEnter{Type: FrameCommandEnter, ReqID: reqID, Generation: generation, Text: text}
+}
+
+// FrameType implements Frame.
+func (CommandEnter) FrameType() string { return FrameCommandEnter }
+
+// Validate requires a request ID, a generation and one slash-command line within the pane API's limit.
+func (c CommandEnter) Validate() error {
+	switch {
+	case c.ReqID == "":
+		return errors.New("a command_enter names its req_id")
+	case c.Generation < 1:
+		return errors.New("a command_enter names the session's generation")
+	case !strings.HasPrefix(c.Text, "/") || len(c.Text) > MaxPaneText || strings.ContainsFunc(c.Text, unicode.IsControl):
+		return errors.New("a command_enter names one slash-command line")
+	}
+	return nil
+}
+
 // ScrollbackResult answers a scrollback request.
 type ScrollbackResult struct {
 	Type  string `json:"type"`
@@ -282,6 +315,10 @@ type ErrorFrame struct {
 // PaneCodeCommandNotTyped is the pane error frame of a command refused before its first keystroke: nothing of it
 // reached the pane, so it may be tried again. An older atcd sends command_input for it.
 const PaneCodeCommandNotTyped = "command_not_typed"
+
+// PaneCodeCommandNoEnter refuses a command_enter: the session moved to another generation, or its screen did not show
+// exactly the command, unsent, above an idle prompt. No key was sent.
+const PaneCodeCommandNoEnter = "command_no_enter"
 
 // NewErrorFrame returns an error frame.
 func NewErrorFrame(reqID, code, message string) ErrorFrame {
@@ -388,6 +425,8 @@ func DecodeConsoleFrame(data []byte) (Frame, error) {
 		return decodeInto[Input](data)
 	case FrameScrollback:
 		return decodeInto[Scrollback](data)
+	case FrameCommandEnter:
+		return decodeInto[CommandEnter](data)
 	case FrameRefresh:
 		return decodeInto[Refresh](data)
 	case FrameItem:

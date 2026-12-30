@@ -63,7 +63,16 @@ func StopSupervisor(m *Module) { m.loopCancel(); <-m.loopDone }
 
 // DispatchSelfCommands tests dispatch outcomes with an observed queue snapshot.
 func DispatchSelfCommands(ctx context.Context, m *Module, rows []store.SelfCommand, typeCommand func(context.Context, string, protocol.PaneInput, bool) error) {
-	m.dispatchSelfCommands(ctx, rows, typeCommand, func(context.Context, string, string) (terminal.CommandScreen, error) {
-		return terminal.CommandScreenUnknown, nil
-	})
+	m.dispatchSelfCommands(ctx, rows, typeCommand, unknownScreen{})
+}
+
+// unknownScreen reads every screen as one that says nothing certain, and refuses every Enter.
+type unknownScreen struct{}
+
+func (unknownScreen) ReadCommandScreen(context.Context, string, int, string) (terminal.CommandScreen, error) {
+	return terminal.CommandScreenUnknown, nil
+}
+
+func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
+	return terminal.ErrCommandNotEntered
 }

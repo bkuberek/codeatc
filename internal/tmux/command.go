@@ -117,6 +117,12 @@ func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 	if commandRunning(screen) || commandHistorySearch(screen) {
 		return commandDraft{}, false
 	}
+	return commandReadRows(screen, framed)
+}
+
+// commandReadRows reads the lowest composer of a screen, whatever its footer says: commandReadComposer for a screen
+// known to be neither a running turn nor history search, and CommandRunningEmpty for a running turn.
+func commandReadRows(screen string, framed bool) (commandDraft, bool) {
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		// A scrolled composer hides part of its input, and any prompt above it is
@@ -464,6 +470,50 @@ func CommandAwaitsEnter(screen, text string) bool {
 		return codexPopupConfirms(screen, name)
 	}
 	return commandIdleFooter(screen)
+}
+
+// CommandRunningEmpty says a screen shows a running turn (compaction included) above a composer that reads empty. A
+// running turn with anything in its composer, or one whose composer cannot be read, says no: a command still in the
+// input while another turn runs was not submitted.
+func CommandRunningEmpty(screen string) bool {
+	if !commandRunning(screen) || commandHistorySearch(screen) {
+		return false
+	}
+	draft, ok := commandReadRows(screen, false)
+	return ok && draft.text == ""
+}
+
+// ErrCommandNoEnter refuses a guarded Enter (EnterCommand): the screen did not show exactly the command, unsent,
+// above an idle prompt, in two captures in a row, so no key was sent.
+var ErrCommandNoEnter = errors.New("the input does not hold exactly the command above an idle prompt: no key was sent")
+
+// EnterCommand presses Enter on a command left unsent in the input, only while the screen still shows it: it
+// captures the pane twice, 50 milliseconds apart, and needs both captures to be the same and to hold exactly the
+// command in a recognized composer above an idle footer (CommandAwaitsEnter). It then sends one Enter and observes
+// the screen read-only, as SendCommand does after its own: nil once a running turn or an empty prompt shows,
+// ErrCommandSubmit otherwise. Anything short of that sends no key and answers ErrCommandNoEnter.
+func EnterCommand(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, text string) error {
+	if !utf8.ValidString(text) || !strings.HasPrefix(text, "/") || strings.ContainsFunc(text, unicode.IsControl) {
+		return errors.New("a command must be one slash-command line")
+	}
+	first, err := screen(ctx)
+	if err != nil {
+		return errors.Join(ErrCommandNoEnter, err)
+	}
+	if !CommandAwaitsEnter(first, text) {
+		return ErrCommandNoEnter
+	}
+	if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+		return errors.Join(ErrCommandNoEnter, err)
+	}
+	second, err := screen(ctx)
+	if err != nil {
+		return errors.Join(ErrCommandNoEnter, err)
+	}
+	if second != first || !CommandAwaitsEnter(second, text) {
+		return ErrCommandNoEnter
+	}
+	return submitCommand(ctx, screen, keys)
 }
 
 // A working turn must never receive Escape: it would cancel the agent's work.
