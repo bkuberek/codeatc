@@ -650,3 +650,48 @@ func (e *ApprovalRequested) UnmarshalJSON(data []byte) error {
 type MachineWorktreeRootChanged struct {
 	WorktreeRoot *string `json:"worktree_root"`
 }
+
+// The dialogs a launch can stop at before its first prompt (terminal.md, "First-run dialogs"), and why atcd left one
+// for the owner or the coordinator to answer.
+const (
+	DialogTrust  = "trust"
+	DialogTheme  = "theme"
+	DialogLogin  = "login"
+	DialogAPIKey = "api_key"
+
+	// DialogTrustOff: the project's "Trust the project's own worktrees automatically" is off, or the console that
+	// sent the launch does not know it.
+	DialogTrustOff = "trust_off"
+	// DialogOutsideProject: the dialog names a directory other than the launch's own worktree or checkout.
+	DialogOutsideProject = "outside_project"
+	// DialogUnanswered: atcd answered the trust dialog and it stayed.
+	DialogUnanswered = "unanswered"
+	// DialogNotAnswered: atcd never answers this dialog (theme, login, API key).
+	DialogNotAnswered = "not_answered"
+)
+
+// DialogWaiting (session.dialog_waiting) says a launch stopped at a dialog before its first prompt that atcd did not
+// answer, once per launch: the console tells the owner and the coordinator that launched it.
+type DialogWaiting struct {
+	LaunchID   string `json:"launch_id"`
+	Generation int    `json:"generation"`
+	Dialog     string `json:"dialog"`
+	Cause      string `json:"cause"`
+}
+
+// Validate requires the launch, its generation, and a known dialog and cause.
+func (p DialogWaiting) Validate() error {
+	switch {
+	case !ValidULID(p.LaunchID):
+		return errors.New("launch_id is a ULID")
+	case p.Generation < 1:
+		return errors.New("generation is at least 1")
+	case !oneOf(p.Dialog, DialogTrust, DialogTheme, DialogLogin, DialogAPIKey):
+		return errors.New("dialog is trust, theme, login or api_key")
+	case !oneOf(p.Cause, DialogTrustOff, DialogOutsideProject, DialogUnanswered, DialogNotAnswered):
+		return errors.New("cause is trust_off, outside_project, unanswered or not_answered")
+	case (p.Dialog == DialogTrust) == (p.Cause == DialogNotAnswered):
+		return errors.New("not_answered is the cause of a dialog other than trust, and only of one")
+	}
+	return nil
+}

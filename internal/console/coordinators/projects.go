@@ -66,6 +66,8 @@ type ProjectView struct {
 	ArchivedAt                  *int64             `json:"archived_at"`
 	// CoordinatorRestartResume makes the console's restarts of the coordinator resume its conversation.
 	CoordinatorRestartResume bool `json:"coordinator_restart_resume"`
+	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
+	TrustOwnWorktrees bool `json:"trust_own_worktrees"`
 
 	// failedLane is the coordinator lane whose launch failure the view still has to read, and failedMachine its
 	// machine.
@@ -237,6 +239,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		AllowedMachines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 		ClaudePermissionMode: p.ClaudePermissionMode, CodexPermissionMode: p.CodexPermissionMode, Color: p.Color,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt, CoordinatorRestartResume: p.CoordinatorRestartResume,
+		TrustOwnWorktrees: p.TrustOwnWorktrees,
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -423,6 +426,8 @@ type projectInput struct {
 	Color                       *string            `json:"color"`
 	// CoordinatorRestartResume is "Resume the coordinator's conversation when the console restarts it".
 	CoordinatorRestartResume *bool `json:"coordinator_restart_resume"`
+	// TrustOwnWorktrees is "Trust the project's own worktrees automatically".
+	TrustOwnWorktrees *bool `json:"trust_own_worktrees"`
 }
 
 // clearable are the settings that null clears, as an empty string does.
@@ -767,7 +772,8 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		CoordinatorPrompt: trimmed(in.CoordinatorPrompt), WorkerPrompt: trimmed(in.WorkerPrompt),
 		SubscriptionCeilingPct: in.SubscriptionCeilingPct, ClaudePermissionMode: in.ClaudePermissionMode,
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,
-		TrackerConfig: in.TrackerConfig,
+		TrustOwnWorktrees: in.TrustOwnWorktrees,
+		TrackerConfig:     in.TrackerConfig,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
 		return err

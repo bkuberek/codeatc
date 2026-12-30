@@ -115,6 +115,7 @@ CREATE TABLE projects (
   coordinator_lane_id      TEXT,                     -- current coordinator session, if any
   coordinator_adopted      BOOLEAN NOT NULL DEFAULT false, -- true: the owner adopted it; false: the console launched it
   coordinator_restart_resume BOOLEAN NOT NULL DEFAULT false, -- migration 0014; the console's restart resumes the coordinator's conversation
+  trust_own_worktrees      BOOLEAN NOT NULL DEFAULT true, -- migration 0049; atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts
   max_workers              INT     NOT NULL DEFAULT 3 CHECK (max_workers BETWEEN 0 AND 20),
   launches_per_hour        INTEGER NOT NULL DEFAULT 12 CHECK (launches_per_hour >= 0), -- 0: no limit
   allowed_machine_ids      TEXT[]  NOT NULL DEFAULT '{}',
@@ -180,6 +181,8 @@ Because desired state's registry holds the resolved paths, a change of anything 
 Before release P6, step 1 fell through to step 4 directly. No machine switches paths silently: migration 0041 gives every pair of a machine and a repository that was used, and has no row, a row with the path it resolved to then, the URL's default below the machine's home (below). A machine with a row keeps it, and a pair never used, like any new machine, follows the coordinator's layout.
 
 `coordinator_restart_resume` makes the console's automatic restart of a coordinator it launched resume the last conversation, with a fresh start when that is impossible or the conversation is full ([coordinators.md](./coordinators.md#how-the-console-applies-this)); the owner changes it with `PATCH /v1/projects/{project}`.
+
+`trust_own_worktrees` (migration 0049, on by default for new and existing projects) is "Trust the project's own worktrees automatically" in Settings → Workers: each launch carries it to `atcd` as `trust_own_dirs`, and `atcd` then answers Claude Code's trust dialog when it names exactly the launch's own worktree or checkout ([terminal.md](./terminal.md#first-run-dialogs)). The migration adds the column with its default on SQLite and Postgres, and rewrites no row.
 
 `coordinator_lane_id` names the project's coordinator session and `coordinator_adopted` how it came to be one: false for a session the console launched as the coordinator, which it restarts when it ends, and true for a session the owner adopted, which it never restarts. Both are set and cleared together, by the coordinators feature only ([coordinators.md](./coordinators.md#how-the-console-applies-this)). The `coordinator_` provider, model and machine are the settings of a coordinator the owner starts from the console, and nothing else reads them.
 
@@ -1068,6 +1071,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.updated` (atcd; a row report: applied, not stored) | machine | session | One row in the [session discovery field list](./session-discovery.md#report-to-the-console) |
 | `session.ended` (atcd uploads it as a row report, which is applied and not stored; the console then writes this event as derived) | machine or system | session | Uploaded: the final row plus `end_reason`, `exit_code`, `signal`. Stored: `end_reason`, `exit_code`, `signal` only |
 | `session.process_exited` (atcd) | machine | session | `launch_id`, `generation` (the launch's), `cause` (`pane_dead`, `tmux_gone`), `exit_code`, `signal`, `screen_tail` (at most 4 KiB, redacted), `worktree` (`path`, `outcome` `removed` or `kept`, `reason`) ([terminal.md](./terminal.md#exit-reports)) |
+| `session.dialog_waiting` (atcd) | machine | session | `launch_id`, `generation` (the launch's), `dialog` (`trust`, `theme`, `login`, `api_key`), `cause` (`trust_off`, `outside_project`, `unanswered`, `not_answered`): a Claude Code launch stopped at a dialog before its first prompt that `atcd` did not answer, once per launch ([terminal.md](./terminal.md#first-run-dialogs)) |
 | `session.worktree_removed` (atcd) | machine | session | `path`, `branch_deleted` |
 | `session.worktree_kept` (atcd) | machine | session | `path`, `reason` (`uncommitted`, `unpushed`, `in_use`, `remove_failed`), `detail` |
 | `message.changed` | any | message | the whole message row except `body` and `reply` |

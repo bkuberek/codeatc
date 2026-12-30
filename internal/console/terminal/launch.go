@@ -415,6 +415,8 @@ func (m *Module) itemFor(ctx context.Context, req LaunchRequest, laneID string, 
 		RequestedAt: m.routes.Store().Now().UnixMilli(), AddDirs: req.AddDirs, CodexConfig: req.CodexConfig,
 		Folder: folders.folder, Folders: folders.folders,
 	}
+	// An older atcd ignores the field, and a newer one takes it absent as off (worker-protocol.md, "Desired state").
+	item.TrustOwnDirs = project.TrustOwnWorktrees
 	// A Beads project's launch gets BEADS_ACTOR (terminal.md, "Environment"); atcd reads the field from release A5.
 	if project.TrackerKind == protocol.TrackerBeads || protocol.APITracker(project.TrackerKind) {
 		item.TrackerKind = project.TrackerKind

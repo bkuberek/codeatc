@@ -148,6 +148,10 @@ type LaunchItem struct {
 	// "Launches"); atcd applies them from release A6 (the folders feature).
 	Folder  *FolderRef  `json:"folder,omitempty"`
 	Folders []FolderRef `json:"folders,omitempty"`
+	// TrustOwnDirs is the project's "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs"):
+	// atcd answers Claude Code's trust dialog for the launch's own worktree or checkout. Absent, from a console that
+	// does not know the setting, it is off.
+	TrustOwnDirs bool `json:"trust_own_dirs,omitempty"`
 }
 
 // Issue returns the issue of a validated item, including launches stored before 0011.

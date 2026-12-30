@@ -773,6 +773,18 @@
     };
   }
 
+  // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
+  function trustOwnField(p) {
+    var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
+    return {
+      name: 'trust_own_worktrees', label: '', type: 'custom',
+      node: h('div', { class: 'field check' }, box, h('label', { for: 'trust-own-worktrees', text: 'Trust the project’s own worktrees automatically' }),
+        h('span', { class: 'help', text: 'Claude Code asks whether to trust a folder it has not opened. atcd answers yes only for the worktree or checkout it made or registered for the launch. Off: the session waits on the dialog, and you and the coordinator are told.' })),
+      get: function () { return box.checked; },
+      update: function (patch) { if (box.checked !== !!p.trust_own_worktrees) patch.trust_own_worktrees = box.checked; },
+    };
+  }
+
   function reviewPolicyField(p) {
     return { name: 'review_policy', label: 'Review before merging', type: 'select', value: p.review_policy || 'other_provider',
       options: [['reviewer_role', "The project's reviewer role"], ['coordinator_chooses', 'Coordinator chooses'], ['other_provider', 'The other provider']],
@@ -825,6 +837,7 @@
       { name: 'worker_prompt', label: 'Worker prompt', type: 'textarea', rows: 6, value: p.worker_prompt || '',
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
+      trustOwnField(p),
       colorField(p),
     ]);
     return fields;
@@ -856,7 +869,7 @@
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
-      ['workers', 'Workers', 'Set shared worker instructions and provider permission modes.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode']],
+      ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
