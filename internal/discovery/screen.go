@@ -29,7 +29,9 @@ type screenObservation struct {
 	pane       string
 	idle       bool
 	dialog     bool
-	// firstRun says the dialog is one Claude Code shows before its first prompt (terminal.md, "First-run dialogs").
+	// firstRun says the screen shows a dialog Claude Code shows before its first prompt (terminal.md, "First-run
+	// dialogs"), recognized or not (tmux.StartDialog). It counts only while the provider has said nothing: the same
+	// menu typed with /login in a running session, or quoted in a permission menu, is not one.
 	firstRun bool
 }
 
@@ -95,16 +97,16 @@ func (e *Engine) screenState(ctx context.Context, r *record, s merge.Session) me
 			o.idle, o.dialog, o.firstRun, o.idleSince = false, false, false, time.Time{}
 			return s.State
 		}
-		_, o.firstRun = tmux.ReadFirstRun(view)
-		o.dialog = o.firstRun || permissionDialog(view)
-		o.idle = !o.dialog && idleScreen(view)
+		o.firstRun = tmux.StartDialog(view)
+		o.dialog = !o.firstRun && permissionDialog(view)
+		o.idle = !o.dialog && !o.firstRun && idleScreen(view)
 		if !o.idle {
 			o.idleSince = time.Time{}
 		} else if o.idleSince.IsZero() {
 			o.idleSince, o.activity = e.now, r.activity
 		}
 	}
-	if o.firstRun {
+	if o.firstRun && !s.State.Decided() {
 		return merge.Derived{State: protocol.StateWaitingForInput, Reason: protocol.StateReasonAwaitingDialog, Source: protocol.SourceProcess, At: o.readAt}
 	}
 	if o.dialog {

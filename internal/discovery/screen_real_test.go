@@ -189,6 +189,8 @@ func TestRealTmuxFirstRunDialogWaits(t *testing.T) {
 		{"theme", "Choose the text style"},
 		{"login", "Select login method:"},
 		{"apikey", "Do you want to use this API key?"},
+		{"adddir", "Adding a new directory:"},
+		{"mcp", "New MCP server found in this project"},
 	} {
 		raw, err := os.ReadFile(filepath.Join("..", "tmux", "testdata", "first-run", "claude-2.1.353-"+c.capture+".ansi"))
 		if err != nil {

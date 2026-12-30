@@ -658,6 +658,8 @@ const (
 	DialogTheme  = "theme"
 	DialogLogin  = "login"
 	DialogAPIKey = "api_key"
+	// DialogUnknown is a dialog atcd does not read: Claude Code's prompt never showed by the end of the watch.
+	DialogUnknown = "unknown"
 
 	// DialogTrustOff: the project's "Trust the project's own worktrees automatically" is off, or the console that
 	// sent the launch does not know it.
@@ -668,6 +670,8 @@ const (
 	DialogUnanswered = "unanswered"
 	// DialogNotAnswered: atcd never answers this dialog (theme, login, API key).
 	DialogNotAnswered = "not_answered"
+	// DialogNotRecognized: atcd does not know the dialog, and never answers it.
+	DialogNotRecognized = "not_recognized"
 )
 
 // DialogWaiting (session.dialog_waiting) says a launch stopped at a dialog before its first prompt that atcd did not
@@ -686,11 +690,13 @@ func (p DialogWaiting) Validate() error {
 		return errors.New("launch_id is a ULID")
 	case p.Generation < 1:
 		return errors.New("generation is at least 1")
-	case !oneOf(p.Dialog, DialogTrust, DialogTheme, DialogLogin, DialogAPIKey):
-		return errors.New("dialog is trust, theme, login or api_key")
-	case !oneOf(p.Cause, DialogTrustOff, DialogOutsideProject, DialogUnanswered, DialogNotAnswered):
-		return errors.New("cause is trust_off, outside_project, unanswered or not_answered")
-	case (p.Dialog == DialogTrust) == (p.Cause == DialogNotAnswered):
+	case !oneOf(p.Dialog, DialogTrust, DialogTheme, DialogLogin, DialogAPIKey, DialogUnknown):
+		return errors.New("dialog is trust, theme, login, api_key or unknown")
+	case !oneOf(p.Cause, DialogTrustOff, DialogOutsideProject, DialogUnanswered, DialogNotAnswered, DialogNotRecognized):
+		return errors.New("cause is trust_off, outside_project, unanswered, not_answered or not_recognized")
+	case (p.Dialog == DialogUnknown) != (p.Cause == DialogNotRecognized):
+		return errors.New("not_recognized is the cause of an unknown dialog, and only of one")
+	case p.Dialog != DialogUnknown && (p.Dialog == DialogTrust) == (p.Cause == DialogNotAnswered):
 		return errors.New("not_answered is the cause of a dialog other than trust, and only of one")
 	}
 	return nil

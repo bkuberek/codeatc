@@ -30,20 +30,26 @@ func claudePromptShown(screen string) bool {
 // launch carries the project's "Trust the project's own worktrees automatically" and the dialog names exactly the
 // launch's own worktree or checkout, atcd answers it: Down, then, once a new capture shows the same dialog with "Yes"
 // selected, Enter. Any other first-run dialog, a trust dialog it may not answer, and one that stays after its answer
-// are reported once, as session.dialog_waiting, and left to the owner or the coordinator; the watch then ends.
+// are reported once, as session.dialog_waiting, and left to the owner or the coordinator; the watch then ends. A
+// launch whose prompt never showed by the deadline, with its pane still there, waits on a dialog atcd does not know
+// (added directories, an MCP server of the repository, a later Claude Code's new dialog): it is reported as unknown,
+// and no key is pressed.
 func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchItem, ws workspace, session string, deadline time.Time) {
 	quiet := h.cfg.Timing.ClaudeDialogQuiet
 	downs, enters := 0, 0
 	var promptSince, keyAt time.Time
-	lastKey := ""
+	var answered tmux.FirstRun // the dialog as it was when atcd last pressed Enter on it
+	lastKey, sawPrompt, atTrust := "", false, false
 	for now := h.cfg.Now(); now.Before(deadline); now = h.cfg.Now() {
 		screen, err := h.console.Capture(ctx, session)
 		if err != nil {
 			return // the pane is gone or unreadable: the start watch reports a process that died
 		}
 		d, ok := tmux.ReadFirstRun(screen)
+		atTrust = ok && d.Kind == tmux.DialogTrust
 		switch {
 		case !ok && claudePromptShown(screen):
+			sawPrompt = true
 			if promptSince.IsZero() {
 				promptSince = now
 			}
@@ -69,13 +75,16 @@ func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchIt
 			}
 			downs, keyAt, lastKey = downs+1, now, "Down"
 		case d.Yes && enters < claudeDialogTries:
+			if enters > 0 && !h.stillShows(ctx, session, answered) {
+				break // the screen moved on since this capture: read it again before any key
+			}
 			if err := h.console.Keys(ctx, session, "Enter"); err != nil {
 				h.cfg.Logger.Warn("the trust dialog of a Claude Code launch could not be answered", "lane", item.LaneID, "error", err)
 			}
 			if enters == 0 {
 				h.cfg.Logger.Info("answered Claude Code's trust dialog for the launch's own directory", "lane", item.LaneID, "dir", ws.dir)
 			}
-			enters, keyAt, lastKey = enters+1, now, "Enter"
+			enters, keyAt, lastKey, answered = enters+1, now, "Enter", d
 		default:
 			h.reportDialog(item, protocol.DialogTrust, protocol.DialogUnanswered)
 			return
@@ -84,6 +93,25 @@ func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchIt
 			return
 		}
 	}
+	switch {
+	case sawPrompt:
+	case atTrust:
+		h.reportDialog(item, protocol.DialogTrust, protocol.DialogUnanswered) // still at the trust dialog atcd answered
+	default:
+		h.reportDialog(item, protocol.DialogUnknown, protocol.DialogNotRecognized)
+	}
+}
+
+// stillShows says a fresh capture, taken after the settle since the last Enter, still shows the very dialog that Enter
+// was pressed on: the same title, paths and selection. Only then may atcd press Enter again, so a second Enter never
+// lands on the screen that follows a slow redraw.
+func (h *Handler) stillShows(ctx context.Context, session string, answered tmux.FirstRun) bool {
+	screen, err := h.console.Capture(ctx, session)
+	if err != nil {
+		return false
+	}
+	d, ok := tmux.ReadFirstRun(screen)
+	return ok && d == answered
 }
 
 // reportDialog reports a first-run dialog that atcd leaves to the owner or the coordinator.

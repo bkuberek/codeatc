@@ -40,6 +40,10 @@ const (
 	// fakeTrustRepoEnv the repository it names above it, as Claude Code does for a worktree ("Trust this repository?").
 	fakeTrustPathEnv = "ATC_FAKE_TRUST_PATH"
 	fakeTrustRepoEnv = "ATC_FAKE_TRUST_REPO"
+	// fakeTrustStuckEnv, when set, makes Enter on "Yes" leave the trust dialog as it is, and fakeKeysEnv names a file
+	// the fake appends each key it reads to, one name a line, in "trust" and "adddir" modes.
+	fakeTrustStuckEnv = "ATC_FAKE_TRUST_STUCK"
+	fakeKeysEnv       = "ATC_FAKE_KEYS"
 )
 
 // fakeRecord is what a fake CLI writes of its start.
@@ -136,6 +140,13 @@ func fakeCLI(name string, args []string) int {
 		if !awaitTrust(path, os.Getenv(fakeTrustRepoEnv)) {
 			return 1
 		}
+	}
+	if mode == "adddir" && name == "claude" {
+		// Claude Code 2.1.353's "Adding a new directory" dialog, which atcd does not read: it reads keys for good.
+		fmt.Print("\033[2J\033[H" + strings.Repeat("─", 60) + "\r\n Adding a new directory:\r\n\r\n " + cwd +
+			"\r\n\r\n This session hasn't worked here before. Is this a directory you created or one you trust?\r\n\r\n" +
+			" ❯ No, start without it\r\n   Yes, add it\r\n\r\n enter to confirm · esc to exit\r\n")
+		readKeys(func(string) bool { return true })
 	}
 	if mode == "theme" && name == "claude" {
 		fmt.Print("\033[2J\033[H Choose the text style that looks best with your terminal\r\n\r\n ❯ Dark mode\r\n   Light mode\r\n\r\n ↑/↓ to navigate · enter to continue\r\n")
@@ -242,19 +253,11 @@ const FakeThread = "0198a2b4-7c3d-7e5f-9a1b-2c3d4e5f6a7b"
 // one at a time, as the TUI does: Down and Up move the selection, and Enter confirms it. It returns whether the
 // answer was "Yes"; Escape and "No, exit" are no.
 func awaitTrust(path, repo string) bool {
-	stty := exec.Command("stty", "-icanon", "-echo", "min", "1")
-	stty.Stdin = os.Stdin
-	_ = stty.Run()
-	defer func() {
-		restore := exec.Command("stty", "icanon", "echo")
-		restore.Stdin = os.Stdin
-		_ = restore.Run()
-	}()
 	what, paths := "folder", " "+path+"\r\n"
 	if repo != "" {
 		what, paths = "repository", " "+repo+"\r\n Opened from "+path+"\r\n"
 	}
-	yes := false
+	yes, stuck := false, os.Getenv(fakeTrustStuckEnv) != ""
 	draw := func() {
 		no, ok := " ❯ No, exit", "   Yes, I trust this "+what
 		if yes {
@@ -265,23 +268,58 @@ func awaitTrust(path, repo string) bool {
 			no + "\r\n" + ok + "\r\n\r\n enter to confirm · esc to cancel\r\n")
 	}
 	draw()
+	answer := false
+	readKeys(func(in string) bool {
+		switch in {
+		case "Down":
+			yes = true
+		case "Up":
+			yes = false
+		case "Enter":
+			if stuck && yes {
+				break
+			}
+			fmt.Print("\033[2J\033[H")
+			answer = yes
+			return false
+		case "Escape":
+			return false
+		}
+		draw()
+		return true
+	})
+	return answer
+}
+
+// readKeys reads keys one at a time, as Claude Code's TUI does, records each in the file fakeKeysEnv names, and hands
+// it to next, until next returns false or the input ends.
+func readKeys(next func(key string) bool) {
+	stty := exec.Command("stty", "-icanon", "-echo", "min", "1")
+	stty.Stdin = os.Stdin
+	_ = stty.Run()
+	defer func() {
+		restore := exec.Command("stty", "icanon", "echo")
+		restore.Stdin = os.Stdin
+		_ = restore.Run()
+	}()
 	key := make([]byte, 8)
 	for {
 		n, err := os.Stdin.Read(key)
 		if err != nil {
-			return false
+			return
 		}
-		switch in := string(key[:n]); in {
-		case "\x1b[B", "\x1bOB":
-			yes = true
-		case "\x1b[A", "\x1bOA":
-			yes = false
-		case "\r", "\n":
-			fmt.Print("\033[2J\033[H")
-			return yes
-		case "\x1b":
-			return false
+		name := map[string]string{"\x1b[B": "Down", "\x1bOB": "Down", "\x1b[A": "Up", "\x1bOA": "Up", "\r": "Enter", "\n": "Enter", "\x1b": "Escape"}[string(key[:n])]
+		if name == "" {
+			name = fmt.Sprintf("%q", key[:n])
 		}
-		draw()
+		if path := os.Getenv(fakeKeysEnv); path != "" {
+			if f, err := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600); err == nil {
+				_, _ = fmt.Fprintln(f, name)
+				_ = f.Close()
+			}
+		}
+		if !next(name) {
+			return
+		}
 	}
 }

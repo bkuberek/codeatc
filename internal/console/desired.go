@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -156,11 +157,14 @@ func (c *Console) desiredProjects(ctx context.Context, m store.Machine) ([]proto
 // desiredLaunches is the launch items of the machine's pending launches. The item is stored in the session when
 // the launch is accepted; the identity and the expiry are the session's own, so a stored item cannot disagree
 // with its row. An item that no longer validates is left out and logged, and the rest of the snapshot stands.
+// trust_own_dirs is the project's setting as it is now, not as it was when the launch was accepted, so a launch that
+// waits in the queue or for approval follows the owner turning it off (terminal.md, "First-run dialogs").
 func (c *Console) desiredLaunches(ctx context.Context, m store.Machine) ([]protocol.LaunchItem, error) {
 	pending, err := c.st.DesiredLaunches(ctx, m.ID)
 	if err != nil {
 		return nil, err
 	}
+	trust := map[string]bool{}
 	items := make([]protocol.LaunchItem, 0, len(pending))
 	for _, s := range pending {
 		var item protocol.LaunchItem
@@ -186,9 +190,29 @@ func (c *Console) desiredLaunches(ctx context.Context, m store.Machine) ([]proto
 		}
 		item.IssueRef = item.Issue()
 		item.BeadsIssue = item.IssueRef
+		if item.TrustOwnDirs, err = c.trustsOwnDirs(ctx, item.Project.ID, trust); err != nil {
+			return nil, err
+		}
 		items = append(items, item)
 	}
 	return items, nil
+}
+
+// trustsOwnDirs is a project's "Trust the project's own worktrees automatically", read once per snapshot. A project that
+// is gone trusts nothing.
+func (c *Console) trustsOwnDirs(ctx context.Context, projectID string, seen map[string]bool) (bool, error) {
+	if trust, ok := seen[projectID]; ok {
+		return trust, nil
+	}
+	p, err := c.st.GetProject(ctx, projectID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+	case err != nil:
+		return false, err
+	default:
+		seen[projectID] = p.TrustOwnWorktrees
+	}
+	return seen[projectID], nil
 }
 
 // machineFeatures is what the machine's current atcd named at session open, which the console keeps in the

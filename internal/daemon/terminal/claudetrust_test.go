@@ -1,6 +1,8 @@
 package terminal_test
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -11,14 +13,30 @@ import (
 
 // The variables that steer a fake Claude Code in "trust" mode (testdata/fakecli).
 const (
-	fakeTrustPathEnv = "ATC_FAKE_TRUST_PATH"
-	fakeTrustRepoEnv = "ATC_FAKE_TRUST_REPO"
+	fakeTrustPathEnv  = "ATC_FAKE_TRUST_PATH"
+	fakeTrustRepoEnv  = "ATC_FAKE_TRUST_REPO"
+	fakeTrustStuckEnv = "ATC_FAKE_TRUST_STUCK"
+	fakeKeysEnv       = "ATC_FAKE_KEYS"
 )
 
-func trustRig(t *testing.T) *rig {
+func trustRig(t *testing.T) *rig { return trustRigWaiting(t, 20*time.Second) }
+
+func trustRigWaiting(t *testing.T, wait time.Duration) *rig {
 	return newRig(t, func(o *rigOptions) {
-		o.timing.ClaudeDialogWait, o.timing.ClaudeDialogQuiet = 20*time.Second, time.Second
+		o.timing.ClaudeDialogWait, o.timing.ClaudeDialogQuiet = wait, time.Second
 	})
+}
+
+// keysRead is what a fake Claude Code read, one key a line, once it has read n keys.
+func keysRead(t *testing.T, path string, n int) []string {
+	t.Helper()
+	var keys []string
+	waitFor(t, fmt.Sprintf("%d keys read", n), func() bool {
+		raw, _ := os.ReadFile(path)
+		keys = strings.Fields(string(raw))
+		return len(keys) >= n
+	})
+	return keys
 }
 
 // A Claude Code worker in a worktree atcd made stops at "Trust this repository?", which names the project's checkout
@@ -93,5 +111,51 @@ func TestAClaudeLaunchReportsADialogItLeaves(t *testing.T) {
 				t.Error("a key reached the dialog")
 			}
 		})
+	}
+}
+
+// A trust dialog of the launch's own worktree that stays after Enter gets Down once and Enter at most three times,
+// each Enter after the first only once a fresh capture shows the very same dialog, and is then reported unanswered.
+func TestAClaudeLaunchReportsATrustDialogThatStays(t *testing.T) {
+	r := trustRig(t)
+	rp := r.newRepo("example")
+	keys := filepath.Join(t.TempDir(), "keys")
+	r.writeEnv(map[string]string{fakeModeEnv: "trust", fakeTrustRepoEnv: rp.checkout, fakeTrustStuckEnv: "1", fakeKeysEnv: keys})
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { r.worktreeOf(l, "x19-trust"); l.TrustOwnDirs = true })
+	r.applyLaunch(item)
+	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+	got := decode[protocol.DialogWaiting](t, r.waitEvent(protocol.EventSessionDialogWaiting, 1))
+	want := protocol.DialogWaiting{LaunchID: item.LaunchID, Generation: item.Generation, Dialog: protocol.DialogTrust, Cause: protocol.DialogUnanswered}
+	if got != want {
+		t.Fatalf("dialog_waiting = %+v, want %+v", got, want)
+	}
+	if read := keysRead(t, keys, 4); strings.Join(read, " ") != "Down Enter Enter Enter" {
+		t.Fatalf("the dialog read %q, want Down and three Enters", read)
+	}
+	if !r.screenHas(session(item.LaneID), "❯ Yes, I trust this repository") {
+		t.Error("the dialog is not where atcd left it")
+	}
+}
+
+// A launch that stops at a dialog atcd does not know, such as "Adding a new directory" for its added directories,
+// gets no key and is reported as unknown when the watch ends with Claude Code's prompt never shown.
+func TestAClaudeLaunchReportsADialogItDoesNotKnow(t *testing.T) {
+	r := trustRigWaiting(t, 3*time.Second)
+	rp := r.newRepo("example")
+	keys := filepath.Join(t.TempDir(), "keys")
+	r.writeEnv(map[string]string{fakeModeEnv: "adddir", fakeKeysEnv: keys})
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { r.worktreeOf(l, "x19-adddir"); l.TrustOwnDirs = true })
+	r.applyLaunch(item)
+	r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+	got := decode[protocol.DialogWaiting](t, r.waitEvent(protocol.EventSessionDialogWaiting, 1))
+	want := protocol.DialogWaiting{LaunchID: item.LaunchID, Generation: item.Generation, Dialog: protocol.DialogUnknown, Cause: protocol.DialogNotRecognized}
+	if got != want {
+		t.Fatalf("dialog_waiting = %+v, want %+v", got, want)
+	}
+	if !r.screenHas(session(item.LaneID), "❯ No, start without it") {
+		t.Error("the dialog is not where Claude Code drew it")
+	}
+	if raw, err := os.ReadFile(keys); err == nil || len(raw) != 0 {
+		t.Errorf("keys reached the dialog: %q", raw)
 	}
 }

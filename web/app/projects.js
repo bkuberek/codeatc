@@ -779,7 +779,7 @@
     return {
       name: 'trust_own_worktrees', label: '', type: 'custom',
       node: h('div', { class: 'field check' }, box, h('label', { for: 'trust-own-worktrees', text: 'Trust the project’s own worktrees automatically' }),
-        h('span', { class: 'help', text: 'Claude Code asks whether to trust a folder it has not opened. atcd answers yes only for the worktree or checkout it made or registered for the launch. Off: the session waits on the dialog, and you and the coordinator are told.' })),
+        h('span', { class: 'help', text: 'Claude Code asks whether to trust a folder it has not opened. atcd answers yes only for the worktree or checkout it made or registered for the launch. Off: the session waits on the dialog until you answer it, and the coordinator is told to leave it to you.' })),
       get: function () { return box.checked; },
       update: function (patch) { if (box.checked !== !!p.trust_own_worktrees) patch.trust_own_worktrees = box.checked; },
     };

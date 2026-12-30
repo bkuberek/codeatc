@@ -53,7 +53,11 @@ var (
 	trustTitle  = regexp.MustCompile(`^Trust this (folder|repository)\?$`)
 	trustNo     = regexp.MustCompile(`^(❯ )?No, exit$`)
 	trustYes    = regexp.MustCompile(`^(❯ )?Yes, I trust this (folder|repository)$`)
-	loginChoice = regexp.MustCompile(`^(❯ )?[1-9]\. \S`)
+	loginChoice = regexp.MustCompile(`^(❯ )?([1-9])\. \S`)
+	// startFooter is the key hint under the dialogs of Claude Code's that take the whole screen before its prompt:
+	// the trust and API key dialogs end "esc to cancel", the added directory dialog "esc to exit", and the MCP
+	// server dialog "esc to reject".
+	startFooter = regexp.MustCompile(`^enter to confirm · esc to (cancel|exit|reject)$`)
 	// oscLink is an OSC 8 hyperlink mark, which Claude Code puts around its "Learn more" link.
 	oscLink = regexp.MustCompile(`\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)`)
 )
@@ -69,6 +73,8 @@ const (
 	trustNoteRows = 3
 	// firstRunRows bounds how far above the bottom the question of the other dialogs may stand.
 	firstRunRows = 20
+	// startMenuRows bounds how far above the footer of a dialog StartDialog does not know its choices may stand.
+	startMenuRows = 8
 )
 
 // ReadFirstRun recognizes a first-run dialog that is the active input: its last row is the last row with text on
@@ -98,7 +104,7 @@ func ReadFirstRun(screen string) (FirstRun, bool) {
 		}
 	case strings.HasPrefix(bottom, themeFooter) && above(rows, last, "Choose the text style that looks best with your terminal"):
 		return FirstRun{Kind: DialogTheme}, true
-	case loginChoice.MatchString(bottom) && above(rows, last, "Select login method:"):
+	case loginChoice.MatchString(bottom) && readLogin(rows, last):
 		return FirstRun{Kind: DialogLogin}, true
 	}
 	return FirstRun{}, false
@@ -151,6 +157,54 @@ func readTrust(rows []string, last int) (FirstRun, bool) {
 		named.WriteString(squeeze(strings.TrimPrefix(paths[j], "│")))
 	}
 	return FirstRun{Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, named: named.String()}, true
+}
+
+// readLogin reads the login menu whose last choice is row last, by its layout: choices numbered from 1 with no row
+// between them and exactly one selection marker, a blank row, and "Select login method:" directly above. A heading
+// quoted in a permission menu's command preview, above that menu's own choices, is not one.
+func readLogin(rows []string, last int) bool {
+	i := last
+	for i >= 0 && loginChoice.MatchString(strings.TrimSpace(rows[i])) {
+		i--
+	}
+	marks := 0
+	for j := i + 1; j <= last; j++ {
+		m := loginChoice.FindStringSubmatch(strings.TrimSpace(rows[j]))
+		if m[2] != string(rune('1'+j-i-1)) {
+			return false
+		}
+		if m[1] != "" {
+			marks++
+		}
+	}
+	return marks == 1 && i >= 1 && strings.TrimSpace(rows[i]) == "" && strings.TrimSpace(rows[i-1]) == "Select login method:"
+}
+
+// StartDialog says the screen holds a dialog of Claude Code's that stands in for its prompt, recognized or not: a
+// first-run dialog ReadFirstRun reads, or any menu with one selection marker over the footer those dialogs share,
+// "enter to confirm · esc to …", as the last row with text. Claude Code 2.1.353 shows two such dialogs that atcd
+// does not read, after trust: "Adding a new directory" for a launch's added directories and "New MCP server found in
+// this project" for a repository with .mcp.json. Only a session whose provider has not yet said anything is read this
+// way (session-discovery.md, "Visible prompt fallback").
+func StartDialog(screen string) bool {
+	if _, ok := ReadFirstRun(screen); ok {
+		return true
+	}
+	rows := strings.Split(commandANSI.ReplaceAllString(oscLink.ReplaceAllString(screen, ""), ""), "\n")
+	last := len(rows) - 1
+	for last >= 0 && strings.TrimSpace(rows[last]) == "" {
+		last--
+	}
+	if last < 1 || !startFooter.MatchString(strings.TrimSpace(rows[last])) {
+		return false
+	}
+	marks := 0
+	for i := last - 1; i >= 0 && i >= last-startMenuRows; i-- {
+		if strings.HasPrefix(strings.TrimSpace(rows[i]), "❯ ") {
+			marks++
+		}
+	}
+	return marks == 1
 }
 
 // above says a row within firstRunRows above row last reads text.
