@@ -133,3 +133,73 @@ func TestRealTmuxScreenStateFallback(t *testing.T) {
 		})
 	}
 }
+
+// A Claude Code process stopped at a first-run dialog has written no registry file yet: discovery reports it as
+// starting, and the dialog on its pane as waiting_for_input with awaiting_dialog until the dialog goes.
+func TestRealTmuxFirstRunDialogWaits(t *testing.T) {
+	env := newTmuxEnv(t)
+	home := t.TempDir()
+	agent := filepath.Join(env.base, "bin", protocol.ProviderClaude)
+	copyExecutable(t, agent)
+	env.tmux("labtest", "new-session", "-d", "-s", "example-worker", "-x", "200", "-y", "50", "env", "HOME="+home, fakeAgentEnv+"=screen-replay", agent)
+	pid, err := strconv.Atoi(env.output("labtest", "list-panes", "-a", "-F", "#{pane_pid}"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitScreen := func(fragment string) {
+		t.Helper()
+		deadline := time.NewTimer(15 * time.Second)
+		defer deadline.Stop()
+		tick := time.NewTicker(20 * time.Millisecond)
+		defer tick.Stop()
+		for !strings.Contains(env.output("labtest", "capture-pane", "-p", "-t", "example-worker"), fragment) {
+			select {
+			case <-deadline.C:
+				t.Fatalf("screen never showed %q", fragment)
+			case <-tick.C:
+			}
+		}
+	}
+	waitScreen("screen replay ready")
+	now := time.Now()
+	engine, err := discovery.New(discovery.Config{Home: home, TmuxTmpDir: env.base, UID: env.uid, Procs: scoped(pid), Clock: func() time.Time { return now }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(state, reason string) {
+		t.Helper()
+		everyEventIsUploadable(t, engine.Step(t.Context()))
+		rows := engine.Snapshot().Rows
+		if len(rows) != 1 || rows[0].State != state || rows[0].StateReason != reason {
+			t.Fatalf("rows=%+v, want %s (%s)", rows, state, reason)
+		}
+	}
+	show := func(name, view, fragment string) {
+		t.Helper()
+		path := filepath.Join(env.base, name+".txt")
+		mustWrite(t, path, view)
+		env.tmux("labtest", "send-keys", "-t", "example-worker", "-l", path)
+		env.tmux("labtest", "send-keys", "-t", "example-worker", "Enter")
+		waitScreen(fragment)
+		now = now.Add(6 * time.Second)
+	}
+	check(protocol.StateStarting, "")
+	for _, c := range []struct{ capture, fragment string }{
+		{"trust-worktree", "Trust this repository?"},
+		{"theme", "Choose the text style"},
+		{"login", "Select login method:"},
+		{"apikey", "Do you want to use this API key?"},
+		{"adddir", "Adding a new directory:"},
+		{"mcp", "New MCP server found in this project"},
+	} {
+		raw, err := os.ReadFile(filepath.Join("..", "tmux", "testdata", "first-run", "claude-2.1.353-"+c.capture+".ansi"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		show(c.capture, string(raw), c.fragment)
+		check(protocol.StateWaitingForInput, protocol.StateReasonAwaitingDialog)
+	}
+	// The dialog answered, the screen is Claude Code's prompt: the session is starting again until its registry.
+	show("idle", promptCapture(t, "claude-2.1.353-default-idle-empty.ansi"), "shift+tab to cycle")
+	check(protocol.StateStarting, "")
+}

@@ -45,6 +45,7 @@ const (
 	EventSessionWorktreeRemoved      = "session.worktree_removed"
 	EventSessionWorktreeKept         = "session.worktree_kept"
 	EventSessionProcessExited        = "session.process_exited"
+	EventSessionDialogWaiting        = "session.dialog_waiting"
 
 	EventMessageChanged        = "message.changed"
 	EventMessageReport         = "message.report"
@@ -153,6 +154,7 @@ var catalog = []EventInfo{
 	entry[WorktreeRemoved](EventSessionWorktreeRemoved, WriterFact, SubjectSession, ActorMachine),
 	entry[WorktreeKept](EventSessionWorktreeKept, WriterFact, SubjectSession, ActorMachine),
 	entry[ProcessExited](EventSessionProcessExited, WriterFact, SubjectSession, ActorMachine),
+	entry[DialogWaiting](EventSessionDialogWaiting, WriterFact, SubjectSession, ActorMachine),
 
 	entry[MessageChanged](EventMessageChanged, WriterConsole, SubjectMessage, ActorOwner, ActorMachine, ActorSession, ActorSystem),
 	entry[MessageReport](EventMessageReport, WriterFact, SubjectMessage, ActorMachine),

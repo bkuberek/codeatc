@@ -77,13 +77,15 @@ type Project struct {
 	// CoordinatorRestartResume makes the console's restart of a coordinator it launched resume the last
 	// conversation (migration 0014; coordinators.md, "How the console applies this", Restart).
 	CoordinatorRestartResume bool `db:"coordinator_restart_resume"`
+	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
+	TrustOwnWorktrees bool `db:"trust_own_worktrees"`
 }
 
 const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_ref, memory_kind, memory_ref,
   brief_template, autonomy, paused,
   merge_policy, review_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
-  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes`
+  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees`
 
 // colorPattern is the CHECK on projects.color.
 var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
@@ -300,6 +302,8 @@ type ProjectUpdate struct {
 	Color                       *string // '#rrggbb' in either case; "" clears it
 	// CoordinatorRestartResume: the console's restarts of the coordinator resume its conversation.
 	CoordinatorRestartResume *bool
+	// TrustOwnWorktrees: atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts.
+	TrustOwnWorktrees *bool
 }
 
 type setClause struct {
@@ -379,6 +383,9 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 	num("subscription_ceiling_pct", u.SubscriptionCeilingPct, cur.SubscriptionCeilingPct)
 	if u.CoordinatorRestartResume != nil && *u.CoordinatorRestartResume != cur.CoordinatorRestartResume {
 		s.add("coordinator_restart_resume", *u.CoordinatorRestartResume, *u.CoordinatorRestartResume)
+	}
+	if u.TrustOwnWorktrees != nil && *u.TrustOwnWorktrees != cur.TrustOwnWorktrees {
+		s.add("trust_own_worktrees", *u.TrustOwnWorktrees, *u.TrustOwnWorktrees)
 	}
 	if u.AllowedMachineIDs != nil && !slices.Equal(nonNil(*u.AllowedMachineIDs), nonNil(cur.AllowedMachineIDs)) {
 		s.add("allowed_machine_ids", nonNil(*u.AllowedMachineIDs), nonNil(*u.AllowedMachineIDs))
