@@ -1,0 +1,393 @@
+// The Machines list (console-api.md, "The Machines list"): one row per machine with a single status, resource meters,
+// workers against the cap, provider chips, the system, atcd and when it was heard, under a one-line fleet summary. The
+// first half is the logic that node tests: the status of a machine, its notes, its meters, its workers, the label of
+// an account, its provider chips, its system, its heard time and the fleet's summary. The second half draws the list.
+// Text from the data goes into the page as text, never as markup.
+(function (root) {
+  'use strict';
+
+  var U = root.LabUtil || (typeof require === 'function' ? require('./util.js') : {});
+  var HL = (root.LabHealth && root.LabHealth.logic) || (typeof require === 'function' ? require('./health.js') : {});
+  // A machine heard from longer ago than this is stale: twice the heartbeat's 30 seconds of grace.
+  var STALE_MS = 60000;
+  var PROVIDERS = { claude: 'Claude Code', codex: 'Codex' };
+  var OS_NAMES = { linux: 'Linux', darwin: 'macOS', windows: 'Windows', freebsd: 'FreeBSD' };
+  var LABEL_MAX = 18;
+
+  function present(v) { return v !== null && v !== undefined; }
+  function healthOf(m) { return (m && m.health) || { state: 'unknown', reasons: [], readings: {} }; }
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : (many || one + 's')); }
+
+  // statusOf is a machine's one status, from its reachability and its health: {key, text, kind}. The key is healthy,
+  // warning, critical, unknown, unreachable or revoked; the kind is a badge kind.
+  function statusOf(m) {
+    if (m.status === 'revoked') return { key: 'revoked', text: 'revoked', kind: 'dim' };
+    if (m.status === 'unreachable') return { key: 'unreachable', text: 'unreachable', kind: 'bad' };
+    switch (healthOf(m).state) {
+      case 'ok': return { key: 'healthy', text: 'healthy', kind: 'ok' };
+      case 'warning': return { key: 'warning', text: 'warning', kind: 'warn' };
+      case 'critical': return { key: 'critical', text: 'critical', kind: 'bad' };
+      default: return { key: 'unknown', text: 'unknown', kind: 'muted' };
+    }
+  }
+
+  // notesOf are what the status's popover lists: the health's reasons, each {state, text}, and the warnings of the last
+  // report; count is how many there are.
+  function notesOf(m) {
+    var reasons = (healthOf(m).reasons || []).map(function (r) { return { state: r.state, text: r.text }; });
+    var warnings = (m.warnings || []).slice();
+    return { reasons: reasons, warnings: warnings, count: reasons.length + warnings.length };
+  }
+
+  function pctText(v) { return present(v) ? Math.round(v) + '%' : '—'; }
+  function clampPct(v) { return present(v) ? Math.max(0, Math.min(100, v)) : null; }
+
+  // meters are the CPU, memory and disk meters of a machine, from health.readings: {key, label, pct, text, mark,
+  // title}, pct null when the reading is. Disk is the fullest volume's use. load is the per-core load beside CPU, only
+  // while a reason has the load's metric; its number stays in CPU's title.
+  function meters(m) {
+    var health = healthOf(m), r = health.readings || {};
+    var reasons = health.reasons || [];
+    var cpu = r.cpu_used_pct, mem = r.memory_used_pct, free = r.disk_free_pct_min;
+    var disk = present(free) ? Math.round(10 * (100 - free)) / 10 : null;
+    var loadText = present(r.load_per_core) ? 'load ' + r.load_per_core.toFixed(2) + ' per core' : '';
+    var loadMark = HL.markOf(reasons, 'load');
+    return {
+      muted: health.state === 'unknown',
+      load: loadMark && present(r.load_per_core) ? { text: 'load ' + r.load_per_core.toFixed(2), mark: loadMark } : null,
+      list: [
+        { key: 'cpu', label: 'CPU', pct: clampPct(cpu), text: pctText(cpu), mark: HL.markOf(reasons, 'cpu'),
+          title: present(cpu) ? 'CPU ' + Math.round(cpu) + '% used' + (loadText ? ' · ' + loadText : '') : (loadText || 'CPU not reported') },
+        { key: 'memory', label: 'Memory', pct: clampPct(mem), text: pctText(mem), mark: HL.markOf(reasons, 'memory'),
+          title: present(mem) ? 'Memory ' + Math.round(mem) + '% used' : 'Memory not reported' },
+        { key: 'disk', label: 'Disk', pct: clampPct(disk), text: pctText(disk), mark: HL.markOf(reasons, 'disk'),
+          title: present(free) ? 'Disk ' + Math.round(disk) + '% used, ' + Math.round(free) + '% free on the fullest volume' : 'Disk not reported' },
+      ],
+    };
+  }
+
+  // workersOf is a machine's live workers against its cap, {text, pct, full, sessions, takes}: "2 / 6", the share of
+  // the cap in use, whether it is full, "5 sessions" (every live session) and whether it takes workers.
+  function workersOf(m) {
+    var live = m.live_workers || 0, cap = m.effective_worker_cap || 0;
+    var pct = cap > 0 ? Math.min(100, 100 * live / cap) : (live > 0 ? 100 : 0);
+    return { text: live + ' / ' + cap, pct: pct, full: live >= cap && cap > 0 || (cap === 0 && live > 0), sessions: plural(m.live_sessions || 0, 'session'), takes: !!m.allow_workers };
+  }
+
+  // accountLabel is an account's short label for a chip: an email's domain, a name cut to 18 characters, or
+  // "Unattributed".
+  function accountLabel(name) {
+    var s = String(name || '').trim();
+    if (!s) return 'Unattributed';
+    var at = s.lastIndexOf('@');
+    if (at > 0 && at < s.length - 1 && s.indexOf(' ') < 0) return s.slice(at + 1);
+    return s.length > LABEL_MAX ? s.slice(0, LABEL_MAX - 1) + '…' : s;
+  }
+
+  // weeklyOf is the weekly window's use of a provider's subscription, from GET /v1/usage/windows, or null.
+  function weeklyOf(windows, provider, subscriptionID) {
+    if (!subscriptionID) return null;
+    var w = (windows || []).filter(function (x) {
+      return x.provider === provider && x.subscription_id === subscriptionID && x.window_name === 'weekly' && present(x.used_pct);
+    })[0];
+    return w ? { pct: clampPct(w.used_pct), atLeast: !!w.at_least } : null;
+  }
+
+  // meterKind is the colour of a weekly use: ok, warn from 80% and bad from 95%, as the Subscriptions panel's bars.
+  function useKind(pct) { return pct >= 95 ? 'bad' : pct >= 80 ? 'warn' : 'ok'; }
+
+  // providerChips are a machine's subscriptions as chips: {provider, label, full, weekly}. full is the whole account,
+  // for the chip's title and its accessible name.
+  function providerChips(m, windows) {
+    return (m.subscriptions || []).map(function (s) {
+      var weekly = weeklyOf(windows, s.provider, s.subscription_id);
+      var full = (PROVIDERS[s.provider] || s.provider) + ': ' + (s.name || 'Unattributed') + (s.manual ? ' (manual)' : '');
+      if (weekly) full += ' · weekly ' + (weekly.atLeast ? 'at least ' : '') + Math.round(weekly.pct) + '%';
+      return { provider: s.provider, label: accountLabel(s.name), full: full, weekly: weekly, kind: weekly ? useKind(weekly.pct) : '' };
+    });
+  }
+
+  // systemOf is a machine's OS and architecture: {os, name, arch, text}.
+  function systemOf(m) {
+    var os = m.os || '', arch = m.arch || '';
+    var name = OS_NAMES[os] || os;
+    return { os: os, name: name, arch: arch, text: [name, arch].filter(Boolean).join(' · '), raw: [os, arch].filter(Boolean).join('/') };
+  }
+
+  // heardOf is when the machine was last heard: {text, stale}. It is stale while unreachable or older than a minute.
+  function heardOf(m, now) {
+    if (!present(m.last_beat_at)) return { text: 'never', stale: m.status !== 'revoked', title: 'Never heard from' };
+    var age = now - m.last_beat_at;
+    var text = U.ago(m.last_beat_at, now);
+    return { text: text === 'now' ? 'now' : text + ' ago', stale: m.status === 'unreachable' || age > STALE_MS, title: 'Last heartbeat ' + U.clock(m.last_beat_at) };
+  }
+
+  // atcdOf is a machine's atcd against the console's version: {version, flag}; flag is LabUtil.atcdFlag's.
+  function atcdOf(m, consoleVersion) {
+    return { version: m.labd_version || '', flag: U.atcdFlag(consoleVersion, m.labd_version) };
+  }
+
+  // summary is the fleet's line: the machines, the sessions, the workers against the caps of the machines that take
+  // them, and how many machines are critical, at a warning or unreachable. parts are {text, kind} in order.
+  function summary(machines) {
+    var n = machines.length, sessions = 0, workers = 0, cap = 0, count = { critical: 0, warning: 0, unreachable: 0 };
+    machines.forEach(function (m) {
+      sessions += m.live_sessions || 0;
+      workers += m.live_workers || 0;
+      if (m.allow_workers && m.status === 'reachable') cap += m.effective_worker_cap || 0;
+      var s = statusOf(m).key;
+      if (count[s] !== undefined) count[s]++;
+    });
+    var parts = [{ text: plural(n, 'machine'), kind: '' }, { text: plural(sessions, 'session'), kind: '' },
+      { text: workers + ' / ' + cap + ' workers', kind: '' }];
+    if (count.critical) parts.push({ text: count.critical + ' critical', kind: 'bad' });
+    if (count.warning) parts.push({ text: plural(count.warning, 'warning'), kind: 'warn' });
+    if (count.unreachable) parts.push({ text: count.unreachable + ' unreachable', kind: 'bad' });
+    if (!count.critical && !count.warning && !count.unreachable && n) parts.push({ text: 'all healthy', kind: 'ok' });
+    return parts;
+  }
+
+  var X = {
+    STALE_MS: STALE_MS, statusOf: statusOf, notesOf: notesOf, meters: meters, workersOf: workersOf, accountLabel: accountLabel,
+    weeklyOf: weeklyOf, providerChips: providerChips, systemOf: systemOf, heardOf: heardOf, atcdOf: atcdOf, summary: summary,
+  };
+  if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
+
+  // ----- DOM -----
+
+  var UI = root.LabUI;
+  var h = U.h;
+  var SVG = 'http://www.w3.org/2000/svg';
+  // The OS glyphs, drawn to the line icons' rules (a 24 px grid, the current colour's stroke).
+  // The OS glyphs: filled silhouettes on the line icons' 24 px grid, in the current colour; a hole is even-odd.
+  var GLYPHS = {
+    linux: 'M12 2.5c-2.3 0-3.8 1.9-3.8 4.3 0 1.2.2 2-.6 3.2C6.4 11.8 5 13.9 5 16.6c0 1.2.4 2.2 1.1 2.9L5 21.5h4.2l.6-1c.7.2 1.4.3 2.2.3s1.5-.1 2.2-.3l.6 1H19l-1.1-2c.7-.7 1.1-1.7 1.1-2.9 0-2.7-1.4-4.8-2.6-6.6-.8-1.2-.6-2-.6-3.2 0-2.4-1.5-4.3-3.8-4.3zM12 11.2c-1.9 0-3.3 2.1-3.3 4.6 0 2 1.4 3.2 3.3 3.2s3.3-1.2 3.3-3.2c0-2.5-1.4-4.6-3.3-4.6zM10.5 5.6a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8zM13.5 5.6a.9.9 0 1 0 0 1.8.9.9 0 0 0 0-1.8z',
+    darwin: 'M16.4 2.2c.1 1.2-.4 2.4-1.1 3.2-.8.9-1.9 1.5-3 1.4-.1-1.2.5-2.4 1.2-3.1.8-.9 2-1.5 2.9-1.5zM20 17c-.5 1.1-.7 1.6-1.4 2.6-.9 1.4-2.2 3.1-3.8 3.1-1.4 0-1.8-.9-3.7-.9s-2.4.9-3.8.9c-1.6 0-2.8-1.5-3.7-2.9-2.6-3.9-2.8-8.5-1.3-11 1.1-1.7 2.9-2.8 4.6-2.8 1.7 0 2.8 1 4.2 1s2.3-1 4.3-1c1.5 0 3.1.8 4.3 2.3-3.8 2.1-3.2 7.5.3 8.7z',
+    windows: 'M4 5.2l6.5-.9v7.2H4zM12 4.1l8.5-1.2v8.6H12zM4 13h6.5v7.2L4 19.3zM12 13h8.5v8.6L12 20.4z',
+  };
+
+  function glyph(os) {
+    var paths = GLYPHS[os];
+    if (!paths) return UI.icon('machines');
+    var svg = document.createElementNS(SVG, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('class', 'os-glyph os-' + os);
+    svg.setAttribute('aria-hidden', 'true');
+    svg.setAttribute('focusable', 'false');
+    var p = document.createElementNS(SVG, 'path');
+    p.setAttribute('d', paths);
+    p.setAttribute('fill-rule', 'evenodd');
+    svg.appendChild(p);
+    return svg;
+  }
+
+  // bar is a thin meter: a track and its fill at pct, in the kind's colour.
+  function bar(pct, kind, label, cls) {
+    var fill = h('span', { class: 'mbar-fill' });
+    var node = h('span', { class: 'mbar' + (kind ? ' mbar-' + kind : '') + (cls ? ' ' + cls : ''), role: 'meter',
+      'aria-valuemin': '0', 'aria-valuemax': '100', 'aria-valuenow': String(Math.round(pct || 0)), 'aria-label': label }, fill);
+    node.style.setProperty('--pct', (pct || 0) + '%');
+    return node;
+  }
+
+  function nameCell(m) {
+    var sys = systemOf(m);
+    return h('div', { class: 'machine-name' },
+      UI.link('#/machines/' + m.id, m.name, 'title-link'),
+      h('span', { class: 'machine-sys', title: sys.raw }, glyph(sys.os), h('span', { text: sys.text })));
+  }
+
+  // statusCell is the status's dot and word, a button that opens the popover of its notes; tip is the list's one
+  // popover, which it fills.
+  function statusCell(m, tip) {
+    var s = statusOf(m), notes = notesOf(m);
+    var label = m.name + ': ' + s.text + (notes.count ? ', ' + plural(notes.count, 'note') : '');
+    var button = h('button', { type: 'button', class: 'machine-status status-' + s.kind, 'aria-label': label, 'aria-haspopup': 'dialog',
+      'aria-expanded': 'false', 'data-focus-key': 'status-' + m.id, 'data-machine': m.id },
+    h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', { class: 'status-word', text: s.text }),
+    notes.count ? h('span', { class: 'status-count', 'aria-hidden': 'true', text: String(notes.count) }) : null);
+    tip.bind(button, m);
+    return button;
+  }
+
+  function meterCell(t, muted) {
+    var kind = t.mark === 'critical' ? 'bad' : t.mark === 'warning' ? 'warn' : '';
+    return h('div', { class: 'meter-cell' + (muted ? ' muted' : '') + (t.pct === null ? ' none' : ''), 'data-metric': t.key, title: t.title },
+      h('span', { class: 'meter-num' + (kind ? ' mark-' + t.mark : ''), text: t.text }),
+      t.pct === null ? null : bar(t.pct, kind, t.title));
+  }
+
+  function cpuCell(m) {
+    var set = meters(m);
+    var cell = meterCell(set.list[0], set.muted);
+    if (set.load) cell.appendChild(h('span', { class: 'load-tag mark-' + set.load.mark, 'data-metric': 'load', text: set.load.text }));
+    return cell;
+  }
+
+  function workersCell(m) {
+    var w = workersOf(m);
+    var title = w.text + ' workers' + (w.takes ? '' : ', not taking workers') + ' · ' + w.sessions;
+    return h('div', { class: 'meter-cell workers-cell' + (w.takes ? '' : ' muted'), title: title },
+      h('span', { class: 'meter-num', text: w.text }),
+      bar(w.pct, w.full ? 'warn' : 'info', title),
+      h('span', { class: 'meter-sub', text: w.takes ? w.sessions : w.sessions + ' · no workers' }));
+  }
+
+  function providersCell(m, windows) {
+    var chips = providerChips(m, windows);
+    if (!chips.length) return h('span', { class: 'note', text: 'Unattributed' });
+    return h('div', { class: 'prov-chips' }, chips.map(function (c) {
+      return h('span', { class: 'prov-chip prov-' + c.provider, title: c.full },
+        h('span', { class: 'sr-only', text: c.full }),
+        h('span', { class: 'prov-chip-label', 'aria-hidden': 'true', text: c.label }),
+        c.weekly ? h('span', { class: 'prov-chip-use mbar-' + c.kind, 'aria-hidden': 'true' }) : null);
+    }).map(function (node, i) {
+      var c = chips[i];
+      if (c.weekly) node.lastChild.style.setProperty('--pct', c.weekly.pct + '%');
+      return node;
+    }));
+  }
+
+  function atcdCell(m, consoleVersion) {
+    var a = atcdOf(m, consoleVersion);
+    if (!a.version) return null;
+    var cell = h('span', { class: 'atcd-cell' + (a.flag ? '' : ' same'), title: a.flag ? a.flag.title : 'Same as the console' },
+      h('span', { class: 'atcd-version', text: a.version }));
+    if (a.flag) cell.appendChild(UI.badge(a.flag.text, a.flag.kind));
+    return cell;
+  }
+
+  function heardCell(m, now) {
+    var x = heardOf(m, now);
+    return h('span', { class: 'heard' + (x.stale ? ' stale' : ''), title: x.title, text: x.text });
+  }
+
+  // tipper is the list's one popover of a status's notes. It opens on a press of the status (and keeps open until a
+  // press elsewhere or Escape) or while the pointer rests on it, and survives a refresh of the list: reopen() opens it
+  // again on the rebuilt button of the machine it showed.
+  function tipper() {
+    var pop = h('div', { class: 'status-pop', role: 'dialog', popover: 'manual', id: 'machine-status-pop' });
+    var openId = null, pinned = false, anchor = null, buttons = {};
+
+    function fill(m) {
+      var s = statusOf(m), notes = notesOf(m);
+      U.clear(pop);
+      pop.setAttribute('aria-label', m.name + ' status');
+      pop.appendChild(h('div', { class: 'status-pop-head' }, h('strong', { text: m.name }), UI.badge(s.text, s.kind)));
+      if (!notes.count) pop.appendChild(h('p', { class: 'note', text: s.key === 'healthy' ? 'Every reading is within its limits.' : 'No reason reported.' }));
+      if (notes.reasons.length) {
+        pop.appendChild(h('ul', { class: 'status-pop-list' }, notes.reasons.map(function (r) {
+          return h('li', { class: 'status-pop-reason reason-' + r.state }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', { text: r.text }));
+        })));
+      }
+      if (notes.warnings.length) {
+        pop.appendChild(h('p', { class: 'status-pop-sub', text: 'Report warnings' }));
+        pop.appendChild(h('ul', { class: 'status-pop-list' }, notes.warnings.map(function (w) {
+          return h('li', { class: 'status-pop-warning' }, h('code', { text: w }));
+        })));
+      }
+    }
+
+    function place() {
+      if (!anchor || !pop.isConnected) return;
+      var r = anchor.getBoundingClientRect();
+      var width = pop.offsetWidth, height = pop.offsetHeight;
+      var left = Math.max(8, Math.min(r.left, root.innerWidth - width - 8));
+      var top = r.bottom + 6;
+      if (top + height > root.innerHeight - 8 && r.top - height - 6 > 8) top = r.top - height - 6;
+      pop.style.left = left + 'px';
+      pop.style.top = top + 'px';
+    }
+
+    function show(button, m, pin) {
+      if (!pop.isConnected) document.body.appendChild(pop);
+      if (anchor && anchor !== button) anchor.setAttribute('aria-expanded', 'false');
+      anchor = button;
+      openId = m.id;
+      pinned = pin;
+      fill(m);
+      if (!pop.matches(':popover-open')) pop.showPopover();
+      button.setAttribute('aria-expanded', 'true');
+      button.setAttribute('aria-controls', pop.id);
+      place();
+    }
+
+    function hide() {
+      if (pop.isConnected && pop.matches(':popover-open')) pop.hidePopover();
+      if (anchor) anchor.setAttribute('aria-expanded', 'false');
+      anchor = null; openId = null; pinned = false;
+    }
+
+    function onDocDown(e) {
+      if (!openId) return;
+      if (pop.contains(e.target) || (anchor && anchor.contains(e.target))) return;
+      hide();
+    }
+    function onKey(e) { if (e.key === 'Escape' && openId) { var a = anchor; hide(); if (a && a.isConnected) a.focus(); } }
+    function onMove() { if (openId) place(); }
+    document.addEventListener('pointerdown', onDocDown, true);
+    document.addEventListener('keydown', onKey);
+    root.addEventListener('scroll', onMove, true);
+    root.addEventListener('resize', onMove);
+
+    return {
+      node: pop,
+      bind: function (button, m) {
+        buttons[m.id] = { button: button, m: m };
+        button.addEventListener('click', function () {
+          if (openId === m.id && pinned) hide(); else show(button, m, true);
+        });
+        button.addEventListener('pointerenter', function (e) {
+          if (e.pointerType !== 'mouse' || (openId && pinned)) return;
+          show(button, m, false);
+        });
+        button.addEventListener('pointerleave', function (e) { if (e.pointerType !== 'mouse') return; if (openId === m.id && !pinned) hide(); });
+      },
+      // reset forgets the buttons of the last build; reopen opens the popover on the new button of the machine it showed.
+      reset: function () { buttons = {}; },
+      reopen: function () {
+        if (!openId) return;
+        var b = buttons[openId];
+        if (!b) { hide(); return; }
+        show(b.button, b.m, pinned);
+      },
+      openId: function () { return openId; },
+      stop: function () {
+        hide();
+        if (pop.isConnected) pop.remove();
+        document.removeEventListener('pointerdown', onDocDown, true);
+        document.removeEventListener('keydown', onKey);
+        root.removeEventListener('scroll', onMove, true);
+        root.removeEventListener('resize', onMove);
+      },
+    };
+  }
+
+  // listTable is the Machines list's table. data is {machines, windows, consoleVersion, now}; tip is a tipper().
+  function listTable(data, tip) {
+    tip.reset();
+    return UI.table([
+      { label: 'Machine', cls: 'main', cell: nameCell },
+      { label: 'Status', cls: 'status-col', cell: function (m) { return statusCell(m, tip); } },
+      { label: 'CPU', cls: 'meter-col', cell: cpuCell },
+      { label: 'Memory', cls: 'meter-col', cell: function (m) { var set = meters(m); return meterCell(set.list[1], set.muted); } },
+      { label: 'Disk', cls: 'meter-col', cell: function (m) { var set = meters(m); return meterCell(set.list[2], set.muted); } },
+      { label: 'Workers', cls: 'meter-col', cell: workersCell },
+      { label: 'Providers', cls: 'prov-col', cell: function (m) { return providersCell(m, data.windows); } },
+      { label: 'atcd', cls: 'atcd-col', cell: function (m) { return atcdCell(m, data.consoleVersion); } },
+      { label: 'Heard', cls: 'heard-col', cell: function (m) { return heardCell(m, data.now); } },
+    ], data.machines, { empty: 'No machine has joined yet.', cls: 'machine-rows', rowClass: function (m) { return 'machine-row state-' + statusOf(m).key; } });
+  }
+
+  // summaryLine is the fleet's one line under the page's title.
+  function summaryLine(machines) {
+    var line = h('p', { class: 'fleet-summary' });
+    summary(machines).forEach(function (p, i) {
+      if (i) line.appendChild(h('span', { class: 'fleet-sep', 'aria-hidden': 'true', text: '·' }));
+      line.appendChild(h('span', { class: p.kind ? 'fleet-' + p.kind : null, text: p.text }));
+    });
+    return line;
+  }
+
+  root.LabFleet = { listTable: listTable, summaryLine: summaryLine, tipper: tipper, logic: X };
+})(typeof window !== 'undefined' ? window : globalThis);

@@ -1,6 +1,6 @@
-// The Health panel of a machine's page and the health cells of the Machines list (metrics.md, "Machine health";
-// console-api.md, "Health in the UI"). The first half is the logic that node tests: the badge of a state, the tiles'
-// texts and marks, the list's key numbers and which charts the ring answer draws. The second half draws with the
+// The Health panel of a machine's page (metrics.md, "Machine health"; console-api.md, "Health in the UI"). The first
+// half is the logic that node tests: the badge of a state, the tiles' texts and marks, the worst mark of a metric
+// (which the Machines list's meters take too) and which charts the ring answer draws. The second half draws with the
 // stats panels' parts (LabStats.logic's scheduler and ring helpers, LabCharts.line, LabUsageData, the .stats tiles and
 // .chart boxes). Text from the data goes into the page as text, never as markup.
 (function (root) {
@@ -126,27 +126,6 @@
     return out;
   }
 
-  // listParts are the key numbers of a machine's Resources cell, from the readings of its health, in order; a reading
-  // that is null is left out. Swap is not among them.
-  function listParts(machine) {
-    var health = healthOf(machine), r = health.readings || {};
-    var spec = [
-      ['cpu_used_pct', 'cpu', function (v) { return 'CPU ' + Math.round(v) + '%'; }],
-      ['load_per_core', 'load', function (v) { return 'load ' + v.toFixed(2); }],
-      ['memory_used_pct', 'memory', function (v) { return 'mem ' + Math.round(v) + '%'; }],
-      ['disk_free_pct_min', 'disk', function (v) { return 'disk ' + Math.round(v) + '% free'; }],
-    ];
-    var out = [];
-    spec.forEach(function (s) {
-      if (!present(r[s[0]])) return;
-      out.push({ metric: s[1], text: s[2](r[s[0]]), mark: markOf(health.reasons, s[1]) });
-    });
-    return out;
-  }
-
-  // isMuted is true while the machine's state is unknown: its numbers are the last report's.
-  function isMuted(machine) { return healthOf(machine).state === 'unknown'; }
-
   function hasValue(col) { return Array.isArray(col) && col.some(present); }
 
   // chartPlan is the keys of the charts that a resources answer draws, in order: none for an empty ring; CPU and
@@ -165,8 +144,8 @@
   function readsRing(machine) { return !machine.revoked_at; }
 
   var X = {
-    REFRESH_MS: REFRESH_MS, stateBadge: stateBadge, markOf: markOf, uptimeText: uptimeText, tiles: tiles, listParts: listParts,
-    isMuted: isMuted, chartPlan: chartPlan, readsRing: readsRing,
+    REFRESH_MS: REFRESH_MS, stateBadge: stateBadge, markOf: markOf, uptimeText: uptimeText, tiles: tiles,
+    chartPlan: chartPlan, readsRing: readsRing,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
@@ -359,26 +338,5 @@
     };
   }
 
-  // healthCell is the Health cell of the Machines list: the state's badge, the reasons' texts as its title, and the
-  // first reason's text under it while the state is a warning or critical.
-  function healthCell(machine) {
-    var state = healthOf(machine);
-    var texts = (state.reasons || []).map(function (r) { return r.text; });
-    var first = state.reasons && state.reasons[0];
-    var cell = h('span', { class: 'machine-health', title: texts.length ? texts.join('\n') : null }, badgeNode(state.state));
-    if ((state.state === 'warning' || state.state === 'critical') && first) cell.appendChild(h('span', { class: 'note machine-health-note', text: first.text }));
-    return cell;
-  }
-
-  // resourcesCell is the Resources cell: the key numbers, each in its reason's colour, the whole muted while unknown.
-  function resourcesCell(machine) {
-    var cell = h('span', { class: 'machine-resources' + (isMuted(machine) ? ' muted' : '') });
-    listParts(machine).forEach(function (p, i) {
-      if (i) cell.appendChild(document.createTextNode(' · '));
-      cell.appendChild(h('span', { class: 'part' + (p.mark ? ' mark-' + p.mark : ''), 'data-metric': p.metric, text: p.text }));
-    });
-    return cell;
-  }
-
-  root.LabHealth = { machinePanel: machinePanel, healthCell: healthCell, resourcesCell: resourcesCell, logic: X };
+  root.LabHealth = { machinePanel: machinePanel, logic: X };
 })(typeof window !== 'undefined' ? window : globalThis);
