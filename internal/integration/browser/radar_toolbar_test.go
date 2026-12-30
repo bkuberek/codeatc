@@ -65,11 +65,11 @@ const barClearOfCircle = `(() => {
  return bad;
 })()`
 
-// radarControlSizes lists the controls and counts of the bar that are smaller than they should be: every control 36x36 px
+// radarControlSizes lists the controls and counts of the bar that are smaller than they should be: every shown control 36x36 px
 // (44x44 for a coarse pointer) with an aria-label and a title, every count at least 28 px high (36).
 const radarControlSizes = `(() => {
  const coarse = matchMedia('(pointer: coarse)').matches, side = coarse ? 44 : 36, count = coarse ? 36 : 28, bad = [];
- for (const b of document.querySelectorAll('.radar-actions button')) {
+ for (const b of document.querySelectorAll('.radar-actions button:not([hidden])')) {
    const r = b.getBoundingClientRect();
    if (!b.getAttribute('aria-label') || !b.title) bad.push('a control has no name or title');
    if (Math.abs(r.width - side) > 0.5 || Math.abs(r.height - side) > 0.5) bad.push((b.getAttribute('aria-label') || b.className) + ' is ' + r.width + 'x' + r.height);
@@ -80,13 +80,19 @@ const radarControlSizes = `(() => {
  return bad;
 })()`
 
-// The options lie inside the square, clear of the controls; an open panel never intersects them.
-const toolbarClearOfCaption = `(() => {
- const toolbar=document.querySelector('.radar-toolbar-controls'), panel=document.querySelector('.radar-panel'), caption=document.querySelector('.radar-caption');
+// The options lie inside the square, clear of the controls; an open panel never intersects them. The panel's head is at its top,
+// inside its border, and the options do not meet it; the caption is the screen reader's: a 1x1 px box that is the figure's last
+// child, outside the panel, and the scope's description.
+const toolbarClearOfPanelHead = `(() => {
+ const toolbar=document.querySelector('.radar-toolbar-controls'), panel=document.querySelector('.radar-panel'), caption=document.querySelector('.radar-caption'), head=panel && panel.querySelector('.radar-panel-head');
  if(!toolbar || toolbar.hidden || panel.hidden) return false;
- const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect(),act=document.querySelector('.radar-actions').getBoundingClientRect();
+ const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),h=head.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect(),act=document.querySelector('.radar-actions').getBoundingClientRect();
  const clearOfControls = a.bottom<=act.top || act.bottom<=a.top || a.right<=act.left || act.right<=a.left;
- return a.width>0 && a.height>0 && b.height>0 && c.height>0 && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom && clearOfControls &&
+ const figure=document.querySelector('figure.radar');
+ const headAtTop = h.height>0 && h.top>=b.top-0.5 && h.top<=b.top+1.5 && (a.bottom<=h.top || h.bottom<=a.top || a.right<=h.left || h.right<=a.left);
+ const captionHidden = c.width<=1 && c.height<=1 && caption.textContent.trim().length>0 && !panel.contains(caption) && caption.parentNode===figure && caption===figure.lastElementChild &&
+   document.querySelector('.radar-scope').getAttribute('aria-describedby')===caption.id;
+ return a.width>0 && a.height>0 && b.height>0 && headAtTop && captionHidden && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom && clearOfControls &&
    (a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left);
 })()`
 
@@ -126,7 +132,7 @@ const drawerBelowOptions = `(() => {
  return p.top >= o.bottom + 7.5 && p.height > 0;
 })()`
 
-// The options never cover the caption, the card or the panel's rows, in normal and full-screen mode on both radars: with the
+// The options never cover the panel's head, the card or the panel's rows, in normal and full-screen mode on both radars: with the
 // options open and Details shown they lie inside the square, clear of the controls, and never meet the panel; a drawer starts
 // beneath them; and collapsing and expanding them leaves the square, the bar and a panel beside or below where they are.
 // At each size the square, the layout and the bar's place are those the rule gives for the frame's measured width and height,
@@ -186,23 +192,30 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
        const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + ") && " + drawerBelowOptions + " && " + radarRuleHolds(page))
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + ") && " + drawerBelowOptions + " && " + radarRuleHolds(page))
 						p.waitFor("(" + barClearOfCircle + ").length === 0")
 						p.shoot(page + "-" + state)
+						// The head stays at the panel's top while the panel scrolls. At the desk size, in normal mode, the panel beside the
+						// square must scroll, so the check there always runs.
+						if scrolls := p.read(`(()=>{const panel=document.querySelector('.radar-panel');window.__panelScrolls=panel.scrollHeight>panel.clientHeight+40;if(window.__panelScrolls)panel.scrollTop=120;return String(window.__panelScrolls);})()`); scrolls != "true" && run.name == "desk" && !full {
+							t.Fatalf("the %s panel at %dx%d does not scroll, so its head's stickiness is not tested", page, run.width, run.height)
+						}
+						p.waitFor(`!window.__panelScrolls || (()=>{const panel=document.querySelector('.radar-panel');return panel.scrollTop>0 && Math.abs(panel.querySelector('.radar-panel-head').getBoundingClientRect().top-(panel.getBoundingClientRect().top+panel.clientTop))<=1.5;})()`)
+						p.read(`document.querySelector('.radar-panel').scrollTop=0;'ok'`)
 						// Closing or reopening filters leaves the square, the bar and the panel beside or below unchanged.
 						// Exercise the same pending fit as a Work snapshot without relying on its arrival time.
 						if page == "work" && !full {
 							p.read(`__browserClick(document.querySelector('[data-mode="radar"]')); 'ok'`)
 						}
 						// Capture and activate atomically, so a redraw cannot fall between them.
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && (() => {
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + `) && (() => {
                             window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width;
                             window.__stageBoxes=` + stageBoxes + `;
                             __browserClick(document.querySelector('.radar-toolbar-toggle')); return true;
                         })()`)
 						p.waitForToolbarLayout(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && ` + drawerBelowOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + `) && ` + drawerBelowOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 					}
 					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)
@@ -440,11 +453,12 @@ const barAndCircle = `(() => {
  const f = document.querySelector('.radar-frame'), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k)), b = document.querySelector('.radar-bar').getBoundingClientRect();
  if (dock === 'top' && b.bottom > s.top + 0.5) bad.push('the row is not above the square');
  if (dock === 'side' && b.right > s.left + 0.5) bad.push('the rail is not at the left of the square');
- const buttons = [...document.querySelectorAll('.radar-actions button')];
+ const buttons = [...document.querySelectorAll('.radar-actions button:not([hidden])')];
  return {bad: bad.slice(0, 4), dock, order: buttons.map((b) => (b.getAttribute('aria-label') || b.className).replace(/,.*/, '')), group: document.querySelectorAll('.radar-actions').length};
 })()`
 
-// tabOrder presses Tab from the scope through the readout's counts and the controls, and says what each key landed on: "count"
+// tabOrder presses Tab from the scope through the readout's counts and the controls (the attention control, which can show or go
+// while the keys run, is not counted), and says what each key landed on: "count"
 // for a count, a control by its name. The order is the one the bar shows: the counts, then the controls, except on a rail,
 // which has the controls above the counts.
 func (p *terminalPage) tabOrder() []string {
@@ -453,20 +467,24 @@ func (p *terminalPage) tabOrder() []string {
 	if err != nil {
 		p.t.Fatal(err)
 	}
-	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button').length)`))
+	controls, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-actions button:not([hidden]):not(.radar-attention-toggle)').length)`))
 	if err != nil {
 		p.t.Fatal(err)
 	}
 	p.read(`document.querySelector('.radar-scope').focus(); ''`)
 	p.waitFor(`document.activeElement === document.querySelector('.radar-scope')`)
 	var got []string
-	for i := 0; i < counts+controls; i++ {
+	for n := 0; n < counts+controls; {
 		before := p.read(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '')`)
 		if err := chromedp.Do(p.ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
 			p.t.Fatal(err)
 		}
 		p.waitFor(`document.activeElement.className + '|' + (document.activeElement.getAttribute('aria-label') || '') !== ` + strconv.Quote(before))
-		got = append(got, p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`))
+		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
+		got = append(got, landed)
+		if !strings.HasSuffix(landed, "your attention") {
+			n++
+		}
 	}
 	return got
 }
@@ -476,7 +494,7 @@ func (p *terminalPage) tabOrder() []string {
 // under 420 px) and no rectangle of the bar comes within 8 px of the rim. The bar is over the corners at 2560x1300, a row above
 // the square at 390x844, and a rail at its left at 844x390 and at 1440x900, where the corners cannot hold the readout's full
 // column clear of the circle; the row and the rail lie wholly outside the square. The controls are one group in the order Filters,
-// Message sessions (Sessions Radar), Details, Full screen, and the tab order runs from the scope through the bar in the order it
+// Message sessions (Sessions Radar), the attention control while it shows, Details, Full screen, and the tab order runs from the scope through the bar in the order it
 // shows: the readout's counts and then the controls, or on a rail the controls and then the counts. With ATC_BROWSER_SHOTS set it keeps a screenshot of each, with the options closed and open.
 func TestRadarControlsClearTheCircle(t *testing.T) {
 	path := chromium(t)
@@ -549,15 +567,23 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							if page == "work" {
 								wantOrder = []string{"Filters", "Details"}
 							}
-							if got.Group != 1 || !slices.Equal(got.Order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(got.Order[len(got.Order)-1], "ull screen") {
+							// The attention control shows while Needs attention is off screen, just before Details.
+							isAttention := func(s string) bool { return strings.HasSuffix(s, "your attention") }
+							order := slices.DeleteFunc(slices.Clone(got.Order), isAttention)
+							if i := slices.IndexFunc(got.Order, isAttention); i >= 0 && (i+1 >= len(got.Order) || got.Order[i+1] != "Details") {
+								t.Errorf("%s %s: the attention control is not just before Details: %v", page, state, got.Order)
+							}
+							if got.Group != 1 || len(order) < len(wantOrder) || !slices.Equal(order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(order[len(order)-1], "ull screen") {
 								t.Errorf("%s %s: the controls are %d group(s) in the order %v", page, state, got.Group, got.Order)
 							}
 							if !open {
-								tabs := p.tabOrder()
-								counts := slices.Repeat([]string{"count"}, len(tabs)-len(got.Order))
-								want := slices.Concat(counts, got.Order)
+								// The attention control is left out: focusing the scope and the bar can scroll Needs attention on or off screen,
+								// which shows or hides it while the keys run.
+								tabs := slices.DeleteFunc(p.tabOrder(), isAttention)
+								counts := slices.Repeat([]string{"count"}, len(tabs)-len(order))
+								want := slices.Concat(counts, order)
 								if got.Dock == "side" {
-									want = slices.Concat(got.Order, counts)
+									want = slices.Concat(order, counts)
 								}
 								if len(counts) < 1 || !slices.Equal(tabs, want) {
 									t.Errorf("%s %s: Tab from the scope lands on %v, not on %v, in the order the %s bar shows", page, state, tabs, want, got.Dock)

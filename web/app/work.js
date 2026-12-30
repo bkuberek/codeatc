@@ -386,6 +386,17 @@
     return { open: open, total: total };
   }
 
+  // workAttention says why an item needs the owner: {reason, rank (0 first), tone}, or null. An open owner item and an item
+  // that waits on one come first, then blocked and in review.
+  function workAttention(it) {
+    var open = !isClosed(it.state);
+    if (isOwnerItem(it) && open) return { reason: 'Waiting on you', rank: 0, tone: 'warn' };
+    if ((it.waits_on_owner || []).length && open) return { reason: 'Waiting on you', rank: 1, tone: 'warn' };
+    if (it.state === 'blocked') return { reason: 'Blocked', rank: 2, tone: 'warn' };
+    if (it.state === 'in_review') return { reason: 'In review', rank: 3, tone: 'info' };
+    return null;
+  }
+
   // blockReason says why an item is blocked, for its card and its sheet (work.md, "The Work page"): {kind, text,
   // owners, blockers, more}. kind is owner (it waits on owner items: owners are [{id, title}]), blockers (open blockers,
   // as IDs), outside (a reason outside the tracker), unresolved, note (a blocked item's latest atc_progress note) or ''
@@ -440,7 +451,7 @@
   }
 
   var X = { headText: headText, omissionNotice: omissionNotice,
-    isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, blockReason: blockReason,
+    isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, workAttention: workAttention, blockReason: blockReason,
     unblocksText: unblocksText, laneKey: laneKey, lanes: lanes,
     STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
@@ -796,10 +807,11 @@
     // colLimit is how many cards each board column draws, by state, after its "Show more".
     var colLimit = {};
 
-    function itemCard(it) {
+    // itemCard is the card of an item; look is the blip the radar draws for it, which the card's glyph draws too.
+    function itemCard(it, look) {
       var note = latestNote(it);
       return h('div', { class: 'rc' },
-        h('div', { class: 'rc-head' }, stateBadge(it), it.priority !== undefined && it.priority !== null ? UI.badge('P' + it.priority, it.priority <= 1 ? 'warn' : 'muted') : null,
+        h('div', { class: 'rc-head' }, root.LabRadar.glyph(look, 36), stateBadge(it), it.priority !== undefined && it.priority !== null ? UI.badge('P' + it.priority, it.priority <= 1 ? 'warn' : 'muted') : null,
           it.ready ? UI.badge('ready', 'ok') : null),
         h('div', { class: 'rc-name', text: it.id }),
         isOwnerItem(it) ? h('div', { class: 'rc-meta' }, ownerMark(it)) : null,
@@ -820,15 +832,29 @@
         (it.labels || []).length ? 'labels ' + it.labels.join(', ') : ''].filter(Boolean).join(', ');
     }
 
+    // ownerRequests are the requests that the owner items' rows answer, by ID.
+    var ownerRequests = {};
+    // ownerRows are the rows of Needs attention for every open owner item, the Waiting on you strip's, whatever the filters
+    // show: the item's blip is selected from its row while it is shown, and Answer opens its request.
+    function ownerRows() {
+      ownerRequests = {};
+      return ownerQueue(view.items, reqState.answered).open.map(function (o) {
+        if (o.request) ownerRequests[o.request.id] = o.request;
+        return { key: 'item:' + o.item.id, badge: 'Waiting on you', text: o.item.id, sub: [o.item.title || '', unblocksText(o.unblocks)].filter(Boolean).join(' · '),
+          blip: o.item.id, answer: o.request ? { id: o.request.id, question: o.request.question } : null };
+      });
+    }
+
     // radarView draws the filtered items on the radar, which keeps its canvas between draws: by state from the edge
     // (backlog) to the centre (done), in a sector per first label, with a provider mark per session on the item.
     function radarView(items) {
       var R = root.LabRadar;
       if (!radar) {
         var legend = workLegend();
-        radar = R.scope({ itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, states: R.READOUT.work, label: 'Work items on the radar', empty: 'No item matches the filters.', groupWords: { warn: 'blocked' }, onOpen: function (b) { detail(b.item); } });
+        radar = R.scope({ onAnswer: function (id) { if (ownerRequests[id]) answer(ownerRequests[id], null); }, itemGroups: [['in_review', 'In review'], ['in_progress', 'In progress'], ['blocked', 'Blocked'], ['todo', 'To do'], ['backlog', 'Backlog'], ['done', 'Done'], ['canceled', 'Canceled'], ['unknown', 'Unknown']], toolbar: { storageKey: PREFS_KEY + '-radar', legend: legend }, states: R.READOUT.work, label: 'Work items on the radar', empty: 'No item matches the filters.', groupWords: { warn: 'blocked' }, onOpen: function (b) { detail(b.item); } });
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
+      radar.setOwnerItems(ownerRows());
       radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.lane, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
       var shown = radarShown(items, prefs, Date.now());
       var groups = radarGroups(shown);
@@ -837,11 +863,13 @@
         var tone = R.itemTone(it);
         tones[it.state] = (tones[it.state] || 0) + 1;
         var live = (it.sessions || []).filter(function (x) { return x.state !== 'ended'; });
+        var need = workAttention(it);
+        var look = { id: it.id, tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }) };
         return {
-          id: it.id, item: it, state: it.state, title: it.title || '', progress: itemProgress(it), markLabels: live.map(function (x) { return (x.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + x.handle + ' · ' + x.state; }), attention: (isOwnerItem(it) || (it.waits_on_owner || []).length) && it.state !== 'done' && it.state !== 'canceled' ? 'Waiting on you' : it.state === 'blocked' ? 'Blocked' : it.state === 'in_review' ? 'In review' : '', sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
+          id: it.id, item: it, state: it.state, title: it.title || '', progress: itemProgress(it), markLabels: live.map(function (x) { return (x.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + x.handle + ' · ' + x.state; }), attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: groups.keyOf(it), r: R.itemRadius({ state: it.state, progress: itemProgress(it) }), tone: tone, shape: isOwnerItem(it) ? 'square' : 'circle', size: shown.length > 300 ? 2.6 : 3.6,
           ring: live.length ? '#e8edf7' : '', marks: live.map(function (x) { return x.provider === 'codex' ? '#10a37f' : '#d97757'; }),
           label: it.id, sub: (it.title || '').length > 30 ? it.title.slice(0, 29) + '…' : it.title || '', rank: -(live.length * 1e13 + (it.updated_at || 0)),
-          text: itemText(it), card: function () { return itemCard(it); },
+          text: itemText(it), card: function () { return itemCard(it, look); },
         };
       });
       var words = STATES.filter(function (st) { return tones[st[0]]; }).map(function (st) { return tones[st[0]] + ' ' + st[1].toLowerCase(); });
@@ -849,7 +877,8 @@
         (groups.sectors.length === 1 ? ' group' : ' groups') + ': ' + words.join(', ') + '. The closer to the centre, the nearer done.' : '';
       caption += ' ' + shown.length + ' of ' + view.items.length + ' shown.';
       if (radarBox.parentNode !== itemsHost) { itemsHost.appendChild(radarBox); radar.attached(); }
-      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption);
+      var head = R.panelHead({ count: shown.length, noun: ['item', 'items'], sectors: groups.sectors.length, sectorNoun: ['group', 'groups'], total: view.items.length, extras: [] });
+      radar.update(blips, groups.sectors.map(function (g) { return { key: g.key, name: g.name + ' · ' + g.count }; }), caption, { head: head });
     }
 
     // workLegend explains the work radar with the radar's own drawing of each mark.

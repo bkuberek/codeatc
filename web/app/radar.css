@@ -20,6 +20,8 @@
 .view:has(.session-list.as-radar) { max-width: none; }
 .radar-layout { display: block; }
 .radar { margin: 0; width: 100%; }
+/* The Sessions page's banners (the messages and launches that wait) are Needs attention's owner rows while the radar shows. */
+.view.sessions-radar .session-notices { display: none; }
 /* A height-sized scope on the left; the panel uses the rest of the desk. */
 .work-as-radar .work-head { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; margin-bottom: 10px; }
 .work-as-radar .work-head .work-tracker { flex: 1; margin: 0; }
@@ -117,7 +119,8 @@
   .radar-hud-item { gap: 5px; padding: 0 7px 0 6px; }
 }
 
-/* The controls: one group, Filters, Message sessions (Sessions Radar), Details and Full screen. */
+/* The controls: one group, Filters, Message sessions (Sessions Radar), the attention count (while Needs attention is off
+   screen), Details and Full screen. */
 .radar-actions {
   display: flex; flex: none; box-sizing: border-box; padding: 3px; gap: 2px;
   background: rgba(10, 17, 31, .8); border: 1px solid var(--stage-line); border-radius: 12px;
@@ -134,6 +137,11 @@
 .radar-actions svg { width: 18px; height: 18px; }
 .radar-filter-count { position: absolute; top: 1px; right: 1px; font-size: 10px; line-height: 14px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
+.radar-actions .radar-attention-toggle { background: #3a2a0d; color: var(--beacon-400); }
+.radar-actions .radar-attention-toggle:hover { background: #4a3611; color: var(--beacon-400); }
+/* Hidden, it keeps its place, so no other control or the readout moves when it shows. */
+.radar-actions .radar-attention-toggle[hidden] { display: grid; visibility: hidden; }
+.radar-attention-count { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 @media (pointer: coarse) {
   .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
   .radar-hud-item { min-height: 36px; }
@@ -196,8 +204,9 @@
 
 /* --- the panel --- */
 
-.radar-panel { box-sizing: border-box; min-width: 0; min-height: 0; height: var(--radar-size, 600px); max-height: var(--radar-size, 600px); overflow: auto; padding: 16px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); }
-.radar-panel[hidden] { display: none; }
+.radar-panel { box-sizing: border-box; min-width: 0; min-height: 0; height: var(--radar-size, 600px); max-height: var(--radar-size, 600px); overflow: auto; padding: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--panel); color: var(--ink); }
+/* A hidden panel takes no room in any layout: the layout rules below set display, so this has the higher specificity. */
+.radar-frame .radar-panel[hidden] { display: none; }
 .radar-panel > summary { display: none; cursor: pointer; min-height: 38px; align-items: center; font-weight: 600; }
 /* Below the square: as tall as the room left, scrolling inside; the page (in full screen, the frame) scrolls to reach it. */
 .radar-below .radar-panel { position: static; width: 100%; height: var(--radar-panel-height, auto); max-height: var(--radar-panel-height, none); display: block; box-shadow: none; }
@@ -206,15 +215,36 @@
   position: absolute; z-index: 5; top: var(--radar-drawer-top, 56px); bottom: auto; right: 12px; width: min(24rem, calc(100% - 24px));
   height: var(--radar-drawer-height, var(--radar-size, 600px)); max-height: var(--radar-drawer-height, var(--radar-size, 600px)); box-shadow: 0 12px 32px #0008;
 }
-.radar-panel-body { display: flex; flex-direction: column; gap: 18px; }
+/* The head names what the scope shows, and stays at the panel's top while the panel scrolls. */
+.radar-panel-head { position: sticky; top: 0; z-index: 2; margin: 0; padding: 14px 16px 12px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.radar-panel .radar-panel-title { margin: 0; font: 600 17px/1.25 var(--font-display); letter-spacing: -0.01em; text-transform: none; color: var(--ink); }
+.radar-panel-sub { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
+.radar-panel-sub[hidden] { display: none; }
+.radar-panel-body { display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; padding: 16px; }
 .radar-panel-overview { display: contents; }
-.radar-caption { margin: 10px auto 0; max-width: 60ch; text-align: center; color: var(--muted); font-size: 13px; }
-.radar-panel .radar-caption { margin: 0; max-width: none; text-align: left; font-size: 14px; }
-.radar-panel h2 { margin: 0 0 10px; font-size: 15px; }
+.radar-panel h2, .radar-items > summary, .radar-reading > summary { font: 600 13px/1.2 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.radar-panel h2 { margin: 0 0 10px; }
 .radar-panel .radar-prompt { margin: 0; color: var(--muted); }
+/* Needs attention: the owner's rows, then the blips'. */
 .radar-attention { display: grid; gap: 6px; }
-.radar-attention-item { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; min-height: 38px; padding: 8px; text-align: left; background: var(--panel-2); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-sm); cursor: pointer; }
-.radar-attention-item .sub { flex: 1 1 15rem; }
+.radar-attention > .note { margin: 0; }
+.radar-attention-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; box-sizing: border-box; min-height: 44px; padding: 8px 10px; text-align: left; font: inherit; font-size: 13px; color: var(--ink); text-decoration: none; cursor: pointer; background: var(--panel-2); border: 1px solid var(--line); border-radius: var(--radius-sm); }
+.radar-attention-item:hover { border-color: var(--line-strong); }
+.radar-attention-item[aria-pressed="true"] { border-color: var(--focus); }
+.radar-attention-item:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.radar-attention-owner { grid-template-columns: auto minmax(0, 1fr); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); background: color-mix(in srgb, var(--warn) 8%, var(--panel)); }
+.radar-attention-owner:hover { background: color-mix(in srgb, var(--warn) 15%, var(--panel)); }
+/* An owner item's row holds the part that selects its blip and the Answer control, which are two controls side by side. */
+.radar-attention-owner-item { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; padding: 0 8px 0 0; cursor: default; }
+.radar-attention-pick { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 10px; box-sizing: border-box; min-width: 0; min-height: 44px; padding: 8px 10px; margin: 0; text-align: left; font: inherit; font-size: 13px; color: inherit; background: transparent; border: 1px solid transparent; border-radius: var(--radius-sm); }
+button.radar-attention-pick { cursor: pointer; }
+button.radar-attention-pick[aria-pressed="true"] { border-color: var(--focus); }
+button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.radar-attention-owner-item .work-answer { margin: 0; }
+.radar-attention-text { display: grid; min-width: 0; }
+.radar-attention-name { font: 600 13px/1.3 var(--font-mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.radar-attention-owner .radar-attention-name { font-family: inherit; }
+.radar-attention-text .sub { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .radar-reading { order: 2; }
 .radar-reading > summary { cursor: pointer; min-height: 38px; padding-top: 8px; }
 .radar-reading .radar-legend { padding: 10px 0 0; border: 0; }
@@ -226,13 +256,15 @@
   background: var(--panel); color: var(--ink); border: 1px solid var(--line-strong); box-shadow: 0 10px 30px rgba(0, 0, 0, .35); font-size: 13px;
 }
 .radar-card .rc-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding-right: 0; }
-.radar-card .rc-name { margin-top: 6px; font-family: var(--font-mono); font-weight: 600; font-size: 13px; overflow-wrap: anywhere; }
+.radar-card .rc-head .radar-glyph { flex: none; margin-right: 2px; }
+.rc-role { font: 600 11px/1 var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.radar-card .rc-name { margin-top: 8px; font: 650 15px/1.3 var(--font-mono); overflow-wrap: anywhere; }
 .radar-card .rc-title { color: var(--ink-2); overflow-wrap: anywhere; }
 .radar-card .rc-work { margin-top: 6px; color: var(--ink-2); }
 .radar-card .rc-bar { height: 5px; margin-top: 4px; border-radius: 3px; background: var(--line); overflow: hidden; }
 .radar-card .rc-bar span { display: block; height: 100%; width: var(--rc-pct, 0%); background: var(--ok); }
 .radar-card .rc-note { margin-top: 6px; padding-left: 8px; border-left: 2px solid var(--line-strong); color: var(--ink-2); overflow-wrap: anywhere; }
-.radar-card .rc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 8px 0 0; }
+.radar-card .rc-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 3px 10px; margin: 10px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .radar-card .rc-facts dt { color: var(--muted); }
 .radar-card .rc-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .radar-card .rc-meta { display: block; margin-top: 6px; color: var(--muted); }
@@ -244,12 +276,13 @@
 
 /* Items: every blip, grouped by state. */
 .radar-items { order: 1; min-width: 0; }
-.radar-items > summary { min-height: 38px; cursor: pointer; font-weight: 600; }
+.radar-items > summary { min-height: 38px; cursor: pointer; }
 .radar-item-group + .radar-item-group { margin-top: 16px; }
 .radar-item-group h3 { margin: 0 0 6px; font-size: 13px; color: var(--muted); }
 .radar-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px 10px; width: 100%; min-height: 48px; padding: 9px 10px; text-align: left; background: transparent; color: var(--ink); border: 1px solid transparent; border-bottom-color: var(--line); border-radius: var(--radius-sm); cursor: pointer; }
 .radar-item[aria-pressed="true"] { border-color: var(--focus); background: var(--panel-2); }
 .radar-item:hover { background: var(--panel-2); }
+.radar-item { content-visibility: auto; contain-intrinsic-size: auto 48px; }
 .radar-item:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .radar-item-id { font: 600 12px var(--font-mono); overflow-wrap: anywhere; }
 .radar-item-title { grid-column: 1 / -1; color: var(--ink-2); overflow-wrap: anywhere; }
@@ -288,7 +321,7 @@
 .radar-panel .conv-head h2, .radar-panel .bc-head h2 { margin: 0; }
 .radar-below .conv-list { max-height: max(10rem, min(16rem, 35vh)); }
 /* Let desktop recipients use the full remaining panel column. */
-.radar-panel-wide.radar-composing .radar-panel-body { height: calc(var(--radar-size) - 34px); grid-template-rows: minmax(0, 1fr); }
+.radar-panel-wide.radar-composing .radar-panel-body { height: calc(var(--radar-size) - 2px - var(--radar-head-height, 0px)); grid-template-rows: minmax(0, 1fr); }
 .radar-panel-wide.radar-composing .radar-composer-list { height: 100%; min-height: 0; }
 .radar-panel-wide.radar-composing .bc-recipients { height: 100%; min-height: 0; display: flex; flex-direction: column; }
 .radar-panel-wide.radar-composing .bc-list { flex: 1; max-height: none; min-height: 0; align-content: start; }
@@ -313,10 +346,15 @@ html.radar-maxed .toasts { z-index: 1100; }
 /* --- a coarse pointer on a short landscape screen --- */
 
 @media (pointer: coarse) and (orientation: landscape) and (max-height: 600px) {
-  .radar-panel { font-size: 12px; line-height: 1.4; padding: 10px; }
-  .radar-panel .radar-caption, .radar-panel .radar-card, .radar-panel .rc-name { font-size: 12px; }
-  .radar-panel h2 { font-size: 13px; margin-bottom: 6px; }
-  .radar-panel-body, .radar-panel-wide .radar-panel-overview { gap: 10px; }
+  .radar-panel { font-size: 12px; line-height: 1.4; }
+  .radar-panel .radar-card, .radar-panel .rc-name { font-size: 12px; }
+  .radar-panel-body { padding: 10px; gap: 10px; }
+  .radar-panel-head { padding: 8px 10px; }
+  .radar-panel .radar-panel-title { font-size: 15px; }
+  .radar-panel-sub { font-size: 12px; }
+  .radar-panel h2, .radar-items > summary, .radar-reading > summary { font-size: 12px; }
+  .radar-panel h2 { margin-bottom: 6px; }
+  .radar-panel-wide .radar-panel-overview { gap: 10px; }
   .radar-panel .radar-card { padding: 8px; }
 }
 /* On a landscape phone at most 500 px high the shell and the page's heading are compact. */

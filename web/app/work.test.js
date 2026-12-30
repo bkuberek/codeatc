@@ -406,3 +406,14 @@ test('project radar caps sectors', () => {
   assert.equal(groups.sectors.length, 8);
   assert.equal(groups.sectors[7].count, 13);
 });
+
+test('an item needs the owner first, then it is blocked or in review', () => {
+  const got = (it) => { const a = W.workAttention(it); return a && [a.reason, a.rank, a.tone]; };
+  assert.deepStrictEqual(got(item('K1', { kind: 'owner', state: 'todo' })), ['Waiting on you', 0, 'warn']);
+  assert.strictEqual(got(item('K1', { kind: 'owner', state: 'done' })), null);
+  assert.deepStrictEqual(got(item('A1', { state: 'in_progress', waits_on_owner: ['K1'] })), ['Waiting on you', 1, 'warn']);
+  assert.strictEqual(got(item('A1', { state: 'done', waits_on_owner: ['K1'] })), null);
+  assert.deepStrictEqual(got(item('A2', { state: 'blocked' })), ['Blocked', 2, 'warn']);
+  assert.deepStrictEqual(got(item('A3', { state: 'in_review' })), ['In review', 3, 'info']);
+  assert.strictEqual(got(item('A4', { state: 'todo' })), null);
+});

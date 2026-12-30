@@ -15,7 +15,7 @@ import (
 )
 
 // openSessionsRadar opens the Sessions page of a radar world in a browser of the given size, switches it to Radar and waits for
-// the frame to lay out by the rule, with the banners the console holds above it: they move the frame when they arrive.
+// the frame to lay out by the rule, with the banners the console holds in the page (not rendered while the radar shows).
 func (w *world) openSessionsRadar(t *testing.T, path string, width, height int64) *terminalPage {
 	t.Helper()
 	cookie := w.signIn()

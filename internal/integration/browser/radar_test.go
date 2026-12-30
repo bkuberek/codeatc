@@ -169,7 +169,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 			mobile        bool
 			layout, dock  string // of the normal frame, as the rule gives them
 		}{{"wide", 2560, 1300, false, "beside", "over"}, {"desk", 1440, 900, false, "beside", "side"}, {"phone", 390, 844, true, "below", "top"},
-			{"portrait-large", 480, 1040, true, "below", "top"}, {"portrait-square", 900, 920, false, "beside", "side"},
+			{"portrait-large", 480, 1040, true, "below", "top"}, {"portrait-square", 900, 868, false, "beside", "side"},
 			{"short-landscape", 756, 210, false, "beside", "side"}, {"medium", 900, 600, false, "beside", "side"}} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
 				opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
@@ -262,6 +262,14 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if got := read(`document.querySelector('figure.radar figcaption').textContent`); !strings.HasPrefix(got, fmt.Sprintf("%d sessions on 2 machines", live)) {
 					t.Errorf("the caption = %q", got)
 				}
+				// The caption is the screen reader's: a box of at most 1x1 px, the figure's last child, and the scope's description.
+				if got := read(`(() => { const c = document.querySelector('figure.radar figcaption'), r = c.getBoundingClientRect(), f = document.querySelector('figure.radar');
+					return [r.width <= 1 && r.height <= 1, c === f.lastElementChild, !document.querySelector('.radar-panel').contains(c), document.querySelector('.radar-scope').getAttribute('aria-describedby') === c.id].join(); })()`); got != "true,true,true,true" {
+					t.Errorf("the caption is hidden, last, outside the panel and the scope's description = %s", got)
+				}
+				// The head says what the scope shows: the sessions and the machines; every session is shown, and none is a coordinator
+				// or in a paused project, so the line under it is empty.
+				waitFor(`document.querySelector('.radar-panel-head .radar-panel-title').textContent === '` + fmt.Sprint(live) + ` sessions · 2 machines' && document.querySelector('.radar-panel-sub').hidden`)
 				if got := read(`[...document.querySelectorAll('.radar-scope [role=option]')].map((o) => o.textContent).join('\n')`); !strings.Contains(got, "3 of 4 steps") ||
 					!strings.Contains(got, "waiting for input") || !strings.Contains(got, "on beta") {
 					t.Errorf("the options = %s", got)
@@ -311,7 +319,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
 				waitFor(`document.querySelectorAll('.radar-item').length === ` + fmt.Sprint(live))
 				waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
-				waitFor(`document.querySelector('.radar-panel-wide') ? document.querySelector('.radar-items').open : !document.querySelector('.radar-items').open`)
+				waitFor(`document.querySelector('.radar-items').open && document.querySelector('.radar-reading').open`)
 
 				waitFor(radarRuleHolds("sessions"))
 				shoot("-collapsed")
@@ -319,6 +327,14 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if size.name == "desk" || size.name == "phone" {
 					// The readout counts the sessions by state, in its order; a count spotlights its state.
 					driver.checkReadout([]string{"warn:1", "ok:3", "info:1", "idle:2", "done:1"}, "warn", "harbor-worker-3", "#ffb547", "harbor-worker-2", size.name == "desk", 4.5)
+				}
+				if size.name == "desk" {
+					// The head stays at the top of the panel while it scrolls: at 1440x900 the panel beside the square scrolls.
+					if scrolls := read(`(() => { const p = document.querySelector('.radar-panel'); window.__panelScrolls = p.scrollHeight > p.clientHeight + 40; if (window.__panelScrolls) p.scrollTop = 200; return String(window.__panelScrolls); })()`); scrolls != "true" {
+						t.Fatal("the panel at 1440x900 does not scroll, so its head's stickiness is not tested")
+					}
+					waitFor(`(() => { const p = document.querySelector('.radar-panel'); return p.scrollTop > 0 && Math.abs(p.querySelector('.radar-panel-head').getBoundingClientRect().top - (p.getBoundingClientRect().top + p.clientTop)) <= 1; })()`)
+					read(`document.querySelector('.radar-panel').scrollTop = 0, ''`)
 				}
 				if size.name == "wide" || size.name == "desk" || size.name == "phone" {
 					// The bar's place never depends on the counts: it stays when the waiting session leaves the readout, and when it returns.
@@ -451,7 +467,7 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 					waitFor(`document.querySelector('.radar-panel-toggle[aria-expanded=true]') && document.querySelector('.radar-panel').getBoundingClientRect().width > 200`)
 					// Expanded controls may leave room for a drawer rather than a below-scope panel.
 					waitFor(`(() => { var s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect(); return p.height > 0 && (document.querySelector('.radar-below') ? p.top >= s.bottom && p.bottom <= innerHeight : !!document.querySelector('.radar-drawer')); })()`)
-					waitFor(toolbarClearOfCaption)
+					waitFor(toolbarClearOfPanelHead)
 					shoot("-full-panel")
 					read(`__browserClick(document.querySelector('.radar-toolbar-toggle')), ''`)
 					waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
@@ -464,8 +480,9 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				read(`(() => { var s = document.querySelector('.radar-toolbar [aria-label="All providers"]'); s.value = 'codex'; s.dispatchEvent(new Event('change')); return ''; })()`)
 				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length > 0 && document.querySelectorAll('.radar-scope [role=option]').length < ` + fmt.Sprint(live))
 				waitFor(`document.querySelector('.radar-caption').textContent.includes(' of ` + fmt.Sprint(live) + ` shown')`)
+				waitFor(`document.querySelector('.radar-panel-sub').textContent === document.querySelectorAll('.radar-scope [role=option]').length + ' of ` + fmt.Sprint(live) + ` shown' && !document.querySelector('.radar-panel-sub').hidden`)
 				read(`(() => { var s = document.querySelector('.radar-toolbar [aria-label="All providers"]'); s.value = ''; s.dispatchEvent(new Event('change')); return ''; })()`)
-				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live))
+				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live) + ` && document.querySelector('.radar-panel-sub').hidden`)
 				// A redraw of the page (here a state chip, as a refresh does) keeps the radar full screen.
 				read(`__browserClick(document.querySelector('.chips .chip')), __browserClick(document.querySelector('.chips .chip.active')), ''`)
 				waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(live))
@@ -484,14 +501,25 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=false]')`)
 				read(`__browserClick(document.querySelector('.radar-full')), ''`)
 				waitFor(`!document.querySelector('.radar-max')`)
-				read(`__browserClick(document.querySelector('[data-display=details]')), document.querySelector('.radar-reading').open = true, document.querySelector('.radar-items').open = true, ''`)
-				waitFor(`JSON.parse(localStorage.getItem('lab-ui-sessions-radar')).legend === true && (document.querySelector('.radar-panel-wide') || JSON.parse(localStorage.getItem('lab-ui-sessions-radar')).items === true)`)
+				// Items and the key are open until the owner closes them; a closed one is remembered under its own key, and a wide panel
+				// keeps Items open and stores nothing for it.
+				wide := read(`String(!!document.querySelector('.radar-panel-wide'))`) == "true"
+				read(`__browserClick(document.querySelector('[data-display=details]')), __browserClick(document.querySelector('.radar-reading > summary')), ''`)
+				if !wide {
+					read(`__browserClick(document.querySelector('.radar-items > summary')), ''`)
+				}
+				stored := `s.legendClosed === true && !('legend' in s) && !('items' in s) && ` + map[bool]string{true: `s.itemsClosed === false`, false: `s.itemsClosed === true`}[wide]
+				waitFor(`(() => { const s = JSON.parse(localStorage.getItem('lab-ui-sessions-radar')); return ` + stored + `; })()`)
 				if err := chromedp.Do(ctx, chromedp.Navigate(w.base+"/#/")); err != nil {
 					t.Fatal(err)
 				}
 				waitFor(`document.querySelector('.radar-scope [role=option]')`)
-				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=true]') && document.querySelector('[data-display=details][aria-pressed=false]') && document.querySelector('.radar-reading').open && document.querySelector('.radar-items').open`)
-				read(`__browserClick(document.querySelector('[data-display=details]')), ''`)
+				waitFor(`document.querySelector('.radar-toolbar-toggle[aria-expanded=true]') && document.querySelector('[data-display=details][aria-pressed=false]') && !document.querySelector('.radar-reading').open && (` + fmt.Sprint(wide) + ` ? document.querySelector('.radar-items').open : !document.querySelector('.radar-items').open)`)
+				read(`__browserClick(document.querySelector('[data-display=details]')), __browserClick(document.querySelector('.radar-reading > summary')), ''`)
+				if !wide {
+					read(`__browserClick(document.querySelector('.radar-items > summary')), ''`)
+				}
+				waitFor(`JSON.parse(localStorage.getItem('lab-ui-sessions-radar')).legendClosed === false && (` + fmt.Sprint(wide) + ` || JSON.parse(localStorage.getItem('lab-ui-sessions-radar')).itemsClosed === false)`)
 
 				read(`__browserClick(document.querySelector('.radar-full')), ''`)
 				waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
@@ -506,6 +534,8 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if got := read(`document.querySelector('.radar-card .rc-name').textContent`); !strings.HasPrefix(active, got) {
 					t.Errorf("the card names %q, the option is %q", got, active)
 				}
+				// The card has the blip's glyph and the role beside the state; the meta line and the Role fact are gone.
+				waitFor(`document.querySelector('.radar-card .rc-head canvas.radar-glyph') && document.querySelector('.radar-card .rc-role') && !document.querySelector('.radar-card .rc-meta') && ![...document.querySelectorAll('.radar-card dt')].some((d) => d.textContent === 'Role')`)
 				shoot("-card")
 				press(kb.Enter)
 				waitFor(`location.hash.indexOf('#/sessions/') === 0`)
@@ -530,6 +560,11 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 				if err != nil || !stable {
 					t.Errorf("reduced motion stability = %v, %v", stable, err)
 				}
+				// Needs attention comes last: pinning the waiting session's blip would keep it animating in the frames above.
+				if size.name == "desk" || size.name == "phone" {
+					driver.checkNeedsAttention(w, setState)
+				}
+
 				if size.name == "phone" {
 					if err := chromedp.Do(ctx, chromedp.EmulateViewport(844, 390, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))); err != nil {
 						t.Fatal(err)
@@ -727,4 +762,81 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		t.Errorf("sweep %.1f frames/s, want at least %.1f (baseline %.1f)", sweepMedian, minimum, baselineMedian)
 	}
 
+}
+
+// checkNeedsAttention checks the Sessions radar's Needs attention: the owner's rows first, as the console counts them, then the one
+// session that waits for input, which keeps its row (and the owner's rows theirs) while its state changes; the banners the owner's
+// rows take the place of show only in List view; and the attention control says how many rows wait while they are off screen. The
+// panel is shown.
+func (d radarDriver) checkNeedsAttention(w *world, setState func(string)) {
+	t, read, waitFor := d.t, d.read, d.waitFor
+	t.Helper()
+	read(`(() => { const b = document.querySelector('.radar-panel-toggle'); if (b.getAttribute('aria-expanded') !== 'true') __browserClick(b); return ''; })()`)
+	waitFor(`document.querySelector('.radar-panel-toggle[aria-expanded=true]') && !document.querySelector('.radar-panel').hidden`)
+	read(`window.__ownerWant = null; Promise.all([LabAPI.inbox(1), LabAPI.approvals('pending')]).then((r) => { window.__ownerWant = {awaiting: r[0].awaiting || 0, approvals: (r[1].approvals || []).length, rows: LabRadar.inboxRows(r[0].awaiting || 0, (r[1].approvals || []).length)}; }); ''`)
+	waitFor(`window.__ownerWant !== null`)
+	if got := read(`String(window.__ownerWant.rows.length)`); got == "0" {
+		t.Fatalf("the world has no message or launch waiting for the owner: %s", read(`JSON.stringify(window.__ownerWant)`))
+	}
+	// The owner's rows are the first children of Needs attention, with the console's counts and the links of the banners.
+	waitFor(`(() => { const rows = [...document.querySelectorAll('.radar-attention-owner')], want = window.__ownerWant.rows, list = document.querySelector('.radar-attention');
+		return rows.length === want.length && rows.every((r, i) => r === list.children[i] && r.getAttribute('href') === want[i].href && r.querySelector('.radar-attention-name').textContent === want[i].text); })()`)
+	// The next row is the waiting session's: its glyph, its handle and its reason, and it is the only blip row.
+	waitFor(`(() => { const rows = [...document.querySelectorAll('.radar-attention button.radar-attention-item')]; if (rows.length !== 1) return false;
+		const r = rows[0]; return r === document.querySelector('.radar-attention').children[window.__ownerWant.rows.length] && r.querySelector('.radar-attention-name').textContent === 'harbor-worker-3' &&
+		!!r.querySelector('canvas.radar-glyph') && r.querySelector('.radar-attention-reason').textContent === 'Waiting for input'; })()`)
+	// Pressing it selects the session: the scope names its option, the card shows, and the row is pressed.
+	read(`__browserClick(document.querySelector('.radar-attention button.radar-attention-item')), ''`)
+	waitFor(`(() => { const o = document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') || 'none'), r = document.querySelector('.radar-attention button.radar-attention-item');
+		return !!o && o.textContent.startsWith('harbor-worker-3') && !document.querySelector('.radar-card').classList.contains('hidden') && r.getAttribute('aria-pressed') === 'true'; })()`)
+	// The owner's rows keep their nodes while the waiting session's row comes and goes.
+	read(`window.__owner = document.querySelector('.radar-attention-owner'), window.__ownerName = window.__owner.querySelector('.radar-attention-name'), ''`)
+	setState(store.StateIdle)
+	waitFor(`!document.querySelector('.radar-attention button.radar-attention-item') && !document.querySelector('.radar-attention-empty') && document.querySelector('.radar-attention-owner') === window.__owner`)
+	setState(store.StateWaitingForInput)
+	waitFor(`!!document.querySelector('.radar-attention button.radar-attention-item') && document.querySelector('.radar-attention-owner') === window.__owner && window.__owner.querySelector('.radar-attention-name') === window.__ownerName`)
+	// The banners are the same rows: not rendered while the radar shows, rendered in List view with the same text and a full stop.
+	banners := `[...document.querySelectorAll('.session-notices .banner')]`
+	waitFor(banners + `.length === window.__ownerWant.rows.length && ` + banners + `.every((b) => b.getClientRects().length === 0)`)
+	read(`window.__navBadge = (document.querySelector('a[href="#/inbox"] .nav-badge') || {textContent: ''}).textContent, ''`)
+	read(`__browserClick(document.querySelector('.view-toggle [data-view=list]')), ''`)
+	waitFor(`!document.querySelector('.radar-scope') && ` + banners + `.length === window.__ownerWant.rows.length && ` + banners + `.every((b, i) => b.getClientRects().length > 0 && b.textContent === window.__ownerWant.rows[i].text + '.')`)
+	read(`__browserClick(document.querySelector('.view-toggle [data-view=radar]')), ''`)
+	waitFor(`document.querySelector('.radar-scope [role=option]') && ` + banners + `.every((b) => b.getClientRects().length === 0)`)
+	if got := read(`(document.querySelector('a[href="#/inbox"] .nav-badge') || {textContent: ''}).textContent`); got != read(`window.__navBadge`) {
+		t.Errorf("the navigation's Inbox badge changed from %q to %q", read(`window.__navBadge`), got)
+	}
+	// The attention control beside Details names the rows of Needs attention while they are off screen, in place; Details stays
+	// "Details". With the first row on screen it is hidden.
+	read(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'}), ''`)
+	waitFor(`document.querySelector('.radar-attention-toggle').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
+	read(`window.__details = document.querySelector('.radar-panel-toggle'), window.__attn = document.querySelector('.radar-attention-toggle'), window.__attnCount = window.__attn.firstChild, __browserClick(window.__details), ''`)
+	waitFor(`(() => { const n = document.querySelectorAll('.radar-attention > *').length, b = window.__attn, label = LabRadar.attentionLabel(n);
+		return document.querySelector('.radar-panel').hidden && !b.hidden && b.textContent === String(n) && b.getAttribute('aria-label') === label && b.title === label && b.getBoundingClientRect().width > 0 &&
+			window.__details.getAttribute('aria-label') === 'Details' && window.__details.getAttribute('aria-expanded') === 'false'; })()`)
+	// A hidden panel takes no room in any layout: it does not display and has no height, and a Below frame holds only the bar and the square.
+	waitFor(`(() => { const p = document.querySelector('.radar-panel'), f = document.querySelector('.radar-frame'), s = document.querySelector('.radar-stage');
+		if (!p.hidden || getComputedStyle(p).display !== 'none' || p.getBoundingClientRect().height !== 0) return false;
+		return !f.classList.contains('radar-below') || Math.abs(f.getBoundingClientRect().bottom - s.getBoundingClientRect().bottom) <= 1; })()`)
+	// A change of the inbox's count updates it in place: the control and its count are the same nodes.
+	read(`window.__before = window.__attn.textContent, ''`)
+	setState(store.StateIdle)
+	waitFor(`document.querySelector('.radar-attention-toggle') === window.__attn && window.__attn.firstChild === window.__attnCount && window.__attn.textContent === String(document.querySelectorAll('.radar-attention > *').length) && window.__attn.textContent !== window.__before`)
+	setState(store.StateWaitingForInput)
+	waitFor(`window.__attn.textContent === window.__before && document.querySelector('.radar-attention-toggle') === window.__attn && document.querySelector('.radar-panel-toggle') === window.__details`)
+	// Pressing it shows the panel and its first row, with the focus there, and goes.
+	read(`__browserClick(window.__attn), ''`)
+	waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__attn.hidden && window.__details.getAttribute('aria-label') === 'Details' &&
+		window.__details.getAttribute('aria-expanded') === 'true' && document.activeElement === document.querySelector('.radar-attention > .radar-attention-item')`)
+	// A request the owner has not answered adds to the inbox's count: the Inbox row keeps its node and its text node and says so.
+	read(`window.__inbox = document.querySelector('.radar-attention-owner[data-owner=inbox]'), window.__inboxName = window.__inbox.querySelector('.radar-attention-name'), window.__inboxText = window.__inboxName.textContent, ''`)
+	live, err := w.st.ListSessions(t.Context(), store.SessionFilter{Live: true})
+	if err != nil || len(live) == 0 {
+		t.Fatalf("the live sessions = %v, %v", live, err)
+	}
+	if _, err := w.st.CreateRequest(t.Context(), store.NewRequest{ID: w.st.NewID(), AskerLaneID: live[0].LaneID, AskerGeneration: live[0].Generation,
+		Kind: protocol.RequestApproval, Question: "Does the example look right?", Options: []string{"Yes", "No"}, ExpiresAt: w.st.Now().Add(time.Hour).UnixMilli()}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(`(() => { const n = document.querySelector('.radar-attention-owner[data-owner=inbox]'); return n === window.__inbox && n.querySelector('.radar-attention-name') === window.__inboxName && window.__inboxName.textContent !== window.__inboxText && /^[0-9]+ messages wait for your answer$/.test(window.__inboxName.textContent); })()`)
 }
