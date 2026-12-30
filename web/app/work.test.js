@@ -479,6 +479,8 @@ test('Hide done is the state filter without done: one choice, never out of step'
   assert.equal(W.hidesDone({ state: hidden }), true);
   assert.deepEqual(W.hideDoneStates({ state: hidden }, false), [], 'cleared again: every state is no choice');
   assert.deepEqual(W.hideDoneStates({ state: ['blocked', 'done'] }, true), ['blocked']);
+  assert.deepEqual(W.hideDoneStates({ state: ['done'] }, true), hidden, 'Done alone, then Hide done: every open state, never no choice');
+  assert.equal(W.hidesDone({ state: W.hideDoneStates({ state: ['done'] }, true) }), true, 'and Hide done stays checked');
   assert.deepEqual(W.hideDoneStates({ state: ['blocked'] }, false), ['blocked', 'done']);
   assert.equal(W.hidesDone({ state: ['blocked', 'done'] }), false, 'ticking Done in the checklist clears Hide done');
   assert.equal(W.hidesDone({ state: ['blocked'] }), true, 'a choice without done hides done');

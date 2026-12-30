@@ -92,12 +92,15 @@
   }
 
   // hideDoneStates is the state filter after Hide done is checked (on) or cleared: checking it takes done out of the
-  // choice, and no choice becomes every open state (neither done nor canceled, which shows only when ticked); clearing
-  // it puts done back, and every state but canceled becomes no choice again.
+  // choice, and no choice (or Done alone) becomes every open state (neither done nor canceled, which shows only when
+  // ticked); clearing it puts done back, and every state but canceled becomes no choice again.
   function hideDoneStates(f, on) {
     var states = chosen(f.state);
     var open = STATES.map(function (x) { return x[0]; }).filter(function (x) { return !isClosed(x); });
-    if (on) return (states.length ? states : open).filter(function (x) { return x !== 'done'; });
+    if (on) {
+      var rest = states.filter(function (x) { return x !== 'done'; });
+      return rest.length ? rest : open;
+    }
     if (states.indexOf('done') < 0) states = states.concat(['done']);
     var shown = STATES.map(function (x) { return x[0]; }).filter(function (x) { return states.indexOf(x) >= 0; });
     return states.indexOf('canceled') < 0 && open.every(function (x) { return states.indexOf(x) >= 0; }) ? [] : shown;

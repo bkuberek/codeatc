@@ -29,3 +29,7 @@ The lane, state, label and assignee filters of the Work page each take several v
 ## Not done
 
 Nothing.
+
+## Review fix
+
+The review found that choosing Done alone and then checking Hide done left no state choice, so done items stayed visible and Hide done unchecked itself. Hide done now turns Done alone into every open state, as it does with no choice; a node test covers it, and work.md says so.
