@@ -615,10 +615,10 @@ func (r *commandRun) geometry(what string) {
 	}
 }
 
-// pageSettled waits for the Sessions page to show what the console holds above the radar: a banner for the messages that wait
-// for the owner's answer and one for the launches that wait for approval, which move the frame down when they arrive, and the
-// count of unread messages in the navigation. A press on a control of a frame that moves between the press and the release
-// does not click.
+// pageSettled waits for the Sessions page to hold what the console holds: a banner for the messages that wait for the owner's answer
+// and one for the launches that wait for approval (not rendered while the radar shows, where Needs attention lists them as the
+// owner's rows), and the count of unread messages in the navigation. What it waits for is what the console holds, so nothing
+// arrives between a press and its release: a press on a control of a frame that moves does not click.
 func (r *commandRun) pageSettled() {
 	r.t.Helper()
 	var inbox struct{ Awaiting, Unread int }
@@ -638,7 +638,8 @@ func (r *commandRun) pageSettled() {
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	r.p.waitFor(fmt.Sprintf(`JSON.stringify([...document.querySelectorAll('.banner')].map((b) => b.textContent)) === %s &&
+	r.p.waitFor(fmt.Sprintf(`JSON.stringify([...document.querySelectorAll('.banner')].map((b) => b.textContent)) === %[1]s &&
+        JSON.stringify([...document.querySelectorAll('.radar-attention-owner .radar-attention-name')].map((n) => n.textContent + '.')) === %[1]s &&
         (badges => badges.length > 0 && badges.every((b) => b.classList.contains('hidden') === %t))([...document.querySelectorAll('a[href="#/inbox"] .nav-badge')])`,
 		js(string(want)), inbox.Unread == 0))
 }

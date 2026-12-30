@@ -811,11 +811,16 @@
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip), groupWords
   // (the words a group's name counts its lost and waiting members with, {bad, warn}), states (the readout's states, each
   // [tone, word]; READOUT.sessions by default)}. Its
-  // update(blips, sectorList, caption) draws the blips: each {id, sector (a key), r (a radius, or a function of now),
+  // update(blips, sectorList, caption, environment) draws the blips: environment is {head ({title, sub}: the panel's head),
+  // handsOff, sectorLabel}; each blip is {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, roleInfo (its role, which sets its shape), shape ('square' for a Work page's owner item), satellite and
   // parent (a nested session drawn beside its parent's blip), team (the IDs it serves), ring (a colour or ''), marks (the
   // providers' colours), size, label, sub, anchor (the project a coordinator's plate names on a small scope), text (what
-  // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), href}. position(id) answers
+  // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), attentionRank (0 first), attentionTone
+  // (the reason badge's tone), href}. setOwnerItems(rows) gives Needs attention the owner's rows, which it lists before the
+  // blips': each {key, badge, text, sub, href (a link), blip (the ID of the blip the row stands for, which Needs attention then
+  // lists once; the row selects it while it is shown), answer ({id, question}: the Answer control; opts.onAnswer(id) runs it)}.
+  // position(id) answers
   // where a blip is drawn, {x, y, reach} in CSS pixels of the canvas, or null.
   // toolbar: {storageKey, legend}; setControls(nodes, activeFilterCount) moves the page's controls into the scope overlay.
   // hideControls() restores them when switching views; stop() removes listeners and restores controls.
@@ -823,7 +828,7 @@
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
@@ -852,6 +857,73 @@
     return groups.filter(function (group) { return group.blips.length; });
   }
 
+  // countWords is a count with its noun: "1 session", "3 sessions".
+  function countWords(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+
+  // panelHead is what the panel's head says: {title, sub}. p: {count, noun: [one, many], sectors, sectorNoun: [one, many],
+  // total (the loaded sessions or items, or undefined), extras (the page's parts, '' for one that does not apply)}.
+  function panelHead(p) {
+    var title = countWords(p.count, p.noun[0], p.noun[1]) + ' · ' + countWords(p.sectors, p.sectorNoun[0], p.sectorNoun[1]);
+    var parts = (p.extras || []).filter(Boolean);
+    if (typeof p.total === 'number' && p.count < p.total) parts.push(p.count + ' of ' + p.total + ' shown');
+    return { title: title, sub: parts.join(' · ') };
+  }
+
+  // sessionAttention says why a session needs the owner: {reason, rank (0 first), tone}, or null. An ended session needs
+  // nothing; of the reasons that hold, the first of the list wins.
+  function sessionAttention(s) {
+    if (s.state === 'ended') return null;
+    if (s.unreachable) return { reason: 'Unreachable', rank: 2, tone: 'bad' };
+    if (s.stalled) return { reason: 'Stalled', rank: 3, tone: 'bad' };
+    if (s.state === 'failed') return { reason: 'Failed', rank: 4, tone: 'bad' };
+    if (s.state === 'waiting_for_input') return { reason: 'Waiting for input', rank: 0, tone: 'warn' };
+    if (s.work_state === 'blocked') return { reason: 'Blocked', rank: 1, tone: 'warn' };
+    return null;
+  }
+
+  // inboxRows are the owner's rows of Needs attention and the Sessions page's banners: the messages that wait for an
+  // answer, then the launches that wait for approval, each only when there are some.
+  function inboxRows(awaiting, approvals) {
+    var rows = [];
+    if (awaiting > 0) rows.push({ key: 'inbox', badge: 'Inbox', href: '#/inbox', text: awaiting + (awaiting === 1 ? ' message waits' : ' messages wait') + ' for your answer' });
+    if (approvals > 0) rows.push({ key: 'approvals', badge: 'Approvals', href: '#/approvals', text: approvals + (approvals === 1 ? ' launch waits' : ' launches wait') + ' for your approval' });
+    return rows;
+  }
+
+  // detailsLabel is the name of the Details control: with the number of rows of Needs attention while the panel is hidden.
+  function detailsLabel(n) {
+    return 'Details' + (n > 0 ? ', ' + n + (n === 1 ? ' needs' : ' need') + ' your attention' : '');
+  }
+
+  // ATTENTION_CAP is the most rows Needs attention lists (the owner's first, then the blips').
+  var ATTENTION_CAP = 20;
+
+  // attentionList is what Needs attention lists of the blips: those with a reason, by rank and then in the order given
+  // (the keyboard's), leaving out those in skip (an object of IDs the owner's rows already list), at most cap of them, and
+  // how many more there are.
+  function attentionList(order, cap, skip) {
+    var rows = [];
+    (order || []).forEach(function (b, i) {
+      if (b.attention && !(skip && skip[b.id])) rows.push({ b: b, i: i, rank: typeof b.attentionRank === 'number' ? b.attentionRank : 9 });
+    });
+    rows.sort(function (p, q) { return p.rank - q.rank || p.i - q.i; });
+    var max = Math.max(0, cap === undefined ? ATTENTION_CAP : cap);
+    return { rows: rows.slice(0, max).map(function (r) { return r.b; }), more: Math.max(0, rows.length - max) };
+  }
+
+  // attentionGlyph is the blip a row or a card draws: its role's shape, never a satellite's or a group's, at its
+  // uncrowded size.
+  function attentionGlyph(b) {
+    return { id: b.id, tone: b.tone, roleInfo: b.roleInfo, shape: b.shape, ring: b.ring, marks: b.marks, context: b.context, paused: b.paused };
+  }
+
+  // attentionSignature is what a Needs attention row shows: its text and what its glyph draws; placement and callbacks
+  // are not.
+  function attentionSignature(b) {
+    return JSON.stringify([b.label, b.sub || '', b.attention, b.attentionTone || 'warn', blipKind(attentionGlyph(b)), b.tone, b.ring || '',
+      (b.marks || []).slice(0, 3), b.context ? [b.context.fraction, !!b.context.hot] : null, !!b.paused]);
+  }
+
   function scope(opts) {
     var U = root.LabUtil;
     var h = U.h;
@@ -865,10 +937,9 @@
     var box = h('div', {
       class: 'radar-scope', tabindex: '0', role: 'listbox', 'aria-label': opts.label || 'Radar',
       'data-focus-key': 'radar-scope-' + hash32(opts.label || 'Radar').toString(36),
-      'aria-roledescription': 'radar', 'aria-describedby': null,
+      'aria-roledescription': 'radar',
     }, canvas, options, sectorText, radioLog);
     var empty = h('p', { class: 'radar-empty hidden', text: opts.empty || 'Nothing to show.' });
-    var caption = h('figcaption', { class: 'radar-caption' });
     // Full screen: the frame takes the whole screen through the Fullscreen API, or, where a browser offers it only to
     // video (iOS Safari), covers the window. The button, F on the scope, and Escape (or the browser's own exit) leave it.
     var fullButton = h('button', { class: 'radar-full', type: 'button', 'data-focus-key': 'radar-full' });
@@ -888,45 +959,62 @@
     // The readout's states, as the page names them, and the spotlit state ('' for none).
     var TONES = opts.states || READOUT.sessions, spot = '';
     var controlsId = 'radar-controls-' + hash32(toolbarConfig.storageKey || opts.label || 'radar').toString(36);
+    // The caption is the screen reader's description of the scope: the figure's last child, in full screen too, where the
+    // frame leaves the figure.
+    var caption = h('figcaption', { id: controlsId + '-caption', class: 'radar-caption sr-only' });
+    box.setAttribute('aria-describedby', caption.id);
+    var headTitle = h('h2', { class: 'radar-panel-title' });
+    var headSub = h('p', { class: 'radar-panel-sub', hidden: true });
+    var head = h('header', { class: 'radar-panel-head' }, headTitle, headSub);
     var toolbarControls = h('div', { id: controlsId, class: 'radar-toolbar-controls' });
     var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'data-focus-key': 'radar-filters', 'aria-controls': controlsId, onclick: toggleToolbar });
     var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, toolbarControls);
-    var node = h('figure', { class: 'radar' }, frameEl);
+    var node = h('figure', { class: 'radar' }, frameEl, caption);
     stage.appendChild(toolbar);
     var pageControls = [], controlPlaces = [];
     var displayControls = h('div', { class: 'radar-display-controls', role: 'group', 'aria-label': 'Radar display' });
     var legend = toolbarConfig.legend;
     var filterCount = 0;
     var legendDisclosure = h('details', { class: 'radar-reading' }, h('summary', { text: 'Reading the radar' }), legend);
-    legendDisclosure.open = display.legend;
-    legendDisclosure.addEventListener('toggle', function () { display.legend = legendDisclosure.open; persistDisplay(); });
+    legendDisclosure.open = !display.legendClosed;
+    legendDisclosure.addEventListener('toggle', function () { display.legendClosed = !legendDisclosure.open; persistDisplay(); });
     var prompt = h('p', { class: 'radar-prompt', text: 'Pick a blip or an attention item to see its details.' });
     var attention = h('div', { class: 'radar-attention' });
     var itemsList = h('div', { class: 'radar-items-list' });
     var itemsDisclosure = h('details', { class: 'radar-items' }, h('summary', { text: 'Items' }), itemsList);
-    itemsDisclosure.open = display.items;
+    itemsDisclosure.open = !display.itemsClosed;
     itemsDisclosure.addEventListener('toggle', function () {
       if (panel.classList.contains('radar-panel-wide')) { if (!itemsDisclosure.open) itemsDisclosure.open = true; return; }
-      display.items = itemsDisclosure.open; persistDisplay();
+      display.itemsClosed = !itemsDisclosure.open; persistDisplay();
     });
     var command = opts.command || null;
     // The conversation of the pinned session sits under its card; the composer takes the panel below its head.
     var convSlot = h('div', { class: 'radar-conversation-slot' });
     var composerForm = h('div', { class: 'radar-composer' });
     var composerList = h('div', { class: 'radar-composer-list' });
-    var overview = h('div', { class: 'radar-panel-overview' }, caption, prompt, card, convSlot, composerForm,
+    var overview = h('div', { class: 'radar-panel-overview' }, prompt, card, convSlot, composerForm,
       h('section', { 'aria-label': 'Needs attention', class: 'radar-needs' }, h('h2', { text: 'Needs attention' }), attention), legendDisclosure);
     var panelBody = h('div', { class: 'radar-panel-body' }, overview, itemsDisclosure, composerList);
-    var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), panelBody);
+    var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), head, panelBody);
     var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
+    // Details names what waits for the owner while the panel is hidden: the badge and the name change in place, so the
+    // control keeps its nodes (a press on it across an update still clicks).
+    var attentionTotal = 0;
+    var detailsBadge = h('span', { class: 'radar-filter-count radar-details-count', 'aria-hidden': 'true', hidden: true });
+    function syncDetails() {
+      var n = panelVisible ? 0 : attentionTotal;
+      setCount(detailsBadge, n); detailsBadge.hidden = !n;
+      var label = detailsLabel(n);
+      if (drawerButton.getAttribute('aria-label') !== label) { drawerButton.setAttribute('aria-label', label); drawerButton.title = label; }
+    }
     var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'data-focus-key': 'radar-details', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
       forcedPanel = false;
       panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
       syncPanel(); resize(); redraw();
-    } }, controlIcon('panel'));
+    } }, controlIcon('panel'), detailsBadge);
     var forcedPanel = false;   // the composer opened a hidden panel, which closing it hides again
     // Message sessions: the broadcast composer, with the count of the chosen sessions as its badge.
     var messageButton = null, messageCount = null;
@@ -950,6 +1038,7 @@
       panel.hidden = !panelVisible;
       frameEl.classList.toggle('radar-drawer-open', panelVisible);
       drawerButton.setAttribute('aria-expanded', String(panelVisible));
+      syncDetails();
       syncConversation();
     }
     panel.addEventListener('toggle', function () {
@@ -1056,7 +1145,7 @@
     function lower() {
       if (frameEl.parentNode !== root.document.body) return;
       if (placeholder.parentNode) placeholder.parentNode.replaceChild(frameEl, placeholder);
-      else node.appendChild(frameEl);
+      else node.insertBefore(frameEl, caption);
     }
     function setFull(on) {
       if (on) lift();
@@ -1184,6 +1273,7 @@
       frameEl.style.setProperty('--radar-rail', fit.rail + 'px');
       frameEl.style.setProperty('--radar-height', fit.height + 'px');
       frameEl.style.setProperty('--radar-panel-height', fit.panelHeight + 'px');
+      frameEl.style.setProperty('--radar-head-height', (panelVisible ? Math.ceil(head.getBoundingClientRect().height) : 0) + 'px');
       var model = barModel(coarse, words, actions.children.length);
       frameEl.style.setProperty('--radar-readout', model.readout.w + 'px');
       fitToolbar();
@@ -1212,7 +1302,7 @@
       var wide = panel.getBoundingClientRect().width >= 48 * rem;
       if (panel.classList.contains('radar-panel-wide') === wide) return;
       panel.classList.toggle('radar-panel-wide', wide);
-      itemsDisclosure.open = wide || display.items;
+      itemsDisclosure.open = wide || !display.itemsClosed;
     }
     function resize() {
       fitLayout();
@@ -2034,23 +2124,118 @@
       card.classList.remove('hidden');
     }
 
+    // Needs attention keeps its rows by identity: the owner's rows by their key, with their text, link and Answer changed in
+    // place, and a blip's row by its ID and its signature (attentionSignature), which is built again only when what it shows
+    // changed. A row that is pressed or focused is never replaced for a redraw that changes nothing it shows.
+    var ownerItems = [], ownerKey = '';
+    var attentionRows = Object.create(null), attentionSigs = Object.create(null), attentionPicks = Object.create(null);
+    var ownerNodes = Object.create(null), selectedAttention = null;
+    var moreNote = h('p', { class: 'note radar-attention-more' });
+    var emptyNote = h('p', { class: 'note radar-attention-empty', text: 'Nothing needs attention.' });
+    function pickAttention(id) { select(id, true); panel.open = true; }
+    function setOwnerItems(rows) {
+      var key = JSON.stringify(rows || []);
+      if (key === ownerKey) return;
+      ownerKey = key; ownerItems = rows || [];
+      drawAttention();
+    }
+    // ownerPick is the part of an owner item's row that selects its blip: a button while the blip is shown, else plain.
+    function ownerPick(n, id, selectable) {
+      var pick = selectable
+        ? h('button', { type: 'button', class: 'radar-attention-pick', 'data-blip': id, 'aria-pressed': id === activeId() ? 'true' : 'false', onclick: function () { pickAttention(id); } })
+        : h('span', { class: 'radar-attention-pick' });
+      pick.appendChild(n.badge); pick.appendChild(n.text);
+      return pick;
+    }
+    function ownerRow(item) {
+      var n = ownerNodes[item.key];
+      if (!n) {
+        n = ownerNodes[item.key] = { name: h('span', { class: 'radar-attention-name' }), sub: h('span', { class: 'sub', hidden: true }), badge: h('span', { class: 'badge badge-warn' }), request: '' };
+        n.text = h('span', { class: 'radar-attention-text' }, n.name, n.sub);
+        if (item.href) {
+          n.row = h('a', { class: 'radar-attention-item radar-attention-owner', 'data-owner': item.key, href: item.href, onclick: leaveFull }, n.badge, n.text);
+        } else {
+          n.row = h('div', { class: 'radar-attention-item radar-attention-owner radar-attention-owner-item', 'data-owner': item.key });
+        }
+      }
+      setCount(n.badge, item.badge || ''); setCount(n.name, item.text || ''); setCount(n.sub, item.sub || ''); n.sub.hidden = !item.sub;
+      if (item.href) { if (n.row.getAttribute('href') !== item.href) n.row.setAttribute('href', item.href); return n.row; }
+      var selectable = !!(item.blip && byId[item.blip]);
+      if (!n.pick || n.selectable !== selectable || n.blip !== item.blip) {
+        var pick = ownerPick(n, item.blip, selectable);
+        if (n.pick) { delete attentionPicks[n.blip]; n.pick.replaceWith(pick); } else n.row.insertBefore(pick, n.row.firstChild);
+        if (n.pick === selectedAttention) selectedAttention = null;
+        n.pick = pick; n.selectable = selectable; n.blip = item.blip;
+        if (selectable) attentionPicks[item.blip] = pick;
+      }
+      var request = item.answer ? item.answer.id : '';
+      if (!n.action || n.request !== request) {
+        n.request = request;
+        if (request && n.action && n.action.tagName === 'BUTTON') {
+          n.action.setAttribute('data-request', request);
+        } else {
+          var action = request
+            ? h('button', { type: 'button', class: 'btn small work-answer', text: 'Answer', 'data-request': request, onclick: function () { if (opts.onAnswer) opts.onAnswer(n.request); } })
+            : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' });
+          if (n.action) n.action.replaceWith(action); else n.row.appendChild(action);
+          n.action = action;
+        }
+      }
+      if (request) { if (n.action.title !== item.answer.question) n.action.title = item.answer.question || ''; }
+      return n.row;
+    }
+    function attentionRow(b) {
+      var sig = attentionSignature(b), old = attentionRows[b.id];
+      if (old && attentionSigs[b.id] === sig) return old;
+      var row = h('button', { type: 'button', class: 'radar-attention-item', 'data-blip': b.id, 'aria-pressed': b.id === activeId() ? 'true' : 'false',
+        onclick: function () { pickAttention(b.id); } },
+        root.LabRadar.glyph(attentionGlyph(b), 24),
+        h('span', { class: 'radar-attention-text' }, h('strong', { class: 'radar-attention-name', text: b.label }), b.sub ? h('span', { class: 'sub', text: b.sub }) : null),
+        h('span', { class: 'badge badge-' + (b.attentionTone || 'warn') + ' radar-attention-reason', text: b.attention }));
+      if (old) { old.replaceWith(row); if (old === selectedAttention) selectedAttention = null; }
+      attentionRows[b.id] = row; attentionSigs[b.id] = sig; attentionPicks[b.id] = row;
+      return row;
+    }
     function drawAttention() {
-      U.clear(attention);
-      var needs = blips.filter(function (b) { return b.attention; });
-      if (!needs.length) { attention.appendChild(h('p', { class: 'note', text: 'Nothing needs attention.' })); return; }
-      needs.forEach(function (b) {
-        attention.appendChild(h('button', { type: 'button', class: 'radar-attention-item', 'data-blip': b.id,
-          onclick: function () { select(b.id, true); panel.open = true; } },
-          h('span', { class: 'badge', text: b.attention }), h('span', { text: b.label }), h('span', { class: 'sub', text: b.sub || '' })));
+      var covered = Object.create(null);
+      ownerItems.forEach(function (item) { if (item.blip) covered[item.blip] = true; });
+      var list = attentionList(order, ATTENTION_CAP - ownerItems.length, covered);
+      attentionTotal = ownerItems.length + list.rows.length + list.more;
+      var want = ownerItems.map(ownerRow), keepOwner = Object.create(null), keepBlip = Object.create(null);
+      ownerItems.forEach(function (item) { keepOwner[item.key] = true; if (item.blip) keepBlip[item.blip] = true; });
+      list.rows.forEach(function (b) { want.push(attentionRow(b)); keepBlip[b.id] = true; });
+      if (list.more) { setCount(moreNote, list.more + ' more need attention; Items lists every one.'); want.push(moreNote); }
+      if (!want.length) want.push(emptyNote);
+      want.forEach(function (n, i) { if (attention.children[i] !== n) attention.insertBefore(n, attention.children[i] || null); });
+      while (attention.children.length > want.length) attention.lastChild.remove();
+      Object.keys(ownerNodes).forEach(function (key) {
+        if (keepOwner[key]) return;
+        var n = ownerNodes[key]; delete ownerNodes[key];
+        if (n.pick && n.pick === selectedAttention) selectedAttention = null;
       });
+      Object.keys(attentionRows).forEach(function (id) {
+        if (list.rows.some(function (b) { return b.id === id; })) return;
+        if (attentionRows[id] === selectedAttention) selectedAttention = null;
+        delete attentionRows[id]; delete attentionSigs[id];
+      });
+      Object.keys(attentionPicks).forEach(function (id) { if (!keepBlip[id]) delete attentionPicks[id]; });
+      syncItemSelection();
+      syncDetails();
     }
 
     function syncItemSelection() {
-      var row = itemRows[activeId()] || null;
-      if (row === selectedRow) return;
-      if (selectedRow) selectedRow.setAttribute('aria-pressed', 'false');
-      if (row) row.setAttribute('aria-pressed', 'true');
-      selectedRow = row;
+      var id = activeId(), row = itemRows[id] || null;
+      if (row !== selectedRow) {
+        if (selectedRow) selectedRow.setAttribute('aria-pressed', 'false');
+        if (row) row.setAttribute('aria-pressed', 'true');
+        selectedRow = row;
+      }
+      var pick = attentionPicks[id] || null;
+      if (pick !== selectedAttention) {
+        if (selectedAttention) selectedAttention.setAttribute('aria-pressed', 'false');
+        if (pick) pick.setAttribute('aria-pressed', 'true');
+        selectedAttention = pick;
+      }
     }
 
     var rowSignatures = Object.create(null);
@@ -2391,6 +2576,8 @@
       if (hover && !byId[hover]) hover = '';
       if (active) box.setAttribute('aria-activedescendant', byId[active].optionId); else box.removeAttribute('aria-activedescendant');
       caption.textContent = text || '';
+      var hd = environment && environment.head || { title: blips.length + ' shown', sub: '' };
+      setCount(headTitle, hd.title); setCount(headSub, hd.sub); headSub.hidden = !hd.sub;
       sectorText.setAttribute('aria-label', environment && environment.sectorLabel || 'Machine sectors');
       U.clear(sectorText);
       secs.forEach(function (sector) { if (sector.description) sectorText.appendChild(h('li', { text: sector.description })); });
@@ -2425,7 +2612,7 @@
     });
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
-    if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); }
+    if (ro) { ro.observe(frameEl); ro.observe(node); ro.observe(toolbarControls); ro.observe(head); }
     function onResize() { if (resize()) redraw(); }
     // The frame lays out again when its top moves within the page, as well as when its own size changes: content above
     // it changes height (a loading placeholder replaced by the page, a banner shown or removed, a page head that wraps).
@@ -2486,6 +2673,7 @@
       attached: function () { suspended = false; W = 0; resize(); watchAbove(); resume(); syncConversation(); },
       // suspend ends what the panel keeps running (the conversation's reads) while the radar is not on its page.
       suspend: function () { suspended = true; syncConversation(); },
+      setOwnerItems: setOwnerItems,
       setMarks: setMarks, setComposer: setComposer, announce: announce, leaveFull: leaveFull,
       // position answers where a blip is drawn: {x, y, reach} in CSS pixels of the canvas, or null.
       position: function (id) {
@@ -2527,7 +2715,8 @@
   }
 
   var Radar = {
-    itemSignature: itemSignature,
+    itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
+    detailsLabel: detailsLabel, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,

@@ -80,13 +80,19 @@ const radarControlSizes = `(() => {
  return bad;
 })()`
 
-// The options lie inside the square, clear of the controls; an open panel never intersects them.
-const toolbarClearOfCaption = `(() => {
- const toolbar=document.querySelector('.radar-toolbar-controls'), panel=document.querySelector('.radar-panel'), caption=document.querySelector('.radar-caption');
+// The options lie inside the square, clear of the controls; an open panel never intersects them. The panel's head is at its top,
+// inside its border, and the options do not meet it; the caption is the screen reader's: a 1x1 px box that is the figure's last
+// child, outside the panel, and the scope's description.
+const toolbarClearOfPanelHead = `(() => {
+ const toolbar=document.querySelector('.radar-toolbar-controls'), panel=document.querySelector('.radar-panel'), caption=document.querySelector('.radar-caption'), head=panel && panel.querySelector('.radar-panel-head');
  if(!toolbar || toolbar.hidden || panel.hidden) return false;
- const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect(),act=document.querySelector('.radar-actions').getBoundingClientRect();
+ const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),h=head.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect(),act=document.querySelector('.radar-actions').getBoundingClientRect();
  const clearOfControls = a.bottom<=act.top || act.bottom<=a.top || a.right<=act.left || act.right<=a.left;
- return a.width>0 && a.height>0 && b.height>0 && c.height>0 && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom && clearOfControls &&
+ const figure=document.querySelector('figure.radar');
+ const headAtTop = h.height>0 && h.top>=b.top-0.5 && h.top<=b.top+1.5 && (a.bottom<=h.top || h.bottom<=a.top || a.right<=h.left || h.right<=a.left);
+ const captionHidden = c.width<=1 && c.height<=1 && caption.textContent.trim().length>0 && !panel.contains(caption) && caption.parentNode===figure && caption===figure.lastElementChild &&
+   document.querySelector('.radar-scope').getAttribute('aria-describedby')===caption.id;
+ return a.width>0 && a.height>0 && b.height>0 && headAtTop && captionHidden && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom && clearOfControls &&
    (a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left);
 })()`
 
@@ -126,7 +132,7 @@ const drawerBelowOptions = `(() => {
  return p.top >= o.bottom + 7.5 && p.height > 0;
 })()`
 
-// The options never cover the caption, the card or the panel's rows, in normal and full-screen mode on both radars: with the
+// The options never cover the panel's head, the card or the panel's rows, in normal and full-screen mode on both radars: with the
 // options open and Details shown they lie inside the square, clear of the controls, and never meet the panel; a drawer starts
 // beneath them; and collapsing and expanding them leaves the square, the bar and a panel beside or below where they are.
 // At each size the square, the layout and the bar's place are those the rule gives for the frame's measured width and height,
@@ -186,23 +192,27 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
        const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + ") && " + drawerBelowOptions + " && " + radarRuleHolds(page))
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + ") && " + drawerBelowOptions + " && " + radarRuleHolds(page))
 						p.waitFor("(" + barClearOfCircle + ").length === 0")
 						p.shoot(page + "-" + state)
+						// The head stays at the panel's top while the panel scrolls.
+						p.read(`(()=>{const panel=document.querySelector('.radar-panel');window.__panelScrolls=panel.scrollHeight>panel.clientHeight+40;if(window.__panelScrolls)panel.scrollTop=120;return 'ok';})()`)
+						p.waitFor(`!window.__panelScrolls || (()=>{const panel=document.querySelector('.radar-panel');return panel.scrollTop>0 && Math.abs(panel.querySelector('.radar-panel-head').getBoundingClientRect().top-(panel.getBoundingClientRect().top+panel.clientTop))<=1.5;})()`)
+						p.read(`document.querySelector('.radar-panel').scrollTop=0;'ok'`)
 						// Closing or reopening filters leaves the square, the bar and the panel beside or below unchanged.
 						// Exercise the same pending fit as a Work snapshot without relying on its arrival time.
 						if page == "work" && !full {
 							p.read(`__browserClick(document.querySelector('[data-mode="radar"]')); 'ok'`)
 						}
 						// Capture and activate atomically, so a redraw cannot fall between them.
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && (() => {
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + `) && (() => {
                             window.__scopeSide=document.querySelector('.radar-scope').getBoundingClientRect().width;
                             window.__stageBoxes=` + stageBoxes + `;
                             __browserClick(document.querySelector('.radar-toolbar-toggle')); return true;
                         })()`)
 						p.waitForToolbarLayout(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-						p.waitForToolbarLayout("(" + toolbarClearOfCaption + `) && ` + drawerBelowOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + `) && ` + drawerBelowOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 					}
 					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)

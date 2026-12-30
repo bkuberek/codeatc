@@ -155,11 +155,17 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legend: false, panel: false, items: false, radio: true,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
   assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'no Teams toggle: a coordinator lights its team');
+  // Items and the key are open until the owner closes them: the old keys, which every save wrote, carry no choice.
+  const old = R.displayPrefs({ items: false, legend: false }, false);
+  assert.strictEqual(old.itemsClosed, false);
+  assert.strictEqual(old.legendClosed, false);
+  assert.strictEqual('items' in old, false);
+  assert.strictEqual('legend' in old, false);
 });
 
 test('display preferences restore only booleans without changing other page preferences', () => {
@@ -199,8 +205,9 @@ test('panel grouping retains unknown states, handles an empty radar, and restore
   assert.deepStrictEqual(R.groupBlips([], []), []);
   const groups = R.groupBlips([{ id: 'a' }, { id: 'b', state: 'custom_state' }], [['working', 'Working']]);
   assert.deepStrictEqual(groups.map(g => g.name), ['Unknown', 'custom state']);
-  assert.strictEqual(R.displayPrefs({ items: true }, false).items, true);
-  assert.strictEqual(R.displayPrefs({ items: 'true' }, false).items, false);
+  assert.strictEqual(R.displayPrefs({ itemsClosed: true }, false).itemsClosed, true);
+  assert.strictEqual(R.displayPrefs({ itemsClosed: 'true' }, false).itemsClosed, false);
+  assert.strictEqual(R.displayPrefs({ legendClosed: true }, false).legendClosed, true);
 });
 
 
@@ -832,4 +839,77 @@ test('the place with a memory is still a place the corners hold, or a row or a r
       }
     }
   }
+});
+
+test("the panel's head counts what the scope shows, and says what the filters hide", () => {
+  const sessions = (over) => Object.assign({ count: 8, noun: ['session', 'sessions'], sectors: 2, sectorNoun: ['machine', 'machines'], total: 8, extras: [] }, over);
+  assert.deepStrictEqual(R.panelHead(sessions()), { title: '8 sessions · 2 machines', sub: '' });
+  assert.deepStrictEqual(R.panelHead(sessions({ count: 1, sectors: 1, total: 1 })), { title: '1 session · 1 machine', sub: '' });
+  assert.deepStrictEqual(R.panelHead(sessions({ count: 0, sectors: 0, sectorNoun: ['project', 'projects'] })), { title: '0 sessions · 0 projects', sub: '0 of 8 shown' });
+  assert.strictEqual(R.panelHead(sessions({ count: 3, extras: ['2 coordinators', '1 paused', 'Hands off'] })).sub, '2 coordinators · 1 paused · Hands off · 3 of 8 shown');
+  assert.strictEqual(R.panelHead(sessions({ extras: ['', '1 paused', ''] })).sub, '1 paused');
+  assert.strictEqual(R.panelHead(sessions({ count: 3, total: undefined })).sub, '', 'no total: no shown part');
+  assert.strictEqual(R.countWords(1, 'item', 'items'), '1 item');
+  assert.strictEqual(R.countWords(0, 'item', 'items'), '0 items');
+});
+
+test('a session needs attention when it waits, is blocked, or is in trouble, and never once it ended', () => {
+  const got = (s) => { const a = R.sessionAttention(s); return a && [a.reason, a.rank, a.tone]; };
+  assert.deepStrictEqual(got({ state: 'waiting_for_input' }), ['Waiting for input', 0, 'warn']);
+  assert.deepStrictEqual(got({ state: 'working', work_state: 'blocked' }), ['Blocked', 1, 'warn']);
+  assert.deepStrictEqual(got({ state: 'working', unreachable: true }), ['Unreachable', 2, 'bad']);
+  assert.deepStrictEqual(got({ state: 'waiting_for_input', unreachable: true }), ['Unreachable', 2, 'bad'], 'one row, the worse reason');
+  assert.deepStrictEqual(got({ state: 'working', stalled: true }), ['Stalled', 3, 'bad']);
+  assert.deepStrictEqual(got({ state: 'failed' }), ['Failed', 4, 'bad']);
+  assert.strictEqual(got({ state: 'ended', unreachable: true }), null);
+  for (const state of ['working', 'idle', 'starting']) assert.strictEqual(got({ state }), null, state);
+  assert.deepStrictEqual(got({ state: 'waiting_for_input', work_state: 'done' }), ['Waiting for input', 0, 'warn']);
+});
+
+test("Needs attention goes by rank, then in the keyboard's order, at most twenty", () => {
+  const b = (id, rank) => ({ id, attention: 'x', attentionRank: rank });
+  assert.deepStrictEqual(R.attentionList([{ id: 'none' }, b('a', 2), b('b', 0), b('c', 0), b('d', 1)]).rows.map(x => x.id), ['b', 'c', 'd', 'a']);
+  assert.deepStrictEqual(R.attentionList([b('late', undefined), b('four', 4)]).rows.map(x => x.id), ['four', 'late'], 'a missing rank sorts last');
+  const many = Array.from({ length: 25 }, (_, i) => b('s' + i, 0));
+  const list = R.attentionList(many, R.ATTENTION_CAP);
+  assert.strictEqual(list.rows.length, 20);
+  assert.strictEqual(list.more, 5);
+  assert.deepStrictEqual(list.rows.map(x => x.id), many.slice(0, 20).map(x => x.id));
+  assert.deepStrictEqual(R.attentionList([]), { rows: [], more: 0 });
+  assert.deepStrictEqual(R.attentionList(many, 0), { rows: [], more: 25 });
+  assert.deepStrictEqual(R.attentionList([b('a', 0), b('b', 1)], 20, { a: true }).rows.map(x => x.id), ['b'], 'a blip the owner rows list is left out');
+});
+
+test("a Needs attention row's signature follows what it shows and ignores placement and callbacks", () => {
+  const base = () => ({ id: 'x', label: 'x', sub: 's', attention: 'Blocked', attentionTone: 'warn', tone: 'warn', ring: '', marks: ['#fff'], context: { fraction: 0.5, hot: false },
+    roleInfo: { role: 'worker' }, shape: 'circle', paused: false, angle: 1, r: 0.4, card() {}, actions() {}, satellite: false, size: 4 });
+  const sig = R.attentionSignature(base());
+  for (const [k, v] of [['angle', 2], ['r', 0.9], ['card', () => 1], ['actions', () => 2], ['satellite', true], ['size', 9]]) {
+    assert.strictEqual(R.attentionSignature(Object.assign(base(), { [k]: v })), sig, k + ' is placement or a callback');
+  }
+  for (const [k, v] of [['label', 'y'], ['sub', 't'], ['attention', 'Failed'], ['attentionTone', 'bad'], ['tone', 'bad'], ['ring', '#000'], ['marks', ['#000']],
+    ['context', { fraction: 0.6, hot: false }], ['roleInfo', { role: 'coordinator', coordinator: true }], ['shape', 'square'], ['paused', true]]) {
+    assert.notStrictEqual(R.attentionSignature(Object.assign(base(), { [k]: v })), sig, k + ' is shown');
+  }
+});
+
+test("a row's glyph is its role's shape at its uncrowded size", () => {
+  const glyph = R.attentionGlyph({ id: 'x', tone: 'ok', roleInfo: { role: 'reviewer' }, shape: 'circle', ring: '#fff', marks: ['#000'], context: { fraction: 1 }, paused: true,
+    satellite: true, group: 3, size: 9, parent: 'p' });
+  assert.deepStrictEqual(Object.keys(glyph).sort(), ['context', 'id', 'marks', 'paused', 'ring', 'roleInfo', 'shape', 'tone']);
+  assert.strictEqual(R.blipKind(R.attentionGlyph({ satellite: true, roleInfo: { role: 'reviewer' } })), 'hex');
+});
+
+test("the inbox's and the approvals' counts are the owner's rows", () => {
+  assert.deepStrictEqual(R.inboxRows(0, 0), []);
+  assert.deepStrictEqual(R.inboxRows(1, 0), [{ key: 'inbox', badge: 'Inbox', href: '#/inbox', text: '1 message waits for your answer' }]);
+  assert.deepStrictEqual(R.inboxRows(2, 3).map(r => [r.key, r.href, r.text]), [
+    ['inbox', '#/inbox', '2 messages wait for your answer'], ['approvals', '#/approvals', '3 launches wait for your approval']]);
+  assert.strictEqual(R.inboxRows(0, 1)[0].text, '1 launch waits for your approval');
+});
+
+test('the Details control names the rows of Needs attention while the panel is hidden', () => {
+  assert.strictEqual(R.detailsLabel(0), 'Details');
+  assert.strictEqual(R.detailsLabel(1), 'Details, 1 needs your attention');
+  assert.strictEqual(R.detailsLabel(3), 'Details, 3 need your attention');
 });

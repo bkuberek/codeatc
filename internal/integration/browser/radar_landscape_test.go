@@ -66,7 +66,7 @@ func TestRadarPhoneLandscape(t *testing.T) {
 							if details {
 								p.waitFor(`(() => {
          const s=document.querySelector('.radar-scope').getBoundingClientRect(),panel=document.querySelector('.radar-panel'),p=panel.getBoundingClientRect();
-         return Math.abs(p.left-s.right-16)<2 && Math.abs(p.right-innerWidth)<2 && Math.abs(p.height-s.height)<2 && getComputedStyle(panel).fontSize==='12px' && getComputedStyle(panel.querySelector('.radar-caption')).fontSize==='12px';
+         return Math.abs(p.left-s.right-16)<2 && Math.abs(p.right-innerWidth)<2 && Math.abs(p.height-s.height)<2 && getComputedStyle(panel).fontSize==='12px' && getComputedStyle(panel.querySelector('.radar-panel-title')).fontSize==='15px';
         })()`)
 							}
 							p.shoot(fmt.Sprintf("%s-details-%t", page, details))

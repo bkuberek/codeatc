@@ -133,6 +133,8 @@ test('a badge, a chip, a banner and the tab bar keep their text at 4.5:1 on thei
     check(theme, 'an active chip', tok(theme, 'ink'), mix(tok(theme, 'accent'), 0.14, panel), 4.5);
     check(theme, 'a banner', tok(theme, 'ink'), mix(tok(theme, 'warn'), 0.15, panel), 4.5);
     check(theme, 'the active tab', tok(theme, 'accent-ink'), mix(tok(theme, 'accent'), 0.22, tok(theme, 'bar')), 4.5);
+    check(theme, 'an owner row of Needs attention', tok(theme, 'ink'), mix(tok(theme, 'warn'), 0.08, panel), 4.5);
+    check(theme, 'an owner row of Needs attention under the pointer', tok(theme, 'ink'), mix(tok(theme, 'warn'), 0.15, panel), 4.5);
     check(theme, 'a selected row', tok(theme, 'ink'), mix(tok(theme, 'accent'), 0.14, panel), 4.5);
   }
 });
