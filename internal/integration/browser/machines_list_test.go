@@ -101,6 +101,32 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 	beta := w.enrol("beta", "darwin", "arm64", "0.4.1")
 	gamma := w.enrol("gamma", "linux", "arm64", "0.4.2")
 	w.enrol("delta", "linux", "amd64", "0.4.2") // never heard from: unreachable
+	// zeta beats without a report: reachable, health unknown. The fleet line must not call the fleet healthy.
+	zeta := w.enrol("zeta", "linux", "amd64", "0.4.2")
+	beatZeta := func() error {
+		_, err := w.st.RecordHeartbeat(context.Background(), zeta.ID, store.Heartbeat{Epoch: zeta.Epoch})
+		return err
+	}
+	if err := beatZeta(); err != nil {
+		t.Fatal(err)
+	}
+	keeperCtx, stopKeeper := context.WithCancel(context.Background())
+	var keeper sync.WaitGroup
+	keeper.Go(func() {
+		tick := time.NewTicker(5 * time.Second)
+		defer tick.Stop()
+		for {
+			select {
+			case <-keeperCtx.Done():
+				return
+			case <-tick.C:
+				if err := beatZeta(); err != nil && keeperCtx.Err() == nil {
+					t.Errorf("keeper heartbeat of zeta: %v", err)
+				}
+			}
+		}
+	})
+	t.Cleanup(func() { stopKeeper(); keeper.Wait() })
 	now := time.Now().UnixMilli()
 	reset := now + 3*24*3600000
 	for i, s := range []struct {
@@ -276,14 +302,14 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				}), chromedp.Navigate(w.base+"/#/machines")); err != nil {
 					t.Fatal(err)
 				}
-				waitFor(`document.querySelector('table.rows') && document.querySelector('table.rows').querySelectorAll('tbody tr').length === 4 && document.fonts.status === 'loaded'`)
+				waitFor(`document.querySelector('table.rows') && document.querySelector('table.rows').querySelectorAll('tbody tr').length === 5 && document.fonts.status === 'loaded'`)
 				shoot("list", true)
 
 				var rows map[string]machineListRow
 				if err := json.Unmarshal([]byte(read(machineListRowsJS)), &rows); err != nil {
 					t.Fatal(err)
 				}
-				a, b, g, d := rows["alpha"], rows["beta"], rows["gamma"], rows["delta"]
+				a, b, g, d, z := rows["alpha"], rows["beta"], rows["gamma"], rows["delta"], rows["zeta"]
 				if a.Status != "healthy" || a.Count != "" || a.CPU != "18%" || a.Memory != "40%" || a.Disk != "19%" || a.Marks != "" || a.Load != "" ||
 					a.Workers != "2 / 4" || a.System != "Linux · amd64" || a.Atcd != "0.4.2" || a.Stale || a.Uses != 2 ||
 					!slices.Equal(a.Chips, []string{"example.com", "example.org"}) {
@@ -303,15 +329,18 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				if d.Status != "unreachable" || d.Kind != "bad" || d.Heard != "never" || !d.Stale || d.CPU != "—" {
 					t.Errorf("delta's row = %+v", d)
 				}
+				if z.Status != "unknown" || z.Kind != "muted" || z.CPU != "—" {
+					t.Errorf("zeta's row = %+v", z)
+				}
 				// The full account is the chip's title and its text for screen readers only.
 				if got := read(`String([].some.call(document.querySelectorAll('table.machine-rows *'), function (e) { return !e.children.length && !e.closest('.sr-only') && e.textContent.includes('@'); }))`); got != "false" {
 					t.Error("an email shows in the list")
 				}
-				if got := read(`document.querySelector('.fleet-summary').textContent`); got != "4 machines·3 sessions·3 / 8 workers·1 critical·1 warning·1 unreachable" {
+				if got := read(`document.querySelector('.fleet-summary').textContent`); got != "5 machines·3 sessions·3 / 8 workers·1 critical·1 warning·1 unknown·1 unreachable" {
 					t.Errorf("the fleet line = %q", got)
 				}
 				if !size.mobile {
-					if heights := []float64{a.Height, b.Height, g.Height, d.Height}; slices.Max(heights)-slices.Min(heights) > 1 {
+					if heights := []float64{a.Height, b.Height, g.Height, d.Height, z.Height}; slices.Max(heights)-slices.Min(heights) > 1 {
 						t.Errorf("the rows' heights differ: %v", heights)
 					}
 				}
@@ -344,10 +373,39 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 				waitFor(`!` + popOpen + ` && document.activeElement === ` + gammaStatus)
+				// Enter opens it for a screen reader: the focus moves into a labelled dialog whose notes describe it, a refresh
+				// leaves the focus there, and Escape and Tab give it back to the button.
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(popOpen + ` && document.activeElement === ` + popOpen)
+				if got := read(`(function (p) { var d = document.getElementById(p.getAttribute('aria-describedby')); return [p.getAttribute('role'), p.getAttribute('aria-label'),
+					p.getAttribute('aria-modal'), d && p.contains(d) && d.textContent.includes('Disk 4.0% free at /home/user') && d.textContent.includes('Memory available 7.9%')].join('|'); })(` + popOpen + `)`); got != "dialog|gamma status: critical||true" {
+					t.Errorf("the notes' dialog says %q", got)
+				}
+				refresh()
+				waitFor(popOpen + ` && ` + gammaStatus + `.getAttribute('aria-expanded') === 'true' && document.activeElement === ` + popOpen)
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`!` + popOpen + ` && document.activeElement === ` + gammaStatus)
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(popOpen + ` && document.activeElement === ` + popOpen)
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Tab)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`!` + popOpen + ` && document.activeElement === ` + gammaStatus)
+
+				// A long list of notes with the status at the foot of the window stays inside it and scrolls.
+				read(gammaStatus + `.scrollIntoView({ block: 'end' }), 'ok'`)
 				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Enter)); err != nil {
 					t.Fatal(err)
 				}
 				waitFor(popOpen)
+				read(`(function (list) { for (var i = 0; i < 60; i++) { var li = document.createElement('li'); li.textContent = 'Extra note ' + i + ' of a long list'; list.appendChild(li); } window.dispatchEvent(new Event('resize')); return 'ok'; })(` + popOpen + `.querySelector('ul'))`)
+				waitFor(`(function (p) { var r = p.getBoundingClientRect(); return p.scrollHeight > p.clientHeight && r.top >= 0 && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth && getComputedStyle(p).overflowY === 'auto'; })(` + popOpen + `)`)
 				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
 					t.Fatal(err)
 				}

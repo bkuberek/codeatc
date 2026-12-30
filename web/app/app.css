@@ -712,6 +712,8 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .fleet-ok { color: var(--ok-ink); font-weight: 600; }
 .fleet-warn { color: var(--warn-ink); font-weight: 600; }
 .fleet-bad { color: var(--bad-ink); font-weight: 600; }
+.fleet-muted { color: var(--ink-2); font-weight: 600; }
+.fleet-dim { color: var(--muted); }
 table.machine-rows { width: 100%; border-collapse: collapse; }
 table.machine-rows td { white-space: nowrap; }
 table.machine-rows td.main { min-width: 10rem; }
@@ -773,7 +775,7 @@ table.machine-rows td.main { min-width: 10rem; }
 table.machine-rows tr.state-unreachable .machine-name .title-link { color: var(--ink-2); }
 .status-pop { inset: auto; margin: 0; position: fixed; width: max-content; max-width: min(26rem, calc(100vw - 16px)); padding: 12px 14px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); box-shadow: var(--pop-shadow);
-  font-size: 13px; line-height: 1.45; }
+  font-size: 13px; line-height: 1.45; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
 .status-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; }
 .status-pop .note { margin: 0; }
 .status-pop-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }

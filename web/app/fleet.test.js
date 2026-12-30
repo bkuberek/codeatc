@@ -135,3 +135,20 @@ test('the fleet line counts machines, sessions, workers against the caps that ta
   assert.deepEqual(F.summary([machine()]).map((p) => p.text), ['1 machine', '5 sessions', '2 / 4 workers', 'all healthy']);
   assert.deepEqual(F.summary([]).map((p) => p.text), ['0 machines', '0 sessions', '0 / 0 workers']);
 });
+
+test('the fleet line says all healthy only when every machine is reachable, reporting and healthy', () => {
+  const tail = (fleet) => F.summary(fleet).slice(3).map((p) => p.text + (p.kind ? ':' + p.kind : ''));
+  const health = (state) => ({ state: state, reasons: [], readings: {} });
+  assert.deepEqual(tail([machine(), machine({ id: 'b' })]), ['all healthy:ok']);
+  assert.deepEqual(tail([machine({ health: health('unknown') })]), ['1 unknown:muted'], 'a reachable machine with no report or a stale one');
+  assert.deepEqual(tail([machine({ health: undefined })]), ['1 unknown:muted']);
+  assert.deepEqual(tail([machine(), machine({ id: 'b', health: health('unknown') })]), ['1 unknown:muted'], 'one unknown among healthy machines');
+  assert.deepEqual(tail([machine({ status: 'unreachable' })]), ['1 unreachable:bad']);
+  assert.deepEqual(tail([machine({ status: 'revoked' })]), ['1 revoked:dim']);
+  assert.deepEqual(tail([machine(), machine({ id: 'b', health: health('warning') })]), ['1 warning:warn']);
+  assert.deepEqual(tail([machine({ health: health('critical') })]), ['1 critical:bad']);
+  assert.deepEqual(tail([
+    machine({ health: health('critical') }), machine({ id: 'b', health: health('warning') }), machine({ id: 'c', health: health('warning') }),
+    machine({ id: 'd', health: health('unknown') }), machine({ id: 'e', status: 'unreachable' }), machine({ id: 'f', status: 'revoked' }), machine({ id: 'g' }),
+  ]), ['1 critical:bad', '2 warnings:warn', '1 unknown:muted', '1 unreachable:bad', '1 revoked:dim']);
+});

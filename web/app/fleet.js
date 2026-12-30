@@ -128,22 +128,25 @@
   }
 
   // summary is the fleet's line: the machines, the sessions, the workers against the caps of the machines that take
-  // them, and how many machines are critical, at a warning or unreachable. parts are {text, kind} in order.
+  // them, and how many machines are not healthy: critical, at a warning, unknown (reachable with no report or a stale one),
+  // unreachable or revoked. It says "all healthy" only when every machine is. parts are {text, kind} in order.
   function summary(machines) {
-    var n = machines.length, sessions = 0, workers = 0, cap = 0, count = { critical: 0, warning: 0, unreachable: 0 };
+    var n = machines.length, sessions = 0, workers = 0, cap = 0, count = { critical: 0, warning: 0, unknown: 0, unreachable: 0, revoked: 0 }, healthy = 0;
     machines.forEach(function (m) {
       sessions += m.live_sessions || 0;
       workers += m.live_workers || 0;
       if (m.allow_workers && m.status === 'reachable') cap += m.effective_worker_cap || 0;
       var s = statusOf(m).key;
-      if (count[s] !== undefined) count[s]++;
+      if (s === 'healthy') healthy++; else if (count[s] !== undefined) count[s]++;
     });
     var parts = [{ text: plural(n, 'machine'), kind: '' }, { text: plural(sessions, 'session'), kind: '' },
       { text: workers + ' / ' + cap + ' workers', kind: '' }];
     if (count.critical) parts.push({ text: count.critical + ' critical', kind: 'bad' });
     if (count.warning) parts.push({ text: plural(count.warning, 'warning'), kind: 'warn' });
+    if (count.unknown) parts.push({ text: count.unknown + ' unknown', kind: 'muted' });
     if (count.unreachable) parts.push({ text: count.unreachable + ' unreachable', kind: 'bad' });
-    if (!count.critical && !count.warning && !count.unreachable && n) parts.push({ text: 'all healthy', kind: 'ok' });
+    if (count.revoked) parts.push({ text: count.revoked + ' revoked', kind: 'dim' });
+    if (n && healthy === n) parts.push({ text: 'all healthy', kind: 'ok' });
     return parts;
   }
 
@@ -264,25 +267,30 @@
 
   // tipper is the list's one popover of a status's notes. It opens on a press of the status (and keeps open until a
   // press elsewhere or Escape) or while the pointer rests on it, and survives a refresh of the list: reopen() opens it
-  // again on the rebuilt button of the machine it showed.
+  // again on the rebuilt button of the machine it showed. A press moves the focus into the popover, a labelled dialog
+  // whose notes are its description, so a screen reader reads them; Escape or Tab gives the focus back to the button.
   function tipper() {
-    var pop = h('div', { class: 'status-pop', role: 'dialog', popover: 'manual', id: 'machine-status-pop' });
+    var pop = h('div', { class: 'status-pop', role: 'dialog', popover: 'manual', id: 'machine-status-pop', tabindex: '-1',
+      'aria-describedby': 'machine-status-pop-notes' });
     var openId = null, pinned = false, anchor = null, buttons = {};
+    var MIN_POP = 120;
 
     function fill(m) {
       var s = statusOf(m), notes = notesOf(m);
       U.clear(pop);
-      pop.setAttribute('aria-label', m.name + ' status');
+      pop.setAttribute('aria-label', m.name + ' status: ' + s.text);
       pop.appendChild(h('div', { class: 'status-pop-head' }, h('strong', { text: m.name }), UI.badge(s.text, s.kind)));
-      if (!notes.count) pop.appendChild(h('p', { class: 'note', text: s.key === 'healthy' ? 'Every reading is within its limits.' : 'No reason reported.' }));
+      var body = h('div', { class: 'status-pop-notes', id: 'machine-status-pop-notes' });
+      pop.appendChild(body);
+      if (!notes.count) body.appendChild(h('p', { class: 'note', text: s.key === 'healthy' ? 'Every reading is within its limits.' : 'No reason reported.' }));
       if (notes.reasons.length) {
-        pop.appendChild(h('ul', { class: 'status-pop-list' }, notes.reasons.map(function (r) {
+        body.appendChild(h('ul', { class: 'status-pop-list' }, notes.reasons.map(function (r) {
           return h('li', { class: 'status-pop-reason reason-' + r.state }, h('span', { class: 'status-dot', 'aria-hidden': 'true' }), h('span', { text: r.text }));
         })));
       }
       if (notes.warnings.length) {
-        pop.appendChild(h('p', { class: 'status-pop-sub', text: 'Report warnings' }));
-        pop.appendChild(h('ul', { class: 'status-pop-list' }, notes.warnings.map(function (w) {
+        body.appendChild(h('p', { class: 'status-pop-sub', text: 'Report warnings' }));
+        body.appendChild(h('ul', { class: 'status-pop-list' }, notes.warnings.map(function (w) {
           return h('li', { class: 'status-pop-warning' }, h('code', { text: w }));
         })));
       }
@@ -291,15 +299,25 @@
     function place() {
       if (!anchor || !pop.isConnected) return;
       var r = anchor.getBoundingClientRect();
-      var width = pop.offsetWidth, height = pop.offsetHeight;
-      var left = Math.max(8, Math.min(r.left, root.innerWidth - width - 8));
+      // The popover takes its natural height if it fits under the button or over it; otherwise it takes the roomier
+      // side, at no less than a few lines, and its notes scroll.
+      pop.style.maxHeight = '';
+      var width = pop.offsetWidth, height = pop.offsetHeight, vh = root.innerHeight;
+      var below = vh - r.bottom - 14, above = r.top - 14;
       var top = r.bottom + 6;
-      if (top + height > root.innerHeight - 8 && r.top - height - 6 > 8) top = r.top - height - 6;
-      pop.style.left = left + 'px';
+      if (height > below) {
+        if (height <= above) top = r.top - height - 6;
+        else {
+          var room = Math.max(below, above);
+          if (room < MIN_POP) { room = vh - 16; top = 8; } else if (above > below) top = r.top - room - 6;
+          pop.style.maxHeight = room + 'px';
+        }
+      }
+      pop.style.left = Math.max(8, Math.min(r.left, root.innerWidth - width - 8)) + 'px';
       pop.style.top = top + 'px';
     }
 
-    function show(button, m, pin) {
+    function show(button, m, pin, focusIn) {
       if (!pop.isConnected) document.body.appendChild(pop);
       if (anchor && anchor !== button) anchor.setAttribute('aria-expanded', 'false');
       anchor = button;
@@ -310,12 +328,16 @@
       button.setAttribute('aria-expanded', 'true');
       button.setAttribute('aria-controls', pop.id);
       place();
+      if (focusIn) pop.focus({ preventScroll: true });
     }
 
+    // hide closes the popover; the focus, if it was inside, goes back to the button.
     function hide() {
+      var a = anchor, held = pop.isConnected && pop.contains(document.activeElement);
       if (pop.isConnected && pop.matches(':popover-open')) pop.hidePopover();
-      if (anchor) anchor.setAttribute('aria-expanded', 'false');
+      if (a) a.setAttribute('aria-expanded', 'false');
       anchor = null; openId = null; pinned = false;
+      if (held && a && a.isConnected) a.focus();
     }
 
     function onDocDown(e) {
@@ -323,7 +345,11 @@
       if (pop.contains(e.target) || (anchor && anchor.contains(e.target))) return;
       hide();
     }
-    function onKey(e) { if (e.key === 'Escape' && openId) { var a = anchor; hide(); if (a && a.isConnected) a.focus(); } }
+    function onKey(e) {
+      if (!openId) return;
+      if (e.key === 'Escape') { var a = anchor; hide(); if (a && a.isConnected) a.focus(); }
+      else if (e.key === 'Tab' && pop.contains(document.activeElement)) { e.preventDefault(); hide(); }
+    }
     function onMove() { if (openId) place(); }
     document.addEventListener('pointerdown', onDocDown, true);
     document.addEventListener('keydown', onKey);
@@ -335,7 +361,7 @@
       bind: function (button, m) {
         buttons[m.id] = { button: button, m: m };
         button.addEventListener('click', function () {
-          if (openId === m.id && pinned) hide(); else show(button, m, true);
+          if (openId === m.id && pinned) hide(); else show(button, m, true, true);
         });
         button.addEventListener('pointerenter', function (e) {
           if (e.pointerType !== 'mouse' || (openId && pinned)) return;

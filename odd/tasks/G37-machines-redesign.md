@@ -11,7 +11,7 @@ The Machines list was a ten-column table whose health reasons wrapped inside a n
 - Workers as live workers against the cap ("2 / 4") with a bar, and the live sessions under it.
 - Providers as chips in the brand's colour with the account's domain or a short name and the weekly window's use as a bar along the chip's foot. The full account is the chip's title and its screen-reader text; no email shows in the row.
 - The system as an OS glyph with the OS's name and the architecture, under the machine's name. atcd muted when it matches the console, flagged otherwise. Heard as a relative time, red when stale.
-- A fleet line under the title: machines, sessions, workers against the caps that take them, and what is critical, at a warning or unreachable.
+- A fleet line under the title: machines, sessions, workers against the caps that take them, and a count for each status that is not healthy (critical, warning, unknown, unreachable, revoked).
 - On a phone each machine is a card: name and status, the three meters side by side, workers and Heard, the chips, atcd.
 - The Machines list and a machine's page read the console's version again with each read, so a tab left open across a console upgrade no longer flags every atcd as "newer than console".
 
@@ -27,12 +27,16 @@ The list is `web/app/fleet.js` (`LabFleet`). The old Health and Resources cells 
 - **A chip's label is an email's domain or the display name cut to 18 characters.** Two accounts on one domain share a label; the title tells them apart.
 - **The console version is read again with each read of the Machines pages** instead of being invalidated on the live feed's reconnect: it is one small request per read, and it is testable without dropping the event stream.
 - **Heard turns stale after a minute**, twice the heartbeat's 30 seconds of grace, or as soon as the machine is unreachable.
+- **The fleet line says "all healthy" only when every machine's status is healthy.** A reachable machine with no report, or a stale one, is counted as "N unknown", and a revoked machine as "N revoked".
+- **The popover is a non-modal dialog.** A press or Enter moves the focus into it, labelled with the machine and status and described by its notes; Escape or Tab gives the focus back to the button. A hover opens it without taking the focus.
+- **The popover is bounded to the window.** It takes the side of the button that fits it, or the roomier side with a maximum height, and scrolls its notes.
 - **The popover is a manual `popover`** in the top layer, so the table's horizontal overflow cannot clip it, placed under its button and kept inside the window.
 
 ## Tests
 
-- `node --test web/app/*.test.js`: 470 pass, with `web/app/fleet.test.js` covering the status, notes, meters, workers, account labels, chips and weekly use, system, heard, atcd and the fleet line. `theme.test.js` checks the new colour pairs in both themes.
-- `TestTheMachinesListInABrowser` (new): four machines (healthy, a load warning, critical with a report warning, never heard), at 1440 by 900 and 390 by 844 in both schemes. It checks every row, the fleet line, that no email shows, one row height on a desk, no sideways scroll and no cell cut off, the popover by press, Enter, Escape, hover and across a refresh, and that a newer console version flags atcd on the next read.
+- `node --test web/app/*.test.js`: 471 pass, with `web/app/fleet.test.js` covering the status, notes, meters, workers, account labels, chips and weekly use, system, heard, atcd and the fleet line. `theme.test.js` checks the new colour pairs in both themes.
+- `TestTheMachinesListInABrowser` (new): five machines (healthy, a load warning, critical with a report warning, never heard, reachable with no report), at 1440 by 900 and 390 by 844 in both schemes. It checks every row, the fleet line, that no email shows, one row height on a desk, no sideways scroll and no cell cut off, the popover by press, Enter, Escape, hover and across a refresh, and that a newer console version flags atcd on the next read.
+- `TestTheMachinesListInABrowser` also has a reachable machine with no report: the fleet line counts it as unknown, and the dialog's role, label, description and focus, Escape and Tab, and a long list of notes from a status at the foot of the window are checked at both sizes.
 - `TestTheMachineHealthInABrowser` reads the new statuses and meters and gamma's reasons from its popover.
 - The browser tests that open the Machines pages pass with the headless shell: the two above, `TestTheVersionShowsInTheApp`, `TestTheRadarDrawsAThousandBlips`, `TestSessionsProjectFilterAndSectors`, `TestAMachinesPageEditsItsWorkerCap`, `TestWorktreeRootsInBrowser`, `TestTheCreditsPage`, `TestTheSubscriptionsPanelSignsAProviderIn`, `TestTheCheckoutsInABrowser`, `TestSubscriptionsKeepsUnchangedCards`, `TestSubscriptionsCardKeepsFocusAndPressAcrossARemoval`, `TestHealthTileKeepsFocusAndPressAcrossARemoval` and `TestLaunchQueueInBrowser`. The three changed tests also pass with full Chromium.
 - `scripts/stress.sh -tags browser` on the three changed tests: 20 runs each under load with `-race`.
