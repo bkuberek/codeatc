@@ -10,8 +10,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// Normal landscape is deliberately separate from the native fullscreen contract: the frame is Beside with the bar a rail at the
-// square's left, the shell and the page's heading are compact, and the radar's labels stay inside the square.
+// Normal landscape is deliberately separate from the native fullscreen contract: the frame is immersive and Beside with the bar a
+// rail at the square's left, the shell and the page's heading are compact, and the radar's labels stay inside the square.
 func TestRadarShortLandscape(t *testing.T) {
 	path := chromium(t)
 	w := newWorkWorld(t)
@@ -35,10 +35,13 @@ func TestRadarShortLandscape(t *testing.T) {
 					p.navigate(url)
 					p.waitFor(`document.querySelector('` + toggle + `')`)
 					p.read(`__browserClick(document.querySelector('` + toggle + `')); 'ok'`)
-					p.waitFor(`document.querySelector('.radar-short.radar-beside .radar-scope [role=option]') && document.fonts.status==='loaded'`)
+					p.waitFor(`document.querySelector('.radar-immersive.radar-beside .radar-scope [role=option]') && document.fonts.status==='loaded'`)
+					// The square is the one the rule gives an immersive frame (the window's height less 8 px, or the width left), wholly in
+					// the window once the page has scrolled the top bar away.
+					p.waitFor(radarRuleHolds(page))
 					p.waitFor(`(() => {
       const frame=document.querySelector('.radar-frame'),s=frame.querySelector('.radar-scope').getBoundingClientRect(),a=frame.querySelector('.radar-actions').getBoundingClientRect(),panel=frame.querySelector('.radar-panel'),r=panel.getBoundingClientRect();
-      return !panel.hidden && a.left>=0 && a.right<=s.left+0.5 && Math.abs(s.right+16-r.left)<2 && Math.abs(r.height-s.height)<2 && (s.width<=240.5 || (s.bottom<=innerHeight && s.bottom>=innerHeight-26)) && r.right<=innerWidth && getComputedStyle(panel).overflowY==='auto' && document.documentElement.scrollWidth<=innerWidth && document.querySelector('.topbar').getBoundingClientRect().height<=46;
+      return !panel.hidden && a.left>=0 && a.right<=s.left+0.5 && Math.abs(s.right+16-r.left)<2 && Math.abs(r.height-s.height)<2 && (s.width<=240.5 || (s.top>=0 && s.bottom<=innerHeight)) && r.right<=innerWidth && getComputedStyle(panel).overflowY==='auto' && document.documentElement.scrollWidth<=innerWidth && document.querySelector('.topbar').getBoundingClientRect().height<=46;
      })()`)
 					p.shoot(page)
 					// Read actual glyph bounds after transforms, including rotated sector names.
