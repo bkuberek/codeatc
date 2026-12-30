@@ -159,6 +159,18 @@ test('normalizeColor takes #rrggbb in either case and blanks around it, and noth
   for (const bad of ['2563eb', '#256', '#2563eg', '#2563eb0', 'blue', '# 2563eb']) assert.strictEqual(U.normalizeColor(bad), null, bad);
 });
 
+test('hueHex gives the hex of a hue at the dot lightness, in gamut, and the same hue back', () => {
+  for (const hue of [35, 120, 200, 263, 324]) {
+    const hex = U.hueHex(hue);
+    assert.match(hex, /^#[0-9a-f]{6}$/);
+    const back = U.oklch(hex);
+    assert.ok(Math.abs(back.l - 0.6) < 0.02, hex + ' lightness ' + back.l);
+    const d = Math.abs(back.h - hue);
+    assert.ok(Math.min(d, 360 - d) < 3, hex + ' hue ' + back.h + ' for ' + hue);
+  }
+  assert.strictEqual(U.hueHex(U.projectHue('example-repo')), U.hueHex(U.projectHue('example-repo')));
+});
+
 test('oklch gives the lightness, chroma and hue of a colour', () => {
   const white = U.oklch('#ffffff');
   assert.ok(Math.abs(white.l - 1) < 1e-3 && white.c < 1e-3);
