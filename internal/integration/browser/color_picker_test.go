@@ -91,16 +91,49 @@ func TestTheColourPickerInProjectSettings(t *testing.T) {
 				t.Fatalf("saved colour = %q, %v; want #ff8800", colourOf(&saved), err)
 			}
 
-			// None shows the slug's hue in the picker, and saves no colour.
-			eval(`__browserClick([...document.querySelectorAll('.swatches .swatch')].find(b => b.getAttribute('aria-label') === 'None'))`)
-			wait(hex + `.value === '' && ` + pressed + ` === 'None' && /^#[0-9a-f]{6}$/.test(` + picker + `.value) && ` + picker + `.value !== '#ff8800'`)
-			eval(`__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
-			wait(`document.querySelector('.settings-save').classList.contains('hidden')`)
-			saved, err = w.st.GetProject(t.Context(), w.project.ID)
-			if err != nil || colourOf(&saved) != "" {
-				t.Fatalf("saved colour after None = %q, %v; want none", colourOf(&saved), err)
+			save := func() {
+				eval(`__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			}
-			wait(hex + `.value === '' && ` + pressed + ` === 'None'`)
+			typeHex := func(text string) {
+				eval(`var x = ` + hex + `; x.value = '` + text + `'; x.dispatchEvent(new Event('input', {bubbles: true}))`)
+			}
+			stored := func(want string) {
+				t.Helper()
+				got, err := w.st.GetProject(t.Context(), w.project.ID)
+				if err != nil || colourOf(&got) != want {
+					t.Fatalf("stored colour = %q, %v; want %q", colourOf(&got), err, want)
+				}
+			}
+			dot := `document.querySelector('.color-preview .proj-dot').style.getPropertyValue('--proj-color')`
+
+			// A hex that is not a colour is refused with the field's own error, and nothing is stored.
+			typeHex("#zzzzzz")
+			wait(hex + `.getAttribute('aria-invalid') === 'true'`)
+			save()
+			wait(`!!document.querySelector('.field:has(.color-field) .field-error[role="alert"]') && !document.querySelector('.settings-save').classList.contains('hidden')`)
+			stored("#ff8800")
+
+			// A valid colour saves, and a reload shows it in the box, the picker, the pressed swatch and the dot.
+			typeHex("#2563eb")
+			wait(picker + `.value === '#2563eb'`)
+			save()
+			wait(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			stored("#2563eb")
+			if _, err := chromedp.Run(ctx, chromedp.Reload()); err != nil {
+				t.Fatal(err)
+			}
+			wait(picker + ` && ` + hex + `.value === '#2563eb' && ` + picker + `.value === '#2563eb' && ` + pressed + ` === 'Blue' && ` + dot + ` === '#2563eb'`)
+
+			// None saves no colour; after a reload the picker shows the slug's hue while the hex box is empty.
+			eval(`__browserClick([...document.querySelectorAll('.swatches .swatch')].find(b => b.getAttribute('aria-label') === 'None'))`)
+			wait(hex + `.value === '' && ` + pressed + ` === 'None' && /^#[0-9a-f]{6}$/.test(` + picker + `.value) && ` + picker + `.value !== '#2563eb'`)
+			save()
+			wait(`document.querySelector('.settings-save').classList.contains('hidden')`)
+			stored("")
+			if _, err := chromedp.Run(ctx, chromedp.Reload()); err != nil {
+				t.Fatal(err)
+			}
+			wait(picker + ` && ` + hex + `.value === '' && ` + pressed + ` === 'None' && /^#[0-9a-f]{6}$/.test(` + picker + `.value) && ` + picker + `.value !== '#2563eb'`)
 		})
 	}
 }

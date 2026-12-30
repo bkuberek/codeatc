@@ -14,8 +14,8 @@ The Colour field of a project's Settings gains the browser's own colour picker (
 
 ## Tests
 
-- `node --test web/app/*.test.js`: `hueHex` returns an in-gamut hex at the dot's lightness and the slug's hue.
-- `TestTheColourPickerInProjectSettings` (browser, light and dark): picking `#ff8800` fills the box and clears the swatches' pressed state; a typed hex and a swatch move the picker; saving stores `#ff8800`; **None** shows a hue in the picker, and saving stores no colour.
+- `node --test web/app/*.test.js`: `hueHex` returns an in-gamut hex at the dot's lightness and the slug's hue, and equals colours computed by a separate OKLCH to sRGB implementation (lightness 0.6, chroma 0.17) for fixed hues, including hues whose chroma is lowered to fit sRGB, and for the hues of the slugs `example-repo` and `alpha`.
+- `TestTheColourPickerInProjectSettings` (browser, light and dark): picking `#ff8800` fills the box and clears the swatches' pressed state; a typed hex and a swatch move the picker; saving stores `#ff8800`; a typed `#zzzzzz` is refused with the field's error and stores nothing; a valid colour saved and reloaded shows in the box, the picker, the pressed swatch and the dot; **None** shows a hue in the picker, and saving stores no colour, and after a reload the box is empty and the picker shows the hue.
 
 ## Not done
 
