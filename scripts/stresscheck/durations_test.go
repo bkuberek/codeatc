@@ -177,3 +177,15 @@ func TestLoadFactorsByKind(t *testing.T) {
 		t.Fatalf("durations %v: %v", got, err)
 	}
 }
+
+// A test this run measured slower than main plans at this run's duration, and one main measured slower keeps main's
+// (X69: a change that slowed radar tests planned with main's older, faster numbers and overran its chunk).
+func TestPlanUsesTheSlowerOfMainAndThisRun(t *testing.T) {
+	slowed := test{"./internal/alpha", "browser", "TestSlowed"}
+	steady := test{"./internal/alpha", "browser", "TestSteady"}
+	onlyRun := test{"./internal/alpha", "browser", "TestNew"}
+	got := combineDurations(map[test]int{slowed: 60, steady: 90}, map[test]int{slowed: 150, steady: 40, onlyRun: 30})
+	if got[slowed] != 150 || got[steady] != 90 || got[onlyRun] != 30 {
+		t.Fatalf("combined = %v", got)
+	}
+}
