@@ -1222,7 +1222,7 @@
       root.document.documentElement.classList.toggle('radar-maxed', on && !root.document.fullscreenElement);
       labelFull();
       watchAbove();
-      lastDock = ''; immersed = false;
+      lastDock = ''; immersed = false; held = null;
       W = 0; resize(); redraw();
     }
     function toggleFull() {
@@ -1314,9 +1314,17 @@
     // A frame of 500 px or less on its side is immersive (console-api.md, "Size and full screen"): the page's top bar
     // scrolls away with the page, the page scrolls once so that the frame's top is 4 px under the window's, and the frame
     // takes the window's height less 8 px, following the browser's bars as they show and hide. immersed says the page
-    // has scrolled for the frame since it became immersive.
-    var immersed = false;
+    // has scrolled for the frame since it became immersive. The class radar-immersive is the one signal the style sheet
+    // reads. While the owner types (a text field of the panel has the focus, or the page marks a phone's keyboard up) and
+    // the width is the one of the last layout, the frame keeps the immersive state it had: a keyboard that shortens the
+    // window neither makes the frame immersive nor ends it, and the panel's tail stays as it was. held is
+    // {width, immersive, tail} of the last layout outside full screen, or null.
+    var immersed = false, held = null;
     function isImmersive() { return !isFull() && root.innerWidth > root.innerHeight && root.innerHeight <= 500; }
+    function holding() {
+      var up = typing || (root.document.body.classList.contains('kb-open') && isTextField(root.document.activeElement));
+      return up && !!held && held.width === root.innerWidth;
+    }
     // fitLayout lays the frame out (layoutFrame): it measures the room, takes the layout and the place of the bar, and
     // hands the sizes to the style sheet as the frame's custom properties.
     function fitLayout() {
@@ -1332,7 +1340,8 @@
       if (width <= 0) return;
       // The room under the frame's top in the page, which scrolling does not change; immersive, the window's height less
       // 8 px and the tab bar.
-      var atTop = rect.top + (root.scrollY || 0), immersive = isImmersive();
+      var hold = !full && holding();
+      var atTop = rect.top + (root.scrollY || 0), immersive = full ? false : hold ? held.immersive : isImmersive();
       var tab = full ? 0 : reachOf(root.document.querySelector('.tabbar'));
       var measured = Math.max(0, root.innerHeight - (full ? top + bottom : immersive ? 8 + tab : Math.max(0, atTop) + 20));
       var height = layoutHeight(typing, lastLayout, width, measured);
@@ -1362,8 +1371,11 @@
       frameEl.style.setProperty('--radar-panel-height', fit.panelHeight + 'px');
       // The panel's last rows scroll clear of a floating Launch: its body ends with the room the Launch takes above the
       // panel's bottom where the frame rests (20 px above the window's bottom, immersive 4 px above the tab bar), and 8 px.
+      // A phone's keyboard hides the Launch and the tab bar; while the owner types the tail stays as it was.
       var fab = full ? 0 : reachOf(floatingAction());
-      frameEl.style.setProperty('--radar-panel-tail', (fab ? Math.max(0, fab + 8 - (immersive ? 4 + tab : 20)) : 0) + 'px');
+      var tail = hold ? held.tail : fab ? Math.max(0, fab + 8 - (immersive ? 4 + tab : 20)) : 0;
+      held = full ? null : { width: root.innerWidth, immersive: immersive, tail: tail };
+      frameEl.style.setProperty('--radar-panel-tail', tail + 'px');
       frameEl.style.setProperty('--radar-head-height', (panelVisible ? Math.ceil(head.getBoundingClientRect().height) : 0) + 'px');
       var model = barModel(coarse, words, actions.children.length);
       frameEl.style.setProperty('--radar-readout', model.readout.w + 'px');
@@ -1384,7 +1396,7 @@
       if (!immersive) immersed = false;
       else if (!immersed) {
         immersed = true;
-        root.requestAnimationFrame(function () { if (!stopped && frameEl.isConnected && isImmersive()) frameEl.scrollIntoView({ block: 'start', inline: 'nearest' }); });
+        root.requestAnimationFrame(function () { if (!stopped && frameEl.isConnected && frameEl.classList.contains('radar-immersive')) frameEl.scrollIntoView({ block: 'start', inline: 'nearest' }); });
       }
       syncMore();
     }
@@ -2429,8 +2441,13 @@
       });
     }
     // syncMore shows the more cue while a count is out of view and names how many: "+3", "3 more states". The cue takes
-    // room from the readout when it shows, and gives it back only when every count fits without it, so it does not flap.
+    // room from the readout when it shows, and goes only when every count fits beside it, so it does not flap. A count
+    // out of view is transparent (radar-hud-out), so a count shows whole or not at all, and the cue counts it.
     function syncMore() {
+      var out = moreOut();
+      Array.prototype.forEach.call(hud.children, function (item) { item.classList.toggle('radar-hud-out', out.indexOf(item) >= 0); });
+    }
+    function moreOut() {
       var out = outOfView();
       if (!out.length && !more.hidden) {
         var had = root.document.activeElement === more;
@@ -2438,10 +2455,11 @@
         if (had && !out.length) { var first = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button'); if (first) first.focus({ preventScroll: true }); }
       }
       if (out.length && more.hidden) { more.hidden = false; out = outOfView(); }
-      if (!out.length) return;
+      if (!out.length) return out;
       setCount(moreCount, '+' + out.length);
       var label = out.length + (out.length === 1 ? ' more state' : ' more states');
       if (more.getAttribute('aria-label') !== label) { more.setAttribute('aria-label', label); more.title = label + ': show them'; }
+      return out;
     }
     // showMoreStates scrolls the readout so that the first count out of view after those in view leads it, or back to
     // its start when the counts out of view are all before.
@@ -2780,7 +2798,7 @@
       }
       if (topRO && body) topRO.observe(body);
     }
-    function onFonts() { labelMetrics = Object.create(null); if (W) drawStatic(); redraw(); }
+    function onFonts() { labelMetrics = Object.create(null); if (W) drawStatic(); redraw(); syncMore(); }
     var fonts = root.document.fonts;
     if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', onFonts);
     root.addEventListener('resize', onResize);
@@ -2805,7 +2823,8 @@
       setFilterCount: function (count) { filterCount = count; syncToolbar(); },
       hideControls: restoreControls,
       // attached tells the radar that its node is in the page again, after a view put it back.
-      attached: function () { suspended = false; W = 0; resize(); watchAbove(); resume(); syncConversation(); },
+      // The page scrolls for an immersive frame again, as when it comes back to the immersive size.
+      attached: function () { suspended = false; immersed = false; W = 0; resize(); watchAbove(); resume(); syncConversation(); },
       // suspend ends what the panel keeps running (the conversation's reads) while the radar is not on its page.
       suspend: function () { suspended = true; syncConversation(); },
       setOwnerItems: setOwnerItems,

@@ -933,10 +933,14 @@ func (r *commandRun) keyboardLeavesTheLayout() {
 	if after := r.layout(); after.Layout != before.Layout || after.X != before.X || after.W != before.W || after.H != before.H {
 		r.t.Errorf("the keyboard changed the layout from %+v to %+v", before, after)
 	}
+	// Each layout sets the frame's height; the layouts after the blur are counted.
+	p.read(`(() => { if (!window.__layoutHook) { const set = CSSStyleDeclaration.prototype.setProperty;
+		CSSStyleDeclaration.prototype.setProperty = function (k, ...rest) { if (k === '--radar-height') window.__layouts++; return set.call(this, k, ...rest); };
+		window.__layoutHook = true; } window.__layouts = 0; return ''; })()`)
 	p.read(`document.activeElement.blur(), ''`)
-	// In normal mode the layout is the rule's at the measured height (full screen scrolls the frame to the field, which the
-	// rule's placement check does not model).
-	p.waitFor(`(!!document.querySelector('.radar-max') || ` + radarRuleHolds("sessions") + `) && document.querySelector('.radar-frame').classList.contains('radar-below') && (` + panelHeight + ` < ` + panel + ` || ` + panelHeight + ` === 20 * parseFloat(getComputedStyle(document.documentElement).fontSize))`)
+	// The frame lays out again at the measured height. In normal mode the layout is the rule's there (full screen scrolls
+	// the frame to the field, which the rule's placement check does not model).
+	p.waitFor(`window.__layouts > 0 && (!!document.querySelector('.radar-max') || ` + radarRuleHolds("sessions") + `) && document.querySelector('.radar-frame').classList.contains('radar-below') && (` + panelHeight + ` < ` + panel + ` || ` + panelHeight + ` === 20 * parseFloat(getComputedStyle(document.documentElement).fontSize))`)
 	r.emulate(r.c.height)
 	p.waitFor(fmt.Sprintf(`innerHeight === %d && document.querySelector('.radar-frame').classList.contains('radar-below')`, r.c.height))
 }

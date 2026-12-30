@@ -122,6 +122,7 @@
   border: 1px solid transparent; border-radius: 999px; cursor: pointer;
 }
 .radar-hud-item[hidden] { display: none; }
+.radar-hud-item.radar-hud-out { opacity: 0; }
 .radar-hud-item:hover { background: rgba(122, 162, 255, .1); }
 .radar-hud-item:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
 .radar-hud-item[aria-pressed="true"] { color: var(--stage-ink); border-color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, transparent); }
@@ -384,14 +385,13 @@ html.radar-maxed .toasts { z-index: 1100; }
   .radar-panel-wide .radar-panel-overview { gap: 10px; }
   .radar-panel .radar-card { padding: 8px; }
 }
-/* A frame of 500 px or less on its side is immersive: the top bar is not sticky, so it scrolls away with the page, which
-   radar.js scrolls once to put the frame 4 px under the window's top; the shell and the page's heading are compact. */
-@media (orientation: landscape) and (max-height: 500px) {
-  html:has(.radar-immersive) { --topbar-h: 44px; }
-  body:has(.radar-immersive) .topbar { position: static; min-height: calc(44px + var(--safe-top)); }
-  .radar-frame.radar-immersive { scroll-margin-top: 4px; }
-  .view:has(.radar-immersive) { padding-top: 6px; padding-bottom: 12px; }
-  .view:has(.radar-immersive) .page-head { margin-bottom: 6px; gap: 6px; }
-  .view:has(.radar-immersive) .page-head h1 { font-size: 18px; }
-  .view:has(.radar-immersive) .work-head { margin-bottom: 6px; }
-}
+/* An immersive frame (radar.js sets radar-immersive, the one signal for it: a frame of 500 px or less on its side, held
+   while the owner types): the top bar is not sticky, so it scrolls away with the page, which radar.js scrolls once to put
+   the frame 4 px under the window's top; the shell and the page's heading are compact. */
+html:has(.radar-immersive) { --topbar-h: 44px; }
+body:has(.radar-immersive) .topbar { position: static; min-height: calc(44px + var(--safe-top)); }
+.radar-frame.radar-immersive { scroll-margin-top: 4px; }
+.view:has(.radar-immersive) { padding-top: 6px; padding-bottom: 12px; }
+.view:has(.radar-immersive) .page-head { margin-bottom: 6px; gap: 6px; }
+.view:has(.radar-immersive) .page-head h1 { font-size: 18px; }
+.view:has(.radar-immersive) .work-head { margin-bottom: 6px; }
