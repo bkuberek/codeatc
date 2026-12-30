@@ -4,6 +4,7 @@ package browser
 
 import (
 	"encoding/json"
+	"fmt"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -53,6 +54,21 @@ func TestRadarRolesAndProjectTeamColors(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A project with only its coordinator: pinned, it lights itself and dims the rest.
+	lone, err := w.st.CreateProject(t.Context(), store.NewProject{Slug: "lone", Name: "Lone", Color: "#2563eb", AllowedMachineIDs: []string{machine.ID}, Repositories: []store.NewRepository{{Slug: "lone", RepoURL: "https://github.com/example/repo"}}}, "owner")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loneLane, _, err := w.st.CreateLaunch(t.Context(), store.LaunchRequest{LaunchID: w.st.NewID(), MachineID: machine.ID, ProjectID: lone.ID, Provider: store.ProviderClaude, Role: "coordinator", Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor("owner")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.st.ApplyLaunchStarted(t.Context(), store.LaunchStarted{LaunchID: *loneLane.LaunchID, PID: 5100, ProcessStartedAt: w.st.Now().UnixMilli(), TmuxSocket: "/tmp/tmux-1000/codeatc", TmuxTarget: "lone:@1.%1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := w.st.SetSessionState(t.Context(), loneLane.LaneID, store.StateChange{To: store.StateWorking, Source: "registry"}); err != nil {
+		t.Fatal(err)
+	}
 	cookie := w.signIn()
 	for _, size := range []string{"desk", "phone"} {
 		for _, scheme := range []string{"light", "dark"} {
@@ -87,13 +103,13 @@ func TestRadarRolesAndProjectTeamColors(t *testing.T) {
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
 				p.shoot("roles-project-links")
-				// Pinning the coordinator lights its team: the worker it launched keeps its light and its link in the project's
-				// colour; the planner and the reviewer, which serve no lane here, dim and are not named.
+				// Pinning the coordinator lights its project: the worker it launched keeps its light and its link in the
+				// project's colour, and the planner and the reviewer, which serve no lane here, keep their light too.
 				p.read(`String(__browserClick([...document.querySelectorAll('.radar-item')].find(row=>row.textContent.includes('example-coordinator'))))`)
 				p.waitFor(`document.querySelector('.radar-card').textContent.includes('Coordinator') && document.querySelector('.radar-card .rc-head canvas.radar-glyph')`)
 				p.waitFor(`(() => { const box = document.querySelector('.radar-scope'), worker = __blipData.blips.find((b) => b.roleInfo.role === 'worker');
-				  return box.dataset.teamLight === '1' && box.dataset.teamLinks === '1' && __frame.strokes.some((s) => s.style === '#a855f7' && s.alpha === .22 && s.dash === 0) &&
-				    __bodyOf(worker.id, 4.5).alpha > 0.5 && __blipData.blips.filter((b) => b.roleInfo.role === 'planner' || b.roleInfo.role === 'reviewer').every((b) => !__named(b.label)); })()`)
+				  return box.dataset.teamLight === '3' && box.dataset.teamLinks === '1' && __frame.strokes.some((s) => s.style === '#a855f7' && s.alpha === .22 && s.dash === 0) &&
+				    __bodyOf(worker.id, 4.5).alpha > 0.5 && __blipData.blips.filter((b) => b.roleInfo.role === 'planner' || b.roleInfo.role === 'reviewer').every((b) => __hexAlpha(b.id) > 0.5); })()`)
 				p.shoot("coordinator-card")
 				// Six coordinators in one project: each plate finds a place of its own or is left out, never piled on another.
 				p.read(`(()=>{const source=__blipData.blips.find(b=>b.roleInfo.coordinator),sectors=__blipData.sectors;
@@ -103,6 +119,15 @@ func TestRadarRolesAndProjectTeamColors(t *testing.T) {
                   if (plates.length < (small ? 3 : 6) || !['coord-1','coord-2','coord-3','coord-4','coord-5','coord-6'].every((id) => __shapeOf(id) === 'station')) return false;
                   return plates.every((a, i) => plates.every((b, j) => i === j || a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y)); })()`)
 				p.shoot("coordinator-labels")
+				// Last, since a new filter loads the sessions again and the reply redraws the real blips.
+				// Every project shown: the lone coordinator, pinned, lights itself and dims the four of example (and a driven session with no project).
+				p.read(`(()=>{const s=document.querySelector('select[aria-label="All projects"]');s.value='';s.dispatchEvent(new Event('change'));return 'ok';})()`)
+				p.waitFor(`__blipData.blips.length === 6`)
+				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(loneLane.LaneID)))
+				p.waitFor(fmt.Sprintf(`(() => { const box = document.querySelector('.radar-scope'), worker = __blipData.blips.find((b) => b.roleInfo.role === 'worker');
+				  return box.dataset.teamLit === %s && box.dataset.teamLight === '0' && __bodyOf(worker.id, 4.5).alpha <= 0.2 + 1e-6 &&
+				    __blipData.blips.filter((b) => b.roleInfo.role === 'planner' || b.roleInfo.role === 'reviewer').every((b) => __hexAlpha(b.id) > 0 && __hexAlpha(b.id) <= 0.2 + 1e-6); })()`, js(loneLane.LaneID)))
+				p.shoot("lone-coordinator")
 
 				if errors := p.errs(); len(errors) > 0 {
 					t.Fatal(errors)

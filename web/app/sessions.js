@@ -355,7 +355,7 @@
       var role = R.roleInfo(s.role);
       var workers = role.coordinator && team[s.lane_id] ? team[s.lane_id] + (team[s.lane_id] === 1 ? ' worker' : ' workers') : '';
       return Object.assign(radarBlip(s, ctx), {
-        satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '',
+        satellite: !!(s.parent_lane_id && shown.has(s.parent_lane_id)), parent: s.parent_lane_id || '', project: s.project_id || '',
         state: s.state, title: s.title || '', progress: st, markLabels: [(s.provider === 'codex' ? 'Codex' : 'Claude Code') + ' · ' + s.state], attention: need ? need.reason : '', attentionRank: need ? need.rank : 9, attentionTone: need ? need.tone : '', sector: projects ? (s.project_id || 'no-project') : s.machine_id, drift: R.sessionDrifts(s),
         r: function (now) { return R.sessionRadius(s, now); },
         paused: !!(ctx.projectsById[s.project_id] && ctx.projectsById[s.project_id].paused),
@@ -419,7 +419,7 @@
         key({ tone: 'ok', context: { fraction: 0.62, hot: false } }, 'Ring: its project, filled by the context it used'),
         key({ tone: 'ok', context: { fraction: 0.86, hot: true } }, 'Beacon ring: context at 80% or more'),
         key({ tone: 'ok', marks: ['#10a37f'] }, 'Dot on the ring: the provider, Claude Code or Codex')),
-      h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions. Hover over a coordinator, or pin it, to light its team.' }));
+      h('p', { class: 'note', text: 'Hover over a blip for its card; click to pin it, then use Open or Enter to open it. Arrow keys move between sessions. Hover over a coordinator, or pin it, to light its project and team.' }));
   }
 
   // --- the table ---
@@ -598,7 +598,7 @@
           } });
           sectorControl.appendChild(sectorButtons[mode]);
         });
-        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, states: root.LabRadar.READOUT.sessions, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
+        radar = root.LabRadar.scope({ itemGroups: [['waiting_for_input', 'Waiting for input'], ['working', 'Working'], ['starting', 'Starting'], ['pending', 'Pending'], ['idle', 'Idle'], ['ended', 'Ended'], ['failed', 'Failed']], communications: true, coordinators: true, states: root.LabRadar.READOUT.sessions, label: 'Sessions on the radar', empty: 'No session matches.', toolbar: { storageKey: key + '-radar', legend: legend },
           command: {
             conversation: function (blip, o) {
               var session = sessions.filter(function (s) { return s.lane_id === blip.id; })[0] || { lane_id: blip.id, handle: blip.label };

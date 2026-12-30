@@ -3,6 +3,7 @@
 package browser
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -50,7 +51,7 @@ const blipProbe = `(() => {
   proto.closePath = function () {
     if (main(this) && path.length === 6) {
       const x = path.reduce((s, p) => s + p[0], 0) / 6, y = path.reduce((s, p) => s + p[1], 0) / 6;
-      window.__frame.hexes.push({ x, y, r: Math.hypot(path[0][0] - x, path[0][1] - y) });
+      window.__frame.hexes.push({ x, y, r: Math.hypot(path[0][0] - x, path[0][1] - y), alpha: this.globalAlpha });
     }
     return orig.closePath.apply(this, arguments);
   };
@@ -144,12 +145,18 @@ const blipProbe = `(() => {
     const fill = f.fills.find(at), stroke = f.strokes.find(at);
     return { fill: fill ? fill.style : '', alpha: fill ? fill.alpha : 0, dashed: !!(stroke && stroke.dash) };
   };
+  // hexAlpha is the opacity a project role's hexagon is drawn with (0 when none is drawn at its place).
+  window.__hexAlpha = (id) => {
+    const p = window.__blipAt(id), h = p && window.__frame.hexes.find((o) => Math.hypot(o.x - p.x, o.y - p.y) < 0.5 && Math.abs(o.r - 5.2 * 1.12) < 0.01);
+    return h ? h.alpha : 0;
+  };
   return 'ok';
 })()`
 
 // blipWorld is the console with a fleet that shows every kind of blip: on machines alpha and beta, the project example
 // (with a planner and a reviewer role) has a coordinator, the three workers it launched, a session nested under the
-// first, a planner and a reviewer; the project harbor has a coordinator, a done worker, a starting one and one that
+// first, a planner whose for_lane names a coordinator lane that is gone (the coordinator restarted after it launched)
+// and a reviewer the owner launched, with no link; the project harbor has a coordinator, a done worker, a starting one and one that
 // stalled. Claude Code and Codex alternate.
 type blipWorld struct {
 	*world
@@ -190,10 +197,12 @@ func newBlipWorld(t *testing.T) *blipWorld {
 		}
 	}
 	pid := 7000
+	// The planner serves a coordinator lane that is gone: its link is stale.
+	specs := map[string]string{"planner": `{"prompt":"x","for_lane":"01H00000000000000000000GONE"}`}
 	launch := func(key string, m store.Machine, project, provider, role, coordinator, state string, done, total int, work string) {
 		t.Helper()
 		lane, _, err := st.CreateLaunch(ctx, store.LaunchRequest{LaunchID: st.NewID(), MachineID: m.ID, ProjectID: projects[project].ID, Provider: provider, Role: role,
-			CoordinatorLaneID: w.lanes[coordinator].LaneID, Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor("owner")})
+			CoordinatorLaneID: w.lanes[coordinator].LaneID, Spec: json.RawMessage(cmp.Or(specs[key], `{"prompt":"x"}`)), RequestedBy: store.OwnerActor("owner")})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -273,7 +282,8 @@ func (w *blipWorld) openBlips(t *testing.T, path, size, scheme string) *terminal
 // role is the shape (a station, a hexagon, a dot, a satellite beside its parent), the provider is a dot of its colour on
 // the ring, the hollow states are hollow (and a lost one dashed), each coordinator is named on a plate of its project's
 // colour even with Titles off, as the selected blip is named, and hovering (at a desk) or pinning a coordinator lights its
-// team: the rest dims and only the team is named. The legend and the card draw the radar's own glyphs. A lost session's
+// project, a planner whose link is stale and a reviewer with none included: the rest dims and only those lit are named;
+// with Light a coordinator's project off, nothing dims. The legend and the card draw the radar's own glyphs. A lost session's
 // option names its flag. A satellite is selected and chosen as any blip is, by the keyboard and by the pointer.
 func TestRadarBlipSystem(t *testing.T) {
 	path := chromium(t)
@@ -328,12 +338,12 @@ func TestRadarBlipSystem(t *testing.T) {
 				p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
 				p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
 				p.shoot("blips")
-				// The team light: the coordinator's three workers and the nested session stay lit and the team's links show;
-				// the rest dims to 20% and is not named.
+				// The project's light: the coordinator's three workers, the nested session, the planner (whose for_lane is stale)
+				// and the reviewer (with no link) stay lit and the team's three links show; harbor dims to 20% and is not named.
 				lit := fmt.Sprintf(`(() => { const box = document.querySelector('.radar-scope');
-				  return box.dataset.teamLight === '4' && box.dataset.teamLinks === '3' && __bodyOf(%s, 4.5).alpha <= 0.2 + 1e-6 && __bodyOf(%s, 4.5).alpha > 0.5 &&
-				    !__named(%s) && !__named(%s) && !__frame.texts.some((x) => x.text === 'HARBOR'); })()`,
-					js(lane("stalled")), js(lane("workerA")), js(w.lanes["reviewer"].Handle), js(w.lanes["harbor"].Handle))
+				  return box.dataset.teamLit === %s && box.dataset.teamLight === '6' && box.dataset.teamLinks === '3' && __bodyOf(%s, 4.5).alpha <= 0.2 + 1e-6 && __bodyOf(%s, 4.5).alpha > 0.5 &&
+				    __hexAlpha(%s) > 0.5 && __hexAlpha(%s) > 0.5 && !__named(%s) && !__frame.texts.some((x) => x.text === 'HARBOR'); })()`,
+					js(lane("coordinator")), js(lane("stalled")), js(lane("workerA")), js(lane("planner")), js(lane("reviewer")), js(w.lanes["harbor"].Handle))
 				if size == "desk" {
 					var corner struct{ X, Y float64 }
 					p.decode(`(() => { const c = document.querySelector('.radar-scope canvas'); c.scrollIntoView({block: 'center'}); const b = c.getBoundingClientRect(); return { x: b.left + 3, y: b.top + 3 }; })()`, &corner)
@@ -347,12 +357,30 @@ func TestRadarBlipSystem(t *testing.T) {
 					p.waitFor(lit)
 					p.shoot("team-hover")
 					p.moveTo(corner.X, corner.Y)
-					p.waitFor(`document.querySelector('.radar-scope').dataset.teamLight === '0'`)
+					p.waitFor(`document.querySelector('.radar-scope').dataset.teamLight === '0' && document.querySelector('.radar-scope').dataset.teamLit === ''`)
 				}
 				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("coordinator"))))
 				p.waitFor(lit)
 				p.waitFor(`document.querySelector('.radar-card:not(.hidden) .rc-head canvas.radar-glyph')`)
 				p.shoot("team-pinned")
+				// Light a coordinator's project off: the pinned coordinator dims nothing, and the choice is stored; on again, it
+				// lights its project.
+				toggle := func(on bool) {
+					p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
+					p.waitFor(`!document.querySelector('.radar-toolbar-controls').hidden`)
+					p.read(`String(__browserClick(document.querySelector('[data-display="team"]')))`)
+					p.waitFor(fmt.Sprintf(`document.querySelector('[data-display="team"]').getAttribute('aria-pressed') === '%t' && document.querySelector('[data-display="team"]').textContent === "Light a coordinator's project" &&
+					  Object.keys(localStorage).some((k) => /-radar$/.test(k) && JSON.parse(localStorage.getItem(k)).team === %t)`, on, on))
+					p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
+					p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
+				}
+				toggle(false)
+				p.waitFor(fmt.Sprintf(`(() => { const box = document.querySelector('.radar-scope');
+				  return box.dataset.teamLit === '' && box.dataset.teamLight === '0' && box.dataset.teamLinks === '3' && __bodyOf(%s, 4.5).alpha > 0.5 && __bodyOf(%s, 4.5).alpha > 0.5; })()`,
+					js(lane("stalled")), js(lane("workerA"))))
+				p.shoot("team-off")
+				toggle(true)
+				p.waitFor(lit)
 				// Pinning a worker lights no team, and its link to its coordinator shows.
 				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerB"))))
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLight === '0' && document.querySelector('.radar-scope').dataset.teamLinks === '1'`)
