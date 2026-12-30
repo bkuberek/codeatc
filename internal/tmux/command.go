@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -285,7 +286,7 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		return err
 	}
 	if !EmptyCommandPrompt(view) {
-		return ErrCommandInput
+		return fmt.Errorf("%w (%s)", ErrCommandInput, CommandPromptState(view))
 	}
 	idleSeen = commandIdleFooter(view)
 	// Give the CLI individual keystrokes for the command name. Some CLIs classify a
@@ -421,6 +422,48 @@ func submitCommand(ctx context.Context, screen func(context.Context) (string, er
 			return ErrCommandSubmit
 		}
 	}
+}
+
+// CommandPromptState says, without the input's text, why a screen is not an empty prompt a command can be typed
+// at: a running turn, an open history search, unsent input, or a layout that is not recognized. A refusal carries
+// it, so a log says which it was.
+func CommandPromptState(screen string) string {
+	switch {
+	case commandRunning(screen):
+		return "a turn is running"
+	case commandHistorySearch(screen):
+		return "history search is open"
+	case EmptyCommandPrompt(screen):
+		return "the prompt is empty"
+	case commandScrolledFrame(screen):
+		return "the input holds text"
+	}
+	if draft, ok := commandComposer(screen); ok && draft.text != "" {
+		return "the input holds text"
+	}
+	return "the prompt is not recognized"
+}
+
+// CommandScreenSubmitted says a screen shows what follows a submitted command: a running turn (compaction
+// included) or an empty recognized prompt. It is the check the daemon makes after its Enter.
+func CommandScreenSubmitted(screen string) bool {
+	return commandRunning(screen) || EmptyCommandPrompt(screen)
+}
+
+// CommandAwaitsEnter says a screen shows exactly the command text, unsent, in a recognized composer above an idle
+// footer, where one Enter submits it and nothing else: the same exact match the daemon requires before its own
+// Enter, Codex's complete slash-command popup included. Anything less, a cut-short command or other text among
+// it, says no.
+func CommandAwaitsEnter(screen, text string) bool {
+	draft, ok := commandComposer(screen)
+	if !ok || commandCompare(draft.lines, text) != commandExact {
+		return false
+	}
+	if draft.marker == "›" {
+		name, _, _ := strings.Cut(text, " ")
+		return codexPopupConfirms(screen, name)
+	}
+	return commandIdleFooter(screen)
 }
 
 // A working turn must never receive Escape: it would cancel the agent's work.

@@ -23,6 +23,10 @@ import (
 // starts, the daemon may have received it even when no acknowledgement arrives.
 var ErrCommandDispatched = errors.New("the command may not have been submitted; check the screen before trying again")
 
+// ErrCommandNotSubmitted marks an ambiguous command attempt that atcd refused before any Enter (command_input): its
+// text, whole or cut short, may be in the input, but it was not submitted.
+var ErrCommandNotSubmitted = errors.New("the command was not submitted, but its text may be in the input")
+
 // commandDispatchError puts the warning in the protocol detail, not only in the
 // error chain: the HTTP router serializes the first nested protocol.Error.
 func commandDispatchError(cause error) error {
@@ -498,9 +502,13 @@ func (m *Module) typeInto(ctx context.Context, laneID, terminalID string, in pro
 		return nil
 	case protocol.ErrorFrame:
 		err := paneError(f)
-		// Queue-full is an explicit refusal before input handling. Other command
-		// refusals may follow partial typing, so they must not trigger a resend.
-		if in.Command && f.Code != "busy" {
+		// Queue-full and a refusal before the first keystroke are explicit refusals before input handling. Other
+		// command refusals may follow partial typing, so they must not trigger a resend; command_input still says
+		// that no Enter was sent.
+		if in.Command && f.Code != "busy" && f.Code != protocol.PaneCodeCommandNotTyped {
+			if f.Code == "command_input" {
+				return errors.Join(ErrCommandNotSubmitted, commandDispatchError(err))
+			}
 			return commandDispatchError(err)
 		}
 		return err
@@ -570,6 +578,8 @@ func bottomLines(screen string, lines int) string {
 // paneError maps an error frame of atcd to the answer of the owner's request.
 func paneError(f protocol.ErrorFrame) error {
 	switch f.Code {
+	case protocol.PaneCodeCommandNotTyped:
+		return protocol.NewError(protocol.CodeBusy, "%s", f.Message)
 	case "command_input", "command_submit":
 		message := f.Message
 		if f.Cleared != "" {

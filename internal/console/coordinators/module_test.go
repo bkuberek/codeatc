@@ -62,7 +62,7 @@ func newRigWithStore(t *testing.T, storeOpts []store.Option, opts ...coordinator
 	if err != nil {
 		t.Fatal(err)
 	}
-	term := terminal.New()
+	term := terminal.New(terminal.WithCommandCheck(100*time.Millisecond, 3*time.Second))
 	coord := coordinators.New(term, append([]coordinators.Option{coordinators.WithTick(50 * time.Millisecond)}, opts...)...)
 	logs := &bytes.Buffer{}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))),

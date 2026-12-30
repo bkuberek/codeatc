@@ -44,10 +44,11 @@ func TestCommandFrameUsesTheGuardedLiteralSender(t *testing.T) {
 				}
 			case prompt == "›":
 				// A bare Codex prompt is not its slash-command layout: Enter would run whatever a popup highlights.
-				if !errors.Is(err, tmux.ErrCommandInput) || slices.Contains(keys, "Enter") {
+				// It was typed, so its refusal is not one from before the first keystroke.
+				if !errors.Is(err, tmux.ErrCommandInput) || errors.As(err, new(commandNotTyped)) || slices.Contains(keys, "Enter") {
 					t.Fatalf("bare Codex prompt: typing=%v keys=%v err=%v", chunks, keys, err)
 				}
-			case !errors.Is(err, tmux.ErrCommandInput) || len(chunks) > 0 || len(keys) > 0:
+			case !errors.Is(err, tmux.ErrCommandInput) || !errors.As(err, new(commandNotTyped)) || len(chunks) > 0 || len(keys) > 0:
 				t.Fatalf("dirty input: typing=%v keys=%v err=%v", chunks, keys, err)
 			}
 		})
@@ -82,7 +83,12 @@ func TestCommandRefusalUsesItsOwnFrameCode(t *testing.T) {
 	for _, tc := range []struct {
 		code string
 		err  error
-	}{{"command_input", tmux.ErrCommandInput}, {"command_submit", tmux.ErrCommandSubmit}} {
+	}{
+		{"command_input", tmux.ErrCommandInput},
+		{"command_submit", tmux.ErrCommandSubmit},
+		{protocol.PaneCodeCommandNotTyped, commandNotTyped{tmux.ErrCommandInput}},
+		{"not_found", commandNotTyped{tmux.ErrNotFound}},
+	} {
 		t.Run(tc.code, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				conn, err := websocket.Accept(w, r, nil)

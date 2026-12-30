@@ -279,6 +279,10 @@ type ErrorFrame struct {
 	Message string `json:"message"`
 }
 
+// PaneCodeCommandNotTyped is the pane error frame of a command refused before its first keystroke: nothing of it
+// reached the pane, so it may be tried again. An older atcd sends command_input for it.
+const PaneCodeCommandNotTyped = "command_not_typed"
+
 // NewErrorFrame returns an error frame.
 func NewErrorFrame(reqID, code, message string) ErrorFrame {
 	return ErrorFrame{Type: FrameError, ReqID: reqID, Code: code, Message: message}

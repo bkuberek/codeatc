@@ -52,6 +52,9 @@ type options struct {
 	requestWait time.Duration
 	// paneKeepalive is the silence after which the pane stream writes a comment (15 seconds).
 	paneKeepalive time.Duration
+	// commandQuiet and commandLimit time CheckCommand: how long a screen stays the same before it is read (a second),
+	// and the longest it waits for that (five seconds).
+	commandQuiet, commandLimit time.Duration
 }
 
 // Option adjusts a Module.
@@ -74,11 +77,17 @@ func WithRequestWait(d time.Duration) Option { return func(o *options) { o.reque
 // WithPaneKeepalive sets the silence after which the pane stream writes a comment.
 func WithPaneKeepalive(d time.Duration) Option { return func(o *options) { o.paneKeepalive = d } }
 
+// WithCommandCheck sets how long CheckCommand waits for a screen that stays the same, and at most.
+func WithCommandCheck(quiet, limit time.Duration) Option {
+	return func(o *options) { o.commandQuiet, o.commandLimit = quiet, limit }
+}
+
 // New returns the terminal module.
 func New(opts ...Option) *Module {
 	o := options{
 		openWait: protocol.RelayOpenWait, idleClose: protocol.RelayIdleClose, pingEvery: protocol.RelayPingEvery,
 		pongWithin: protocol.RelayPongWithin, requestWait: protocol.RelayOpenWait, paneKeepalive: protocol.PaneKeepalive,
+		commandQuiet: commandCheckQuiet, commandLimit: commandCheckLimit,
 	}
 	for _, opt := range opts {
 		opt(&o)

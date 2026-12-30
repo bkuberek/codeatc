@@ -63,10 +63,13 @@ func (m *Module) typeSelfCommands(ctx context.Context) {
 		}
 		return
 	}
-	m.dispatchSelfCommands(ctx, pending, m.term.Type)
+	m.dispatchSelfCommands(ctx, pending, m.term.Type, m.term.CheckCommand)
 }
 
-func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfCommand, typeCommand func(context.Context, string, protocol.PaneInput, bool) error) {
+// checkSelfCommand reads a coordinator's screen after a command attempt that was not confirmed: terminal.CheckCommand.
+type checkSelfCommand func(ctx context.Context, laneID, text string) (terminal.CommandScreen, error)
+
+func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfCommand, typeCommand func(context.Context, string, protocol.PaneInput, bool) error, checkCommand checkSelfCommand) {
 	now := time.UnixMilli(m.nowMs())
 	for _, sc := range pending {
 		lane := sc.LaneID
@@ -94,24 +97,10 @@ func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfC
 			continue
 		}
 		if err := typeCommand(ctx, lane, protocol.PaneInput{Command: true, Text: sc.Text, Enter: true}, false); err != nil {
-			var failure *protocol.Error
-			if !errors.Is(err, terminal.ErrCommandDispatched) && errors.As(err, &failure) && (failure.Code() == protocol.CodeBusy || failure.Code() == protocol.CodeNoPane || failure.Code() == protocol.CodeMachineUnreachable) {
-				restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				restoreErr := m.st.RestoreSelfCommand(restoreCtx, sc)
-				cancel()
-				if restoreErr != nil {
-					m.log.Warn("coordinator self command could not be restored", "error", restoreErr)
-					m.notifyLane(context.WithoutCancel(ctx), s, "Your "+sc.Command+" was dropped because its retry could not be stored.")
-				}
-			} else {
-				toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.Command, "", s, s)
-				noticeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-				m.notifyLane(noticeCtx, s, toCoordinator)
-				m.notifyOwner(noticeCtx, s.LaneID, toOwner)
-				cancel()
+			if !m.settleSelfCommand(ctx, s, sc, err, checkCommand, now) {
+				continue
 			}
-			m.log.Warn("a coordinator's command for itself could not be typed yet", "lane", lane, "command", sc.Command, "error", err)
-			continue
+			m.log.Info("a coordinator's command for itself was confirmed by its screen", "lane", lane, "command", sc.Command, "error", err)
 		}
 		if sc.Command == protocol.CommandRename {
 			name := strings.TrimSpace(strings.TrimPrefix(sc.Text, protocol.CommandRename))
@@ -125,6 +114,82 @@ func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfC
 		m.hub.Poke()
 		m.log.Info("typed a coordinator's command for itself", "lane", lane, "command", sc.Command)
 	}
+}
+
+// settleSelfCommand decides what a failed attempt at a coordinator's command for itself leaves, and says whether
+// the command was submitted after all. A refusal before anything reached the pane (busy, nothing typed, no pane,
+// machine unreachable) waits for the next tick, unless the command is past SelfCommandTTL. Any other failure may
+// have left the command typed: the coordinator's screen decides. A running turn or an empty prompt after an Enter
+// that may have been sent is a submitted command; the exact command unsent in the input gets one Enter. An empty
+// prompt after a refusal that sent no Enter is a command never submitted, tried again. Anything else is unknown,
+// and the coordinator and the owner are told.
+func (m *Module) settleSelfCommand(ctx context.Context, s store.Session, sc store.SelfCommand, err error, check checkSelfCommand, now time.Time) bool {
+	expired := now.Sub(time.UnixMilli(sc.RequestedAt)) > SelfCommandTTL
+	if preDispatchFailure(err) {
+		if expired {
+			m.log.Info("a coordinator's command for itself was not typed in time", "lane", sc.LaneID, "command", sc.Command, "error", err)
+			m.notifyLane(context.WithoutCancel(ctx), s, selfCommandRefused(sc))
+			return false
+		}
+		m.log.Info("a coordinator's command for itself was not typed yet; it is tried again", "lane", sc.LaneID, "command", sc.Command, "error", err)
+		m.restoreSelfCommand(ctx, s, sc)
+		return false
+	}
+	checkCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	screen, checkErr := check(checkCtx, sc.LaneID, sc.Text)
+	cancel()
+	notSubmitted := errors.Is(err, terminal.ErrCommandNotSubmitted)
+	switch {
+	case screen == terminal.CommandScreenEntered:
+		return true
+	case !notSubmitted && (screen == terminal.CommandScreenRunning || screen == terminal.CommandScreenEmpty):
+		return true
+	case notSubmitted && screen == terminal.CommandScreenEmpty && !expired:
+		m.log.Info("a coordinator's command for itself was refused before its Enter and its prompt is empty; it is tried again",
+			"lane", sc.LaneID, "command", sc.Command, "error", err)
+		m.restoreSelfCommand(ctx, s, sc)
+		return false
+	}
+	toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.Command, "", s, s)
+	noticeCtx, cancelNotice := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	m.notifyLane(noticeCtx, s, toCoordinator)
+	m.notifyOwner(noticeCtx, s.LaneID, toOwner)
+	cancelNotice()
+	m.log.Warn("a coordinator's command for itself could not be confirmed", "lane", sc.LaneID, "command", sc.Command,
+		"error", err, "screen_check_error", checkErr)
+	return false
+}
+
+// preDispatchFailure says a failed attempt is known to have left nothing in the pane.
+func preDispatchFailure(err error) bool {
+	var failure *protocol.Error
+	if errors.Is(err, terminal.ErrCommandDispatched) || !errors.As(err, &failure) {
+		return false
+	}
+	switch failure.Code() {
+	case protocol.CodeBusy, protocol.CodeNoPane, protocol.CodeMachineUnreachable:
+		return true
+	}
+	return false
+}
+
+// restoreSelfCommand puts back a claimed command with its original request time, unless a newer one replaced it.
+func (m *Module) restoreSelfCommand(ctx context.Context, s store.Session, sc store.SelfCommand) {
+	restoreCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	restoreErr := m.st.RestoreSelfCommand(restoreCtx, sc)
+	cancel()
+	if restoreErr != nil {
+		m.log.Warn("coordinator self command could not be restored", "error", restoreErr)
+		m.notifyLane(context.WithoutCancel(ctx), s, "Your "+sc.Command+" was dropped because its retry could not be stored.")
+	}
+}
+
+// selfCommandRefused is the notice of a coordinator's command for itself that its machine kept refusing to type,
+// before typing anything, until SelfCommandTTL had passed.
+func selfCommandRefused(sc store.SelfCommand) string {
+	return fmt.Sprintf("Your %s was not typed, and is dropped: in the %d minutes since you first asked for it, your "+
+		"machine never found your prompt empty and ready for it, so nothing was typed. Ask again once your turn ends "+
+		"and your input is empty.", sc.Command, int(SelfCommandTTL.Minutes()))
 }
 
 // dropSelfCommand forgets a command, unless a newer one replaced it meanwhile, and says whether it did.
