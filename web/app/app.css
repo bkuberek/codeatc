@@ -257,6 +257,8 @@ table.rows tr.proj-stripe > td:first-child { box-shadow: inset 4px 0 0 var(--pro
 .color-custom { display: flex; align-items: center; gap: 10px; }
 .field .color-custom input { width: 9rem; font-family: var(--font-mono); }
 .field .color-custom input[aria-invalid="true"] { border-color: var(--bad); }
+.field .color-custom input.color-picker { width: 38px; height: 38px; padding: 2px; cursor: pointer; }
+@media (pointer: coarse) { .field .color-custom input.color-picker { width: 44px; height: 44px; } }
 .color-preview .proj-dot { width: 20px; height: 20px; }
 .color-fact { display: inline-flex; align-items: center; gap: 8px; font-family: var(--font-mono); }
 
