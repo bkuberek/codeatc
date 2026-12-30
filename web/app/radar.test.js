@@ -983,6 +983,14 @@ test("the inbox's and the approvals' counts are the owner's rows", () => {
 test('the attention control names the rows of Needs attention', () => {
   assert.strictEqual(R.attentionLabel(1), '1 needs your attention');
   assert.strictEqual(R.attentionLabel(3), '3 need your attention');
+  assert.strictEqual(R.attentionLabel(0), 'Nothing needs your attention');
+});
+
+test('the attention control is dim at 0, plain while a row shows and amber while rows wait off screen', () => {
+  assert.strictEqual(R.attentionState(0, false), 'none');
+  assert.strictEqual(R.attentionState(0, true), 'none');
+  assert.strictEqual(R.attentionState(2, true), 'shown');
+  assert.strictEqual(R.attentionState(2, false), 'waiting');
 });
 
 // oldLightSet is lightSet as X70 first wrote it (quadratic on a reverse-ordered chain), kept to check the linear one.

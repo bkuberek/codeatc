@@ -159,6 +159,33 @@ test('normalizeColor takes #rrggbb in either case and blanks around it, and noth
   for (const bad of ['2563eb', '#256', '#2563eg', '#2563eb0', 'blue', '# 2563eb']) assert.strictEqual(U.normalizeColor(bad), null, bad);
 });
 
+test('hueHex gives the hex of a hue at the dot lightness, in gamut, and the same hue back', () => {
+  for (const hue of [35, 120, 200, 263, 324]) {
+    const hex = U.hueHex(hue);
+    assert.match(hex, /^#[0-9a-f]{6}$/);
+    const back = U.oklch(hex);
+    assert.ok(Math.abs(back.l - 0.6) < 0.02, hex + ' lightness ' + back.l);
+    const d = Math.abs(back.h - hue);
+    assert.ok(Math.min(d, 360 - d) < 3, hex + ' hue ' + back.h + ' for ' + hue);
+  }
+});
+
+// Expected values come from an independent implementation of OKLCH to sRGB (Ottosson's published matrices, lightness
+// 0.6, chroma 0.17, the chroma lowered in steps of 0.17/4096 until the colour fits sRGB), not from util.js.
+test('hueHex matches independently computed colours, lowering the chroma where the hue leaves sRGB', () => {
+  const expected = { 35: '#d25030', 263: '#477ae4', 300: '#9163d5', 324: '#b056b8', // in gamut at chroma 0.17
+    60: '#bb6800', 120: '#768c00', 150: '#009a46', 200: '#009298' }; // chroma reduced to fit
+  for (const hue of Object.keys(expected)) assert.strictEqual(U.hueHex(Number(hue)), expected[hue], 'hue ' + hue);
+});
+
+test('hueHex of a known slug is the colour its dot is drawn in', () => {
+  // FNV-1a of the slug, worked by hand: 35 + hash % 290.
+  assert.strictEqual(U.projectHue('example-repo'), 43);
+  assert.strictEqual(U.hueHex(U.projectHue('example-repo')), '#cf5513');
+  assert.strictEqual(U.projectHue('alpha'), 182);
+  assert.strictEqual(U.hueHex(U.projectHue('alpha')), '#009585');
+});
+
 test('oklch gives the lightness, chroma and hue of a colour', () => {
   const white = U.oklch('#ffffff');
   assert.ok(Math.abs(white.l - 1) < 1e-3 && white.c < 1e-3);
