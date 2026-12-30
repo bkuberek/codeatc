@@ -732,6 +732,10 @@
     var current = U.normalizeColor(p.color) || '';
     var hex = h('input', { type: 'text', placeholder: '#rrggbb', maxlength: '7', autocomplete: 'off', autocapitalize: 'off', spellcheck: 'false', 'aria-label': 'Colour as #rrggbb' });
     hex.value = current;
+    // The native picker shows the colour in the hex box, or the slug's hue as a hex under "None"; that hue is never
+    // saved: only the hex box is read by get().
+    var picker = h('input', { type: 'color', class: 'color-picker', 'aria-label': 'Pick a colour', title: 'Pick a colour' });
+    var slugHue = U.hueHex(U.projectHue(p.slug || U.shortId(p.id)));
     var preview = h('span', { class: 'color-preview' });
     var note = h('span', { class: 'help', 'aria-live': 'polite' });
     var swatches = [{ name: 'None', color: '' }].concat(U.PROJECT_COLORS).map(function (c) {
@@ -746,17 +750,21 @@
       var c = U.normalizeColor(hex.value);
       swatches.forEach(function (s) { s.node.setAttribute('aria-pressed', String(s.color === c)); });
       hex.setAttribute('aria-invalid', String(c === null));
+      if (c !== null) picker.value = c || slugHue;
       U.clear(preview).appendChild(UI.projectDot({ id: p.id, slug: p.slug, color: c || '' }));
       note.textContent = c === null ? 'A colour is # and six hex digits, such as #2563eb.' : c === '' ? 'None: the project is drawn in the hue of its slug.' : '';
     }
     hex.addEventListener('input', sync);
+    function picked() { hex.value = picker.value.toLowerCase(); sync(); }
+    picker.addEventListener('input', picked);
+    picker.addEventListener('change', function () { picked(); hex.dispatchEvent(new Event('input', { bubbles: true })); });
     sync();
     return {
       name: 'color', label: 'Colour', type: 'custom', value: current,
       node: h('div', { class: 'color-field' },
         h('div', { class: 'swatches', role: 'group', 'aria-label': 'Colours' }, swatches.map(function (s) { return s.node; })),
-        h('div', { class: 'color-custom' }, preview, hex), note,
-        h('span', { class: 'help', text: 'The project’s dot, and a stripe along its sessions. Pick one, or type your own.' })),
+        h('div', { class: 'color-custom' }, preview, picker, hex), note,
+        h('span', { class: 'help', text: 'The project’s dot, and a stripe along its sessions. Pick one, choose any colour with the picker, or type a #rrggbb.' })),
       get: function () { var c = U.normalizeColor(hex.value); return c === null ? hex.value : c; },
     };
   }

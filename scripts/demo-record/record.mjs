@@ -22,7 +22,7 @@ const repo = path.resolve(here, '..', '..');
 
 function parseArgs(argv) {
   const opts = {
-    out: path.join(os.homedir(), 'development', 'lab-console-workspace', 'codeatc-website', 'public', 'media', 'demo'),
+    out: path.join(os.homedir(), 'development', 'codeatc-workspace', 'codeatc-website', 'public', 'media', 'demo'),
     bin: path.join(repo, 'bin', 'atc-tower'),
     demoDir: path.join(os.tmpdir(), 'atc-demo-record'),
     listen: '127.0.0.1:18741',
@@ -145,6 +145,9 @@ const SIZES = {
   desktop: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1, suffix: 'desk', device: 'desk' },
   retina: { viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, suffix: 'desk-2x', device: 'desk' },
   phone: { viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, suffix: 'phone', device: 'phone' },
+  // A phone on its side: the radar's frame is 500 px or less on its side, so it is immersive. Only the scenes that name
+  // it (sizes, or a clip's size) are taken at it, under the phone's suffix.
+  side: { viewport: { width: 844, height: 390 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, suffix: 'phone', device: 'phone' },
 };
 
 async function signedInState(browser, info) {
@@ -205,10 +208,11 @@ async function waitFor(what, check, timeoutMs = 120_000) {
 // for its seconds, with a poster frame taken at its pick moment.
 
 const SCREENSHOTS = [
-  { name: 'runway', wait: false, title: 'A full runway', caption: "The radar shows two workers occupying kepler's cap of two.",
+  // kepler's cap of two is full early in a run; the still shows the runways whatever its count is by then.
+  { name: 'runway', wait: false, title: 'Runways', caption: "Each machine's arc on the rim shows its workers against its cap, whatever the filters show; kepler's cap is two.",
     go: async (p) => {
       await sessionsAs(p, 'radar');
-      await p.locator('.radar-sectors li').filter({ hasText: 'kepler: 2/2 workers' }).waitFor({ state: 'attached' });
+      await p.locator('.radar-sectors li').filter({ hasText: /^kepler: \d+\/2 workers/ }).waitFor({ state: 'attached' });
       await p.locator('.radar-scope').evaluate(el => window.scrollTo(0, el.getBoundingClientRect().top + window.scrollY - 116));
     } },
   { name: 'launch-queue', wait: false, title: 'A queued launch', caption: 'The docs switcher waits for capacity while Quill is paused.',
@@ -250,30 +254,42 @@ const SCREENSHOTS = [
       await p.goto('/#/sessions/' + session.lane_id);
       await p.locator('.page-head h1').filter({ hasText: session.title }).waitFor();
     } },
-  { name: 'teams', wait: false, title: 'Workers and reviewers', caption: 'A reviewer of the other provider is linked to the worker it reviews.',
+  // A coordinator lights its project: hovering its row in the panel dims every blip outside its team and draws the
+  // team's lines.
+  { name: 'team-light', wait: false, title: 'A coordinator lights its team', caption: 'Hovering the Harbor coordinator lights its workers, planner and reviewer; the rest of the fleet dims.',
     go: async (p) => {
-      await p.waitForFunction(async () => (await (await fetch('/v1/sessions')).json()).sessions.some(s => s.for_lane && s.state !== 'ended'), null, { timeout: 120000 });
       await sessionsAs(p, 'radar');
-      await p.locator('[data-display=teams]').evaluate(button => {
-        if (button.getAttribute('aria-pressed') !== 'true') button.click();
-      });
-      await p.waitForFunction(() => Number(document.querySelector('.radar-scope')?.dataset.teamLinks) > 0);
+      await lightCoordinator(p, 'harbor');
+    } },
+  { name: 'attention', wait: false, title: 'Needs attention', caption: 'The panel lists what waits for the owner: inbox answers, approvals and a session waiting for input, with its card.',
+    go: async (p) => {
+      await sessionsAs(p, 'radar');
+      await pickWaiting(p);
     } },
   { name: 'radio', wait: false, title: 'Radio traffic', caption: 'Messages between the coordinator, workers and reviewer appear live on the radar.',
     go: (p) => sessionsAs(p, 'radar'),
     ready: (p) => p.locator('[data-radio]').first().waitFor({ state: 'attached', timeout: 120000 }) },
   { name: 'sessions', title: 'Every session, live', caption: 'Twenty-odd Claude Code and Codex sessions across six machines, each with its state, project, branch and context use.', go: (p) => sessionsAs(p, 'list') },
-  { name: 'radar', title: 'The radar', caption: 'Every session on a radar: a sector per machine, and closer to the centre as its work gets done.', go: (p) => sessionsAs(p, 'radar'), wait: 3000 },
+  { name: 'radar', title: 'The radar command center', caption: 'Every session on one scope: a sector per machine, closer to the centre as its work gets done, the counts by state in the bar, and a panel with what needs you.', go: (p) => sessionsAs(p, 'radar'), wait: 3000, ready: waitingShown },
+  { name: 'radar-side', sizes: ['side'], title: 'The radar on a phone on its side', caption: 'Turned on its side, a phone gives the radar the whole screen, with the bar along its edge.', go: (p) => sessionsAs(p, 'radar'), wait: 3000, ready: waitingShown },
   { name: 'machines', title: 'The fleet', caption: 'Six machines, Linux and macOS, with their health, load, memory, worker caps and the sessions on each.', go: (p) => p.goto('/#/machines') },
   { name: 'machine', title: 'One machine', caption: 'A machine page: its health, tools, capacity, the last day of CPU, load and memory, and what ran there.', go: (p, f) => p.goto('/#/machines/' + f.orion.id) },
   { name: 'machine-health', title: 'Machine health', caption: 'A machine at a warning: CPU, load, memory, swap, pressure and disks now, and the last day of each.', go: (p, f) => p.goto('/#/machines/' + f.vega.id) },
   { name: 'project', title: 'A project and its coordinator', caption: 'Harbor: its coordinator, repositories, folders, roles and the sessions working on it.', go: (p, f) => p.goto('/#/projects/' + f.harbor.id) },
-  { name: 'work', title: 'The Work board', caption: 'The tracker read live from the checkout: Beads issues by state, with the sessions on each.', go: (p, f) => workAs(p, f, 'board') },
+  { name: 'work', title: 'Work in columns', caption: 'The tracker read live from the checkout, in columns by state, with its filters and the sessions on each item.', go: (p, f) => workAs(p, f, 'board') },
   { name: 'work-radar', title: 'The work radar', caption: 'Every item of the tracker on a radar: from the backlog at the edge to done at the centre, with the sessions on each.', go: (p, f) => workAs(p, f, 'radar'), wait: 3000 },
   { name: 'files', title: 'The file browser', caption: 'Read-only browsing of a project\'s checkouts, worktrees and folders on any machine.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await p.click('button[data-tab=files]'); await quiet(p, 2500); await scrollTo(p, '.ptab-panel'); } },
   { name: 'stats', title: 'Stats', caption: 'Thirty days of tokens, cost estimates, launches and outcomes for one project.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollToTop(p, '.stats-panel'); } },
   { name: 'roles', title: 'Roles', caption: 'Planners and reviewers beside the coordinator and workers, each with its own brief and provider.', go: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); } },
-  { name: 'inbox', title: 'The inbox', caption: 'Messages from coordinators and workers, threaded, with the questions that wait for an answer.', go: (p) => p.goto('/#/inbox') },
+  { name: 'inbox', title: 'The inbox', caption: 'Messages from coordinators and workers, threaded, with the questions that wait for an answer; its unread count shows on its tab.', go: (p) => p.goto('/#/inbox') },
+  { name: 'project-colour', wait: false, title: 'A project\'s colour', caption: 'Project settings: pick a colour from the palette or type your own; the project\'s dot and its sessions\' stripe follow it.',
+    go: async (p, f) => {
+      await p.goto('/#/projects/' + f.harbor.id + '/settings?section=general');
+      await p.locator('.color-field').first().waitFor();
+      await quiet(p, 800);
+      // The General section from its heading, with the palette, the preview and the field for a colour of one's own.
+      await scrollToTop(p, 'section:has(.color-field), .color-field');
+    } },
   { name: 'approvals', title: 'Approvals', caption: 'A worker\'s question, escalated by its coordinator, with an HTML table attached; and a launch that waits for clearance.', go: (p) => p.goto('/#/approvals') },
   { name: 'usage', title: 'Usage', caption: 'Tokens and API-equivalent cost by machine, project and provider, with each provider\'s subscription windows.', go: (p) => p.goto('/#/usage') },
   { name: 'schedules', title: 'Schedules', caption: 'Prompts, launches and coordinator runs the console starts on a schedule.', go: (p) => p.goto('/#/schedules') },
@@ -284,17 +300,25 @@ const SCREENSHOTS = [
 const CLIPS = [
   { name: 'fleet-overview', seconds: 16, title: 'Fleet overview', caption: 'The machines page with each machine\'s health, then one machine: CPU, load, memory and what runs there.',
     run: async (p, f) => { await p.goto('/#/machines'); await quiet(p); await p.waitForTimeout(5000); await p.goto('/#/machines/' + f.orion.id); await quiet(p); await slowScroll(p, 900, 6000); } },
-  { name: 'live-sessions', seconds: 20, featured: true, title: 'Live sessions', caption: 'States, context and activity change as the agents work, with no refresh.',
+  { name: 'live-sessions', seconds: 20, title: 'Live sessions', caption: 'States, context and activity change as the agents work, with no refresh.',
     run: async (p) => { await sessionsAs(p, 'list'); await quiet(p); await p.waitForTimeout(8000); await slowScroll(p, 700, 6000); } },
-  // The radar opens on the scope, then steps through a few sessions with the keyboard, each with its card.
-  { name: 'radar', seconds: 18, title: 'The radar', caption: 'Sessions come in from the edge as their work gets done; waiting ones hold in amber. Each machine has a sector.',
+  // The command center: the scope with its panel; the Harbor coordinator lights its team, a waiting session is picked
+  // from Needs attention, the bar spotlights the working ones, then the keyboard steps through a few blips.
+  { name: 'radar', seconds: 26, featured: true, title: 'The radar command center', caption: 'A coordinator lights its team, a waiting session is picked from Needs attention, and the bar spotlights the working ones.',
     prepare: async (p) => { await sessionsAs(p, 'radar'); await quiet(p, 1500); await scrollTo(p, '.radar-scope'); },
     run: async (p) => {
+      await p.waitForTimeout(3500);
+      await lightCoordinator(p, 'harbor');
       await p.waitForTimeout(4000);
+      await p.mouse.move(5, 5);
+      await p.waitForTimeout(1000);
+      await pickWaiting(p);
+      await p.waitForTimeout(4500);
+      const working = p.locator('.radar-hud-item[data-tone=ok]').first();
+      if (await working.count()) { await working.click(); await p.waitForTimeout(3500); await working.click(); }
       await p.focus('.radar-scope');
-      for (let i = 0; i < 4; i++) { await p.keyboard.press('ArrowRight'); await p.waitForTimeout(2600); }
+      for (let i = 0; i < 3; i++) { await p.keyboard.press('ArrowRight'); await p.waitForTimeout(1800); }
       await p.keyboard.press('Escape');
-      await p.waitForTimeout(2500);
     } },
   { name: 'coordinator-launch', seconds: 30, poster: 24, restart: true, featured: true, title: 'A coordinator launches workers', caption: 'The Harbor coordinator reads the ready work, checks the fleet and launches two workers on two machines.',
     run: async (p, f) => { await p.goto('/#/sessions/' + f.harborCoordinator + '/pane'); await quiet(p, 500); await p.waitForTimeout(24000); } },
@@ -303,6 +327,14 @@ const CLIPS = [
   { name: 'work-board', seconds: 14, poster: 4, title: 'The Work board', caption: 'Beads issues by state, ready and blocked, with the sessions working on each.',
     prepare: (p, f) => workAs(p, f, 'board'),
     run: async (p) => { await p.waitForTimeout(3000); await slowScroll(p, 500, 5000); await p.waitForTimeout(4000); } },
+  { name: 'work-radar', seconds: 14, title: 'The work radar', caption: 'Every item of the tracker on a radar, from the backlog at the edge to done at the centre, with the sessions on each.',
+    prepare: (p, f) => workAs(p, f, 'radar'),
+    run: async (p) => {
+      await p.waitForTimeout(3500);
+      await p.focus('.radar-scope').catch(() => {});
+      for (let i = 0; i < 3; i++) { await p.keyboard.press('ArrowRight'); await p.waitForTimeout(2500); }
+      await p.keyboard.press('Escape');
+    } },
   { name: 'roles', seconds: 12, title: 'Roles', caption: 'A standing planner and an on-demand reviewer of the other provider.',
     prepare: async (p, f) => { await p.goto('/#/projects/' + f.harbor.id); await quiet(p, 800); await scrollTo(p, 'section:has(h2:text-is("Roles"))'); },
     run: async (p) => { await p.waitForTimeout(11000); } },
@@ -344,6 +376,8 @@ const CLIPS = [
 const PHONE_CLIPS = [
   { name: 'phone-sessions', seconds: 12, title: 'Sessions on a phone', caption: 'The same console at phone size: every session and what it is doing.',
     run: async (p) => { await sessionsAs(p, 'list'); await quiet(p); await slowScroll(p, 1200, 8000); } },
+  { name: 'phone-radar-side', size: 'side', seconds: 15, title: 'The radar on a phone on its side', caption: 'A phone on its side gives the radar the whole screen: the scope, the bar along its edge and the live traffic.',
+    run: async (p) => { await sessionsAs(p, 'radar'); await quiet(p, 1500); await p.waitForTimeout(12000); } },
   { name: 'phone-terminal', seconds: 15, title: 'A terminal on a phone', caption: 'An agent\'s terminal, attached from a phone.',
     run: async (p, f) => { await p.goto('/terminal?lane=' + (f.codexWorker || f.harborCoordinator)); await p.waitForTimeout(13000); } },
 ];
@@ -368,6 +402,38 @@ async function sessionsAs(page, view) {
   await page.goto('/#/machines');
   await page.evaluate((v) => localStorage.setItem('lab-ui-sessions-view', JSON.stringify({ view: v })), view);
   await page.goto('/#/');
+}
+
+// lightCoordinator hovers a project's coordinator in the radar's panel, which lights its team, and waits for the light.
+async function lightCoordinator(page, slug) {
+  const row = page.locator('.radar-item', { hasText: slug + '-coordinator' }).first();
+  await row.waitFor({ timeout: 60000 });
+  await row.scrollIntoViewIfNeeded();
+  await row.hover();
+  await page.waitForFunction(() => Number(document.querySelector('.radar-scope')?.dataset.teamLight) > 0);
+}
+
+// waitingShown waits until the radar's Needs attention lists a session that waits, so a still of the command center
+// shows one.
+async function waitingShown(page) {
+  await page.locator('.radar-attention-item:not(.radar-attention-owner)').first().waitFor({ timeout: 120000 });
+  await page.waitForTimeout(800);
+}
+
+// pickWaiting picks the first session of the panel's Needs attention, and brings the panel back to the top, where its
+// card shows above the list.
+async function pickWaiting(page) {
+  const item = page.locator('.radar-attention-item:not(.radar-attention-owner)').first();
+  await item.waitFor({ timeout: 120000 });
+  await item.click();
+  const card = page.locator('.radar-card').first();
+  await card.waitFor();
+  await page.waitForTimeout(800);
+  // The panel's scroller (its body, or the panel on a phone's page) goes back to its top, where the card is.
+  await card.evaluate((el) => {
+    for (let e = el.parentElement; e && e !== document.body; e = e.parentElement) if (e.scrollTop > 0) e.scrollTop = 0;
+  });
+  await page.waitForTimeout(600);
 }
 
 async function scrollTo(page, selector) {
@@ -414,14 +480,16 @@ function still(png, withFfmpeg) {
 
 async function shoot(browser, state, info, scenes, scheme, opts, index, withFfmpeg) {
   const dir = opts.out;
-  for (const sizeName of ['desktop', 'retina', 'phone']) {
+  for (const sizeName of ['desktop', 'retina', 'phone', 'side']) {
     const size = SIZES[sizeName];
+    const sized = scenes.filter((scene) => (scene.sizes || ['desktop', 'retina', 'phone']).includes(sizeName));
+    if (!sized.some((scene) => !opts.only || opts.only.has(scene.name))) continue;
     const ctx = await browser.newContext({ ...size, baseURL: info.url, storageState: state, colorScheme: scheme });
     const page = await ctx.newPage();
     await page.goto('/#/');
     await quiet(page, 500);
     const f = await facts(page);
-    for (const scene of scenes) {
+    for (const scene of sized) {
       if (opts.only && !opts.only.has(scene.name)) continue;
       try {
         await scene.go(page, f);
@@ -448,9 +516,9 @@ async function shoot(browser, state, info, scenes, scheme, opts, index, withFfmp
 async function record(browser, state, info, scenes, sizeName, scheme, opts, index, withFfmpeg) {
   const dir = opts.out;
   const raw = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-record-'));
-  const size = SIZES[sizeName];
   for (const scene of scenes) {
     if (opts.only && !opts.only.has(scene.name)) continue;
+    const size = SIZES[scene.size || sizeName];
     try {
       if (scene.restart) {
         await director(info, 'POST', '/story/restart');

@@ -497,6 +497,17 @@ var messageNotices = map[string]string{
 	"worker_dialog":     "A worker waits on a dialog before its first prompt",
 }
 
+// AboutInbox reports whether the job's source is a message of the owner's inbox: a message, or a notice whose source
+// is the console's inbox message. Requests, approvals and the event notices (a failed session, an expired launch) stay
+// active whatever the inbox's read state.
+func (j NotificationJob) AboutInbox() bool {
+	if j.Kind == "message" {
+		return true
+	}
+	_, ok := messageNotices[j.Transition]
+	return j.Kind == "notice" && ok
+}
+
 // OperationalNotification puts only explicitly selected system notices in the project alert stream.
 func (q *Queries) OperationalNotification(ctx context.Context, project, source, transition string) error {
 	return q.enqueueNotification(ctx, "notice", source, transition, project)

@@ -155,11 +155,13 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true,
   });
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
-  assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'no Teams toggle: a coordinator lights its team');
+  assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'the old Teams toggle carries no choice');
+  assert.strictEqual(R.displayPrefs({ team: false }, false).team, false, 'Light a coordinator\'s project off is remembered');
+  assert.strictEqual(R.displayPrefs({ teams: false }, false).team, true, 'the old Teams toggle does not turn the light off');
   // Items and the key are open until the owner closes them: the old keys, which every save wrote, carry no choice.
   const old = R.displayPrefs({ items: false, legend: false }, false);
   assert.strictEqual(old.itemsClosed, false);
@@ -612,6 +614,33 @@ test('a spotlight keeps lit the blips in its state, a team light those in the te
   assert.strictEqual(R.spotlit(waiting, 'ok', new Set(['b'])), false, 'in the team but not in the state');
 });
 
+test('a coordinator lights its project, its linked team, and their satellites and nested sessions', () => {
+  const coord = { coordinator: true }, role = { role: 'planner' }, worker = { role: 'worker' };
+  const blips = [
+    { id: 'c1', roleInfo: coord, project: 'alpha' },
+    // A planner whose for_lane names the coordinator's old lane, and a worker the owner launched: no link, same project.
+    { id: 'planner', roleInfo: role, project: 'alpha', team: ['old-c1'] },
+    { id: 'owned', roleInfo: worker, project: 'alpha', team: [] },
+    // A worker it launched in another project, its satellite and a session nested under that satellite.
+    { id: 'linked', roleInfo: worker, project: 'beta', team: ['c1'] },
+    { id: 'sat', roleInfo: worker, satellite: true, parent: 'linked', project: 'beta' },
+    { id: 'deep', roleInfo: worker, satellite: true, parent: 'sat', project: '' },
+    // Another project's coordinator and worker.
+    { id: 'c2', roleInfo: coord, project: 'beta' },
+    { id: 'other', roleInfo: worker, project: 'beta', team: ['c2'] },
+    { id: 'lone', roleInfo: coord, project: 'gamma' },
+    { id: 'noproject', roleInfo: coord, project: '' },
+    { id: 'stray', roleInfo: worker, project: '', team: [] },
+  ];
+  const ids = (set) => set && [...set].sort();
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'c1')), ['c1', 'deep', 'linked', 'owned', 'planner', 'sat']);
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'c2')), ['c2', 'deep', 'linked', 'other', 'sat'], 'its project takes in the other coordinator\'s worker there');
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'lone')), ['lone'], 'a lone coordinator still lights itself');
+  assert.deepStrictEqual(ids(R.lightSet(blips, 'noproject')), ['noproject'], 'no project: only its links, not every session without one');
+  assert.strictEqual(R.lightSet(blips, 'linked'), null, 'a worker lights nothing');
+  assert.strictEqual(R.lightSet(blips, 'missing'), null);
+});
+
 test('the circle is half the square less 26 px, or 20 px under 420 px, and no control bounds it', () => {
   assert.strictEqual(R.rimOf(800), 374);
   assert.strictEqual(R.rimOf(420), 184);
@@ -954,4 +983,79 @@ test("the inbox's and the approvals' counts are the owner's rows", () => {
 test('the attention control names the rows of Needs attention', () => {
   assert.strictEqual(R.attentionLabel(1), '1 needs your attention');
   assert.strictEqual(R.attentionLabel(3), '3 need your attention');
+  assert.strictEqual(R.attentionLabel(0), 'Nothing needs your attention');
+});
+
+test('the attention control is dim at 0, plain while a row shows and amber while rows wait off screen', () => {
+  assert.strictEqual(R.attentionState(0, false), 'none');
+  assert.strictEqual(R.attentionState(0, true), 'none');
+  assert.strictEqual(R.attentionState(2, true), 'shown');
+  assert.strictEqual(R.attentionState(2, false), 'waiting');
+});
+
+// oldLightSet is lightSet as X70 first wrote it (quadratic on a reverse-ordered chain), kept to check the linear one.
+function oldLightSet(blips, id) {
+  const b = blips.find((o) => o.id === id);
+  if (!b || R.blipKind(b) !== 'station') return null;
+  const set = new Set([id]);
+  blips.forEach((o) => { if ((b.project && o.project === b.project) || (o.team || []).indexOf(id) >= 0) set.add(o.id); });
+  for (let grew = true; grew;) {
+    grew = false;
+    blips.forEach((o) => { if (o.parent && !set.has(o.id) && set.has(o.parent)) { set.add(o.id); grew = true; } });
+  }
+  return set;
+}
+
+test('the linear light lights what the first one did, on the fixture and on random teams', () => {
+  const coord = { coordinator: true }, worker = { role: 'worker' };
+  const ids = (set) => set && [...set].sort();
+  const fixture = [
+    { id: 'c1', roleInfo: coord, project: 'alpha' },
+    { id: 'planner', roleInfo: { role: 'planner' }, project: 'alpha', team: ['old-c1'] },
+    { id: 'owned', roleInfo: worker, project: 'alpha', team: [] },
+    { id: 'linked', roleInfo: worker, project: 'beta', team: ['c1'] },
+    { id: 'sat', roleInfo: worker, satellite: true, parent: 'linked', project: 'beta' },
+    { id: 'deep', roleInfo: worker, satellite: true, parent: 'sat', project: '' },
+    { id: 'c2', roleInfo: coord, project: 'beta' },
+    { id: 'other', roleInfo: worker, project: 'beta', team: ['c2'] },
+    { id: 'lone', roleInfo: coord, project: 'gamma' },
+    { id: 'noproject', roleInfo: coord, project: '' },
+    { id: 'stray', roleInfo: worker, project: '', team: [] },
+  ];
+  // A seeded generator, so that a failure repeats.
+  let seed = 7;
+  const rand = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const lists = [fixture];
+  for (let k = 0; k < 50; k++) {
+    const list = [];
+    for (let i = 0; i < 40; i++) {
+      const id = 'b' + i, kind = rand(4);
+      list.push({ id, roleInfo: kind === 0 ? coord : worker, project: ['', 'alpha', 'beta'][rand(3)],
+        team: rand(2) ? ['b' + rand(40)] : [], parent: kind === 3 ? 'b' + rand(40) : undefined, satellite: kind === 3 });
+    }
+    lists.push(list);
+  }
+  lists.forEach((list) => {
+    const index = R.lightIndex(list);
+    list.concat([{ id: 'missing' }]).forEach((b) => {
+      assert.deepStrictEqual(ids(R.lightSet(list, b.id)), ids(oldLightSet(list, b.id)), b.id);
+      assert.deepStrictEqual(ids(R.lightSet(list, b.id, index)), ids(oldLightSet(list, b.id)), b.id + ' with an index');
+    });
+  });
+});
+
+test('a coordinator lights a reverse-ordered chain of 1,000 nested sessions in linear work', () => {
+  // The coordinator comes last and each session's parent comes after it, so the first light admitted one a pass.
+  // Each blip counts the fields read from it, a measure of the work that no load on the machine changes.
+  let reads = 0;
+  const count = (o) => new Proxy(o, { get(t, k) { reads++; return t[k]; } });
+  const n = 1000, blips = [];
+  for (let i = n - 1; i >= 1; i--) blips.push(count({ id: 's' + i, roleInfo: { role: 'worker' }, satellite: true, parent: i === 1 ? 'c' : 's' + (i - 1), project: '' }));
+  blips.push(count({ id: 'c', roleInfo: { coordinator: true }, project: 'alpha' }));
+  const set = R.lightSet(blips, 'c');
+  assert.strictEqual(set.size, n);
+  assert.ok(reads < 20 * n, reads + ' reads for ' + n + ' blips');
+  reads = 0;
+  oldLightSet(blips, 'c');
+  assert.ok(reads > 100 * n, 'the first light read ' + reads + ': the bound would catch it');
 });

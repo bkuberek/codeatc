@@ -272,6 +272,37 @@
   // of IDs, or null): only when it is in both.
   function spotlit(b, spot, focus) { return (!focus || focus.has(b.id)) && (!spot || b.tone === spot); }
 
+  // lightSet is what a coordinator (a station) lights, as a Set of blip IDs: itself, every blip of its project (blip.project),
+  // the blips linked to it (blip.team), and the satellites and nested sessions of all of them (blip.parent), however deep.
+  // The project decides as well as the links, because a link goes stale when a coordinator restarts after its roles or
+  // workers launched. Null when id is not a station's; a coordinator with nothing else to light still lights itself.
+  // index is lightIndex(blips), built once per list of blips; without it lightSet builds its own. The work is linear in
+  // the blips: the seeds come from the indexes and each lit blip's children are visited once.
+  function lightSet(blips, id, index) {
+    var ix = index || lightIndex(blips), b = ix.byId[id];
+    if (!b || blipKind(b) !== 'station') return null;
+    var set = new Set([id]), queue = [id];
+    function light(o) { if (!set.has(o.id)) { set.add(o.id); queue.push(o.id); } }
+    if (b.project) (ix.byProject[b.project] || []).forEach(light);
+    (ix.byLink[id] || []).forEach(light);
+    for (var i = 0; i < queue.length; i++) (ix.children[queue[i]] || []).forEach(light);
+    return set;
+  }
+
+  // lightIndex indexes blips for lightSet: each by its ID (the first of an ID), by its project, by each coordinator it
+  // links to (blip.team), and under its parent.
+  function lightIndex(blips) {
+    var ix = { byId: Object.create(null), byProject: Object.create(null), byLink: Object.create(null), children: Object.create(null) };
+    function push(map, key, o) { (map[key] || (map[key] = [])).push(o); }
+    blips.forEach(function (o) {
+      if (!(o.id in ix.byId)) ix.byId[o.id] = o;
+      if (o.project) push(ix.byProject, o.project, o);
+      (o.team || []).forEach(function (t) { push(ix.byLink, t, o); });
+      if (o.parent) push(ix.children, o.parent, o);
+    });
+    return ix;
+  }
+
   // --- the stage's layout ---
   //
   // One rule lays out the frame (console-api.md, "Layout and panel"): in normal and in full-screen mode, on Sessions and
@@ -831,11 +862,13 @@
 
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip), groupWords
   // (the words a group's name counts its lost and waiting members with, {bad, warn}), states (the readout's states, each
-  // [tone, word]; READOUT.sessions by default)}. Its
+  // [tone, word]; READOUT.sessions by default), communications (the Radio control and lines), coordinators (the control
+  // Light a coordinator's project)}. Its
   // update(blips, sectorList, caption, environment) draws the blips: environment is {head ({title, sub}: the panel's head),
   // handsOff, sectorLabel}; each blip is {id, sector (a key), r (a radius, or a function of now),
   // drift, tone, roleInfo (its role, which sets its shape), shape ('square' for a Work page's owner item), satellite and
-  // parent (a nested session drawn beside its parent's blip), team (the IDs it serves), ring (a colour or ''), marks (the
+  // parent (a nested session drawn beside its parent's blip, or its parent's ID), project (the key a coordinator's light
+  // takes in), team (the IDs it serves), ring (a colour or ''), marks (the
   // providers' colours), size, label, sub, anchor (the project a coordinator's plate names on a small scope), text (what
   // a screen reader hears), card() (the node the card shows), attention (a reason, or ''), attentionRank (0 first), attentionTone
   // (the reason badge's tone), href}. setOwnerItems(rows) gives Needs attention the owner's rows, which it lists before the
@@ -849,7 +882,7 @@
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
@@ -913,7 +946,15 @@
 
   // attentionLabel is the name of the attention control: the number of rows of Needs attention.
   function attentionLabel(n) {
+    if (!n) return 'Nothing needs your attention';
     return n + (n === 1 ? ' needs' : ' need') + ' your attention';
+  }
+
+  // attentionState is the attention control's look: none when no row waits (a dim 0), shown when a row of Needs
+  // attention is on screen (the controls' own style), and waiting (amber) when rows wait off screen.
+  function attentionState(n, onScreen) {
+    if (!n) return 'none';
+    return onScreen ? 'shown' : 'waiting';
   }
 
   // ATTENTION_CAP is the most rows Needs attention lists (the owner's first, then the blips').
@@ -1025,12 +1066,14 @@
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
-    // The attention control, beside Details, says how many rows of Needs attention wait while the section is not on
-    // screen: the panel hidden, or its rows scrolled away or below the phone's tab bar. It is built once and changes its
-    // text, hidden and labels in place, so a press on it across an update still clicks. Details stays a plain toggle.
+    // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
+    // when nothing waits, the count in the controls' own style while a row is on screen, and the count in amber while
+    // the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab bar). It is
+    // built once and changes its text, class and labels in place, so a press on it across an update still clicks.
+    // Details stays a plain toggle.
     var attentionTotal = 0;
-    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true' });
-    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', hidden: true, 'aria-label': 'Needs attention', title: 'Needs attention',
+    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true', text: '0' });
+    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0),
       onclick: showAttention }, attentionCount);
     // attentionSeen holds the rows of Needs attention that are on screen: at least 90 % of the 44 px row in the viewport,
     // above the tab bar, and inside the panel's scroll box. Without IntersectionObserver the rows count as on screen
@@ -1057,13 +1100,15 @@
       rows.forEach(function (row) { if (!attentionWatched.has(row)) { attentionIO.observe(row); attentionWatched.add(row); } });
     }
     function syncDetails() {
-      var n = panelVisible && attentionOnScreen() ? 0 : attentionTotal;
-      setCount(attentionCount, n); attentionButton.hidden = !n;
-      var label = n ? attentionLabel(n) : 'Needs attention';
+      var n = attentionTotal, state = attentionState(n, panelVisible && attentionOnScreen());
+      setCount(attentionCount, n);
+      attentionButton.classList.toggle('radar-attention-none', state === 'none');
+      attentionButton.classList.toggle('radar-attention-waiting', state === 'waiting');
+      var label = attentionLabel(n);
       if (attentionButton.getAttribute('aria-label') !== label) { attentionButton.setAttribute('aria-label', label); attentionButton.title = label; }
     }
-    // showAttention opens the panel if it is hidden, brings the first row of Needs attention to the middle of its
-    // scroll boxes and the window, and moves the focus to it.
+    // showAttention opens the panel if it is hidden, brings the first row of Needs attention (or, with none, the
+    // section that says nothing waits) to the middle of its scroll boxes and the window, and moves the focus to the row.
     function showAttention() {
       if (!panelVisible) {
         forcedPanel = false;
@@ -1113,7 +1158,7 @@
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(attentionButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton); actions.appendChild(attentionButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
     // The list of a group ("A blip", Groups), beside its marker over the scope.
@@ -1147,6 +1192,7 @@
     }
     var displayEntries = [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']];
     if (opts.communications) displayEntries.push(['radio', 'Radio']);
+    if (opts.coordinators) displayEntries.push(['team', 'Light a coordinator\'s project']);
     displayEntries.forEach(function (entry) {
       var key = entry[0];
       var button = h('button', { type: 'button', class: 'chip', text: entry[1], 'data-display': key, 'aria-pressed': String(display[key]), onclick: function () {
@@ -1256,7 +1302,7 @@
     // the groups ("A blip", Groups): {id, sector, r, a, size, ids (its members, satellites with their parents), blip (what
     // draws it)}, and groupOf the group of each member; gstate is where each group is drawn, as state is for the blips.
     // placements counts the times the places were worked out.
-    var places = Object.create(null), satellites = Object.create(null), arranged = {}, lightCount = -1;
+    var places = Object.create(null), satellites = Object.create(null), arranged = {}, lightKey = null;
     var groups = [], groupById = Object.create(null), groupOf = Object.create(null), gstate = Object.create(null), placements = 0;
     var itemRows = Object.create(null), selectedRow = null;
     var active = '', hover = '', pinned = false, touchMode = false;
@@ -1758,15 +1804,15 @@
       return kind === 'satellite' ? 5 : kind === 'station' ? 4 : kind === 'hex' ? 3 : b.tone === 'ended' || b.tone === 'done' ? 0 : 2;
     }
 
-    // focusSet is the team of the blip under the pointer or pinned, when it is a coordinator: the coordinator, its
-    // workers, the roles that serve it, and their satellites. Null otherwise, or when it has no team shown.
+    // focusSet is what the blip under the pointer or pinned lights, when it is a coordinator and the light is on: its
+    // project, its team and their satellites (lightSet). Null otherwise. The draw asks every frame, so the answer is kept
+    // until the blips, the coordinator or the toggle change, and the index until the blips do.
+    var lightCache = { blips: null, index: null, id: null, set: null };
     function focusSet(id) {
-      var b = byId[id];
-      if (!b || blipKind(b) !== 'station') return null;
-      var set = new Set([id]);
-      blips.forEach(function (o) { if ((o.team || []).indexOf(id) >= 0) set.add(o.id); });
-      blips.forEach(function (o) { var anchor = anchorOf(o); if (anchor && set.has(anchor.id)) set.add(o.id); });
-      return set.size > 1 ? set : null;
+      if (!display.team || !byId[id]) return null;
+      if (lightCache.blips !== blips) { lightCache.blips = blips; lightCache.index = lightIndex(blips); lightCache.id = null; }
+      if (lightCache.id !== id) { lightCache.id = id; lightCache.set = lightSet(blips, id, lightCache.index); }
+      return lightCache.set;
     }
 
     function draw(now, sweep) {
@@ -1797,9 +1843,9 @@
 
       var many = blips.length > 300;
       var lit = activeId();
-      // Hovering or pinning a coordinator lights its team: the rest dims, and only the team is named.
-      var focus = focusSet(lit), lightCountNow = focus ? focus.size - 1 : 0;
-      if (lightCountNow !== lightCount) { lightCount = lightCountNow; box.dataset.teamLight = String(lightCount); }
+      // Hovering or pinning a coordinator lights its project and team: the rest dims, and only those lit are named.
+      var focus = focusSet(lit), lightNow = focus ? lit + ' ' + (focus.size - 1) : '';
+      if (lightNow !== lightKey) { lightKey = lightNow; box.dataset.teamLit = focus ? lit : ''; box.dataset.teamLight = String(focus ? focus.size - 1 : 0); }
       drawConnections(now, lit);
       // A spotlight dims every blip in another state to 20%, and a team's light every blip outside the team; while both
       // are on, a blip stays lit only in both.
@@ -2871,11 +2917,11 @@
 
   var Radar = {
     itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
-    attentionLabel: attentionLabel, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
+    attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
-    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
+    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

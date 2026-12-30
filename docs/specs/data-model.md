@@ -225,6 +225,7 @@ The runtime settings are the owner's, not the host's: rows of `console_settings`
 | `default_coordinator_machine` | A machine ID | The only live machine when exactly one machine is live (not revoked), else none | Starting a coordinator for a project with no `coordinator_machine_id` ([coordinators.md](./coordinators.md#how-the-console-applies-this)) |
 | `new_machines_run_workers` | A boolean | `true` when `ATC_TOWER_MODE` is `local`, `false` when it is `fleet` | Registration of a new machine |
 | `memory_floor_bytes` | An integer from 0 to 1 TiB (2^40) | 4 GiB (`DefaultMemoryFloorBytes`) | The limits and the brief |
+| `unread_badge` | A boolean | `true` | The web UI's unread count in the tab's title, the favicon and the app badge ([console-api.md](./console-api.md#web-ui)), and the `unread` of a Web Push payload ([notifications.md](./notifications.md#the-unread-count-outside-the-page)). It is the owner's, so it holds on every device: the service worker cannot read a page's storage, and a push carries 0 while it is off, which clears the badge |
 
 A row always holds a valid value: the owner API checks it before the write, and the store refuses a key it does not know. Resetting a setting deletes its row, so the default applies again; `time_zone` cannot be reset. A stored machine ID that names a revoked machine counts as no row. Later specs add keys to this table: the API refuses a key it does not know, and the console ignores a stored row whose key it does not know, with one log line at start, so a key a newer release wrote does not stop an older one.
 
@@ -857,6 +858,7 @@ The console's database may share a Postgres server with other applications, so p
 | Allowed machines at registration in `local` mode | None of its own | Only when a new machine registers with `allow_workers` true: one `UPDATE projects` of the projects whose list is empty or names only revoked machines, and an event per project changed |
 | `machines.worker_cap` | None of its own: the column comes with the machine rows the limit check, `atc_hosts` and the machine views read already | Only the owner's change, one `UPDATE` and one event, and none when the value is unchanged |
 | `new_machines_run_workers` | None: registration reads the memory copy | None: registration already inserts the machine row, and only its value changes |
+| `unread_badge` | One `count(*)` of the inbox's unread messages (`CountInboxUnread`, over the partial index `messages_unread`) per Web Push attempt, just before it sends, while the setting is on; the setting itself comes from the memory copy, in the push worker and the settings answer alike | Only the owner's change |
 | `default_coordinator_machine` | One machine read when a coordinator starts without a machine of its own, which the start did already | Only the owner's change |
 | Tracker and memory columns, `brief_template` | None of their own: they come with the project row that launches, the brief and `atc_project` read already | Only the owner's edits of a project |
 | `sessions.issue_ref` | None: a rename | None: a rename |

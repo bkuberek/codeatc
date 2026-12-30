@@ -568,10 +568,10 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			}
 
 			// A shared state filter narrows the radar and changes the active-filter badge.
-			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'blocked'; s.dispatchEvent(new Event('change')); })()`)
+			eval(workFilterJS("state", "blocked"))
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === 1 && document.querySelectorAll('.radar-item').length === 1 && document.querySelector('.radar-caption').textContent.includes('1 of ') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-label') === 'Filters, 1 active'`)
 			waitFor(`document.querySelector('.radar-panel-sub').textContent === '1 of ` + fmt.Sprint(len(taskFiles)) + ` shown' && !document.querySelector('.radar-panel-sub').hidden`)
-			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			eval(workFilterJS("state"))
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)) + ` && document.querySelector('.radar-panel-sub').hidden`)
 			eval(`__browserClick(document.querySelector('.radar-full'))`)
 			waitFor(`document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=false]')`)
@@ -588,9 +588,14 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			wait(".radar-max .work-filters")
 			shot("radar-full-open")
 			// Rebuilding page content replaces the filter nodes while the lifted frame stays connected.
-			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.focus(); s.value = 'in_review'; s.dispatchEvent(new Event('change')); })()`)
-			waitFor(`document.querySelector('.radar-max .work-filters') && document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=true]') && document.activeElement.getAttribute('data-focus-key') === 'work-state' && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
-			eval(`(() => { var s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = ''; s.dispatchEvent(new Event('change')); })()`)
+			eval(`(() => { const d = document.querySelector('.work-filters [data-filter="state"]'); d.querySelector('summary').click(); const box = d.querySelector('input[value="in_review"]'); box.focus(); box.click(); })()`)
+			waitFor(`document.querySelector('.radar-max .work-filters') && document.querySelector('.radar-max .radar-toolbar-toggle[aria-expanded=true]') && document.querySelector('.radar-max .work-filters [data-filter="state"]').open && document.activeElement.getAttribute('data-focus-key') === 'work-state:in_review' && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
+			// Escape closes the checklist, not full screen.
+			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+				t.Fatal(err)
+			}
+			waitFor(`document.querySelector('.radar-max') && !document.querySelector('.work-filters [data-filter="state"]').open && document.activeElement.getAttribute('data-focus-key') === 'work-state'`)
+			eval(workFilterJS("state"))
 			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)))
 			eval(`__browserClick(document.querySelector('.radar-full'))`)
 			waitFor(`!document.querySelector('.radar-max') && document.querySelector('.work .radar-frame')`)
@@ -603,11 +608,11 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`(() => { const rows = [...document.querySelectorAll('.radar-attention > *')]; return rows.length === 2 && !document.querySelector('.radar-attention-owner') &&
 				rows.every((r) => r.matches('button.radar-attention-item') && !!r.querySelector('canvas.radar-glyph')) &&
 				rows.map((r) => r.querySelector('.radar-attention-name').textContent + ':' + r.querySelector('.radar-attention-reason').textContent).join() === 'B2-sqlite:Blocked,A6-review:In review'; })()`)
-			// The attention control names them while they are off screen (hidden with the first row on screen); Details stays "Details".
+			// The attention control names them: plain with the first row on screen, amber while they are off screen; Details stays "Details".
 			eval(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'})`)
-			waitFor(`document.querySelector('.radar-attention-toggle').hidden && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
+			waitFor(attentionControlIs("shown") + ` && document.querySelector('.radar-panel-toggle').getAttribute('aria-label') === 'Details'`)
 			eval(`window.__details = document.querySelector('.radar-panel-toggle'), window.__attn = document.querySelector('.radar-attention-toggle'), __browserClick(window.__details)`)
-			waitFor(`document.querySelector('.radar-panel').hidden && !window.__attn.hidden && window.__attn.textContent === '2' && window.__attn.getAttribute('aria-label') === '2 need your attention' && window.__attn.title === '2 need your attention' && document.querySelector('.radar-attention-toggle') === window.__attn && window.__details.getAttribute('aria-label') === 'Details'`)
+			waitFor(`document.querySelector('.radar-panel').hidden && ` + attentionControlIs("waiting") + ` && window.__attn.textContent === '2' && window.__attn.getAttribute('aria-label') === '2 need your attention' && window.__attn.title === '2 need your attention' && document.querySelector('.radar-attention-toggle') === window.__attn && window.__details.getAttribute('aria-label') === 'Details'`)
 			// A hidden panel takes no room in any layout: no display, no height, and a Below frame holds only the bar and the square.
 			waitFor(`(() => { const p = document.querySelector('.radar-panel'), f = document.querySelector('.work .radar-frame'), s = f.querySelector('.radar-stage');
 				if (!p.hidden || getComputedStyle(p).display !== 'none' || p.getBoundingClientRect().height !== 0) return false;
@@ -615,7 +620,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`__browserClick(window.__details)`)
 			waitFor(`!document.querySelector('.radar-panel').hidden && getComputedStyle(document.querySelector('.radar-panel')).display !== 'none' && window.__details.getAttribute('aria-label') === 'Details'`)
 			eval(`document.querySelector('.radar-attention > .radar-attention-item').scrollIntoView({block: 'center'})`)
-			waitFor(`window.__attn.hidden`)
+			waitFor(attentionControlIs("shown"))
 			if got, err := chromedp.Run(ctx, evaluate[bool](`(() => { var b = document.querySelector('.radar-attention-item'); if (!b) return false; __browserClick(b); const o = document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') || 'none'); return !!o && o.textContent.startsWith('B2-sqlite') && !document.querySelector('.radar-card').classList.contains('hidden') && b.getAttribute('aria-pressed') === 'true'; })()`)); err != nil || !got {
 				t.Errorf("attention selection = %v, %v", got, err)
 			}
@@ -628,6 +633,19 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
+			// Nothing waits under a filter that shows only done items: the control is a dim 0 named "Nothing needs your attention", and
+			// with the panel hidden a press opens it on Needs attention, which says so.
+			eval(workFilterJS("state", "done"))
+			waitFor(`document.querySelector('.radar-attention-empty') && document.querySelector('.radar-attention-toggle') === window.__attn && ` + attentionControlIs("none") + ` && window.__attn.getAttribute('aria-label') === 'Nothing needs your attention'`)
+			eval(`__browserClick(window.__details)`)
+			waitFor(`document.querySelector('.radar-panel').hidden && ` + attentionControlIs("none"))
+			eval(`__browserClick(window.__attn)`)
+			waitFor(`(() => { const p = document.querySelector('.radar-panel'), n = document.querySelector('.radar-needs').getBoundingClientRect(), e = document.querySelector('.radar-attention-empty');
+				return !p.hidden && getComputedStyle(p).display !== 'none' && window.__details.getAttribute('aria-expanded') === 'true' && e.textContent === 'Nothing needs attention.' &&
+					n.height > 0 && n.top < innerHeight && n.bottom > 0; })() && ` + attentionControlIs("none"))
+			eval(workFilterJS("state"))
+			waitFor(`document.querySelectorAll('.radar-scope [role=option]').length === ` + fmt.Sprint(len(taskFiles)) + ` && document.querySelectorAll('.radar-attention > .radar-attention-item').length === 2`)
+			eval(`document.querySelector('.radar-panel').scrollTop = 0, scrollTo(0, 0)`)
 			eval(`document.querySelector('.work .radar-scope').focus()`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
 				t.Fatal(err)
