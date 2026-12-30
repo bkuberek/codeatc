@@ -56,7 +56,7 @@ func TestARadarPressSurvivesARedraw(t *testing.T) {
 			// The blocked item's row in Needs attention, across a change of the state filter that leaves it listed: it is first before and after, so
 			// neither replaced nor moved, and the click selects its blip.
 			`.radar-attention-item[data-blip="B2-sqlite"]`,
-			`(() => { const s = document.querySelector('.work-filters [aria-label="Any state"]'); s.value = 'blocked'; s.dispatchEvent(new Event('change', {bubbles: true})); return ''; })()`},
+			workFilterJS("state", "blocked")},
 		{"sessions", w.base + "/#/", `[data-view=radar]`,
 			`(() => { const c = [...document.querySelectorAll('.filter-row .toggle input')].find((i) => i.parentNode.textContent.includes('nested')); c.checked = true; c.dispatchEvent(new Event('change', {bubbles: true})); return ''; })()`,
 			`[...document.querySelectorAll('.filter-row .toggle input')].find((i) => i.parentNode.textContent.includes('nested')).checked`,
@@ -88,7 +88,7 @@ func TestARadarPressSurvivesARedraw(t *testing.T) {
 					p.read(`window.__row = document.querySelector('` + page.attention + `'), window.__first = window.__row === document.querySelector('.radar-attention').firstElementChild, ''`)
 					if page.name == "work" {
 						p.pressAcross(page.attention, page.attentionRedraw)
-						p.waitFor(`document.querySelector('.work-filters [aria-label="Any state"]').value === 'blocked' && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
+						p.waitFor(workFilterIsJS("state", "blocked") + ` && document.querySelectorAll('.radar-scope [role=option]').length === 1`)
 						p.waitFor(`(() => { const row = document.querySelector('` + page.attention + `'), o = document.getElementById(document.querySelector('.radar-scope').getAttribute('aria-activedescendant') || 'none');
 							return row === window.__row && window.__first && row === document.querySelector('.radar-attention').firstElementChild && !!o && o.textContent.startsWith('B2-sqlite') && row.getAttribute('aria-pressed') === 'true'; })()`)
 					} else {

@@ -56,30 +56,76 @@
     return text ? text.replace('{machine}', machine || 'the tracker machine') : '';
   }
 
-  function defaultPrefs() { return { mode: '', text: '', state: '', label: '', assignee: '', lane: '', session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
+  // MULTI are the filters that take several values: an item passes one when it has any of its values.
+  var MULTI = ['lane', 'state', 'label', 'assignee'];
 
-  // loadPrefs reads the filters and the mode from localStorage; anything unreadable is the default.
+  function defaultPrefs() { return { mode: '', text: '', state: [], label: [], assignee: [], lane: [], session: '', ready: false, older: false, sort: 'priority', dir: 'asc', owner: '' }; }
+
+  // chosen is a multi-value filter's values: an array of non-empty strings, from an array or an earlier version's single
+  // value ('' is no choice); anything else is no choice.
+  function chosen(v) {
+    if (typeof v === 'string') return v ? [v] : [];
+    if (!Array.isArray(v)) return [];
+    var seen = Object.create(null);
+    return v.filter(function (x) { if (typeof x !== 'string' || !x || seen[x]) return false; seen[x] = true; return true; });
+  }
+
+  // loadPrefs reads the filters and the mode from localStorage; anything unreadable is the default. A multi-value
+  // filter saved as a single value reads as a one-value array.
   function loadPrefs(storage) {
     var p = defaultPrefs();
     try {
       var saved = JSON.parse((storage && storage.getItem(PREFS_KEY)) || '{}');
-      Object.keys(p).forEach(function (k) { if (saved[k] !== undefined && typeof saved[k] === typeof p[k]) p[k] = saved[k]; });
+      if (!saved || typeof saved !== 'object') saved = {};
+      Object.keys(p).forEach(function (k) {
+        if (MULTI.indexOf(k) >= 0) { if (saved[k] !== undefined) p[k] = chosen(saved[k]); return; }
+        if (saved[k] !== undefined && typeof saved[k] === typeof p[k]) p[k] = saved[k];
+      });
     } catch (e) { /* the default */ }
     return p;
+  }
+
+  // hidesDone says whether the state filter leaves done out: Hide done is that choice, not a preference of its own.
+  function hidesDone(f) {
+    var states = chosen(f.state);
+    return states.length > 0 && states.indexOf('done') < 0;
+  }
+
+  // hideDoneStates is the state filter after Hide done is checked (on) or cleared: checking it takes done out of the
+  // choice, and no choice (or Done alone) becomes every open state (neither done nor canceled, which shows only when
+  // ticked); clearing it puts done back, and every state but canceled becomes no choice again.
+  function hideDoneStates(f, on) {
+    var states = chosen(f.state);
+    var open = STATES.map(function (x) { return x[0]; }).filter(function (x) { return !isClosed(x); });
+    if (on) {
+      var rest = states.filter(function (x) { return x !== 'done'; });
+      return rest.length ? rest : open;
+    }
+    if (states.indexOf('done') < 0) states = states.concat(['done']);
+    var shown = STATES.map(function (x) { return x[0]; }).filter(function (x) { return states.indexOf(x) >= 0; });
+    return states.indexOf('canceled') < 0 && open.every(function (x) { return states.indexOf(x) >= 0; }) ? [] : shown;
+  }
+
+  // filterCount is how many filters have a choice, the radar's Filters badge: a multi-value filter counts once, however
+  // many values it has.
+  function filterCount(f) {
+    return [(f.text || '').trim(), chosen(f.state).length, chosen(f.label).length, chosen(f.assignee).length, chosen(f.lane).length,
+      f.session, f.ready, f.older].filter(Boolean).length;
   }
 
   function savePrefs(storage, p) {
     try { if (storage) storage.setItem(PREFS_KEY, JSON.stringify(p)); } catch (e) { /* private mode */ }
   }
 
-  // matches says whether an item passes the filters.
+  // matches says whether an item passes the filters: every filter with a choice, and of a multi-value filter any value.
   function matches(item, f) {
     var text = (f.text || '').trim().toLowerCase();
     if (text && (item.id + ' ' + (item.title || '')).toLowerCase().indexOf(text) < 0) return false;
-    if (f.state && item.state !== f.state) return false;
-    if (f.label && (item.labels || []).indexOf(f.label) < 0) return false;
-    if (f.assignee && item.assignee !== f.assignee) return false;
-    if (f.lane && laneKey(item) !== f.lane) return false;
+    var states = chosen(f.state), labels = chosen(f.label), assignees = chosen(f.assignee), laneKeys = chosen(f.lane);
+    if (states.length && states.indexOf(item.state) < 0) return false;
+    if (labels.length && !(item.labels || []).some(function (l) { return labels.indexOf(l) >= 0; })) return false;
+    if (assignees.length && assignees.indexOf(item.assignee) < 0) return false;
+    if (laneKeys.length && laneKeys.indexOf(laneKey(item)) < 0) return false;
     var n = (item.sessions || []).length;
     if (f.session === 'has' && !n) return false;
     if (f.session === 'none' && n) return false;
@@ -121,7 +167,7 @@
     }).slice(0, READY_SHOWN);
   }
 
-  // columns groups items into the board's columns: Backlog to Done, Canceled only when the state filter names it, and
+  // columns groups items into the board's columns: Backlog to Done, Canceled only when the state filter includes it, and
   // Unknown only when an item is. All views share the seven-day rule and Show older preference.
   function columns(items, f, now) {
     var cols = STATES.map(function (s) { return { state: s[0], name: s[1], meaning: MEANING[s[0]], items: [], more: 0 }; });
@@ -133,7 +179,7 @@
       .sort(function (a, b) { return (b.closed_at || b.updated_at || 0) - (a.closed_at || a.updated_at || 0); });
     cols.forEach(function (c) { if (c.state !== 'done') c.items = sortItems(c.items, 'priority', 'asc'); });
     return cols.filter(function (c) {
-      if (c.state === 'canceled') return f.state === 'canceled';
+      if (c.state === 'canceled') return chosen(f.state).indexOf('canceled') >= 0;
       if (c.state === 'unknown') return c.items.length > 0;
       return true;
     });
@@ -235,8 +281,10 @@
     return name ? 'assigned:' + name : 'unassigned';
   }
 
-  // Keep the snapshot's lanes stable while filters change the rows within them.
+  // Keep the snapshot's lanes stable while filters change the rows within them. selected is the lane filter's keys (one
+  // key or an array): only those lanes show, each even when it is missing from the snapshot.
   function lanes(items, all, selected) {
+    var picked = chosen(selected);
     var groups = new Map();
     function add(key, name) {
       if (!groups.has(key)) groups.set(key, { key: key, name: name, items: [], counts: { in_progress: 0, in_review: 0, blocked: 0 } });
@@ -244,13 +292,13 @@
     }
     if (!(all || items || []).some(function(it){return !!it.project_id;})) add('unassigned', 'Unassigned');
     (all || items || []).forEach(function (it) { add(laneKey(it), it.project_name || it.project_id || (it.assignee || '').trim() || 'Unassigned'); });
-    if (selected && !groups.has(selected)) add(selected, selected.replace(/^(assigned|project):/, ''));
+    picked.forEach(function (key) { if (!groups.has(key)) add(key, key.replace(/^(assigned|project):/, '')); });
     (items || []).forEach(function (it) {
       var group = add(laneKey(it), it.project_name || it.project_id || (it.assignee || '').trim() || 'Unassigned');
       group.items.push(it);
       if (Object.prototype.hasOwnProperty.call(group.counts, it.state)) group.counts[it.state]++;
     });
-    return Array.from(groups.values()).filter(function (g) { return !selected || g.key === selected; }).sort(function (a, b) {
+    return Array.from(groups.values()).filter(function (g) { return !picked.length || picked.indexOf(g.key) >= 0; }).sort(function (a, b) {
       if (a.key === 'unassigned') return b.key === 'unassigned' ? 0 : 1;
       if (b.key === 'unassigned') return -1;
       return a.name.localeCompare(b.name, undefined, { numeric: true });
@@ -453,7 +501,7 @@
   var X = { headText: headText, omissionNotice: omissionNotice,
     isOwnerItem: isOwnerItem, unblockCounts: unblockCounts, openRequests: openRequests, ownerQueue: ownerQueue, workAttention: workAttention, blockReason: blockReason,
     unblocksText: unblocksText, laneKey: laneKey, lanes: lanes,
-    STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, matches: matches, filterItems: filterItems,
+    STATES: STATES, MEANING: MEANING, PREFS_KEY: PREFS_KEY, loadPrefs: loadPrefs, savePrefs: savePrefs, chosen: chosen, hidesDone: hidesDone, hideDoneStates: hideDoneStates, filterCount: filterCount, matches: matches, filterItems: filterItems,
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
     radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
@@ -559,9 +607,16 @@
     }
 
     function filters(items) {
-      var c = choices(items), laneItems = items.slice();
-      if (prefs.lane && prefs.lane !== 'unassigned' && !laneItems.some(function(it){return laneKey(it) === prefs.lane;})) laneItems.push(prefs.lane.indexOf('project:') === 0 ? {project_id: prefs.lane.slice(8)} : { assignee: prefs.lane.replace(/^assigned:/, '') });
-      var laneOptions = lanes([], laneItems).map(function (g) { return [g.key, g.name]; });
+      var c = choices(items);
+      // A saved lane missing from the snapshot stays a choice, so it can be cleared.
+      var laneOptions = lanes([], items).map(function (g) { return [g.key, g.name]; });
+      chosen(prefs.lane).forEach(function (key) {
+        if (!laneOptions.some(function (o) { return o[0] === key; })) laneOptions.push([key, key === 'unassigned' ? 'Unassigned' : key.replace(/^(assigned|project):/, '')]);
+      });
+      function multi(key, name, any, noun, options) {
+        return UI.multiSelect({ key: key, name: name, any: any, noun: noun, options: options, selected: prefs[key], focusKey: 'work-' + key,
+          onChange: function (values) { prefs[key] = values; save(); draw(); } });
+      }
       function sel(key, label, options) {
         var s = h('select', { 'aria-label': label, 'data-focus-key': 'work-' + key }, h('option', { value: '', text: label }),
           options.map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
@@ -573,15 +628,18 @@
       text.addEventListener('input', function () { prefs.text = text.value; save(); drawItems(); });
       var ready = h('input', { type: 'checkbox', id: 'work-ready-only', checked: prefs.ready });
       ready.addEventListener('change', function () { prefs.ready = ready.checked; save(); draw(); });
+      var hideDone = h('input', { type: 'checkbox', id: 'work-hide-done', 'data-focus-key': 'work-hide-done', checked: hidesDone(prefs) });
+      hideDone.addEventListener('change', function () { prefs.state = hideDoneStates(prefs, hideDone.checked); save(); draw(); });
       var older = h('input', { type: 'checkbox', id: 'work-show-older', checked: prefs.older });
       older.addEventListener('change', function () { prefs.older = older.checked; save(); draw(); });
       return h('div', { class: 'work-filters' }, text,
-        sel('lane', 'Any lane', laneOptions),
-        sel('state', 'Any state', STATES.map(function (s) { return [s[0], s[1]]; })),
-        c.labels.length ? sel('label', 'Any label', c.labels.map(function (l) { return [l, l]; })) : null,
-        c.assignees.length ? sel('assignee', 'Anyone', c.assignees.map(function (a) { return [a, a]; })) : null,
+        multi('lane', 'Lane', 'Any lane', ['lane', 'lanes'], laneOptions),
+        multi('state', 'State', 'Any state', ['state', 'states'], STATES.map(function (s) { return [s[0], s[1]]; })),
+        c.labels.length || prefs.label.length ? multi('label', 'Label', 'Any label', ['label', 'labels'], c.labels.map(function (l) { return [l, l]; })) : null,
+        c.assignees.length || prefs.assignee.length ? multi('assignee', 'Assignee', 'Anyone', ['assignee', 'assignees'], c.assignees.map(function (a) { return [a, a]; })) : null,
         sel('session', 'With or without a session', [['has', 'Has a session'], ['none', 'No session']]),
         h('label', { class: 'work-check', for: 'work-ready-only' }, ready, 'Ready only'),
+        h('label', { class: 'work-check', for: 'work-hide-done' }, hideDone, 'Hide done'),
         h('label', { class: 'work-check', for: 'work-show-older' }, older, 'Show older'));
     }
 
@@ -855,7 +913,7 @@
         radarBox = h('div', { class: 'radar-layout' }, radar.node);
       }
       radar.setOwnerItems(ownerRows());
-      radar.setFilterCount([prefs.text.trim(), prefs.state, prefs.label, prefs.assignee, prefs.lane, prefs.session, prefs.ready, prefs.older].filter(Boolean).length);
+      radar.setFilterCount(filterCount(prefs));
       var shown = radarShown(items, prefs, Date.now());
       var groups = radarGroups(shown);
       var tones = {};
