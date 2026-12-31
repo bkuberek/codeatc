@@ -824,6 +824,7 @@
       case 'session.launch_failed': return [d.code, d.detail].filter(Boolean).join(': ');
       case 'session.stop_requested': return d.mode + (d.observed_confirmed ? ' (confirmed)' : '');
       case 'session.command_sent': case 'session.command_queued': case 'session.command_typed': return d.command || '';
+      case 'session.compaction_queued': return [d.command, d.context_used_tokens != null ? d.context_used_tokens + ' tokens, compacts at ' + d.threshold_tokens : '', d.trigger_reason ? 'after a session of its launch ' + (d.trigger_reason === 'ended' ? 'ended' : 'reported ' + d.trigger_reason.replace('_', ' ')) : ''].filter(Boolean).join(' · ');
       case 'session.command_replaced': case 'session.command_expired': return [d.command, d.reason].filter(Boolean).join(': ');
       case 'session.stopped': case 'session.ended': return d.end_reason || '';
       case 'session.launch_requested': return [d.provider, d.mode, d.branch, d.issue_ref || d.beads_issue, root.LabOverride.summary(d)].filter(Boolean).join(' · ');

@@ -72,6 +72,9 @@ type briefData struct {
 	Generation, MaxWorkers, LaunchesPerHour, Ceiling                                      int
 	Tracker, Memory                                                                       briefTool
 	Supervised, Adopted                                                                   bool
+	// ReuseBelowTokens and CompactAboveTokens are the project's reuse_below_tokens and coordinator_compact_above_tokens
+	// (coordinators.md, "Rules in the coordinator brief"); 0 is off.
+	ReuseBelowTokens, CompactAboveTokens int64
 	// Roles are the project's roles, for the coordinator's Roles section, and Reviewer the reviewer role's address,
 	// empty without one (roles.md, "The brief"). Role is the role a role brief is for.
 	Roles    []briefRoleEntry
@@ -335,6 +338,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
 		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch,
+		ReuseBelowTokens: p.EconomySettings().ReuseBelowTokens, CompactAboveTokens: p.EconomySettings().CoordinatorCompactAboveTokens,
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{

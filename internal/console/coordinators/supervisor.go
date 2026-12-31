@@ -62,6 +62,7 @@ func (m *Module) loop(ctx context.Context) {
 func (m *Module) superviseAll(ctx context.Context) {
 	m.superviseIdleWorkers(ctx)
 	m.runLaunchQueue(ctx)
+	m.queueCompactions(ctx)
 	m.typeSelfCommands(ctx)
 	m.loadCommands(ctx)
 	if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {

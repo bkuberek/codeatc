@@ -341,6 +341,9 @@ type DirectorySession struct {
 	// ContextPct is how full the session's context window is, from its newest usage snapshot; absent when no
 	// snapshot says. A coordinator compacts a worker whose context is high with atc_command.
 	ContextPct *float64 `json:"context_pct,omitempty"`
+	// ContextUsedTokens is the same snapshot's context in tokens: a coordinator gives a finished worker its next task only
+	// while it is under the project's reuse_below_tokens (coordinators.md, "Rules in the coordinator brief").
+	ContextUsedTokens *int64 `json:"context_used_tokens,omitempty"`
 	// CanReceive says whether atcd has a way to put a message into the session. Route names the first one.
 	CanReceive bool   `json:"can_receive"`
 	Route      string `json:"route,omitempty"`

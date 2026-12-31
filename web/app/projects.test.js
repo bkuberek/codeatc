@@ -77,3 +77,13 @@ test('the Economy group patches only the economy settings that changed', () => {
     { digest_max_items: 5, digest_classes: ['peer_notice', 'console_notice'] });
   assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
 });
+
+test('the Short contexts settings patch as whole numbers, only when they change', () => {
+  const all = ['peer_notice'];
+  const current = { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: all, coordinator_compact_above_tokens: 0, reuse_below_tokens: 0 };
+  const values = { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: all, coordinator_compact_above_tokens: '0', reuse_below_tokens: '0' };
+  assert.equal(P.economyPatch(current, values), null);
+  assert.deepEqual(P.economyPatch(current, Object.assign({}, values, { coordinator_compact_above_tokens: '150000', reuse_below_tokens: '100000' })),
+    { coordinator_compact_above_tokens: 150000, reuse_below_tokens: 100000 });
+  assert.deepEqual(P.economyPatch(Object.assign({}, current, { reuse_below_tokens: 100000 }), values), { reuse_below_tokens: 0 });
+});

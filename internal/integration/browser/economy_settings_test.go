@@ -49,7 +49,7 @@ func TestProjectEconomySettings(t *testing.T) {
 			wait := bindPoll(ctx, t)
 			// The Economy panel shows each setting at its default, with the default beside it (proposal 0011, "Settings and UI").
 			wait(`!!document.querySelector('#economy-digest-hold') && document.querySelector('.settings-nav [aria-current]')?.dataset.section==='economy'`)
-			wait(`document.querySelector('#economy-digest-hold').value==='0' && document.querySelector('#economy-digest-max').value==='10' && document.querySelectorAll('.economy-classes input:checked').length===6 && document.querySelectorAll('[data-economy] .economy-default').length===3`)
+			wait(`document.querySelector('#economy-digest-hold').value==='0' && document.querySelector('#economy-digest-max').value==='10' && document.querySelectorAll('.economy-classes input:checked').length===6 && document.querySelectorAll('[data-economy] .economy-default').length===5 && document.querySelector('#economy-compact-above').value==='0' && document.querySelector('#economy-reuse-below').value==='0'`)
 			// Hold 30 minutes and wake on launch starts: one PATCH of the keys that changed.
 			eval(`var hold=document.querySelector('#economy-digest-hold');hold.value='30';hold.dispatchEvent(new Event('input',{bubbles:true}));var box=document.querySelector('#economy-class-launch_started');box.checked=false;box.dispatchEvent(new Event('change',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('#economy-digest-hold').value==='30' && !document.querySelector('#economy-class-launch_started').checked`)
@@ -63,6 +63,17 @@ func TestProjectEconomySettings(t *testing.T) {
 			if set := string(saved.Economy); !strings.Contains(set, "digest_hold_minutes") || strings.Contains(set, "digest_max_items") {
 				t.Fatalf("the save sent keys that did not change: %s", set)
 			}
+			// Short contexts (coordinators.md, "Compaction"): compact above 150,000 tokens and reuse below 100,000, in a
+			// second PATCH that leaves the digest settings as they are.
+			eval(`for (const [id, v] of [['#economy-compact-above','150000'],['#economy-reuse-below','100000']]) {var f=document.querySelector(id);f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))};__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
+			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('#economy-compact-above').value==='150000' && document.querySelector('#economy-reuse-below').value==='100000'`)
+			saved, err = w.st.GetProject(t.Context(), w.project.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e := saved.EconomySettings(); e.CoordinatorCompactAboveTokens != 150000 || e.ReuseBelowTokens != 100000 || e.DigestHoldMinutes != 30 || len(e.DigestClasses) != 5 {
+				t.Fatalf("short contexts did not persist: %+v (%s)", e, saved.Economy)
+			}
 			wait(`(()=>{let field=document.querySelector('[data-economy]');field.scrollIntoView({block:'center',behavior:'instant'});return document.documentElement.scrollWidth<=innerWidth})()`)
 			if dir := os.Getenv(EnvShots); dir != "" {
 				if err := os.MkdirAll(dir, 0o755); err != nil {
@@ -74,6 +85,14 @@ func TestProjectEconomySettings(t *testing.T) {
 					t.Fatal(err)
 				}
 				if err := os.WriteFile(filepath.Join(dir, "e2-"+size.name+"-economy-settings.png"), shot, 0o644); err != nil {
+					t.Fatal(err)
+				}
+				wait(`(()=>{document.querySelector('#economy-compact-above').scrollIntoView({block:'center',behavior:'instant'});let r=document.querySelector('#economy-compact-above').getBoundingClientRect();return r.top>=0 && r.bottom<=innerHeight})()`)
+				shot, err = chromedp.Run(ctx, chromedp.CaptureScreenshot())
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := os.WriteFile(filepath.Join(dir, "e5-"+size.name+"-short-contexts.png"), shot, 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
