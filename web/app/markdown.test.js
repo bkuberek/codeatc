@@ -256,6 +256,8 @@ test('empty, odd and huge input does not throw, and the parser\'s work is bounde
     stars: (k) => '*'.repeat(k), links: (k) => '[('.repeat(k), ticks: (k) => '`a'.repeat(k),
     emphasis: (k) => ('*a ').repeat(k), quotes: (k) => '> '.repeat(k) + 'x', items: (k) => '- '.repeat(k) + 'x',
     words: (k) => ('word ').repeat(k), open: (k) => ('[a](\n').repeat(k),
+    // Backtick runs that all differ in length: no run closes another, so each one looked for its closer to the end.
+    tickRuns: (k) => { let out = '', n = 1; while (out.length < k) { out += '`'.repeat(n++) + 'a'; } return out; },
   };
   for (const [name, make] of Object.entries(odd)) {
     for (const k of [300, 3000, 100000]) {
@@ -266,6 +268,13 @@ test('empty, odd and huge input does not throw, and the parser\'s work is bounde
     // is the lookahead the last 503 characters of the shorter input lose to its end, a constant of the limits.
     const n = work(make(1000)), fourN = work(make(4000));
     assert.ok(fourN <= 4 * n + 503 * 503, name + ': ' + n + ' steps for n, ' + fourN + ' for 4n');
+  }
+  // Backtick runs that all differ in length made each run look for its closer to the end of the text: 4n cost about
+  // 8 times n. Each search is now a lookup in one index of the runs, so 4n costs 4 times n. linkText has no paragraph
+  // limit, so the sizes there can show it; parse's paragraphs stop at its inline limit.
+  const linkWork = (src) => { let steps = 0; M.linkText(src, { scanStep() { steps++; } }); return steps; };
+  for (const [one, four] of [[work(odd.tickRuns(2000)), work(odd.tickRuns(8000))], [linkWork(odd.tickRuns(8000)), linkWork(odd.tickRuns(32000))]]) {
+    assert.ok(four <= 5 * one, 'tickRuns: ' + one + ' steps for n, ' + four + ' for 4n');
   }
 });
 

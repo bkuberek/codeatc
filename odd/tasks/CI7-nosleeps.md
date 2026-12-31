@@ -36,3 +36,7 @@ Rollout step 7 asks for a `forbidigo` rule on `time.Sleep` in tests, with the ex
 - **A product timer measured in real time** (`internal/daemon/loop_test.go` backoff, `desired_test.go` backoff reset, `epoch_test.go` window, `internal/daemon/work/serve_test.go` refresh limit). These need an injected clock in the product code.
 - **Fake programs** that idle (`time.Sleep(10 * time.Minute)` in a `TestMain` child) or simulate a slow CLI (`internal/tmux/command_test.go`). Not waits; they can block on a signal or a pipe instead.
 - **Browser tests** (9 calls). `make lint` does not build the `browser` tag, so the rule does not see these files yet; linting that tag today reports 6 unrelated issues, which are another task.
+
+## Review fix
+
+The review found that the closing-backtick search counted none of its inner run loop. Counted, it showed a real cost: in a text whose backtick runs all differ in length, every run looked for its closer to the end of the text, so 4n of input cost about 8 times n (43 million steps for 128,000 characters through `linkText`, which has no paragraph limit). `findBackticks` now looks the closer up in one index of the text's runs by length, built once per string within a `parse` or `linkText` call: 4n costs 4 times n. The markdown test gained a `tickRuns` input and a scaling check at sizes that show it, which the old search fails.

@@ -105,17 +105,40 @@
     return -1;
   }
 
-  // findBackticks finds the next run of exactly n backticks at or after from.
-  function findBackticks(s, from, n, work) {
-    for (var j = from; j < s.length; j++) {
+  // tickRuns indexes the backtick runs of s by length, each length's run starts in order, in one pass. A string is
+  // indexed once per parse or linkText call (tickIndex is cleared at their start and end), so a search for a closing
+  // run never rescans the text: without it, a text whose runs all differ in length rescanned the rest of the text from
+  // every run, work that grows faster than the text.
+  var tickIndex = null;
+  function tickRuns(s, work) {
+    if (!tickIndex) tickIndex = new Map();
+    var runs = tickIndex.get(s);
+    if (runs) return runs;
+    runs = {};
+    for (var j = 0; j < s.length; j++) {
       step(work);
       if (s.charAt(j) !== '`') continue;
       var run = 1;
-      while (s.charAt(j + run) === '`') run++;
-      if (run === n) return j;
+      while (s.charAt(j + run) === '`') { step(work); run++; }
+      (runs[run] || (runs[run] = [])).push(j);
       j += run - 1;
     }
-    return -1;
+    tickIndex.set(s, runs);
+    return runs;
+  }
+
+  // findBackticks finds the next run of exactly n backticks at or after from, where from is just past a run, so the
+  // runs from there on are whole ones. -1 when there is none.
+  function findBackticks(s, from, n, work) {
+    var starts = tickRuns(s, work)[n];
+    if (!starts) return -1;
+    var lo = 0, hi = starts.length;
+    while (lo < hi) {
+      step(work);
+      var mid = (lo + hi) >> 1;
+      if (starts[mid] < from) lo = mid + 1; else hi = mid;
+    }
+    return lo < starts.length ? starts[lo] : -1;
   }
 
   // matchLink reads [text](destination "title") at i. It answers {end, node} or null (the bracket is then text).
@@ -270,7 +293,9 @@
   function linkText(src, opts) {
     var previous = fileLinks;
     fileLinks = !!(opts && opts.file);
-    try { return parseLinkText(src, opts); } finally { fileLinks = previous; }
+    var index = tickIndex;
+    tickIndex = null;
+    try { return parseLinkText(src, opts); } finally { fileLinks = previous; tickIndex = index; }
   }
 
   function parseLinkText(src, opts) {
@@ -521,7 +546,8 @@
     relativeLinks = !!(opts && opts.relative);
     fileLinks = !!(opts && opts.file);
     parseWork = (opts && opts.scanStep) || null;
-    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; fileLinks = false; parseWork = null; }
+    tickIndex = null;
+    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; fileLinks = false; parseWork = null; tickIndex = null; }
   }
 
   // --- DOM ---
