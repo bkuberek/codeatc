@@ -412,7 +412,13 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 	if err != nil {
 		return err
 	}
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, s.Provider, p.SubscriptionKey, p.PlanType)
+	// The row is the session's provider's. A key that atcd tagged for another provider is not this login's: the row
+	// is unattributed rather than counted toward the other provider's subscription.
+	key, plan := p.SubscriptionKey, p.PlanType
+	if p.Provider != "" && p.Provider != s.Provider {
+		key, plan = "", ""
+	}
+	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, s.Provider, key, plan)
 	if err != nil {
 		return err
 	}

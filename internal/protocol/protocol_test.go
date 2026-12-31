@@ -503,6 +503,8 @@ func TestUsagePayloadValidation(t *testing.T) {
 		ok   bool
 	}{
 		{"session ok", protocol.UsageSession{Generation: 1, Source: "transcript"}, true},
+		{"session provider", protocol.UsageSession{Provider: "codex", Generation: 1, Source: "transcript"}, true},
+		{"session unknown provider", protocol.UsageSession{Provider: "gemini", Generation: 1, Source: "transcript"}, false},
 		{"session source", protocol.UsageSession{Generation: 1, Source: "guess"}, false},
 		{"session negative tokens", protocol.UsageSession{Generation: 1, InputTokens: -1, Source: "otel"}, false},
 		{"session negative cost", protocol.UsageSession{Generation: 1, CostUSD: &cost, Source: "otel"}, false},

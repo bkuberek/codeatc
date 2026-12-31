@@ -83,11 +83,13 @@ func (s *Source) UnmarshalJSON(data []byte) error {
 
 // Meta is the session_meta record of a rollout.
 type Meta struct {
-	ID         string `json:"id"`
-	CWD        string `json:"cwd"`
-	CLIVersion string `json:"cli_version"`
-	Originator string `json:"originator"`
-	Source     Source `json:"source"`
+	ID string `json:"id"`
+	// StartedAt is the timestamp of the session_meta record, when the parser saw it.
+	StartedAt  time.Time `json:"-"`
+	CWD        string    `json:"cwd"`
+	CLIVersion string    `json:"cli_version"`
+	Originator string    `json:"originator"`
+	Source     Source    `json:"source"`
 	Git        struct {
 		Branch string `json:"branch"`
 	} `json:"git"`
@@ -239,6 +241,7 @@ func ParseLine(data []byte) (Line, error) {
 		if meta.ID == "" || meta.CWD == "" {
 			return Line{}, &Rejection{RejectMissingField, "session_meta payload.id and payload.cwd"}
 		}
+		meta.StartedAt = line.Timestamp
 		line.Kind, line.Meta = KindMeta, &meta
 	case "turn_context":
 		var turn TurnContext
