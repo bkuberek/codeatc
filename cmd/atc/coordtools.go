@@ -18,7 +18,7 @@ const (
 	launchSchema = `{"type":"object","properties":{
 "queue":{"type":"boolean","description":"Wait for temporary capacity or limits to clear instead of retrying in a loop."},
 "ttl":{"type":"string","description":"With queue: maximum wait, default 30m, from 1m to 24h."},
-"machine":{"type":"string","description":"The machine to launch on, by name. atc_hosts shows capacity, provider sign-in and subscription windows. For a role with Coordinator chooses, omit machine for automatic eligible-machine selection by free cap then subscription headroom."},
+"machine":{"type":"string","description":"The machine to launch on, by name, or auto. Use auto (or omit it) unless the task needs a particular machine: the console places a worker on the allowed machine with the fewest workers against its cap, then the most free memory, and its answer says where and why. atc_hosts shows capacity, provider sign-in, subscription windows and fair shares. For a role, omitting it keeps the role's machine, or with Coordinator chooses selects an eligible machine by free cap then subscription headroom."},
 "provider":{"type":"string","enum":["claude","codex"],"description":"The worker's CLI."},
 "repository":{"type":"string","description":"The project's repository to work in, by slug (atc_project lists them); the home repository when absent."},
 "issue_ref":{"type":"string","description":"The issue the worker takes in the project tracker."},
@@ -249,6 +249,16 @@ func jsonResult(v any) mcpserver.Result {
 
 // launchText says what the console did with a launch.
 func launchText(r protocol.LabLaunchReply) string {
+	text := launchLine(r)
+	if r.Placement != "" {
+		// Where the console placed a launch that named no machine, and why (coordinators.md, "Automatic placement").
+		text += r.Placement + "\n"
+	}
+	return text
+}
+
+// launchLine is the launch answer's first line.
+func launchLine(r protocol.LabLaunchReply) string {
 	if r.Queued {
 		var reasons []string
 		for _, reason := range r.Reasons {

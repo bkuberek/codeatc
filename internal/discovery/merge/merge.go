@@ -36,6 +36,8 @@ type ClaudeInput struct {
 	TranscriptSessionID string
 	// Subagents is the number of subagent transcripts of the session.
 	Subagents int
+	// SubagentList is the subagent_list of the session (ListSubagents).
+	SubagentList []protocol.Subagent
 }
 
 // CodexProc is a Codex process that is not a thread: a TUI or the shared daemon.
@@ -131,6 +133,7 @@ type Session struct {
 	// LastRecordAt is the newest record time of the session's files, and RegistryAt the registry's own times.
 	LastRecordAt time.Time
 	Subagents    int
+	SubagentList []protocol.Subagent
 	Registry     *claude.Registry
 }
 
@@ -207,7 +210,7 @@ func processKey(provider string, p proc.Proc) string {
 func joinClaude(in Input, c ClaudeInput) Session {
 	s := Session{
 		Provider: protocol.ProviderClaude, Key: processKey(protocol.ProviderClaude, c.Proc), Proc: c.Proc,
-		Subagents: c.Subagents, Registry: c.Registry,
+		Subagents: c.Subagents, SubagentList: c.SubagentList, Registry: c.Registry,
 	}
 	if c.Tail != nil {
 		s.CWD, s.Branch, s.Model = c.Tail.CWD, c.Tail.Branch, c.Tail.Model
@@ -511,7 +514,7 @@ func codexSession(in Input, p proc.Proc, t Thread, method string, children map[s
 	s := Session{
 		Provider: protocol.ProviderCodex, Key: processKey(protocol.ProviderCodex, p), Proc: p,
 		ThreadID: t.ID, ProviderSessionID: t.ID, Method: method, Threads: append([]string{t.ID}, children[t.ID]...),
-		Title: t.Name, Messaging: &protocol.Messaging{QueueCapable: true}, Subagents: len(children[t.ID]),
+		Title: t.Name, Messaging: &protocol.Messaging{QueueCapable: true}, Subagents: len(children[t.ID]), SubagentList: codexSubagents(in.Now, in.Threads, children[t.ID]),
 		Model: t.Tail.Model, Effort: t.Tail.Effort, CWD: t.Tail.LatestCWD(), LastRecordAt: t.Tail.LastAt,
 		State: Codex(t.Tail),
 	}

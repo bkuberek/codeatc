@@ -589,7 +589,13 @@ func TestTheSessionsRadarInABrowser(t *testing.T) {
 // options and draws one frame, stays within 100 ms or twice an independent browser baseline under load, both when no
 // blip moved (the places are kept) and when one did (the places are worked out again, from scratch).
 // The sweep retains at least half the baseline frame rate, capped at the original 30 FPS requirement.
+//
+// The budgets are elapsed time, the one exception to the browser tests' rule against asserting it (console-api.md,
+// "Tests of the UI"): they are enforced only with ATC_BROWSER_BUDGET=1, which the nightly soak sets, so a loaded
+// runner fails no pull request. Without it the test still checks the thousand options, the kept and reworked places
+// and the bounded panel, and records every timing.
 func TestTheRadarDrawsAThousandBlips(t *testing.T) {
+	budgets := os.Getenv("ATC_BROWSER_BUDGET") == "1"
 	path := chromium(t)
 	w := newWorld(t)
 	cookie := w.signIn()
@@ -722,13 +728,16 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 		t.Errorf("a thousand Items stay inside the scrolling panel: %v, %v", bounded, err)
 	}
 
-	if got.Options != 1000 || ratio > 1 {
-		t.Errorf("1,000 blips: %d options, budget ratio %.3f, want 1000 options and ratio at most 1", got.Options, ratio)
+	if got.Options != 1000 {
+		t.Errorf("1,000 blips: %d options, want 1000", got.Options)
+	}
+	if budgets && ratio > 1 {
+		t.Errorf("1,000 blips: budget ratio %.3f, want at most 1", ratio)
 	}
 	changedBudget := max(100.0, 2*median(got.ChangedReference))
 	changedRatio := median(got.Changed) / changedBudget
 	t.Logf("1,000-blip update with one blip moved, placed from scratch: median %.1f milliseconds, maximum %.1f milliseconds, samples %v; reference %v; budget %.1f milliseconds, ratio %.3f", median(got.Changed), slices.Max(got.Changed), got.Changed, got.ChangedReference, changedBudget, changedRatio)
-	if changedRatio > 1 {
+	if budgets && changedRatio > 1 {
 		t.Errorf("1,000 blips with one moved: budget ratio %.3f, want at most 1", changedRatio)
 	}
 	frameRate := func() float64 {
@@ -758,10 +767,15 @@ func TestTheRadarDrawsAThousandBlips(t *testing.T) {
 	baselineMedian, sweepMedian := median(baseline), median(sweep)
 	minimum := min(30.0, baselineMedian/2)
 	t.Logf("frames per second: baseline %v (median %.1f), sweep %v (median %.1f), minimum %.1f", baseline, baselineMedian, sweep, sweepMedian, minimum)
-	if baselineMedian <= 0 || sweepMedian < minimum {
+	if baselineMedian <= 0 {
+		t.Errorf("no frames rendered: baseline %v", baseline)
+	}
+	if budgets && sweepMedian < minimum {
 		t.Errorf("sweep %.1f frames/s, want at least %.1f (baseline %.1f)", sweepMedian, minimum, baselineMedian)
 	}
-
+	if !budgets {
+		t.Log("budgets recorded, not enforced: ATC_BROWSER_BUDGET=1 enforces them, as the nightly soak does")
+	}
 }
 
 // checkNeedsAttention checks the Sessions radar's Needs attention: the owner's rows first, as the console counts them, then the one
