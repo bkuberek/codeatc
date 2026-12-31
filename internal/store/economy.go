@@ -43,6 +43,8 @@ type Economy struct {
 	DigestClasses []string `json:"digest_classes"`
 	// Tiering is slice E1's tier settings and order of work (economy_tiers.go).
 	Tiering
+	// Escalating is slice E3's escalation settings (economy_escalation.go).
+	Escalating
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -91,6 +93,7 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
 	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses)}
 	e.Tiering = parseTiering(doc)
+	e.Escalating = parseEscalating(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
 	}

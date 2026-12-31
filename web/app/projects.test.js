@@ -95,3 +95,10 @@ test('a label in both risk lists is deep', () => {
   assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
   assert.deepEqual(P.labelList(''), []);
 });
+
+test('the Escalation group patches only the escalation keys that changed', () => {
+  const current = { escalation: 'coordinator', escalate_after_review_rounds: 2 };
+  assert.equal(P.escalationPatch(current, { escalation: 'coordinator', escalate_after_review_rounds: '2' }), null);
+  assert.deepEqual(P.escalationPatch(current, { escalation: 'owner', escalate_after_review_rounds: '2' }), { escalation: 'owner' });
+  assert.deepEqual(P.escalationPatch(current, { escalation: 'coordinator', escalate_after_review_rounds: '3' }), { escalate_after_review_rounds: 3 });
+});

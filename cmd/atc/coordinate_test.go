@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -638,5 +639,67 @@ func TestProjectTextShowsTheTiers(t *testing.T) {
 	}
 	if status, _, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "--tier", "huge", "Fix it."); status != exitUsage || !strings.Contains(stderr, "tier is light, standard or deep") {
 		t.Errorf("atc launch --tier huge = %d %q", status, stderr)
+	}
+}
+
+// atc launch --escalates and --findings-file, and atc_launch's escalates and findings, reach atcd; findings without
+// escalates, or over 3 KB, are refused before the call (coordinators.md, "Escalation").
+func TestLaunchEscalationFlagsAndTool(t *testing.T) {
+	f := startCoordLabd(t)
+	findings := filepath.Join(t.TempDir(), "findings.md")
+	if err := os.WriteFile(findings, []byte("Tried the cache; the race stays.\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	status, stdout, stderr := atc("launch", "-machine", "beta", "-provider", "codex", "--tier", "deep", "--escalates", "example-worker-1", "--findings-file", findings, "Fix it.")
+	if status != exitOK || !strings.HasPrefix(stdout, "launched lane:") {
+		t.Fatalf("atc launch --escalates = %d %q %q", status, stdout, stderr)
+	}
+	big := filepath.Join(t.TempDir(), "big.md")
+	if err := os.WriteFile(big, []byte(strings.Repeat("x", protocol.MaxFindings+1)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--findings-file", findings},
+		{"--escalates", "example-worker-1", "--findings-file", big},
+		{"--escalates", "example-worker-1", "--findings-file", filepath.Join(t.TempDir(), "missing.md")},
+	} {
+		if status, _, _ := atc(append([]string{"launch", "-machine", "beta", "-provider", "codex"}, append(args, "Fix it.")...)...); status != exitUsage {
+			t.Errorf("atc launch %v = %d, want usage", args, status)
+		}
+	}
+	answers := mcpRun(t,
+		`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"atc_launch","arguments":{"machine":"beta","provider":"codex","prompt":"x","tier":"deep","escalates":"example-worker-2","findings":"It failed."}}}`)
+	for _, tool := range answers[0]["result"].(map[string]any)["tools"].([]any) {
+		tool := tool.(map[string]any)
+		if tool["name"] != "atc_launch" {
+			continue
+		}
+		props := tool["inputSchema"].(map[string]any)["properties"].(map[string]any)
+		if _, ok := props["escalates"]; !ok {
+			t.Errorf("atc_launch has no escalates")
+		}
+		if fp, ok := props["findings"].(map[string]any); !ok || fp["maxLength"] != float64(protocol.MaxFindings) {
+			t.Errorf("atc_launch findings = %v", props["findings"])
+		}
+	}
+	if _, isError := toolText(t, answers[1]); isError {
+		t.Errorf("atc_launch with escalates = %v", answers[1])
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.launches) != 2 || f.launches[0].Escalates != "example-worker-1" || f.launches[0].Findings != "Tried the cache; the race stays.\n" ||
+		f.launches[1].Escalates != "example-worker-2" || f.launches[1].Findings != "It failed." {
+		t.Errorf("atcd got %+v", f.launches)
+	}
+}
+
+// atc sessions shows an escalation beside its tier (coordinators.md, "Escalation").
+func TestSessionsShowAnEscalation(t *testing.T) {
+	out := directoryText(protocol.Directory{Sessions: []protocol.DirectorySession{
+		{LaneID: "L1", Handle: "example-worker-2", Provider: "claude", Machine: "alpha", Project: "example", Role: "worker", State: "working", Tier: "deep", EscalatedFrom: "example-worker-1"},
+	}})
+	if !strings.Contains(out, "deep, escalated from example-worker-1") {
+		t.Errorf("atc sessions:\n%s", out)
 	}
 }

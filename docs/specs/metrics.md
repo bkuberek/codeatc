@@ -661,8 +661,8 @@ For each item the ledger gives:
 |---|---|
 | `attempts`, `review_rounds` | The counts above |
 | `tiers` | The tiers of its attempts, in launch order, each once. `sessions.tier` is the tier a launch resolved ([coordinators.md](./coordinators.md#tiers)), empty for launches from before slice E1 |
-| `same_tier_retries` | Attempts at a tier an earlier attempt of the item already ran at. Slice E3's `escalates` will tell an escalation from a retry; until then every later attempt at the same tier is a retry, so with every tier empty it is the attempts less one |
-| `escalations` | 0 until slice E3 |
+| `same_tier_retries` | Attempts without `escalates` at a tier an earlier attempt of the item already ran at ([coordinators.md](./coordinators.md#escalation)): the console cannot tell a failure from a task split in two, so it allows them and counts them here. With every tier empty, as before slice E1, it is the attempts without `escalates` less one |
+| `escalations` | Attempts launched with `escalates` (`sessions.escalated_from_lane_id`), which the console accepted only at a tier above the failed lane's; an escalation is never a same-tier retry. Each session of the item carries `escalated_from_lane_id` when it has one |
 | `report` | The newest `work_state` an attempt reported with `atc_progress` (by `work_at`), or `null`. A review's report never counts, so a reviewer's later `in_progress` or `blocked` does not take a delivered item back to open or abandoned |
 | `live` | Some session of the item has not ended |
 | `outcome` | `delivered` when `report` is `done` or `in_review`: finished from the worker's side, whether the pull request merged or not, which is the tracker's and not stored. Otherwise `open` while `live`, and `abandoned` when every session ended without such a report |

@@ -59,6 +59,22 @@ A project lands without pull requests only when its AGENTS.md, goal, or owner sa
 
 When you pick the next ready item, {{if .BugsFirst}}take bugs first (an item whose type is a bug, or that carries one of the labels {{.BugLabels}}), then the highest priority (items with none after those with one), then the oldest.{{else}}take the highest priority first (items with none after those with one), then the oldest.{{end}}
 
+{{end}}{{end}}{{with .Escalation}}{{if .Rule}}## Task cards
+
+Give each worker's opening prompt this shape, in this order, at most about 3 KB:
+1. Task: one paragraph, and the item.
+2. Specs: the sections that decide it, by link.
+3. Decisions already made, with who made them.
+4. Acceptance: the commands that must pass, and what they show.
+5. Out of scope.
+6. Checkpoints: the decisions the worker asks you about with atc_ask before making them.
+7. Report: to whom, with what.
+A light launch whose card has no Acceptance is not light: raise its tier.
+
+## Escalation
+
+An attempt fails when its worker reports blocked (atc_progress --state blocked, with the reason), when its acceptance checks fail after it says done, or after {{.Rounds}} review rounds that ask for changes on the same point. Then {{if eq .Rule "owner"}}ask the owner with atc_ask which tier takes it next, offering each tier above the failed attempt's, and launch the one chosen{{else}}launch it again at a higher tier of your choice: the next one up, or deep at once when the findings show the task was misjudged{{end}}: a fresh worker on the same branch, with atc_launch escalates set to the failed attempt's handle and findings (what it tried, what failed, the last review's points; at most 3 KB). The console refuses an escalation at the same or a lower tier. A failed deep attempt goes to the owner with atc_ask, since no tier is above it. A crash, a CLI error, a limit or an expired login is not a failure: relaunch it at the same tier with atc_relaunch. A second launch for the same item at the same tier without escalates counts as a same-tier retry, which the owner sees.
+
 {{end}}{{end}}## Rules
 
 - Work only on this project's repositories{{template "tracker.rule" .}}.

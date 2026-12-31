@@ -30,6 +30,7 @@ type LedgerSession struct {
 	Model               *string  `db:"model"`
 	Effort              *string  `db:"effort"`
 	Tier                string   `db:"tier"`
+	EscalatedFromLaneID *string  `db:"escalated_from_lane_id"`
 	IssueRef            *string  `db:"issue_ref"`
 	ForLane             *string  `db:"for_lane"`
 	RoleReviews         bool     `db:"role_reviews"`
@@ -77,7 +78,7 @@ totals AS (
     sum(cost_usd)::float8 AS cost_usd
   FROM latest GROUP BY lane_id, subscription_id)
 SELECT s.lane_id, s.handle, s.project_id, coalesce(p.slug, '') AS project, s.provider, s.kind, s.role, s.state, s.model,
-  s.effort, s.tier, s.issue_ref, nullif(s.launch_spec ->> 'for_lane', '') AS for_lane,
+  s.effort, s.tier, s.escalated_from_lane_id, s.issue_ref, nullif(s.launch_spec ->> 'for_lane', '') AS for_lane,
   EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = s.project_id AND r.slug = s.role AND r.reviews) AS role_reviews,
   nullif(s.launch_spec -> 'worktree' ->> 'branch', '') AS branch, s.work_state, s.work_at,
   s.started_at, s.created_at, s.ended_at, t.subscription_id,

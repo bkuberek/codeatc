@@ -79,6 +79,8 @@ type briefData struct {
 	Role     briefRole
 	// Tiers is the project's tiers and order of work (coordinators.md, "Tiers").
 	Tiers briefTiers
+	// Escalation is the project's rule for a failed attempt (coordinators.md, "Escalation").
+	Escalation briefEscalation
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -336,7 +338,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
-		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, Tiers: briefTiersOf(p, roles),
+		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, Tiers: briefTiersOf(p, roles), Escalation: briefEscalationOf(p),
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{

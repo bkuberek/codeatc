@@ -159,21 +159,25 @@ type SessionView struct {
 	Effort     *string `json:"effort"`
 	// Tier is the tier the launch ran at, and TierReason the coordinator's reason (coordinators.md, "Tiers"); empty
 	// when it named or resolved none.
-	Tier            string          `json:"tier,omitempty"`
-	TierReason      string          `json:"tier_reason,omitempty"`
-	CLIVersion      *string         `json:"cli_version"`
-	Entrypoint      *string         `json:"entrypoint"`
-	Subagents       int             `json:"subagents"`
-	Messaging       json.RawMessage `json:"messaging"`
-	Warnings        []string        `json:"warnings"`
-	LastActivityAt  *int64          `json:"last_activity_at"`
-	StopRequestedAt *int64          `json:"stop_requested_at"`
-	StopMode        *string         `json:"stop_mode"`
-	StartedAt       *int64          `json:"started_at"`
-	EndedAt         *int64          `json:"ended_at"`
-	EndReason       *string         `json:"end_reason"`
-	CreatedAt       int64           `json:"created_at"`
-	UpdatedAt       int64           `json:"updated_at"`
+	Tier       string `json:"tier,omitempty"`
+	TierReason string `json:"tier_reason,omitempty"`
+	// EscalatedFromLaneID is the lane of the failed attempt this launch escalated, and EscalatedFrom its handle when
+	// known (coordinators.md, "Escalation"): the card's "escalated from <handle>".
+	EscalatedFromLaneID *string         `json:"escalated_from_lane_id,omitempty"`
+	EscalatedFrom       string          `json:"escalated_from,omitempty"`
+	CLIVersion          *string         `json:"cli_version"`
+	Entrypoint          *string         `json:"entrypoint"`
+	Subagents           int             `json:"subagents"`
+	Messaging           json.RawMessage `json:"messaging"`
+	Warnings            []string        `json:"warnings"`
+	LastActivityAt      *int64          `json:"last_activity_at"`
+	StopRequestedAt     *int64          `json:"stop_requested_at"`
+	StopMode            *string         `json:"stop_mode"`
+	StartedAt           *int64          `json:"started_at"`
+	EndedAt             *int64          `json:"ended_at"`
+	EndReason           *string         `json:"end_reason"`
+	CreatedAt           int64           `json:"created_at"`
+	UpdatedAt           int64           `json:"updated_at"`
 
 	// Freshness is "observed" while the machine is reachable and "last_reported" otherwise.
 	Freshness string `json:"freshness"`
@@ -230,7 +234,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		TerminalKind: s.TerminalKind, TTY: s.TTY, TmuxSocket: s.TmuxSocket, TmuxConsole: s.TmuxConsole,
 		TmuxTarget: s.TmuxTarget, PID: s.PID, ProcessStartedAt: s.ProcessStartedAt, ClientPID: s.ClientPID,
 		CWD: s.CWD, WorktreePath: s.WorktreePath, WorktreeState: s.WorktreeState, Branch: s.Branch,
-		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, Tier: s.Tier, TierReason: s.TierReason, CLIVersion: s.CLIVersion,
+		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, Tier: s.Tier, TierReason: s.TierReason, EscalatedFromLaneID: s.EscalatedFromLaneID, CLIVersion: s.CLIVersion,
 		Entrypoint: s.Entrypoint, Subagents: s.Subagents, Messaging: s.Messaging, Warnings: s.Warnings,
 		LastActivityAt: s.LastActivityAt, StopRequestedAt: s.StopRequestedAt, StopMode: s.StopMode,
 		StartedAt: s.StartedAt, EndedAt: s.EndedAt, EndReason: s.EndReason, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
