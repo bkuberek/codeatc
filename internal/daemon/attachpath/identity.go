@@ -90,3 +90,43 @@ func (r Rules) deliveredSteps(steps []step) bool {
 	id, ok := idOf(info)
 	return ok && steps[len(steps)-2].id == id
 }
+
+// PlaceRefusal says why a directory a launch or a folder names is a refused place by what it is rather than by how
+// it is spelled, or "" when it is not (terminal.md, "Launch options", Where the paths may point): dir is the home
+// directory, or dir or a directory it lies inside is one of protocol.RefusedDirectories below home that exists. The
+// spelling checks miss the other names a file system gives one directory, such as the Data volume's firmlink on
+// macOS (/System/Volumes/Data/<path> is /<path>), which EvalSymlinks does not resolve. dir is an absolute path; when
+// it does not exist, its nearest existing parent and the directories above it are compared. Without a home, or
+// where the system answers no identity, nothing is refused.
+func PlaceRefusal(dir, home string) string {
+	if home == "" || !filepath.IsAbs(dir) {
+		return ""
+	}
+	places := Rules{Home: home}.refusedPlaces()
+	homeID, homeOK := statID(home)
+	dir = filepath.Clean(dir)
+	for p := dir; ; p = filepath.Dir(p) {
+		if id, ok := statID(p); ok {
+			if p == dir && homeOK && id == homeID {
+				return "the home directory"
+			}
+			for _, place := range places {
+				if place.id == id {
+					return place.rule
+				}
+			}
+		}
+		if p == filepath.Dir(p) {
+			return ""
+		}
+	}
+}
+
+// statID is the identity of the directory at p, with its links followed.
+func statID(p string) (fileID, bool) {
+	info, err := os.Stat(p)
+	if err != nil || !info.IsDir() {
+		return fileID{}, false
+	}
+	return idOf(info)
+}

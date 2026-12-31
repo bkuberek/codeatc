@@ -4,6 +4,8 @@ import (
 	"path"
 	"strings"
 	"unicode"
+
+	"golang.org/x/text/cases"
 )
 
 // RefusedDirectories are the directories below a machine's home that no launch option may name and no attached
@@ -20,11 +22,13 @@ var RefusedDirectories = []string{
 // FoldsCase says whether paths on an OS compare ignoring case: macOS, whose file systems ignore case by default.
 func FoldsCase(goos string) bool { return goos == "darwin" }
 
-// FoldCase is a name or a path with its case folded the way a case-insensitive file system compares it: each letter
-// is replaced by one member of its Unicode case-folding orbit, the same for every member, so that names APFS takes
-// for one compare equal. strings.ToLower is not enough: it leaves U+017F (LATIN SMALL LETTER LONG S) alone, which
-// APFS takes for "s".
-func FoldCase(s string) string { return strings.Map(foldRune, s) }
+// FoldCase is a name or a path with its case folded the way a case-insensitive file system compares it, so that
+// names APFS takes for one compare equal. It applies Unicode full case folding, as APFS does, under which "ß" is
+// "ss", U+FB06 (LATIN SMALL LIGATURE ST) is "st", U+017F (LATIN SMALL LETTER LONG S) is "s" and U+212A (KELVIN SIGN)
+// is "k", then replaces each rune by one member of its simple case-folding orbit, the same for every member.
+// strings.ToLower is not enough: it leaves the long s and the ligatures alone. Composed and decomposed accents,
+// which APFS also takes for one name, are not normalized: every refused name is ASCII.
+func FoldCase(s string) string { return strings.Map(foldRune, cases.Fold().String(s)) }
 
 // foldRune is the lower case of the smallest rune of r's simple case-folding orbit.
 func foldRune(r rune) rune {
@@ -36,8 +40,19 @@ func foldRune(r rune) rune {
 }
 
 // IsGitName says whether one element of a path names Git's directory, in any case: on a case-insensitive file system
-// .GIT is .git, and a check that does not know the file system refuses every spelling.
-func IsGitName(name string) bool { return FoldCase(name) == ".git" }
+// .GIT is .git, and a check that does not know the file system refuses every spelling. The code points HFS+ ignores
+// in a name are ignored too, so ".g\u200cit" is .git, as on an HFS+ volume.
+func IsGitName(name string) bool { return FoldCase(strings.Map(dropHFSIgnorable, name)) == ".git" }
+
+// dropHFSIgnorable drops the code points HFS+ ignores in a name (the ones Git's is_hfs_dotgit skips): U+200C to
+// U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF.
+func dropHFSIgnorable(r rune) rune {
+	switch {
+	case r >= 0x200c && r <= 0x200f, r >= 0x202a && r <= 0x202e, r >= 0x206a && r <= 0x206f, r == 0xfeff:
+		return -1
+	}
+	return r
+}
 
 // RefusedPlace is the one check of the places no launch option and no attached file may name: the root, the home
 // directory itself, and any of RefusedDirectories or a path inside one. p is an absolute path, home the machine's

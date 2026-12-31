@@ -1,6 +1,6 @@
 # X115 macOS path checks
 
-Branch `fix/x115-macos-path-checks`. Specs: messaging.md ("Attachments", "Attachment paths"), security.md ("Attachments", "The file browser", "Guardrails for agents"), files.md ("Confinement", "Security"), owner-requests.md ("Files"), work.md ("The file reader"), terminal.md ("Launching", "Files from the browser"), worker-protocol.md (`checkouts`).
+Branch `fix/x115-macos-path-checks`. Specs: messaging.md ("Attachments", "Attachment paths"), security.md ("Attachments", "The file browser", "Guardrails for agents"), files.md ("Confinement", "Security"), owner-requests.md ("Files"), work.md ("The file reader"), terminal.md ("Launching", "Launch options", "Worktrees", "Files from the browser"), folders.md ("Paths"), worker-protocol.md (`checkouts`).
 
 ## Scope
 
@@ -19,8 +19,8 @@ Six path checks that a security review found weaker than the specs promise, five
 
 - `.git` is refused in any case on every OS, not only on macOS: the console's shape check cannot know the file system, and a `.GIT` directory on Linux is not worth showing.
 - `LocalNames` folds case on every OS rather than on macOS only, so a message's file names do not depend on the recipient.
-- Places are compared by identity only in `Rules.Open` (attachments and `atc_ask` files), where the walk sees every directory. The spelling checks stay as they were, with the wider fold.
-- A refused directory that is a link (for example `~/.config` pointing into a dotfiles checkout) is refused by its target's identity too: the walk passes through the target, which is the same directory.
+- Places are compared by identity in `Rules.Open` (attachments and `atc_ask` files), where the walk sees every directory, and in `atcd`'s preflight of extra directories, folders and worktree paths (see Review fix). The spelling checks stay, with the wider fold.
+- A refused directory that is a link (for example `~/.config` pointing into another checkout) is refused by its target's identity too: the walk passes through the target, which is the same directory.
 - An empty directory on the way to a nested checkout that leads to none is refused, as one at the top already was.
 
 ## Tests
@@ -38,6 +38,23 @@ On every OS, so Linux CI covers the rules the macOS proofs skip: `TestFoldCaseFo
 
 `go test -race` of `internal/checkout`, `internal/console/files`, `internal/console/work`, `internal/console/coordinators`, `internal/console/terminal`, `internal/daemon`, `internal/daemon/attachpath`, `internal/daemon/browse`, `internal/daemon/clone`, `internal/daemon/work/...`, `internal/protocol/...` and `internal/store` passed on macOS with SQLite. `scripts/stress.sh` passed 20 runs of each new and changed test with `-race` beside two busy loops. `golangci-lint` 2.15.0 is clean for darwin and for linux.
 
+## Review fix
+
+A security review of the change found the spelling checks weaker than APFS, and the firmlink still open outside attachments:
+
+1. **Full case folding.** `FoldCase` used simple case folding, but APFS uses full case folding, under which `ß` is `ss` and `ﬆ` (U+FB06) is `st`: `add_dirs: ["~/.ßh"]` or `["~/.local/ﬆate/atcd"]` passed `RefusedPlace`, and so did a folder or a worktree root spelled that way. `FoldCase` now applies `golang.org/x/text/cases.Fold()` (full folding, now a direct dependency) before the orbit fold, for every check it serves: `RefusedPlace`, `RefusedLaunchPath`, the folder and worktree-root checks, `IsGitName`, attachment names and `LocalNames`.
+2. **The firmlink in launches, folders and worktrees.** `/System/Volumes/Data/<home>/.ssh` passed the add_dirs, folder and worktree-root checks, which compare spelling only and which `EvalSymlinks` does not help. `attachpath.PlaceRefusal` compares a directory, or its nearest existing parent, and each directory above it by device and inode with the home and the refused directories that exist. `atcd` asks it after its spelling checks in the launch preflight of `add_dirs` and folders (`add_dir_refused`), in the folder check (`refused`, and no Git read), and before it adds a worktree (`worktree_failed`, before any Git command).
+3. **HFS+ ignorable code points.** `IsGitName` drops U+200C to U+200F, U+202A to U+202E, U+206A to U+206F and U+FEFF before it compares, as Git's `is_hfs_dotgit` does, so `.g\u200cit` is refused on an HFS+ volume.
+
+Specs: terminal.md ("Launch options", "Worktrees"), folders.md ("Paths"), files.md ("Confinement"), messaging.md ("Attachment paths"), security.md ("Attachments", "Guardrails for agents").
+
+Tests, each failing before the fix:
+
+- `internal/protocol`: `TestFoldCaseAppliesFullCaseFolding` (`ß`, `ẞ`, `ﬆ`, `ﬅ`, `ﬁ`, the Kelvin sign, final sigma), `TestRefusedPlaceRefusesFullCaseFoldingAliases`, `TestIsGitNameIgnoresTheCodePointsHFSPlusIgnores`. These run on every OS.
+- `internal/daemon/attachpath`: `TestPlaceRefusalComparesDirectoriesByIdentity` (every OS), `TestPlaceRefusalRefusesTheDataVolumeSpelling` (macOS).
+- `internal/daemon/terminal`: `TestLaunchPlacesUnderAnotherNameOfARefusedDirectoryAreRefused` (macOS: add_dirs, folders and the working folder through the Data volume, and the real `~/.ssh` and `~/.local/state/atcd` spelled `.ßh` and `ﬆate`), `TestAWorktreeInAnotherNameOfARefusedDirectoryIsRefused` (macOS).
+- `internal/daemon/work`: `TestCheckFolderRefusesAnotherNameOfARefusedDirectory` (macOS).
+
 ## Not done
 
-The file browser compares places by spelling, with the wider fold, not by identity: its roots come from the registry and every path stays inside one, so another spelling of a refused directory can only be reached through a root that already holds it. Unicode normalization (APFS also takes composed and decomposed accents for one name) is left to the identity check: every refused name is ASCII.
+The file browser compares places by spelling, with the wider fold, not by identity: its roots come from the registry and every path stays inside one, so another spelling of a refused directory can only be reached through a root that already holds it. The console's folder and worktree-root checks compare spelling only, as they cannot see the machine's file system; `atcd` checks by identity when it uses the path. Unicode normalization (APFS also takes composed and decomposed accents for one name) is left to the identity checks: every refused name is ASCII.
