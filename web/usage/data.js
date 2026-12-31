@@ -151,7 +151,33 @@
     return sub.email ? 'Use the email' : 'Use the generated name';
   }
 
-  var api = { align: align, merge: merge, topN: topN, providerOf: providerOf, formatNumber: formatNumber, formatValue: formatValue, formatBytes: formatBytes, formatDuration: formatDuration, formatAge: formatAge, subscriptionEmailNote: subscriptionEmailNote, subscriptionResetLabel: subscriptionResetLabel };
+  // plural writes a count and its noun, with an s when the count is not 1.
+  function plural(n, noun) { return n + ' ' + noun + (n === 1 ? '' : 's'); }
+
+  // taskAttemptsLabel is the ledger's line for an item (metrics.md, "Spend per task"): its attempts with their tiers
+  // when any has one, its reviews, and its same-tier retries when it had some. "2 attempts (light → standard) ·
+  // 1 review".
+  function taskAttemptsLabel(task) {
+    var tiers = (task.tiers || []).filter(function (t) { return t; });
+    var parts = [plural(task.attempts, 'attempt') + (tiers.length ? ' (' + tiers.join(' → ') + ')' : '')];
+    parts.push(plural(task.review_rounds, 'review'));
+    if (task.same_tier_retries) parts.push(task.same_tier_retries + ' same-tier ' + (task.same_tier_retries === 1 ? 'retry' : 'retries'));
+    if (task.escalations) parts.push(plural(task.escalations, 'escalation'));
+    return parts.join(' · ');
+  }
+
+  // shareLabel writes a share of 0 to 1 as a whole percentage, and '' when it is unknown.
+  function shareLabel(v) {
+    if (v === null || v === undefined || isNaN(v)) return '';
+    return Math.round(v * 100) + '%';
+  }
+
+  // windowPointsLabel writes an item's window points, each as "4.2 pts weekly", or '' with none.
+  function windowPointsLabel(points) {
+    return (points || []).map(function (p) { return trim(p.points) + ' pts ' + p.window; }).join(', ');
+  }
+
+  var api = { align: align, merge: merge, topN: topN, providerOf: providerOf, formatNumber: formatNumber, formatValue: formatValue, formatBytes: formatBytes, formatDuration: formatDuration, formatAge: formatAge, subscriptionEmailNote: subscriptionEmailNote, subscriptionResetLabel: subscriptionResetLabel, taskAttemptsLabel: taskAttemptsLabel, shareLabel: shareLabel, windowPointsLabel: windowPointsLabel };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LabUsageData = api;
 })(typeof window !== 'undefined' ? window : globalThis);

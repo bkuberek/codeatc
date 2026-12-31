@@ -294,6 +294,7 @@ CREATE TABLE sessions (
   stop_requested_at BIGINT, stop_requested_by TEXT,
   stop_mode            TEXT    CHECK (stop_mode IN ('graceful', 'kill')),
   dialog_noticed_generation INTEGER,                 -- migration 0050; the generation whose dialog before the first prompt the console told about
+  tier                 TEXT    NOT NULL DEFAULT '', -- migration 0054; the launch's tier (proposal 0011): light, standard or deep from slice E1, empty before it and for observed sessions
   started_at BIGINT, ended_at BIGINT,
   end_reason           TEXT    CHECK (end_reason IN ('exited', 'dormant', 'stopped', 'killed', 'launch_failed',
                                                      'launch_expired', 'process_gone', 'machine_revoked')),
@@ -1154,6 +1155,8 @@ Migration `0050_dialog_notice.sql` adds `sessions.dialog_noticed_generation` (in
 Migration `0051_done_archive.sql` adds `projects.done_keep_days` (integer, default 7, range 0–3650) and `projects.done_max_items` (integer, default 20, range 0–1000), on SQLite and Postgres, rewriting no row ([work.md](./work.md#the-work-page), Archived done items).
 
 Migration `0052_provider_windows_unattributed.sql` adds the partial index `provider_windows_unattributed` on `provider_windows (machine_id, provider, window_name, observed_at) WHERE subscription_id IS NULL`, on SQLite and Postgres, rewriting no row. The current windows of a machine on no account seek its unattributed readings through it instead of ranking every reading.
+
+Migration `0054_session_tier.sql` adds `sessions.tier` (text, not null, empty by default), on SQLite and Postgres, rewriting no row: a constant default changes the catalog only. It is the tier a launch ran at, which slice E1 of [proposal 0011](../proposals/0011-economy.md) lets a launch name; until then every row is empty. The spend-per-task ledger ([metrics.md](./metrics.md#spend-per-task)) reads it, with `issue_ref`, the launch's `for_lane`, `work_state` and `session_usage`, and groups an item's attempts by it. Nothing writes it yet, so it adds no index.
 
 Migration `0038_idle_stop_retention.sql` adds `sessions.stop_keep_worktree` (boolean, default false). Automatic idle-stop requests set it; cancellation or relaunch clears it. The daemon persists `keep_worktree` on its ledger entry before stopping and exempts that entry from automatic cleanup, including after restarts. Explicit removals remain available. `session.worktree_kept` accepts reason `retained` for this policy.
 
