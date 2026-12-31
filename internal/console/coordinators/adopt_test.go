@@ -102,8 +102,9 @@ func TestAdoptAnObservedSessionAsCoordinator(t *testing.T) {
 		t.Errorf("brief preview = %q", preview.Brief)
 	}
 
-	// The owner sends the brief as edited; the console sends what the owner gave, as the owner's instruction.
-	edited := preview.Brief + "\n\nStart with the open pull requests."
+	// The owner sends the brief as edited; the console sends what the owner gave, as the owner's instruction. The brief
+	// sent is short and fixed, so the rendered brief's growth never splits it: TestSplitBrief covers the splitting.
+	edited := "You coordinate the project Lab from gamma.\n\nStart with the open pull requests."
 	got := r.do(http.MethodPut, "/v1/projects/lab/coordinator", map[string]string{"lane_id": lane, "brief": edited})
 	if got.status != http.StatusOK {
 		t.Fatalf("adopt = %d %s", got.status, got.body)
