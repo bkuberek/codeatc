@@ -187,7 +187,7 @@ func New(opts Options) *Collector {
 	}
 	c := &Collector{
 		opts: opts, prices: opts.Prices, now: opts.Now,
-		subscriptions: newSubscriptionDetector(), series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
+		subscriptions: newSubscriptionDetector(opts.Now()), series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
 	}
 	c.projects = NewProjectResolver(c.registry, opts.Home, opts.Now)
 	// The machine's root as the daemon's host keeps it from desired state, "" for none; a host that keeps no root has
@@ -638,7 +638,7 @@ func mergeDetail(into, from map[string]any) {
 
 // Run runs the collector beside the rest of atcd until the context ends: it closes minutes, reads the
 // subscription windows, forwards, runs the backfill, and checks the Claude settings for content logging. A graceful
-// stop flushes every open minute to the journal first.
+// stop flushes every open minute, and every window reading still waiting for detection, to the journal first.
 func (c *Collector) Run(ctx context.Context, host daemon.Host, sessions daemon.SessionSource) error {
 	c.Attach(host, sessions)
 	var wg sync.WaitGroup
@@ -669,6 +669,7 @@ loop:
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	c.Flush(flushCtx)
+	c.releaseHeld(flushCtx)
 	wg.Wait()
 	return nil
 }
