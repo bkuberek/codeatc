@@ -844,6 +844,8 @@ func TestCurrentProviderWindowsSeekRatherThanScan(t *testing.T) {
 	byInstant := regexp.MustCompile(`USING (COVERING )?INDEX sqlite_autoindex_provider_windows_1 \(provider=\? AND window_name=\? AND observed_at=\?`)
 	byAccount := regexp.MustCompile(`USING (COVERING )?INDEX provider_windows_subscription \(subscription_id=\? AND provider=\?`)
 	byMachine := regexp.MustCompile(`USING (COVERING )?INDEX provider_windows_unattributed \(machine_id=\? AND provider=\?`)
+	// A change in SQLite's plan wording would match no step at all and pass silently, so each group's index must be seen.
+	seen := map[*regexp.Regexp]bool{}
 	for _, s := range sent {
 		plan, err := f.QueryPlan(f.ctx, s.query, s.args...)
 		if err != nil {
@@ -854,11 +856,16 @@ func TestCurrentProviderWindowsSeekRatherThanScan(t *testing.T) {
 			group = byMachine
 		}
 		for _, step := range plan {
+			if group.MatchString(step) {
+				seen[group] = true
+			}
 			if reads.MatchString(step) && !byInstant.MatchString(step) && !group.MatchString(step) {
 				t.Fatalf("a statement reads provider_windows beyond one group (%s):\n%s\n%s", step,
 					strings.Join(plan, "\n"), s.query)
 			}
 		}
 	}
-
+	if !seen[byAccount] || !seen[byMachine] {
+		t.Fatalf("plan steps seen: by account %v, by machine %v; want both (has the plan wording changed?)", seen[byAccount], seen[byMachine])
+	}
 }

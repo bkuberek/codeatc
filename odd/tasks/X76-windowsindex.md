@@ -41,3 +41,7 @@ The change:
 ## Not done
 
 - A Postgres plan check in the test suite: Postgres prefers a sequential scan of a small test table whatever the indexes, so such a check would say nothing. The per-group statements' plans were checked at 15,500 and 280,000 rows instead.
+
+## Review fix
+
+The SQLite plan guard now requires that some plan step seeks by the account index and some by the machine index, so a change in SQLite's plan wording fails the test instead of matching nothing and passing. Left for later: a revoked machine still costs two statements per call; every caller uses only live machines, so they could be filtered out.
