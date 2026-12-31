@@ -21,6 +21,17 @@ const maxLaunches = 2
 
 // The keys under which desired-state items are recorded in the journal (worker-protocol.md, "Desired state").
 func launchKey(launchID string) string { return "launch:" + launchID }
+
+// worktreeAddedKey records that a launch added its worktree, with addedWithBranch when it made the branch too and
+// addedOnBranch when the branch was there, so a retry after an atcd restart knows the worktree is its own
+// (terminal.md, "Launch flow").
+func worktreeAddedKey(launchID string) string { return "worktree_added:" + launchID }
+
+const (
+	addedWithBranch = "new_branch"
+	addedOnBranch   = "branch"
+)
+
 func stopKey(laneID string, generation int) string {
 	return fmt.Sprintf("stop:%s:%d", laneID, generation)
 }

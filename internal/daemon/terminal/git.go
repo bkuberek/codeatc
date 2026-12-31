@@ -179,8 +179,12 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 			return ws, failed
 		}
 	}
-	// A retried launch finds its worktree already there, on the same branch.
+	// A retried launch finds its worktree already there, on the same branch. When this launch added it before atcd
+	// restarted, the journal says so, and the launch still owns it: a spawn failure removes it as if just added.
 	if h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch) {
+		if outcome, ok, err := h.host.Applied(ctx, worktreeAddedKey(item.LaunchID)); err == nil && ok {
+			ws.added, ws.newBranch = true, outcome == addedWithBranch
+		}
 		return ws, nil
 	}
 
@@ -204,6 +208,11 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 		return ws, h.addFailure(item, err)
 	}
 	ws.added, ws.newBranch = true, args[2] == "-b"
+	outcome := addedOnBranch
+	if ws.newBranch {
+		outcome = addedWithBranch
+	}
+	h.markApplied(worktreeAddedKey(item.LaunchID), outcome)
 	return ws, nil
 }
 

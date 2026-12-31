@@ -3,6 +3,7 @@ package terminal_test
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -709,6 +710,9 @@ func TestASpawnFailureAfterTheWorktreeLeavesNoOrphan(t *testing.T) {
 	if _, err := os.Stat(item.Worktree.Path); err == nil {
 		t.Errorf("a launch that failed with %s left its worktree %s behind, and the sweep keeps it", failed.Code, item.Worktree.Path)
 	}
+	if hasBranch(t, rp.checkout, "lab/q2-orphan") {
+		t.Errorf("a launch that failed with %s kept the branch lab/q2-orphan it made", failed.Code)
+	}
 
 	// The coordinator launches the issue again on a new lane, same branch.
 	again := r.launchItem(rp)
@@ -752,5 +756,197 @@ func TestASpawnFailureLeavesAReusedWorktreeAlone(t *testing.T) {
 	}
 	if _, err := os.Stat(notes); err != nil {
 		t.Fatalf("the failed relaunch removed the lane's kept worktree: %v", err)
+	}
+}
+
+// hasBranch says whether a checkout has a local branch.
+func hasBranch(t *testing.T, checkout, branch string) bool {
+	t.Helper()
+	cmd := exec.Command("git", "rev-parse", "--verify", "--quiet", "refs/heads/"+branch)
+	cmd.Dir = checkout
+	return cmd.Run() == nil
+}
+
+// A launch on a branch that was already there, with a commit of its own, fails at spawn: its worktree goes, and the
+// branch and its commit stay, because the launch did not make the branch.
+func TestASpawnFailureKeepsABranchThatWasThere(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	git(t, rp.checkout, "checkout", "-b", "lab/had-work")
+	if err := os.WriteFile(filepath.Join(rp.checkout, "work.md"), []byte("work\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, rp.checkout, "add", "work.md")
+	git(t, rp.checkout, "commit", "-m", "local work")
+	tip := git(t, rp.checkout, "rev-parse", "HEAD")
+	git(t, rp.checkout, "checkout", "main")
+
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.Prompt = "do the task" })
+	r.worktreeOf(&item, "lab/had-work")
+	blockBrief(t, r, item)
+	r.applyLaunch(item)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchSpawnFailed {
+		t.Fatalf("launch_failed code %s: %s", failed.Code, failed.Detail)
+	}
+	if _, err := os.Stat(item.Worktree.Path); err == nil {
+		t.Errorf("the failed launch left its worktree %s behind", item.Worktree.Path)
+	}
+	if !hasBranch(t, rp.checkout, "lab/had-work") {
+		t.Fatal("the failed launch deleted the branch lab/had-work, which it did not make")
+	}
+	if got := git(t, rp.checkout, "rev-parse", "refs/heads/lab/had-work"); got != tip {
+		t.Errorf("lab/had-work points at %s, want its commit %s", got, tip)
+	}
+}
+
+// A launch that made its branch from the local default branch (the fetch failed) cannot delete it with -d when the
+// checkout's HEAD lacks that branch's tip: the branch stays, and the failure's detail names it, so the stale base a
+// later launch on the branch would start from is visible.
+func TestASpawnFailureNamesTheBranchGitKept(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	// The local main is ahead of the HEAD the checkout is on, and origin cannot be fetched.
+	git(t, rp.checkout, "checkout", "-b", "elsewhere")
+	git(t, rp.checkout, "checkout", "main")
+	if err := os.WriteFile(filepath.Join(rp.checkout, "local.md"), []byte("local\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	git(t, rp.checkout, "add", "local.md")
+	git(t, rp.checkout, "commit", "-m", "local only")
+	git(t, rp.checkout, "checkout", "elsewhere")
+	git(t, rp.checkout, "remote", "set-url", "origin", filepath.Join(filepath.Dir(rp.origin), "gone.git"))
+
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.Prompt = "do the task" })
+	r.worktreeOf(&item, "lab/stale")
+	blockBrief(t, r, item)
+	r.applyLaunch(item)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchSpawnFailed {
+		t.Fatalf("launch_failed code %s: %s", failed.Code, failed.Detail)
+	}
+	if _, err := os.Stat(item.Worktree.Path); err == nil {
+		t.Errorf("the failed launch left its worktree %s behind", item.Worktree.Path)
+	}
+	if !hasBranch(t, rp.checkout, "lab/stale") {
+		t.Fatal("git branch -d deleted lab/stale; the test needs Git to refuse it")
+	}
+	if !strings.Contains(failed.Detail, "the branch lab/stale it made was kept") {
+		t.Errorf("the detail does not name the kept branch: %s", failed.Detail)
+	}
+}
+
+// faultTmux puts a wrapper where the handler finds tmux. When the file fault holds a tmux command name, that command
+// fails; "after-new-session" runs new-session and then fails, as when a set-option chained after it fails.
+func faultTmux(t *testing.T, r *rig) (fault string) {
+	t.Helper()
+	tmuxPath, err := exec.LookPath("tmux")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fault = filepath.Join(r.state, "tmux-fault")
+	script := fmt.Sprintf(`#!/bin/sh
+f=$(cat %[1]q 2>/dev/null)
+for a in "$@"; do
+	case "$a" in
+	new-session)
+		if [ "$f" = after-new-session ]; then %[2]q "$@"; echo "simulated fault after new-session" >&2; exit 1; fi ;;
+	list-panes|kill-session)
+		case " $f " in *" $a "*) echo "simulated fault in $a" >&2; exit 1 ;; esac ;;
+	esac
+done
+exec %[2]q "$@"
+`, fault, tmuxPath)
+	wrapper := filepath.Join(r.bin, "tmux")
+	if err := os.Remove(wrapper); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return fault
+}
+
+// X82 review: a launch that fails once tmux may have started its session removes its worktree only when no session of
+// the launch is there; otherwise the CLI may run in it, so the worktree and branch stay and the detail says so.
+func TestASpawnFailureKeepsTheWorktreeOfASessionThatMayRun(t *testing.T) {
+	cases := []struct {
+		name, fault string
+		kept        bool
+	}{
+		{"the pane cannot be read and the session cannot be closed", "list-panes kill-session", true},
+		{"tmux fails after it made the session", "after-new-session", true},
+		{"the pane cannot be read and the session is closed", "list-panes", false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := newRig(t, fastStart())
+			rp := r.newRepo("demo")
+			fault := faultTmux(t, r)
+			if err := os.WriteFile(fault, []byte(c.fault), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			item := r.launchItem(rp)
+			r.worktreeOf(&item, "lab/may-run")
+			r.applyLaunch(item)
+			failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+			if failed.Code != protocol.LaunchSpawnFailed {
+				t.Fatalf("launch_failed code %s: %s", failed.Code, failed.Detail)
+			}
+			_, statErr := os.Stat(item.Worktree.Path)
+			if !c.kept {
+				if statErr == nil {
+					t.Errorf("the session is gone, but the worktree %s stays: %s", item.Worktree.Path, failed.Detail)
+				}
+				return
+			}
+			if statErr != nil {
+				t.Fatalf("the worktree of a session that may still run was removed (%v): %s", statErr, failed.Detail)
+			}
+			if !hasBranch(t, rp.checkout, "lab/may-run") {
+				t.Error("the branch of a session that may still run was deleted")
+			}
+			if !strings.Contains(failed.Detail, "the worktree "+item.Worktree.Path+" it added is kept") {
+				t.Errorf("the detail does not say the worktree is kept: %s", failed.Detail)
+			}
+		})
+	}
+}
+
+// X82 review: a launch that added its worktree, then waited (here: for the Codex lock of its directory) when atcd
+// restarted, is retried and finds the worktree there. The journal says the launch added it, so a spawn failure of
+// the retry removes it and the branch it made, as the first attempt would have.
+func TestARetriedLaunchRemovesTheWorktreeItAddedBeforeARestart(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := codexItem(r, rp, func(l *protocol.LaunchItem) { l.Prompt = "do the task" })
+	r.worktreeOf(&item, "lab/retried")
+	r.handler.HoldDirectory(item.Worktree.Path)
+	r.applyLaunch(item)
+	key := terminal.WorktreeAddedKey(item.LaunchID)
+	waitFor(t, "the journal records the added worktree", func() bool { return r.host.outcome(key) != "" })
+
+	// atcd restarts with the journal it had: the launch has no outcome, so it runs again.
+	r.host.mu.Lock()
+	applied := maps.Clone(r.host.applied)
+	r.host.mu.Unlock()
+	again := newRigOn(t, r)
+	again.host.mu.Lock()
+	maps.Copy(again.host.applied, applied)
+	again.host.mu.Unlock()
+	if _, err := os.Stat(item.Worktree.Path); err != nil {
+		t.Fatalf("the first attempt left no worktree to retry in: %v", err)
+	}
+	blockBrief(t, again, item)
+	again.applyLaunch(item)
+	failed := decode[protocol.LaunchFailed](t, again.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchSpawnFailed {
+		t.Fatalf("launch_failed code %s: %s", failed.Code, failed.Detail)
+	}
+	if _, err := os.Stat(item.Worktree.Path); err == nil {
+		t.Errorf("the retried launch left the worktree %s it added before the restart", item.Worktree.Path)
+	}
+	if hasBranch(t, rp.checkout, "lab/retried") {
+		t.Error("the retried launch kept the branch lab/retried it made before the restart")
 	}
 }
