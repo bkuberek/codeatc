@@ -87,7 +87,7 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 	if err != nil {
 		return protocol.WorkSnapshot{}, err
 	}
-	items, dropped, err := r.issues(ctx, lists)
+	items, dropped, lowerBound, err := r.issues(ctx, lists)
 	if err != nil {
 		return protocol.WorkSnapshot{}, err
 	}
@@ -108,13 +108,17 @@ func (r *Reader) Snapshot(ctx context.Context) (protocol.WorkSnapshot, error) {
 			addState(clip(list.Label.Name, 64), r.category(list.Label.Name, protocol.WorkTodo), 0)
 		}
 	}
-	return protocol.NewWorkSnapshot(r.env.Now().UnixMilli(), items, dropped, states), nil
+	frame := protocol.NewWorkSnapshot(r.env.Now().UnixMilli(), items, dropped, states)
+	frame.DroppedLowerBound = lowerBound && dropped > 0
+	return frame, nil
 }
 
-func (r *Reader) issues(ctx context.Context, lists []boardList) ([]protocol.WorkItem, int, error) {
+func (r *Reader) issues(ctx context.Context, lists []boardList) ([]protocol.WorkItem, int, bool, error) {
 	items := []protocol.WorkItem{}
 	seen := map[int64]bool{}
 	scanned, dropped := 0, 0
+	// lowerBound is set when any part of dropped was a guess: GitLab sends no X-Total for a very large result set.
+	lowerBound := false
 	for _, state := range []string{"opened", "closed"} {
 		streamRead, streamFetched := 0, 0
 		for page := 1; ; page++ {
@@ -125,15 +129,16 @@ func (r *Reader) issues(ctx context.Context, lists []boardList) ([]protocol.Work
 			var nodes []issue
 			headers, err := r.get(ctx, "/issues", query, &nodes)
 			if err != nil {
-				return nil, 0, err
+				return nil, 0, false, err
 			}
 			if nodes == nil || len(nodes) > pageSize {
-				return nil, 0, &remote.Error{Code: "invalid_response"}
+				return nil, 0, false, &remote.Error{Code: "invalid_response"}
 			}
 			// At the scan budget, one count-only page can account for the closed stream.
 			if scanned == MaxItems {
 				total, _ := strconv.Atoi(headers.Get("X-Total"))
 				dropped += max(len(nodes), total)
+				lowerBound = lowerBound || headers.Get("X-Total") == ""
 				break
 			}
 			streamFetched += len(nodes)
@@ -143,7 +148,7 @@ func (r *Reader) issues(ctx context.Context, lists []boardList) ([]protocol.Work
 				}
 				streamRead++
 				if node.IID <= 0 || node.IID > 9999999999 || seen[node.IID] || node.State != state {
-					return nil, 0, &remote.Error{Code: "invalid_response"}
+					return nil, 0, false, &remote.Error{Code: "invalid_response"}
 				}
 				seen[node.IID] = true
 				scanned++
@@ -154,13 +159,14 @@ func (r *Reader) issues(ctx context.Context, lists []boardList) ([]protocol.Work
 			}
 			next, err := nextPage(headers, page, len(nodes))
 			if err != nil {
-				return nil, 0, err
+				return nil, 0, false, err
 			}
 			if scanned == MaxItems {
 				total, _ := strconv.Atoi(headers.Get("X-Total"))
 				dropped += max(0, max(total, streamFetched)-streamRead)
 				if next && total <= streamRead {
 					dropped++
+					lowerBound = true
 				}
 				break
 			}
@@ -169,7 +175,7 @@ func (r *Reader) issues(ctx context.Context, lists []boardList) ([]protocol.Work
 			}
 		}
 	}
-	return items, dropped, nil
+	return items, dropped, lowerBound, nil
 }
 
 // nextPage never follows server-provided URLs or unbounded page numbers.

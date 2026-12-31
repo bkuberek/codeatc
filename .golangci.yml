@@ -70,34 +70,11 @@ linters:
         linters: [forbidigo]
       # The test files that still sleep, waiting to be moved to a condition, a fake clock or testwait.Until
       # (odd/tasks/CI7-nosleeps.md, "Not done"). Remove a file's line when its last sleep goes; add none.
-      - { path: ^cmd/atc-tower/main_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/checkouts/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/adopt_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/command_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/review_idle_tick_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/roles_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/files/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/logins/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/messaging/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/schedules/gates_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/serve_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/files_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/flows_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/harness_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/override_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/relay_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/websocket_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/work/module_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/clone/clone_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/delivery_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/daemon/desired_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/discover/discover_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/daemon/epoch_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/local_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/login/login_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/daemon/loop_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/resources_darwin_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/resources_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/terminal/consoles_internal_test\.go$, linters: [forbidigo] }
@@ -113,7 +90,6 @@ linters:
       - { path: ^internal/daemon/usage/collector_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/usage/forward_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/usage/subscription_email_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/daemon/work/serve_test\.go$, linters: [forbidigo] }
       - { path: ^internal/demo/demo_test\.go$, linters: [forbidigo] }
       - { path: ^internal/discovery/codex_working_test\.go$, linters: [forbidigo] }
       - { path: ^internal/discovery/lane_end_real_test\.go$, linters: [forbidigo] }

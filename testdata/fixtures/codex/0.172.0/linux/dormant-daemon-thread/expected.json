@@ -69,6 +69,7 @@
           "lane_id": "01HF7YAT000000000000001MKG",
           "generation": 1,
           "data": {
+            "provider": "codex",
             "generation": 1,
             "model": "gpt-6.2-sol",
             "input_tokens": 19906,
