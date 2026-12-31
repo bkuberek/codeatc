@@ -106,6 +106,7 @@
           "lane_id": "01HF7YAT0000000000000007S2",
           "generation": 1,
           "data": {
+            "provider": "codex",
             "generation": 1,
             "model": "gpt-6.2-astra",
             "input_tokens": 17963,

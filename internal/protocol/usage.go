@@ -7,9 +7,11 @@ import (
 
 // UsageSession is the data of usage.session: cumulative counters of one session generation. atcd sends
 // it at most once every 60 seconds while the counters change, and once when the generation ends. Cost
-// is an API-equivalent estimate, never billing; it is absent when the model's price is unknown.
+// is an API-equivalent estimate, never billing; it is absent when the model's price is unknown. Provider is the
+// session's, so that atcd can tag the counters with that provider's login; the console labels the row with the provider
+// of the session it names, and an older atcd leaves it out.
 type UsageSession struct {
-	Provider            string   `json:"-"`
+	Provider            string   `json:"provider,omitempty"`
 	SubscriptionKey     string   `json:"subscription_key,omitempty"`
 	PlanType            string   `json:"plan_type,omitempty"`
 	Generation          int      `json:"generation"`
@@ -29,12 +31,14 @@ type UsageSession struct {
 	ContextPct          *float64 `json:"context_pct,omitempty"`
 }
 
-// Validate requires the generation, non-negative counters and a known source.
+// Validate requires the generation, non-negative counters, a known source, and a known provider when there is one.
 func (u UsageSession) Validate() error {
 	if err := ValidateSubscription(u.SubscriptionKey, u.PlanType); err != nil {
 		return err
 	}
 	switch {
+	case u.Provider != "" && !ValidProvider(u.Provider):
+		return errors.New("provider is claude or codex")
 	case u.Generation < 1:
 		return errors.New("generation is at least 1")
 	case u.InputTokens < 0 || u.OutputTokens < 0 || u.CacheReadTokens < 0 || u.CacheCreationTokens < 0 || u.ReasoningTokens < 0:
