@@ -247,3 +247,31 @@ test('a refusal is shown under the field its words name', () => {
   assert.strictEqual(X.errorField(e('internal', 'something broke', 500), 'launch', 'cron'), null);
   assert.strictEqual(X.errorField(null, 'launch', 'cron'), null);
 });
+
+// promptPartCount counts the messages as the console's promptParts (internal/console/schedules/action.go) does; the
+// expected counts are what promptParts answers for the same text.
+test('a prompt sent to a running session is split into parts as the console splits it', () => {
+  const line = 'b'.repeat(4999) + '\n';
+  const cases = [
+    ['x'.repeat(8192), 1],
+    ['a'.repeat(65424), 8],
+    ['a'.repeat(65425), 9],
+    [line.repeat(12), 12],
+    ['€'.repeat(21808), 8],
+    ['€'.repeat(21809), 9],
+    [('ab€😀\n' + 'z'.repeat(3000)).repeat(20), 10],
+  ];
+  for (const [text, parts] of cases) assert.strictEqual(X.promptPartCount(text), parts, Buffer.byteLength(text) + ' bytes');
+});
+
+test('checkAction refuses a send-if-running prompt the console would split into more than 8 parts', () => {
+  for (const kind of ['coordinator', 'resume']) {
+    const base = kind === 'coordinator' ? { project: 'p' } : { lane: 'w1' };
+    const req = (prompt, ifRunning) => Object.assign({}, base, { if_running: ifRunning, prompt });
+    assert.throws(() => X.checkAction(kind, req('a'.repeat(65500), 'send')), /at most 8 messages of 8 KiB \(about 64 KiB\), and this one would take 9/);
+    // 60,000 bytes of 5,000-byte lines: under 64 KiB, but a part holds one line, so it takes 12.
+    assert.throws(() => X.checkAction(kind, req(('b'.repeat(4999) + '\n').repeat(12), 'send')), /would take 12/);
+    assert.doesNotThrow(() => X.checkAction(kind, req('a'.repeat(65424), 'send')));
+    assert.doesNotThrow(() => X.checkAction(kind, req('a'.repeat(65500), 'skip')));
+  }
+});

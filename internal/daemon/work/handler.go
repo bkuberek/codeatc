@@ -218,10 +218,12 @@ func (h *Handler) knownFolder(p protocol.ProjectRef, path string) bool {
 	return false
 }
 
-// Timing is a relay's clock and interval.
+// Timing is a relay's clock and interval. Every and Now default to ReadEvery and time.Now, and After, the wait
+// before a refresh that comes within RefreshAtMost of the last read, to time.After.
 type Timing struct {
 	Every time.Duration
 	Now   func() time.Time
+	After func(time.Duration) <-chan time.Time
 }
 
 // Serve runs one work relay on an open socket (work.md, "The work relay"): it reads at once and then every interval,
@@ -234,6 +236,9 @@ func Serve(ctx context.Context, conn *websocket.Conn, once bool, build func() (R
 	}
 	if timing.Now == nil {
 		timing.Now = time.Now
+	}
+	if timing.After == nil {
+		timing.After = time.After
 	}
 	s := &server{conn: conn, build: build, now: timing.Now}
 	refresh := make(chan struct{}, 1)
@@ -288,7 +293,7 @@ func Serve(ctx context.Context, conn *websocket.Conn, once bool, build func() (R
 				select {
 				case <-ctx.Done():
 					return
-				case <-time.After(wait):
+				case <-timing.After(wait):
 				}
 			}
 			ticker.Reset(timing.Every)
@@ -375,10 +380,11 @@ func (s *server) read(ctx context.Context) bool {
 	}
 	s.lastErr = ""
 	hashed, _ := json.Marshal(struct {
-		Items   []protocol.WorkItem
-		Dropped int
-		States  []protocol.WorkStateSeen
-	}{frame.Items, frame.Dropped, frame.States})
+		Items      []protocol.WorkItem
+		Dropped    int
+		LowerBound bool
+		States     []protocol.WorkStateSeen
+	}{frame.Items, frame.Dropped, frame.DroppedLowerBound, frame.States})
 	sum := sha256.Sum256(hashed)
 	if s.sent && sum == s.lastHash {
 		return true

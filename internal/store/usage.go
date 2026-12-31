@@ -149,24 +149,48 @@ func (w ProviderWindow) Freshness(now int64) string {
 	}
 }
 
-// RecordProviderWindow stores a reading unless the same provider, window and
-// machine already has one within a minute of it; the console keeps at most one
-// row per minute and drops readings that arrive sooner. It reports whether the
-// reading was stored.
+// RecordProviderWindow stores a reading, keeping at most one row per minute for the same provider, window, machine
+// and subscription. A reading within a minute of a stored row of that key replaces the row when it is newer than
+// every such row, and is dropped otherwise (data-model.md, "Usage snapshots"): atcd holds a changed reading until
+// a minute after its last report but stamps it with its observed time, so the newer reading must win. It reports
+// whether the reading was stored, as a new row or in place of an older one.
 func (q *Queries) RecordProviderWindow(ctx context.Context, w ProviderWindow) (bool, error) {
 	if !windowNamePattern.MatchString(w.WindowName) {
 		return false, invalid("window name %q does not match %s", w.WindowName, windowNamePattern)
 	}
+	args := []any{w.Provider, w.WindowName, w.ObservedAt, w.MachineID, w.UsedPct, w.ResetsAt, w.WindowMinutes, w.PlanType,
+		w.Source, providerWindowMinGap.Milliseconds(), w.SubscriptionID}
+	// The newest row of the key in the minute before the reading (only one: after a subscription merge a key can
+	// hold two rows less than a minute apart, and moving both would collide), if no row of the key is as new or
+	// newer within the minute, and no row of another subscription already holds the primary key the reading would take.
 	tag, err := q.exec(ctx, `
+UPDATE provider_windows SET observed_at = $3::bigint, used_pct = $5::numeric, resets_at = $6::bigint,
+  window_minutes = $7::int, plan_type = $8::text, source = $9::text
+WHERE provider = $1::text AND window_name = $2::text AND machine_id = $4::text
+  AND subscription_id IS NOT DISTINCT FROM $11::text
+  AND observed_at = (SELECT max(o.observed_at) FROM provider_windows o
+    WHERE o.provider = $1::text AND o.window_name = $2::text AND o.machine_id = $4::text
+      AND o.subscription_id IS NOT DISTINCT FROM $11::text
+      AND o.observed_at > $3::bigint - $10::bigint AND o.observed_at < $3::bigint)
+  AND NOT EXISTS (
+    SELECT 1 FROM provider_windows n
+    WHERE n.provider = $1::text AND n.window_name = $2::text AND n.machine_id = $4::text
+      AND ((n.subscription_id IS NOT DISTINCT FROM $11::text AND n.observed_at >= $3::bigint AND n.observed_at < $3::bigint + $10::bigint)
+        OR n.observed_at = $3::bigint))`, args...)
+	if err != nil {
+		return false, fmt.Errorf("store: record provider window: %w", mapErr(err))
+	}
+	if tag.RowsAffected() > 0 {
+		return true, nil
+	}
+	tag, err = q.exec(ctx, `
 INSERT INTO provider_windows (`+providerWindowCols+`)
 SELECT $1::text, $2::text, $3::bigint, $4::text, $5::numeric, $6::bigint, $7::int, $8::text, $9::text, $11::text
 WHERE NOT EXISTS (
   SELECT 1 FROM provider_windows
   WHERE provider = $1 AND window_name = $2 AND machine_id = $4
     AND observed_at > $3::bigint - $10::bigint AND observed_at < $3::bigint + $10::bigint AND subscription_id IS NOT DISTINCT FROM $11::text)
-ON CONFLICT DO NOTHING`,
-		w.Provider, w.WindowName, w.ObservedAt, w.MachineID, w.UsedPct, w.ResetsAt, w.WindowMinutes, w.PlanType,
-		w.Source, providerWindowMinGap.Milliseconds(), w.SubscriptionID)
+ON CONFLICT DO NOTHING`, args...)
 	if err != nil {
 		return false, fmt.Errorf("store: record provider window: %w", mapErr(err))
 	}

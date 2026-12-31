@@ -10,6 +10,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
@@ -227,22 +229,17 @@ func decodeLogin(t *testing.T, body string) logins.View {
 // waitState reads the login until its state is one of want.
 func (m *machine) waitState(id string, want ...string) logins.View {
 	m.r.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
 	var last logins.View
-	for time.Now().Before(deadline) {
+	if !testwait.Until(30*time.Second, 5*time.Millisecond, func() bool {
 		status, body := m.r.do(http.MethodGet, "/v1/machines/"+m.name+"/logins/"+id, nil)
 		if status != http.StatusOK {
 			m.r.t.Fatalf("login = %d %s", status, body)
 		}
 		last = decodeLogin(m.r.t, body)
-		for _, w := range want {
-			if last.State == w {
-				return last
-			}
-		}
-		time.Sleep(20 * time.Millisecond)
+		return slices.Contains(want, last.State)
+	}) {
+		m.r.t.Fatalf("the login stayed %+v, not %v", last, want)
 	}
-	m.r.t.Fatalf("the login stayed %+v, not %v", last, want)
 	return last
 }
 
@@ -484,12 +481,8 @@ func TestCancelStopsTheSignIn(t *testing.T) {
 		t.Fatalf("cancel = %d %s", status, body)
 	}
 	// atcd kills the CLI: its sign-in ends in its own log.
-	deadline := time.Now().Add(10 * time.Second)
-	for !strings.Contains(m.log.String(), "a provider sign-in ended") {
-		if time.Now().After(deadline) {
-			t.Fatalf("atcd did not end the sign-in: %s", m.log.String())
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool { return strings.Contains(m.log.String(), "a provider sign-in ended") }) {
+		t.Fatalf("atcd did not end the sign-in: %s", m.log.String())
 	}
 	events, _ := r.st.EventsAfter(t.Context(), 0, 1000)
 	found := false
@@ -562,9 +555,15 @@ func TestTheRoutesRefuseWhatTheyCannotDo(t *testing.T) {
 	}
 
 	// An unreachable machine is refused before anything starts.
-	time.Sleep(5 * time.Millisecond)
-	if _, err := r.st.MarkUnreachable(t.Context(), time.Millisecond); err != nil {
-		t.Fatal(err)
+	// Once a millisecond has passed since the heartbeats, which the store's clock says.
+	if !testwait.Until(10*time.Second, time.Millisecond, func() bool {
+		ids, err := r.st.MarkUnreachable(t.Context(), time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids) > 0
+	}) {
+		t.Fatal("no machine went stale")
 	}
 	if status, body := start("alpha", map[string]any{"provider": "claude", "confirm": true}); status != http.StatusConflict || !strings.Contains(body, protocol.CodeMachineUnreachable) {
 		t.Errorf("unreachable = %d %s", status, body)
