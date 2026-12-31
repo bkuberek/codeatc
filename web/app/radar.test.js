@@ -846,12 +846,18 @@ test('a layout that is no square larger than the frame lets no part of the bar l
   }
 });
 
-test('a drawer starts beneath the bar and the open options, and ends 8 px above the square', () => {
-  assert.deepStrictEqual(R.drawerSpan(700, 'over', 48, 0), { top: 56, height: 700 - 56 - 8 }, 'B + 8 px below the top when the bar is over the corners');
-  assert.deepStrictEqual(R.drawerSpan(400, 'side', 48, 0), { top: 8, height: 400 - 8 - 8 }, '8 px below the top beside a rail');
-  assert.deepStrictEqual(R.drawerSpan(400, 'side', 48, 120), { top: 128, height: 400 - 128 - 8 }, '8 px below the open options');
-  assert.strictEqual(R.drawerSpan(400, 'over', 48, 30).top, 56, 'options that reach less far change nothing');
-  assert.strictEqual(R.drawerSpan(100, 'side', 48, 300).height, 0, 'never negative');
+test('a drawer starts beneath the bar and ends 8 px above the square, wherever the options are', () => {
+  assert.deepStrictEqual(R.drawerSpan(700, 'over', 48), { top: 56, height: 700 - 56 - 8 }, 'B + 8 px below the top when the bar is over the corners');
+  assert.deepStrictEqual(R.drawerSpan(400, 'side', 48), { top: 8, height: 400 - 8 - 8 }, '8 px below the top beside a rail');
+  assert.deepStrictEqual(R.drawerSpan(400, 'side', 48, 120), { top: 8, height: 384 }, 'the open options cover it and do not move it');
+  assert.strictEqual(R.drawerSpan(10, 'side', 48).height, 0, 'never negative');
+});
+
+test('the open options fill the square, clear of the controls over the corners, 8 px from its top and bottom', () => {
+  assert.deepStrictEqual(R.optionsSpan(480, 'top', 56), { top: 8, height: 464 }, 'under a row: the whole square less 8 px at each end');
+  assert.deepStrictEqual(R.optionsSpan(400, 'side', 48), { top: 8, height: 384 }, 'beside a rail');
+  assert.deepStrictEqual(R.optionsSpan(700, 'over', 48), { top: 56, height: 636 }, 'over the corners: from B + 8 px, under the controls');
+  assert.strictEqual(R.optionsSpan(10, 'top', 48).height, 0, 'never negative');
 });
 
 // --- the bar's place keeps itself: the corners hold on until they fail and are taken back with room to spare ---

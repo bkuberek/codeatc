@@ -89,7 +89,8 @@ const radarControlSizes = `(() => {
  return bad;
 })()`
 
-// The options lie inside the square, clear of the controls; an open panel never intersects them. The panel's head is at its top,
+// The options lie inside the square, clear of the controls; a panel beside or below never intersects them (a drawer lies
+// under them, drawerUnderOptions). The panel's head is at its top,
 // inside its border, and the options do not meet it; the caption is the screen reader's: a 1x1 px box that is the figure's last
 // child, outside the panel, and the scope's description.
 const toolbarClearOfPanelHead = `(() => {
@@ -97,12 +98,12 @@ const toolbarClearOfPanelHead = `(() => {
  if(!toolbar || toolbar.hidden || panel.hidden) return false;
  const a=toolbar.getBoundingClientRect(),b=panel.getBoundingClientRect(),h=head.getBoundingClientRect(),c=caption.getBoundingClientRect(),scope=document.querySelector('.radar-scope').getBoundingClientRect(),act=document.querySelector('.radar-actions').getBoundingClientRect();
  const clearOfControls = a.bottom<=act.top || act.bottom<=a.top || a.right<=act.left || act.right<=a.left;
- const figure=document.querySelector('figure.radar');
- const headAtTop = h.height>0 && h.top>=b.top-0.5 && h.top<=b.top+1.5 && (a.bottom<=h.top || h.bottom<=a.top || a.right<=h.left || h.right<=a.left);
+ const figure=document.querySelector('figure.radar'), drawer=document.querySelector('.radar-frame').classList.contains('radar-drawer');
+ const headAtTop = h.height>0 && h.top>=b.top-0.5 && h.top<=b.top+1.5 && (drawer || a.bottom<=h.top || h.bottom<=a.top || a.right<=h.left || h.right<=a.left);
  const captionHidden = c.width<=1 && c.height<=1 && caption.textContent.trim().length>0 && !panel.contains(caption) && caption.parentNode===figure && caption===figure.lastElementChild &&
    document.querySelector('.radar-scope').getAttribute('aria-describedby')===caption.id;
  return a.width>0 && a.height>0 && b.height>0 && headAtTop && captionHidden && a.left>=scope.left && a.right<=scope.right && a.top>=scope.top && a.bottom<=scope.bottom && clearOfControls &&
-   (a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left);
+   (drawer || a.bottom<=b.top || b.bottom<=a.top || a.right<=b.left || b.right<=a.left);
 })()`
 
 // A Work redraw measures once before moving its replacement filters into the
@@ -127,18 +128,21 @@ func (p *terminalPage) waitForToolbarLayout(condition string) {
 	}
 }
 
-// stageBoxes reads where the square, the bar and a panel beside or below it stand: opening or closing the options leaves them
-// where they are; only a drawer moves, to start beneath the options.
+// stageBoxes reads where the square, the bar and the panel (beside, below, or a drawer) stand: opening or closing the
+// options leaves them all where they are.
 const stageBoxes = `(() => {
  const q = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].map((v) => Math.round(v * 10) / 10); };
- return JSON.stringify([q('.radar-scope'), q('.radar-bar'), document.querySelector('.radar-frame').classList.contains('radar-drawer') ? null : q('.radar-panel')]);
+ return JSON.stringify([q('.radar-scope'), q('.radar-bar'), q('.radar-panel')]);
 })()`
 
-// drawerBelowOptions says the drawer, when the frame has one, starts beneath the open options (8 px below them).
-const drawerBelowOptions = `(() => {
+// drawerUnderOptions says the drawer, when the frame has one, keeps its place under the open options: it starts 8 px below
+// the square's top (B + 8 px under a bar over the corners), and what shows at its middle is the options.
+const drawerUnderOptions = `(() => {
  if (!document.querySelector('.radar-frame').classList.contains('radar-drawer')) return true;
- const o = document.querySelector('.radar-toolbar-controls').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect();
- return p.top >= o.bottom + 7.5 && p.height > 0;
+ const frame = document.querySelector('.radar-frame'), s = document.querySelector('.radar-scope').getBoundingClientRect(), p = document.querySelector('.radar-panel').getBoundingClientRect();
+ const top = frame.classList.contains('radar-dock-over') ? parseFloat(getComputedStyle(frame).getPropertyValue('--radar-b')) + 8 : 8;
+ const hit = document.elementFromPoint(p.left + p.width / 2, p.top + Math.min(p.height, 40) / 2);
+ return Math.abs(p.top - s.top - top) <= 1 && p.height > 0 && !!hit && !!hit.closest('.radar-toolbar-controls');
 })()`
 
 // The options never cover the panel's head, the card or the panel's rows, in normal and full-screen mode on both radars: with the
@@ -201,7 +205,7 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
 						p.read(`(()=>{const panel=document.querySelector('.radar-panel-toggle');if(panel.getAttribute('aria-expanded')==='false')__browserClick(panel);
        const toolbar=document.querySelector('.radar-toolbar-toggle');if(toolbar.getAttribute('aria-expanded')==='false')__browserClick(toolbar);
        document.querySelector('.radar-panel').scrollTop=0;return 'ok';})()`)
-						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + ") && " + drawerBelowOptions + " && " + radarRuleHolds(page))
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + ") && " + drawerUnderOptions + " && " + radarRuleHolds(page))
 						p.waitFor("(" + barClearOfCircle + ").length === 0")
 						p.shoot(page + "-" + state)
 						// The head stays at the panel's top while the panel scrolls. At the desk size, in normal mode, the panel beside the
@@ -224,7 +228,7 @@ func TestRadarToolbarDoesNotCoverCaption(t *testing.T) {
                         })()`)
 						p.waitForToolbarLayout(`document.querySelector('.radar-toolbar-controls').hidden && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
-						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + `) && ` + drawerBelowOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
+						p.waitForToolbarLayout("(" + toolbarClearOfPanelHead + `) && ` + drawerUnderOptions + ` && Math.abs(document.querySelector('.radar-scope').getBoundingClientRect().width-window.__scopeSide)<1 && ` + stageBoxes + ` === window.__stageBoxes`)
 					}
 					p.read(`String(__browserClick(document.querySelector('.radar-full')))`)
 					p.waitFor(`!document.querySelector('.radar-max')`)
@@ -607,6 +611,117 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							p.waitFor(`!document.querySelector('.radar-max')`)
 						}
 					}
+				}
+				if errs := p.errs(); len(errs) > 0 {
+					t.Fatal(errs)
+				}
+			})
+		}
+	}
+}
+
+// optionsFill reads how the open options fill the square: their top 8 px below the square's (B + 8 px under a bar over the
+// corners), their height the square's less that and 8 px, or the room left in view below their top less 12 px (never under
+// 120 px) when that is less; 10 px in from the square's sides; whether they scroll; and the contrast of their text over
+// their translucent Night composited on Night.
+const optionsFill = `(() => {
+ const frame = document.querySelector('.radar-frame'), pop = document.querySelector('.radar-toolbar-controls');
+ if (!pop || pop.hidden) return {bad: ['the options are not open']};
+ const s = document.querySelector('.radar-scope').getBoundingClientRect(), o = pop.getBoundingClientRect(), bad = [];
+ const top = frame.classList.contains('radar-dock-over') ? parseFloat(getComputedStyle(frame).getPropertyValue('--radar-b')) + 8 : 8;
+ const vv = window.visualViewport, bottom = vv ? vv.offsetTop + vv.height : innerHeight;
+ const want = Math.min(s.height - top - 8, Math.max(120, Math.floor(bottom - o.top - 12)));
+ if (Math.abs(o.top - s.top - top) > 1) bad.push('top ' + (o.top - s.top) + ' px below the square, want ' + top);
+ if (Math.abs(o.height - want) > 1) bad.push('height ' + o.height + ', want ' + want);
+ if (Math.abs(o.left - s.left - 10) > 1 || Math.abs(s.right - o.right - 10) > 1) bad.push('not 10 px in from the square\'s sides');
+ const bg = getComputedStyle(pop).backgroundColor.match(/[\d.]+/g).map(Number), alpha = bg.length > 3 ? bg[3] : 1;
+ const night = [7, 11, 20], ink = getComputedStyle(pop).color.match(/[\d.]+/g).map(Number).slice(0, 3);
+ const lum = (c) => c.map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4); }).reduce((t, v, i) => t + [0.2126, 0.7152, 0.0722][i] * v, 0);
+ // The scope's brightest stroke under the sheet: the sweep's teal, which the blur spreads; the text must read over it too.
+ const over = (under) => under.map((v, i) => alpha * bg[i] + (1 - alpha) * v), contrast = (a, b) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+ return {bad, translucent: alpha < 0.9 && alpha >= 0.6, contrast: Math.min(contrast(ink, over(night)), contrast(ink, over([77, 227, 193]))),
+   scrolls: pop.scrollHeight > pop.clientHeight + 1, focused: document.activeElement === pop};
+})()`
+
+// The open options are an overlay that fills the square (G41), on a desk and a phone upright and on its side, light and
+// dark, on the Sessions and Work radars: they take the focus when opened, fill the square's height (or the room left in
+// view) and width, show the scope through a translucent Night with their text at AA contrast or more, and scroll only when
+// their content is taller; on the Work radar on a desk an opened State list fits inside them without their scrolling; Escape closes
+// the list first and then the options, and gives the focus back to Filters.
+func TestRadarOptionsFillTheSquare(t *testing.T) {
+	path := chromium(t)
+	w := newWorkWorld(t)
+	w.seed(t.TempDir())
+	w.labd(t.Context())
+	cookie := w.signIn()
+	for _, run := range []struct {
+		name          string
+		width, height int64
+		mobile        bool
+	}{{"desk", 1440, 900, false}, {"portrait", 480, 860, true}, {"landscape", 1040, 420, true}} {
+		for _, scheme := range []string{"light", "dark"} {
+			t.Run(run.name+"-"+scheme, func(t *testing.T) {
+				size := "desk"
+				if run.mobile {
+					size = "phone"
+				}
+				p := (&terminalWorld{world: w.world}).openTerminalPage(t, path, size, scheme, &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+				viewport := chromedp.EmulateViewport(run.width, run.height)
+				if run.mobile {
+					viewport = chromedp.EmulateViewport(run.width, run.height, chromedp.EmulateMobile, chromedp.EmulateTouch, chromedp.EmulateScale(3))
+				}
+				if err := chromedp.Do(p.ctx, viewport); err != nil {
+					t.Fatal(err)
+				}
+				p.prefix = "radar-options-fill-" + run.name + "-" + scheme
+				for _, page := range []string{"sessions", "work"} {
+					url, mode := w.base+"/#/", `[data-view="radar"]`
+					if page == "work" {
+						url = w.base + "/#/projects/" + w.project.ID + "/work"
+						mode = `[data-mode="radar"]`
+					}
+					p.navigate(url)
+					p.waitFor(`document.querySelector('` + mode + `')`)
+					p.read(`String(__browserClick(document.querySelector('` + mode + `')))`)
+					p.waitFor(`document.querySelector('.radar-scope [role=option]') && document.fonts.status === 'loaded'`)
+					p.read(`(() => { const t = document.querySelector('.radar-toolbar-toggle'); if (t.getAttribute('aria-expanded') === 'true') __browserClick(t); return ''; })()`)
+					p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden`)
+					p.read(`String(__browserClick(document.querySelector('.radar-toolbar-toggle')))`)
+					p.waitForToolbarLayout(`(` + optionsFill + `).bad.length === 0`)
+					var got struct {
+						Bad         []string
+						Translucent bool
+						Contrast    float64
+						Scrolls     bool
+						Focused     bool
+					}
+					p.decode(optionsFill, &got)
+					if !got.Focused || !got.Translucent || got.Contrast < 4.5 {
+						t.Errorf("%s: focused %v, translucent %v, text at %.2f:1; want the focus in the options, a translucent sheet, AA text", page, got.Focused, got.Translucent, got.Contrast)
+					}
+					// On a desk the options' content is shorter than the square: no scroll inside.
+					if run.name == "desk" && got.Scrolls {
+						t.Errorf("%s: the options scroll on a desk, where their content fits the square", page)
+					}
+					p.shoot(page)
+					if page == "work" && run.name == "desk" {
+						// The State list opens inside the options, which hold it without scrolling (on a phone the list opens in
+						// place, taller than the square, and the options scroll as they should).
+						p.read(`String(__browserClick(document.querySelector('.radar-toolbar-controls [data-filter=state] summary')))`)
+						p.waitFor(`document.querySelector('.radar-toolbar-controls [data-filter=state]').open`)
+						if got := p.read(`(() => { const pop = document.querySelector('.radar-toolbar-controls'), o = pop.getBoundingClientRect(), l = pop.querySelector('[data-filter=state] .multi-select-pop').getBoundingClientRect();
+							return String(l.bottom <= o.bottom + 1 && l.top >= o.top - 1 && pop.scrollHeight <= pop.clientHeight + 1); })()`); got != "true" {
+							t.Errorf("the open State list does not fit inside the options without their scrolling")
+						}
+						p.shoot("work-state-list")
+						p.read(`document.querySelector('.radar-toolbar-controls [data-filter=state] summary').focus(), ''`)
+						p.keys("\x1b")
+						p.waitFor(`!document.querySelector('.radar-toolbar-controls [data-filter=state]').open && !document.querySelector('.radar-toolbar-controls').hidden`)
+					}
+					// Escape inside the options closes them and gives the focus back to Filters, which opened them.
+					p.read(`document.querySelector('.radar-toolbar-controls').focus(), ''`)
+					p.keys("\x1b")
+					p.waitFor(`document.querySelector('.radar-toolbar-controls').hidden && document.activeElement === document.querySelector('.radar-toolbar-toggle') && document.querySelector('.radar-toolbar-toggle').getAttribute('aria-expanded') === 'false'`)
 				}
 				if errs := p.errs(); len(errs) > 0 {
 					t.Fatal(errs)

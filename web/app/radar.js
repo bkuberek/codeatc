@@ -447,11 +447,18 @@
   }
 
   // drawerSpan is where a Drawer's panel stands in the square, as its top and its height: the drawer starts B + 8 px
-  // below the square's top when the bar is over the corners and 8 px below it when the bar is a rail, or 8 px below
-  // the open options when they reach lower (optionsBottom, from the square's top, or 0 when they are closed), and ends
-  // 8 px above the square's bottom.
-  function drawerSpan(size, dock, thickness, optionsBottom) {
-    var top = Math.max(dock === 'over' ? thickness + 8 : 8, optionsBottom > 0 ? optionsBottom + 8 : 0);
+  // below the square's top when the bar is over the corners and 8 px below it when the bar is a rail, and ends 8 px
+  // above the square's bottom. The open options cover it rather than move it (optionsSpan).
+  function drawerSpan(size, dock, thickness) {
+    var top = dock === 'over' ? thickness + 8 : 8;
+    return { top: top, height: Math.max(0, size - top - 8) };
+  }
+
+  // optionsSpan is where the open options stand over the square, as their top and their height: they fill it, from 8 px
+  // below its top (B + 8 px when the bar is over the corners, clear of the controls) to 8 px above its bottom, so that
+  // they scroll only when their content is taller than that.
+  function optionsSpan(size, dock, thickness) {
+    var top = dock === 'over' ? thickness + 8 : 8;
     return { top: top, height: Math.max(0, size - top - 8) };
   }
 
@@ -1123,7 +1130,7 @@
     // headAction holds a control the page puts in the panel's head (the Work page's archive line), environment.headAction.
     var headAction = h('div', { class: 'radar-panel-action', hidden: true });
     var head = h('header', { class: 'radar-panel-head' }, headTitle, headSub, headAction);
-    var toolbarControls = h('div', { id: controlsId, class: 'radar-toolbar-controls' });
+    var toolbarControls = h('div', { id: controlsId, class: 'radar-toolbar-controls', tabindex: '-1' });
     var optionsButton = h('button', { type: 'button', class: 'btn radar-toolbar-toggle', 'data-focus-key': 'radar-filters', 'aria-controls': controlsId, onclick: toggleToolbar });
     var toolbar = h('div', { class: 'radar-toolbar', role: 'group', 'aria-label': 'Radar options' }, toolbarControls);
     var node = h('figure', { class: 'radar' }, frameEl, caption);
@@ -1277,10 +1284,26 @@
       toolbarControls.hidden = !expanded;
       root.requestAnimationFrame(function () { if (!stopped && frameEl.isConnected) onResize(); });
     }
+    // toggleToolbar opens or closes the options. Opened, they take the focus (the sheet itself, so that a phone's keyboard
+    // stays down) and remember what had it; closed while the focus is inside them, they give it back to that, or to
+    // Filters when it is gone.
+    var toolbarOpener = null;
     function toggleToolbar() {
-      var mode = isFull() ? 'full' : 'normal';
+      var mode = isFull() ? 'full' : 'normal', held = root.document.activeElement, inside = toolbarControls.contains(held);
       display[mode] = !display[mode]; persistDisplay(); syncToolbar();
+      if (display[mode]) {
+        toolbarOpener = held && held !== root.document.body ? held : optionsButton;
+        toolbarControls.focus({ preventScroll: true });
+      } else if (inside) {
+        (toolbarOpener && toolbarOpener.isConnected ? toolbarOpener : optionsButton).focus({ preventScroll: true });
+        toolbarOpener = null;
+      }
     }
+    // Escape inside the open options closes them, unless a control of theirs (an open list) used it first.
+    toolbarControls.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape' || e.defaultPrevented || toolbarControls.hidden) return;
+      e.preventDefault(); e.stopPropagation(); toggleToolbar();
+    });
     var displayEntries = [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']];
     if (opts.communications) displayEntries.push(['radio', 'Radio']);
     if (opts.coordinators) displayEntries.push(['team', 'Light a coordinator\'s project']);
@@ -1519,9 +1542,9 @@
       var model = barModel(coarse, words, actions.children.length);
       frameEl.style.setProperty('--radar-readout', model.readout.w + 'px');
       fitToolbar();
-      // A drawer starts beneath the bar and beneath the options while they are open.
-      var square = box.getBoundingClientRect(), options = toolbarControls.hidden ? null : toolbarControls.getBoundingClientRect();
-      var drawer = drawerSpan(side, fit.dock, fit.thickness, options ? Math.ceil(options.bottom - square.top) : 0);
+      // A drawer starts beneath the bar; the open options fill the square over it.
+      var square = box.getBoundingClientRect(), drawer = drawerSpan(side, fit.dock, fit.thickness);
+      frameEl.style.setProperty('--radar-options-height', optionsSpan(side, fit.dock, fit.thickness).height + 'px');
       frameEl.style.setProperty('--radar-drawer-top', top + drawer.top + 'px');
       frameEl.style.setProperty('--radar-drawer-height', drawer.height + 'px');
       scopeAt = { x: square.left - rect.left, y: square.top - rect.top };
@@ -3033,7 +3056,7 @@
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
+    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
