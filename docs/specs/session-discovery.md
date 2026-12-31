@@ -66,6 +66,27 @@ An observed agent carrying a valid `ATC_LANE_ID` different from its own lane rep
 
 An observed session still in `starting` without a transcript or rollout after ten minutes from process start becomes `idle` with `state_reason: no_transcript` and source `process`. This is a diagnostic, not an end or evidence of work completion. A later provider state replaces it normally.
 
+## Subagents
+
+A subagent (Claude Code's Agent tool, a Codex subagent thread) runs inside its session's process: it has no lane, no terminal and no messages, and it is never a session. `atcd` finds it only through its transcript, and reports each subagent of a session in the row's `subagent_list`, beside the count `subagents` (every subagent transcript the session has, finished ones included).
+
+An entry is `{id, type, task, started_at, last_activity_at, active}`:
+
+| Field | Claude Code | Codex |
+|---|---|---|
+| `id` | The transcript's name less `agent-` and `.jsonl` (the hex) | The thread ID |
+| `type` | `agentType` of the sidecar `agent-<hex>.meta.json` (`general-purpose`, `Explore`, a plugin's agent type) | `agent_role` of the spawn, else `subagent` |
+| `task` | `description` of the sidecar: the one-line task the Agent tool was given | The thread's name in `session_index.jsonl`, else `agent_nickname` |
+| `started_at` | The `timestamp` of the transcript's first record | The `timestamp` of the rollout's `session_meta` record |
+| `last_activity_at` | The transcript's newest write (its modification time) | The newest record of the rollout |
+| `active` | The sidecar's `finished` is not `true`, and the transcript was written in the last 10 minutes | A turn of the thread runs (its derived state is `working`) |
+
+An entry always passes the row's validation, so one odd file never costs the machine its snapshot: `type` is cut like `task` (one line of at most 120 bytes), a time before 1970 is left out, and a subagent whose `id` is empty (a file named `agent-.jsonl`) or longer than 128 bytes is not listed, though `subagents` still counts it.
+
+The sidecars seen in December 2026 have `agentType`, `description`, `finished` (`true` once the subagent returned; it is written again then, with the transcript's last write), `isBuiltIn`, `model`, `spawnDepth` and `toolUseId`, among others; `atcd` reads only the three named above, at most 4 KiB of it, again when its size or modification time changes; a sidecar that does not parse (not an object, or cut at 4 KiB) leaves the last `type` and `task` it read. Once a subagent is finished, its sidecar is looked at again only when its transcript changes. The first record is read (at most 64 KiB) once it is whole: a first record without a `timestamp` leaves `started_at` out and is not read again. A transcript without a sidecar (older versions) has an empty `type` and `task`. A `task` is one line of at most 120 bytes: `atcd` turns line breaks into spaces and cuts it at a character boundary with `…`. It is the one piece of prompt text `atcd` reports: the short description the agent gave its subagent, never the subagent's prompt or output.
+
+**How long a finished one stays listed.** A finished subagent stays in the list for 10 minutes after its last activity, then leaves it (the count keeps it). The list holds at most 16 entries: the active ones first, then the most recent, by `last_activity_at`. A change of a subagent's `last_activity_at` alone is reported as the row's `last_activity_at` is, at most once per 30 seconds; any other change of the list (a subagent starts, finishes or leaves) within a second. When the session ends, its final row reports every subagent not `active`.
+
 ## Sources
 
 `atcd` reads the sources in the following tables and nothing else. It never reads `~/.claude/history.jsonl`, `~/.codex/history.jsonl`, `~/.codex/auth.json`, or any `*.key` file, and it never opens a `*.key` file in `~/.claude/sessions/`, not even to watch it for changes.
@@ -80,6 +101,7 @@ Claude Code 2.1.33x writes a registry file per live process and an append-only t
 | `~/.claude/sessions/<pid>.<hex>.key` | None. Skipped by name. | Present |
 | `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl` | Records with `type` `assistant` and `user`. From `assistant`: `timestamp`, `cwd`, `gitBranch`, `sessionId`, `requestId`, `message.id`, `message.model`, `message.stop_reason`, `message.usage`, and the `type` of each `message.content` block. From `user`: `timestamp` and the `type` of each content block. | Yes. A transcript holds about 25 other record types; `atcd` skips them. |
 | `~/.claude/projects/<encoded-cwd>/<sessionId>/subagents/*.jsonl` | Same as the transcript, counted into the parent session | Directory present |
+| `~/.claude/projects/<encoded-cwd>/<sessionId>/subagents/agent-<hex>.meta.json` | `agentType`, `description`, `finished` (["Subagents"](#subagents)) | Yes, on Linux |
 | Status line drop file | Rate limits, cost estimate, and context use (`context_window`, and the model id for a `[1m]` window); the contract is in `metrics.md` | Not written yet |
 
 Spike S2 (December 13, 2026, 2.1.332 on macOS, scratch sessions) recorded these registry `status` values:
@@ -175,7 +197,7 @@ Spike S2 checked these on Linux (Ubuntu, Linux 7.0, Claude Code 2.1.346, Codex 0
    - No candidate after 30 seconds: `atcd` emits `session.unbound` with reason `no_rollout`. A `--no-daemon` TUI that holds no thread after 30 seconds gets the same fact.
    - An unbound client is a session in state `starting`, with no provider session.
    - A daemon thread with no client is a session only while a turn runs (from an IDE or the ChatGPT extension, for example), keyed by the daemon's process key and the thread ID. It stays a session after the turn until 30 minutes after its last rollout append, and then ends with `end_reason` `dormant`. An idle daemon thread that never ran a turn since `atcd` started watching is not a session.
-6. **Subagents.** A Codex thread whose `source` names a `parent_thread_id` is not a session. Its tokens add to the parent session, and the parent's `subagents` count rises. Claude subagent transcripts work the same way.
+6. **Subagents.** A Codex thread whose `source` names a `parent_thread_id` is not a session. Its tokens add to the parent session, the parent's `subagents` count rises, and it is listed in the parent's `subagent_list` (["Subagents"](#subagents)). Claude subagent transcripts work the same way.
 7. **Generations.** When a session's provider session ID changes under the same process key, `atcd` raises the row's `generation`, reports the last counters of the old generation in a `usage.session` (see "Report to the console"), and emits `session.provider_session_bound` with the new generation. The console derives `session.generation_started` (`start_reason` `clear`) from the row. A change that happened while `atcd` was down counts too: `lanes.json` remembers the last provider session ID reported. A session whose provider session ID is not seen for a moment (an unreadable registry file) keeps its binding; only a different ID starts a generation.
 8. **Managed or observed.** A session is managed when its pane is on the console's socket and its tmux session has `@lab_lane` set to a ULID; that value is its lane, `@lab_launch` its launch, and `@lab_generation` its generation. The pane's lane belongs to the pane's session alone: an agent that another session's process started in the pane is in no pane (step 3), so it is observed, its rows never name the pane's lane, and its end never ends it. Observed on Linux on December 22, 2026: a managed Claude Code worker ran `codex` with its Bash tool; the Codex process took the pane's lane, and its exit a few seconds later reported `session.ended` for the worker's lane while the worker ran on. A session whose process has a launch noted by `Engine.NoteLaunch` is managed as well, under the launch's lane and generation, from its first cycle or, when it was first seen before the launch was noted, from the cycle after: it does not wait for its pane, and it leaves a lane the console assigned to it in the meantime, which is not taken back. Every other session is observed: its first rows carry `lane_id` null, the console assigns a lane, and `atcd` keeps it in `lanes.json`. A session the console adopted in place of a managed lane it does not know is observed under the lane it was given, whatever its pane or launch says.
 9. **Ended.** A session ends only on positive evidence that its own process is gone, and unless a verified managed handoff succeeds: `session.ended` with `end_reason` `process_gone`. A daemon thread that went dormant ends with `end_reason` `dormant`, the value `data-model.md` lists. A process scan that failed ends nothing. For managed sessions, [terminal.md](./terminal.md) decides between `exited`, `stopped`, and `killed`. `atcd` keeps ended sessions for 24 hours in memory, for the live summary.
@@ -355,13 +377,13 @@ The row, in the field list of `protocol.SessionRow`:
 - **Identity:** `lane_id` (null until assigned), `generation`, `provider`, `kind`, `launch_id` (managed), `pid`, `process_started_at`, `client_pid` (a Codex TUI attached to the shared daemon), `provider_session_id`, `project_id`, and optional `replaces_process` (the previous owner key of a verified managed handoff).
 - **Place:** `cwd`, `branch`, `tmux_socket`, `tmux_console`, `tmux_target`, `terminal_kind`, `tty`. The project comes from `cwd`, resolved as `metrics.md` describes.
 - **Description:** `title` (Claude `name`, or Codex `thread_name`; the console keeps the launch's name for a managed Codex session and ignores this title for it), `model`, `effort`, `cli_version`, `entrypoint` (Claude `entrypoint`, or Codex `originator`).
-- **Progress:** `state`, `state_reason`, `state_source`, `state_at`, `started_at`, `last_activity_at`, `subagents`, and the token and context counters in `usage.session`.
+- **Progress:** `state`, `state_reason`, `state_source`, `state_at`, `started_at`, `last_activity_at`, `subagents`, `subagent_list` (["Subagents"](#subagents)), and the token and context counters in `usage.session`.
 - **Health:** `warnings`, an array that contains any of `untested_version`, `format_drift`, `registry_invalid`, `unknown_status`, `state_unknown`, `no_registry`, `tmux_mismatch`, `orphan_lane`, and `context_unknown` (a session that lived 60 seconds with no context use).
 - **Messaging:** for Claude, the object `messaging` with `socket_path`, `peer_protocol` (a number), `peer_features` and, when the registry file has the key `crossSessionInbound`, `cross_session_inbound` (`allow`, `hold` or `refuse`: the setting that [messaging.md](./messaging.md#claude-code) reads; none of the captured registries has it), sent in the row and stored as the session's `messaging` column; for Codex, the thread ID is enough for `codex queue`, and the row says `queue_capable`.
 
 **Times.** Every time field `atcd` reports to the console (`process_started_at`, `last_activity_at`, `state_at`, `started_at`, `resets_at`, and the rest) is UTC epoch milliseconds, as in `worker-protocol.md` and `data-model.md`. The files `atcd` reads keep their native formats, and `atcd` converts them: the registry's `startedAt` is already epoch milliseconds, `procStart` and `ps` start times are parsed from `lstart` format, rollout and transcript `timestamp` values are RFC 3339 strings, and rate-limit `resets_at` values are epoch seconds.
 
-`atcd` never reports message or prompt text, tool arguments or output, `last_agent_message`, `base_instructions`, account or user IDs, email addresses, `bridgeSessionId`, or anything from `*.key` or `auth.json` files.
+`atcd` never reports message or prompt text, save a subagent's one-line `task` (["Subagents"](#subagents)), tool arguments or output, `last_agent_message`, `base_instructions`, account or user IDs, email addresses, `bridgeSessionId`, or anything from `*.key` or `auth.json` files.
 
 ## Test fixtures
 
