@@ -18,4 +18,7 @@ func TestDetailRejectsForeignRepositoryResponse(t *testing.T) {
 	if err == nil {
 		t.Fatalf("requested #7 in example/repo, got item %q with body %q", item.ID, item.Body)
 	}
+	if code := errorCode(t, err); code != protocol.CodeNotFound {
+		t.Fatalf("error code = %q, want %q", code, protocol.CodeNotFound)
+	}
 }

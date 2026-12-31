@@ -20,7 +20,7 @@ Left to other tasks: the rest of the hunt's findings.
 
 ## Tests
 
-Each fix has a test that fails on `main` and passes now: `TestBeadsDetailListsOnlyOpenBlockers` (real `bd`), `TestDroppedWithoutTotalsIsLowerBound` with a control for an exact total, `TestDetailRejectsForeignRepositoryResponse`, `TestEmptyPagesFailFast`. `go test -race ./internal/daemon/work/...` passes.
+Each fix has a test that fails on `main` and passes now: `TestBeadsDetailListsOnlyOpenBlockers` (real `bd`), `TestDroppedWithoutTotalsIsLowerBound` with a control for an exact total, `TestDetailRejectsForeignRepositoryResponse` (asserts the `not_found` code), `TestEmptyPagesFailFast`, and `TestARelaySendsWhenOnlyTheLowerBoundFlagChanges` (relay: a read that flips only `dropped_lower_bound` sends a second frame; it gets none with the old hash). `go test -race ./internal/daemon/work/...` passes.
 
 ## Not done
 
