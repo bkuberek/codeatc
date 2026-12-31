@@ -302,9 +302,8 @@ func TestAFolderManager(t *testing.T) {
 // Migration 0020 creates project_roles, drops the CHECK on sessions.role and gives folders.manager_role_id its key.
 func TestMigrate0020Roles(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0020 on data")
-	s := storetest.OpenUnmigrated(t)
+	s := openMigratedTo(t, 19, "folders")
 	ctx := context.Background()
-	migrateTo(t, s, 19, "folders")
 	url := s.DatabaseURL()
 	rawExec(t, url, `INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES ('01JE000000000000000000000A', 'codeatc', 'CodeATC', 1, 1)`)
 	rawExec(t, url, `INSERT INTO folders (id, project_id, slug, name, created_at, updated_at) VALUES ('01JE00000000000000000FOLD1', '01JE000000000000000000000A', 'notes', 'Notes', 1, 1)`)

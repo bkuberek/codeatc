@@ -3,6 +3,7 @@ package storetest
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -159,18 +160,24 @@ func TestPostgresTemplateIsDroppedAfterRun(t *testing.T) {
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("template child: %v\n%s", err, out)
 	}
-	name, err := os.ReadFile(output)
-	if err != nil || !strings.HasPrefix(string(name), "lab_test_template_") {
-		t.Fatalf("template name not recorded: %v", err)
+	recorded, err := os.ReadFile(output)
+	names := strings.Fields(string(recorded))
+	if err != nil || len(names) != 2 {
+		t.Fatalf("template names not recorded: %q, %v", recorded, err)
 	}
 	admin, err := pgx.Connect(t.Context(), acquire(t).adminURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer admin.Close(t.Context())
-	var exists bool
-	if err := admin.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)", string(name)).Scan(&exists); err != nil || exists {
-		t.Fatalf("template survived Run: %v, %v", exists, err)
+	for _, name := range names {
+		if !strings.HasPrefix(name, "lab_test_template_") {
+			t.Fatalf("template name %q", name)
+		}
+		var exists bool
+		if err := admin.QueryRow(t.Context(), "SELECT EXISTS (SELECT FROM pg_database WHERE datname = $1)", name).Scan(&exists); err != nil || exists {
+			t.Fatalf("template %s survived Run: %v, %v", name, exists, err)
+		}
 	}
 }
 
@@ -180,7 +187,16 @@ func TestTemplateLifecycleHelper(t *testing.T) {
 		return
 	}
 	New(t)
-	if err := os.WriteFile(output, []byte(acquire(t).templateName), 0o600); err != nil {
+	OpenAt(t, openAtVersions[0])
+	var names []string
+	for _, version := range []int{latest, openAtVersions[0]} {
+		name, err := acquire(t).template(version)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = append(names, name)
+	}
+	if err := os.WriteFile(output, []byte(strings.Join(names, "\n")), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -208,5 +224,69 @@ func TestFixtureWithoutRunHelper(t *testing.T) {
 	createProject(t, s)
 	if err := s.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
+	}
+	checkOpenAt(t, OpenAt(t, openAtVersions[0]), openAtVersions[0])
+}
+
+// openAtVersions are two migrations both backends have, the SQLite files starting after their 0020 baseline.
+var openAtVersions = []int{41, 43}
+
+// checkOpenAt fails unless s holds every migration before version and none from it on, and then migrates to the
+// embedded version.
+func checkOpenAt(t *testing.T, s *store.Store, version int) {
+	t.Helper()
+	first := 1
+	if Backend() == "sqlite" {
+		first = 20
+	}
+	var low, high, count int
+	if err := s.RawQueryRow(t.Context(), "SELECT min(version), max(version), count(*) FROM schema_migrations").Scan(&low, &high, &count); err != nil {
+		t.Fatal(err)
+	}
+	if low != first || high != version-1 || count != version-first {
+		t.Fatalf("copy at %04d holds migrations %04d..%04d (%d), want %04d..%04d", version, low, high, count, first, version-1)
+	}
+	if err := s.Migrate(t.Context()); err != nil {
+		t.Fatalf("copy at %04d does not migrate: %v", version, err)
+	}
+	if err := s.RawQueryRow(t.Context(), "SELECT max(version) FROM schema_migrations").Scan(&high); err != nil || high <= version {
+		t.Fatalf("copy at %04d migrated to %d, %v", version, high, err)
+	}
+}
+
+func TestOpenAtHoldsTheMigrationsBeforeItsVersion(t *testing.T) {
+	for _, version := range openAtVersions {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			checkOpenAt(t, OpenAt(t, version), version)
+			// The template stays at its version after a copy migrated.
+			checkOpenAt(t, OpenAt(t, version), version)
+		})
+	}
+}
+
+func TestOpenAtCopiesAreIndependent(t *testing.T) {
+	version := openAtVersions[1]
+	for _, name := range []string{"alpha", "beta", "gamma", "delta"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := OpenAt(t, version)
+			if err := s.RawExec(t.Context(), "INSERT INTO machines (id, name, created_at, updated_at) VALUES ($1, $1, 1, 1)", name); err != nil {
+				t.Fatal(err)
+			}
+			var count int
+			var only string
+			if err := s.RawQueryRow(t.Context(), "SELECT count(*), max(name) FROM machines").Scan(&count, &only); err != nil || count != 1 || only != name {
+				t.Fatalf("copy at %04d is not independent: %d rows, %q, %v", version, count, only, err)
+			}
+		})
+	}
+}
+
+func TestOpenAtCopyKeepsTheFixtureClock(t *testing.T) {
+	at := time.Date(2001, 2, 3, 4, 5, 6, 0, time.UTC)
+	s := OpenAt(t, openAtVersions[0], store.WithClock(func() time.Time { return at }))
+	var first, last int64
+	if err := s.RawQueryRow(t.Context(), "SELECT min(applied_at), max(applied_at) FROM schema_migrations").Scan(&first, &last); err != nil || first != at.UnixMilli() || last != first {
+		t.Fatalf("migration clock: %d..%d, %v", first, last, err)
 	}
 }

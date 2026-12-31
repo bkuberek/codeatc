@@ -2,37 +2,15 @@ package store_test
 
 import (
 	"strconv"
-	"strings"
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 // Migration 0040 marks the subscriptions whose name is not their provider's generated one as the owner's, so the
 // account's email never replaces a name the owner chose.
 func TestMigration0040MarksOwnerNamesAndKeepsGeneratedOnes(t *testing.T) {
-	s := storetest.OpenUnmigrated(t)
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(s.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := 0
-	for i, m := range migrations {
-		if m.Version() == 40 {
-			split = i
-			break
-		}
-	}
-	if split == 0 {
-		t.Fatal("migration 0040 missing")
-	}
-	if err := s.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.OpenAt(t, 40)
 	names := map[string][2]string{
 		"s1": {"claude", "Claude subscription 1"},
 		"s2": {"codex", "Codex subscription 12"},

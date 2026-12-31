@@ -394,7 +394,7 @@ func TestCoordinatorCommandsItsWorkers(t *testing.T) {
 	if err != nil || !self.Queued || self.Command != protocol.CommandCompact {
 		t.Fatalf("/compact to itself = %+v, %v", self, err)
 	}
-	time.Sleep(150 * time.Millisecond)
+	r.sweeps(4)
 	if len(pane.typed()) != 3 {
 		t.Fatalf("the coordinator's /compact was typed during its turn: %+v", pane.typed())
 	}
@@ -637,12 +637,13 @@ func TestCoordinatorQueuesACommandUntilItsWorkerIsAtItsPrompt(t *testing.T) {
 	if err != nil || third.ReplacedCommandID != "" {
 		t.Fatalf("third = %+v, %v", third, err)
 	}
-	time.Sleep(300 * time.Millisecond) // several ticks of the rig's 50 ms
+	r.sweeps(6)
 	if reads := coordinators.CommandReads(r.coord); reads != 1 {
 		t.Fatalf("the module read pending_commands %d times while the commands waited, want once at start", reads)
 	}
+	fired := coordinators.CommandFires(r.coord)
 	coordinators.FireCommandTimer(r.coord) // early: the clock has not reached the expiry, so nothing is read
-	time.Sleep(100 * time.Millisecond)
+	eventually(t, "the loop to handle the early timer", func() bool { return coordinators.CommandFires(r.coord) > fired })
 	if reads := coordinators.CommandReads(r.coord); reads != 1 {
 		t.Fatalf("an early timer read the table: %d reads", reads)
 	}
@@ -704,13 +705,13 @@ func TestACoordinatorIsToldItsOwnCommandWasNotTyped(t *testing.T) {
 	// An hour after the first request, not the repeat, the command is dropped and the coordinator is told once.
 	r.clock.Advance(21 * time.Minute)
 	eventually(t, "the coordinator to be told its /compact was not typed", func() bool { return notices() == 1 })
-	time.Sleep(150 * time.Millisecond)
+	r.sweeps(4)
 	if notices() != 1 || len(pane.typed()) != 0 {
 		t.Errorf("%d notices, typed %+v", notices(), pane.typed())
 	}
 	// Nothing waits any more: an idle coordinator gets nothing typed.
 	r.state(coord.LaneID, store.StateIdle, "")
-	time.Sleep(150 * time.Millisecond)
+	r.sweeps(4)
 	if len(pane.typed()) != 0 {
 		t.Errorf("a dropped command was typed: %+v", pane.typed())
 	}
