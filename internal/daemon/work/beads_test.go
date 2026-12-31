@@ -238,30 +238,40 @@ func TestBeadsRunsAFixedReadOnlyCommand(t *testing.T) {
 }
 
 // work.md, "The work item": blocked_by lists only blockers that are not done or canceled, in the detail as in the
-// snapshot.
+// snapshot. A stand-in bd answers `show` with recorded bd 1.3.4 JSON (each dependency is the issue it points at, with
+// its status), so the test needs no real bd.
 func TestBeadsDetailListsOnlyOpenBlockers(t *testing.T) {
-	w := newBeadsWorld(t)
-	first := w.create("First task")
-	second := w.create("Second task")
-	third := w.create("Third task")
-	w.bd("dep", "add", second, first)
-	w.bd("dep", "add", third, first)
-	w.bd("dep", "add", third, second)
-	w.bd("close", first, "--reason", "PR #4")
-
-	r := w.reader()
-	item, err := r.Item(t.Context(), second)
+	const second = `[{"id":"tst-2","title":"Second task","status":"open","issue_type":"task","dependencies":[
+		{"id":"tst-1","title":"First task","status":"closed","close_reason":"PR #4","dependency_type":"blocks"}]}]`
+	const third = `[{"id":"tst-3","title":"Third task","status":"open","issue_type":"task","dependencies":[
+		{"id":"tst-1","status":"closed","close_reason":"PR #4","dependency_type":"blocks"},
+		{"id":"tst-4","status":"closed","close_reason":"Won't fix","dependency_type":"blocks"},
+		{"id":"tst-2","status":"open","dependency_type":"blocks"},
+		{"id":"tst-5","status":"in_progress","dependency_type":"waits-for"},
+		{"id":"tst-6","status":"open","dependency_type":"related"}]}]`
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "bd")
+	script := "#!/bin/sh\nfor last; do :; done\ncase \"$last\" in\ntst-2) cat <<'JSON'\n" + second + "\nJSON\n;;\ntst-3) cat <<'JSON'\n" + third + "\nJSON\n;;\n*) echo '[]';;\nesac\n"
+	if err := os.WriteFile(fake, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewReader(protocol.WorkRead{Kind: protocol.TrackerBeads, Ref: protocol.BeadsOwnDatabase, CheckoutPath: t.TempDir()},
+		Env{BdPath: func() (string, bool) { return fake, true }, Environ: []string{"PATH=/usr/bin:/bin"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item, err := r.Item(t.Context(), "tst-2")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(item.BlockedBy) != 0 {
-		t.Errorf("detail of %s: blocked_by = %v, but %s is closed", second, item.BlockedBy, first)
+		t.Errorf("detail of tst-2: blocked_by = %v, but tst-1 is closed", item.BlockedBy)
 	}
-	item, err = r.Item(t.Context(), third)
+	item, err = r.Item(t.Context(), "tst-3")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(item.BlockedBy) != 1 || item.BlockedBy[0] != second {
-		t.Errorf("detail of %s: blocked_by = %v, want only the open %s", third, item.BlockedBy, second)
+	if want := []string{"tst-2", "tst-5"}; !slices.Equal(item.BlockedBy, want) {
+		t.Errorf("detail of tst-3: blocked_by = %v, want %v (closed and canceled blockers left out)", item.BlockedBy, want)
 	}
 }
