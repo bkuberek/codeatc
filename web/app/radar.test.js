@@ -189,7 +189,7 @@ test('panel groups follow the requested state order while preserving radar order
   assert.deepStrictEqual(blips.map(b => b.id), ['b1', 'r1', 'b2']);
 });
 
-test('hovering an Items row selects it for a mouse only, and not within the row or while a blip is pinned', () => {
+test('hovering an Items row selects it for a mouse only, and not within the row, while a blip is pinned or in a one-column panel', () => {
   const row = { contains: (n) => n === 'inside' };
   const over = (extra) => Object.assign({ type: 'pointerover', pointerType: 'mouse', relatedTarget: 'outside' }, extra);
   assert.strictEqual(R.hoverSkips(over(), row, ''), false);
@@ -198,6 +198,10 @@ test('hovering an Items row selects it for a mouse only, and not within the row 
   assert.strictEqual(R.hoverSkips(over({ pointerType: '' }), row, ''), true);
   assert.strictEqual(R.hoverSkips(over(), row, 'lane-1'), true);
   assert.strictEqual(R.hoverSkips(over({ relatedTarget: 'inside' }), row, ''), true);
+  // In a one-column panel the card shows above Items: a hover that selected would move the row from under the pointer.
+  assert.strictEqual(R.hoverSkips(over(), row, '', true), true);
+  assert.strictEqual(R.hoverSkips(over(), row, '', false), false);
+  assert.strictEqual(R.hoverSkips({ type: 'click', pointerType: 'mouse' }, row, '', true), false);
   // A click or a focus is never skipped here, whatever the pointer.
   assert.strictEqual(R.hoverSkips({ type: 'click', pointerType: 'touch' }, row, 'lane-1'), false);
   assert.strictEqual(R.hoverSkips({ type: 'focusin' }, row, 'lane-1'), false);

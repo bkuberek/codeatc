@@ -539,8 +539,16 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			waitFor(`document.querySelector('.radar-below') || document.querySelector('.radar-panel').getBoundingClientRect().height <= document.querySelector('.radar-scope').getBoundingClientRect().height + 1`)
 			waitFor(`document.querySelector('.radar-items').open && document.querySelector('.radar-reading').open && (document.querySelector('.radar-panel-wide') ? getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length === 2 : getComputedStyle(document.querySelector('.radar-panel-body')).gridTemplateColumns.split(' ').length !== 2)`)
 
-			// Row hover selects the corresponding blip, and arrow-key selection highlights its row.
+			// Row hover selects the corresponding blip in a two-column panel; in a one-column panel, where the card would move
+			// the row from under the pointer, it selects nothing and the click does. Arrow-key selection highlights its row.
 			eval(`document.querySelector('.radar-item').dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }))`)
+			if hovered, err := chromedp.Run(ctx, evaluate[string](`(document.querySelector('.radar-panel-wide') ? 'wide ' : 'narrow ') + String(!!document.querySelector('.radar-item[aria-pressed=true]'))`)); err != nil {
+				t.Fatal(err)
+			} else if hovered == "narrow true" {
+				t.Error("a hover over a row of a one-column panel selected it")
+			} else if hovered == "narrow false" {
+				eval(`document.querySelector('.radar-item').click()`)
+			}
 			waitFor(`document.querySelector('.radar-item[aria-pressed=true]').dataset.blip === document.querySelector('.radar-item').dataset.blip && document.querySelector('.radar-scope [aria-selected=true]')`)
 			eval(`document.querySelector('.radar-scope').focus()`)
 			if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.ArrowRight)); err != nil {
