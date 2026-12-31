@@ -341,6 +341,9 @@ type rigOptions struct {
 	timing terminal.Timing
 	noTmux bool
 	noBind bool
+	// linkHome makes the home a symbolic link to a directory beside it, as macOS reaches /tmp and /var through
+	// links to /private.
+	linkHome bool
 }
 
 // newRig builds a rig. The directories live under /tmp, because a tmux socket path is limited to about 100
@@ -366,6 +369,13 @@ func newRig(t *testing.T, opts ...func(*rigOptions)) *rig {
 		logs: &syncBuffer{},
 	}
 	tmuxtest.Own(t, tmuxtest.Socket("/tmp", r.socket))
+	if o.linkHome {
+		target := filepath.Join(base, "home.real")
+		if err := os.Mkdir(target, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		mustLink(t, target, r.home)
+	}
 	for _, dir := range []string{r.home, r.state, r.bin} {
 		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
