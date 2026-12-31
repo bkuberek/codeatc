@@ -53,6 +53,17 @@ func TestUsageSessionCarriesThePriceTableEstimate(t *testing.T) {
 	}
 }
 
+// X78: the encoded usage.session names its session's provider, so that atcd can tag it with that provider's login.
+func TestUsageSessionNamesItsProvider(t *testing.T) {
+	for name, provider := range map[string]string{claudeIdle: protocol.ProviderClaude, codexIdle: protocol.ProviderCodex} {
+		t.Run(name, func(t *testing.T) {
+			if got := firstUsage(t, newRig(t, caseNamed(t, name))); got.Provider != provider {
+				t.Errorf("provider = %q, want %q", got.Provider, provider)
+			}
+		})
+	}
+}
+
 func TestUsageSessionHasNoCostWithoutAPriceForTheModel(t *testing.T) {
 	// The default has no price table: the field is absent, never 0.
 	if got := firstUsage(t, newRig(t, caseNamed(t, claudeIdle))); got.CostUSD != nil {

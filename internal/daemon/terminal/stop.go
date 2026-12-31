@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -41,30 +42,14 @@ func (h *Handler) stop(item protocol.StopItem) {
 	if !h.idleStopAllowed(item) {
 		return
 	}
-	retained := ""
-	if item.KeepWorktree {
-		var err error
-		if retained, err = h.markRetention(item.LaneID); err != nil {
-			h.cfg.Logger.Error("idle-stop retention could not be persisted", "lane", item.LaneID, "error", err)
-			return
-		}
-	}
 	var result stopResult
 	var err error
-	progress := &stopProgress{}
 	if item.Kind == protocol.KindManaged {
-		result, err = h.stopManaged(ctx, item, progress)
+		result, err = h.stopManaged(ctx, item)
 	} else {
-		result, err = h.stopObserved(ctx, item, progress)
+		result, err = h.stopObserved(ctx, item)
 	}
 	if err != nil {
-		if retained != "" && !progress.signaled.Load() && !h.stoppingBesides(item.LaneID, stopKey(item.LaneID, item.Generation)) {
-			// The stop failed before any signal, whatever the failure: the worker carries on, and the console
-			// withdraws the stop once work reaches it, so nothing retries it. Its later ordinary stop or exit follows
-			// the ordinary cleanup policy (terminal.md, "Retention of idle-stopped worktrees"). A stop of another
-			// generation still in flight may rely on the mark, so it is left.
-			h.unmarkRetention(item.LaneID, retained)
-		}
 		if ctx.Err() == nil && !errors.Is(err, errIdleStopChanged) {
 			h.cfg.Logger.Error("a stop could not be carried out; it is tried again with the next snapshot", "lane", item.LaneID, "error", err)
 		}
@@ -127,15 +112,35 @@ func (h *Handler) unmarkRetention(laneID, launchID string) {
 
 // stopManaged is steps 1 to 3 for a managed session: find the lane's session by @lab_lane, read its pane, signal the
 // process atcd started, wait. The session is addressed by its ID from there on, so a rename during the wait of up to
-// 12 seconds does not read as a session that is gone.
-func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem, progress *stopProgress) (stopResult, error) {
+// 12 seconds does not read as a session that is gone. It holds the lane's cleanup lock throughout, so a start watch
+// that finds the pane dead meanwhile waits and then leaves the end to the stop.
+//
+// An idle stop records its retention and, when it ends before any signal, takes it back under the same lock. Another
+// stop of the lane, of any generation, waits for the lock, so it finds the mark already taken back and records its
+// own before its signal: no stop relies on a mark another stop may take back.
+func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stopResult, error) {
+	unlock := h.laneCleanups.lock(item.LaneID)
+	defer unlock()
+	retained := ""
+	if item.KeepWorktree {
+		var err error
+		if retained, err = h.markRetention(item.LaneID); err != nil {
+			return stopResult{}, fmt.Errorf("idle-stop retention could not be persisted: %w", err)
+		}
+	}
 	began := time.Now()
+	progress := &stopProgress{}
 	result, err := h.stopManagedProcess(ctx, item, progress)
 	if err != nil {
+		if retained != "" && !progress.signaled.Load() {
+			// The stop failed before any signal, whatever the failure: the worker carries on, and the console
+			// withdraws the stop once work reaches it, so nothing retries it. Its later ordinary stop or exit follows
+			// the ordinary cleanup policy (terminal.md, "Retention of idle-stopped worktrees").
+			h.unmarkRetention(item.LaneID, retained)
+		}
 		return result, err
 	}
-	// A pane that was dead or gone retains by design: the process is ended, and so is the question of a refusal.
-	progress.signaled.Store(true)
+	// A pane that was dead or gone before any signal keeps the mark: the process is ended, so the retention stands.
 	if result.foreign {
 		return result, nil
 	}
@@ -263,8 +268,7 @@ func deadResult(pane tmux.Pane, endReason string) stopResult {
 }
 
 // stopObserved is steps 2 to 4 applied to the provider process alone.
-func (h *Handler) stopObserved(ctx context.Context, item protocol.StopItem, progress *stopProgress) (stopResult, error) {
-	progress.signaled.Store(true) // conservative: an observed session has no worktree of its own to retain
+func (h *Handler) stopObserved(ctx context.Context, item protocol.StopItem) (stopResult, error) {
 	if !h.processExists(item.PID) || !h.startMatches(ctx, item.PID, item.ProcessStartedAt) {
 		return stopResult{endReason: protocol.EndExited}, nil
 	}

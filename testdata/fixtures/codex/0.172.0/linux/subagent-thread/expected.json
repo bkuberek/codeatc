@@ -31,6 +31,16 @@
             "started_at": 1762622772000,
             "last_activity_at": 1762622808250,
             "subagents": 1,
+            "subagent_list": [
+              {
+                "id": "c0de0002-64e2-46b2-8f2b-d89769624265",
+                "type": "explorer",
+                "task": "<redacted>",
+                "started_at": 1762622795043,
+                "last_activity_at": 1762622808250,
+                "active": false
+              }
+            ],
             "messaging": {
               "queue_capable": true
             }
@@ -84,6 +94,16 @@
             "started_at": 1762622772000,
             "last_activity_at": 1762622808250,
             "subagents": 1,
+            "subagent_list": [
+              {
+                "id": "c0de0002-64e2-46b2-8f2b-d89769624265",
+                "type": "explorer",
+                "task": "<redacted>",
+                "started_at": 1762622795043,
+                "last_activity_at": 1762622808250,
+                "active": false
+              }
+            ],
             "messaging": {
               "queue_capable": true
             }
@@ -106,6 +126,7 @@
           "lane_id": "01HF7YAT0000000000000012SZ",
           "generation": 1,
           "data": {
+            "provider": "codex",
             "generation": 1,
             "model": "gpt-6.2-sol",
             "input_tokens": 39812,

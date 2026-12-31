@@ -37,6 +37,9 @@ func (c CreateJoinToken) Validate() error {
 	if !ValidMachineName(c.MachineName) {
 		return errors.New("machine_name is a lowercase short host name: a letter, then up to 31 letters, digits or hyphens")
 	}
+	if ReservedMachineName(c.MachineName) {
+		return errors.New("machine_name: " + ReservedMachineNameMessage)
+	}
 	if c.ExpiresInMs < 0 || c.ExpiresInMs > MaxJoinTokenLifetimeMs {
 		return fmt.Errorf("expires_in_ms is from 1 to %d", int64(MaxJoinTokenLifetimeMs))
 	}

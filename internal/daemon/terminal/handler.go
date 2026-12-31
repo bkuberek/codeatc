@@ -61,7 +61,13 @@ type Handler struct {
 	// ask for the same one.
 	worktreeMu sync.Mutex
 	// worktreePaths serializes what runs against the worktree at one path: a removal, and the add of a launch.
-	worktreePaths pathLocks
+	worktreePaths keyLocks
+	// laneCleanups serializes, for each lane, a managed stop, a start watch that reports the CLI dead, and a retry of
+	// a pending child cleanup, so a lane's cleanup never runs twice at once.
+	laneCleanups keyLocks
+	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
+	// cleanup lock and before it checks whether the launch is still its to report.
+	watchLocked func(laneID string)
 	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
 	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.
@@ -331,17 +337,4 @@ func (h *Handler) idleStopAllowed(item protocol.StopItem) bool {
 		IdleStopAllowed(context.Context, string, int, int64) bool
 	})
 	return ok && guard.IdleStopAllowed(h.ctx, item.LaneID, item.Generation, item.IdleStateAt)
-}
-
-// stoppingBesides says whether a stop of the lane other than the one under key is being carried out.
-func (h *Handler) stoppingBesides(laneID, own string) bool {
-	prefix := "stop:" + laneID + ":"
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for key, running := range h.inflight {
-		if running && key != own && strings.HasPrefix(key, prefix) {
-			return true
-		}
-	}
-	return false
 }

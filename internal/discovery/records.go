@@ -218,7 +218,7 @@ func (e *Engine) compose(ctx context.Context, claudes []merge.ClaudeInput, codex
 			sid = c.TranscriptSessionID
 		}
 		if t := e.transcripts[sid]; t != nil && t.tail.primed && sid != "" {
-			c.Tail, c.Subagents = &t.state, len(t.subs)
+			c.Tail, c.Subagents, c.SubagentList = &t.state, len(t.subs), e.claudeSubagents(t)
 		}
 	}
 	live := map[string]bool{}
@@ -680,7 +680,7 @@ func (e *Engine) buildRow(r *record, s merge.Session) protocol.SessionRow {
 		CWD: s.CWD, Branch: s.Branch, TerminalKind: s.TerminalKind, TTY: s.TTY,
 		Title: s.Title, Model: s.Model, Effort: s.Effort, CLIVersion: r.version, Entrypoint: s.Entrypoint,
 		State: r.state, StateReason: r.reason, StateSource: r.source, StateAt: r.stateAt.UnixMilli(),
-		StartedAt: s.Proc.StartedAt(), LastActivityAt: r.activity.UnixMilli(), Subagents: s.Subagents,
+		StartedAt: s.Proc.StartedAt(), LastActivityAt: r.activity.UnixMilli(), Subagents: s.Subagents, SubagentList: s.SubagentList,
 		Warnings: e.warnings(r, s), Messaging: s.Messaging,
 	}
 	if parent := r.laneEnvironment.LaneID; r.kind == protocol.KindObserved && protocol.ValidULID(parent) && parent != r.laneID {
@@ -718,8 +718,10 @@ func (e *Engine) emitRow(r *record, row protocol.SessionRow) {
 		return
 	}
 	a, b := row, r.sentRow
-	activityChanged := a.LastActivityAt != b.LastActivityAt
+	activityChanged := a.LastActivityAt != b.LastActivityAt || !reflect.DeepEqual(a.SubagentList, b.SubagentList)
 	a.LastActivityAt, b.LastActivityAt = 0, 0
+	// A subagent's last activity is compared as the row's own is (session-discovery.md, "Subagents").
+	a.SubagentList, b.SubagentList = merge.SubagentsQuiet(a.SubagentList), merge.SubagentsQuiet(b.SubagentList)
 	switch {
 	case !reflect.DeepEqual(a, b):
 		if e.now.Sub(r.rowAt) >= e.iv.RowMinGap {
@@ -790,6 +792,7 @@ func (e *Engine) end(r *record, evidence string) {
 	row := r.cur
 	row.LaneID = protocol.NullString(r.laneID)
 	row.ReplacesProcess = nil
+	row.SubagentList = merge.FinishedSubagents(row.SubagentList)
 	row.State, row.StateReason, row.StateSource, row.StateAt = protocol.StateEnded, merge.ReasonProcessExited, protocol.SourceProcess, e.now.UnixMilli()
 	e.emit(protocol.EventSessionEnded, e.now.UnixMilli(), r.laneID, laneGen(r), protocol.SessionEnded{
 		SessionRow: row, SessionEndInfo: protocol.SessionEndInfo{EndReason: reason},

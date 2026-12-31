@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"os"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"testing"
@@ -185,9 +186,10 @@ func TestAnIdleStopRefusedAtTheSignalGuardLeavesNoWorktreeRetention(t *testing.T
 	}
 }
 
-// Two stops of one lane at once (a /clear raised the generation): the refused one leaves the retention to the one that
-// signals, so the idle-stopped worker's worktree is kept (review of X83, finding 2).
-func TestARefusedIdleStopLeavesTheRetentionOfAConcurrentStop(t *testing.T) {
+// Two stops of one lane at once (a /clear raised the generation): stop B waits on the lane's cleanup lock while
+// stop A holds it, A is refused and takes its retention back under the lock, and B records its own before its
+// signal, so the idle-stopped worker's worktree is kept (review of X83, finding 2; merged with X80's lock).
+func TestAnIdleStopQueuedBehindARefusedOneRetainsItsOwnWorktree(t *testing.T) {
 	r := newRig(t, fastStart())
 	rp := r.newRepo("demo")
 	item := r.launchItem(rp)
@@ -196,18 +198,20 @@ func TestARefusedIdleStopLeavesTheRetentionOfAConcurrentStop(t *testing.T) {
 	r.settled(item)
 
 	var checks atomic.Int32
-	atA, bAtSignal, aDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var bMarked atomic.Bool
+	atA, releaseA := make(chan struct{}), make(chan struct{})
+	var once sync.Once
+	release := func() { once.Do(func() { close(releaseA) }) }
+	t.Cleanup(release) // a failed wait never leaves stop A held, so the rig shuts down
 	r.host.idleGuard = func() bool {
 		switch checks.Add(1) {
-		case 1: // stop A's first check: it marks the retention
-			return true
-		case 2: // stop A's early check: held until stop B is at its signal guard, then refused
+		case 2: // stop A's early check, under the lock after its mark: held until stop B waits on the lock, then refused
 			close(atA)
-			<-bAtSignal
+			<-releaseA
 			return false
-		case 5: // stop B's guard before its signal: held until stop A has ended
-			close(bAtSignal)
-			<-aDone
+		case 4: // stop B's early check, under the lock after its own mark
+			e, _ := r.handler.LedgerOf(item.LaneID)
+			bMarked.Store(e.KeepWorktree)
 			return true
 		default:
 			return true
@@ -217,14 +221,21 @@ func TestARefusedIdleStopLeavesTheRetentionOfAConcurrentStop(t *testing.T) {
 	a.IdleStateAt, a.KeepWorktree = 1, true
 	r.applyStop(a)
 	waitChan(t, atA, "stop A to reach its early check")
+	if e, _ := r.handler.LedgerOf(item.LaneID); !e.KeepWorktree {
+		t.Fatalf("stop A did not record its retention before its check")
+	}
 	b := a
 	b.Generation = item.Generation + 1
 	r.apply(protocol.DesiredState{Rev: 3, Stops: []protocol.StopItem{b}})
-	waitChan(t, bAtSignal, "stop B to reach its signal guard")
-	waitFor(t, "stop A to end", func() bool { return checks.Load() >= 5 && !r.handler.StopInFlight(item.LaneID, item.Generation) })
-	close(aDone)
+	waitFor(t, "stop B to wait on the lane's cleanup lock", func() bool {
+		return checks.Load() >= 3 && r.handler.CleanupLockUsers(item.LaneID) == 2
+	})
+	release()
 
 	r.waitEvent(protocol.EventSessionStopped, 1)
+	if !bMarked.Load() {
+		t.Errorf("stop B ran its check without a retention on the entry")
+	}
 	k := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
 	if k.Reason != protocol.KeptRetained {
 		t.Fatalf("reason=%s", k.Reason)

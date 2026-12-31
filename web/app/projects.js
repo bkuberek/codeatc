@@ -61,7 +61,19 @@
       : 'the other provider';
   }
 
-  var X = { settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  // settingsSignature is what the project Settings form shows, read from the project and the machines: a refresh whose
+  // signature is unchanged leaves the form alone. It leaves out what changes without the form's showing it: the
+  // coordinator's live state, and each machine's report (load, memory, last seen) apart from its home.
+  function settingsSignature(project, machines) {
+    var p = {};
+    Object.keys(project || {}).sort().forEach(function (k) { if (k !== 'coordinator_state') p[k] = project[k]; });
+    var rows = (machines || []).map(function (m) {
+      return [m.id, m.name, m.status, m.allow_workers, machineHome(m)];
+    });
+    return JSON.stringify([p, rows]);
+  }
+
+  var X = { settingsSignature: settingsSignature, settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -889,7 +901,7 @@
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
-    var positioning = true, positionFrame = null;
+    var positioning = true, positionFrame = null, shown = null;
     // pendingSection is the section the owner asked for, by opening a deep link or a section link, until the page is
     // positioned there. A rebuild before that positions it; a later one (a live event, the fallback poll, Save, Discard)
     // keeps the owner's scroll and highlighted section.
@@ -1008,6 +1020,11 @@
       return Promise.all([API.project(params.id), S.context()]).then(function (r) {
         if (gone || dirty && !force) return;
         var p = r[0].project || r[0];
+        // A refresh that reads what is already on the page (a reconnect, the poll, an event for another field) leaves
+        // the form alone, so a Test connection result, focus and scroll survive; Discard and Save always rebuild.
+        var signature = settingsSignature(p, r[1].machines);
+        if (!force && signature === shown && form && form.isConnected) return;
+        shown = signature;
         positioning = true;
         var keptScroll = root.scrollY;
         sectionScrollVersion += 1;
