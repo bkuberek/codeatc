@@ -44,3 +44,26 @@ func TestBriefTiersGolden(t *testing.T) {
 		t.Errorf("without a planner the brief escalates to a deep worker:\n%s", got)
 	}
 }
+
+// With tier_choice fixed at a tier below deep, the brief asks for no launch the console refuses: no "tier deep" in
+// either escalation sentence, and no model or effort that wins over the tier (checkTierChoice, checkFixedOptions).
+func TestTheFixedBriefNamesOnlyWhatTheConsoleTakes(t *testing.T) {
+	p := store.Project{Slug: "example", Economy: json.RawMessage(`{"tier_choice": "fixed", "default_tier": "light"}`)}
+	chooses := []store.Role{{Slug: "planner", Lifecycle: protocol.LifecycleOnDemand, CoordinatorMayStart: true, CoordinatorChooses: true}}
+	for name, roles := range map[string][]store.Role{"planner": chooses, "no planner": nil} {
+		d := rolesData()
+		d.Tiers = briefTiersOf(p, roles)
+		got, err := executeBrief("", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, refused := range []string{"tier deep", "wins over the tier"} {
+			if strings.Contains(got, refused) {
+				t.Errorf("%s: the fixed brief says %q, which the console refuses:\n%s", name, refused, got)
+			}
+		}
+		if !strings.Contains(got, "Name no model or effort that differs from the tier light's") {
+			t.Errorf("%s: the fixed brief says a model or effort cannot leave the tier:\n%s", name, got)
+		}
+	}
+}

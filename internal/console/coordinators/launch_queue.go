@@ -153,6 +153,11 @@ func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if !c.owner {
 			lane = c.session.LaneID
 		}
+		if !c.owner {
+			if err := checkFixedOptions(p, in.Provider, in.Model, in.Effort); err != nil {
+				return protocol.LabLaunchReply{}, err
+			}
+		}
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner
 	}

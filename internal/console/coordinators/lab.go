@@ -182,6 +182,9 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
 	}
+	if err := checkFixedOptions(p, in.Provider, in.Model, in.Effort); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	target, err := m.machine(ctx, in.Machine)
 	if err != nil {
 		return protocol.LabLaunchReply{}, err

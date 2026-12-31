@@ -533,6 +533,8 @@ type LaunchRequest struct {
 	// EscalatedFromLaneID is the lane of the failed attempt the launch escalates (coordinators.md, "Escalation"), or
 	// empty.
 	EscalatedFromLaneID string
+	// TierEffortDropped says the tier's effort was dropped on a machine whose atcd cannot apply one.
+	TierEffortDropped bool
 	// Title is the session's name until discovery reports the one the CLI shows: the launch's name, or its handle
 	// when the launch gave none.
 	Title       string
@@ -685,6 +687,9 @@ func launchRequestedData(r LaunchRequest, handle string) map[string]any {
 	if r.EscalatedFromLaneID != "" {
 		data["escalates"] = r.EscalatedFromLaneID
 	}
+	if r.TierEffortDropped {
+		data["tier_effort_dropped"] = true
+	}
 	if r.Folder != "" {
 		data["folder"] = r.Folder
 	}
@@ -738,6 +743,9 @@ type Relaunch struct {
 	ContextPct    *float64
 	// ScheduleID names the schedule whose run relaunches the lane (release A3).
 	ScheduleID string
+	// TierOverride names the fields (model, effort) a relaunch replaced with a value that differs from the last
+	// generation's, for a lane that has a tier (coordinators.md, "Tiers").
+	TierOverride []string
 	// Override and Overridden are those of LaunchRequest.
 	Override   bool
 	Overridden []protocol.LaunchBlock

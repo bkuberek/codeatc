@@ -99,10 +99,12 @@ type SessionLaunchRequested struct {
 	Override   bool          `json:"override,omitempty"`
 	Overridden []LaunchBlock `json:"overridden,omitempty"`
 	// Tier is the tier the launch resolved, TierReason the coordinator's reason, and TierOverride the fields the launch
-	// set over the tier it named (coordinators.md, "Tiers").
-	Tier         string   `json:"tier,omitempty"`
-	TierReason   string   `json:"tier_reason,omitempty"`
-	TierOverride []string `json:"tier_override,omitempty"`
+	// set that differ from the tier's entry, named or default_tier (coordinators.md, "Tiers"). TierEffortDropped says
+	// the tier's effort was dropped on a machine whose atcd cannot apply one.
+	Tier              string   `json:"tier,omitempty"`
+	TierReason        string   `json:"tier_reason,omitempty"`
+	TierOverride      []string `json:"tier_override,omitempty"`
+	TierEffortDropped bool     `json:"tier_effort_dropped,omitempty"`
 	// Escalates is the lane of the failed attempt the launch escalates to a higher tier (coordinators.md, "Escalation").
 	Escalates string `json:"escalates,omitempty"`
 }

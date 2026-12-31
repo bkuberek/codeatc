@@ -106,9 +106,10 @@ func (i issue) state(overrides map[string]string) string {
 func (i issue) item(overrides map[string]string, detail bool, estimateField string) protocol.WorkItem {
 	out := protocol.WorkItem{ID: i.Key, Title: oneLine(i.Fields.Summary, protocol.MaxWorkTitle), State: i.state(overrides), StateLabel: oneLine(i.Fields.Status.Name, protocol.MaxWorkLabel*2), Type: oneLine(i.Fields.Type.Name, 64), CreatedAt: timestamp(i.Fields.Created), UpdatedAt: timestamp(i.Fields.Updated), ClosedAt: timestamp(i.Fields.Resolved)}
 	if e, ok := i.raw[estimateField]; ok && estimateField != "" {
-		var n float64
-		if json.Unmarshal(e, &n) == nil && n >= 0 && n <= protocol.MaxWorkEstimate {
-			out.Estimate = &n
+		// An unset field comes as null: no estimate, not 0.
+		var n *float64
+		if json.Unmarshal(e, &n) == nil && n != nil && *n >= 0 && *n <= protocol.MaxWorkEstimate {
+			out.Estimate = n
 		}
 	}
 	if i.Fields.Assignee != nil {

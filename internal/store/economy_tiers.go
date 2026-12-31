@@ -2,6 +2,8 @@ package store
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -190,7 +192,7 @@ func checkLabel(key, label string) error {
 // checkTiers checks a tiers object: known tiers and providers, a model name or empty, and an effort the provider
 // takes or empty.
 func checkTiers(raw json.RawMessage) error {
-	var tiers map[string]map[string]TierEntry
+	var tiers map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &tiers); err != nil || tiers == nil {
 		return invalid("tiers maps a tier to a provider to {model, effort}")
 	}
@@ -202,7 +204,10 @@ func checkTiers(raw json.RawMessage) error {
 			if !slices.Contains(TierProviders, provider) {
 				return invalid("tiers.%s: unknown provider %q (claude or codex)", tier, provider)
 			}
-			e := tiers[tier][provider]
+			e, err := tierEntry(tiers[tier][provider])
+			if err != nil {
+				return invalid("tiers.%s.%s: %s", tier, provider, err)
+			}
 			if len(e.Model) > maxTierModel || strings.ContainsFunc(e.Model, unicode.IsSpace) || strings.HasPrefix(e.Model, "-") {
 				return invalid("tiers.%s.%s: the model is a model name or empty", tier, provider)
 			}
@@ -220,4 +225,23 @@ func (t Tiering) Project() protocol.ProjectTiers {
 		Tiers: t.Tiers, TierChoice: t.TierChoice, DefaultTier: t.DefaultTier, RiskLabels: t.RiskLabels, BugsFirst: t.BugsFirst,
 		BugLabels: t.BugLabels,
 	}
+}
+
+// tierEntry reads one entry of a tiers object: an object of model and effort, both strings; any other key is refused
+// by name, so a misspelt key never stores a setting that changes nothing.
+func tierEntry(raw json.RawMessage) (TierEntry, error) {
+	var keys map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &keys); err != nil || keys == nil {
+		return TierEntry{}, errors.New("an entry is {model, effort}")
+	}
+	for _, key := range slices.Sorted(maps.Keys(keys)) {
+		if key != "model" && key != "effort" {
+			return TierEntry{}, fmt.Errorf("unknown key %q (model or effort)", key)
+		}
+	}
+	var e TierEntry
+	if err := json.Unmarshal(raw, &e); err != nil {
+		return TierEntry{}, errors.New("model and effort are strings")
+	}
+	return e, nil
 }

@@ -547,7 +547,7 @@ out only during a Work read. `tracker_ref` is the project key; `tracker_config`
 names the HTTPS API base `url`, an absolute machine-local `token_file`,
 `deployment` (`cloud` or `data_center`), optional `state_map` overrides, and an optional
 `estimate_field`, a custom field such as `customfield_10016` (story points), which
-the reader asks for and reads as the item's `estimate`.
+the reader asks for and reads as the item's `estimate`. Jira sends the field as `null` on an issue that has none: that item has no estimate, not 0.
 The database CHECK widening is integrated with the other phase E trackers.
 
 The owner creates the `token_file`, for example

@@ -710,3 +710,20 @@ func TestSessionsShowAnEscalation(t *testing.T) {
 		t.Errorf("atc sessions:\n%s", out)
 	}
 }
+
+// atc project names a running coordinator's model only when it is known: one that ran the CLI's default is unknown,
+// and one not started yet runs the CLI's default when its tier names no model.
+func TestProjectTextShowsAnUnknownCoordinatorModel(t *testing.T) {
+	for _, tc := range []struct {
+		coordinator protocol.ProjectCoordinator
+		want        string
+	}{
+		{protocol.ProjectCoordinator{Provider: "claude", Model: "sonnet", Effort: "medium", LaneID: "01JF3"}, "coordinator  claude sonnet, effort medium"},
+		{protocol.ProjectCoordinator{Provider: "claude", LaneID: "01JF3"}, "coordinator  claude unknown, effort -"},
+		{protocol.ProjectCoordinator{Provider: "codex", Effort: "low"}, "coordinator  codex (the CLI's default), effort low"},
+	} {
+		if text := projectText(protocol.ProjectSettings{Slug: "example", Name: "Example", Coordinator: tc.coordinator}); !strings.Contains(text, tc.want) {
+			t.Errorf("%+v: atc project does not show %q:\n%s", tc.coordinator, tc.want, text)
+		}
+	}
+}

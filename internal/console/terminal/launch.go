@@ -141,6 +141,8 @@ type LaunchRequest struct {
 	Escalates     string `json:"escalates,omitempty"`
 	Findings      string `json:"findings,omitempty"`
 	escalatedFrom string
+	// TierEffortDropped says the tier's effort was dropped on a machine whose atcd cannot apply one, for the record.
+	TierEffortDropped bool `json:"-"`
 	// keepTier is a relaunch: the lane keeps the tier, model and effort of its last generation.
 	keepTier bool
 }
@@ -288,7 +290,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 		LaneID: item.LaneID, LaunchID: req.LaunchID, MachineID: machine.ID, ProjectID: project.ID, Provider: req.Provider,
 		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID,
 		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, Title: item.Name, RequestedBy: by,
-		Tier: req.Tier, TierReason: req.TierReason, TierOverride: req.TierOverride, EscalatedFromLaneID: req.escalatedFrom,
+		Tier: req.Tier, TierReason: req.TierReason, TierOverride: req.TierOverride, EscalatedFromLaneID: req.escalatedFrom, TierEffortDropped: req.TierEffortDropped,
 		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: item.Role},
 		Override: item.OwnerOverride, Overridden: overridden,
 	}, nil

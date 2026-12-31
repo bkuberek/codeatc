@@ -443,6 +443,9 @@ type roleStart struct {
 	Queue            bool   `json:"queue,omitempty"`
 	TTL              string `json:"ttl,omitempty"`
 	resolvedProvider bool   // approved provider was resolved before the approval was requested
+	// approved is the owner's approval of a supervised launch, whose model and effort are the ones resolved when it was
+	// requested: tier_choice fixed was checked then (checkFixedOptions), and the owner approves what it runs.
+	approved bool
 	// Prompt is the opening prompt: nil is the role brief (a restart repeats its last one), empty sends nothing.
 	Prompt *string `json:"prompt"`
 	// Task is a coordinator's prompt: it follows the role brief as the session's task.
@@ -587,6 +590,11 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	if provider == "" {
 		provider = m.roleProvider(r, in.Provider, served, headroom)
 	}
+	if in.coordinatorLane != "" && r.CoordinatorChooses && !in.approved {
+		if err := checkFixedOptions(p, provider, in.Model, in.Effort); err != nil {
+			return terminal.LaunchRequest{}, machine, err
+		}
+	}
 	if r.MachineChoice == "choose" && in.Machine == "" {
 		machine, err = m.chooseRoleMachine(ctx, p, r, in, provider, "")
 		in.safety = terminal.SafetyChecked
@@ -606,7 +614,8 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			req.TierReason = "review sizing: the tier of " + served.Handle
 		}
 	}
-	req.Tier, req.Model, req.Effort, req.TierOverride = resolveRoleTier(p, r, machine, provider, tier, in.Model, in.Effort)
+	resolved := resolveRoleTier(p, r, machine, provider, tier, in.Model, in.Effort)
+	req.Tier, req.Model, req.Effort, req.TierOverride, req.TierEffortDropped = resolved.tier, resolved.model, resolved.effort, resolved.override, resolved.dropped
 	all, err := m.st.ListFolders(ctx, p.ID)
 	if err != nil {
 		return req, machine, err
@@ -1114,20 +1123,36 @@ func checkRoleTier(p store.Project, r store.Role, provider, tier string) error {
 }
 
 // resolveRoleTier is a role launch's tier, model and effort: what the launch names, field by field, then the tier it
-// names, then the role's binding. The tier recorded is the one named, else the role's. A tier's effort is dropped on
-// a machine whose atcd cannot apply one (terminal.TierEffort).
-func resolveRoleTier(p store.Project, r store.Role, machine store.Machine, provider, tier, model, effort string) (string, string, string, []string) {
+// names, then the role's binding. The tier recorded is the one named, else the role's. A model or effort the launch
+// names that differs from the tier's entry (the named tier's, else the role's binding) is recorded as an override. A
+// tier's effort is dropped on a machine whose atcd cannot apply one (terminal.TierEffort), and that is recorded too.
+func resolveRoleTier(p store.Project, r store.Role, machine store.Machine, provider, tier, model, effort string) resolvedTier {
 	bound := roleBinding(p, r, provider)
+	var dropped bool
 	if r.Effort == "" {
-		bound.Effort = terminal.TierEffort(machine, bound.Effort) // the role's tier gives it, a default
+		bound.Effort, dropped = terminal.TierEffort(machine, bound.Effort, effort) // the role's tier gives it, a default
 	}
-	var override []string
-	if tier != "" {
+	out := resolvedTier{tier: cmpOr(tier, r.Tier)}
+	switch {
+	case tier != "":
 		entry := p.EconomySettings().Entry(tier, provider)
-		entry.Effort = terminal.TierEffort(machine, entry.Effort)
-		model, effort, override = terminal.ResolveTier(entry, model, effort, true)
+		entry.Effort, dropped = terminal.TierEffort(machine, entry.Effort, effort)
+		model, effort, out.override = terminal.ResolveTier(entry, model, effort)
+	case r.Tier != "":
+		// A coordinator_chooses role launched with no tier runs at its own: what the launch names over it is recorded.
+		out.override = terminal.TierOverride(bound, model, effort)
 	}
-	return cmpOr(tier, r.Tier), cmpOr(model, bound.Model), cmpOr(effort, bound.Effort), override
+	out.model, out.effort = cmpOr(model, bound.Model), cmpOr(effort, bound.Effort)
+	out.dropped = dropped && out.effort == ""
+	return out
+}
+
+// resolvedTier is a role launch's resolved tier, model and effort, the fields it set over the tier, and whether the
+// tier's effort was dropped.
+type resolvedTier struct {
+	tier, model, effort string
+	override            []string
+	dropped             bool
 }
 
 // reviewSizedTier is the tier a launch of the reviewer role takes from the work it reviews, with review_sizing on

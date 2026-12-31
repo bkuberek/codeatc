@@ -2,6 +2,9 @@ package coordinators_test
 
 import (
 	"cmp"
+	"context"
+	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
@@ -63,12 +66,18 @@ func TestTheTierSettings(t *testing.T) {
 		{"tiers": map[string]any{"light": map[string]any{"gemini": map[string]any{}}}},
 		{"tiers": map[string]any{"light": map[string]any{"claude": map[string]any{"effort": "ultra"}}}},
 		{"tiers": map[string]any{"light": map[string]any{"claude": map[string]any{"model": "two words"}}}},
+		{"tiers": map[string]any{"deep": map[string]any{"claude": map[string]any{"mdl": "opus"}}}},
+		{"tiers": map[string]any{"deep": map[string]any{"claude": "opus"}}},
 		{"tier_choice": "random"}, {"default_tier": "coordinator"}, {"risk_labels": map[string]string{"db": "light"}},
 		{"bugs_first": "yes"}, {"bug_labels": []string{""}},
 	} {
 		if got := r.do(http.MethodPatch, "/v1/projects/zeta", map[string]any{"economy": bad}); got.status != http.StatusBadRequest {
 			t.Errorf("patch %v: %d, want 400", bad, got.status)
 		}
+	}
+	if _, err := store.MergeEconomy(nil, json.RawMessage(`{"tiers": {"deep": {"claude": {"mdl": "opus"}}}}`)); !errors.Is(err, store.ErrInvalid) ||
+		!strings.Contains(err.Error(), `unknown key "mdl"`) {
+		t.Errorf("a misspelt tier key is refused by name: %v", err)
 	}
 }
 
@@ -160,13 +169,58 @@ func TestTierEffortOnAnOlderAtcdAndTheCoordinatorTier(t *testing.T) {
 		}
 		return s
 	}
+	project := func(slug string) protocol.ProjectCoordinator {
+		t.Helper()
+		settings, err := alpha.client.LabProject(t.Context(), protocol.LabProjectRequest{Epoch: alpha.epoch, From: protocol.SendFrom{Kind: protocol.FromOwner}, Project: slug})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings.Coordinator
+	}
+	// Before it starts, atc_project shows what the coordinator machine will run: the tier's effort dropped.
+	if c := project("example"); c.Model != "sonnet" || c.Effort != "" {
+		t.Fatalf("atc_project before the start on an atcd without effort: %s/%s, want sonnet and no effort", c.Model, c.Effort)
+	}
 	s := start("example")
 	if item := itemOf(t, s); s.Tier != protocol.TierCoordinator || item.Model != "sonnet" || item.Effort != "" {
 		t.Fatalf("coordinator on an atcd without effort: tier %q, item %s/%s", s.Tier, item.Model, item.Effort)
 	}
+	if ev := r.lastLaunchRequested(s.LaneID); !ev.TierEffortDropped {
+		t.Errorf("the coordinator's launch does not record the dropped effort: %+v", ev)
+	}
 	got := r.do(http.MethodPost, "/v1/launches", map[string]any{"machine": "alpha", "project": "example", "provider": "claude", "mode": "checkout"})
 	if got.status != http.StatusCreated {
 		t.Fatalf("worker at the default tier on an older atcd: %d %s", got.status, got.body)
+	}
+	var plain struct {
+		LaneID string `json:"lane_id"`
+	}
+	got.json(t, &plain)
+	if r.lastLaunchRequested(plain.LaneID).TierEffortDropped {
+		t.Error("a tier with no effort dropped none")
+	}
+	tierPatch(t, r, "example", map[string]any{"tiers": map[string]any{"light": map[string]any{"claude": map[string]any{"effort": "low"}}}})
+	got = r.do(http.MethodPost, "/v1/launches", map[string]any{"machine": "alpha", "project": "example", "provider": "claude", "mode": "checkout", "tier": "light"})
+	if got.status != http.StatusCreated {
+		t.Fatalf("worker at light on an older atcd: %d %s", got.status, got.body)
+	}
+	got.json(t, &plain)
+	if ev := r.lastLaunchRequested(plain.LaneID); !ev.TierEffortDropped {
+		t.Errorf("a worker's dropped tier effort is not recorded: %+v", ev)
+	}
+
+	// A running coordinator whose model neither discovery nor its launch names ran the CLI's default: atc_project
+	// says so (no model, shown as unknown), not the coordinator tier's sonnet.
+	pre := r.project(map[string]any{"slug": "pre", "name": "Pre", "repositories": []map[string]any{{"repo_url": "https://github.com/example/pre"}},
+		"autonomy": "autonomous", "coordinator_provider": "claude", "coordinator_machine_id": beta.id})
+	lane := r.coordinator(beta, pre.ID)
+	if err := r.st.InTx(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+		return tx.SetProjectCoordinator(ctx, pre.ID, lane.LaneID, false, store.SystemActor)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if c := project("pre"); c.LaneID != lane.LaneID || c.Model != "" || c.Effort != "" {
+		t.Errorf("atc_project of a coordinator with no known model = %+v, want no model and no effort", c)
 	}
 	r.project(map[string]any{"slug": "other", "name": "Other", "repositories": []map[string]any{{"repo_url": "https://github.com/example/other"}},
 		"autonomy": "autonomous", "coordinator_provider": "claude", "coordinator_machine_id": beta.id, "coordinator_model": "opus"})
@@ -435,5 +489,128 @@ func TestReviewSizingFollowsTheReviewedLanesTier(t *testing.T) {
 	s, item = review()
 	if s.Tier != protocol.TierDeep || s.TierReason != "" || item.Model != "opus" || item.Effort != "high" {
 		t.Fatalf("off, bound to deep: tier %q %q, item %s/%s", s.Tier, s.TierReason, item.Model, item.Effort)
+	}
+}
+
+// A model or effort a launch names that differs from its tier's entry is recorded as tier_override, whether the launch
+// named the tier or took default_tier, for a coordinator_chooses role at its own tier, and for a relaunch that
+// replaces them. With tier_choice fixed, a coordinator's model or effort that differs from the default tier's entry
+// is refused, for a worker and a coordinator_chooses role alike; the owner's launches are not bound
+// (coordinators.md, "Tiers").
+func TestAnExplicitModelOrEffortLeavesARecordAndFixedRefusesIt(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureRoles, protocol.FeatureLaunchEffort)
+	p := roleProject(r, "example", "autonomous", nil)
+	tierPatch(t, r, "example", map[string]any{"default_tier": "light", "tiers": map[string]any{
+		"light": map[string]any{"claude": map[string]any{"model": "haiku", "effort": "low"}},
+	}})
+	r.role(p.ID, map[string]any{"slug": "scout", "name": "Scout", "home": p.HomeRepository, "lifecycle": "on_demand", "provider": "claude",
+		"tier": "light", "coordinator_chooses": true})
+	if got := r.do(http.MethodPatch, "/v1/projects/example", map[string]any{"max_workers": 10, "launches_per_hour": 0}); got.status != http.StatusOK {
+		t.Fatalf("limits: %d %s", got.status, got.body)
+	}
+	coord := r.coordinator(alpha, p.ID)
+	launch := func(in protocol.LabLaunch) (store.Session, protocol.LaunchItem, error) {
+		t.Helper()
+		if in.Role == "" {
+			in.Machine, in.Provider = "alpha", protocol.ProviderClaude
+		}
+		in.Prompt = "Fix the bug."
+		got, err := alpha.launch(coord.LaneID, in)
+		if err != nil {
+			return store.Session{}, protocol.LaunchItem{}, err
+		}
+		s, err := r.st.GetSession(t.Context(), got.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, itemOf(t, s), nil
+	}
+
+	s, item, err := launch(protocol.LabLaunch{Model: "opus", Effort: "max"})
+	if err != nil || s.Tier != protocol.TierLight || item.Model != "opus" || item.Effort != "max" {
+		t.Fatalf("no tier, opus/max: %v, tier %q, item %s/%s", err, s.Tier, item.Model, item.Effort)
+	}
+	if ev := r.lastLaunchRequested(s.LaneID); !slices.Equal(ev.TierOverride, []string{"model", "effort"}) {
+		t.Errorf("the default tier's override = %v, want model and effort", ev.TierOverride)
+	}
+	if s, _, err = launch(protocol.LabLaunch{Model: "haiku"}); err != nil || len(r.lastLaunchRequested(s.LaneID).TierOverride) != 0 {
+		t.Errorf("a model equal to the tier's is no override: %v, %v", err, r.lastLaunchRequested(s.LaneID).TierOverride)
+	}
+	s, item, err = launch(protocol.LabLaunch{Role: "scout", Model: "opus"})
+	if err != nil || s.Tier != protocol.TierLight || item.Model != "opus" || item.Effort != "low" {
+		t.Fatalf("a coordinator_chooses role at its own tier, opus: %v, tier %q, item %s/%s", err, s.Tier, item.Model, item.Effort)
+	}
+	if ev := r.lastLaunchRequested(s.LaneID); !slices.Equal(ev.TierOverride, []string{"model"}) {
+		t.Errorf("the role's override = %v, want model", ev.TierOverride)
+	}
+
+	// The owner relaunches a worker with another model: recorded over the lane's tier.
+	worker, _, err := launch(protocol.LabLaunch{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.end(worker.LaneID)
+	if got := r.do(http.MethodPost, "/v1/sessions/"+worker.LaneID+"/relaunch", map[string]any{"model": "sonnet"}); got.status != http.StatusCreated {
+		t.Fatalf("relaunch with a model: %d %s", got.status, got.body)
+	}
+	if ev := r.lastLaunchRequested(worker.LaneID); ev.Tier != protocol.TierLight || !slices.Equal(ev.TierOverride, []string{"model"}) {
+		t.Errorf("the relaunch's record = tier %q, override %v; want light and model", ev.Tier, ev.TierOverride)
+	}
+
+	tierPatch(t, r, "example", map[string]any{"tier_choice": "fixed"})
+	for _, in := range []protocol.LabLaunch{{Model: "opus"}, {Effort: "max"}, {Tier: protocol.TierLight, Model: "opus"}, {Role: "scout", Model: "opus"}} {
+		if _, _, err := launch(in); codeOf(err) != protocol.CodeInvalid || !strings.Contains(err.Error(), "tier_choice is fixed") {
+			t.Errorf("fixed, %+v: %v, want 400 naming tier_choice", in, err)
+		}
+	}
+	if _, item, err := launch(protocol.LabLaunch{Model: "haiku", Effort: "low"}); err != nil || item.Model != "haiku" {
+		t.Errorf("fixed, the default tier's own model and effort: %v, %s", err, item.Model)
+	}
+	got := r.do(http.MethodPost, "/v1/launches", map[string]any{"machine": "alpha", "project": "example", "provider": "claude", "mode": "checkout", "model": "opus"})
+	if got.status != http.StatusCreated {
+		t.Fatalf("the owner's opus launch under fixed: %d %s", got.status, got.body)
+	}
+	var owned struct {
+		LaneID string `json:"lane_id"`
+	}
+	got.json(t, &owned)
+	if ev := r.lastLaunchRequested(owned.LaneID); ev.Tier != protocol.TierLight || !slices.Equal(ev.TierOverride, []string{"model"}) {
+		t.Errorf("the owner's launch record = tier %q, override %v", ev.Tier, ev.TierOverride)
+	}
+}
+
+// Under tier_choice fixed, a supervised coordinator's launch of a coordinator_chooses role at its own tier names no
+// model, so it is not refused, and the owner's approval launches it at the model resolved when it was requested: the
+// fixed check is the coordinator's, not the approval's.
+func TestFixedTiersLetTheOwnerApproveARoleAtItsBinding(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureRoles, protocol.FeatureLaunchEffort)
+	p := roleProject(r, "example", "supervised", nil)
+	tierPatch(t, r, "example", map[string]any{"tier_choice": "fixed", "default_tier": "light", "tiers": map[string]any{
+		"light": map[string]any{"claude": map[string]any{"model": "haiku", "effort": "low"}},
+		"deep":  map[string]any{"claude": map[string]any{"model": "opus", "effort": "high"}},
+	}})
+	r.role(p.ID, map[string]any{"slug": "planner", "name": "Planner", "home": p.HomeRepository, "lifecycle": "on_demand", "provider": "claude",
+		"tier": "deep", "coordinator_chooses": true})
+	coord := r.coordinator(alpha, p.ID)
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "planner", Prompt: "Plan it."})
+	if err != nil || reply.Status != protocol.LabAwaitingApproval {
+		t.Fatalf("launch = %+v, %v", reply, err)
+	}
+	got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", map[string]any{})
+	if got.status != http.StatusOK {
+		t.Fatalf("approve = %d %s", got.status, got.body)
+	}
+	var approved struct {
+		LaneID string `json:"lane_id"`
+	}
+	got.json(t, &approved)
+	s, err := r.st.GetSession(t.Context(), approved.LaneID)
+	if item := itemOf(t, s); err != nil || s.Tier != protocol.TierDeep || item.Model != "opus" || item.Effort != "high" {
+		t.Fatalf("approved planner: %v, tier %q, item %s/%s", err, s.Tier, item.Model, item.Effort)
+	}
+	if ev := r.lastLaunchRequested(s.LaneID); len(ev.TierOverride) != 0 {
+		t.Errorf("the role at its own binding recorded an override: %v", ev.TierOverride)
 	}
 }
