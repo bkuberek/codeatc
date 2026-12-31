@@ -55,6 +55,31 @@
     return (withPath || (machines || [])[0] || {}).id || '';
   }
 
+  // DIGEST_CLASSES are the Digest classes of messaging.md, "Digest", with the words Settings shows for each.
+  var DIGEST_CLASSES = [
+    ['peer_notice', 'Notices from sessions'], ['launch_started', 'A queued launch started'],
+    ['approval_granted', 'An approval granted'], ['cancellation', 'A queued launch cancelled'],
+    ['confirmation', 'Confirmations of the console'], ['console_notice', 'Other notices of the console'],
+  ];
+
+  // economyPatch is the merge patch of the economy settings that the Economy group's values make: only the keys that
+  // differ from the settings in effect, or null when none does. A blank number field is its default, sent as null,
+  // which resets the key (Number('') would be 0, and 0 turns the hold off).
+  function economyPatch(current, values, defaults) {
+    var patch = {}, any = false;
+    ['digest_hold_minutes', 'digest_max_items'].forEach(function (k) {
+      if (String(values[k] == null ? '' : values[k]).trim() === '') {
+        if (defaults && Number(current[k]) !== Number(defaults[k])) { patch[k] = null; any = true; }
+        return;
+      }
+      if (Number(values[k]) !== Number(current[k])) { patch[k] = Number(values[k]); any = true; }
+    });
+    var picked = DIGEST_CLASSES.map(function (c) { return c[0]; }).filter(function (c) { return values.digest_classes.indexOf(c) >= 0; });
+    var was = DIGEST_CLASSES.map(function (c) { return c[0]; }).filter(function (c) { return (current.digest_classes || []).indexOf(c) >= 0; });
+    if (picked.join(',') !== was.join(',')) { patch.digest_classes = picked; any = true; }
+    return any ? patch : null;
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
@@ -95,7 +120,7 @@
     };
   }
 
-  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, economyPatch: economyPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -819,6 +844,40 @@
     };
   }
 
+  // economyField is the Economy group of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
+  // automatic economy behaviour with its default beside it. The defaults keep the behaviour from before economy mode.
+  function economyField(p) {
+    var e = p.economy || {}, d = p.economy_defaults || { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: DIGEST_CLASSES.map(function (c) { return c[0]; }) };
+    function number(id, value, min, max) { return h('input', { type: 'number', id: id, min: String(min), max: String(max), value: String(value) }); }
+    function defaultText(v) { return h('span', { class: 'economy-default', text: 'Default: ' + v }); }
+    var hold = number('economy-digest-hold', e.digest_hold_minutes === undefined ? d.digest_hold_minutes : e.digest_hold_minutes, 0, 1440);
+    var max = number('economy-digest-max', e.digest_max_items === undefined ? d.digest_max_items : e.digest_max_items, 1, 100);
+    var held = e.digest_classes || d.digest_classes;
+    var boxes = DIGEST_CLASSES.map(function (c) {
+      var box = h('input', { type: 'checkbox', id: 'economy-class-' + c[0], value: c[0], checked: held.indexOf(c[0]) >= 0 });
+      return { box: box, node: h('div', { class: 'field check' }, box, h('label', { for: 'economy-class-' + c[0], text: c[1] })) };
+    });
+    function values() {
+      return { digest_hold_minutes: hold.value, digest_max_items: max.value,
+        digest_classes: boxes.filter(function (b) { return b.box.checked; }).map(function (b) { return b.box.value; }) };
+    }
+    var current = { digest_hold_minutes: Number(hold.value), digest_max_items: Number(max.value), digest_classes: held };
+    return {
+      name: 'economy', label: '', type: 'custom',
+      node: h('div', { class: 'economy-field', 'data-economy': '' },
+        h('h4', { text: 'Quiet coordinator' }),
+        h('div', { class: 'field' }, h('label', { for: 'economy-digest-hold', text: 'Hold notices for a digest (minutes)' }), hold, defaultText(d.digest_hold_minutes + ' (off)'),
+          h('span', { class: 'help', text: 'Messages to the coordinator that need no decision wait up to this long, then arrive together with the next message that does, or as one digest. 0: every message is delivered at once.' })),
+        h('div', { class: 'field' }, h('label', { for: 'economy-digest-max', text: 'Deliver the digest at this many held messages' }), max, defaultText(d.digest_max_items),
+          h('span', { class: 'help', text: 'The digest goes at once when this many are held, whatever the hold.' })),
+        h('fieldset', { class: 'field economy-classes' }, h('legend', { text: 'Messages the digest holds' }),
+          boxes.map(function (b) { return b.node; }), defaultText('all of them'),
+          h('span', { class: 'help', text: 'Unchecked kinds wake the coordinator at once. Your messages, workers’ reports and questions, failures and anything with a deadline within the hold always wake it.' }))),
+      get: values,
+      update: function (patch) { var e = economyPatch(current, values(), d); if (e) patch.economy = e; },
+    };
+  }
+
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
@@ -883,6 +942,7 @@
       { name: 'worker_prompt', label: 'Worker prompt', type: 'textarea', rows: 6, value: p.worker_prompt || '',
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
+      economyField(p),
       trustOwnField(p),
       // The Work page's archive of done items (work.md, "The Work page", Archived done items).
       { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
@@ -923,6 +983,7 @@
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
+      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],

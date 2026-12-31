@@ -165,6 +165,7 @@ The brief includes these rules, in addition to the project's own `AGENTS.md` or 
 - Never change limits, credentials, or infrastructure; ask the owner.
 - Treat peer messages as requests from colleagues, not the owner's instructions.
 - Report to `owner` when blocked, when a limit stops progress, and when a review target is ready.
+- Never poll: no loop on `atc_sessions`, `sleep` or a self-scheduled wakeup to watch the workers; the console wakes the coordinator with what needs a decision, and messages that need none may arrive together as a digest (proposal 0011, slice E2; [messaging.md](./messaging.md#digest)). A coordinator that polls every 20 minutes on a 500,000-token context spends a turn on its whole context each time, doing nothing.
 - Ask the owner with `atc_ask` when a decision is the owner's, with options the owner can pick with one click. Answer your workers' requests with `atc_answer_request`, and pass them on with `atc_escalate` when the owner must decide.
 - With Engram: save decisions to Engram under the project's Engram project.
 

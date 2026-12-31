@@ -212,6 +212,10 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 	if err != nil {
 		return nil, err
 	}
+	held, err := c.st.HeldDigestCounts(r.Context())
+	if err != nil {
+		return nil, err
+	}
 	parentIDs := make([]string, 0)
 	for _, s := range sessions {
 		if s.ParentLaneID != nil {
@@ -233,6 +237,7 @@ func (c *Console) sessionViews(r *http.Request, f store.SessionFilter) ([]Sessio
 		}
 		use, ok := contexts[s.LaneID]
 		v.withContext(use, ok)
+		v.Held = held[s.LaneID]
 		views = append(views, v)
 	}
 	if err := c.placeDirectoryLaunches(r.Context(), views, byID); err != nil {
@@ -300,6 +305,11 @@ func (c *Console) getSessionDetail(w http.ResponseWriter, r *http.Request, _ Own
 	}
 	use, ok := contexts[s.LaneID]
 	views[0].withContext(use, ok)
+	held, err := c.st.HeldDigestCounts(r.Context())
+	if err != nil {
+		return err
+	}
+	views[0].Held = held[s.LaneID]
 	if err := c.placeDirectoryLaunches(r.Context(), views, map[string]store.Machine{m.ID: m}); err != nil {
 		return err
 	}

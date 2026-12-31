@@ -193,6 +193,49 @@ The file's size at the moment of delivery is where `atcd` starts reading, so a l
 
 Sessions without tmux can receive messages only through routes 1 and 2 (Claude) or `codex queue` (Codex). The console shows when a session can't receive messages. A Codex session that `atcd` did not launch has no notice hook: it learns of a message only when its turn ends, though `atc inbox` in it lists what waits.
 
+## Digest
+
+Every message admitted to a coordinator starts a turn on its whole context, so a project can make its coordinator quiet (proposal 0011, slice E2): messages that need no decision wait and arrive together, in one delivery, with the next message that does, or as one digest of the console. The console sorts each message to a coordinator into a class when it stores it; the sender does not choose.
+
+| Class | Messages |
+|---|---|
+| **Wake** | The owner's messages, a schedule's included; every message of an [owner request](./owner-requests.md) (a worker's request, its answer, escalation or cancellation); a session's `instruction` or `answer` (a worker's report, a reviewer's verdict); a session's message of any kind in reply to a message the coordinator sent (an answer to its own question); an unrequested worker end; a worker's launch that failed; a worker waiting on a dialog before its first prompt; an idle-worker warning; a queued launch that expired or failed; a coordinator command that was dropped, refused, expired or not confirmed; a kill switch or hands-off turning on or off; an approval denied or expired; the console's digest; any message whose `reply_by` or `expires_at` falls within the hold |
+| **Digest**, by class | `peer_notice`: a session's `notice`. `launch_started`: a queued launch started. `approval_granted`: an approval granted, which the console carries out itself: it starts or queues the launch, so the coordinator has nothing to do. `cancellation`: a queued launch cancelled by another actor, or an approval cancelled by a switch (whose own notice wakes). `confirmation`: the console confirms what a coordinator asked for (an idle worker stopped after its warning, a role released). `console_notice`: any other notice of the console |
+
+The project's settings, in its `economy` object ([data-model.md](./data-model.md#projects)), shown in the Settings page's Economy panel with their defaults; a field left blank saves its default ([console-api.md](./console-api.md#project-settings-page)):
+
+| Setting | What it controls | Default | Range |
+|---|---|---|---|
+| `digest_hold_minutes` | How long a Digest message waits; 0 is no digest: every message is delivered at once, as before | 0 | 0 to 1440 |
+| `digest_max_items` | Held messages that flush the digest at once | 10 | 1 to 100 |
+| `digest_classes` | The Digest classes the console holds; the rest wake | Every class | Any of the six; `[]` holds none |
+
+**Held.** A message to a live session whose role is `coordinator`, whose project's hold is above 0 and whose class is one of `digest_classes`, is stored `queued` with its `digest_class`, and desired state leaves it out ([Guards](#guards) holds messages the same way). A message to any other session, to the owner, or of the Wake class is never held.
+
+**Ride-along.** When the console stores a Wake message for a coordinator that has held messages, it attaches them to it in the same transaction, unless desired state holds the waking message back because a kill switch stops its sender ([coordinators.md](./coordinators.md#kill-switches)): then the held messages stay held, for the hold's end and Deliver now. Before each flush the console also holds again the messages that ride a carrier a switch held back after they attached. Otherwise each held message's `digest_id` becomes the waking message's ID. Desired state offers the waking message with its body followed by the held ones, oldest first, so one delivery, and on Codex one turn, carries them all:
+
+```text
+<the waking message's body>
+
+[atc digest: 2 held messages ride along]
+--- 01JF5… from codeatc-worker-3 · kind notice
+<body>
+--- 01JF6… from the console · kind notice
+<body>
+```
+
+The whole text stays within the 8 KiB body limit of desired state ([worker-protocol.md](./worker-protocol.md#desired-state)), which every `atcd` checks: a held message that does not fit whole is listed by its ID, sender and kind only (`... and 3 more by ID: 01JF7… from the console · kind notice; …`), and `atc inbox` or the console's thread shows its body. Proposal 0011 named 12 KiB; the protocol's limit is 8 KiB, and raising it would refuse the digest on every older `atcd`.
+
+**Flush.** When nothing wakes the coordinator, the console stores a digest of its own, a `notice` of the console of the Wake class whose body is `[atc digest] <n> held messages, the oldest from <time>; delivered together because nothing else woke you`, and attaches the held messages to it as to a waking message. It does so when the oldest held message has waited `digest_hold_minutes`, when `digest_max_items` are held (at once, in the transaction that holds the last), when the owner sets the hold to 0 or unchecks the class of a held message (the digest then carries everything held), and when the owner presses **Deliver now**. A digest counts what it carried; one that would carry nothing, because a waking message took the held messages first, is not stored. The console looks every 30 seconds, with its other message jobs.
+
+**Carried.** A carried message follows its carrier: when the carrier moves to `at_worker`, `handed_off`, `admitted`, `refused` or `expired`, each message it carries moves with it, with the same route and reason, so a carried message's admission is its carrier's; when the carrier is `replied`, each message it carries is `admitted`, because the carrier was delivered and the reply is to the carrier alone. A carried message does not expire by its own `expires_at` while its carrier is open; one still open when its carrier is settled expires at its own. A held message expires as any queued message. A new generation of its coordinator (`/clear`, a resume) does not settle it: the console readdresses each held message, and each message carried by a queued carrier of the old generation, to the new generation, where it stays held with the time it was first held and its deadlines ([Lifecycle](#lifecycle)). The end of the lane settles it as any queued message.
+
+**Deliver now.** `POST /v1/sessions/{lane}/digest` ([console-api.md](./console-api.md#sessions)) flushes the session's held messages at once, as the owner; `held` in the session's JSON counts them, and the coordinator's card on the radar shows "3 held" with **Deliver now** ([console-api.md](./console-api.md#the-radar)).
+
+**The risk of missing something urgent.** A Digest message waits at most the hold, and less whenever anything else wakes the coordinator. Everything with a deadline within the hold, a blocked worker, a failure or the owner is Wake; the owner's messages are never held; Deliver now and a hold of 0 restore today's behaviour at once. A peer that sends an FYI as an `instruction` wakes the coordinator, as before.
+
+**No polling.** The coordinator brief tells the coordinator not to loop on `atc_sessions`, `sleep` or a self-scheduled wakeup to watch its workers: the console wakes it ([coordinators.md](./coordinators.md#rules-in-the-coordinator-brief)).
+
 ## Guards
 
 The console enforces limits before routing:

@@ -615,16 +615,25 @@ func (m *Module) finishQueued(ctx context.Context, tx *store.Tx, entry store.Que
 			text += ": " + r.Message
 		}
 	}
+	// A start and a cancellation by another actor need nothing of the coordinator (messaging.md, "Digest"); an expiry or
+	// a failure leaves the work undone, so it wakes.
+	class := store.ClassWake
+	switch state {
+	case "started":
+		class = store.DigestLaunchStarted
+	case "canceled":
+		class = store.DigestCancellation
+	}
 	if state != "started" {
 		lane = ""
 	}
-	return m.queueNotice(ctx, tx, entry, lane, text)
+	return m.queueNotice(ctx, tx, entry, lane, class, text)
 }
 
 // queueNotice tells the launcher while it is live, else the project's coordinator, else the owner, of a queued launch's
 // end. A notice of a start is about the session that started, which the owner's reply to it reaches.
-func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.QueuedLaunch, started, text string) error {
-	msg := store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: started}
+func (m *Module) queueNotice(ctx context.Context, tx *store.Tx, entry store.QueuedLaunch, started, class, text string) error {
+	msg := store.NewMessage{Address: protocol.AddressOwner, AboutLaneID: started, Class: class}
 	if entry.RequestedByKind == store.ActorSession {
 		s, err := tx.GetSession(ctx, entry.RequestedByID)
 		if err != nil || !s.Live() {

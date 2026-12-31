@@ -125,6 +125,7 @@ CREATE TABLE projects (
   max_leads                INT     NOT NULL DEFAULT 3,
   max_leads_per_stream     INT     NOT NULL DEFAULT 1,
   standing_leads_allowed   BOOLEAN NOT NULL DEFAULT true,
+  economy                  JSONB   NOT NULL DEFAULT '{}', -- migration 0056; the economy settings, an absent key its default (TEXT on SQLite)
   max_workers              INT     NOT NULL DEFAULT 3 CHECK (max_workers BETWEEN 0 AND 20),
   launches_per_hour        INTEGER NOT NULL DEFAULT 12 CHECK (launches_per_hour >= 0), -- 0: no limit
   allowed_machine_ids      TEXT[]  NOT NULL DEFAULT '{}',
@@ -391,6 +392,8 @@ CREATE TABLE messages (
   request_id    TEXT,                                -- migration 0015; the owner request it carries, answers or settles; no foreign key
   notice_kind TEXT NOT NULL DEFAULT '', -- migration 0042; acknowledgement or input_waiting for console notices, empty otherwise
   about_lane_id TEXT   REFERENCES sessions (lane_id) ON DELETE SET NULL, -- migration 0042; the session a notice of the console to the owner is about
+  digest_class  TEXT,                               -- migration 0056; the Digest class of a message held for a coordinator; NULL for every other
+  digest_id     TEXT,                               -- migration 0056; the message whose delivery carried a held one; NULL while held; no foreign key
   UNIQUE (from_kind, from_id, sender_seq, to_lane_id)
 );
 CREATE INDEX messages_loop_guard   ON messages (from_id, to_lane_id, created_at);
@@ -401,6 +404,8 @@ CREATE INDEX messages_unread       ON messages (created_at) WHERE to_lane_id IS 
 CREATE INDEX messages_from_session ON messages (from_id, created_at) WHERE from_kind = 'session';
 CREATE INDEX messages_to_lane      ON messages (to_lane_id, created_at);
 CREATE INDEX messages_about        ON messages (about_lane_id) WHERE about_lane_id IS NOT NULL;
+CREATE INDEX messages_digest_held  ON messages (to_lane_id, created_at) WHERE digest_class IS NOT NULL AND digest_id IS NULL;
+CREATE INDEX messages_digest_carrier ON messages (digest_id) WHERE digest_id IS NOT NULL;
 ```
 
 State moves follow RopeShift's `moves` table, with one addition: `queued` to `at_worker` or `expired`; `at_worker` to `handed_off`, `admitted`, `replied`, `refused` or `expired`; `handed_off` to `admitted`, `replied`, `refused` or `expired`; `admitted` to `replied`; `expired` to `admitted` or `replied`. `at_worker` to `refused` is the addition: `atcd` takes a message before it tries a route, so a session that no route reaches must be able to end it ([messaging.md](./messaging.md#lifecycle)). The kinds are reduced from RopeShift's six to the proposal's three. `stale_at` defaults to 10 minutes and `expires_at` to 24 hours after `created_at`, as the messaging spec sets. The guards (20 messages per sender per target in 10 minutes, and the project and broadcast limits) are the messaging spec's; `messages_loop_guard` serves them.
@@ -1162,6 +1167,8 @@ Migration `0037_idle_stop_evidence.sql` adds nullable `sessions.idle_stop_invali
 Migration `0050_dialog_notice.sql` adds `sessions.dialog_noticed_generation` (integer, null until set), on SQLite and Postgres, rewriting no row. The console sets it to the session's generation when it tells the owner and the coordinator about a dialog the worker waits on before its first prompt, from `session.dialog_waiting` or from discovery's `awaiting_dialog`, in one conditional update, and tells only when that update changes the row: once per generation ([terminal.md](./terminal.md#first-run-dialogs)).
 
 Migration `0051_done_archive.sql` adds `projects.done_keep_days` (integer, default 7, range 0–3650) and `projects.done_max_items` (integer, default 20, range 0–1000), on SQLite and Postgres, rewriting no row ([work.md](./work.md#the-work-page), Archived done items).
+
+Migration `0056_quiet_coordinator.sql` (proposal 0011, slice E2) adds `projects.economy` (JSONB on Postgres, text on SQLite, non-null, default `{}`), the project's economy settings as one object: an absent key takes its default, so `{}` is the behaviour before the migration, and later slices add keys, not columns. The console accepts only the keys it knows, each checked ([messaging.md](./messaging.md#digest) lists E2's: `digest_hold_minutes`, `digest_max_items`, `digest_classes`), and the owner's patch merges into the stored object one key at a time, a `null` removing a key. It adds `messages.digest_class` and `messages.digest_id` (nullable text) and the partial indexes `messages_digest_held` and `messages_digest_carrier`: a message the console holds for a coordinator's digest is `queued` with a class and no `digest_id`, and the message whose delivery carries it, a waking message or the console's digest, is its `digest_id`. It rewrites no row, and adds no table, so the copy order of the SQLite-to-Postgres copy is unchanged.
 
 Migration `0052_provider_windows_unattributed.sql` adds the partial index `provider_windows_unattributed` on `provider_windows (machine_id, provider, window_name, observed_at) WHERE subscription_id IS NULL`, on SQLite and Postgres, rewriting no row. The current windows of a machine on no account seek its unattributed readings through it instead of ranking every reading.
 

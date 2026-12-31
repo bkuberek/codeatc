@@ -82,7 +82,7 @@ func (m *Module) dispatchSelfCommands(ctx context.Context, pending []store.SelfC
 		case atPrompt(s) != nil:
 			if now.Sub(time.UnixMilli(sc.RequestedAt)) > SelfCommandTTL && m.dropSelfCommand(ctx, sc) {
 				m.log.Info("a coordinator's command for itself was not typed in time", "lane", lane, "command", sc.Command, "state", s.State)
-				m.notifyLane(ctx, s, selfCommandExpired(sc, s))
+				m.notifyLaneAs(ctx, s, store.ClassWake, selfCommandExpired(sc, s))
 			}
 			continue
 		}
@@ -211,17 +211,17 @@ func (m *Module) settleSelfCommand(ctx context.Context, s store.Session, sc stor
 	case stage == terminal.CommandTyped && inputEmpty:
 		m.log.Warn("a coordinator's command for itself was typed but not submitted, and its input is empty", "lane", sc.LaneID,
 			"command", sc.Command, "error", err)
-		m.notifyLane(context.WithoutCancel(ctx), s, selfCommandNotSubmitted(sc))
+		m.notifyLaneAs(context.WithoutCancel(ctx), s, store.ClassWake, selfCommandNotSubmitted(sc))
 		return false
 	case inputEmpty:
 		m.log.Warn("a coordinator's command for itself may or may not have been submitted, and its input is empty", "lane", sc.LaneID,
 			"command", sc.Command, "error", err)
-		m.notifyLane(context.WithoutCancel(ctx), s, selfCommandUnknown(sc))
+		m.notifyLaneAs(context.WithoutCancel(ctx), s, store.ClassWake, selfCommandUnknown(sc))
 		return false
 	}
 	toCoordinator, toOwner := console.UnconfirmedCommandNotices(sc.Command, "", s, s)
 	noticeCtx, cancelNotice := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
-	m.notifyLane(noticeCtx, s, toCoordinator)
+	m.notifyLaneAs(noticeCtx, s, store.ClassWake, toCoordinator)
 	m.notifyOwner(noticeCtx, s.LaneID, toOwner)
 	cancelNotice()
 	m.log.Warn("a coordinator's command for itself could not be confirmed", "lane", sc.LaneID, "command", sc.Command,
@@ -248,7 +248,7 @@ func (m *Module) retrySelfCommand(ctx context.Context, s store.Session, sc store
 		m.forgetSelfAttempts(sc)
 		m.log.Info("a coordinator's command for itself was not typed, and is dropped", "lane", sc.LaneID, "command", sc.Command,
 			"attempts", a.count, "error", err)
-		m.notifyLane(context.WithoutCancel(ctx), s, selfCommandRefused(sc, a.count))
+		m.notifyLaneAs(context.WithoutCancel(ctx), s, store.ClassWake, selfCommandRefused(sc, a.count))
 		return
 	}
 	m.log.Info("a coordinator's command for itself was not typed yet; it is tried again", "lane", sc.LaneID, "command", sc.Command,
@@ -263,7 +263,7 @@ func (m *Module) restoreSelfCommand(ctx context.Context, s store.Session, sc sto
 	cancel()
 	if restoreErr != nil {
 		m.log.Warn("coordinator self command could not be restored", "error", restoreErr)
-		m.notifyLane(context.WithoutCancel(ctx), s, "Your "+sc.Command+" was dropped because its retry could not be stored.")
+		m.notifyLaneAs(context.WithoutCancel(ctx), s, store.ClassWake, "Your "+sc.Command+" was dropped because its retry could not be stored.")
 	}
 }
 
