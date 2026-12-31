@@ -6,7 +6,7 @@ Branch `fix/x38-store-callback-ctx`. Specs: data-model.md (Storage, "Write trans
 
 Since X35 every standalone SQLite mutation enters the store's writer admission. A write through the outer `Store` from inside one of its own `InTx` or `atomic` callbacks therefore waited forever for the admission its own callback held; before X35 it failed with `SQLITE_BUSY` after the busy timeout. No current code does this, but nothing caught it either, because callbacks captured the caller's context and the store could not tell it apart from any other.
 
-This task passes a marked context into the callbacks and refuses such writes at once. It leaves `Tx.Try` unchanged (it runs inside a transaction that already owns admission) and changes no Postgres behavior.
+This task passes a marked context into the callbacks and refuses such writes at once. It leaves `Tx.Try` unchanged (it runs inside a transaction that already owns admission). After the review, Postgres refuses such writes too (see Decisions).
 
 ## Cause
 
@@ -21,7 +21,7 @@ This task passes a marked context into the callbacks and refuses such writes at 
 ## Decisions
 
 - **The mark names one store and ends with its transaction.** A context kept past the callback, or used for another store (database copy writes one store while reading another), writes as usual. Without the end flag, a callback's context kept by later work would refuse every write after the commit.
-- **Only SQLite checks the mark.** Postgres takes no writer admission, so an outer standalone write there does not wait on the callback; refusing it would change working Postgres behavior this task does not own.
+- **Both backends check the mark** (review fix). On Postgres an outer transaction with the callback's context waits for the events advisory lock the callback holds until `statement_timeout`, and an outer standalone write commits outside the transaction and survives its rollback. Refusing on both gives one contract, and the Postgres CI jobs catch misuse. A goroutine a callback starts with its context also gets `ErrOuterWrite` while the transaction is open; before, it waited and succeeded. No code does this; data-model.md says so.
 - **Reads are unaffected.** They take no admission on either backend.
 
 ## Tests

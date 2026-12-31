@@ -14,13 +14,10 @@ func newProject(slug string) store.NewProject {
 	return store.NewProject{Slug: slug, Name: slug, Repositories: []store.NewRepository{{Slug: slug, RepoURL: "git@github.com:example/" + slug + ".git"}}}
 }
 
-// A write through the outer Store with the context a transaction callback received fails fast on SQLite: the callback
-// holds the writer admission the write would wait for (data-model.md, Storage). Before the marked context, both
-// writes below waited for that admission forever.
+// A write through the outer Store with the context a transaction callback received fails fast on both backends: the
+// callback holds the SQLite admission or the Postgres events lock the write would wait for (data-model.md, Storage).
+// Before the marked context, both writes below waited on SQLite forever.
 func TestOuterWriteInsideCallbackFailsFast(t *testing.T) {
-	if storetest.Backend() != "sqlite" {
-		t.Skip("SQLite writer admission")
-	}
 	st := storetest.New(t)
 	for _, tc := range []struct {
 		name  string
@@ -73,9 +70,6 @@ func TestOuterWriteInsideCallbackFailsFast(t *testing.T) {
 // The mark ends with its transaction, and it names one store: a context kept past the callback, or used on another
 // store, writes as usual.
 func TestCallbackContextOutsideItsTransaction(t *testing.T) {
-	if storetest.Backend() != "sqlite" {
-		t.Skip("SQLite writer admission")
-	}
 	st, other := storetest.New(t), storetest.New(t)
 	var kept context.Context
 	err := st.InTx(t.Context(), func(ctx context.Context, _ *store.Tx) error {
