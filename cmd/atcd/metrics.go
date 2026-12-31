@@ -35,16 +35,15 @@ const (
 // newMetrics builds the usage collector of a daemon from the environment. A setting that cannot work is an
 // error that names the variable, never its value.
 func newMetrics(paths daemon.Paths, getenv func(string) string) (*metrics.Collector, error) {
+	if err := validateMetrics(getenv); err != nil {
+		return nil, err
+	}
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return nil, fmt.Errorf("the home directory: %w", err)
 	}
 	opts := metrics.Options{Machine: machineName(paths), Home: home, StateDir: paths.Dir}
 	if endpoint := getenv(envForwardEndpoint); endpoint != "" {
-		parsed, err := url.Parse(endpoint)
-		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
-			return nil, fmt.Errorf("%s is an http or https URL", envForwardEndpoint)
-		}
 		opts.ForwardEndpoint = endpoint
 	}
 	opts.ForwardLabels = getenv(envForwardLabels) == "1"
@@ -55,9 +54,6 @@ func newMetrics(paths daemon.Paths, getenv func(string) string) (*metrics.Collec
 		}
 	}
 	if command := getenv(envCcusage); command != "" {
-		if !filepath.IsAbs(command) {
-			return nil, fmt.Errorf("%s is an absolute path: a service has a minimal PATH", envCcusage)
-		}
 		opts.Backfill = metrics.BackfillOptions{Command: command, Post: metrics.ConsolePoster(paths)}
 	}
 	if getenv(envCodexProbe) == "1" {
@@ -96,4 +92,18 @@ func ccusageCommand(getenv func(string) string) string {
 	}
 	path, _ := toolpath.Look(daemon.ToolDirs(home), "ccusage")
 	return path
+}
+
+// validateMetrics checks configuration without reading state or creating a collector.
+func validateMetrics(getenv func(string) string) error {
+	if endpoint := getenv(envForwardEndpoint); endpoint != "" {
+		parsed, err := url.Parse(endpoint)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
+			return fmt.Errorf("%s is an http or https URL", envForwardEndpoint)
+		}
+	}
+	if command := getenv(envCcusage); command != "" && !filepath.IsAbs(command) {
+		return fmt.Errorf("%s is an absolute path: a service has a minimal PATH", envCcusage)
+	}
+	return nil
 }
