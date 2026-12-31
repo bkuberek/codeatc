@@ -657,7 +657,6 @@ func (m *Module) startFresh(ctx context.Context, tx *store.Tx, p store.Project, 
 	return m.restart(ctx, tx, p, *current, body, resumeVerdict{}, by)
 }
 
-
 // stillCoordinator refuses a start of the project's coordinator when, in the transaction that stores it, the project
 // names another coordinator than the one the start read (expected, empty for none), or the one it names runs: of two
 // starts that overlap, the second is refused, and never launches a second coordinator beside the first
