@@ -29,6 +29,14 @@ The existing equivalence through symbolic links is kept: each path still counts 
 - `scripts/stress.sh` over the trust and Claude launch dialog tests (`internal/daemon/terminal`, 260 runs) and the first-run parser tests (`internal/tmux`, 140 runs): 20 runs each under load with `-race`, all pass. Before the fast path, `TestAClaudeLaunchReportsATrustDialogThatStays` failed 3 of 20; it passes 20 of 20 on `origin/main`.
 - `golangci-lint run` and `make hygiene`: pass.
 
+## Review fixes
+
+The review (CHANGES: 1 SHOULD, 2 NIT) asked for three changes:
+
+- **The walk is bounded in entries and time.** It read each directory on the path whole (`Readdirnames(-1)`) on every 250 ms capture, with no cap and no context. `eachName` now reads 1,024 entries at a time and holds no more than one batch. It checks the watch's context between batches, so a stopped launch does not wait for a listing. A directory on the way with more than 100,000 entries (`entryLimit`) is a doubt, refused as `outside_project`. terminal.md says so. Tests: `TestTrustRefusesADirectoryPastTheEntryLimit` (at the limit it reads, one past it refuses, across a batch boundary) and `TestTrustWalkStopsOnCancel`.
+- **The spec names the whole fold**: format characters (Cf) are dropped and every Unicode space reads as a blank, before the decomposition and case fold.
+- **A border-only path row keeps the dialog recognized.** Such a row made `readTrust` say it was no trust dialog, so the watch reported `unknown` / `not_recognized` after 60 s and discovery stopped reporting `awaiting_dialog`. It is now the trust dialog with unreadable paths: `PathRows` is not ok, and the watch refuses it at once as `outside_project`. Tests: `TestReadFirstRunTrustBorderOnlyRowIsUnreadable` (`internal/tmux`, including `StartDialog`) and a case of `TestAClaudeLaunchReportsADialogItLeaves`, through a new fake switch `ATC_FAKE_TRUST_BORDER`. Both fail without the fix.
+
 ## Not done
 
 - When X115 merges, `foldSpelling`'s case folding can share `protocol.FoldCase`.

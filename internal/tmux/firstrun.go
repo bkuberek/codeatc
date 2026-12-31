@@ -31,6 +31,9 @@ type FirstRun struct {
 	// rows are a trust dialog's path rows, top to bottom, joined by newlines: each without its box border and the
 	// blanks at its edges, with the blanks inside it kept.
 	rows string
+	// blankRow says a path row held nothing but its box border: a row of the path cannot be empty, so the paths cannot
+	// be read (PathRows is not ok), though the dialog is still the trust dialog.
+	blankRow bool
 }
 
 // openedFrom starts the row of a repository trust dialog that names the folder the repository was opened from.
@@ -38,10 +41,11 @@ const openedFrom = "Opened from"
 
 // PathRows are the rows a trust dialog shows its paths in, top to bottom, each without its box border and the blanks
 // at its edges: for a repository dialog the repository's rows and the folder's, without "Opened from"; for a folder
-// dialog the folder's alone. ok is false for any other dialog, and for a repository dialog whose rows cannot be told
-// apart: none, or more than one, starts "Opened from", or it is the first.
+// dialog the folder's alone. ok is false for any other dialog, for a trust dialog with a path row that holds only its
+// box border, and for a repository dialog whose rows cannot be told apart: none, or more than one, starts "Opened
+// from", or it is the first.
 func (d FirstRun) PathRows() (repository, folder []string, ok bool) {
-	if d.Kind != DialogTrust || d.rows == "" {
+	if d.Kind != DialogTrust || d.rows == "" || d.blankRow {
 		return nil, nil, false
 	}
 	rows := strings.Split(d.rows, "\n")
@@ -202,14 +206,17 @@ func readTrust(rows []string, last int) (FirstRun, bool) {
 		return FirstRun{}, false
 	}
 	named := make([]string, 0, len(paths))
+	blankRow := false
 	for j := len(paths) - 1; j >= 0; j-- {
 		row := strings.TrimSpace(strings.TrimPrefix(paths[j], "│"))
 		if row == "" {
-			return FirstRun{}, false
+			blankRow = true // still the trust dialog, whose paths cannot be read: refused, not unrecognized
 		}
 		named = append(named, row)
 	}
-	return FirstRun{Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, rows: strings.Join(named, "\n")}, true
+	return FirstRun{
+		Kind: DialogTrust, Repository: yes[2] == "repository", Yes: yesMarked, rows: strings.Join(named, "\n"), blankRow: blankRow,
+	}, true
 }
 
 // readLogin reads the login menu whose last choice is row last, by its layout: choices numbered from 1 with no row

@@ -3,6 +3,7 @@ package terminal
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -72,7 +73,7 @@ func (h *Handler) watchClaudeDialogs(ctx context.Context, item protocol.LaunchIt
 		case !item.TrustOwnDirs:
 			h.reportDialog(item, protocol.DialogTrust, protocol.DialogTrustOff)
 			return
-		case !namesOwnDirectory(item, ws, d):
+		case !namesOwnDirectory(ctx, item, ws, d):
 			h.reportDialog(item, protocol.DialogTrust, protocol.DialogOutsideProject)
 			return
 		case now.Sub(keyAt) < claudeDialogSettle && (d.Yes == (lastKey == "Enter")):
@@ -136,7 +137,7 @@ func (h *Handler) reportDialog(item protocol.LaunchItem, dialog, cause string) {
 // symbolic links resolved, the form Claude Code shows. The rows must read as that path, blank for blank except where a
 // row breaks (tmux.FirstRun.Names), and then, since a break may hide a blank, no other directory on the machine may
 // read as those rows too (onlyDirectory): any doubt is no.
-func namesOwnDirectory(item protocol.LaunchItem, ws workspace, d tmux.FirstRun) bool {
+func namesOwnDirectory(ctx context.Context, item protocol.LaunchItem, ws workspace, d tmux.FirstRun) bool {
 	if item.Mode != protocol.ModeCheckout && item.Mode != protocol.ModeWorktree || ws.dir == "" {
 		return false
 	}
@@ -163,10 +164,10 @@ func namesOwnDirectory(item protocol.LaunchItem, ws workspace, d tmux.FirstRun) 
 		return false
 	}
 	repository, folder, ok := d.PathRows()
-	if !ok || !onlyDirectory(folder, ws.dir) {
+	if !ok || !onlyDirectory(ctx, folder, ws.dir, entryLimit) {
 		return false
 	}
-	return !d.Repository || onlyDirectory(repository, ws.checkout)
+	return !d.Repository || onlyDirectory(ctx, repository, ws.checkout, entryLimit)
 }
 
 // pathForms is a path as given and with its symbolic links resolved, when that differs.
@@ -193,9 +194,10 @@ const lostBlanks = "\x00"
 // spellings for one name, so every directory whose path reads as the rows that way could be the one Claude Code shows
 // (spellingPattern). Walking from the root, it lists each directory on the way and follows every entry that matches
 // the next element. At least one directory must match, and each that does must be dir itself, by identity
-// (os.SameFile, which takes a link to dir for dir). A directory it cannot list, a path that is not absolute, or more
-// than spellingLimit matches at one element is a doubt, and a doubt is no.
-func onlyDirectory(rows []string, dir string) bool {
+// (os.SameFile, which takes a link to dir for dir). A directory it cannot list or that holds more than limit entries
+// (read a batch at a time, with ctx checked between batches), a path that is not absolute, more than spellingLimit
+// matches at one element, or a cancelled ctx is a doubt, and a doubt is no.
+func onlyDirectory(ctx context.Context, rows []string, dir string, limit int) bool {
 	own, err := os.Stat(dir)
 	if err != nil || !own.IsDir() || len(rows) == 0 {
 		return false
@@ -208,27 +210,27 @@ func onlyDirectory(rows []string, dir string) bool {
 	for _, element := range strings.Split(pattern[1:], "/") {
 		var next []string
 		for _, parent := range dirs {
-			names, err := listNames(parent)
-			if err != nil {
-				return false
-			}
-			for _, name := range names {
+			err := eachName(ctx, parent, limit, func(name string) error {
 				if !spelledAs(element, foldSpelling(name)) {
-					continue
+					return nil
 				}
 				p := filepath.Join(parent, name)
 				info, err := os.Stat(p)
 				switch {
 				case errors.Is(err, fs.ErrNotExist):
-					continue // a link that leads nowhere is no directory
+					return nil // a link that leads nowhere is no directory
 				case err != nil:
-					return false
+					return err
 				case !info.IsDir():
-					continue
+					return nil
 				}
 				if next = append(next, p); len(next) > spellingLimit {
-					return false
+					return errDoubt
 				}
+				return nil
+			})
+			if err != nil {
+				return false
 			}
 		}
 		dirs = next
@@ -336,13 +338,45 @@ func foldASCII(s string) (string, bool) {
 	return string(b), true
 }
 
-// listNames are the names of a directory's entries, in the order the directory gives them: onlyDirectory needs no
-// order, and sorting a large directory on each capture is what it would cost.
-func listNames(dir string) ([]string, error) {
+// entryLimit bounds the entries onlyDirectory reads in one directory on its way: a directory with more is a doubt,
+// so a launch under a huge directory (a busy shared /tmp) costs at most this many names per capture.
+const entryLimit = 100_000
+
+// nameBatch is how many entries eachName reads at a time, between checks of its context.
+const nameBatch = 1024
+
+// errDoubt stops a walk that cannot tell: past entryLimit entries in one directory, or past spellingLimit matches.
+var errDoubt = errors.New("trust guard: too many entries to tell")
+
+// eachName calls visit with the name of each entry of dir, in the order the directory gives them (onlyDirectory needs
+// no order, and sorting a large directory on each capture is what it would cost). It reads nameBatch entries at a
+// time and holds no more than one batch, checks ctx between batches, and stops with errDoubt past limit entries. An
+// error from visit stops it and is returned.
+func eachName(ctx context.Context, dir string, limit int, visit func(name string) error) error {
 	f, err := os.Open(dir)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	defer func() { _ = f.Close() }()
-	return f.Readdirnames(-1)
+	seen := 0
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		names, err := f.Readdirnames(nameBatch)
+		if seen += len(names); seen > limit {
+			return errDoubt
+		}
+		for _, name := range names {
+			if err := visit(name); err != nil {
+				return err
+			}
+		}
+		switch {
+		case errors.Is(err, io.EOF):
+			return nil
+		case err != nil:
+			return err
+		}
+	}
 }

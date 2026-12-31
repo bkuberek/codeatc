@@ -256,3 +256,26 @@ func TestStartDialog(t *testing.T) {
 		}
 	}
 }
+
+// A path row that holds only the box border is still the trust dialog, so the watch refuses it at once and discovery
+// still sees a dialog, but its paths cannot be read: PathRows is not ok and it names no path.
+func TestReadFirstRunTrustBorderOnlyRowIsUnreadable(t *testing.T) {
+	plain := plainCapture(t, "trust-plain")
+	screen := strings.Replace(plain, captureRoot+"plain\n", captureRoot+"plain\n │\n", 1)
+	if screen == plain {
+		t.Fatal("the capture's path row was not found")
+	}
+	d, ok := tmux.ReadFirstRun(screen)
+	if !ok || d.Kind != tmux.DialogTrust {
+		t.Fatalf("ReadFirstRun = %+v, %v: a trust dialog with a border-only row is not recognized", d, ok)
+	}
+	if _, _, ok := d.PathRows(); ok {
+		t.Error("PathRows read a dialog with a border-only row")
+	}
+	if d.Names("", captureRoot+"plain") {
+		t.Error("a dialog with a border-only row names its path")
+	}
+	if !tmux.StartDialog(screen) {
+		t.Error("StartDialog does not see a trust dialog with a border-only row")
+	}
+}

@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -41,7 +42,7 @@ func TestNamesOwnDirectory(t *testing.T) {
 		{"another worktree", protocol.ModeWorktree, workspace{dir: root + "wt2", checkout: root + "repo"}, false},
 		{"a checkout launch", protocol.ModeCheckout, worktree, false},
 	} {
-		if got := namesOwnDirectory(protocol.LaunchItem{Mode: c.mode}, c.ws, worktreeDialog); got != c.want {
+		if got := namesOwnDirectory(context.Background(), protocol.LaunchItem{Mode: c.mode}, c.ws, worktreeDialog); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -100,7 +101,7 @@ func TestNamesOwnDirectoryThroughSymlinks(t *testing.T) {
 		{"a link, named as its parent", link, base, false},
 	} {
 		item, ws := checkout(c.dir)
-		if got := namesOwnDirectory(item, ws, trustScreen(t, c.named)); got != c.want {
+		if got := namesOwnDirectory(context.Background(), item, ws, trustScreen(t, c.named)); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

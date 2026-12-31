@@ -1,6 +1,9 @@
 package terminal
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -44,7 +47,7 @@ func TestQ9TrustMustNotCollapseDistinctPaths(t *testing.T) {
 	own := "/home/user/development/example/project a"
 	other := "/home/user/development/example/projecta"
 	d := trustScreen(t, other)
-	if namesOwnDirectory(protocol.LaunchItem{Mode: protocol.ModeCheckout, TrustOwnDirs: true}, workspace{dir: own, checkout: own}, d) {
+	if namesOwnDirectory(context.Background(), protocol.LaunchItem{Mode: protocol.ModeCheckout, TrustOwnDirs: true}, workspace{dir: own, checkout: own}, d) {
 		t.Errorf("auto-trust accepts different directory %q for launch in %q", other, own)
 	}
 }
@@ -63,7 +66,7 @@ func TestTrustTellsPathsThatDifferByABlankApart(t *testing.T) {
 		{"the spaced one for the joined launch", joined, spaced, false},
 	} {
 		item, ws := checkoutLaunch(c.own)
-		if got := namesOwnDirectory(item, ws, trustScreen(t, c.named)); got != c.want {
+		if got := namesOwnDirectory(context.Background(), item, ws, trustScreen(t, c.named)); got != c.want {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}
@@ -77,15 +80,15 @@ func TestTrustRefusesRowsThatTwoDirectoriesReadAs(t *testing.T) {
 	broken := func() string { return filepath.Join(base, "project") + "\n a" }
 	own := mkdirs(t, base, "projecta")[0]
 	item, ws := checkoutLaunch(own)
-	if !namesOwnDirectory(item, ws, trustScreen(t, broken())) {
+	if !namesOwnDirectory(context.Background(), item, ws, trustScreen(t, broken())) {
 		t.Fatal("rows broken inside its own directory's name, with no other directory to read, were refused")
 	}
 	other := mkdirs(t, base, "project a")[0]
-	if namesOwnDirectory(item, ws, trustScreen(t, broken())) {
+	if namesOwnDirectory(context.Background(), item, ws, trustScreen(t, broken())) {
 		t.Errorf("rows that also read as %s were taken for %s", other, own)
 	}
 	item, ws = checkoutLaunch(other)
-	if namesOwnDirectory(item, ws, trustScreen(t, broken())) {
+	if namesOwnDirectory(context.Background(), item, ws, trustScreen(t, broken())) {
 		t.Errorf("rows that also read as %s were taken for %s", own, other)
 	}
 }
@@ -113,14 +116,14 @@ func TestTrustRefusesRowsAFoldedSpellingReadsAs(t *testing.T) {
 				rows = filepath.Join(base, c.rows)
 			}
 			item, ws := checkoutLaunch(own)
-			if !namesOwnDirectory(item, ws, trustScreen(t, rows)) {
+			if !namesOwnDirectory(context.Background(), item, ws, trustScreen(t, rows)) {
 				t.Fatalf("%q alone was refused", rows)
 			}
 			if _, err := os.Stat(filepath.Join(base, c.other)); err == nil {
 				t.Skipf("the file system takes %q for %q", c.other, c.own)
 			}
 			other := mkdirs(t, base, c.other)[0]
-			if namesOwnDirectory(item, ws, trustScreen(t, rows)) {
+			if namesOwnDirectory(context.Background(), item, ws, trustScreen(t, rows)) {
 				t.Errorf("%q was taken for %s while %q is there", rows, own, other)
 			}
 		})
@@ -134,11 +137,11 @@ func TestTrustRefusesARepositoryDialogTwoCheckoutsReadAs(t *testing.T) {
 	item := protocol.LaunchItem{Mode: protocol.ModeWorktree, TrustOwnDirs: true}
 	ws := workspace{dir: dirs[1], checkout: dirs[0]}
 	screen := worktreeScreen(t, filepath.Join(base, "repo")+"\n a", dirs[1])
-	if !namesOwnDirectory(item, ws, screen) {
+	if !namesOwnDirectory(context.Background(), item, ws, screen) {
 		t.Fatal("its own worktree's dialog was refused")
 	}
 	mkdirs(t, base, "repo a")
-	if namesOwnDirectory(item, ws, worktreeScreen(t, filepath.Join(base, "repo")+"\n a", dirs[1])) {
+	if namesOwnDirectory(context.Background(), item, ws, worktreeScreen(t, filepath.Join(base, "repo")+"\n a", dirs[1])) {
 		t.Error("a repository dialog whose repository rows read as two checkouts was answered")
 	}
 }
@@ -156,7 +159,7 @@ func TestTrustRefusesWhatItCannotList(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	item, ws := checkoutLaunch(own)
-	if namesOwnDirectory(item, ws, trustScreen(t, own)) {
+	if namesOwnDirectory(context.Background(), item, ws, trustScreen(t, own)) {
 		t.Error("a dialog was answered although a directory on its path could not be listed")
 	}
 }
@@ -195,5 +198,42 @@ func TestFoldASCIIIsTheFullFold(t *testing.T) {
 	}
 	if _, ok := foldASCII("caf\u00e9"); ok {
 		t.Error("foldASCII took a name that is not ASCII")
+	}
+}
+
+// A directory on the way with more entries than the limit is a doubt: the walk stops reading it and refuses, and at
+// the limit it still reads every entry. Batches are read a nameBatch at a time, so the counts straddle a batch.
+func TestTrustRefusesADirectoryPastTheEntryLimit(t *testing.T) {
+	base := realTempDir(t)
+	own := mkdirs(t, base, "big/project")[0]
+	big := filepath.Join(base, "big")
+	for i := 1; i < nameBatch+10; i++ { // with "project", nameBatch+10 entries
+		if err := os.WriteFile(filepath.Join(big, fmt.Sprintf("f%05d", i)), nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := []string{own}
+	if !onlyDirectory(context.Background(), rows, own, nameBatch+10) {
+		t.Error("a directory with exactly the limit's entries was refused")
+	}
+	if onlyDirectory(context.Background(), rows, own, nameBatch+9) {
+		t.Error("a directory with one entry past the limit was answered")
+	}
+	if !onlyDirectory(context.Background(), rows, own, entryLimit) {
+		t.Error("the walk refused its own directory under the default limit")
+	}
+}
+
+// A cancelled context stops the walk before it reads a directory, and a stop is a doubt.
+func TestTrustWalkStopsOnCancel(t *testing.T) {
+	own := mkdirs(t, realTempDir(t), "project")[0]
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if onlyDirectory(ctx, []string{own}, own, entryLimit) {
+		t.Error("a cancelled walk answered")
+	}
+	err := eachName(ctx, own, entryLimit, func(string) error { return nil })
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("eachName on a cancelled context = %v, want context.Canceled", err)
 	}
 }
