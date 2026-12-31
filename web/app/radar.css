@@ -38,7 +38,7 @@
 /* --- the frame --- */
 
 .radar-frame {
-  --radar-b: 48px;
+  --radar-b: 44px; --radar-button: 32px; --radar-gap: 2px;
   --stage-bg: #070b14; --stage-ink: #e8edf7; --stage-ink-2: #c2cbdd; --stage-muted: #a9b7cf; --stage-line: #26344f; --stage-line-2: #394b6b;
   position: relative; box-sizing: border-box; width: 100%; height: var(--radar-height, auto);
   display: grid; gap: 16px; align-items: start; align-content: start;
@@ -46,7 +46,9 @@
 }
 .radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); }
 .radar-frame.radar-drawer { grid-template-columns: calc(var(--radar-rail, 0px) + var(--radar-size, 600px)); }
-@media (pointer: coarse) { .radar-frame { --radar-b: 56px; } }
+/* A coarse pointer draws the controls 40 px square, 4 px apart, so that each one's 44 px hit area (radar-hit) meets its
+   neighbour's without covering it. */
+@media (pointer: coarse) { .radar-frame { --radar-b: 48px; --radar-button: 40px; --radar-gap: 4px; } }
 
 /* --- the stage: the square and its bar --- */
 
@@ -108,7 +110,7 @@
 .radar-dock-over .radar-hud-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 2px; margin-block: -2px; }
 /* A readout that scrolls clips what passes its padding box: its 3 px of padding hold the counts' focus outlines (2 px,
    1 px out) whole, and its scroll padding keeps them whole when a count the focus reaches scrolls into view. */
-.radar-dock-top .radar-hud { flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; padding: 3px; scroll-padding: 3px; }
+.radar-dock-top .radar-hud { flex: 1 1 auto; align-self: stretch; align-items: center; overflow-x: auto; scrollbar-width: none; padding: 3px; scroll-padding: 3px; }
 .radar-dock-side .radar-hud { flex: 0 1 auto; flex-direction: column; align-items: center; box-sizing: border-box; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 3px; scroll-padding: 3px; }
 .radar-hud::-webkit-scrollbar { display: none; }
 /* The more cue: how many counts are out of view, at the readout's end. */
@@ -166,24 +168,30 @@
 
 /* The controls: one group, Filters, Message sessions (Sessions Radar), Details and Full screen. */
 .radar-actions {
-  display: flex; flex: none; box-sizing: border-box; padding: 3px; gap: 2px;
+  display: flex; flex: none; box-sizing: border-box; padding: 3px; gap: var(--radar-gap);
   background: rgba(10, 17, 31, .8); border: 1px solid var(--stage-line); border-radius: 12px;
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
 .radar-dock-side .radar-actions { flex-direction: column; }
 .radar-actions button {
-  position: relative; display: grid; place-items: center; width: 36px; height: 36px; min-height: 36px; padding: 0; margin: 0;
+  position: relative; display: grid; place-items: center; width: var(--radar-button); height: var(--radar-button); min-height: var(--radar-button); padding: 0; margin: 0;
   border: 0; border-radius: 9px; background: transparent; color: var(--stage-ink-2); cursor: pointer; transition: background-color .15s, color .15s;
 }
 .radar-actions button:hover { background: #1a2640; color: #fff; }
 .radar-actions button:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
 .radar-actions button[aria-expanded="true"], .radar-actions button[aria-pressed="true"] { background: #183a39; color: var(--radar-400); }
-.radar-actions svg { width: 18px; height: 18px; }
+.radar-actions svg { width: 17px; height: 17px; }
 .radar-filter-count { position: absolute; top: 1px; right: 1px; font-size: 10px; line-height: 14px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
 @media (pointer: coarse) {
-  .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
   .radar-hud-item, .radar-hud-attention, .radar-hud-more { min-height: 36px; }
+}
+
+/* Every control and count of the bar and of zoom has a hit area of at least --hit square (32 px, 44 px for a coarse
+   pointer), which can be larger than what it draws. */
+.radar-zoom button, .radar-hud-item, .radar-hud-attention, .radar-hud-more { position: relative; }
+.radar-actions button::after, .radar-zoom button::after, .radar-hud-item::after, .radar-hud-attention::after, .radar-hud-more::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, var(--hit, 32px)); height: max(100%, var(--hit, 32px)); transform: translate(-50%, -50%);
 }
 
 /* --- zoom: a column in the square's bottom-left corner, 10 px in (radar.js, zoomModel): zoom in, zoom out, and fit while
@@ -191,20 +199,20 @@
 
 .radar-zoom {
   position: absolute; z-index: 6; left: calc(var(--radar-rail, 0px) + 10px); bottom: 10px;
-  display: flex; flex-direction: column; gap: 2px; box-sizing: border-box; padding: 3px;
+  display: flex; flex-direction: column; gap: 4px; box-sizing: border-box; padding: 3px;
   background: rgba(10, 17, 31, .8); border: 1px solid var(--stage-line); border-radius: 12px;
   -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
 }
 .radar-zoom button {
-  display: grid; place-items: center; width: 32px; height: 32px; min-height: 32px; padding: 0; margin: 0;
-  border: 0; border-radius: 9px; background: transparent; color: var(--stage-ink-2); cursor: pointer; transition: background-color .15s, color .15s;
+  display: grid; place-items: center; width: 28px; height: 28px; min-height: 28px; padding: 0; margin: 0;
+  border: 0; border-radius: 8px; background: transparent; color: var(--stage-ink-2); cursor: pointer; transition: background-color .15s, color .15s;
 }
 .radar-zoom button[hidden] { display: none; }
 .radar-zoom button:hover { background: #1a2640; color: #fff; }
 .radar-zoom button:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
 .radar-zoom button[aria-disabled="true"] { color: #5d6a82; cursor: default; background: transparent; }
 .radar-zoom svg { width: 16px; height: 16px; }
-@media (pointer: coarse) { .radar-zoom button { width: 40px; height: 40px; min-height: 40px; } }
+@media (pointer: coarse) { .radar-zoom { gap: 8px; } .radar-zoom button { width: 36px; height: 36px; min-height: 36px; } }
 
 /* --- the options: a sheet over the square, dropped from the bar --- */
 
@@ -227,7 +235,7 @@
   box-shadow: 0 24px 60px -20px #000; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
 }
 .radar-dock-over .radar-toolbar-controls { top: calc(var(--radar-b) + 8px); }
-.radar-toolbar button, .radar-toolbar select, .radar-toolbar input { background: #10192b; color: #e8edf7; border-color: #566480; min-height: 38px; }
+.radar-toolbar button, .radar-toolbar select, .radar-toolbar input { background: #10192b; color: #e8edf7; border-color: #566480; min-height: var(--btn-h, 34px); }
 .radar-toolbar .chip[aria-pressed="true"] { border-color: #4de3c1; background: #183a39; }
 .radar-toolbar .work-filters, .radar-toolbar .toolbar { margin: 0 0 8px; }
 .radar-toolbar .sort-control { display: none; }

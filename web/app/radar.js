@@ -334,8 +334,8 @@
   // a banner is tall, so that one banner appearing and going does not move the bar back and forth).
   var BAR_OVER = 640, BAR_EDGE = 10, CLEAR = 8, BAR_RETURN = 64, PANEL_REM = 22, FRAME_GAP = 16;
 
-  // barThickness is B, the bar's thickness as a row or a rail: 48 px, or 56 px for a coarse pointer.
-  function barThickness(coarse) { return coarse ? 56 : 48; }
+  // barThickness is B, the bar's thickness as a row or a rail: 44 px, or 48 px for a coarse pointer.
+  function barThickness(coarse) { return coarse ? 48 : 44; }
 
   // rimOf is the circle's radius on a square of a side: half of it less 26 px, or 20 px on a square under 420 px. No
   // control bounds it.
@@ -374,17 +374,19 @@
   function viewPoint(view, side, x, y) { var c = side / 2; return { x: c + view.x + (x - c) * view.z, y: c + view.y + (y - c) * view.z }; }
   function scopePoint(view, side, x, y) { var c = side / 2; return { x: (x - c - view.x) / view.z + c, y: (y - c - view.y) / view.z + c }; }
   // zoomModel is the zoom controls' group in the square's bottom-left corner, ZOOM_EDGE px in from its left and bottom
-  // edges: a column of its buttons (zoom in, zoom out, and fit while the view is zoomed: n is 2 or 3), each 32 px square
-  // (40 px for a coarse pointer) with 2 px between them, in a group with 3 px of padding and a 1 px border. The sector
+  // edges: a column of its buttons (zoom in, zoom out, and fit while the view is zoomed: n is 2 or 3), each 28 px square
+  // with 4 px between them (36 px with 8 px for a coarse pointer), so that each one's hit area (32 px, or 44 px) meets the next one's,
+  // in a group with 3 px of padding and a 1 px border. The sector
   // names and the labels keep clear of it.
   var ZOOM_EDGE = 10;
-  function zoomModel(coarse, n) { var b = coarse ? 40 : 32, k = n || 3; return { w: b + 8, h: k * b + (k - 1) * 2 + 8 }; }
+  function zoomModel(coarse, n) { var b = coarse ? 36 : 28, gap = coarse ? 8 : 4, k = n || 3; return { w: b + 8, h: k * b + (k - 1) * gap + 8 }; }
   function zoomRect(side, coarse, n) { var m = zoomModel(coarse, n); return { x: ZOOM_EDGE, y: side - ZOOM_EDGE - m.h, w: m.w, h: m.h }; }
 
   // barModel is the bar's two groups at their widest: the readout with the attention count and every state of the page
   // present, each count with three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
   // counts at the time, so that it does not change when a state appears or disappears. A count is at least 28 px high
-  // (36 px for a coarse pointer), as a control is 36 px wide and high (44 px); the sizes of the stylesheet are these.
+  // (36 px for a coarse pointer), as a control is 32 px wide and high, 2 px from the next (40 px, 4 px apart, for a coarse
+  // pointer, whose 44 px hit areas then meet); the sizes of the stylesheet are these.
   // words are the readout's words, controls the number of controls. On a rail a count is its dot above its number: 9 px,
   // a 3 px gap, a 13 px number, 4 px of padding above and below and a 1 px border, so 35 px, or 36 px for a coarse
   // pointer; the model's rail is the column of the attention count and every state's count. The attention count leads the
@@ -393,13 +395,13 @@
   // that scrolls (a row's or a rail's) has HUD_PAD px of padding round its counts, which holds their focus outlines whole.
   var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2, RAIL_ATTENTION = 16 + 3 + 13 + 8 + 2, HUD_PAD = 3;
   function barModel(coarse, words, controls) {
-    var count = coarse ? 36 : 28, button = coarse ? 44 : 36, longest = 0, n = (words || []).length;
+    var count = coarse ? 36 : 28, button = coarse ? 40 : 32, gap = coarse ? 4 : 2, longest = 0, n = (words || []).length;
     (words || []).forEach(function (word) { longest = Math.max(longest, String(word).length); });
     return {
       // dot, number and word with their gaps and padding, one above another with no gap
       readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: (n + 1) * count },
-      // the buttons with a 2 px gap, 3 px of padding and a 1 px border
-      controls: { w: controls * button + Math.max(0, controls - 1) * 2 + 8, h: button + 8 },
+      // the buttons with their gap, 3 px of padding and a 1 px border
+      controls: { w: controls * button + Math.max(0, controls - 1) * gap + 8, h: button + 8 },
       rail: n * Math.max(count, RAIL_COUNT) + Math.max(count, RAIL_ATTENTION) + 2 * HUD_PAD,
     };
   }

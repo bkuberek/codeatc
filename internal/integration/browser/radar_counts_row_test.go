@@ -16,7 +16,7 @@ import (
 // that line, both wholly outside the square. It answers what differs, or "".
 const countsRow = `(() => {
  const f = document.querySelector('.radar-frame'); if (!f.classList.contains('radar-dock-top')) return 'the bar is not a row';
- const B = matchMedia('(pointer: coarse)').matches ? 56 : 48;
+ const B = matchMedia('(pointer: coarse)').matches ? 48 : 44;
  const b = document.querySelector('.radar-bar').getBoundingClientRect(), h = document.querySelector('.radar-hud').getBoundingClientRect();
  const a = document.querySelector('.radar-actions').getBoundingClientRect(), s = document.querySelector('.radar-scope').getBoundingClientRect();
  if (Math.abs(b.height - B) > 0.5) return 'the row is ' + b.height + ' px tall, not ' + B;

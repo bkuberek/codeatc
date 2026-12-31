@@ -9,6 +9,11 @@
   --screen-bg: var(--night); --screen-ink: #e8edf7; --screen-line: #1d2a44;
   --radius: 14px; --radius-sm: 10px; --radius-xs: 8px; --gutter: 16px;
   --topbar-h: 56px; --tabbar-h: 62px;
+  /* The button scale (console-api.md, "Web UI"): a button, a segmented button, a select or search of a toolbar and an icon
+     button are --btn-h high (and an icon button as wide), a small button and a chip --btn-h-sm. Each has a hit area of at
+     least --hit square (32 px, or 44 px for a coarse pointer, which also draws the buttons a little larger), which can be
+     larger than the drawn button. */
+  --btn-h: 34px; --btn-h-sm: 28px; --hit: 32px;
   --safe-top: env(safe-area-inset-top, 0px); --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px); --safe-right: env(safe-area-inset-right, 0px);
   --ease-out: cubic-bezier(.2, .8, .2, 1);
@@ -124,7 +129,7 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 .tab-badge { position: absolute; top: -3px; left: calc(50% + 4px); padding: 0 5px; box-shadow: 0 0 0 2px var(--bar); }
 
 /* controls: one height, one radius and one focus ring for buttons, fields and selects */
-.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-size: 14px; font-weight: 550; min-height: 38px; padding: 6px 14px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); text-decoration: none; cursor: pointer; white-space: nowrap; transition: background-color .15s, border-color .15s, box-shadow .15s, transform .1s; }
+.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; font: inherit; font-size: 14px; font-weight: 550; min-height: var(--btn-h); padding: 5px 12px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); text-decoration: none; cursor: pointer; white-space: nowrap; transition: background-color .15s, border-color .15s, box-shadow .15s, transform .1s; }
 .btn:active:not(:disabled) { transform: scale(.97); }
 .btn:hover:not(:disabled) { background: var(--panel-2); }
 .btn:disabled { opacity: .5; cursor: default; }
@@ -133,18 +138,18 @@ code, kbd, pre, .mono { font-family: var(--font-mono); }
 .btn.danger { background: var(--bad); border-color: var(--bad); color: var(--on-bad); font-weight: 650; }
 .btn.danger:hover:not(:disabled) { background: color-mix(in srgb, var(--bad) 88%, var(--ink)); }
 .btn.danger-text { color: var(--bad-ink); }
-.btn.small { min-height: 32px; padding: 3px 10px; font-size: 13px; border-radius: var(--radius-xs); }
+.btn.small { min-height: var(--btn-h-sm); padding: 3px 10px; font-size: 13px; border-radius: var(--radius-xs); }
 .btn-row { display: inline-flex; gap: 6px; align-items: center; }
 .btn-row.wrap { display: flex; flex-wrap: wrap; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 12px; }
-.toolbar select, .toolbar input[type=search] { font: inherit; font-size: 14px; min-height: 38px; padding: 6px 10px; color: var(--ink); background: var(--panel); border: 1px solid var(--field-line); border-radius: var(--radius-sm); max-width: 100%; }
+.toolbar select, .toolbar input[type=search] { font: inherit; font-size: 14px; min-height: var(--btn-h); padding: 4px 10px; color: var(--ink); background: var(--panel); border: 1px solid var(--field-line); border-radius: var(--radius-sm); max-width: 100%; }
 .toolbar input[type=search] { flex: 1 1 14rem; padding-left: 12px; }
 input::placeholder, textarea::placeholder { color: color-mix(in srgb, var(--muted) 85%, transparent); }
 select:hover, input[type=search]:hover { border-color: var(--muted); }
-.toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; min-height: 38px; }
+.toggle { display: inline-flex; align-items: center; gap: 8px; font-size: 14px; min-height: var(--btn-h); }
 .toggle input { width: 18px; height: 18px; accent-color: var(--accent-line); }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-.chip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; min-height: 32px; transition: background-color .15s, border-color .15s; }
+.chip { display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 13px; border: 1px solid var(--line-strong); background: var(--panel); color: var(--ink); border-radius: 999px; padding: 3px 10px; cursor: pointer; min-height: var(--btn-h-sm); transition: background-color .15s, border-color .15s; }
 .chip:hover { background: var(--panel-2); }
 .chip.active { border-color: var(--accent-line); background: color-mix(in srgb, var(--accent) 14%, var(--panel)); box-shadow: inset 0 0 0 1px var(--accent-line); }
 .filter-row { display: contents; }
@@ -397,7 +402,12 @@ body.terminal-page { background: var(--screen-bg); color: var(--screen-ink); hei
 @media (max-width: 520px) { .term-status { display: none; } .term-bar .btn { min-height: 38px; } .term-bar { flex-wrap: wrap; row-gap: 6px; overflow-x: visible; } .term-bar .term-title { flex: 1 1 calc(100% - 80px); } .term-bar > .grow { display: none; } }
 .usage-mount { min-width: 0; }
 .usage-mount .lab-usage { padding: 0; max-width: none; }
-@media (pointer: coarse) { .btn, .chip { min-height: 44px; } .btn.small { min-height: 40px; } }
+@media (pointer: coarse) { :root { --btn-h: 40px; --btn-h-sm: 36px; --hit: 44px; } }
+/* The hit area: a transparent box centred on the button, at least --hit square, that takes the press for it. */
+.btn, .chip, .seg-btn, .link-btn.icon-btn { position: relative; }
+.btn::after, .chip::after, .seg-btn::after, .link-btn.icon-btn::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: max(100%, var(--hit)); height: max(100%, var(--hit)); transform: translate(-50%, -50%);
+}
 
 /* sortable column headers */
 .sort-btn { font: inherit; color: inherit; background: none; border: 0; padding: 0; cursor: pointer; text-align: left; white-space: nowrap; }
@@ -456,7 +466,7 @@ body.terminal-page { background: var(--screen-bg); color: var(--screen-ink); hei
   dialog.menu-sheet { width: 100%; }
   .form { padding: 6px 18px 0; }
   .form .actions { position: sticky; bottom: 0; z-index: 1; margin: 16px -18px 0; padding: 12px 18px calc(12px + var(--safe-bottom)); background: var(--panel); border-top: 1px solid var(--line); }
-  .form .actions .btn { flex: 1 1 0; min-height: 48px; font-size: 15px; }
+  .form .actions .btn { flex: 1 1 0; min-height: var(--hit); font-size: 15px; }
   .toasts { bottom: calc(var(--tabbar-h) + var(--safe-bottom) + 12px); }
   body.immersive .toasts, body.kb-open .toasts { bottom: max(16px, var(--safe-bottom)); }
   /* the selection's bar rides above the tab bar, takes the floating button's place, and its buttons share the width */
@@ -475,7 +485,7 @@ body.offline-page { display: grid; place-items: center; min-height: 100vh; min-h
 .offline-logo { display: block; margin: 0 auto 20px; border-radius: 18px; }
 .offline h1 { font-size: 22px; margin-bottom: 8px; }
 .offline p { color: var(--muted); margin: 0 0 22px; }
-.offline .btn { min-width: 10rem; min-height: 48px; }
+.offline .btn { min-width: 10rem; min-height: var(--hit); }
 
 /* motion: a page fades in, a sheet rises, a dialog or toast settles; nothing moves for a reader who asked for less */
 /* view-in moves nothing: a transform on the page would carry its floating button along while it plays */
@@ -1133,15 +1143,18 @@ a.version:hover { color: var(--ink); }
 }
 
 /* The page header's view toggles: List | Radar on Sessions, List | Columns | Radar on Work. The radar's own styles are in radar.css. */
-.view-toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; background: var(--panel); }
-.seg-btn { font: inherit; font-size: 14px; font-weight: 550; min-height: 36px; padding: 6px 14px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
+.view-toggle { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); }
+/* The toggle does not clip its buttons, so that a coarse pointer's hit area reaches past them: the end buttons round their own corners. */
+.seg-btn:first-child { border-radius: calc(var(--radius-sm) - 1px) 0 0 calc(var(--radius-sm) - 1px); }
+.seg-btn:last-child { border-radius: 0 calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0; }
+.seg-btn { font: inherit; font-size: 14px; font-weight: 550; min-height: calc(var(--btn-h) - 2px); padding: 4px 12px; border: 0; background: transparent; color: var(--ink); cursor: pointer; }
 .seg-btn + .seg-btn { border-left: 1px solid var(--line-strong); }
 .seg-btn:hover { background: var(--panel-2); }
 .seg-btn.active { background: var(--accent); color: var(--on-accent); }
 .seg-btn:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 @media (max-width: 720px) {
   .toolbar .view-toggle { grid-column: 1 / -1; order: -2; }
-  .toolbar .view-toggle .seg-btn { flex: 1; min-height: 40px; }
+  .toolbar .view-toggle .seg-btn { flex: 1; }
 }
 /* the Work page uses the page's full width, for a board of many columns and a large radar */
 .view.wide { max-width: none; }
@@ -1218,12 +1231,9 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .resource-summary .mono { overflow-wrap: anywhere; }
 .resource-summary .badge { margin-left: 8px; }
 
-.btn.icon-btn, .link-btn.icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: 38px; min-height: 38px; padding: 8px; vertical-align: middle; }
+.btn.icon-btn, .link-btn.icon-btn { display: inline-flex; align-items: center; justify-content: center; flex: none; min-width: var(--btn-h); min-height: var(--btn-h); padding: 6px; vertical-align: middle; }
 .icon-btn .icon { width: 20px; height: 20px; pointer-events: none; }
 .icon-btn:focus-visible { outline: 2px solid var(--accent-ink); outline-offset: 3px; }
-@media (pointer: coarse) {
-  .btn.icon-btn, .link-btn.icon-btn { min-width: 44px; min-height: 44px; }
-}
 
 .project-settings-form .settings-review-policy { grid-column: 2; }
 @media (max-width: 720px) { .project-settings-form .settings-review-policy { grid-column: 1; } }
@@ -1251,7 +1261,7 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
 .page-head-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .page-head-views .session-view-controls { margin: 0; }
 .page-head-views .view-toggle { flex: none; }
-.page-head-views .seg-btn { min-height: 38px; }
+.page-head-views .seg-btn { min-height: calc(var(--btn-h) - 2px); }
 .page-head-views [hidden] { display: none; }
 @media (max-width: 720px) {
   /* A section's page leaves its title to the top bar, which names it: the heading stays for screen readers. */
@@ -1260,7 +1270,7 @@ dialog.file-drawer { position: fixed; inset: 0 0 0 auto; margin: 0; width: min(7
   .page-head-views > h1, .page-head-views > .head-main { flex: 1 1 64px; min-width: 0; }
   .page-head-views h1 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; }
   .page-head-views .page-head-actions { flex: 0 1 auto; max-width: 100%; gap: 6px; }
-  .page-head-views .seg-btn { min-height: 44px; padding: 6px 9px; font-size: 13px; }
+  .page-head-views .seg-btn { padding: 4px 9px; font-size: 13px; }
 }
 
 

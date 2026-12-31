@@ -36,7 +36,7 @@ func radarRule(page string) string {
  const tab = !full && tb && tb.height > 0 && tcs.display !== 'none' && tcs.visibility !== 'hidden' && tb.top < innerHeight ? Math.ceil(innerHeight - tb.top) : 0;
  const immersive = f.classList.contains('radar-immersive');
  const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : immersive ? 8 + tab : Math.max(0, r.top + scrollY) + 20));
- const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48;
+ const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 48 : 44;
  if (immersive !== (!full && innerWidth > innerHeight && innerHeight <= 500)) bad.push('immersive is ' + immersive + ' at ' + innerWidth + 'x' + innerHeight);
  const layout = ['below', 'beside', 'drawer'].find((k) => f.classList.contains('radar-' + k)), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k));
  const fit = LabRadar.layoutFrame({width, height, coarse, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
@@ -75,10 +75,14 @@ const barClearOfCircle = `(() => {
  return bad;
 })()`
 
-// radarControlSizes lists the controls and counts of the bar that are smaller than they should be: every shown control 36x36 px
-// (44x44 for a coarse pointer) with an aria-label and a title, every count at least 28 px high (36).
+// radarControlSizes lists the controls and counts of the bar that are not the size they should be: every shown control 32x32 px
+// (40x40 for a coarse pointer) with an aria-label and a title, every count at least 28 px high (36), and each with a hit area of at
+// least 32 px square (44).
 const radarControlSizes = `(() => {
- const coarse = matchMedia('(pointer: coarse)').matches, side = coarse ? 44 : 36, count = coarse ? 36 : 28, bad = [];
+ const coarse = matchMedia('(pointer: coarse)').matches, side = coarse ? 40 : 32, count = coarse ? 36 : 28, floor = coarse ? 44 : 32, hit = ` + hitArea + `, bad = [];
+ for (const b of document.querySelectorAll('.radar-actions button:not([hidden]), .radar-hud-item:not([hidden]), .radar-hud-attention:not([hidden]), .radar-hud-more:not([hidden])')) {
+   const a = hit(b); if (b.getClientRects().length && (a.w < floor - 0.5 || a.h < floor - 0.5)) bad.push((b.getAttribute('aria-label') || b.className) + ' hits ' + a.w + 'x' + a.h);
+ }
  for (const b of document.querySelectorAll('.radar-actions button:not([hidden])')) {
    const r = b.getBoundingClientRect();
    if (!b.getAttribute('aria-label') || !b.title) bad.push('a control has no name or title');
