@@ -627,7 +627,7 @@ CREATE TABLE pending_commands (
 );
 ```
 
-A row is written when the command is queued (replacing the lane's earlier one) and deleted when `atcd` reports it typed, when it expires, or when its worker ends or moves to another generation; nothing updates it. The console is its only writer, so the coordinators module reads it once at start and keeps the expiries in memory, reading it again only when the timer of the earliest expiry fires: a waiting command costs no read and no write. The text lives only while the command waits: the events keep the size of the instructions, never their text.
+A row is written when the command is queued (replacing the lane's earlier one) and deleted when `atcd` reports it typed, when it expires, when its worker ends or moves to another generation, or when its session's role changes (adoption or release, in the same transaction); nothing updates it. The console is its only writer, so the coordinators module reads it once at start and keeps the expiries in memory, reading it again only when the timer of the earliest expiry fires: a waiting command costs no read and no write. The text lives only while the command waits: the events keep the size of the instructions, never their text.
 
 ## Coordinator self commands
 
@@ -1078,7 +1078,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.command_replaced` | session (the coordinator whose newer command replaced it) | session (the worker) | `command_id`, `command`, `replaced_by` (the newer command's ID) |
 | `session.command_typed` (atcd) | machine | session (the worker) | `command_id`, `command`, `generation` |
 | `session.command_failed` | machine | session (the worker) | `command_id`, `command`, `generation`; submission was not confirmed; no instructions |
-| `session.command_expired` | system | session (the worker) | `command_id`, `command`, `reason` (`timeout`, `lane_ended`, `generation_changed`) |
+| `session.command_expired` | system | session (the worker) | `command_id`, `command`, `reason` (`timeout`, `lane_ended`, `generation_changed`, `role_changed`) |
 | `session.work_changed` | session (its own `atc_progress`) | session | `item`, `state`, `note_bytes` (the note's size, never its text), `done` and `total` while the session has steps ([work.md](./work.md#atc_progress)) |
 | `session.stopped` (atcd) | machine | session | `mode`, `end_reason`, `exit_code`, `signal` |
 | `session.updated` (atcd; a row report: applied, not stored) | machine | session | One row in the [session discovery field list](./session-discovery.md#report-to-the-console) |
