@@ -164,20 +164,22 @@ func runWatchdog(in io.Reader) {
 }
 
 // readRegistrations reads the watchdog's messages to the end of in and returns the targets registered and not
-// released, in the order of their registration. A line it cannot read is skipped.
+// released, in the order of their registration. A line it cannot read is skipped, whatever its length. It reads to
+// the end of in: a read error other than the end is the end too, because nothing can be released any more, and a
+// server left running is the worse outcome.
 func readRegistrations(in io.Reader) []watchTarget {
 	registered := map[string]watchTarget{}
 	var order []string
-	scanner := bufio.NewScanner(in)
-	scanner.Buffer(make([]byte, 0, 4096), 1<<20)
-	for scanner.Scan() {
-		kind, rest, _ := strings.Cut(scanner.Text(), " ")
+	reader := bufio.NewReader(in)
+	for {
+		line, readErr := reader.ReadString('\n')
+		kind, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
 		id, quoted, _ := strings.Cut(rest, " ")
 		switch kind {
 		case msgOwn, msgDir:
 			path, err := strconv.Unquote(quoted)
 			if err != nil || id == "" {
-				continue
+				break
 			}
 			if _, ok := registered[id]; !ok {
 				order = append(order, id)
@@ -185,6 +187,9 @@ func readRegistrations(in io.Reader) []watchTarget {
 			registered[id] = watchTarget{path: path, dir: kind == msgDir}
 		case msgRelease:
 			delete(registered, id)
+		}
+		if readErr != nil {
+			break
 		}
 	}
 	targets := make([]watchTarget, 0, len(registered))
@@ -269,7 +274,8 @@ func startWatchdog() (*os.File, error) {
 		return nil, err
 	}
 	cmd := exec.Command(self, "-test.run=^$")
-	cmd.Env = append(withoutVariables(os.Environ(), laneMarkers...), watchdogEnv+"=1", watchdogStageEnv+"=1")
+	cmd.Env = append(withoutVariables(os.Environ(), laneMarkers...), watchdogEnv+"=1", watchdogStageEnv+"=1",
+		"PATH="+watchdogPath(os.Getenv("PATH")))
 	cmd.Stdin = r
 	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
@@ -281,6 +287,17 @@ func startWatchdog() (*os.File, error) {
 	}
 	watchdog.launches++
 	return w, nil
+}
+
+// startPath is the PATH the test process had when it started, before any test changed it.
+var startPath = os.Getenv("PATH")
+
+// watchdogPath is the PATH of the watchdog, which keeps it for as long as the test process lives: the process's
+// current PATH, the one it started with, and the system directories of ps and lsof. A test that points the PATH at
+// fakes, before or after the first registration, then never leaves the watchdog without tmux.
+func watchdogPath(current string) string {
+	dirs := append(filepath.SplitList(current), filepath.SplitList(startPath)...)
+	return strings.Join(append(dirs, "/usr/sbin", "/usr/bin", "/sbin", "/bin"), string(filepath.ListSeparator))
 }
 
 // Stop kills the exact test socket and any pane descendants that ignore hangup.
