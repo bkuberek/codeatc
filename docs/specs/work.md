@@ -372,7 +372,7 @@ The console joins sessions onto items, from data it has, in this order, and mark
 2. **`assignee`**: the item's `assignee` equals the session's handle (a Beads claim under `BEADS_ACTOR`, a task file's `owner`, a ledger table's heading). When several items name the handle, the session is on the one with the longest ID (a tie goes to the smaller ID), as the branch rule picks.
 3. **`branch`**: the session's branch is `lab/<id>`, `<id>`, or starts with `<id>-` (the brief's older form), case ignored, for an ID of at least 3 characters.
 
-The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
+The sessions considered are the project's live sessions and those that ended in the last 7 days (`store.ListWorkSessions`, one indexed read when a view opens and then, while it is open, after a change the console commits, at most once every 5 seconds per project, a change inside the 5 seconds being read at their end rather than waiting for a later change; the project's row is read again then too, and a changed tracker or tracker machine restarts the relay). A session is on at most one item: the first rule that matches, then the item with the longest ID. An item can have several sessions. The view lists the **live sessions on no item** too.
 
 Each session on an item carries `lane_id`, `handle`, `provider`, `role`, `state`, `machine_name`, `via`, and its `atc_progress` report (`work_state`, `work_note`, `work_at`, and `work_done` and `work_total` while it has steps) when it made one.
 
@@ -499,7 +499,7 @@ The console's Postgres is shared with other applications. This feature writes no
 
 | Operation | Database cost |
 |---|---|
-| A Work view open | One read of the project's work sessions, of its open requests that name an item, and of the project, again after a change the console commits, at most every 5 seconds per project |
+| A Work view open | One read of the project's work sessions, of its open requests that name an item, and of the project, again after a change the console commits, at most every 5 seconds per project (a change inside the 5 seconds is read at their end) |
 | A snapshot that changes nothing | Nothing: `atcd` sends no frame |
 | A snapshot whose summary is unchanged | Nothing |
 | The project list | One read of `project_work` (a row per project) |
