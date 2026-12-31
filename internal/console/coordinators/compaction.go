@@ -58,7 +58,9 @@ func (m *Module) queueCompactions(ctx context.Context) {
 	for _, c := range candidates {
 		threshold, ok := thresholds[c.LaneID]
 		u, known := use[c.LaneID]
-		if !ok || !known || u.UsedTokens == nil || *u.UsedTokens < threshold {
+		// A reading taken at or before the last compaction (or the generation's start) still shows the context as it
+		// was: usage.session comes at most once a minute, so it can lag a compaction that was just typed.
+		if !ok || !known || u.UsedTokens == nil || u.TakenAt <= c.Since || *u.UsedTokens < threshold {
 			continue
 		}
 		in := protocol.LabCommand{LaneID: c.LaneID, Command: protocol.CommandCompact}
