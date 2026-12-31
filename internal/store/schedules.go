@@ -136,6 +136,11 @@ func (q *Queries) LockSchedule(ctx context.Context, id string) (Schedule, error)
 	return queryOne[Schedule](ctx, q.db, "SELECT "+scheduleCols+" FROM schedules WHERE id = $1 FOR UPDATE", id)
 }
 
+// NextRun computes a schedule's next run from its row as the transaction locked it, in the time zone the transaction
+// reads: nil for none. The store calls it inside the transaction, so no change that commits between the caller's
+// read and its write can leave a next run of a timing, a zone or a pause state that is no longer stored.
+type NextRun func(s Schedule, loc *time.Location) (*int64, error)
+
 // ScheduleUpdate is an owner's change of a schedule: each field that is set replaces the stored one. Timing set
 // replaces both cron and run_at.
 type ScheduleUpdate struct {
@@ -144,9 +149,9 @@ type ScheduleUpdate struct {
 	Cron   string
 	RunAt  *int64
 	Action json.RawMessage
-	// Next sets next_run_at when SetNext is true (nil clears it).
-	SetNext bool
-	Next    *int64
+	// Next, with Timing set, computes next_run_at from the changed row when the locked row is not paused. A paused
+	// row keeps no next run, whatever the caller read before the lock.
+	Next NextRun
 }
 
 // UpdateSchedule changes a locked or unlocked schedule and writes schedule.updated with changes. A name in use is
@@ -171,8 +176,12 @@ func (q *Queries) UpdateSchedule(ctx context.Context, id string, u ScheduleUpdat
 		if u.Action != nil {
 			action = u.Action
 		}
-		if u.SetNext {
-			next = u.Next
+		if u.Timing && u.Next != nil && !cur.Paused {
+			changed := cur
+			changed.Cron, changed.RunAt = cron, runAt
+			if next, err = q.nextRun(ctx, changed, u.Next); err != nil {
+				return err
+			}
 		}
 		out, err = queryOne[Schedule](ctx, q.db, `
 UPDATE schedules SET name = $2, cron = $3, run_at = $4, action = $5, next_run_at = $6, updated_at = $7
@@ -188,10 +197,11 @@ WHERE id = $1 RETURNING `+scheduleCols, id, name, cron, runAt, action, next, q.n
 	return out, err
 }
 
-// SetSchedulePaused pauses a schedule (next_run_at NULL) or resumes it (next_run_at next) and writes
-// schedule.paused or schedule.resumed. A schedule already in that state changes nothing and writes nothing; changed
-// says which. reason is the system's (project_archived, machine_revoked, lane_deleted), empty for the owner.
-func (q *Queries) SetSchedulePaused(ctx context.Context, id string, paused bool, next *int64, reason string, by Actor) (Schedule, bool, error) {
+// SetSchedulePaused pauses a schedule (next_run_at NULL) or resumes it (next_run_at from next, computed from the
+// locked row) and writes schedule.paused or schedule.resumed. A schedule already in that state changes nothing and
+// writes nothing; changed says which. reason is the system's (project_archived, machine_revoked, lane_deleted),
+// empty for the owner.
+func (q *Queries) SetSchedulePaused(ctx context.Context, id string, paused bool, next NextRun, reason string, by Actor) (Schedule, bool, error) {
 	var out Schedule
 	var changed bool
 	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
@@ -203,12 +213,15 @@ func (q *Queries) SetSchedulePaused(ctx context.Context, id string, paused bool,
 		if cur.Paused == paused {
 			return nil
 		}
-		if paused {
-			next = nil
+		var at *int64
+		if !paused && next != nil {
+			if at, err = q.nextRun(ctx, cur, next); err != nil {
+				return err
+			}
 		}
 		if out, err = queryOne[Schedule](ctx, q.db, `
 UPDATE schedules SET paused = $2, next_run_at = $3, updated_at = $4 WHERE id = $1 RETURNING `+scheduleCols,
-			id, paused, next, q.nowMs()); err != nil {
+			id, paused, at, q.nowMs()); err != nil {
 			return fmt.Errorf("store: pause schedule: %w", err)
 		}
 		changed = true
@@ -223,6 +236,30 @@ UPDATE schedules SET paused = $2, next_run_at = $3, updated_at = $4 WHERE id = $
 		return q.emit(ctx, by, typ, Subject{SubjectSchedule, id}, data)
 	})
 	return out, changed, err
+}
+
+// nextRun calls next with s and the time_zone the transaction reads. The row, not the memory copy: a change of the
+// zone updates the memory copy after its commit, and this transaction may already hold the events lock by then.
+func (q *Queries) nextRun(ctx context.Context, s Schedule, next NextRun) (*int64, error) {
+	var raw json.RawMessage
+	err := q.db.QueryRow(ctx, "SELECT value FROM console_settings WHERE key = $1", SettingTimeZone).Scan(&raw)
+	var zone string
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		// No zone is stored before the console settles one at start: the memory copy has the default.
+		settings, err := q.GetSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		zone = settings.TimeZone
+	case err != nil:
+		return nil, fmt.Errorf("store: read time zone: %w", mapErr(err))
+	default:
+		if err := json.Unmarshal(raw, &zone); err != nil {
+			return nil, fmt.Errorf("store: read time zone: %w", err)
+		}
+	}
+	return next(s, LoadZone(zone))
 }
 
 // DeleteSchedule deletes a schedule with its runs and writes schedule.deleted with its name.
