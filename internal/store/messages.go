@@ -173,7 +173,7 @@ func (q *Queries) CreateMessage(ctx context.Context, m NewMessage) (Message, boo
 	}
 	var out Message
 	var created bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var err error
 		out, created, err = q.createMessage(ctx, m)
 		return err
@@ -340,7 +340,7 @@ func (q *Queries) CreateBroadcast(ctx context.Context, base NewMessage, laneIDs 
 		return nil, invalid("a broadcast needs recipients")
 	}
 	var out []Message
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for _, lane := range laneIDs {
 			m := base
 			m.ID, m.ThreadID, m.ToLaneID = "", "", lane
@@ -376,7 +376,7 @@ func (q *Queries) TransitionMessage(ctx context.Context, id, to string, t Transi
 	}
 	var out Message
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := q.lockMessage(ctx, id)
 		if err != nil {
 			return err
@@ -438,7 +438,7 @@ WHERE id = $1 RETURNING `+messageCols,
 // never expire.
 func (q *Queries) ExpireMessages(ctx context.Context) (int, error) {
 	var n int
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		ids, err := queryAll[idRef](ctx, q.db, `
 SELECT id FROM messages
 WHERE state IN ('queued', 'at_worker', 'handed_off') AND to_lane_id IS NOT NULL AND expires_at <= $1

@@ -122,10 +122,8 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN worktree_root TEXT"); err != nil {
 		t.Fatal(err)
 	}
-	// A column a later migration adds, which the project queries read (0049).
-	if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN trust_own_worktrees BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
-		t.Fatal(err)
-	}
+	// The columns later migrations add, which the project queries read (0049, 0051).
+	addLaterProjectColumns(t, st)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
 		t.Fatal(err)
 	}
@@ -184,9 +182,7 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN worktree_root"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN trust_own_worktrees"); err != nil {
-		t.Fatal(err)
-	}
+	dropLaterProjectColumns(t, st)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}

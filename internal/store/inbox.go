@@ -65,7 +65,7 @@ func (q *Queries) MarkInbox(ctx context.Context, ids []string, as, owner string)
 	}
 	actor := OwnerActor(owner)
 	var out []InboxMark
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		out = make([]InboxMark, 0, len(ids))
 		// The rows are read without a lock, so a message that stays as it is is not written at all, not even a row
 		// lock; the one that moves is locked before it does.
@@ -135,7 +135,7 @@ func (q *Queries) markOne(ctx context.Context, byID map[string]Message, pending 
 func (q *Queries) SettleReplied(ctx context.Context, id, reply string, actor Actor) (Message, bool, error) {
 	var out Message
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := q.GetMessage(ctx, id)
 		if err != nil {
 			return fmt.Errorf("store: message %s: %w", id, err)

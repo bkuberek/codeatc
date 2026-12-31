@@ -276,7 +276,7 @@ func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
 	}
 	detail := jsonArg(u.Detail, "{}")
 	delta := u
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if err := q.lockUsageDay(ctx, u.MinuteAt); err != nil {
 			return err
 		}
@@ -363,7 +363,7 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 			return invalid("minute_at %d is not the start of a UTC minute", u.MinuteAt)
 		}
 	}
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for len(rows) > 0 {
 			batch := rows[:min(len(rows), seedUsageBatch)]
 			rows = rows[len(batch):]
@@ -724,7 +724,7 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 	}
 	previous = max(previous, firstCompleteDay)
 	for day := previous; day < cutoff; day += 86400000 {
-		run := func(tq *Queries) error {
+		run := func(ctx context.Context, tq *Queries) error {
 			if e := tq.lockUsageDay(ctx, day); e != nil {
 				return e
 			}
@@ -733,9 +733,9 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 			return e
 		}
 		if q.inScope {
-			err = run(q)
+			err = run(ctx, q)
 		} else {
-			err = q.begin.run(ctx, func(c conn) error { return run(q.txQueries(c, nil, 0)) })
+			err = q.begin.run(ctx, func(ctx context.Context, c conn) error { return run(ctx, q.txQueries(c, nil, 0)) })
 		}
 		if err != nil {
 			return

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -627,5 +629,35 @@ func TestTailJoinsTheLinesTmuxWrapped(t *testing.T) {
 	tail, err := console.Tail(t.Context(), "lab-wrapped", 40)
 	if err != nil || !strings.Contains(tail, token) {
 		t.Errorf("the wrapped token did not come back in one piece: %q, %v", tail, err)
+	}
+}
+
+// The server runs in the root directory whatever directory atcd runs in, so a server that outlives the process
+// that started it keeps no checkout or worktree in use (terminal.md, "Worktrees"). A test runs in its package's
+// directory, which is inside the checkout.
+func TestTheServerKeepsNoDirectoryInUse(t *testing.T) {
+	console := newConsole(t)
+	if _, err := console.Open(t.Context(), tmux.PaneSpec{Name: "lab-cwd", Dir: t.TempDir(), Command: shell("exec sleep 60")}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := tmux.RunOnConsole(t.Context(), console, "display-message", "-p", "#{pid}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := strings.TrimSpace(out)
+	var cwd string
+	if runtime.GOOS == "linux" {
+		cwd, err = os.Readlink(filepath.Join("/proc", pid, "cwd"))
+	} else {
+		var raw []byte
+		raw, err = exec.Command("lsof", "-w", "-a", "-p", pid, "-d", "cwd", "-Fn").Output()
+		for line := range strings.SplitSeq(string(raw), "\n") {
+			if name, ok := strings.CutPrefix(line, "n"); ok {
+				cwd = name
+			}
+		}
+	}
+	if err != nil || cwd != "/" {
+		t.Fatalf("the server's working directory is %q, %v; want /", cwd, err)
 	}
 }

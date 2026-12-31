@@ -178,7 +178,7 @@ func (q *Queries) MarkInboxRead(ctx context.Context, ids []string, all bool) (in
 		ids = []string{}
 	}
 	var n int64
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		tag, err := q.db.Exec(ctx, `UPDATE messages SET read_at = $1
 			WHERE to_lane_id IS NULL AND address = 'owner' AND read_at IS NULL AND ($3::boolean OR id = ANY($2::text[]))`, q.nowMs(), ids, all)
 		n = tag.RowsAffected()

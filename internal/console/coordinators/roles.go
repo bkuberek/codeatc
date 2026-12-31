@@ -659,7 +659,7 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 	}
 	if current != nil && r.Adopted {
 		// An adopted session that ended is the console's to let go, never to restart.
-		if err := m.st.InTx(ctx, func(tx *store.Tx) error {
+		if err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 			if err := tx.SetRoleLane(ctx, r.ID, "", false, by); err != nil {
 				return err
 			}
@@ -694,7 +694,7 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 	if err != nil {
 		return store.Session{}, err
 	}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var err error
 		if s, _, err = tx.CreateLaunch(ctx, prepared); err != nil {
 			return err
@@ -853,7 +853,7 @@ func (m *Module) adoptRole(w http.ResponseWriter, r *http.Request, owner console
 	}
 	by := store.OwnerActor(owner.Login)
 	sent := []string{}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		cur, err := tx.GetRole(ctx, role.ID)
 		if err != nil {
 			return err
@@ -904,7 +904,7 @@ func (m *Module) releaseRole(w http.ResponseWriter, r *http.Request, owner conso
 	}
 	by := store.OwnerActor(owner.Login)
 	var released *store.Session
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		cur, err := tx.GetRole(ctx, role.ID)
 		if err != nil || cur.LaneID == nil {
 			return err
