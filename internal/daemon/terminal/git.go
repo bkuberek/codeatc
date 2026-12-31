@@ -14,6 +14,7 @@ import (
 	"time"
 
 	clonelock "github.com/bkuberek/codeatc/internal/checkout"
+	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -168,6 +169,11 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	spec := item.Worktree
 	checkout := ws.checkout
 	ws.worktreePath, ws.branch, ws.dir = spec.Path, spec.Branch, spec.Path
+	// The worktree root is checked by its spelling where the console resolves it; here it is checked by what it is, so
+	// another name for a refused directory, such as the Data volume's firmlink on macOS, never holds a worktree.
+	if why := attachpath.PlaceRefusal(spec.Path, h.cfg.Home); why != "" {
+		return ws, fail(protocol.LaunchWorktreeFailed, "the worktree %s is in %s, which no worktree root may be", spec.Path, why)
+	}
 
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, "check-ref-format", "--branch", spec.Branch); err != nil {
 		return ws, fail(protocol.LaunchWorktreeFailed, "the branch name %q is not valid: %v", spec.Branch, err)

@@ -58,6 +58,9 @@ type entry struct {
 	// EarlierCleanups are the pending child cleanups of the lane's earlier launches, kept when a new launch replaced
 	// their entry: upkeep retries them, and the entry is never forgotten while it holds one (terminal.md, "Stop").
 	EarlierCleanups []earlierCleanup `json:"earlier_cleanups,omitempty"`
+	// FailedAtStart says the start watch journaled the launch's end as session.launch_failed with exited_at_start: a
+	// stop that comes after it writes no second account of that end (terminal.md, "Exit reports").
+	FailedAtStart bool `json:"failed_at_start,omitempty"`
 	// DeadAt is when atcd saw the pane dead, in epoch milliseconds.
 	DeadAt int64 `json:"dead_at,omitempty"`
 	// Checkout, WorktreePath and Branch say where the worktree came from. Worktree is "present" until a cleanup

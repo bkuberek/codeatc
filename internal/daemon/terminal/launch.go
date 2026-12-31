@@ -245,8 +245,13 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
+	command, removeEnv, err := paneCommand(h.host.Paths().Dir, vars, cli, args)
+	if err != nil {
+		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		return
+	}
 	spec := tmux.PaneSpec{
-		Name: name, Window: item.Provider, Dir: ws.dir, Command: paneCommand(vars, cli, args),
+		Name: name, Window: item.Provider, Dir: ws.dir, Command: command,
 		Options: []tmux.Option{
 			{Key: tmux.OptionLane, Value: item.LaneID},
 			{Key: tmux.OptionLaunch, Value: item.LaunchID},
@@ -263,6 +268,8 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		err = open()
 	}
 	if err != nil {
+		// The env file is removed here: a pane that did start is failed below and never needs it.
+		removeEnv()
 		// tmux may have made the session before the error (a set-option after new-session failed), so the worktree
 		// goes only when no session of the launch is there.
 		h.failOpened(ctx, item, ws, spec.Name, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
@@ -503,6 +510,9 @@ func (h *Handler) watchFoundDead(ctx context.Context, item protocol.LaunchItem, 
 	if _, err := h.console.Pane(ctx, facts.session); errors.Is(err, tmux.ErrNotFound) {
 		return
 	}
+	if h.watchReports != nil {
+		h.watchReports(item.LaneID)
+	}
 	h.reportDeadAtStartLocked(ctx, item, ws, facts, cliVersion)
 }
 
@@ -539,6 +549,14 @@ func (h *Handler) reportDeadAtStartLocked(ctx context.Context, item protocol.Lau
 	}
 	if h.emit(protocol.EventSessionLaunchFailed, item.LaneID, item.Generation, failed) {
 		h.markApplied(launchKey(item.LaunchID), "failed:"+protocol.LaunchExitedAtStart)
+		// Under the lane's cleanup lock, so a stop that waits for it reads the mark and reports no second end.
+		if _, err := h.ledger.update(item.LaneID, func(e *entry) {
+			if e.LaunchID == item.LaunchID {
+				e.FailedAtStart = true
+			}
+		}); err != nil {
+			h.cfg.Logger.Error("launches.json could not be written", "error", err)
+		}
 	}
 	h.cfg.Logger.Warn("the CLI exited at start", "lane", item.LaneID, "provider", item.Provider)
 	// A child cleanup a failed stop left pending holds the worktree; the upkeep retries it (terminal.md, "Stop").

@@ -46,6 +46,7 @@ func (p *linuxProcs) Read(pid int) (ProcInfo, error) {
 		PPID:        stat.ppid,
 		StartedAtMs: p.bootTime*1000 + stat.startTicks*1000/clockTicksPerSecond,
 		HasTTY:      stat.ttyNr != 0,
+		SID:         stat.sid,
 	}, nil
 }
 

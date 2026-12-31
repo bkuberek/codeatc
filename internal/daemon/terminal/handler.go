@@ -82,6 +82,9 @@ type Handler struct {
 	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
 	// cleanup lock and before it checks whether the launch is still its to report.
 	watchLocked func(laneID string)
+	// watchReports, when set by a test, runs in a start watch that holds the lane's cleanup lock and has found the
+	// launch still its to report, right before it reports the CLI dead.
+	watchReports func(laneID string)
 	// removalLocking, when set by a test, runs in an owner's worktree removal before it takes the removal locks.
 	removalLocking func(laneID string)
 	// worktreeReused, when set by a test, runs in a launch that found its worktree already there, once it decided to
@@ -111,8 +114,8 @@ func New(cfg Config) *Handler {
 }
 
 // Bind takes the daemon's host, opens the ledger and the tmux adapter, brings back the console's tmux socket if
-// macOS deleted it, ends the managed lanes of a machine that rebooted, and starts the upkeep of panes and
-// worktrees. The context ends when atcd stops.
+// macOS deleted it, removes the pane environment files an earlier atcd left, ends the managed lanes of a machine
+// that rebooted, and starts the upkeep of panes and worktrees. The context ends when atcd stops.
 func (h *Handler) Bind(ctx context.Context, host daemon.HandlerHost) error {
 	h.host, h.ctx = host, ctx
 	led, err := openLedger(filepath.Join(host.Paths().Dir, "launches.json"))
@@ -131,6 +134,7 @@ func (h *Handler) Bind(ctx context.Context, host daemon.HandlerHost) error {
 			}
 		}
 	}
+	h.sweepPaneEnv()
 	if err := h.loadShells(); err != nil {
 		return err
 	}

@@ -462,6 +462,9 @@ type roleStart struct {
 
 	coordinatorLane string
 	safety          terminal.Safety
+	// still, set by the supervisor's own restart, checks in the transaction that stores the restart that it still
+	// applies (stillRestarts); nil checks nothing.
+	still func(context.Context, *store.Queries) error
 }
 
 // forLane resolves the session a role launch serves: a session of the project, live or ended.
@@ -712,7 +715,7 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 // relaunchRole starts the next generation of a standing role's ended lane, in its home repository as it is now, with
 // the prompt given, or its last one.
 func (m *Module) relaunchRole(ctx context.Context, p store.Project, r store.Role, current store.Session, in roleStart, by store.Actor) (store.Session, error) {
-	req := terminal.RelaunchRequest{Prompt: in.Prompt, Name: in.Name, Safety: in.safety}
+	req := terminal.RelaunchRequest{Prompt: in.Prompt, Name: in.Name, Safety: in.safety, Guard: in.still}
 	if in.Effort != "" {
 		req.Effort = &in.Effort
 	}
@@ -764,7 +767,7 @@ func (m *Module) startRole(w http.ResponseWriter, r *http.Request, owner console
 		if err != nil {
 			return err
 		}
-		reply, err := m.submitQueue(r.Context(), queueRequest{Launch: req, Input: raw, TTL: in.TTL}, store.OwnerActor(owner.Login), nil, "", "")
+		reply, err := m.submitQueue(r.Context(), newQueueRequest(req, raw, in.TTL), store.OwnerActor(owner.Login), nil, "", "")
 		if err != nil {
 			return err
 		}
