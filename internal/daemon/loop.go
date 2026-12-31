@@ -179,7 +179,7 @@ func (l *linkLoop) open(ctx context.Context) (protocol.SessionResponse, error) {
 		}
 		l.noteFailure("open a session", err)
 		wake := l.wake
-		woken, alive := waitOrWake(ctx, l.timing.D(backoff.Failure(err)), wake)
+		woken, alive := l.timing.waitOrWake(ctx, l.timing.D(backoff.Failure(err)), wake)
 		if !alive {
 			return protocol.SessionResponse{}, ctx.Err()
 		}
@@ -225,7 +225,7 @@ func (l *linkLoop) parkUntilRejoined(ctx context.Context) error {
 	l.log.Error("machine credential refused: join again with `atcd join <join-string>` after removing the identity and credential files",
 		"identity", l.paths.Identity, "credential", l.paths.Credential)
 	for {
-		if err := link.Sleep(ctx, l.timing.D(rejoinPoll)); err != nil {
+		if err := l.timing.sleep(ctx, l.timing.D(rejoinPoll)); err != nil {
 			return nil
 		}
 		identity, credential, err := l.paths.LoadIdentity()
@@ -236,20 +236,6 @@ func (l *linkLoop) parkUntilRejoined(ctx context.Context) error {
 			l.log.Info("the machine joined again; stopping so that the service manager starts atcd with the new identity")
 			return errRejoined
 		}
-	}
-}
-
-// waitOrWake waits for d, and reports whether the wait ended because of a wake and whether the context is still alive.
-func waitOrWake(ctx context.Context, d time.Duration, wake <-chan struct{}) (woken, alive bool) {
-	timer := time.NewTimer(d)
-	defer timer.Stop()
-	select {
-	case <-ctx.Done():
-		return false, false
-	case <-wake:
-		return true, true
-	case <-timer.C:
-		return false, true
 	}
 }
 
@@ -333,7 +319,7 @@ func (e *epochRun) heartbeats() {
 	backoff := link.Backoff{}
 	var wait time.Duration
 	for {
-		woken, alive := waitOrWake(e.ctx, wait, e.beatNow)
+		woken, alive := e.timing.waitOrWake(e.ctx, wait, e.beatNow)
 		if !alive {
 			return
 		}
@@ -440,7 +426,7 @@ func (e *epochRun) watch() {
 
 // pause waits, and resets the backoff when the machine woke meanwhile. It returns false when the context ended.
 func (e *epochRun) pause(d time.Duration, wake <-chan struct{}, backoff *link.Backoff) bool {
-	woken, alive := waitOrWake(e.ctx, d, wake)
+	woken, alive := e.timing.waitOrWake(e.ctx, d, wake)
 	if woken {
 		backoff.Reset()
 	}
@@ -599,7 +585,7 @@ func (e *epochRun) uploads() {
 			immediate = true
 		}
 		if wait := retryAt.Sub(e.now()); !immediate && wait > 0 {
-			woken, alive := waitOrWake(e.ctx, wait, e.uploadNow)
+			woken, alive := e.timing.waitOrWake(e.ctx, wait, e.uploadNow)
 			if !alive {
 				return
 			}

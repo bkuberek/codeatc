@@ -105,7 +105,7 @@ func TestTheConfiguredStateDirectoryIsRefused(t *testing.T) {
 	path := write(t, filepath.Join(elsewhere, "journal.txt"), text)
 	_, err := rules.Snapshot(path, false)
 	wantCode(t, err, protocol.CodeForbidden)
-	delivered := write(t, filepath.Join(elsewhere, "attachments", "01H", "shot.txt"), text)
+	delivered := write(t, filepath.Join(elsewhere, "attachments", protocol.NewULID(), "shot.txt"), text)
 	if _, err := rules.Snapshot(delivered, true); err != nil {
 		t.Fatalf("a delivered file of the configured state directory: %v", err)
 	}
@@ -337,7 +337,7 @@ func TestOpenReturnsTheFileAtItsStart(t *testing.T) {
 // ReadRegular, the task files' read, refuses a file swapped for another or for a link between its lstat and its
 // open, and a file over its limit; an empty file is read.
 func TestReadRegularRefusesASwappedFile(t *testing.T) {
-	dir := t.TempDir()
+	dir := mustReal(t, t.TempDir()) // a real path, as ReadRegular takes
 	t.Cleanup(func() { beforeOpen = nil })
 	path := write(t, filepath.Join(dir, "a.md"), []byte("# a\n"))
 	beforeOpen = func(target string) {

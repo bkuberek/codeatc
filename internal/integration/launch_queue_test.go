@@ -14,6 +14,7 @@ import (
 	dterm "github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/fakeagent"
+	"github.com/bkuberek/codeatc/internal/gobuild"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
@@ -123,12 +124,10 @@ func (m *machine) launchHandler() daemon.DesiredHandler {
 	t.Helper()
 	dir := t.TempDir()
 	fake := filepath.Join(dir, "fakecli")
-	goBin, err := exec.LookPath("go")
-	if err != nil {
-		t.Fatal(err)
+	build := gobuild.Command(fake, "../daemon/terminal/testdata/fakecli", "")
+	if build == nil {
+		t.Fatal("the go tool is not on the path")
 	}
-	build := exec.Command(goBin, "build", "-o", fake, "../daemon/terminal/testdata/fakecli")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build fake CLI: %v\n%s", err, output)
 	}
