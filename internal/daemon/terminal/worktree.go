@@ -387,3 +387,33 @@ func (h *Handler) lockWorktreePath(path string) (unlock func()) {
 		paths.mu.Unlock()
 	}
 }
+
+// failSpawn reports a launch that failed after its directory was prepared (terminal.md, "Launch flow"). A worktree the
+// launch added is removed again, and a branch it made with it deleted: nothing ran in them and no ledger entry records
+// them, so left there they would hold the branch with no cleanup or sweep to free it. A worktree the launch found
+// already there (a retried launch, a lane's relaunch) is the lane's and stays. When the removal fails, the failure's
+// detail names the worktree.
+func (h *Handler) failSpawn(ctx context.Context, item protocol.LaunchItem, ws workspace, f *failure) {
+	if ws.added {
+		if err := h.dropAddedWorktree(ctx, ws); err != nil {
+			h.cfg.Logger.Warn("the worktree of a failed launch could not be removed", "lane", item.LaneID, "error", err)
+			f = &failure{code: f.code, detail: fmt.Sprintf("%s; the worktree %s it added could not be removed (%v): remove it with `git worktree remove %s` in %s",
+				f.detail, ws.worktreePath, err, ws.worktreePath, ws.checkout)}
+		}
+	}
+	h.failLaunch(item, f)
+}
+
+// dropAddedWorktree removes a worktree the launch added, without --force so Git keeps one that has changes, and
+// deletes the branch when the launch made it (-d keeps a branch that is not merged).
+func (h *Handler) dropAddedWorktree(ctx context.Context, ws workspace) error {
+	defer h.lockWorktreePath(ws.worktreePath)()
+	env := h.cfg.Environ()
+	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, ws.checkout, "worktree", "remove", ws.worktreePath); err != nil {
+		return err
+	}
+	if ws.newBranch {
+		_, _ = h.git(ctx, env, h.cfg.Timing.GitLimit, ws.checkout, "branch", "-d", ws.branch)
+	}
+	return nil
+}

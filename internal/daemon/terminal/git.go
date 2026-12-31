@@ -78,7 +78,10 @@ type workspace struct {
 	checkout     string
 	worktreePath string
 	branch       string
-	warnings     []string
+	// added says this launch made the worktree, and newBranch that it made the branch too: a launch that fails
+	// later removes what it added (terminal.md, "Launch flow").
+	added, newBranch bool
+	warnings         []string
 	// readOnly are the real paths of a Codex launch's folders it may not write (folders.md, "Who writes").
 	readOnly []string
 }
@@ -200,6 +203,7 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, args...); err != nil {
 		return ws, h.addFailure(item, err)
 	}
+	ws.added, ws.newBranch = true, args[2] == "-b"
 	return ws, nil
 }
 

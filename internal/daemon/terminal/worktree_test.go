@@ -679,3 +679,78 @@ func TestGitCommandsRunWithEnglishMessages(t *testing.T) {
 		t.Errorf("Git ran with LC_ALL, LANGUAGE and GIT_TERMINAL_PROMPT as %q, want %q", out, want)
 	}
 }
+
+// blockBrief puts a file where the launch's brief directory goes, so the launch fails at spawn after its directory is
+// ready.
+func blockBrief(t *testing.T, r *rig, item protocol.LaunchItem) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(r.state, "launch"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(r.state, "launch", item.LaunchID), nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Q2-C: a launch that fails after it added its worktree (here: the brief cannot be written) removes the worktree again,
+// so no orphan holds the branch and the next launch on the branch starts.
+func TestASpawnFailureAfterTheWorktreeLeavesNoOrphan(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.Prompt = "do the task" })
+	r.worktreeOf(&item, "lab/q2-orphan")
+	blockBrief(t, r, item)
+	r.applyLaunch(item)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchSpawnFailed {
+		t.Fatalf("launch_failed code %s: %s", failed.Code, failed.Detail)
+	}
+	terminal.SweepWorktrees(r.handler)
+	if _, err := os.Stat(item.Worktree.Path); err == nil {
+		t.Errorf("a launch that failed with %s left its worktree %s behind, and the sweep keeps it", failed.Code, item.Worktree.Path)
+	}
+
+	// The coordinator launches the issue again on a new lane, same branch.
+	again := r.launchItem(rp)
+	r.worktreeOf(&again, "lab/q2-orphan")
+	r.applyLaunch(again)
+	waitFor(t, "the second launch's outcome", func() bool {
+		return len(r.events.ofType(protocol.EventSessionLaunchFailed))+len(r.events.ofType(protocol.EventSessionLaunchStarted)) > 1
+	})
+	if f := r.events.ofType(protocol.EventSessionLaunchFailed); len(f) > 1 {
+		second := decode[protocol.LaunchFailed](t, f[1])
+		t.Errorf("the next launch on the branch fails: %s: %s", second.Code, second.Detail)
+	}
+}
+
+// A relaunch that reuses its lane's kept worktree and fails at spawn leaves that worktree, and the work in it, alone:
+// only a worktree the failed launch added is removed.
+func TestASpawnFailureLeavesAReusedWorktreeAlone(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/reused")
+	started := r.launched(item)
+	r.settled(item)
+	notes := filepath.Join(item.Worktree.Path, "notes.md")
+	if err := os.WriteFile(notes, []byte("wip\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	r.waitEvent(protocol.EventSessionWorktreeKept, 1)
+
+	relaunch := r.launchItem(rp, func(l *protocol.LaunchItem) {
+		l.LaneID, l.Generation, l.Handle, l.TmuxSession = item.LaneID, 2, item.Handle, item.TmuxSession
+		l.Prompt = "go on"
+	})
+	relaunch.Mode, relaunch.Worktree = item.Mode, item.Worktree
+	blockBrief(t, r, relaunch)
+	r.applyLaunch(relaunch)
+	failed := decode[protocol.LaunchFailed](t, r.waitEvent(protocol.EventSessionLaunchFailed, 1))
+	if failed.Code != protocol.LaunchSpawnFailed {
+		t.Fatalf("launch_failed code %s: %s", failed.Code, failed.Detail)
+	}
+	if _, err := os.Stat(notes); err != nil {
+		t.Fatalf("the failed relaunch removed the lane's kept worktree: %v", err)
+	}
+}

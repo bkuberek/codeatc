@@ -124,7 +124,7 @@ Every outcome of an item is recorded in the journal (`launch:<launch_id>`), so a
 
 Sign-in check: Claude runs `claude auth status`, and Codex runs `codex login status`, each with a 10-second limit. Exit status 0 is `signed_in`, any other status is `signed_out`, and a missing subcommand or a timeout is `unknown`. Only `signed_out` blocks the launch. Unverified: both subcommands exist and use these exit statuses on the pinned CLI versions; spike S2 confirms them.
 
-A tmux session is created only after the checks, so a launch that fails them leaves nothing behind.
+A tmux session is created only after the checks, so a launch that fails them leaves nothing behind. A launch that fails after step 4 (the session cannot be created or its pane read, the brief cannot be written, the arguments are refused) removes the worktree it added there with `git worktree remove` (no `--force`, so Git keeps one with changes), and deletes the branch with `git branch -d` when the launch made it: no `launches.json` entry records that worktree, so left behind it would hold the branch, and every later launch on the branch would fail `worktree_failed`. A worktree the launch found already there (step 4 of [Worktrees](#worktrees), Creation: a retried launch, a lane's relaunch) is the lane's and stays. When the removal fails, the `spawn_failed` detail names the worktree, its checkout and the command that removes it.
 
 ### Environment
 
