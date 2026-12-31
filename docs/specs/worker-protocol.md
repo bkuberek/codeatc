@@ -748,7 +748,7 @@ A stop may carry `idle_state_at`, the exact idle transition authorizing an autom
 
 ### Retention of idle-stopped worktrees
 
-Automatic idle stops set `keep_worktree` in the stop request and desired-state item. The console persists this choice, and the daemon persists it in `launches.json` before signalling. Immediate cleanup, startup cleanup, and daily sweeps keep the worktree and branch, even when clean and pushed, reporting `session.worktree_kept` with reason `retained`. An explicit owner worktree removal still runs the normal checks (or confirmed force removal). Relaunching the lane starts a new retention decision. Ordinary stops keep their existing cleanup policy.
+Automatic idle stops set `keep_worktree` in the stop request and desired-state item. The console persists this choice, and the daemon persists it in `launches.json` before signalling. When the fresh-state guard refuses the stop before any signal, the worker carries on and the daemon takes back the retention that stop recorded, so the launch's later ordinary stop or exit follows the ordinary cleanup policy; a retention an earlier stop of the same launch recorded stays. Immediate cleanup, startup cleanup, and daily sweeps keep the worktree and branch, even when clean and pushed, reporting `session.worktree_kept` with reason `retained`. An explicit owner worktree removal still runs the normal checks (or confirmed force removal). Relaunching the lane starts a new retention decision. Ordinary stops keep their existing cleanup policy.
 
 Conditional idle stops are sent only to daemons advertising `idle_worker_stops`, which promises both fresh-state guarding and persistent retention. Older daemons receive no automatic idle-stop item; explicit owner stops are unaffected.
 

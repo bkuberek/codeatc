@@ -36,8 +36,10 @@ func (h *Handler) stop(item protocol.StopItem) {
 	if !h.idleStopAllowed(item) {
 		return
 	}
+	retained := ""
 	if item.KeepWorktree {
-		if _, err := h.ledger.update(item.LaneID, func(e *entry) { e.KeepWorktree = true }); err != nil {
+		var err error
+		if retained, err = h.markRetention(item.LaneID); err != nil {
 			h.cfg.Logger.Error("idle-stop retention could not be persisted", "lane", item.LaneID, "error", err)
 			return
 		}
@@ -50,6 +52,11 @@ func (h *Handler) stop(item protocol.StopItem) {
 		result, err = h.stopObserved(ctx, item)
 	}
 	if err != nil {
+		if errors.Is(err, errIdleStopChanged) && retained != "" {
+			// The guard refused before any signal: the worker carries on, and its later ordinary stop or exit
+			// follows the ordinary cleanup policy (terminal.md, "Retention of idle-stopped worktrees").
+			h.unmarkRetention(item.LaneID, retained)
+		}
 		if ctx.Err() == nil && !errors.Is(err, errIdleStopChanged) {
 			h.cfg.Logger.Error("a stop could not be carried out; it is tried again with the next snapshot", "lane", item.LaneID, "error", err)
 		}
@@ -74,6 +81,39 @@ func (h *Handler) stop(item protocol.StopItem) {
 		if e, ok := h.ledger.get(item.LaneID); ok {
 			h.closeEntry(ctx, e)
 		}
+	}
+}
+
+// markRetention records an idle stop's retention on the lane's entry before any signal. It returns the launch ID of
+// the entry it marked, or "" when there is no entry or the launch was already retained, so that a refused stop takes
+// back only the mark it set itself.
+func (h *Handler) markRetention(laneID string) (string, error) {
+	launchID := ""
+	err := h.ledger.modify(laneID, func(e *entry) bool {
+		if e.KeepWorktree {
+			return false
+		}
+		e.KeepWorktree, launchID = true, e.LaunchID
+		return true
+	})
+	if err != nil {
+		return "", err
+	}
+	return launchID, nil
+}
+
+// unmarkRetention takes back the retention markRetention set for a launch, when the idle guard refused the stop
+// before any signal. Another launch of the lane is left alone.
+func (h *Handler) unmarkRetention(laneID, launchID string) {
+	err := h.ledger.modify(laneID, func(e *entry) bool {
+		if e.LaunchID != launchID || !e.KeepWorktree {
+			return false
+		}
+		e.KeepWorktree = false
+		return true
+	})
+	if err != nil {
+		h.cfg.Logger.Error("launches.json could not be written", "error", err)
 	}
 }
 
