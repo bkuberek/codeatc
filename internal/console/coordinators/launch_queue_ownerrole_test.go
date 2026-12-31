@@ -14,7 +14,7 @@ import (
 // role start is bound by max_sessions (roles.md, "Limits"). So an owner's queued start of an on-demand role whose
 // sessions are at max_sessions must answer 202 queued, not refuse; the runner holds it while the role is full and
 // starts it once a session of the role ends.
-func TestQ1OwnerQueuedRoleAtMaxSessionsQueues(t *testing.T) {
+func TestOwnerQueuedRoleAtMaxSessionsQueues(t *testing.T) {
 	for _, path := range []string{"browser", "atc"} {
 		t.Run(path, func(t *testing.T) {
 			r := newRig(t, coordinators.WithTick(time.Hour))

@@ -461,7 +461,9 @@ func (m *Module) runLaunchQueue(ctx context.Context) {
 			hold, err = m.retryQueued(ctx, entry)
 			if err == nil {
 				heldMachines[machine] = heldMachines[machine] || hold.machine
-				heldProjects[entry.ProjectID] = heldProjects[entry.ProjectID] || hold.project
+				// Only a coordinator's entry sets a project hold: the owner is bound by no project limit, so its role-full block
+				// must not hold the coordinators' younger entries (launch_queue_ownerhold_test.go).
+				heldProjects[entry.ProjectID] = heldProjects[entry.ProjectID] || hold.project && entry.RequestedByKind == store.ActorSession
 			}
 		}
 		if err != nil && ctx.Err() == nil {

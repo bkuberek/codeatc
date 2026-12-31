@@ -29,7 +29,7 @@ func servedLane(t *testing.T, r *rig, lane string) string {
 // roles.md, atc_launch {role}: for_lane's "resolved lane ID is retained in console-only launch metadata and returned
 // as optional for_lane in owner session views". A role launch that waits in the queue and starts later must keep it
 // as one that starts at once does.
-func TestQ1QueuedRoleLaunchKeepsForLane(t *testing.T) {
+func TestQueuedRoleLaunchKeepsForLane(t *testing.T) {
 	r := newRig(t, coordinators.WithTick(time.Hour))
 	alpha := r.machine("alpha", protocol.FeatureRoles)
 	p := roleProject(r, "lyra", "autonomous", map[string]any{"max_workers": 5, "launches_per_hour": 0})
@@ -66,7 +66,7 @@ func TestQ1QueuedRoleLaunchKeepsForLane(t *testing.T) {
 // DecideApproval settles an approval past its expiry as expired (store/approvals.go). A supervised queued launch's
 // approve runs it nested in submitQueue's transaction and returns its ErrApprovalExpired from that transaction, so the
 // settlement is rolled back: the owner is told the approval expired while it stays pending.
-func TestQ1ExpiredQueuedApprovalIsSettledOnApprove(t *testing.T) {
+func TestExpiredQueuedApprovalIsSettledOnApprove(t *testing.T) {
 	r := newRig(t, coordinators.WithTick(time.Hour))
 	_, alpha, coord := queueProject(r, 0)
 	if got := r.do(http.MethodPatch, "/v1/projects/queue", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
@@ -84,5 +84,58 @@ func TestQ1ExpiredQueuedApprovalIsSettledOnApprove(t *testing.T) {
 	a, err := r.st.GetApproval(t.Context(), reply.ApprovalID)
 	if err != nil || a.State != store.ApprovalExpired {
 		t.Fatalf("after the answer %s, the approval is %q (err %v), want expired", got.body, a.State, err)
+	}
+}
+
+// The supervised path: the approval stores the queued role launch, and the approve starts it, at once or once the role
+// has room, with the for_lane the coordinator gave.
+func TestSupervisedApprovedRoleLaunchKeepsForLane(t *testing.T) {
+	for _, full := range []bool{false, true} {
+		name := "role has room"
+		if full {
+			name = "role full when approved"
+		}
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, coordinators.WithTick(time.Hour))
+			alpha := r.machine("alpha", protocol.FeatureRoles)
+			p := roleProject(r, "lyra", "autonomous", map[string]any{"max_workers": 5, "launches_per_hour": 0})
+			coord := r.coordinator(alpha, p.ID)
+			r.role("lyra", map[string]any{"slug": "auditor", "name": "Auditor", "lifecycle": "on_demand", "home": "lyra", "provider": "claude", "max_sessions": 1})
+			worker, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "Write the change"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var occupant protocol.LabLaunchReply
+			if full {
+				if occupant, err = alpha.launch(coord.LaneID, protocol.LabLaunch{LaunchID: protocol.NewULID(), Role: "auditor", ForLane: worker.LaneID, Prompt: "Audit another change"}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if got := r.do(http.MethodPatch, "/v1/projects/lyra", map[string]any{"autonomy": "supervised"}); got.status != http.StatusOK {
+				t.Fatal(string(got.body))
+			}
+			reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{LaunchID: protocol.NewULID(), Role: "auditor", ForLane: worker.LaneID, Queue: true, TTL: "10m", Prompt: "Audit the change"})
+			if err != nil || reply.ApprovalID == "" {
+				t.Fatalf("approval = %+v %v", reply, err)
+			}
+			if got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", nil); got.status != http.StatusOK && got.status != http.StatusAccepted {
+				t.Fatalf("approve = %d %s", got.status, got.body)
+			}
+			if full {
+				coordinators.RunLaunchQueue(t.Context(), r.coord)
+				if a, err := r.st.GetApproval(t.Context(), reply.ApprovalID); err != nil || a.ResultingLaneID != nil {
+					t.Fatalf("while the role is full the approval = %+v %v, want not started", a, err)
+				}
+				r.end(occupant.LaneID)
+			}
+			coordinators.RunLaunchQueue(t.Context(), r.coord)
+			a, err := r.st.GetApproval(t.Context(), reply.ApprovalID)
+			if err != nil || a.ResultingLaneID == nil {
+				t.Fatalf("approval = %+v %v, want its launch started", a, err)
+			}
+			if got := servedLane(t, r, *a.ResultingLaneID); got != worker.LaneID {
+				t.Fatalf("approved role launch started with for_lane %q, want %q", got, worker.LaneID)
+			}
+		})
 	}
 }
