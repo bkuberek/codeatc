@@ -9,7 +9,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 type isolatedScopes struct {
@@ -161,5 +163,60 @@ func TestAStartWatchLeavesARunningStopsCleanupAlone(t *testing.T) {
 	}
 	if failed := r.events.ofType(protocol.EventSessionLaunchFailed); len(failed) != 0 {
 		t.Errorf("the start watch reported the stopped CLI as %d launch failure(s)", len(failed))
+	}
+}
+
+// TestAStartWatchThatWakesAfterTheStopReportsNothing holds the start watch, once it has the lane's cleanup lock, until
+// the stop it waited for has returned: the stop closed the session and the entry, so the watch neither reports the CLI
+// as exited at start nor writes an entry back for the lane.
+func TestAStartWatchThatWakesAfterTheStopReportsNothing(t *testing.T) {
+	s := &heldScopes{alive: map[string]bool{}, entered: make(chan struct{}), release: make(chan struct{})}
+	r := newRig(t, func(o *rigOptions) {
+		o.scopes = s
+		for at := 100 * time.Millisecond; at <= 30*time.Second; at += 100 * time.Millisecond {
+			o.timing.StartWatch = append(o.timing.StartWatch, at)
+		}
+	})
+	// The hook runs in the watch's goroutine with the lane's lock held. The stop that held the lock first has released
+	// it; the hook waits until that stop has returned, as a watch scheduled late would.
+	r.handler.OnWatchLocked(func(laneID string) {
+		testwait.Until(30*time.Second, 10*time.Millisecond, func() bool { return !r.handler.Stopping(laneID, 0) })
+	})
+	item := r.launchItem(r.newRepo("alpha"))
+	started := r.launched(item)
+	r.applyStop(stopItem(item, started, protocol.StopKill))
+	select {
+	case <-s.entered:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the stop never reached the scope cleanup")
+	}
+	waitFor(t, "the start watch to wait for the stop", func() bool { return r.handler.CleanupLockUsers(item.LaneID) > 1 })
+	close(s.release)
+	r.waitEvent(protocol.EventSessionStopped, 1)
+	waitFor(t, "the start watch to end", func() bool { return !r.handler.InStartWatch(item.LaneID, item.LaunchID) })
+	if failed := r.events.ofType(protocol.EventSessionLaunchFailed); len(failed) != 0 {
+		t.Errorf("the start watch reported the stopped CLI as %d launch failure(s) after session.stopped", len(failed))
+	}
+	if e, ok := r.handler.LedgerOf(item.LaneID); ok && e.State == "dead" {
+		t.Errorf("the start watch wrote back a dead entry for the stopped lane: %+v", e)
+	}
+	if got := s.stops(); got != 1 {
+		t.Errorf("the lane's scope was stopped %d times, want 1", got)
+	}
+}
+
+// TestACleanupRetryForAForgottenLaneRunsNothing retries a pending cleanup read before the lane's entry was forgotten:
+// an entry is forgotten only after its cleanup finished, so the retry stops no scope.
+func TestACleanupRetryForAForgottenLaneRunsNothing(t *testing.T) {
+	s := &isolatedScopes{units: map[int]string{}, alive: map[string]bool{"atc-test-gone.scope": true}}
+	r := newRig(t, func(o *rigOptions) { o.scopes = s })
+	stale := terminal.LedgerEntry{LaneID: "lane-gone", LaunchID: "launch-gone", State: "closed", Scope: "atc-test-gone.scope", CleanupPending: true}
+	if !r.handler.FinishCleanup(stale) {
+		t.Fatal("the retry for a forgotten lane reported its cleanup unfinished")
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.stopped) != 0 {
+		t.Fatalf("the retry for a forgotten lane stopped %v", s.stopped)
 	}
 }

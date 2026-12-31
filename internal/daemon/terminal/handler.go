@@ -65,6 +65,9 @@ type Handler struct {
 	// laneCleanups serializes, for each lane, a managed stop, a start watch that reports the CLI dead, and a retry of
 	// a pending child cleanup, so a lane's cleanup never runs twice at once.
 	laneCleanups keyLocks
+	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
+	// cleanup lock and before it checks whether the launch is still its to report.
+	watchLocked func(laneID string)
 	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
 	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.

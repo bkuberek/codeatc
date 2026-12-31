@@ -475,13 +475,24 @@ func (h *Handler) watchStart(ctx context.Context, item protocol.LaunchItem, ws w
 	}
 }
 
-// watchFoundDead reports the dead pane the start watch found, unless a stop of the lane is running: the stop signaled
-// the process and reports how it ended (terminal.md, "Stop"). The lane's cleanup lock makes the watch wait for a stop
-// that holds it, and the check under the lock sees that stop.
+// watchFoundDead reports the dead pane the start watch found, unless a stop of the lane is running or has ended it:
+// the stop signaled the process and reports how it ended (terminal.md, "Stop"). The lane's cleanup lock makes the
+// watch wait for a stop that holds it, and the checks under the lock see that stop. A stop releases the lock before
+// it closes the session and the entry, so a watch that wakes after the stop returned finds the entry no longer this
+// launch's live one, or the session gone, and reports nothing.
 func (h *Handler) watchFoundDead(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
 	unlock := h.laneCleanups.lock(item.LaneID)
 	defer unlock()
+	if h.watchLocked != nil {
+		h.watchLocked(item.LaneID)
+	}
 	if h.stopping(item.LaneID) {
+		return
+	}
+	if e, ok := h.ledger.get(item.LaneID); !ok || e.LaunchID != item.LaunchID || e.State != stateLive {
+		return
+	}
+	if _, err := h.console.Pane(ctx, facts.session); errors.Is(err, tmux.ErrNotFound) {
 		return
 	}
 	h.reportDeadAtStartLocked(ctx, item, ws, facts, cliVersion)

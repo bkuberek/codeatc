@@ -39,3 +39,11 @@ No cross-lane stop was found: every `Stop` named the lane's own recorded unit.
 
 - A stop that arrives after the watch has already taken the lock and reported the CLI dead still runs, and the console gets both reports. That order predates this task and needs a stop to arrive within the same moment the CLI dies.
 - The Linux stress run under `taskset` is left to the coordinator.
+
+## Review fix
+
+The review asked for changes: one MUST and two SHOULDs.
+
+- **A watch that wakes after the stop ended (MUST).** The watch read the dead pane before it waited for the lane lock, and `stopping()` is true only until the stop returns. The stop releases the lock before it emits `session.stopped`, closes the session and closes or forgets the entry. A watch scheduled after all that reported `exited_at_start` after `session.stopped`, and wrote a `dead` entry back for the lane, without `KeepWorktree`, so a kept worktree could be removed. Under the lock, the watch now also returns unless the lane's entry is still this launch's and `live`, and returns when the session is gone (`tmux.ErrNotFound`). `TestAStartWatchThatWakesAfterTheStopReportsNothing` holds the watch through a test hook (`OnWatchLocked`), right after it takes the lock, until the stop has returned. It fails 2 of 2 runs on the code before this fix (one `launch_failed` and a `dead` entry) and passes after.
+- **Spec, step 8 (SHOULD).** It now says that a watch that finds the stop already ended reports nothing, and that when a stop the watch yielded to fails, upkeep takes the dead pane: a `kill` retry of the cleanup, then `process_exited` (`pane_dead`), not `exited_at_start`.
+- **A retry for a forgotten lane (SHOULD).** Took the preferred fix: `finishCleanupLocked` returns `true` when the lane has no entry, because every `forget` follows a finished cleanup (closed entries only, and every path to `closed` passes `finishCleanup`). The spec says so. `TestACleanupRetryForAForgottenLaneRunsNothing` fails on the code before this fix (it stopped the stale entry's scope) and passes after.

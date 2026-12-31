@@ -387,9 +387,14 @@ func (h *Handler) finishCleanup(ctx context.Context, e entry) bool {
 }
 
 // finishCleanupLocked is finishCleanup for a caller that holds the lane's cleanup lock. A cleanup that another holder
-// of the lock finished since e was read is not run again: it works from the launch's current entry.
+// of the lock finished since e was read is not run again: it works from the launch's current entry, and a lane with
+// no entry has nothing pending, because an entry is forgotten only after its cleanup finished.
 func (h *Handler) finishCleanupLocked(ctx context.Context, e entry) bool {
-	if cur, ok := h.ledger.get(e.LaneID); ok && cur.LaunchID == e.LaunchID {
+	cur, ok := h.ledger.get(e.LaneID)
+	if !ok {
+		return true
+	}
+	if cur.LaunchID == e.LaunchID {
 		e = cur
 	}
 	if !e.CleanupPending {
