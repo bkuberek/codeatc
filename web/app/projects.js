@@ -889,6 +889,9 @@
         help: 'Days from when an item was closed (or last changed). Older done items are archived: left out of Columns, List and Radar until you show them. 0: archive every done item. Nothing changes in the tracker or the task files.' },
       { name: 'done_max_items', label: 'Show at most this many done items', type: 'number', min: 0, max: 1000, value: p.done_max_items === undefined ? 20 : p.done_max_items,
         help: 'The newest first, in each lane of Columns and List, and in total on the radar. The rest are archived as well.' },
+      { name: 'streams_from_tracker', label: 'Linear projects without a stream', type: 'select', value: p.streams_from_tracker || 'propose',
+        options: [['propose', 'Propose them: the Work page shows Make a stream'], ['create', 'Make a stream for each automatically']],
+        help: 'What happens to a Linear project among the Work page’s items that no stream claims. The tracker is never changed.' },
       colorField(p),
     ]);
     return fields;
@@ -923,6 +926,7 @@
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
+      ['streams', 'Streams', 'Split the project’s work into streams by Linear project, label or paths. A project with no stream works as one.', ['streams_from_tracker']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
@@ -1078,6 +1082,8 @@
           if (section[0] === 'notifications' && root.LabNotifications) {
             panel = root.LabNotifications.render(form, p.id, { help: section[2] });
             ready.push(panel.atcReady);
+          } else if (section[0] === 'streams' && root.LabStreams) {
+            panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node, root.LabStreams.panel(p)));
           } else panel = section[0] === 'repositories' || section[0] === 'folders'
             ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
             : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
