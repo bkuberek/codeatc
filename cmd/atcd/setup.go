@@ -6,8 +6,10 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 
 	"github.com/bkuberek/codeatc/internal/compat"
 
@@ -166,6 +168,17 @@ func serviceEnv(host *setup.Host, paths daemon.Paths) (*setup.EnvFile, error) {
 	}
 	if _, err := logLevel(compat.Getenv(envLogLevel)); err != nil {
 		return nil, setup.Usagef("%v", err)
+	}
+	if err := validateMetrics(compat.Getenv); err != nil {
+		return nil, setup.Usagef("%v", err)
+	}
+	if addr := compat.Getenv(envOTLPAddr); addr != "" && addr != "off" {
+		host, port, err := net.SplitHostPort(addr)
+		ip := net.ParseIP(host)
+		number, portErr := strconv.Atoi(port)
+		if err != nil || (host != "localhost" && (ip == nil || !ip.IsLoopback())) || portErr != nil || number < 0 || number > 65535 {
+			return nil, setup.Usagef("%s is a loopback address and numeric port, or off", envOTLPAddr)
+		}
 	}
 	for _, key := range serviceEnvKeys {
 		value := compat.Getenv(key)

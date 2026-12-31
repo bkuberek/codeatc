@@ -1,6 +1,7 @@
 package setup
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"os"
@@ -159,8 +160,15 @@ func (f *EnvFile) Unset(key string) {
 func (f *EnvFile) Content() []byte { return []byte(strings.Join(f.lines, "\n") + "\n") }
 
 // Save writes the file when its content changed, mode 0600 in a 0700 directory, and reports whether it wrote.
-func (f *EnvFile) Save() (bool, error) {
+func (f *EnvFile) Save() (bool, error) { return f.SaveForService(f.path) }
+
+// SaveForService saves a configuration file whose pending changes belong to serviceEnv.
+// Secrets stored outside the service directory use this to participate in the same retry.
+func (f *EnvFile) SaveForService(serviceEnv string) (bool, error) {
 	if err := PrivateDir(filepath.Dir(f.path)); err != nil {
+		return false, err
+	}
+	if err := markPendingChange(f.path, f.Content(), envPending(serviceEnv)); err != nil {
 		return false, err
 	}
 	changed, err := WriteFile(f.path, f.Content(), 0o600, 0o700)
@@ -168,4 +176,40 @@ func (f *EnvFile) Save() (bool, error) {
 		f.exists = true
 	}
 	return changed, err
+}
+
+// envPending is shared by the service environment and secrets in its configuration directory.
+func envPending(path string) string { return filepath.Join(filepath.Dir(path), ".pending-apply") }
+
+// markPendingChange records work before publication, so a failed write or apply remains retryable.
+func markPendingChange(path string, content []byte, marker string) error {
+	old, err := os.ReadFile(path)
+	if err == nil && bytes.Equal(old, content) {
+		return nil
+	}
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return Failf("read %s: %v", path, err)
+	}
+	_, err = WriteFile(marker, []byte("pending\n"), 0o600, 0o700)
+	return err
+}
+
+func pending(path string) (bool, error) {
+	_, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, Failf("read %s: %v", path, err)
+	}
+	return true, nil
+}
+
+func clearPending(paths ...string) error {
+	for _, path := range paths {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Failf("remove %s: %v", path, err)
+		}
+	}
+	return nil
 }
