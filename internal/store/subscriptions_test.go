@@ -1,12 +1,15 @@
 package store_test
 
 import (
+	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 func TestSubscriptionDetectionOverridesMergesAndHistoricalAttribution(t *testing.T) {
@@ -649,4 +652,213 @@ func TestClaudeAccountSwitchAndEmailRepair(t *testing.T) {
 	if err != nil || betaID == nil || *betaID != *oldID {
 		t.Fatal("other machine moved", err)
 	}
+}
+
+// currentWindows is CurrentProviderWindows keyed by machine name, provider and window, each key once.
+func (f *fixture) currentWindows(t *testing.T, names map[string]string) map[string]store.ProviderWindow {
+	t.Helper()
+	rows, err := f.CurrentProviderWindows(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]store.ProviderWindow{}
+	for _, row := range rows {
+		k := names[row.MachineID] + "/" + row.Provider + "/" + row.WindowName
+		if _, dup := got[k]; dup {
+			t.Fatalf("two readings of %s: %+v", k, rows)
+		}
+		got[k] = row
+	}
+	return got
+}
+
+// Readings of one account observed at the same instant by two machines, with different resets: every machine on
+// the account gets the one of the lowest machine ID, every time, and neither is mixed with the other's columns.
+// An unattributed reading at that instant stays its reporter's.
+func TestCurrentProviderWindowsAtTheSameInstant(t *testing.T) {
+	f := newFixture(t)
+	alpha, beta, gamma := f.machine(t, "alpha"), f.machine(t, "beta"), f.machine(t, "gamma")
+	account, err := f.CreateSubscription(f.ctx, "claude", "Shared login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []string{alpha.ID, beta.ID} {
+		if err := f.AssignSubscription(f.ctx, m, "claude", account.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := f.ms()
+	read := func(machine string, sub *string, pct float64, resets int64) {
+		t.Helper()
+		w := store.ProviderWindow{MachineID: machine, SubscriptionID: sub, Provider: "claude", WindowName: "weekly",
+			UsedPct: pct, ResetsAt: &resets, Source: store.SourceStatusline, ObservedAt: at}
+		if stored, err := f.RecordProviderWindow(f.ctx, w); err != nil || !stored {
+			t.Fatalf("store reading: %t, %v", stored, err)
+		}
+	}
+	read(alpha.ID, &account.ID, 40, at+3_600_000)
+	read(beta.ID, &account.ID, 70, at+7_200_000)
+	read(gamma.ID, nil, 90, at+10_800_000)
+	first, want := alpha.ID, store.ProviderWindow{UsedPct: 40, ResetsAt: ptr(at + 3_600_000)}
+	if beta.ID < alpha.ID {
+		first, want = beta.ID, store.ProviderWindow{UsedPct: 70, ResetsAt: ptr(at + 7_200_000)}
+	}
+	names := map[string]string{alpha.ID: "alpha", beta.ID: "beta", gamma.ID: "gamma"}
+	for range 3 {
+		got := f.currentWindows(t, names)
+		if len(got) != 3 {
+			t.Fatalf("current windows = %+v, want alpha, beta and gamma's weekly", got)
+		}
+		for _, name := range []string{"alpha", "beta"} {
+			w := got[name+"/claude/weekly"]
+			if w.UsedPct != want.UsedPct || w.ResetsAt == nil || *w.ResetsAt != *want.ResetsAt || w.ObservedAt != at ||
+				w.SubscriptionID == nil || *w.SubscriptionID != account.ID {
+				t.Fatalf("%s's weekly = %+v, want the reading of %s (%v%%, resets %d)", name, w, names[first],
+					want.UsedPct, *want.ResetsAt)
+			}
+		}
+		if w := got["gamma/claude/weekly"]; w.UsedPct != 90 || w.ResetsAt == nil || *w.ResetsAt != at+10_800_000 ||
+			w.SubscriptionID != nil {
+			t.Fatalf("gamma's weekly = %+v, want its own unattributed reading", w)
+		}
+	}
+}
+
+// Interleaved readings of two providers, two accounts of one provider and an unattributed machine: each machine gets
+// the newest reading of its own account per provider and window, never a newer one of another account, another
+// provider or another machine's unattributed readings, and a machine on an account does not get its own
+// unattributed readings of that provider.
+func TestCurrentProviderWindowsKeepProvidersAndAccountsApart(t *testing.T) {
+	f := newFixture(t)
+	alpha, beta, gamma := f.machine(t, "alpha"), f.machine(t, "beta"), f.machine(t, "gamma")
+	sub := func(provider, name string) string {
+		t.Helper()
+		s, err := f.CreateSubscription(f.ctx, provider, name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	claudeA, claudeB, codexA := sub("claude", "Login A"), sub("claude", "Login B"), sub("codex", "Login A")
+	for _, a := range []struct{ machine, provider, sub string }{
+		{alpha.ID, "claude", claudeA}, {beta.ID, "claude", claudeB}, {alpha.ID, "codex", codexA},
+	} {
+		if err := f.AssignSubscription(f.ctx, a.machine, a.provider, a.sub); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := f.ms()
+	step := int64(0)
+	read := func(machine, provider, window string, sub *string, pct float64) {
+		t.Helper()
+		step += 120_000 // apart enough that the one-per-minute rule keeps every reading
+		source := store.SourceStatusline
+		if provider == "codex" {
+			source = store.SourceCodexTokenCount
+		}
+		w := store.ProviderWindow{MachineID: machine, SubscriptionID: sub, Provider: provider, WindowName: window,
+			UsedPct: pct, Source: source, ObservedAt: start + step}
+		if stored, err := f.RecordProviderWindow(f.ctx, w); err != nil || !stored {
+			t.Fatalf("store reading: %t, %v", stored, err)
+		}
+	}
+	read(alpha.ID, "claude", "weekly", &claudeA, 10)
+	read(beta.ID, "claude", "weekly", &claudeB, 50)
+	read(alpha.ID, "codex", "weekly", &codexA, 30)
+	read(alpha.ID, "claude", "weekly", &claudeA, 11) // A's newest weekly
+	read(gamma.ID, "claude", "weekly", nil, 99)      // gamma's, newer than every account's
+	read(beta.ID, "claude", "five_hour", &claudeB, 5)
+	read(beta.ID, "claude", "weekly", &claudeB, 51) // B's newest weekly
+	read(alpha.ID, "codex", "weekly", nil, 77)      // alpha is on a codex account: not its codex weekly
+	read(beta.ID, "codex", "weekly", nil, 66)       // beta is on none: its own
+	read(alpha.ID, "codex", "weekly", &codexA, 31)  // the codex account's newest
+	read(gamma.ID, "claude", "five_hour", nil, 1)
+	got := f.currentWindows(t, map[string]string{alpha.ID: "alpha", beta.ID: "beta", gamma.ID: "gamma"})
+	want := map[string]float64{
+		"alpha/claude/weekly": 11, "alpha/codex/weekly": 31,
+		"beta/claude/weekly": 51, "beta/claude/five_hour": 5, "beta/codex/weekly": 66,
+		"gamma/claude/weekly": 99, "gamma/claude/five_hour": 1,
+	}
+	if len(got) != len(want) {
+		t.Fatalf("current windows = %+v, want %v", got, want)
+	}
+	for k, pct := range want {
+		if w, ok := got[k]; !ok || w.UsedPct != pct {
+			t.Fatalf("%s = %+v, want %v%% (all: %+v)", k, w, pct, got)
+		}
+	}
+}
+
+// CurrentProviderWindows runs on every atc hosts, launch ceiling and role ranking: none of its statements may scan
+// the window history, which keeps 400 days of readings (data-model.md). Checked on SQLite, whose plan does not
+// depend on table statistics; on Postgres the per-group statements have constant anchors for the same reason.
+func TestCurrentProviderWindowsSeekRatherThanScan(t *testing.T) {
+	if storetest.Backend() != "sqlite" {
+		t.Skip("plan shape is checked on SQLite")
+	}
+	type statement struct {
+		query string
+		args  []any
+	}
+	var sent []statement
+	record := false
+	clock := storetest.NewClock(t0)
+	f := &fixture{
+		Store: storetest.New(t, store.WithClock(clock.Now), store.WithQueryHook(func(_ context.Context, q string, args []any) {
+			if record {
+				sent = append(sent, statement{q, args})
+			}
+		})),
+		clock: clock,
+		ctx:   context.Background(),
+	}
+	alpha, beta := f.machine(t, "alpha"), f.machine(t, "beta")
+	account, err := f.CreateSubscription(f.ctx, "claude", "Login")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.AssignSubscription(f.ctx, alpha.ID, "claude", account.ID); err != nil {
+		t.Fatal(err)
+	}
+	for i, r := range []struct {
+		machine string
+		sub     *string
+	}{{alpha.ID, &account.ID}, {beta.ID, nil}} {
+		w := store.ProviderWindow{MachineID: r.machine, SubscriptionID: r.sub, Provider: "claude", WindowName: "weekly",
+			UsedPct: 1, Source: store.SourceStatusline, ObservedAt: f.ms() + int64(i)}
+		if _, err := f.RecordProviderWindow(f.ctx, w); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record = true
+	if _, err := f.CurrentProviderWindows(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	record = false
+	if len(sent) < 3 {
+		t.Fatalf("sent %d statements, want the group list and one per group", len(sent))
+	}
+	// Every step that reads provider_windows seeks one group's readings: the account's or the machine's index by its
+	// group, or the primary key down to the instant. A search by provider and window alone walks a window's history.
+	reads := regexp.MustCompile(`^(SCAN|SEARCH) (pw|r|t|provider_windows)\b`)
+	byInstant := regexp.MustCompile(`USING (COVERING )?INDEX sqlite_autoindex_provider_windows_1 \(provider=\? AND window_name=\? AND observed_at=\?`)
+	byAccount := regexp.MustCompile(`USING (COVERING )?INDEX provider_windows_subscription \(subscription_id=\? AND provider=\?`)
+	byMachine := regexp.MustCompile(`USING (COVERING )?INDEX provider_windows_unattributed \(machine_id=\? AND provider=\?`)
+	for _, s := range sent {
+		plan, err := f.QueryPlan(f.ctx, s.query, s.args...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		group := byAccount
+		if strings.Contains(s.query, "subscription_id IS NULL") {
+			group = byMachine
+		}
+		for _, step := range plan {
+			if reads.MatchString(step) && !byInstant.MatchString(step) && !group.MatchString(step) {
+				t.Fatalf("a statement reads provider_windows beyond one group (%s):\n%s\n%s", step,
+					strings.Join(plan, "\n"), s.query)
+			}
+		}
+	}
+
 }
