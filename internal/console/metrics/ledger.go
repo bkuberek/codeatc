@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -273,13 +274,22 @@ func (m *Module) getPoints(st *store.Store) func(http.ResponseWriter, *http.Requ
 // itemKey names a work item: its project and its issue.
 type itemKey struct{ project, item string }
 
+// reviewsItsIssue is whether a session with no for_lane reviews its own issue rather than attempting it: its role is
+// the project's role marked reviews, or, for a reviewer launched as a plain worker, its launch's worktree branch starts
+// with review/ or its handle ends in -review (metrics.md, "Items and their sessions").
+func reviewsItsIssue(row store.LedgerSession) bool {
+	return row.RoleReviews || strings.HasPrefix(derefStr(row.Branch), "review/") || strings.HasSuffix(row.Handle, "-review")
+}
+
 // buildTasks groups the ledger's sessions into items. A session with a for_lane is a review of the item of the lane
-// it serves (and is dropped when that lane is on no item of the range); any other session with an issue is an attempt
-// at it.
+// it serves (and is dropped when that lane is on no item of the range); a session that reviewsItsIssue is a review of
+// its issue's item (and is dropped when that item has no attempt in the range); any other session with an issue is an
+// attempt at it. Only an attempt's report decides the item's outcome.
 func buildTasks(rows []store.LedgerSession, rates []WindowRateView) []TaskView {
 	sessions := map[string]*LedgerSessionView{}
 	var order []string
 	attemptItem := map[string]itemKey{}
+	reviewItem := map[string]itemKey{}
 	raw := map[string]store.LedgerSession{}
 	for _, row := range rows {
 		v, ok := sessions[row.LaneID]
@@ -293,11 +303,16 @@ func buildTasks(rows []store.LedgerSession, rates []WindowRateView) []TaskView {
 			sessions[row.LaneID] = v
 			order = append(order, row.LaneID)
 			raw[row.LaneID] = row
-			if row.ForLane == nil && row.IssueRef != nil && *row.IssueRef != "" {
-				v.Part = PartAttempt
-				attemptItem[row.LaneID] = itemKey{row.Project, *row.IssueRef}
-			} else {
+			issue := derefStr(row.IssueRef)
+			switch {
+			case row.ForLane != nil || issue == "":
 				v.Part = PartReview
+			case reviewsItsIssue(row):
+				v.Part = PartReview
+				reviewItem[row.LaneID] = itemKey{row.Project, issue}
+			default:
+				v.Part = PartAttempt
+				attemptItem[row.LaneID] = itemKey{row.Project, issue}
 			}
 		}
 		v.InputTokens += row.InputTokens
@@ -336,15 +351,21 @@ func buildTasks(rows []store.LedgerSession, rates []WindowRateView) []TaskView {
 	reports := map[itemKey]store.LedgerSession{}
 	for _, lane := range order {
 		v := sessions[lane]
-		target := lane
-		if v.Part == PartReview {
-			target = derefStr(v.ForLane)
+		var t *TaskView
+		var key itemKey
+		if k, byIssue := reviewItem[lane]; byIssue {
+			t, key = items[k], k
+		} else {
+			target := lane
+			if v.Part == PartReview {
+				target = derefStr(v.ForLane)
+			}
+			t, _ = itemOf(target)
+			key = attemptItem[target]
 		}
-		t, ok := itemOf(target)
-		if !ok {
+		if t == nil {
 			continue
 		}
-		key := attemptItem[target]
 		t.Sessions = append(t.Sessions, *v)
 		if v.Part == PartAttempt {
 			t.Attempts++
@@ -503,8 +524,9 @@ func buildProjects(tasks []TaskView, coordinators []store.CoordinatorSpend, wake
 // WakeClass is the class of a message admitted to a coordinator, by the rules the quiet coordinator will apply
 // (proposal 0011, "The quiet coordinator"), from what a stored message says of itself: the owner's messages wake; a
 // session's notice is digest, its instruction or answer (a request, a report, a verdict) wakes; a notice of the
-// console wakes when it asks for a reply (notice_kind, the idle-worker warning) or carries an owner request, and is
-// "console" otherwise, since no stored field tells its kind until slice E2 records one.
+// console wakes when it asks for a reply (notice_kind acknowledgement, the idle-worker warning) or carries an owner
+// request, and is "console" otherwise (input_waiting asks for no reply), since no stored field tells its kind until
+// slice E2 records one.
 func WakeClass(fromKind, kind, noticeKind string, request bool) string {
 	switch fromKind {
 	case store.FromOwner:
@@ -515,7 +537,7 @@ func WakeClass(fromKind, kind, noticeKind string, request bool) string {
 		}
 		return ClassWake
 	}
-	if noticeKind != "" || request {
+	if noticeKind == store.NoticeAcknowledgement || request {
 		return ClassWake
 	}
 	return ClassConsole

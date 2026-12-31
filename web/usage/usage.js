@@ -90,8 +90,12 @@
     function renderFilters() {
       filters.textContent = '';
       filters.appendChild(select('Range', state.range, RANGES, function (v) { state.range = v; save(); render(); }));
-      filters.appendChild(select('Provider', state.provider, [['', 'All'], ['claude', 'Claude Code'], ['codex', 'Codex']], function (v) { state.provider = v; save(); render(); }));
-      filters.appendChild(select('Machine', state.machine, [['', 'All']].concat(machines.map(function (m) { return [m.name, m.name]; })), function (v) { state.machine = v; save(); render(); }));
+      // The Per task ledger reads every provider and machine (metrics.md, "Spend per task"), so its tab shows only the
+      // filters it applies.
+      if (state.tab !== 'tasks') {
+        filters.appendChild(select('Provider', state.provider, [['', 'All'], ['claude', 'Claude Code'], ['codex', 'Codex']], function (v) { state.provider = v; save(); render(); }));
+        filters.appendChild(select('Machine', state.machine, [['', 'All']].concat(machines.map(function (m) { return [m.name, m.name]; })), function (v) { state.machine = v; save(); render(); }));
+      }
       var project = el('label', 'filter');
       project.appendChild(el('span', null, 'Project'));
       var input = document.createElement('input');

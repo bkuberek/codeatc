@@ -423,7 +423,7 @@ Panels by page:
 | Codex | Turn token usage by model; average turn duration and time to first token; tool calls by tool and result; API request errors per minute |
 | History | From `usage_daily`: daily tokens and estimate by provider, model, and machine since the earliest backfilled day; the daily gap between rollup rows and ccusage rows |
 | Fleet | Machine reachability over time, from `machine.reachable` and `machine.unreachable` events; CLI versions per machine; parse rejects; sessions with warnings |
-| Per task | The ledger of [Spend per task](#spend-per-task): per project, tasks, delivered, spend per task delivered and the coordinator's share, wakes per task delivered, review rounds and same-tier retries; the items with their attempts, reviews, outcome, estimate and window points; each coordinator's wakes by class and sender; and each subscription window's points per dollar. Ranges of 1 hour to 30 days; the 90-day choice reads 30 |
+| Per task | The ledger of [Spend per task](#spend-per-task): per project, tasks, delivered, spend per task delivered and the coordinator's share, wakes per task delivered, review rounds and same-tier retries; the items with their attempts, reviews, outcome, estimate and window points; each coordinator's wakes by class and sender; and each subscription window's points per dollar. Ranges of 1 hour to 30 days; the 90-day choice reads 30. The ledger reads every provider and machine, so this tab shows only the Range and Project filters |
 
 The detail columns hold sums and counts, so the Claude Code and Codex pages show averages, not percentiles.
 
@@ -646,8 +646,13 @@ A ledger read takes `range` or `from` and `to` as the other usage routes do, 7 d
 
 A **work item** is a project's `issue_ref`. Its sessions, from `sessions`:
 
-- **Attempts:** each session of the project with that `issue_ref` that is not a coordinator and serves no other session (no `for_lane` in its launch). A relaunch is a new generation of the same lane, so an attempt is a lane, and a crash relaunched is not a second attempt.
-- **Reviews:** each session whose launch names, as `for_lane`, an attempt of the item ([roles.md](./roles.md#atc_launch-role)). A session with `for_lane` is a review whatever its own `issue_ref`. A review of a lane that is on no item of the range counts nowhere. `review_rounds` counts these sessions: a fix round that the same reviewer reviews again by message is not a second round, since no stored row tells one.
+- **Attempts:** each session of the project with that `issue_ref` that is not a coordinator and is not a review (below). A relaunch is a new generation of the same lane, so an attempt is a lane, and a crash relaunched is not a second attempt. A session that moves to another item with `atc progress --item` carries its whole cost to the new item, since `issue_ref` is one per session.
+- **Reviews:** a session is a review when, in this order:
+  1. its launch names `for_lane` ([roles.md](./roles.md#atc_launch-role)): it reviews the item of that lane, whatever its own `issue_ref`. A review of a lane that is on no item of the range counts nowhere;
+  2. its role is the project's role marked `reviews` ([roles.md](./roles.md#data)), on the project's roles as they are now: it reviews its own `issue_ref`;
+  3. as a fallback for a reviewer launched as a plain `worker`, its launch's worktree branch starts with `review/` or its handle ends in `-review` (`example-bd-1-review`): it reviews its own `issue_ref`. These are names the coordinator chose at launch, not text of the brief.
+
+  A review by `issue_ref` of an item with no attempt in the range counts nowhere, as a stray `for_lane` does. **For a review to count, a coordinator launches it with `for_lane`, or with the role marked `reviews`, and names the item with `--issue`;** a reviewer launched as a plain worker counts only through the fallback's names, and otherwise counts as an attempt. `review_rounds` counts review sessions: a fix round that the same reviewer reviews again by message is not a second round, since no stored row tells one. So `review_rounds` of 0 means no session was classed a review, not that the item was never reviewed.
 - **Counters** of each session are the newest `session_usage` row of each generation, summed (as `GET /v1/usage/sessions` sums them), with the tokens (input, output, cache read, cache creation), the API-equivalent estimate, and the estimate per subscription.
 
 For each item the ledger gives:
@@ -658,7 +663,7 @@ For each item the ledger gives:
 | `tiers` | The tiers of its attempts, in launch order, each once. `sessions.tier` is empty until slice E1 lets a launch name one |
 | `same_tier_retries` | Attempts at a tier an earlier attempt of the item already ran at. Slice E3's `escalates` will tell an escalation from a retry; until then every later attempt at the same tier is a retry, so with every tier empty it is the attempts less one |
 | `escalations` | 0 until slice E3 |
-| `report` | The newest `work_state` an attempt reported with `atc_progress` (by `work_at`), or `null` |
+| `report` | The newest `work_state` an attempt reported with `atc_progress` (by `work_at`), or `null`. A review's report never counts, so a reviewer's later `in_progress` or `blocked` does not take a delivered item back to open or abandoned |
 | `live` | Some session of the item has not ended |
 | `outcome` | `delivered` when `report` is `done` or `in_review`: finished from the worker's side, whether the pull request merged or not, which is the tracker's and not stored. Otherwise `open` while `live`, and `abandoned` when every session ended without such a report |
 | `total_tokens`, `cost_usd` | The sums over its attempts and reviews; `cost_usd` is `null` when no session has an estimate |
@@ -666,7 +671,7 @@ For each item the ledger gives:
 
 ### The coordinator's spend
 
-The coordinator's turns are spent for every item at once, so the ledger does not split them among items by guesswork. Per project, it reports the spend of each coordinator lane inside the range: for each generation, its newest counters before the range's end less its newest counters before the range's start (counters are cumulative, and a coordinator runs for days). A generation whose counters before the range retention already deleted counts from zero. Then, per project:
+The coordinator's turns are spent for every item at once, so the ledger does not split them among items by guesswork. Per project, it reports the spend of each coordinator lane inside the range: for each generation, its newest counters before the range's end less its newest counters before the range's start (counters are cumulative, and a coordinator runs for days). A generation with no counters before the range counts from zero when it started inside the range. When it started before the range (or its start is unknown) and retention already deleted its counters from before the range, its oldest counters inside the range are the baseline instead: the spend between the range's start and that reading is left out, a slight undercount rather than the generation's whole cumulative counter. Then, per project:
 
 | Field | Rule |
 |---|---|
@@ -684,9 +689,9 @@ A message admitted to a coordinator starts a turn on its whole context, so each 
 
 | Class | Messages |
 |---|---|
-| `wake` | The owner's; a session's instruction or answer (a request, a report, a verdict); a notice of the console that asks for a reply (`notice_kind`, as the idle-worker warning) or carries an owner request (`request_id`) |
+| `wake` | The owner's; a session's instruction or answer (a request, a report, a verdict); a notice of the console that asks for a reply (`notice_kind` `acknowledgement`, as the idle-worker warning) or carries an owner request (`request_id`). Any other `notice_kind`, such as `input_waiting`, asks for no reply and is `console` |
 | `digest` | A session's notice |
-| `console` | Every other notice of the console. No stored field tells a launch failure from a queue notice; slice E2 records the class of each notice and splits this row into wake and digest |
+| `console` | Every other notice of the console. No stored field tells a launch failure from a queue notice, so these notices stay classed `console` until slice E2 records the class of each notice and splits this row into wake and digest |
 
 ### Window points per dollar
 

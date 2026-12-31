@@ -136,6 +136,9 @@ VALUES ($1, 'lane:COORD', 'COORD', 1, $1, $2, $3, $4, $5, 'a message', $6, $6, $
 	}
 	// The Per task tab is the active one, among the page's tabs.
 	wait(`[...document.querySelectorAll('.usage-tabs .tab.active')].map(b=>b.textContent).join()==='Per task'`)
+	// The ledger reads every provider and machine, so the tab shows only the filters it applies.
+	filterLabels := `[...document.querySelectorAll('.usage-filters .filter > span')].map(s=>s.textContent).join()`
+	wait(filterLabels + `==='Range,Project'`)
 	shot("desk")
 	if err := chromedp.Do(ctx, chromedp.EmulateViewport(390, 844, chromedp.EmulateMobile)); err != nil {
 		t.Fatal(err)

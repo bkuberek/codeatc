@@ -1,11 +1,14 @@
 package metrics_test
 
 import (
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/metrics"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 // ledgerAnswer is the answer of GET /v1/usage/tasks.
@@ -20,8 +23,8 @@ type ledgerAnswer struct {
 
 // ledgerSession is one session row the ledger test seeds.
 type ledgerSession struct {
-	lane, handle, role, state, issue, forLane, workState string
-	started, ended, workAt                               time.Time
+	lane, handle, role, state, issue, forLane, workState, branch string
+	started, ended, workAt                                       time.Time
 }
 
 func (r *rig) exec(query string, args ...any) {
@@ -45,9 +48,16 @@ func (r *rig) seedLedgerSession(projectID string, s ledgerSession) {
 		}
 		return v
 	}
-	spec := `{}`
+	launch := map[string]any{}
 	if s.forLane != "" {
-		spec = `{"for_lane": "` + s.forLane + `"}`
+		launch["for_lane"] = s.forLane
+	}
+	if s.branch != "" {
+		launch["worktree"] = map[string]string{"branch": s.branch}
+	}
+	spec, err := json.Marshal(launch)
+	if err != nil {
+		r.t.Fatal(err)
 	}
 	endReason := any(nil)
 	if s.state == "ended" {
@@ -58,7 +68,7 @@ func (r *rig) seedLedgerSession(projectID string, s ledgerSession) {
   created_at, updated_at)
 VALUES ($1, $2, $3, $4, $5, 'claude', 'managed', $6, $7, $3, 1, $8, $9::jsonb, $10, $11, $3, $12, $13,
   'claude-opus-5-5', 'high', $3, $3)`,
-		s.lane, s.handle, s.started.UnixMilli(), r.machine.ID, projectID, s.role, s.state, text(s.issue), spec,
+		s.lane, s.handle, s.started.UnixMilli(), r.machine.ID, projectID, s.role, s.state, text(s.issue), string(spec),
 		text(s.workState), millis(s.workAt), millis(s.ended), endReason)
 }
 
@@ -273,5 +283,105 @@ func TestTheLedgerRoutesRefuseALongRangeAndAnUnknownProject(t *testing.T) {
 	r.owner.getJSON(metrics.PathTasks, &empty)
 	if empty.Tasks == nil || empty.Projects == nil || empty.Windows == nil || empty.To-empty.From != 7*24*time.Hour.Milliseconds() {
 		t.Errorf("empty ledger = %+v, want empty lists over 7 days", empty)
+	}
+}
+
+// TestTheLedgerCountsReviewersLaunchedWithoutForLaneAsReviews seeds the reviews this project runs today: a worker
+// launched on the item with no for_lane, named <project>-<item>-review or on a review/ branch, and a session of the
+// role marked reviews. Each is a review round, not an attempt, and its later report leaves the item delivered
+// (metrics.md, "Items and their sessions").
+func TestTheLedgerCountsReviewersLaunchedWithoutForLaneAsReviews(t *testing.T) {
+	r := newRig(t)
+	r.join("alpha")
+	p := r.newProject("example")
+	if _, err := r.st.CreateRole(r.ctx(), p.ID, store.NewRole{
+		Slug: "critic", Name: "critic", Lifecycle: protocol.LifecycleOnDemand, HomeKind: protocol.HomeRepository,
+		HomeID: *p.HomeRepositoryID, Mode: protocol.ModeWorktree, Reviews: true,
+	}, ownerLogin); err != nil {
+		t.Fatal(err)
+	}
+	hour := time.Hour
+	for _, s := range []ledgerSession{
+		{lane: "W", handle: "example-worker-1", role: "worker", state: "ended", issue: "bd-1", workState: "in_review",
+			started: t0.Add(-6 * hour), ended: t0.Add(-5 * hour), workAt: t0.Add(-5 * hour)},
+		// Named as a review, still running, and reporting after the worker: it must not reopen the item.
+		{lane: "RV1", handle: "example-bd-1-review", role: "worker", state: "working", issue: "bd-1", workState: "in_progress",
+			started: t0.Add(-4 * hour), workAt: t0.Add(-3 * hour)},
+		// On a review/ branch, ended blocked: it must not abandon the item.
+		{lane: "RV2", handle: "example-worker-2", role: "worker", state: "ended", issue: "bd-1", workState: "blocked",
+			branch: "review/bd-1", started: t0.Add(-4 * hour), ended: t0.Add(-2 * hour), workAt: t0.Add(-2 * hour)},
+		// The role marked reviews, with no for_lane.
+		{lane: "RV3", handle: "example-critic-1", role: "critic", state: "ended", issue: "bd-1", workState: "done",
+			started: t0.Add(-4 * hour), ended: t0.Add(-hour), workAt: t0.Add(-hour)},
+		// A worker whose names say nothing of review stays an attempt.
+		{lane: "W2", handle: "example-worker-3", role: "worker", state: "ended", issue: "bd-2", branch: "feat/bd-2",
+			started: t0.Add(-4 * hour), ended: t0.Add(-3 * hour)},
+	} {
+		r.seedLedgerSession(p.ID, s)
+	}
+	var got ledgerAnswer
+	r.owner.getJSON(metrics.PathTasks+"?range=1d", &got)
+	tasks := map[string]metrics.TaskView{}
+	for _, task := range got.Tasks {
+		tasks[task.Item] = task
+	}
+	one := tasks["bd-1"]
+	if one.Attempts != 1 || one.Reviews != 3 || one.SameTierRetries != 0 {
+		t.Errorf("bd-1 attempts %d reviews %d retries %d, want 1 attempt and 3 reviews", one.Attempts, one.Reviews, one.SameTierRetries)
+	}
+	if one.Outcome != metrics.OutcomeDelivered || one.Report == nil || *one.Report != "in_review" || !one.Live {
+		t.Errorf("bd-1 outcome %q report %v live %v, want delivered by the worker's in_review while a review runs", one.Outcome, one.Report, one.Live)
+	}
+	parts := map[string]string{}
+	for _, s := range one.Sessions {
+		parts[s.LaneID] = s.Part
+	}
+	if parts["W"] != metrics.PartAttempt || parts["RV1"] != metrics.PartReview || parts["RV2"] != metrics.PartReview || parts["RV3"] != metrics.PartReview {
+		t.Errorf("bd-1 parts = %v", parts)
+	}
+	if two := tasks["bd-2"]; two.Attempts != 1 || two.Reviews != 0 || two.Outcome != metrics.OutcomeAbandoned {
+		t.Errorf("bd-2 = %+v, want one attempt, abandoned", two)
+	}
+	if len(got.Projects) != 1 || got.Projects[0].Delivered != 1 || got.Projects[0].ReviewRounds != 3 || got.Projects[0].Attempts != 2 {
+		t.Errorf("projects = %+v, want 1 delivered, 3 review rounds, 2 attempts", got.Projects)
+	}
+}
+
+// TestTheCoordinatorsSpendAcrossARestartAndRetention reads a coordinator whose first generation started long before
+// the range, with its counters from before the range already deleted by retention, and whose second generation started
+// inside it: the first counts from its oldest counters in the range, the second from zero (metrics.md, "The
+// coordinator's spend").
+func TestTheCoordinatorsSpendAcrossARestartAndRetention(t *testing.T) {
+	r := newRig(t)
+	r.join("alpha")
+	p := r.newProject("example")
+	day := 24 * time.Hour
+	r.seedLedgerSession(p.ID, ledgerSession{lane: "COORD", handle: "example-coordinator-1", role: "coordinator", state: "idle", started: t0.Add(-45 * day)})
+	generation := func(gen int, started time.Time, ended any) {
+		r.exec(`INSERT INTO session_generations (lane_id, generation, start_reason, started_at, ended_at)
+VALUES ('COORD', $1, 'initial', $2, $3)`, gen, started.UnixMilli(), ended)
+	}
+	usage := func(gen int, at time.Time, tokens int64, cost float64) {
+		r.exec(`INSERT INTO session_usage (lane_id, generation, taken_at, provider, machine_id, project_id, model,
+  input_tokens, cost_usd, source) VALUES ('COORD', $1, $2, 'claude', $3, $4, 'claude-opus-5-5', $5, $6, 'transcript')`,
+			gen, at.UnixMilli(), r.machine.ID, p.ID, tokens, cost)
+	}
+	generation(1, t0.Add(-45*day), t0.Add(-day).UnixMilli())
+	// Generation 1's counters before the 7-day range are gone; its oldest in the range (100) is the baseline.
+	usage(1, t0.Add(-7*day+time.Hour), 100000, 100)
+	usage(1, t0.Add(-2*day), 130000, 130)
+	usage(1, t0.Add(-day), 140000, 140)
+	// Generation 2 started inside the range: it counts from zero.
+	generation(2, t0.Add(-day), nil)
+	usage(2, t0.Add(-12*time.Hour), 5000, 5)
+
+	var got ledgerAnswer
+	r.owner.getJSON(metrics.PathTasks+"?range=7d", &got)
+	if len(got.Projects) != 1 || len(got.Projects[0].Coordinators) != 1 {
+		t.Fatalf("projects = %+v", got.Projects)
+	}
+	c := got.Projects[0].Coordinators[0]
+	if c.CostUSD == nil || *c.CostUSD != 45 || c.TotalTokens != 45000 {
+		t.Errorf("coordinator spend = %v, %d tokens, want 45 and 45000: 140 - 100 from generation 1 and 5 from generation 2", c.CostUSD, c.TotalTokens)
 	}
 }

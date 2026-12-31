@@ -15,7 +15,9 @@ type LedgerFilter struct {
 
 // LedgerSession is a session on a work item, or one that served one (a reviewer's for_lane), with its counters summed
 // over its generations for one subscription. A session whose usage spans several subscriptions comes once per
-// subscription; one with no usage comes once, with no subscription and zero counters.
+// subscription; one with no usage comes once, with no subscription and zero counters. RoleReviews is whether its role
+// is the project's role marked reviews, and Branch its launch's worktree branch: the ledger reads both to tell a review
+// from an attempt.
 type LedgerSession struct {
 	LaneID              string   `db:"lane_id"`
 	Handle              string   `db:"handle"`
@@ -30,6 +32,8 @@ type LedgerSession struct {
 	Tier                string   `db:"tier"`
 	IssueRef            *string  `db:"issue_ref"`
 	ForLane             *string  `db:"for_lane"`
+	RoleReviews         bool     `db:"role_reviews"`
+	Branch              *string  `db:"branch"`
 	WorkState           *string  `db:"work_state"`
 	WorkAt              *int64   `db:"work_at"`
 	StartedAt           *int64   `db:"started_at"`
@@ -73,7 +77,9 @@ totals AS (
     sum(cost_usd)::float8 AS cost_usd
   FROM latest GROUP BY lane_id, subscription_id)
 SELECT s.lane_id, s.handle, s.project_id, coalesce(p.slug, '') AS project, s.provider, s.kind, s.role, s.state, s.model,
-  s.effort, s.tier, s.issue_ref, nullif(s.launch_spec ->> 'for_lane', '') AS for_lane, s.work_state, s.work_at,
+  s.effort, s.tier, s.issue_ref, nullif(s.launch_spec ->> 'for_lane', '') AS for_lane,
+  EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = s.project_id AND r.slug = s.role AND r.reviews) AS role_reviews,
+  nullif(s.launch_spec -> 'worktree' ->> 'branch', '') AS branch, s.work_state, s.work_at,
   s.started_at, s.created_at, s.ended_at, t.subscription_id,
   coalesce(t.input_tokens, 0) AS input_tokens, coalesce(t.output_tokens, 0) AS output_tokens,
   coalesce(t.cache_read_tokens, 0) AS cache_read_tokens, coalesce(t.cache_creation_tokens, 0) AS cache_creation_tokens,
@@ -105,13 +111,24 @@ type CoordinatorSpend struct {
 
 // CoordinatorSpendInRange returns each coordinator lane of a project that overlaps the range with what it used in it.
 // Counters are cumulative per generation, so a coordinator that ran for days counts only the range's part. A
-// generation's counters before the range that retention already deleted count as zero.
+// generation with no counters before the range counts from zero when it started inside the range; one that started
+// before it (or whose start is unknown), whose counters from before the range retention already deleted, counts from
+// its oldest counters inside the range, a slight undercount rather than its whole cumulative counter.
 func (q *Queries) CoordinatorSpendInRange(ctx context.Context, f LedgerFilter) ([]CoordinatorSpend, error) {
 	scope, args := ledgerScope(f, "s")
 	return queryAll[CoordinatorSpend](ctx, q.db, `
 WITH cl AS (SELECT s.lane_id FROM sessions s WHERE `+scope+` AND s.role = 'coordinator'),
 `+q.latestSnapshots("upto", "WHERE lane_id IN (SELECT lane_id FROM cl) AND taken_at < $2", false)+`,
 `+q.latestSnapshots("before", "WHERE lane_id IN (SELECT lane_id FROM cl) AND taken_at < $1", false)+`,
+`+q.oldestSnapshots("earliest", "WHERE lane_id IN (SELECT lane_id FROM cl) AND taken_at >= $1 AND taken_at < $2")+`,
+base AS (
+  SELECT lane_id, generation, input_tokens, output_tokens, cache_read_tokens, cache_creation_tokens, cost_usd FROM before
+  UNION ALL
+  SELECT f.lane_id, f.generation, f.input_tokens, f.output_tokens, f.cache_read_tokens, f.cache_creation_tokens, f.cost_usd
+  FROM earliest f
+  LEFT JOIN session_generations g ON g.lane_id = f.lane_id AND g.generation = f.generation
+  WHERE (g.started_at IS NULL OR g.started_at < $1)
+    AND NOT EXISTS (SELECT 1 FROM before b WHERE b.lane_id = f.lane_id AND b.generation = f.generation)),
 delta AS (
   SELECT u.lane_id,
     sum(u.input_tokens - coalesce(b.input_tokens, 0))::bigint AS input_tokens,
@@ -119,7 +136,7 @@ delta AS (
     sum(u.cache_read_tokens - coalesce(b.cache_read_tokens, 0))::bigint AS cache_read_tokens,
     sum(u.cache_creation_tokens - coalesce(b.cache_creation_tokens, 0))::bigint AS cache_creation_tokens,
     sum(u.cost_usd - coalesce(b.cost_usd, 0))::float8 AS cost_usd
-  FROM upto u LEFT JOIN before b ON b.lane_id = u.lane_id AND b.generation = u.generation
+  FROM upto u LEFT JOIN base b ON b.lane_id = u.lane_id AND b.generation = u.generation
   GROUP BY u.lane_id)
 SELECT s.lane_id, s.handle, s.project_id, coalesce(p.slug, '') AS project, s.provider, s.model, s.effort, s.state,
   coalesce(d.input_tokens, 0) AS input_tokens, coalesce(d.output_tokens, 0) AS output_tokens,
@@ -130,6 +147,20 @@ JOIN cl ON cl.lane_id = s.lane_id
 LEFT JOIN projects p ON p.id = s.project_id
 LEFT JOIN delta d ON d.lane_id = s.lane_id
 ORDER BY s.created_at, s.lane_id`, args...)
+}
+
+// oldestSnapshots is latestSnapshots' counterpart: a CTE of the oldest session_usage row of each lane and generation
+// that where selects.
+func (q *Queries) oldestSnapshots(name, where string) string {
+	if q.dialect.name != "sqlite" {
+		return name + ` AS (
+  SELECT DISTINCT ON (lane_id, generation) * FROM session_usage ` + where + ` ORDER BY lane_id, generation, taken_at)`
+	}
+	return name + ` AS (
+  SELECT * FROM (
+    SELECT su.*, row_number() OVER (PARTITION BY lane_id, generation ORDER BY taken_at) AS rn
+    FROM session_usage su ` + where + `
+  ) x WHERE rn = 1)`
 }
 
 // CoordinatorWake is a count of messages admitted to one coordinator lane in a range, from one sender, of one kind
