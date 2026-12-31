@@ -187,7 +187,7 @@ func New(opts Options) *Collector {
 	}
 	c := &Collector{
 		opts: opts, prices: opts.Prices, now: opts.Now,
-		subscriptions: newSubscriptionDetector(), series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
+		subscriptions: newSubscriptionDetector(opts.Now()), series: newSeriesTracker(), open: map[int64]map[bucketKey]*bucket{}, working: map[int64]map[string]bool{},
 	}
 	c.projects = NewProjectResolver(c.registry, opts.Home, opts.Now)
 	// The machine's root as the daemon's host keeps it from desired state, "" for none; a host that keeps no root has
