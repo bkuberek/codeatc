@@ -99,7 +99,7 @@ Directed links use `sourceToTarget` for OUTWARD and `targetToSource` for INWARD.
 A `depends on` link contributes each unresolved target as a blocker, even outside
 the fetched project or page; a resolved target never blocks. A `subtask of` link
 supplies the parent. Inverse and unrelated links never block. Missing resolution
-information is conservatively unresolved. Ready means `todo` with no open blockers.
+information is conservatively unresolved. An open `depends on` target whose ID the reader cannot use (an underscore or a short name over ten characters) is listed in `unresolved`, never skipped, and the item is not ready. Ready means `todo` with no open blockers and nothing `unresolved`.
 List results omit descriptions; detail bodies and all metadata obey work item limits.
 
 The `tracker_youtrack.tmpl` brief tells the coordinator to find unresolved issues
