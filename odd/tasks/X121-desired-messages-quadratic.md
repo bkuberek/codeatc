@@ -43,3 +43,5 @@ Desired-state read of 4,000 messages (this machine; "timeout" is the 15 s reques
 | Postgres 16, no `-race` | 893 ms | 35 ms |
 
 Under `-race` the old query already times out at 2,000 messages on both backends (1,500: Postgres times out, SQLite 11.5 s), so 4,000 is at least twice the smallest failing size on each. Without `-race` the old query passes at 4,000, which is why only the `-race` rows count for CI.
+
+Stress gate for the load test (20 runs in a row, `-race`, two CPUs beside two busy loops): 75 s on SQLite and 89 s on Postgres 16, so about 4 s a run (the original CreateMessage setup took 1,946 s for 20 runs). `go test -race` of `internal/store` and `internal/console/...` passes on both backends.
