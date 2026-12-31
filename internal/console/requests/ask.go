@@ -42,8 +42,10 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return err
 	}
-	if err := m.limit(ctx, asker); err != nil {
+	if refusal, err := m.limit(ctx, m.st.Queries, asker); err != nil {
 		return err
+	} else if refusal != nil {
+		return m.refuseLimit(ctx, asker, refusal)
 	}
 	if err := m.checkFiles(ctx, asker, req.Attachments); err != nil {
 		return err
@@ -52,32 +54,46 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 	if err != nil {
 		return err
 	}
-	route, err := m.route(ctx, asker)
-	if err != nil {
-		return err
-	}
 	expiresAt := m.now().Add(ask.Expiry()).UnixMilli()
-	body := protocol.RequestBody(protocol.RequestText{
-		ID: ask.ID, Kind: ask.Kind, ExpiresAt: expiresAt, Question: ask.Question, Options: ask.Options, Detail: ask.Detail,
-		ForCoordinator: route.coordinator != nil,
-	})
-	if len(body) > protocol.MaxMessageBody {
-		return protocol.NewError(protocol.CodeTooLarge,
-			"the request's message is %d bytes after credentials are taken out, and at most %d fit: shorten the detail", len(body), protocol.MaxMessageBody)
-	}
-	n := store.NewRequest{
-		ID: ask.ID, AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation, Kind: ask.Kind, Item: ask.Item, Question: ask.Question,
-		Options: ask.Options, Detail: ask.Detail, ExpiresAt: expiresAt, Attachments: ask.Attachments, Redacted: redacted,
-	}
-	if asker.ProjectID != nil {
-		n.ProjectID = *asker.ProjectID
-	}
-	if c := route.coordinator; c != nil {
-		n.CoordinatorLaneID, n.CoordinatorGeneration, n.CoordinatorAddress = c.LaneID, c.Generation, route.address
-	}
+	// The caller and the limit are read again, and the route decided, in the transaction that stores the request,
+	// which every write of the store serializes: an end or a /clear of the asker or of its coordinator, or another
+	// ask of the lane, committed after the checks above is seen here, and one after this transaction sees the request
+	// (owner-requests.md, "Checks").
 	var created store.CreatedRequest
+	var limitRefusal *protocol.Error
 	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
-		var err error
+		limitRefusal = nil
+		asker, err := callerIn(ctx, tx.Queries, machine, req.From, protocol.OwnerAsksNone())
+		if err != nil {
+			return err
+		}
+		if limitRefusal, err = m.limit(ctx, tx.Queries, asker); err != nil {
+			return err
+		} else if limitRefusal != nil {
+			return limitRefusal
+		}
+		route, err := m.route(ctx, tx.Queries, asker)
+		if err != nil {
+			return err
+		}
+		body := protocol.RequestBody(protocol.RequestText{
+			ID: ask.ID, Kind: ask.Kind, ExpiresAt: expiresAt, Question: ask.Question, Options: ask.Options, Detail: ask.Detail,
+			ForCoordinator: route.coordinator != nil,
+		})
+		if len(body) > protocol.MaxMessageBody {
+			return protocol.NewError(protocol.CodeTooLarge,
+				"the request's message is %d bytes after credentials are taken out, and at most %d fit: shorten the detail", len(body), protocol.MaxMessageBody)
+		}
+		n := store.NewRequest{
+			ID: ask.ID, AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation, Kind: ask.Kind, Item: ask.Item, Question: ask.Question,
+			Options: ask.Options, Detail: ask.Detail, ExpiresAt: expiresAt, Attachments: ask.Attachments, Redacted: redacted,
+		}
+		if asker.ProjectID != nil {
+			n.ProjectID = *asker.ProjectID
+		}
+		if c := route.coordinator; c != nil {
+			n.CoordinatorLaneID, n.CoordinatorGeneration, n.CoordinatorAddress = c.LaneID, c.Generation, route.address
+		}
 		if created, err = tx.CreateRequest(ctx, n); err != nil {
 			return err
 		}
@@ -86,6 +102,10 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 		}
 		return nil
 	})
+	if limitRefusal != nil {
+		// The owner's notice is written after the rollback, as the messaging guards write theirs.
+		return m.refuseLimit(ctx, asker, limitRefusal)
+	}
 	if errors.Is(err, store.ErrInvalid) {
 		return protocol.Invalid("%s", strings.TrimPrefix(err.Error(), store.ErrInvalid.Error()+": "))
 	}
@@ -117,13 +137,13 @@ func (m *Module) answerAsk(ctx context.Context, w http.ResponseWriter, status in
 	return nil
 }
 
-// limit applies the limits of one asking lane: 3 open requests and 10 an hour, counted in one read. The first
-// refusal of a lane in an hour puts a notice in the owner's inbox.
-func (m *Module) limit(ctx context.Context, asker store.Session) error {
+// limit applies the limits of one asking lane, read through q: 3 open requests and 10 an hour, counted in one read.
+// It returns the refusal, if any, which refuseLimit answers.
+func (m *Module) limit(ctx context.Context, q *store.Queries, asker store.Session) (*protocol.Error, error) {
 	now := m.now()
-	counts, err := m.st.CountAskerRequests(ctx, asker.LaneID, now.Add(-requestWindow).UnixMilli())
+	counts, err := q.CountAskerRequests(ctx, asker.LaneID, now.Add(-requestWindow).UnixMilli())
 	if err != nil {
-		return err
+		return nil, err
 	}
 	var refusal *protocol.Error
 	switch {
@@ -138,8 +158,14 @@ func (m *Module) limit(ctx context.Context, asker store.Session) error {
 		refusal = protocol.NewError(protocol.CodeLimitReached,
 			"you asked %d requests in the last hour, and the limit is %d: wait", counts.LastHour, maxRequestsPerHour).WaitFor(wait)
 	default:
-		return nil
+		return nil, nil
 	}
+	return refusal, nil
+}
+
+// refuseLimit answers a refusal of limit. The first refusal of a lane in an hour puts a notice in the owner's inbox,
+// in a transaction of its own: never inside the ask's.
+func (m *Module) refuseLimit(ctx context.Context, asker store.Session, refusal *protocol.Error) error {
 	if m.noticeDue("limit|" + asker.LaneID) {
 		m.notifyOwner(ctx, asker.LaneID, fmt.Sprintf("Session %s (lane:%s) reached its limit of owner requests: %s.",
 			askerName(asker), asker.LaneID, refusal.Detail.Message))
@@ -226,21 +252,22 @@ type route struct {
 
 // route decides where an ask goes (owner-requests.md, "Who asks, and where it goes"): to the project's live
 // coordinator for a worker a coordinator launched and for a session of a project role, when that coordinator can
-// receive a message; to the owner for everyone else.
-func (m *Module) route(ctx context.Context, asker store.Session) (route, error) {
+// receive a message; to the owner for everyone else. It reads through q: the ask's transaction, so the coordinator and
+// its generation are the ones that transaction's end, /clear or escalation would see.
+func (m *Module) route(ctx context.Context, q *store.Queries, asker store.Session) (route, error) {
 	// A role's session asks its project's coordinator too, whoever launched it (roles.md, "Who may do what").
 	roleSession := !protocol.BuiltinRole(asker.Role)
 	if asker.ProjectID == nil || !roleSession && (asker.Role != store.RoleWorker || asker.CoordinatorLaneID == nil) {
 		return route{}, nil
 	}
-	project, err := m.st.GetProject(ctx, *asker.ProjectID)
+	project, err := q.GetProject(ctx, *asker.ProjectID)
 	if errors.Is(err, store.ErrNotFound) {
 		return route{}, nil
 	}
 	if err != nil {
 		return route{}, err
 	}
-	d, err := messaging.LoadDirectory(ctx, m.st.Queries)
+	d, err := messaging.LoadDirectory(ctx, q)
 	if err != nil {
 		return route{}, err
 	}
