@@ -268,12 +268,13 @@
   function panel(project) {
     var U = root.LabUtil, h = U.h, UI = root.LabUI, API = root.LabAPI;
     var p = project;
-    var shown = false, hiddenAt = 0, loaded = false, seq = 0;
+    var shown = false, hiddenAt = 0, loaded = false, seq = 0, fileSeq = 0;
     var machines = [], roots = [];
     var loc = { machine: '', root: '', worktree: '', path: '' };
     var file = '';               // the open file, relative to the root
     var want = null;             // a place asked for before the machines were read
-    var entries = [], more = 0, filter = '';
+    var entries = [], more = 0, filter = '';   // the whole listing of the directory, and what it left out
+    var found = null;            // the answer to the name filter, asked of atcd when the listing had more
 
     var machineSel = h('select', { 'aria-label': 'Machine', onchange: function () { go({ machine: machineSel.value, root: '', worktree: '', path: '' }); } });
     var rootSel = h('select', { 'aria-label': 'Root', onchange: function () {
@@ -285,6 +286,7 @@
     var crumbs = h('nav', { class: 'browse-crumbs', 'aria-label': 'Path' });
     var filterBox = h('input', { type: 'search', class: 'browse-filter', placeholder: 'Filter by name', 'aria-label': 'Filter by name', oninput: function () {
       filter = filterBox.value.trim();
+      found = null;
       if (more && filter) list(filter); else drawList();
     } });
     var listBox = h('div', { class: 'browse-list', role: 'list' });
@@ -429,12 +431,12 @@
 
     function list(prefix, onError, then) {
       var my = ++seq;
-      if (!prefix) { filter = ''; filterBox.value = ''; }
+      if (!prefix) { filter = ''; filterBox.value = ''; found = null; fileSeq++; }
       drawCrumbs();
       if (!prefix) { U.clear(listBox); listBox.appendChild(UI.loading()); }
       API.filesList(p.id, { machine: loc.machine, root: loc.root, worktree: loc.worktree, path: loc.path }, prefix).then(function (r) {
         if (my !== seq) return;
-        entries = r.entries || []; more = r.more || 0;
+        if (prefix) { if (prefix !== filter) return; found = r.entries || []; } else { entries = r.entries || []; more = r.more || 0; }
         drawList();
         if (!file && !then) { showDirectory(); keep(); }
         if (then) then();
@@ -466,7 +468,8 @@
       U.clear(listBox);
       if (loc.path) listBox.appendChild(row({ name: '..', kind: 'dir' }, parentOf(loc.path)));
       var lower = filter.toLowerCase();
-      var shownEntries = entries.filter(function (e) { return !lower || e.name.toLowerCase().indexOf(lower) === 0; });
+      var source = found || entries;
+      var shownEntries = source.filter(function (e) { return !lower || e.name.toLowerCase().indexOf(lower) === 0; });
       shownEntries.forEach(function (e) { listBox.appendChild(row(e, (loc.path ? loc.path + '/' : '') + e.name)); });
       if (!shownEntries.length) listBox.appendChild(h('p', { class: 'note', text: filter ? 'No name starts with “' + filter + '”.' : 'This directory is empty.' }));
       if (more && !filter) listBox.appendChild(h('p', { class: 'note', text: more + ' more entries: filter by name to find one.' }));
@@ -534,14 +537,14 @@
       }
       download();
       body.appendChild(UI.loading());
-      var my = ++seq;
+      var my = ++fileSeq;
       root.fetch(rawURL, { credentials: 'same-origin' }).then(function (res) {
         if (!res.ok) return res.json().then(function (j) { throw new API.ApiError(res.status, (j.error || {}).code, (j.error || {}).message || 'HTTP ' + res.status); }, function () { throw new Error('HTTP ' + res.status); });
         var kind = shownAs(res.headers.get('Content-Type'));
         if (kind === 'binary' || kind === 'image') { res.body && res.body.cancel && res.body.cancel(); return { kind: kind }; }
         return root.LabFiles.readText(res, MAX_TEXT + 1).then(function (r) { r.kind = kind; return r; });
       }).then(function (r) {
-        if (my !== seq) return;
+        if (my !== fileSeq) return;
         U.clear(body);
         if (r.kind === 'binary' || r.kind === 'image') { body.appendChild(h('p', { class: 'note', text: 'This file is not text: download it to look at it.' })); return; }
         var cut = r.partial || r.text.length > MAX_TEXT;
@@ -551,7 +554,7 @@
         if (r.kind === 'markdown' && !cut) { markdownView(body, actions, text, parentOf(path)); return; }
         body.appendChild(linesNode(text));
       }, function (err) {
-        if (my !== seq) return;
+        if (my !== fileSeq) return;
         U.clear(body);
         body.appendChild(UI.errorBox(err));
       });
@@ -616,7 +619,7 @@
         else if (want) { var w = want; want = null; openAt(w); }
       },
       hide: function () { shown = false; },
-      stop: function () { shown = false; seq++; root.document.removeEventListener('visibilitychange', onVisible); },
+      stop: function () { shown = false; seq++; fileSeq++; root.document.removeEventListener('visibilitychange', onVisible); },
       update: function (next) { p = next; },
       // open goes to a place from the location's query ({machine, root, worktree, path}).
       open: function (q) {
