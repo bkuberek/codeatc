@@ -539,7 +539,7 @@ Changes a release makes to what the owner sees, with no step to take unless the 
 | `quarantine (sqlite)`, `quarantine (postgres)` | Only quarantined tests; non-required, outside `tests` |
 | `setup-local` | `scripts/ci-setup-local.sh` ([Tests](#tests)) |
 | `hygiene` | `make hygiene` ([Hygiene check](#hygiene-check)) |
-| `lint` | golangci-lint, and `scripts/test-packages.sh check` |
+| `lint` | golangci-lint, and `scripts/test-packages.sh check`. Its `forbidigo` rule refuses `time.Sleep` in test files: a test waits on a condition, through `internal/testwait.Until` (the one helper that pauses between checks), a channel, an injected clock or `testing/synctest`. `.golangci.yml` lists the test files that still sleep, to be emptied, and a file in a `testing/synctest` bubble, where a sleep advances the fake clock |
 
 `scripts/test-packages.sh` puts each package of the module in one group. The system packages are listed in the script; every other package is a unit package. A package whose test binary links `internal/store/storetest` runs on the database `ATC_TEST_DATABASE_URL` names, so it runs in the `sqlite` job of its group and again in the `postgres` one, against a `postgres:16-alpine` service container ([data-model.md](./data-model.md#tests)). Every other package runs once, in the `no database` job. `scripts/test-packages.sh check` lists every package with its group and fails when one is in none or a listed system package does not exist, so a new package is always tested. `make test-group GROUP=<unit|system> DATABASE=<db|none>` and `make test-browser BROWSER_SHARD=<1|2>` run one job's tests locally; `make test-browser` runs both shards together; `make test` still runs the whole suite.
 
