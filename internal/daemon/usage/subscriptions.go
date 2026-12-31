@@ -483,7 +483,7 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	for i := range codexReadings {
 		codexReadings[i].Window.SubscriptionKey = codex.SubscriptionKey
 	}
-	c.emitWindows(ctx, c.limits.due(codexReadings, c.now()))
+	c.emitWindows(ctx, codexReadings)
 }
 
 // codexAnswers is what detection's stdio app-server session answered.
