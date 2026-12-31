@@ -1268,6 +1268,8 @@
         API.eventsFor('project', id).catch(function () { return []; }),
         API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
       ]).then(function (r) {
+        // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").
+        if (gone) return;
         var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
         // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.
         var restore = UI.captureState(host);
@@ -1325,14 +1327,16 @@
         ], events.slice(-20).reverse(), { empty: 'No events.' })));
         restore();
       }, function (e) {
+        if (gone) return;
         U.clear(body); U.clear(head);
         head.appendChild(h('h1', { text: 'Project' }));
         body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
       });
     }
+    var gone = false;
     load();
     var stop = Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
-    return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
+    return function () { gone = true; stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
   }
 
   // workView is a project's Work page (work.md, "The Work view"): its tracker as a list, columns or a radar, at the

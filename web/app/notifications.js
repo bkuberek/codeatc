@@ -120,19 +120,28 @@
     return link;
   }
 
-  // Acknowledge only after insertion, foreground visibility, and actual viewport intersection.
-  var acknowledged = new Set();
+  // Acknowledge only after insertion, foreground visibility, and actual viewport intersection. One watch per card: a
+  // redraw replaces the card's watch, and a watch whose card has left the page is released (console-api.md, "Leaving a page").
+  var acknowledged = new Set(), watching = new Map();
   function observeAttention(node, kind, id) {
-    if (!root.IntersectionObserver || acknowledged.has(kind + '/' + id)) return;
-    var key = kind + '/' + id, target = node.querySelector('header') || node;
+    var key = kind + '/' + id;
+    if (watching.has(key)) watching.get(key)();
+    if (!root.IntersectionObserver || acknowledged.has(key)) return;
+    var target = node.querySelector('header') || node;
     var observer = new root.IntersectionObserver(function (entries) { entries.forEach(function (entry) { if (entry.isIntersecting) seen(); }); }, { threshold: 0.5 });
+    function release() {
+      observer.disconnect(); root.document.removeEventListener('visibilitychange', seen);
+      if (watching.get(key) === release) watching.delete(key);
+    }
     function seen() {
-      if (root.document.visibilityState !== 'visible' || !target.isConnected) return;
+      if (!target.isConnected) { release(); return; }
+      if (root.document.visibilityState !== 'visible') return;
       var rect = target.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= root.innerHeight) return;
-      observer.disconnect(); root.document.removeEventListener('visibilitychange', seen);
+      release();
       call('POST', '/attention/' + kind + '/' + encodeURIComponent(id), {}).then(function () { if (acknowledged.size > 1000) acknowledged.clear(); acknowledged.add(key); }).catch(function () {});
     }
+    watching.set(key, release);
     root.document.addEventListener('visibilitychange', seen); observer.observe(target);
   }
   root.LabNotifications = { render: render, summary: summary, ruleSummary: ruleSummary, stopDevice: stopDevice, observeAttention: observeAttention };
