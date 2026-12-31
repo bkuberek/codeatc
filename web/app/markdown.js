@@ -54,6 +54,12 @@
   // neighbours ([plan](../plan.md)) may open in the view. fileLinks enables path candidates for the file drawer.
   var relativeLinks = false;
   var fileLinks = false;
+  // parseWork is parse's opts.scanStep while parse runs: a test hook that counts the parser's loop iterations, so a test
+  // bounds its work by the input's size rather than by elapsed time.
+  var parseWork = null;
+
+  // step counts one iteration: of linkText's hook when one is given, else of parse's.
+  function step(work) { if (work) work(); else if (parseWork) parseWork(); }
 
   function fileTarget(dest) {
     var path = dest.split('#')[0];
@@ -79,18 +85,19 @@
     var key = delim.length;
     if (memo[key] !== undefined && from >= memo[key]) return -1;
     for (var j = from; j < s.length; j++) {
+      step();
       var c = s.charAt(j);
       if (c === '\\') { j++; continue; }
       if (c === '`') {
         var run = 1;
-        while (s.charAt(j + run) === '`') run++;
+        while (s.charAt(j + run) === '`') { step(); run++; }
         var end = findBackticks(s, j + run, run);
         if (end >= 0) j = end + run - 1; else j += run - 1;
         continue;
       }
       if (c !== '*') continue;
       var n = 1;
-      while (s.charAt(j + n) === '*') n++;
+      while (s.charAt(j + n) === '*') { step(); n++; }
       if (n === delim.length && j > from && !isSpace(s.charAt(j - 1))) return j;
       j += n - 1;
     }
@@ -101,7 +108,7 @@
   // findBackticks finds the next run of exactly n backticks at or after from.
   function findBackticks(s, from, n, work) {
     for (var j = from; j < s.length; j++) {
-      if (work) work();
+      step(work);
       if (s.charAt(j) !== '`') continue;
       var run = 1;
       while (s.charAt(j + run) === '`') run++;
@@ -116,7 +123,7 @@
     var j = i + 1, level = 1;
     var limit = Math.min(s.length, i + MAX_LINK_TEXT + 2);
     for (; j < limit; j++) {
-      if (work) work();
+      step(work);
       var c = s.charAt(j);
       if (c === '\\') { j++; continue; }
       if (c === '[') level++;
@@ -127,7 +134,7 @@
     var k = j + 2, parens = 1;
     var stop = Math.min(s.length, k + MAX_LINK_URL + 64);
     for (; k < stop; k++) {
-      if (work) work();
+      step(work);
       var d = s.charAt(k);
       if (d === '\\') { k++; continue; }
       if (d === '(') parens++;
@@ -180,6 +187,7 @@
     function flush() { if (buf) { out.push(text(buf)); buf = ''; } }
     var i = 0;
     while (i < s.length) {
+      step();
       var c = s.charAt(i);
       if (c === '\\' && i + 1 < s.length) {
         var nx = s.charAt(i + 1);
@@ -189,7 +197,7 @@
       if (c === '\n') { flush(); out.push(node('br')); i++; continue; }
       if (c === '`') {
         var run = 1;
-        while (s.charAt(i + run) === '`') run++;
+        while (s.charAt(i + run) === '`') { step(); run++; }
         var end = findBackticks(s, i + run, run);
         if (end >= 0) {
           var code = s.slice(i + run, end).replace(/\n/g, ' ');
@@ -202,7 +210,7 @@
       }
       if (c === '*') {
         var n = 1;
-        while (s.charAt(i + n) === '*') n++;
+        while (s.charAt(i + n) === '*') { step(); n++; }
         var used = 0;
         if (!isSpace(s.charAt(i + n))) {
           for (var k = Math.min(n, 3); k >= 1 && !used; k--) {
@@ -272,12 +280,12 @@
     var out = [], buf = '', i = 0;
     function flush() { if (buf) { out.push(text(buf)); buf = ''; } }
     while (i < s.length) {
-      if (work) work();
+      step(work);
       var c = s.charAt(i);
       if (c === '\\' && i + 1 < s.length && PUNCT.test(s.charAt(i + 1)) && /[\[`<]/.test(s.charAt(i + 1))) { buf += s.charAt(i + 1); i += 2; continue; }
       if (c === '`') {
         var run = 1;
-        while (s.charAt(i + run) === '`') { if (work) work(); run++; }
+        while (s.charAt(i + run) === '`') { step(work); run++; }
         var end = findBackticks(s, i + run, run, work);
         if (end < 0) { buf += s.slice(i, i + run); i += run; continue; }
         var inner = s.slice(i + run, end), shown = s.slice(i, end + run);
@@ -388,6 +396,7 @@
   function parseBlocks(lines, depth) {
     var out = [], i = 0;
     while (i < lines.length) {
+      step();
       var line = lines[i];
       if (isBlank(line)) { i++; continue; }
       if (depth >= MAX_DEPTH) {
@@ -400,6 +409,7 @@
         var mark = f[1].charAt(0), len = f[1].length, body = [];
         i++;
         while (i < lines.length) {
+          step();
           var close = /^ {0,3}(`{3,}|~{3,})\s*$/.exec(lines[i]);
           if (close && close[1].charAt(0) === mark && close[1].length >= len) { i++; break; }
           body.push(lines[i]);
@@ -426,6 +436,7 @@
       if (QUOTE.test(line)) {
         var inner = [];
         while (i < lines.length && !isBlank(lines[i])) {
+          step();
           if (QUOTE.test(lines[i])) inner.push(lines[i].replace(/^ {0,3}> ?/, ''));
           else if (startsBlock(lines[i])) break;
           else inner.push(lines[i]); // a lazy continuation of the quoted paragraph
@@ -442,7 +453,7 @@
         continue;
       }
       var para = [];
-      while (i < lines.length && !isBlank(lines[i]) && (!para.length || (!startsBlock(lines[i]) && !tableAt(lines, i)))) { para.push(lines[i]); i++; }
+      while (i < lines.length && !isBlank(lines[i]) && (!para.length || (!startsBlock(lines[i]) && !tableAt(lines, i)))) { step(); para.push(lines[i]); i++; }
       out.push(paragraph(para, depth));
     }
     return out;
@@ -461,6 +472,7 @@
     var items = [], i = start, tasks = 0;
     var startNo = ordered ? parseInt(first[2], 10) : 1;
     while (i < lines.length) {
+      step();
       var line = lines[i].replace(/\t/g, '    ');
       var m = ITEM.exec(line);
       if (!m || !m[4] || m[1].length !== base || /^\d/.test(m[2]) !== ordered) break;
@@ -470,11 +482,12 @@
       var body = [task ? task[2] : m[4]];
       i++;
       while (i < lines.length) {
+        step();
         var next = lines[i].replace(/\t/g, '    ');
         if (isBlank(next)) {
           // a blank line stays in the item when what follows is indented under it
           var j = i;
-          while (j < lines.length && isBlank(lines[j])) j++;
+          while (j < lines.length && isBlank(lines[j])) { step(); j++; }
           if (j < lines.length && indentOf(lines[j]) > base) { for (; i < j; i++) body.push(''); continue; }
           break;
         }
@@ -507,7 +520,8 @@
     var s = String(src === undefined || src === null ? '' : src).replace(/\r\n?/g, '\n').replace(/\u0000/g, '');
     relativeLinks = !!(opts && opts.relative);
     fileLinks = !!(opts && opts.file);
-    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; fileLinks = false; }
+    parseWork = (opts && opts.scanStep) || null;
+    try { return parseBlocks(s.split('\n'), 0); } finally { relativeLinks = false; fileLinks = false; parseWork = null; }
   }
 
   // --- DOM ---

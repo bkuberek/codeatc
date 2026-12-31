@@ -241,19 +241,32 @@ test('render never assigns markup: a fake document that throws on innerHTML sees
   assert.ok(!tags.has('script') && !tags.has('b') && !tags.has('img'));
 });
 
-test('empty, odd and huge input does not throw and stays quick', () => {
+test('empty, odd and huge input does not throw, and the parser\'s work is bounded by the input\'s size', () => {
   assert.deepStrictEqual(M.parse(''), []);
   assert.deepStrictEqual(M.parse(null), []);
   assert.deepStrictEqual(M.parse('\n\n  \n'), []);
-  const started = Date.now();
-  M.parse('*'.repeat(9000));
-  M.parse('[('.repeat(4000));
-  M.parse('`a'.repeat(4000));
-  M.parse(('*a ').repeat(3000));
-  M.parse('> '.repeat(500) + 'x');
-  M.parse('- '.repeat(300) + 'x');
-  M.parse(('word ').repeat(100000));
-  assert.ok(Date.now() - started < 3000, 'took ' + (Date.now() - started) + ' milliseconds');
+  // The scanStep hook counts the parser's loop iterations, lookahead included: the bound is on work, not on elapsed
+  // time, so the test holds on a loaded machine.
+  function work(src) {
+    let steps = 0;
+    M.parse(src, { scanStep() { steps++; } });
+    return steps;
+  }
+  const odd = {
+    stars: (k) => '*'.repeat(k), links: (k) => '[('.repeat(k), ticks: (k) => '`a'.repeat(k),
+    emphasis: (k) => ('*a ').repeat(k), quotes: (k) => '> '.repeat(k) + 'x', items: (k) => '- '.repeat(k) + 'x',
+    words: (k) => ('word ').repeat(k), open: (k) => ('[a](\n').repeat(k),
+  };
+  for (const [name, make] of Object.entries(odd)) {
+    for (const k of [300, 3000, 100000]) {
+      const src = make(k);
+      assert.ok(work(src) <= 503 * src.length, name + ' ' + k + ': lookahead has a fixed per-character bound');
+    }
+    // Below the paragraph limit, four times the input takes four times the work, never the square of it. The allowance
+    // is the lookahead the last 503 characters of the shorter input lose to its end, a constant of the limits.
+    const n = work(make(1000)), fourN = work(make(4000));
+    assert.ok(fourN <= 4 * n + 503 * 503, name + ': ' + n + ' steps for n, ' + fourN + ' for 4n');
+  }
 });
 
 test('deep nesting is cut off as text rather than recursing without end', () => {
