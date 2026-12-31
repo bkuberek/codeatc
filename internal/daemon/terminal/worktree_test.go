@@ -453,23 +453,31 @@ func TestAnInterruptedWorktreeOfALaneThatHasNotEndedIsLeftAlone(t *testing.T) {
 }
 
 func TestTheInitializingLockIsLiftedOnlyForAnEndedLaneWithAWorktreeOnRecord(t *testing.T) {
-	cases := map[string]func(e *terminal.LedgerEntry){
-		"a live lane":                       func(e *terminal.LedgerEntry) { e.State = "live" },
-		"a lane with no worktree on record": func(e *terminal.LedgerEntry) { e.Worktree = "" },
+	// A live lane's removal is refused before any check (in_use, terminal.md "Worktrees"), so the unlock's own guard on
+	// a live entry is not reached by an owner's removal any more; one with no worktree on record, or a record of another
+	// path, reaches Git, which refuses the locked worktree.
+	cases := map[string]struct {
+		change func(e *terminal.LedgerEntry)
+		reason string
+	}{
+		"a live lane":                       {func(e *terminal.LedgerEntry) { e.State = "live" }, protocol.KeptInUse},
+		"a lane with no worktree on record": {func(e *terminal.LedgerEntry) { e.Worktree = "" }, protocol.KeptRemoveFailed},
+		// The guard on the unlock itself, with the lane ended: the record names another path than the one removed.
+		"a record of another path": {func(e *terminal.LedgerEntry) { e.WorktreePath += "-elsewhere" }, protocol.KeptRemoveFailed},
 	}
-	for name, change := range cases {
+	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			r, _, item := settledWorktreeRig(t, []func(*rigOptions){slowReap()}, "lab/gate", nil, func(stop *protocol.StopItem) { stop.KeepWorktree = true })
 			r.waitEvent(protocol.EventSessionWorktreeKept, 1)
 			git(t, item.Project.CheckoutPath, "worktree", "lock", "--reason", "initializing", item.Worktree.Path)
 			var before terminal.LedgerEntry
-			r.handler.EditLedger(item.LaneID, func(e *terminal.LedgerEntry) { before = *e; change(e) })
+			r.handler.EditLedger(item.LaneID, func(e *terminal.LedgerEntry) { before = *e; tc.change(e) })
 
-			// The checks pass; only the lane's record keeps the lock in place, so Git refuses the removal.
+			// The checks pass; only the lane's record keeps the lock in place.
 			request := protocol.WorktreeRemoval{LaneID: item.LaneID, Generation: 1, Path: item.Worktree.Path, RequestedAt: time.Now().UnixMilli()}
 			r.apply(protocol.DesiredState{Rev: 5, WorktreeRemovals: []protocol.WorktreeRemoval{request}})
 			kept := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 2))
-			if kept.Reason != protocol.KeptRemoveFailed || !strings.Contains(kept.Detail, "locked") {
+			if kept.Reason != tc.reason || (tc.reason == protocol.KeptRemoveFailed && !strings.Contains(kept.Detail, "locked")) {
 				t.Errorf("worktree_kept = %+v", kept)
 			}
 			if got := worktreeLock(t, item.Worktree.Path); got != "initializing" {

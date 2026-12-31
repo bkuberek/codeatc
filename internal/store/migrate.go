@@ -96,6 +96,22 @@ func (s *Store) Migrate(ctx context.Context) error {
 	return s.migrate(ctx, migs)
 }
 
+// MigrateBefore applies the embedded migrations of the store's backend that come before version, which must be one
+// of them. It is for tests only, which start from an older schema to check a migration on data (storetest.OpenAt);
+// no product code calls it.
+func (s *Store) MigrateBefore(ctx context.Context, version int) error {
+	migs, err := s.embeddedMigrations()
+	if err != nil {
+		return err
+	}
+	for i, m := range migs {
+		if m.version == version {
+			return s.migrate(ctx, migs[:i])
+		}
+	}
+	return fmt.Errorf("store: no %s migration %04d", s.dialect.name, version)
+}
+
 // SchemaVersion is the newest migration the database holds, which the console logs at start.
 func (s *Store) SchemaVersion(ctx context.Context) (int, error) {
 	var v int

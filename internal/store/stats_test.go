@@ -484,9 +484,8 @@ func TestStatsApprovalsRequestsAndSchedules(t *testing.T) {
 // fills the days the minute table holds.
 func TestMigrate0017CreatesTheProjectDays(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0017")
-	s := storetest.OpenUnmigrated(t, store.WithClock(func() time.Time { return time.UnixMilli(120000) }))
+	s := openMigratedTo(t, 16, "schedules", store.WithClock(func() time.Time { return time.UnixMilli(120000) }))
 	ctx := context.Background()
-	migrateTo(t, s, 16, "schedules")
 	url := s.DatabaseURL()
 	rawExec(t, url, `INSERT INTO usage_minute (machine_id, provider, minute_at, project_id, input_tokens) VALUES ('m', 'claude', 60000, 'demo', 5)`)
 	migrateTo(t, s, 17, "usage_daily_project")
