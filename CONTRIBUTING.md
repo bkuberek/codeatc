@@ -9,7 +9,7 @@ Thank you for helping. This guide covers the toolchain, the checks a change must
 | Go | 1.26.12, pinned in `go.mod` and `mise.toml` | Everything. `mise install` in the repository installs it |
 | tmux | Any recent release | The tests of the tmux adapter, launching and attaching, which run against real tmux on a disposable socket |
 | Git and Perl | As shipped by macOS or your Linux distribution | `make hygiene` |
-| golangci-lint | v2.15, the version CI runs | `make lint` and `make fmt` |
+| golangci-lint | v2.15, the version CI runs | `make lint` (it builds the `browser` tag too) and `make fmt` |
 | Node.js | A release with the built-in test runner (`node --test`) | The web UI's unit tests |
 | Postgres server binaries (`initdb`, `pg_ctl`) | 16 or later | Optional: the suite on Postgres without a running server |
 | Chromium or Chrome | Any recent release | Optional: the browser tests |
