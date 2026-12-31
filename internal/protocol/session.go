@@ -64,6 +64,8 @@ type SessionRow struct {
 	StartedAt      int64  `json:"started_at,omitempty"`
 	LastActivityAt int64  `json:"last_activity_at,omitempty"`
 	Subagents      int    `json:"subagents,omitempty"`
+	// SubagentList is the session's subagents (session-discovery.md, "Subagents").
+	SubagentList []Subagent `json:"subagent_list,omitempty"`
 
 	// Health and messaging.
 	Warnings  []string   `json:"warnings,omitempty"`
@@ -116,7 +118,7 @@ func (r SessionRow) Validate() error {
 			return errors.New("warnings holds a malformed code")
 		}
 	}
-	return nil
+	return validSubagents(r.SubagentList)
 }
 
 // ProcessKey is the identity of an observed session: (pid, process start time). The machine is the
