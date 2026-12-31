@@ -106,10 +106,11 @@ func (p Progress) Applied(s Session) ProgressRow {
 // sameSteps reports whether two optional step counts are equal.
 func sameSteps(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
-// ReportProgress records a session's own atc_progress. It reads the lane by key inside its transaction, after the events lock every write transaction takes first (so overlapping calls of one lane run one after the other) and writes only when the issue,
-// the state, the note or the steps change: one UPDATE and one session.work_changed event, which counts the note's
-// bytes and never holds its text. It answers the session as it is after the call and whether it changed. An ended
-// lane is ErrConflict-free: the caller checks the state it read.
+// ReportProgress records a session's own atc_progress. It reads the lane by key inside its transaction, after the
+// events lock every write transaction takes first (so overlapping calls of one lane run one after the other), and
+// writes only when the issue, the state, the note or the steps change: one UPDATE and one session.work_changed
+// event, which counts the note's bytes and never holds its text. It answers the session as it is after the call and
+// whether it changed. An ended lane is ErrConflict-free: the caller checks the state it read.
 func (q *Queries) ReportProgress(ctx context.Context, laneID string, p Progress) (Session, bool, error) {
 	if (p.Done == nil) != (p.Total == nil) || (p.Total != nil && (*p.Total < 1 || *p.Done < 0 || *p.Done > *p.Total)) {
 		return Session{}, false, fmt.Errorf("store: report progress: steps are 0 <= done <= total with total >= 1, given together")

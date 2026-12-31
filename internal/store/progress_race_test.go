@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
@@ -36,14 +37,24 @@ func TestReportProgressOverlappingCallsBothApply(t *testing.T) {
 		_, _, err := f.ReportProgress(f.ctx, s.LaneID, store.Progress{State: "blocked"})
 		results <- err
 	}()
-	// Both calls wait: one on the events lock, the other on the lane's row lock (or the events lock before the fix).
-	for {
-		var waiting int
-		if err := f.RawQueryRow(f.ctx, `SELECT count(*) FROM pg_locks WHERE NOT granted`).Scan(&waiting); err != nil {
+	// Both calls wait on the events advisory lock of this database, held by the open transaction above. Only this
+	// database's advisory waits count: other packages' tests share the server. A call that returns while the lock is
+	// still held failed early: fail at once instead of waiting for a second waiter that never comes.
+	const waitingOnEvents = `SELECT count(*) FROM pg_locks WHERE NOT granted AND locktype = 'advisory'
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())`
+	for waiting := 0; waiting < 2; {
+		if err := f.RawQueryRow(f.ctx, waitingOnEvents).Scan(&waiting); err != nil {
 			t.Fatal(err)
 		}
 		if waiting >= 2 {
 			break
+		}
+		select {
+		case err := <-results:
+			t.Fatalf("a progress call returned before it waited on the events lock: %v", err)
+		case <-f.ctx.Done():
+			t.Fatalf("waiting for both calls to block: %v", f.ctx.Err())
+		case <-time.After(10 * time.Millisecond):
 		}
 	}
 	close(release)

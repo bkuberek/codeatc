@@ -176,3 +176,16 @@ func TestJoinAssigneeRulePicksTheLongestID(t *testing.T) {
 		t.Errorf("sessions on B4: %d, on B4-parser: %d; want 0 and 1", len(views[0].Sessions), len(views[1].Sessions))
 	}
 }
+
+// A tie in length goes to the smaller ID, whatever order the items come in.
+func TestJoinAssigneeRuleTieGoesToTheSmallerID(t *testing.T) {
+	items := []protocol.WorkItem{
+		{ID: "B5", State: protocol.WorkTodo, Assignee: "demo-worker-1"},
+		{ID: "B4", State: protocol.WorkTodo, Assignee: "demo-worker-1"},
+	}
+	sessions := []store.Session{{LaneID: "lane", Handle: "demo-worker-1", State: "working"}}
+	views, _ := join(items, sessions, map[string]string{})
+	if len(views[0].Sessions) != 0 || len(views[1].Sessions) != 1 {
+		t.Errorf("sessions on B5: %d, on B4: %d; want 0 and 1", len(views[0].Sessions), len(views[1].Sessions))
+	}
+}
