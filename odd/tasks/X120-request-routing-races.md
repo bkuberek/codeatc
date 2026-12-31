@@ -26,3 +26,11 @@ The ask's transaction now reads the caller again (refusing `409 lane_ended`), co
 - `TestAskRoutedToACoordinatorThatClearsBeforeTheStoreReachesItsNewGeneration`: the message goes to the new generation.
 - `TestAskOfAnAskerThatEndsBeforeTheStoreIsRefused`: `409 lane_ended`, no request stored.
 - `TestConcurrentAsksKeepTheOpenLimit`: the fourth ask is refused `429 limit_reached`; the lane holds 3.
+
+## Review fix
+
+A review asked for changes:
+
+- **A retry of a stored ask is a duplicate, not a limit refusal (must).** The ask's transaction counted the limit before `CreateRequest`, whose conflict path answers a retry, so a retry of an ask that a concurrent call had just stored (lane at 2 open, or 9 of 10 an hour) counted that very request and was refused `429 limit_reached`, with a notice for the owner. The transaction now reads the request by ID first: the same asker's is answered as a duplicate (`200`) and skips the limit and the routing; another asker's is refused `this request ID is in use`. Spec: owner-requests.md, Checks step 8 and Database cost. Test: `TestRetryOfAStoredAskInTheWindowIsADuplicateNotALimitRefusal` (fails before: `limit_reached: 3 requests wait for an answer`).
+- **The `/clear` test pins its outcome (should).** It asserts the request is `at_coordinator` and its message goes to the new generation, so an escalation or a missing generation fails.
+- **The notice after the rollback and the refused ask's nothing (should).** `TestConcurrentAsksKeepTheOpenLimit` asserts exactly one limit notice in the owner's inbox for the refused fourth ask, and that the fourth ask was refused; the `lane_ended` test asserts no request was stored.

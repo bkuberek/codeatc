@@ -148,6 +148,9 @@ func TestAskOfAnAskerThatEndsBeforeTheStoreIsRefused(t *testing.T) {
 	if err != nil {
 		// A lane_ended refusal would be right too.
 		refusedWith(t, err, protocol.CodeLaneEnded)
+		if counts, cerr := r.st.CountAskerRequests(r.ctx(), tm.worker.LaneID, 0); cerr != nil || counts.Open != 0 || counts.LastHour != 0 {
+			t.Fatalf("a refused ask stored a request: %+v, %v", counts, cerr)
+		}
 		return
 	}
 	req := r.request(got.RequestID)
@@ -169,9 +172,11 @@ func TestConcurrentAsksKeepTheOpenLimit(t *testing.T) {
 	}
 	var hookErr error
 	seam.set(func() { _, hookErr = tm.m.ask(tm.m.from(tm.worker), ask("Third?")) })
-	if _, err := tm.m.ask(tm.m.from(tm.worker), ask("Fourth?")); err != nil {
-		refusedWith(t, err, protocol.CodeLimitReached)
+	_, err4 := tm.m.ask(tm.m.from(tm.worker), ask("Fourth?"))
+	if err4 == nil {
+		t.Fatal("the fourth ask was stored")
 	}
+	refusedWith(t, err4, protocol.CodeLimitReached)
 	if hookErr != nil {
 		t.Fatalf("third ask: %v", hookErr)
 	}
@@ -181,6 +186,9 @@ func TestConcurrentAsksKeepTheOpenLimit(t *testing.T) {
 	}
 	if counts.Open > 3 {
 		t.Fatalf("the lane has %d open requests; the limit is 3", counts.Open)
+	}
+	if n := strings.Count(string(r.owner.get(protocol.PathInbox).Body), "limit of owner requests"); n != 1 {
+		t.Fatalf("owner notices = %d, want 1 for the refused fourth ask", n)
 	}
 }
 
@@ -215,8 +223,45 @@ func TestAskRoutedToACoordinatorThatClearsBeforeTheStoreReachesItsNewGeneration(
 	req := r.request(got.RequestID)
 	msg := r.sent(got.RequestID, tm.coordinator.LaneID, "")
 	c, _ := r.st.GetSession(r.ctx(), tm.coordinator.LaneID)
-	if req.State == protocol.RequestStateAtCoordinator && msg.ToGeneration != nil && *msg.ToGeneration < c.Generation {
-		t.Fatalf("the request waits on generation %d of its coordinator, which now runs generation %d: state=%s, message %s",
-			*msg.ToGeneration, c.Generation, req.State, msg.State)
+	if req.State != protocol.RequestStateAtCoordinator {
+		t.Fatalf("a /clear escalated the request: state=%s; want at_coordinator", req.State)
+	}
+	if msg.ToGeneration == nil || *msg.ToGeneration != c.Generation {
+		t.Fatalf("the request's message goes to generation %v, and the coordinator runs generation %d", msg.ToGeneration, c.Generation)
+	}
+}
+
+// TestRetryOfAStoredAskInTheWindowIsADuplicateNotALimitRefusal: atc retries an ask's ID while the first call is in
+// flight, with the lane at 2 open requests. The first stores the request (3 open); the retry reads it again in its
+// own transaction and answers a duplicate, not 429 limit_reached with a notice for the owner.
+func TestRetryOfAStoredAskInTheWindowIsADuplicateNotALimitRefusal(t *testing.T) {
+	seam := &askSeam{}
+	r := newSeamRig(t, seam)
+	tm := newTeam(r)
+	for i := range 2 {
+		if _, err := tm.m.ask(tm.m.from(tm.worker), ask("Open "+string(rune('a'+i))+"?")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	retried := ask("Same?")
+	retried.ID = protocol.NewULID()
+	var first protocol.AskReply
+	var hookErr error
+	seam.set(func() { first, hookErr = tm.m.ask(tm.m.from(tm.worker), retried) })
+	got, err := tm.m.ask(tm.m.from(tm.worker), retried)
+	if hookErr != nil {
+		t.Fatalf("first ask: %v", hookErr)
+	}
+	if !seam.fired() {
+		t.Fatal("the seam did not fire")
+	}
+	if err != nil {
+		t.Fatalf("the retry of a stored ask: %v; want a duplicate answer", err)
+	}
+	if !got.Duplicate || got.RequestID != first.RequestID {
+		t.Fatalf("retry = %+v, first = %+v; want a duplicate of the first", got, first)
+	}
+	if n := strings.Count(string(r.owner.get(protocol.PathInbox).Body), "limit of owner requests"); n != 0 {
+		t.Fatalf("owner notices = %d, want 0", n)
 	}
 }

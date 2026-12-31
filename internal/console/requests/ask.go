@@ -63,8 +63,20 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 	var limitRefusal *protocol.Error
 	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		limitRefusal = nil
+		created = store.CreatedRequest{}
 		asker, err := callerIn(ctx, tx.Queries, machine, req.From, protocol.OwnerAsksNone())
 		if err != nil {
+			return err
+		}
+		// A retry of an ask that a concurrent call stored is answered as a duplicate, before the limit counts the
+		// request it repeats (owner-requests.md, "Checks": a retry after a lost answer asks once).
+		if prior, err := tx.GetRequest(ctx, req.ID); err == nil {
+			if prior.AskerLaneID != asker.LaneID {
+				return protocol.Invalid("this request ID is in use")
+			}
+			created = store.CreatedRequest{Request: prior}
+			return nil
+		} else if !errors.Is(err, store.ErrNotFound) {
 			return err
 		}
 		if limitRefusal, err = m.limit(ctx, tx.Queries, asker); err != nil {
