@@ -61,6 +61,7 @@ func (m *Module) loop(ctx context.Context) {
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
+	defer m.sweeps.Add(1)
 	m.superviseIdleWorkers(ctx)
 	m.runLaunchQueue(ctx)
 	m.typeSelfCommands(ctx)
