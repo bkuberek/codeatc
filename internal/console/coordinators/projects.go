@@ -68,6 +68,9 @@ type ProjectView struct {
 	CoordinatorRestartResume bool `json:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
 	TrustOwnWorktrees bool `json:"trust_own_worktrees"`
+	// DoneKeepDays and DoneMaxItems are the Work page's archive of done items (work.md, "The Work page").
+	DoneKeepDays int `json:"done_keep_days"`
+	DoneMaxItems int `json:"done_max_items"`
 
 	// failedLane is the coordinator lane whose launch failure the view still has to read, and failedMachine its
 	// machine.
@@ -239,7 +242,7 @@ func (m *Module) baseProjectView(ctx context.Context, p store.Project, names map
 		AllowedMachines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 		ClaudePermissionMode: p.ClaudePermissionMode, CodexPermissionMode: p.CodexPermissionMode, Color: p.Color,
 		CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, ArchivedAt: p.ArchivedAt, CoordinatorRestartResume: p.CoordinatorRestartResume,
-		TrustOwnWorktrees: p.TrustOwnWorktrees,
+		TrustOwnWorktrees: p.TrustOwnWorktrees, DoneKeepDays: p.DoneKeepDays, DoneMaxItems: p.DoneMaxItems,
 	}
 	if p.CoordinatorMachineID != nil {
 		v.CoordinatorMachine = names[*p.CoordinatorMachineID]
@@ -428,6 +431,9 @@ type projectInput struct {
 	CoordinatorRestartResume *bool `json:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically".
 	TrustOwnWorktrees *bool `json:"trust_own_worktrees"`
+	// DoneKeepDays is "Keep done items on the board for N days", and DoneMaxItems "Show at most M done items".
+	DoneKeepDays *int `json:"done_keep_days"`
+	DoneMaxItems *int `json:"done_max_items"`
 }
 
 // clearable are the settings that null clears, as an empty string does.
@@ -557,6 +563,10 @@ func (in projectInput) check() error {
 		return protocol.Invalid("max_workers is from 0 to 20")
 	case in.StopIdleWorkersAfterMinutes != nil && (*in.StopIdleWorkersAfterMinutes < 0 || *in.StopIdleWorkersAfterMinutes > 10080):
 		return protocol.Invalid("stop_idle_workers_after_minutes is from 0 (off) to 10080")
+	case in.DoneKeepDays != nil && (*in.DoneKeepDays < 0 || *in.DoneKeepDays > 3650):
+		return protocol.Invalid("done_keep_days is from 0 (archive every done item) to 3650")
+	case in.DoneMaxItems != nil && (*in.DoneMaxItems < 0 || *in.DoneMaxItems > 1000):
+		return protocol.Invalid("done_max_items is from 0 to 1000")
 	case in.LaunchesPerHour != nil && (*in.LaunchesPerHour < 0 || *in.LaunchesPerHour > 1000):
 		return protocol.Invalid("launches_per_hour is from 0 (no limit) to 1000")
 	case in.SubscriptionCeilingPct != nil && (*in.SubscriptionCeilingPct < 1 || *in.SubscriptionCeilingPct > 100):
@@ -772,8 +782,8 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		CoordinatorPrompt: trimmed(in.CoordinatorPrompt), WorkerPrompt: trimmed(in.WorkerPrompt),
 		SubscriptionCeilingPct: in.SubscriptionCeilingPct, ClaudePermissionMode: in.ClaudePermissionMode,
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,
-		TrustOwnWorktrees: in.TrustOwnWorktrees,
-		TrackerConfig:     in.TrackerConfig,
+		TrustOwnWorktrees: in.TrustOwnWorktrees, DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
+		TrackerConfig: in.TrackerConfig,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
 		return err
