@@ -1,0 +1,6 @@
+3529100	1	Tue Nov 25 18:55:36 2025		codex	--listen --managed-daemon
+3728136	3728001	Wed Nov 26 18:27:17 2025	pts/2	codex	-a -s	8879875
+3728137	3728001	Wed Nov 26 18:27:17 2025	pts/2	codex	-a -s	8879875
+3728001	3728000	Wed Nov 26 18:27:17 2025	pts/2	zsh
+3728000	100515	Wed Nov 26 18:27:17 2025		tmux: server
+100515	1	Tue Nov 25 18:55:36 2025		systemd

@@ -123,6 +123,11 @@ func TestRedactionRules(t *testing.T) {
 		if got := redact(`{"resets_at":1797196800,"started_at":1797180498,"completed_at":1797180527}`); got != fmt.Sprintf(`{"resets_at":%d,"started_at":%d,"completed_at":%d}`, 1797196800-400*86_400, 1797180498-400*86_400, 1797180527-400*86_400) {
 			t.Errorf("epoch seconds: %s", got)
 		}
+		// Claude Code 2.1.353 added sessionSince and formerNames[].until to the registry after a /clear.
+		after := redact(`{"sessionSince":1797185412000,"formerNames":[{"name":"x","until":1797185412500}]}`)
+		if !strings.Contains(after, fmt.Sprintf(`"sessionSince":%d`, 1797185412000-400*day)) || !strings.Contains(after, fmt.Sprintf(`"until":%d`, 1797185412500-400*day)) {
+			t.Errorf("registry times after a clear: %s", after)
+		}
 		// The timestamp of a record, under no kept key, is not a short token and shifts as an ISO time.
 		if !strings.Contains(redact(`{"timestamp":"2026-12-13T14:30:12.345Z"}`), `"timestamp":"2025-11-08T14:30:12.345Z"`) {
 			t.Errorf("an ISO time: %s", redact(`{"timestamp":"2026-12-13T14:30:12.345Z"}`))

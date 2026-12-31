@@ -19,8 +19,10 @@ type TestedVersion struct {
 var TestedVersions = []TestedVersion{
 	{Provider: "claude", Version: "2.1.332", OS: "darwin"},
 	{Provider: "claude", Version: "2.1.346", OS: "linux"},
+	{Provider: "claude", Version: "2.1.353", OS: "linux"},
 	{Provider: "codex", Version: "0.177.3", OS: "darwin"},
 	{Provider: "codex", Version: "0.172.0", OS: "linux"},
+	{Provider: "codex", Version: "0.180.0", OS: "linux"},
 }
 
 // Tested says whether the version of a provider's CLI is one the fixtures cover. An unlisted version gets

@@ -45,10 +45,11 @@ var idKeys = set(
 var pathKeys = set("cwd", "messagingSocketPath", "path", "file_path", "transcript_path", "agent_path", "workdir", "rollout_path", "cwd_path")
 
 // timeMsKeys and timeSecKeys hold numbers that are times, in epoch milliseconds and seconds. They shift by
-// the one constant of a capture. started_at and completed_at are the seconds of a Codex task; the interim tool
+// the one constant of a capture. Claude Code 2.1.353 added sessionSince and formerNames[].until to the
+// registry after a /clear. started_at and completed_at are the seconds of a Codex task; the interim tool
 // left them as they were, which put them years from every other time of the same record.
 var (
-	timeMsKeys  = set("startedAt", "updatedAt", "statusUpdatedAt", "nameSince", "completed_at_ms", "started_at_ms")
+	timeMsKeys  = set("startedAt", "updatedAt", "statusUpdatedAt", "nameSince", "sessionSince", "until", "completed_at_ms", "started_at_ms")
 	timeSecKeys = set("resets_at", "started_at", "completed_at")
 )
 
