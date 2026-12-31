@@ -915,6 +915,40 @@
     return { source: text, font: ctx.font, limit: limit, text: fitted, width: width };
   }
 
+  // glyphWidths answers the width of each character of text in the canvas's font, measured once per font and character:
+  // cache is {font: {character: width}}, which the caller clears when the fonts load or the scope's size changes.
+  function glyphWidths(ctx, text, cache) {
+    var widths = cache[ctx.font] || (cache[ctx.font] = Object.create(null));
+    return Array.from(text).map(function (ch) {
+      var w = widths[ch];
+      if (w === undefined) w = widths[ch] = ctx.measureText(ch).width;
+      return w;
+    });
+  }
+
+  // arcGlyphs lays a run of glyphs along the circle of radius at round (cx, cy), centred on the bearing mid: widths are
+  // the glyphs' widths and gap the spacing between two of them, both in pixels along the circle. Each glyph's middle
+  // sits on the circle and turns to its tangent. On the upper half the run goes clockwise; on the lower half
+  // (sin(mid) > 0.01) it goes anticlockwise with the glyphs' tops towards the centre, so that a name reads left to right
+  // and is never upside down. It answers {glyphs: [{a (its bearing), x, y, turn}], length (along the circle), lower}.
+  function arcGlyphs(widths, gap, mid, at, cx, cy) {
+    var length = widths.reduce(function (s, w) { return s + w; }, 0) + gap * Math.max(0, widths.length - 1);
+    var lower = Math.sin(mid) > 0.01, dir = lower ? -1 : 1, along = -length / 2;
+    var glyphs = widths.map(function (w) {
+      var a = mid + dir * (along + w / 2) / at;
+      along += w + gap;
+      return { a: a, x: cx + Math.cos(a) * at, y: cy + Math.sin(a) * at, turn: a + (lower ? -1 : 1) * Math.PI / 2 };
+    });
+    return { glyphs: glyphs, length: length, lower: lower };
+  }
+
+  // glyphBox is the upright rectangle that holds a glyph w wide and h high, centred on (x, y) and turned by turn.
+  function glyphBox(x, y, w, h, turn) {
+    var c = Math.abs(Math.cos(turn)), s = Math.abs(Math.sin(turn));
+    var bw = c * w + s * h, bh = s * w + c * h;
+    return { x: x - bw / 2, y: y - bh / 2, w: bw, h: bh };
+  }
+
   // scope builds a radar. opts: {label (the list's name), empty (the text when there is no blip), onOpen(blip), groupWords
   // (the words a group's name counts its lost and waiting members with, {bad, warn}), states (the readout's states, each
   // [tone, word]; READOUT.sessions by default), communications (the Radio control and lines), coordinators (the control
@@ -1354,7 +1388,7 @@
     var W = 0, dpr = 1, R = 0, C = 0, T = 0;
     var secs = [], secByKey = {};
     var blips = [], byId = {}, order = [], drawOrder = [], stations = new Set();
-    var labelMetrics = Object.create(null);
+    var labelMetrics = Object.create(null), glyphCache = Object.create(null), drawnNames = '';
     var state = {};
     // places are where each blip sits clear of the others ("A blip", No overlap): {r, a, raw (its own distance then), size
     // (its disc's radius there)}, for a satellite {parent, angle, orbit}, and for a member of a group {group}. groups are
@@ -1533,7 +1567,7 @@
       boundsKey = bounds;
       if (!sameSize) {
         W = w; dpr = Math.min(2, root.devicePixelRatio || 1);
-        labelMetrics = Object.create(null);
+        labelMetrics = Object.create(null); glyphCache = Object.create(null);
         [canvas, bg].forEach(function (c) { c.width = Math.round(W * dpr); c.height = Math.round(W * dpr); });
         canvas.style.width = W + 'px'; canvas.style.height = W + 'px';
         // The circle is half the square less its margin for the sector names, wherever the bar is: no control bounds it.
@@ -1594,67 +1628,68 @@
         g.beginPath(); g.arc(C, C, r, start, runway.blocked ? end : start + (end - start) * runway.fill); g.stroke();
       });
       g.globalAlpha = 1; g.lineCap = 'butt'; g.lineWidth = 1;
-      // Each sector's name sits outside the runway at its middle, along the ring as a bearing is, so that a long name
-      // takes no more room at the sides than at the top; names in the lower half turn to read left to right. A name
-      // takes the longest of its forms that fits its sector, keeps clear of the controls and stays inside the square;
-      // the shortest form is cut with an ellipsis until it does. A name is never pushed inwards onto the runway.
+      // Each sector's name curves along the ring outside the runway, centred on its middle, as a bearing is: each glyph
+      // sits on the circle and turns to it, so that a long name follows the rim instead of leaving it in a straight line;
+      // names in the lower half run anticlockwise along the inside of their arc to read left to right (arcGlyphs). A
+      // name takes the longest of its forms that fits its sector's arc, keeps clear of the controls and stays inside the
+      // square; the shortest form is cut with an ellipsis until it does, and a name with no clear place even then is
+      // left out. A name is never pushed inwards onto the runway. The glyphs' widths are measured once per font.
       g.font = '600 ' + (W < 420 ? 9 : 10.5) + 'px "JetBrains Mono Variable", ui-monospace, monospace';
-      var spaced = 'letterSpacing' in g;
-      if (spaced) g.letterSpacing = W < 420 ? '0.5px' : '1px';
+      var spaced = 'letterSpacing' in g, gap = W < 420 ? 0.5 : 1;
+      if (spaced) g.letterSpacing = '0px';
       g.textBaseline = 'middle'; g.textAlign = 'center'; g.fillStyle = col.label;
-      var textHeight = W < 420 ? 12 : 14, at = R + (W < 420 ? 13 : 16);
+      var textHeight = W < 420 ? 12 : 14, at = R + (W < 420 ? 13 : 16), DOT = 10;
       // A name across the left or right edge lies exactly 1 px in on a square under 420 px; the 0.01 px allows the
-      // rounding of its turned box, which would otherwise cut the name short for an edge it already keeps.
+      // rounding of its turned glyphs, which would otherwise cut the name short for an edge it already keeps.
       function inside(box) { var e = 0.01; return box.x >= 1 - e && box.y >= 1 - e && box.x + box.w <= W - 1 + e && box.y + box.h <= W - 1 + e; }
-      // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until it is
-      // clear of the controls. When no place is clear it answers null, or with anywhere the last place it tried, moved
-      // under the controls.
-      function placeName(s, name, anywhere) {
-        var textWidth = g.measureText(name).width + (s.color ? 14 : 0), box, turn;
-        for (var attempt = 0; attempt <= 8; attempt++) {
-          var angle = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
-          turn = angle + Math.PI / 2;
-          if (Math.sin(angle) > 0.01) turn -= Math.PI;
-          var rw = Math.abs(Math.cos(turn)) * textWidth + Math.abs(Math.sin(turn)) * textHeight;
-          var rh = Math.abs(Math.sin(turn)) * textWidth + Math.abs(Math.cos(turn)) * textHeight;
-          box = { x: C + Math.cos(angle) * at - rw / 2, y: C + Math.sin(angle) * at - rh / 2, w: rw, h: rh };
-          if (!overlapsControls(box)) return { name: name, box: box, turn: turn };
-        }
-        if (!anywhere) return null;
-        box.y = controlsBottom() + 4;
-        return { name: name, box: box, turn: turn };
+      // runOf is a name's glyph widths, a colour's dot first, and its length along the circle.
+      function runOf(s, name) {
+        var widths = glyphWidths(g, name, glyphCache);
+        if (s.color) widths.unshift(DOT);
+        return { widths: widths, length: widths.reduce(function (t, w) { return t + w; }, 0) + gap * Math.max(0, widths.length - 1) };
       }
+      // placeName finds where a name goes in its sector: at its middle, else stepping out to either side until each glyph
+      // is clear of the controls and inside the square; null when no place is.
+      function placeName(s, name, run) {
+        for (var attempt = 0; attempt <= 8; attempt++) {
+          var mid = s.mid + (attempt % 2 ? 1 : -1) * Math.ceil(attempt / 2) * s.width / 10;
+          var arc = arcGlyphs(run.widths, gap, mid, at, C, C);
+          var clear = arc.glyphs.every(function (q, i) {
+            var rect = glyphBox(q.x, q.y, run.widths[i], textHeight, q.turn);
+            return inside(rect) && !overlapsControls(rect);
+          });
+          if (clear) return { name: name, arc: arc, widths: run.widths };
+        }
+        return null;
+      }
+      var drawn = [];
       (display.sectors ? secs : []).forEach(function (s) {
-        var room = Math.min(s.width * at - 16, W * 0.6) - (s.color ? 12 : 0);
+        var room = Math.min(s.width * at - 16, W * 0.6);
         var forms = (s.names && s.names.length ? s.names : [s.name || String(s.key)]).map(function (n) { return String(n).toUpperCase(); });
         var placed = null;
         for (var i = 0; i < forms.length && !placed; i++) {
-          if (g.measureText(forms[i]).width > room) continue;
-          var p = placeName(s, forms[i]);
-          if (p && inside(p.box)) placed = p;
+          var run = runOf(s, forms[i]);
+          if (run.length <= room) placed = placeName(s, forms[i], run);
         }
-        if (!placed) {
-          var name = forms[forms.length - 1];
-          for (;;) {
-            placed = placeName(s, name, true);
-            if (name.length <= 3 || (g.measureText(name).width <= room && inside(placed.box))) break;
-            name = name.slice(0, -2) + '…';
-          }
+        for (var name = forms[forms.length - 1]; !placed && name.length > 3;) {
+          name = name.slice(0, -2) + '…';
+          var cut = runOf(s, name);
+          if (cut.length <= room) placed = placeName(s, name, cut);
         }
-        var labelBox = placed.box;
-        labelBox.x = Math.max(1, Math.min(W - labelBox.w - 1, labelBox.x));
-        labelBox.y = Math.max(1, Math.min(W - labelBox.h - 1, labelBox.y));
-        g.save();
-        g.translate(labelBox.x + labelBox.w / 2, labelBox.y + labelBox.h / 2);
-        g.rotate(placed.turn);
-        if (s.color) {
-          g.fillStyle = s.color; g.beginPath(); g.arc(-g.measureText(placed.name).width / 2 - 7, 0, 3, 0, TAU); g.fill();
-          g.fillStyle = col.label;
-        }
-        g.fillText(placed.name, 0, 0);
-        g.restore();
+        if (!placed) return;
+        drawn.push(placed.name);
+        var glyphs = Array.from(placed.name);
+        placed.arc.glyphs.forEach(function (q, k) {
+          g.save();
+          g.translate(q.x, q.y); g.rotate(q.turn);
+          if (s.color && k === 0) { g.fillStyle = s.color; g.beginPath(); g.arc(0, 0, 3, 0, TAU); g.fill(); }
+          else { g.fillStyle = col.label; g.fillText(glyphs[s.color ? k - 1 : k], 0, 0); }
+          g.restore();
+        });
       });
-      if (spaced) g.letterSpacing = '0px';
+      // The names as drawn, for those who cannot read the canvas glyph by glyph (the browser tests).
+      var names = JSON.stringify(drawn);
+      if (names !== drawnNames) { drawnNames = names; box.setAttribute('data-sector-names', names); }
     }
 
     // --- motion ---
@@ -2922,7 +2957,7 @@
       }
       if (topRO && body) topRO.observe(body);
     }
-    function onFonts() { labelMetrics = Object.create(null); if (W) drawStatic(); redraw(); syncMore(); }
+    function onFonts() { labelMetrics = Object.create(null); glyphCache = Object.create(null); if (W) drawStatic(); redraw(); syncMore(); }
     var fonts = root.document.fonts;
     if (fonts && fonts.addEventListener) fonts.addEventListener('loadingdone', onFonts);
     root.addEventListener('resize', onResize);
@@ -2998,7 +3033,7 @@
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
+    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };

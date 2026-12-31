@@ -280,12 +280,15 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 			p.waitFor(`typeof LabRadar !== 'undefined' && document.querySelector('.session-list')`)
 			p.read(strings.ReplaceAll(strings.ReplaceAll(`(() => {
  const host=document.createElement('div'); host.id='radar-overlay-probe';host.style.cssText='position:fixed;top:80px;left:0;width:__WIDTH__px;z-index:20';document.body.appendChild(host);
- const original=CanvasRenderingContext2D.prototype.fillText, draws=window.__overlayDraws=[];
+ const original=CanvasRenderingContext2D.prototype.fillText, wipe=CanvasRenderingContext2D.prototype.clearRect, draws=window.__overlayDraws=[];
+ // A sector name is drawn glyph by glyph on the static layer, a canvas outside the page; each drawing of it replaces the last.
+ CanvasRenderingContext2D.prototype.clearRect=function(...a){if(!this.canvas.isConnected)draws.splice(0,draws.length,...draws.filter(d=>!d.glyph));return wipe.apply(this,a);};
  CanvasRenderingContext2D.prototype.fillText=function(text,x,y,...rest){
-   if(/^(sector |corner )/i.test(text)){
+   const glyph=!this.canvas.isConnected&&this.canvas.width===host.querySelector('.radar-scope canvas').width;
+   if(glyph||/^corner /i.test(text)){
      const m=this.measureText(text),transform=this.getTransform(),factor=host.querySelector('.radar-scope').getBoundingClientRect().width/this.canvas.width;
      const points=[[x-m.actualBoundingBoxLeft,y-m.actualBoundingBoxAscent],[x+m.actualBoundingBoxRight,y-m.actualBoundingBoxAscent],[x-m.actualBoundingBoxLeft,y+m.actualBoundingBoxDescent],[x+m.actualBoundingBoxRight,y+m.actualBoundingBoxDescent]].map(([px,py])=>({x:(transform.a*px+transform.c*py+transform.e)*factor,y:(transform.b*px+transform.d*py+transform.f)*factor}));
-     draws.push({text,left:Math.min(...points.map(p=>p.x)),right:Math.max(...points.map(p=>p.x)),top:Math.min(...points.map(p=>p.y)),bottom:Math.max(...points.map(p=>p.y))});
+     draws.push({text,glyph,left:Math.min(...points.map(p=>p.x)),right:Math.max(...points.map(p=>p.x)),top:Math.min(...points.map(p=>p.y)),bottom:Math.max(...points.map(p=>p.y))});
    }
    return original.call(this,text,x,y,...rest);
  };
@@ -297,13 +300,13 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
  window.__cornerId=id;
  probe.update([{id,sector:'alpha',r:.75,tone:'warn',label:'corner agent',sub:'corner detail'}],keys.map(k=>({key:k,name:'sector '+k})), 'Corner fixture');
  probe.attached();
- window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;};return 'ok';
+ window.__overlayStop=()=>{probe.stop();host.remove();CanvasRenderingContext2D.prototype.fillText=original;CanvasRenderingContext2D.prototype.clearRect=wipe;};return 'ok';
 })()`, "__WIDTH__", probeWidth), "__KEYS__", keyCount))
 			// The bar is over the corners on the wide probe, a row above the square on the narrow ones.
 			p.waitFor(`document.querySelector('#radar-overlay-probe .radar-frame').classList.contains('radar-dock-over') === ` + fmt.Sprint(size == "wide"))
-			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.filter(d=>/^sector /i.test(d.text)).length>=` + keyCount)
+			p.waitFor(`window.__overlayDraws.some(d=>d.text==='corner agent') && window.__overlayDraws.some(d=>d.glyph) && JSON.parse(document.querySelector('#radar-overlay-probe .radar-scope').getAttribute('data-sector-names')||'[]').filter(n=>/^sector /i.test(n)).length>=` + keyCount)
 			// The sectors' names are drawn in upper case, whatever case the page gives them.
-			if got := p.read(`JSON.stringify(window.__overlayDraws.filter(d=>/^sector /i.test(d.text) && d.text!==d.text.toUpperCase()).map(d=>d.text))`); got != "[]" {
+			if got := p.read(`JSON.stringify(JSON.parse(document.querySelector('#radar-overlay-probe .radar-scope').getAttribute('data-sector-names')||'[]').filter(n=>n!==n.toUpperCase()))`); got != "[]" {
 				t.Fatal("sector names not in upper case:", got)
 			}
 			if got := p.read(`(() => {

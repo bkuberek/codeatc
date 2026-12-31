@@ -1118,3 +1118,60 @@ test('a session\'s active subagents are moons round its disc, which the disc and
   });
   assert.ok(drawn >= reach - 1e-9, 'the reach a label clears covers the moons');
 });
+
+test('a sector name curves along the circle, centred on its middle, each glyph on the circle and turned to it', () => {
+  const widths = [6, 6, 6, 6, 6], gap = 1, at = 200, C = 250, mid = -Math.PI / 2;
+  const arc = R.arcGlyphs(widths, gap, mid, at, C, C);
+  assert.strictEqual(arc.length, 34);
+  assert.strictEqual(arc.lower, false);
+  assert.strictEqual(arc.glyphs.length, 5);
+  arc.glyphs.forEach((q, i) => {
+    assert.ok(Math.abs(Math.hypot(q.x - C, q.y - C) - at) < 1e-9, 'glyph ' + i + ' sits on the circle');
+    assert.ok(Math.abs(q.turn - (q.a + Math.PI / 2)) < 1e-12, 'glyph ' + i + ' turns to the tangent');
+    if (i) assert.ok(Math.abs((q.a - arc.glyphs[i - 1].a) * at - 7) < 1e-9, 'one width and the gap along the circle between two glyphs');
+  });
+  assert.ok(Math.abs(arc.glyphs[2].a - mid) < 1e-12, 'the middle glyph is at the middle bearing');
+  assert.ok(Math.abs(arc.glyphs[0].a - mid + (arc.glyphs[4].a - mid)) < 1e-12, 'the run is centred on the middle bearing');
+  assert.ok(arc.glyphs[0].x < arc.glyphs[4].x && arc.glyphs[0].y > arc.glyphs[2].y, 'at the top it reads left to right, bending down at both ends');
+});
+
+test('a name on the lower half runs anticlockwise along the inside of its arc, never upside down', () => {
+  const widths = [7, 7, 7], C = 250, at = 200;
+  const arc = R.arcGlyphs(widths, 1, Math.PI / 2, at, C, C);
+  assert.strictEqual(arc.lower, true);
+  assert.ok(arc.glyphs[0].a > arc.glyphs[1].a && arc.glyphs[1].a > arc.glyphs[2].a, 'anticlockwise');
+  assert.ok(arc.glyphs[0].x < arc.glyphs[2].x, 'left to right at the bottom');
+  assert.ok(arc.glyphs[0].y < arc.glyphs[1].y, 'bending up at both ends, along the inside of the arc');
+  arc.glyphs.forEach((q) => assert.ok(Math.abs(q.turn - (q.a - Math.PI / 2)) < 1e-12));
+  // Round the whole circle: the middle glyph stands upright or on its side, and the run reads in its own direction.
+  for (let deg = -180; deg < 180; deg += 7.5) {
+    const mid = deg * Math.PI / 180;
+    if (Math.abs(Math.sin(mid)) < 0.05) continue;
+    const run = R.arcGlyphs([6, 6, 6, 6, 6], 1, mid, at, C, C), q = run.glyphs[2], first = run.glyphs[0], last = run.glyphs[4];
+    assert.ok(Math.cos(q.turn) > 0, deg + '°: never upside down');
+    assert.ok((last.x - first.x) * Math.cos(q.turn) + (last.y - first.y) * Math.sin(q.turn) > 0, deg + '°: reads from its first glyph to its last');
+    assert.strictEqual(run.lower, Math.sin(mid) > 0.01, deg + '°: the lower half is below the centre');
+  }
+});
+
+test('glyph widths are measured once per font and character', () => {
+  const asked = [];
+  const ctx = { font: 'mono', measureText(ch) { asked.push(this.font + ':' + ch); return { width: this.font === 'mono' ? 6 : 8 }; } };
+  const cache = Object.create(null);
+  assert.deepStrictEqual(R.glyphWidths(ctx, 'ALPHA', cache), [6, 6, 6, 6, 6]);
+  assert.deepStrictEqual(R.glyphWidths(ctx, 'ALPHA · 3…', cache), [6, 6, 6, 6, 6, 6, 6, 6, 6, 6]);
+  assert.deepStrictEqual(asked, ['mono:A', 'mono:L', 'mono:P', 'mono:H', 'mono: ', 'mono:·', 'mono:3', 'mono:…']);
+  ctx.font = 'wide';
+  assert.deepStrictEqual(R.glyphWidths(ctx, 'AA', cache), [8, 8]);
+  assert.strictEqual(asked[asked.length - 1], 'wide:A', 'another font is measured again');
+  assert.strictEqual(asked.length, 9);
+});
+
+test("a turned glyph's box holds its turned corners", () => {
+  const flat = R.glyphBox(100, 50, 6, 14, 0);
+  assert.deepStrictEqual(flat, { x: 97, y: 43, w: 6, h: 14 });
+  const side = R.glyphBox(100, 50, 6, 14, Math.PI / 2);
+  assert.ok(Math.abs(side.w - 14) < 1e-9 && Math.abs(side.h - 6) < 1e-9);
+  const slant = R.glyphBox(0, 0, 10, 10, Math.PI / 4);
+  assert.ok(Math.abs(slant.w - 10 * Math.SQRT2) < 1e-9 && Math.abs(slant.x + 5 * Math.SQRT2) < 1e-9);
+});
