@@ -22,12 +22,16 @@
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Settings' })));
     host.appendChild(body);
     var editing = false;
+    // drafts say, for each form on the page, whether it holds an edit that is not saved: a refresh leaves such a page
+    // alone, so a value typed and refused (and the refusal's message) is not wiped by the next poll.
+    var drafts = [];
 
     function load() {
-      if (editing || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
+      if (editing || drafts.some(function (unsaved) { return unsaved(); }) || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
       return Promise.all([API.settings(), API.machines()]).then(function (r) {
         var restore = UI.captureState(body);
         U.clear(body);
+        drafts = [];
         var live = (r[1].machines || []).filter(function (m) { return !m.revoked_at; });
         body.appendChild(consolePanel(r[0], live));
         body.appendChild(machinesPanel(r[0], live));
@@ -132,6 +136,7 @@
         });
       }
 
+      drafts.push(function () { return Object.keys(changes()).length > 0; });
       return UI.panel('Console', h('div', { class: 'settings-form' },
         zoneList,
         row('time_zone', 'Time zone', zone, h('p', { class: 'note', text: 'Usage display days, the nightly backup and schedules follow this zone. You can change it freely: usage is stored in UTC slots. Older legacy days keep their original zone.' })),
@@ -162,11 +167,15 @@
           var input = h('input', { type: 'number', min: '0', max: '100', step: '1', class: 'narrow', placeholder: String(defaultCap),
             'aria-label': 'Worker cap of ' + m.name, 'data-focus-key': 'cap-' + m.id });
           input.value = m.worker_cap === null || m.worker_cap === undefined ? '' : m.worker_cap;
+          var saved = input.value;
+          drafts.push(function () { return input.value !== saved; });
           input.addEventListener('focus', function () { editing = true; });
           input.addEventListener('blur', function () { editing = false; });
           var saveButton = h('button', { class: 'btn small', type: 'button', text: 'Save', onclick: function () {
+            // A number field holding text it cannot parse reads as empty, which would clear the cap: refuse it instead.
+            if (input.validity && input.validity.badInput) { UI.toast('The cap is a whole number from 0 to 100, or empty for the default.', 'error'); return; }
             var value = input.value === '' ? null : Number(input.value);
-            UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(function () { editing = false; load(); });
+            UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(function (done) { editing = false; if (done !== null) saved = input.value; load(); });
           } });
           return h('span', { class: 'btn-row' }, input, h('span', { class: 'note', text: 'effective ' + m.effective_worker_cap }), saveButton);
         } },

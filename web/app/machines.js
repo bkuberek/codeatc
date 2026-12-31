@@ -171,6 +171,8 @@
       input.addEventListener('focus', function () { editing = true; });
       input.addEventListener('blur', function () { editing = false; });
       function save() {
+        // A number field holding text it cannot parse reads as empty, which would clear the cap: refuse it instead.
+        if (input.validity && input.validity.badInput) { UI.toast('The cap is a whole number from 0 to 100, or empty for the default.', 'error'); return; }
         var value = input.value === '' ? null : Number(input.value);
         editing = false;
         UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(load);

@@ -10,6 +10,12 @@
   var RESERVED = ['coordinator', 'worker', 'driven', 'owner', 'lane', 'name', 'handle', 'project', 'role'];
   var MAX_DESCRIPTION = 500;
   var MAX_INSTRUCTIONS = 64 * 1024;
+
+  // utf8Length counts bytes, which is what the console's limits count (roles.md, "Fields").
+  function utf8Length(text) {
+    text = String(text === undefined || text === null ? '' : text);
+    return typeof TextEncoder !== 'undefined' ? new TextEncoder().encode(text).length : unescape(encodeURIComponent(text)).length;
+  }
   var PROVIDERS = [['claude', 'Claude Code'], ['codex', 'Codex'], ['other', 'The other provider: the one that did not write the work it serves'], ['random', 'Random']];
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex', other: 'the other provider', random: 'random' };
   // CHOOSES is the provider list's choice for coordinator_chooses: it is no provider of its own.
@@ -60,8 +66,8 @@
     var description = String(v.description || '').trim();
     var instructions = String(v.instructions || '').trim();
     if (!name) throw new Error('A role needs a name.');
-    if (description.length > MAX_DESCRIPTION || /[\n\r]/.test(description)) throw new Error('The description is one line of at most ' + MAX_DESCRIPTION + ' characters.');
-    if (instructions.length > MAX_INSTRUCTIONS) throw new Error('The instructions are at most 64 KiB.');
+    if (utf8Length(description) > MAX_DESCRIPTION || /[\n\r]/.test(description)) throw new Error('The description is one line of at most ' + MAX_DESCRIPTION + ' bytes.');
+    if (utf8Length(instructions) > MAX_INSTRUCTIONS) throw new Error('The instructions are at most 64 KiB.');
     var home = String(v.home || '');
     if (!home) throw new Error('Choose the role’s home: a repository or a folder.');
     var kind = homeKind(project, home);
