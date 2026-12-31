@@ -236,6 +236,13 @@
     });
   }
 
+  // listShown is what List draws: the filtered items, with the canceled ones left out unless the state filter's choices
+  // include Canceled, as Columns and the radar leave them out (work.md, "Filters").
+  function listShown(items, f, now, limits) {
+    var keep = chosen(f.state).indexOf('canceled') >= 0;
+    return filterItems(items, f, now, limits, true).filter(function (it) { return keep || it.state !== 'canceled'; });
+  }
+
   // radarShown is what the radar shows of all the items: what the columns would, with the radar's archive (its cap counts
   // every done item together) and the canceled state filter.
   function radarShown(items, f, now, limits) {
@@ -621,7 +628,7 @@
     sortItems: sortItems, readyQueue: readyQueue, columns: columns, choices: choices, summaryText: summaryText, noteLine: noteLine,
     latestNote: latestNote, itemProgress: itemProgress, unresolvedNote: unresolvedNote, errorHelp: errorHelp, trackerPatch: trackerPatch,
     groupStreams: groupStreams, sectorStreams: sectorStreams, NO_STREAM: NO_STREAM,
-    radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
+    listShown: listShown, radarShown: radarShown, radarGroups: radarGroups, ledgerFields: ledgerFields, bodyWithoutTitle: bodyWithoutTitle,
     COLUMN_PAGE: COLUMN_PAGE, columnPage: columnPage, showsReady: showsReady, RADAR_GROUPS: RADAR_GROUPS, MODES: MODES,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
@@ -678,7 +685,7 @@
     function mode() { return prefs.mode || (phone() ? 'list' : 'board'); }
 
     function open() {
-      if (source || !shown) return;
+      if (source || !shown || document.hidden) return;   // a hidden tab opens it when it is shown (onVisibility)
       status = '';
       source = new root.EventSource(API.workStreamURL(p.id));
       source.addEventListener('snapshot', function (e) {
@@ -1019,7 +1026,7 @@
     var radar = null, radarBox = null;
     // reqState is what the request cards keep between draws (requests.js): drafts, opened details and the requests
     // answered here, which the page stops attaching at once.
-    var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {} };
+    var reqState = root.LabRequests ? root.LabRequests.newState() : { drafts: {}, expanded: {}, answered: {}, refused: {}, sending: {} };
     // colLimit is how many cards each board column draws, by state, after its "Show more".
     var colLimit = {};
 
@@ -1160,7 +1167,7 @@
         radarView(view.items, now, limits);
         return;
       }
-      var items = filterItems(view.items, prefs, now, limits, true);
+      var items = mode() === 'board' ? filterItems(view.items, prefs, now, limits, true) : listShown(view.items, prefs, now, limits);
       var archivedN = archivedCounts(view.items, prefs, now, limits, true).lanes;
       var restore = UI.captureState(itemsHost);
       U.clear(itemsHost);
@@ -1337,12 +1344,14 @@
       node: node,
       headerControls: headerControls,
       setContext: function (c) { ctx = c; },
-      // update takes the project as read again: a change to its archive limits (G36) redraws the items at once.
+      // update takes the project as read again: a change to its archive limits (G36) redraws the items at once, and one
+      // to its autonomy (which the ready queue and its launch buttons follow) redraws the page.
       update: function (project) {
         var before = p;
         p = project || p;
         if (!shown) return;
         if (!view) { header(); return; }
+        if (before && before.autonomy !== p.autonomy) { draw(); return; }
         if (before && (before.done_keep_days !== p.done_keep_days || before.done_max_items !== p.done_max_items)) drawItems();
       },
       show: function () { shown = true; draw(); open(); },

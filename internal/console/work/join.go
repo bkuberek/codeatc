@@ -134,7 +134,7 @@ func join(items []protocol.WorkItem, sessions []store.Session, names map[string]
 		if i, ok := byID[v.IssueRef]; ok && v.IssueRef != "" {
 			at, via = i, ViaIssue
 		} else if list := assignees[s.Handle]; len(list) > 0 {
-			at, via = list[0], ViaAssignee
+			at, via = longestID(list, items), ViaAssignee
 		} else if i, ok := branchItem(v.Branch, ids, byLower); ok {
 			at, via = i, ViaBranch
 		}
@@ -148,6 +148,18 @@ func join(items []protocol.WorkItem, sessions []store.Session, names map[string]
 		views[at].Sessions = append(views[at].Sessions, v)
 	}
 	return views, free
+}
+
+// longestID picks, among item indexes, the one with the longest ID; a tie goes to the smaller ID.
+func longestID(list []int, items []protocol.WorkItem) int {
+	best := list[0]
+	for _, i := range list[1:] {
+		a, b := items[i].ID, items[best].ID
+		if len(a) > len(b) || len(a) == len(b) && a < b {
+			best = i
+		}
+	}
+	return best
 }
 
 // branchItem finds the item a branch is for: lab/<id>, <id>, or <id>-<slug>, case ignored.

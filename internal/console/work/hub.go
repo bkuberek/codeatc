@@ -102,7 +102,7 @@ func (m *Module) acquireTarget(ctx context.Context, projectID string, t target) 
 	}
 	m.mu.Unlock()
 	h = &hub{m: m, projectID: projectID, viewers: 1, subs: map[chan []byte]struct{}{}, pending: map[string]chan protocol.Frame{}, target: t}
-	if err := h.loadSessions(ctx, true); err != nil {
+	if err := h.loadSessions(ctx); err != nil {
 		return nil, err
 	}
 	// Another subscriber may have finished its initial read while this one
@@ -368,15 +368,35 @@ func (h *hub) answer(reqID string, f protocol.Frame) {
 	}
 }
 
-// loadSessions reads the project's sessions and machine names, at most every SessionsEvery unless forced.
-func (h *hub) loadSessions(ctx context.Context, force bool) error {
+// loadSessions reads the project's sessions, requests and machine names now.
+func (h *hub) loadSessions(ctx context.Context) error {
 	h.mu.Lock()
-	if !force && time.Since(h.readAt) < h.m.opts.sessionsEvery {
+	h.readAt = time.Now()
+	h.mu.Unlock()
+	return h.read(ctx)
+}
+
+// readAfter reads the project's sessions, requests and machine names for a change the console committed at
+// changed, at most every SessionsEvery. It reads nothing when a read began at or after changed, which
+// saw the change; inside SessionsEvery of the last read it reads nothing and returns how long until it may, so the
+// caller reads then and the change is not left for a later one (work.md, "Sessions on an item").
+func (h *hub) readAfter(ctx context.Context, changed time.Time) (time.Duration, error) {
+	h.mu.Lock()
+	if !h.readAt.Before(changed) {
 		h.mu.Unlock()
-		return nil
+		return 0, nil
+	}
+	if since := time.Since(h.readAt); since < h.m.opts.sessionsEvery {
+		h.mu.Unlock()
+		return h.m.opts.sessionsEvery - since, nil
 	}
 	h.readAt = time.Now()
 	h.mu.Unlock()
+	return 0, h.read(ctx)
+}
+
+// read reads the project's sessions, requests and machine names.
+func (h *hub) read(ctx context.Context) error {
 	since := h.m.st.Now().AddDate(0, 0, -RecentDays).UnixMilli()
 	sessions, err := h.m.st.ListWorkSessions(ctx, h.projectID, since)
 	if err != nil {

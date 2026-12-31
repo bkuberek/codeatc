@@ -298,7 +298,7 @@ func (r *Reader) Item(ctx context.Context, id string) (protocol.WorkItem, error)
 		return protocol.WorkItem{}, &remote.Error{Code: "not_found"}
 	}
 	item, ok := r.item(*response.Repository.Issue, label)
-	if !ok {
+	if !ok || !strings.EqualFold(item.ID, r.id(repository, strconv.FormatInt(number, 10))) {
 		return protocol.WorkItem{}, &remote.Error{Code: "not_found"}
 	}
 	item.Body = clipBody(response.Repository.Issue.Body)
