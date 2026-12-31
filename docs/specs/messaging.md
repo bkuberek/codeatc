@@ -347,7 +347,7 @@ The checks, in this order: the request's shape (`400 invalid`); the size of the 
 |---|---|
 | Recipients of one broadcast | At most 50 sessions that receive; skipped sessions do not count. The preview answers `over_cap: true` past it, and the send is `400 invalid` |
 | Broadcasts of the owner | 30 in any 60 minutes, counted from the newest 31 `message.broadcast_sent` events (`events_type`), so the count reads at most 31 rows. Past it the send is `429 limit_reached`, with `retry_after_ms` and `Retry-After` until the oldest of the 30 is an hour old. A retry of a stored broadcast is not counted. A `project:` message that the owner sends through a machine's route is one of the 30 ([Why browser only](#why-browser-only)); the owner's `project:` messages through `POST /v1/messages` are not counted |
-| Each message | Body 1 to 8192 bytes after redaction; 0 to 5 files; `kind` `instruction` (the default) or `notice`; `expires_in_ms` from 1 minute to 7 days, 24 hours by default; no `reply_to` |
+| Each message | Body 1 to 8192 bytes of UTF-8 after redaction, with no null character (`400 invalid`: Postgres refuses it in text); 0 to 5 files; `kind` `instruction` (the default) or `notice`; `expires_in_ms` from 1 minute to 7 days, 24 hours by default; no `reply_to` |
 
 ### Storage and audit
 
