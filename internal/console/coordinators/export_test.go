@@ -101,7 +101,6 @@ func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff 
 	return m.supervise(ctx, p, handsOff, nil)
 }
 
-
 // ArmCommandTimer arms the pending commands' timer for the earliest expiry held, as a queued, replaced or typed
 // command does, so a test that moved the clock lets the timer itself fire instead of firing it by hand.
 func ArmCommandTimer(m *Module) {

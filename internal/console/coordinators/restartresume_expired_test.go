@@ -67,4 +67,3 @@ func TestAResumedRestartThatExpiredResumesAgain(t *testing.T) {
 		t.Fatalf("the restart after an expired resume = %+v, item resume %q, prompt %q", ev, item.ResumeProviderSessionID, item.Prompt)
 	}
 }
-
