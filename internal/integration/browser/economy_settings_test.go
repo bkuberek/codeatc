@@ -67,8 +67,7 @@ func TestProjectEconomySettings(t *testing.T) {
 			// second PATCH that leaves the digest settings as they are.
 			eval(`for (const [id, v] of [['#economy-compact-above','150000'],['#economy-reuse-below','100000']]) {var f=document.querySelector(id);f.value=v;f.dispatchEvent(new Event('input',{bubbles:true}))};__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
 			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('#economy-compact-above').value==='150000' && document.querySelector('#economy-reuse-below').value==='100000'`)
-			saved, err = w.st.GetProject(t.Context(), w.project.ID)
-			if err != nil {
+			if saved, err = w.st.GetProject(t.Context(), w.project.ID); err != nil {
 				t.Fatal(err)
 			}
 			if e := saved.EconomySettings(); e.CoordinatorCompactAboveTokens != 150000 || e.ReuseBelowTokens != 100000 || e.DigestHoldMinutes != 30 || len(e.DigestClasses) != 5 {

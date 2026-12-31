@@ -133,3 +133,17 @@ func TestReviewSizingIsOffUntilTheOwnerTurnsItOn(t *testing.T) {
 		t.Fatalf("back to its default: %v, %s", err, got.Economy)
 	}
 }
+
+// preset names the preset the owner applied last (console-api.md, "Economy presets"): defaults or economy, "" for none.
+func TestTheEconomyPresetKey(t *testing.T) {
+	if e := store.ParseEconomy(nil); e.Preset != "" {
+		t.Fatalf("default preset = %q", e.Preset)
+	}
+	merged, err := store.MergeEconomy(nil, json.RawMessage(`{"preset":"economy"}`))
+	if err != nil || store.ParseEconomy(merged).Preset != store.PresetEconomy {
+		t.Fatalf("preset economy = %s, %v", merged, err)
+	}
+	if _, err := store.MergeEconomy(nil, json.RawMessage(`{"preset":"turbo"}`)); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("an unknown preset = %v, want invalid", err)
+	}
+}

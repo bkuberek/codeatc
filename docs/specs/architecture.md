@@ -127,6 +127,7 @@ internal/
   protocol/        wire types shared by console and daemon, with validation and the event catalog
     link/          atcd's HTTP client of the worker protocol (from RopeShift's worker link)
   console/         the server core: atcd's routes, the owner's sign-in and JSON API, applying reports, jobs
+    economy/       the presets of proposal 0011 (presets.json, embedded and dated): Defaults and Economy, which the Models and tiers panel fills
     access/        the access providers (tailscale, local): the startup check, the gate of every request (the Host check under local) and the identity of a browser request
     <feature>/     one sub-package per feature that adds routes through console.Module: terminal relay, messaging (routing, guards, the owner's inbox), metrics, coordinators, schedules, requests
     requests/      owner requests: atc_ask and the coordinator's answer and escalation, the owner's answer, the expiry timer
