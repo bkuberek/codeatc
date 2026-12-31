@@ -317,6 +317,10 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			}
 			eval(`__browserClick(document.querySelector('details.work-owner > summary'))`)
 			until(`document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'open'`)
+			// A redraw between the click and its toggle event (a snapshot or a filter, in one task here) keeps the choice.
+			eval(`__browserClick(document.querySelector('details.work-owner > summary'));` + workFilterJS("state", "in_review"))
+			until(`!!document.querySelector('details.work-owner') && !document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'closed'`)
+			eval(workFilterJS("state"))
 			mu.Lock()
 			defer mu.Unlock()
 			if len(errs) > 0 {

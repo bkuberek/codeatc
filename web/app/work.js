@@ -777,7 +777,11 @@
       if (!q.total) return null;
       var open = prefs.owner !== 'closed' && q.open.length > 0;
       var d = h('details', { class: 'work-owner', 'data-owner-strip': '' },
-        h('summary', { text: 'Waiting on you (' + q.open.length + ')' }),
+        h('summary', { text: 'Waiting on you (' + q.open.length + ')', onclick: function () {
+          // The toggle event fires after the click's task; a redraw in between builds a new strip from prefs, so the
+          // choice is kept at the click, from the state the click is about to flip.
+          if (q.open.length) { prefs.owner = d.open ? 'closed' : 'open'; save(); }
+        } }),
         q.open.length ? h('ol', { class: 'work-owner-list' }, q.open.map(function (o) {
           return h('li', { 'data-item': o.item.id },
             h('button', { type: 'button', class: 'work-ready-item', onclick: function () { detail(o.item); } },

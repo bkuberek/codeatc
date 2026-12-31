@@ -509,3 +509,49 @@ func TestTheWorkViewAttachesRequestsToOwnerItems(t *testing.T) {
 		t.Fatalf("K2 = %+v", k2)
 	}
 }
+
+// A request asked inside the sessions interval of the last read still reaches the open view: the stream reads again
+// once the interval has passed, and does not wait for the next commit.
+func TestTheWorkViewReadsARequestAskedInsideTheSessionsInterval(t *testing.T) {
+	r := newRig(t, work.WithTiming(2*time.Second, 500*time.Millisecond, 2*time.Second))
+	m := r.machine("alpha", protocol.FeatureWork)
+	beta := r.machine("beta", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n"+
+		"| **K1** Print it | the owner: Print budget | blocked |\n\n"+
+		"## Waiting on the owner\n\n| Owner item | Decides or does | What waits on it |\n|---|---|---|\n| **Print budget** | Raise the budget | K1 |\n")
+	p := r.project(m, checkout)
+	if status, body := r.do(http.MethodPatch, "/v1/projects/demo", map[string]any{"tracker_ref": "docs/ledger.md", "tracker_config": map[string]any{"layout": "table"}}); status != http.StatusOK {
+		t.Fatalf("patch = %d %s", status, body)
+	}
+	asker, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleCoordinator,
+		Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	m.serve(t.Context())
+	until(t, views, "the ledger's items", func(v work.View) bool { return len(v.Items) == 2 })
+	req, err := r.st.CreateRequest(t.Context(), store.NewRequest{ID: r.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
+		ProjectID: p.ID, Item: "print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget?", Options: []string{"Yes", "No"},
+		ExpiresAt: r.st.Now().Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The commit pokes no stream by itself; a revoked machine does, as an ask through the API would.
+	if status, body := r.do(http.MethodPost, "/v1/machines/"+beta.id+"/revoke", nil); status != http.StatusOK {
+		t.Fatalf("revoke = %d %s", status, body)
+	}
+	until(t, views, "the request on the owner item", func(v work.View) bool {
+		for _, it := range v.Items {
+			if it.ID == "Print-budget" && len(it.Requests) == 1 && it.Requests[0].ID == req.Request.ID {
+				return true
+			}
+		}
+		return false
+	})
+}

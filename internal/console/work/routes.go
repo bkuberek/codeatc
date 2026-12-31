@@ -52,6 +52,25 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 	keepalive := time.NewTicker(keepaliveEvery)
 	defer keepalive.Stop()
 	updatedAt := p.UpdatedAt
+	// later fires when a wake came inside the sessions interval: the change is read once the interval has passed.
+	var later <-chan time.Time
+	changed := func() {
+		wait, err := h.loadSessions(ctx, false)
+		if err != nil {
+			return
+		}
+		if wait > 0 {
+			later = time.After(wait)
+			return
+		}
+		if p, err := m.st.GetProject(ctx, h.projectID); err == nil && p.UpdatedAt != updatedAt {
+			updatedAt = p.UpdatedAt
+			if t, err := m.resolve(ctx, p, store.ProjectUpdate{}); err == nil {
+				h.retarget(ctx, t)
+			}
+		}
+		h.broadcast()
+	}
 	for {
 		wake := m.routes.Hub().Wait()
 		select {
@@ -60,16 +79,10 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 				return nil
 			}
 		case <-wake:
-			if err := h.loadSessions(ctx, false); err != nil {
-				continue
-			}
-			if p, err := m.st.GetProject(ctx, h.projectID); err == nil && p.UpdatedAt != updatedAt {
-				updatedAt = p.UpdatedAt
-				if t, err := m.resolve(ctx, p, store.ProjectUpdate{}); err == nil {
-					h.retarget(ctx, t)
-				}
-			}
-			h.broadcast()
+			changed()
+		case <-later:
+			later = nil
+			changed()
 		case <-keepalive.C:
 			if !write(": keepalive\n\n") {
 				return nil
