@@ -61,7 +61,7 @@ What it does, in this order, and stops at the first failure with a message on st
 3. Downloads the archive and `checksums.txt` there, with `curl` or `wget` (https only), or copies them from a `file://` URL or a directory.
 4. Compares the archive's sha256 (`sha256sum`, else `shasum -a 256`) with its line in `checksums.txt`. A mismatch, or no line, stops here: **nothing is written to the install directory before the checksum is verified**, and the directory is not even created.
 5. Extracts `atc-tower`, `atcd` and `atc` (only those names) into the temporary directory.
-6. Creates the install directory if needed, and installs each binary as a new file renamed into place, mode 0755, so a running binary is replaced rather than overwritten.
+6. Creates the install directory if needed, refuses any binary destination that is a directory or a link to one before replacing any binary, and installs each binary as a new file renamed into place, mode 0755, so a running binary is replaced rather than overwritten.
 7. Links `lab` to `atc` in that directory. A `lab` that is a file, such as an old Lab Console binary, is left alone with a warning.
 8. Prints the next steps: the `PATH` line if the directory is not on `PATH`, a note if `tmux` is missing, and `atc-tower setup local`.
 
