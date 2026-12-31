@@ -213,13 +213,13 @@ func TestTrustRefusesADirectoryPastTheEntryLimit(t *testing.T) {
 		}
 	}
 	rows := []string{own}
-	if !onlyDirectory(context.Background(), rows, own, nameBatch+10) {
+	if !onlyDirectory(context.Background(), rows, own, onlyIn(big, nameBatch+10)) {
 		t.Error("a directory with exactly the limit's entries was refused")
 	}
-	if onlyDirectory(context.Background(), rows, own, nameBatch+9) {
+	if onlyDirectory(context.Background(), rows, own, onlyIn(big, nameBatch+9)) {
 		t.Error("a directory with one entry past the limit was answered")
 	}
-	if !onlyDirectory(context.Background(), rows, own, entryLimit) {
+	if !onlyDirectory(context.Background(), rows, own, defaultEntryLimit) {
 		t.Error("the walk refused its own directory under the default limit")
 	}
 }
@@ -229,11 +229,22 @@ func TestTrustWalkStopsOnCancel(t *testing.T) {
 	own := mkdirs(t, realTempDir(t), "project")[0]
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if onlyDirectory(ctx, []string{own}, own, entryLimit) {
+	if onlyDirectory(ctx, []string{own}, own, defaultEntryLimit) {
 		t.Error("a cancelled walk answered")
 	}
 	err := eachName(ctx, own, entryLimit, func(string) error { return nil })
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("eachName on a cancelled context = %v, want context.Canceled", err)
+	}
+}
+
+// onlyIn is a per-directory limit that caps only dir at n; every other directory on the walk keeps entryLimit, so
+// the machine's own /tmp cannot decide a test about one directory.
+func onlyIn(dir string, n int) func(string) int {
+	return func(d string) int {
+		if d == dir {
+			return n
+		}
+		return entryLimit
 	}
 }

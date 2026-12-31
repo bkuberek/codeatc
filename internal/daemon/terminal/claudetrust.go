@@ -164,10 +164,10 @@ func namesOwnDirectory(ctx context.Context, item protocol.LaunchItem, ws workspa
 		return false
 	}
 	repository, folder, ok := d.PathRows()
-	if !ok || !onlyDirectory(ctx, folder, ws.dir, entryLimit) {
+	if !ok || !onlyDirectory(ctx, folder, ws.dir, defaultEntryLimit) {
 		return false
 	}
-	return !d.Repository || onlyDirectory(ctx, repository, ws.checkout, entryLimit)
+	return !d.Repository || onlyDirectory(ctx, repository, ws.checkout, defaultEntryLimit)
 }
 
 // pathForms is a path as given and with its symbolic links resolved, when that differs.
@@ -197,7 +197,9 @@ const lostBlanks = "\x00"
 // (os.SameFile, which takes a link to dir for dir). A directory it cannot list or that holds more than limit entries
 // (read a batch at a time, with ctx checked between batches), a path that is not absolute, more than spellingLimit
 // matches at one element, or a cancelled ctx is a doubt, and a doubt is no.
-func onlyDirectory(ctx context.Context, rows []string, dir string, limit int) bool {
+// limit is taken per directory so a test can measure one directory against a small cap; production passes
+// defaultEntryLimit, the same cap for every directory.
+func onlyDirectory(ctx context.Context, rows []string, dir string, limit func(dir string) int) bool {
 	own, err := os.Stat(dir)
 	if err != nil || !own.IsDir() || len(rows) == 0 {
 		return false
@@ -210,7 +212,7 @@ func onlyDirectory(ctx context.Context, rows []string, dir string, limit int) bo
 	for _, element := range strings.Split(pattern[1:], "/") {
 		var next []string
 		for _, parent := range dirs {
-			err := eachName(ctx, parent, limit, func(name string) error {
+			err := eachName(ctx, parent, limit(parent), func(name string) error {
 				if !spelledAs(element, foldSpelling(name)) {
 					return nil
 				}
@@ -341,6 +343,9 @@ func foldASCII(s string) (string, bool) {
 // entryLimit bounds the entries onlyDirectory reads in one directory on its way: a directory with more is a doubt,
 // so a launch under a huge directory (a busy shared /tmp) costs at most this many names per capture.
 const entryLimit = 100_000
+
+// defaultEntryLimit is the limit onlyDirectory takes in production: entryLimit for every directory on the walk.
+func defaultEntryLimit(string) int { return entryLimit }
 
 // nameBatch is how many entries eachName reads at a time, between checks of its context.
 const nameBatch = 1024
