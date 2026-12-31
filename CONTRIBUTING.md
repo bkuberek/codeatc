@@ -62,6 +62,8 @@ In CI each test job runs `go test -json` through `scripts/testreport`, which pri
 
 A new package needs nothing: it is a unit package, on the backends when its tests use `internal/store/storetest`. One whose tests start real processes belongs in the `system` list of `scripts/test-packages.sh`.
 
+Every night the soak (`.github/workflows/soak.yml`) runs the `system` and `browser` jobs three times each on both backends against `main`, to catch the flakes a single run misses; its failures go to the same ledger ([deployment.md, "Nightly soak"](docs/specs/deployment.md#nightly-soak)). Run it by hand with `gh workflow run soak.yml`, or `--ref <branch>` for a branch.
+
 ### Quarantining a flake
 
 Only a triaged issue labeled `flake` (never `bug`) permits quarantine. Add one line to `scripts/quarantine.txt`: `package TestName issue-number owner YYYY-MM-DD`. Use a module-relative package, an exact top-level test name, a repository issue number and a GitHub login. The UTC expiry is inclusive, at most seven days ahead; never quarantine a package. Reviewers check the issue's evidence and owner. CI checks its labels with the default read token.
@@ -107,7 +109,7 @@ The browser tests drive headless Chromium and sit behind the build tag `browser`
 go test -tags browser ./internal/integration/browser/
 ```
 
-They find Chromium through `ATC_BROWSER_PATH`, then a Chromium or Chrome on your `PATH`, then Playwright's headless shell in its cache. Without a browser they are skipped; `ATC_BROWSER_TESTS=1` makes a missing browser fail the run.
+They find Chromium through `ATC_BROWSER_PATH`, then a Chromium or Chrome on your `PATH`, then Playwright's headless shell in its cache. Without a browser they are skipped; `ATC_BROWSER_TESTS=1` makes a missing browser fail the run. `ATC_BROWSER_BUDGET=1` enforces the performance budgets of `TestTheRadarDrawsAThousandBlips`, which otherwise only records its timings; the nightly soak sets it.
 
 ### Setup against real services
 
