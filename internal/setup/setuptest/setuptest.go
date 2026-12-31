@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
@@ -174,4 +175,16 @@ func (s *Sandbox) StopAll() {
 	for _, socket := range sockets {
 		tmuxtest.Stop(s.t, socket)
 	}
+}
+
+// SystemdHost is setup.NewHost with systemd's user manager on every operating system. The fake systemctl runs the
+// units it starts, so a test that needs its services to run, or that seeds units under systemd/user, installs with
+// it; the launchd path is tested by its calls in internal/setup.
+func SystemdHost() (*setup.Host, error) {
+	host, err := setup.NewHost()
+	if err != nil {
+		return nil, err
+	}
+	host.GOOS = "linux"
+	return host, nil
 }
