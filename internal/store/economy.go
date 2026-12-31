@@ -150,3 +150,28 @@ func ValidateEconomy(doc map[string]json.RawMessage) error {
 	}
 	return nil
 }
+
+// ClassWake marks a message that always wakes its coordinator: NewMessage.Class for the console's own notices that
+// need a decision (messaging.md, "Digest").
+const ClassWake = "wake"
+
+// DigestClassOf is the Digest class of a message, or "" when it wakes: the class its sender in the console set, else
+// the owner's messages and every message of an owner request wake, a session's notice is peer_notice and its other
+// kinds wake, and a notice of the console is console_notice.
+func DigestClassOf(m NewMessage) string {
+	switch {
+	case m.Class == ClassWake:
+		return ""
+	case m.Class != "":
+		return m.Class
+	case m.FromKind == FromOwner || m.RequestID != "":
+		return ""
+	case m.FromKind == FromSession:
+		if m.Kind == MsgNotice {
+			return DigestPeerNotice
+		}
+		return ""
+	default:
+		return DigestConsoleNotice
+	}
+}

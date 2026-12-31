@@ -941,7 +941,7 @@ func (m *Module) releaseRole(w http.ResponseWriter, r *http.Request, owner conso
 	}
 	m.hub.Poke()
 	if released != nil && released.Live() && released.State != store.StatePending {
-		m.notifyLane(ctx, *released, fmt.Sprintf(releasedRoleNotice, role.Slug, p.Slug, role.Slug, p.Slug))
+		m.notifyLaneAs(ctx, *released, store.DigestConfirmation, fmt.Sprintf(releasedRoleNotice, role.Slug, p.Slug, role.Slug, p.Slug))
 	}
 	return m.writeRole(w, r, http.StatusOK, p, role.ID, nil)
 }
