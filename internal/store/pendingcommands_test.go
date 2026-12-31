@@ -144,19 +144,22 @@ func TestDesiredCommandsAreHeldBySwitchesAndTheManualLevel(t *testing.T) {
 // nothing is due.
 func TestExpirePendingCommands(t *testing.T) {
 	f, m, p, coord, worker := pendingFixture(t)
-	if got, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
+	if got, _, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
 		t.Fatalf("expire with none = %v, %v", got, err)
 	}
 	pc, _ := f.queue(t, worker, coord, "/compact")
 	f.clock.Advance(29 * time.Minute)
-	if got, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
+	if got, _, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
 		t.Fatalf("expire early = %v, %v", got, err)
 	}
 	f.clock.Advance(time.Minute)
 	before, _ := f.GetMachine(f.ctx, m.ID)
-	got, err := f.ExpirePendingCommands(f.ctx)
+	got, asOf, err := f.ExpirePendingCommands(f.ctx)
 	if err != nil || len(got) != 1 || got[0].ID != pc.ID {
 		t.Fatalf("expire on time = %v, %v", got, err)
+	}
+	if want := f.clock.Now().UnixMilli(); asOf != want {
+		t.Fatalf("expire on time read as of %d, want %d", asOf, want)
 	}
 	after, _ := f.GetMachine(f.ctx, m.ID)
 	if after.DesiredRev <= before.DesiredRev {
@@ -175,7 +178,7 @@ func TestExpirePendingCommands(t *testing.T) {
 	if got := f.desiredCommandIDs(t, m.ID); len(got) != 0 {
 		t.Fatalf("desired lists an ended worker's command: %v", got)
 	}
-	if got, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 1 || got[0].ID != ended.ID {
+	if got, _, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 1 || got[0].ID != ended.ID {
 		t.Fatalf("expire ended = %v, %v", got, err)
 	}
 	evs, _ = f.EventsOfType(f.ctx, "session.command_expired", 0, 10)
