@@ -793,7 +793,7 @@ CREATE INDEX schedule_runs_fired    ON schedule_runs (fired_at);
 Rules the store adds:
 
 - `UNIQUE (schedule_id, trigger, due_at)` is the claim of a slot: the firing inserts the run first, and a conflict rolls the firing back, so a slot never runs twice. A manual run ([schedules.md](./schedules.md#run-now)) claims `(schedule, 'manual', the request's time)`, so it never meets a slot, and a second request in the same millisecond finds the first run and answers it.
-- A firing locks the schedule's row and advances `next_run_at`, `last_run_at` and `last_outcome` in the transaction that claims its slots ([schedules.md](./schedules.md#firing)). Nothing else writes `next_run_at` but the owner's changes, a pause or resume, and the schedules module's `console.SettingsHook` on a change of `time_zone`, inside the settings transaction ([Settings](#settings)).
+- A firing locks the schedule's row and advances `next_run_at`, `last_run_at` and `last_outcome` in the transaction that claims its slots ([schedules.md](./schedules.md#firing)). Nothing else writes `next_run_at` but the owner's changes and a pause or resume (each computing it from the row it locks and the `time_zone` row it reads in its own transaction, [schedules.md](./schedules.md#firing)), and the schedules module's `console.SettingsHook` on a change of `time_zone`, inside the settings transaction ([Settings](#settings)).
 - `action` holds the prompt or body as the owner wrote it; events record its size only. `lane_id`, `launch_id` and `message_ids` carry no foreign key, so a run outlives what it made.
 - Archiving a project pauses the schedules whose action names it (a `resume` names the project of its lane), and revoking a machine pauses the `launch` and `resume` schedules on it, in the same transaction; retention deleting a session pauses the `resume` schedules that name it, in the statement's transaction.
 
@@ -1099,7 +1099,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `launch.queued` | owner or session | project | `queue_id`, `launch_id`, `machine_id`, `expires_at`, `reasons` (code/message array) |
 | `launch.dequeued` | system, owner, or session | project | `queue_id`, `reason` (`started`, `expired`, `canceled`, `failed`), `lane_id`, `reasons` |
 | `approval.requested` | session | approval | `kind` (`launch` or `relaunch`), `launch_id`, `project_id`, `provider`, `machine_id`, `issue_ref` (`beads_issue` in events stored before migration 0011); for a relaunch also `lane_id`, `generation` and `resume` |
-| `approval.decided` | owner | approval | `state` (`approved` or `denied`), `note`, `resulting_lane_id` |
+| `approval.decided` | owner | approval | `state` (`approved` or `denied`), `note` (redacted, [security.md](./security.md#secrets-in-data)), `resulting_lane_id` |
 | `approval.expired`, `approval.canceled` | system | approval | `reason` (for a canceled relaunch whose lane moved on, `lane_changed`) |
 | `request.created` | session (the asker) | request | `kind`, `asker_lane_id`, `project_id`, `to` (`coordinator` or `owner`), `coordinator_lane_id`, `option_count`, `question_bytes`, `detail_bytes`, `item_bytes` (when it names an item), `attachments` (each `id`, `media_type`, `size_bytes`), `expires_at`, `redacted`; never the question, the item, the detail, an option, a file name or a path |
 | `request.escalated` | session (the coordinator), or system | request | `reason` (`coordinator`, `coordinator_ended`, `coordinator_changed`, `undelivered`), `note_bytes` |

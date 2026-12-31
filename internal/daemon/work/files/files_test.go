@@ -110,14 +110,24 @@ func TestTheReadersLimits(t *testing.T) {
 	if _, _, err := r.Glob("many/*.md"); !errors.Is(err, files.ErrTooManyFiles) {
 		t.Errorf("1,001 files = %v", err)
 	}
-	// 8 MiB a read: 33 files of 256 KiB exceed it.
-	for i := range 33 {
+	// 8 MiB a read: 33 files of 256 KiB exceed it, before any is read.
+	for i := range 32 {
 		write(t, filepath.Join(checkout, "big", "b"+itoa(100+i)+".md"), strings.Repeat("y", files.MaxFileBytes))
 	}
-	entries, _, err := r.Glob("big/*.md")
-	if err != nil {
-		t.Fatal(err)
+	write(t, filepath.Join(checkout, "more", "b132.md"), strings.Repeat("y", files.MaxFileBytes))
+	if _, _, err := r.Glob("*/b*.md"); !errors.Is(err, files.ErrTooManyBytes) {
+		t.Errorf("33 files of 256 KiB = %v", err)
 	}
+	// Read keeps the budget too, across globs: 32 files are 8 MiB, and one more is over it.
+	entries, _, err := r.Glob("big/*.md")
+	if err != nil || len(entries) != 32 {
+		t.Fatalf("32 files = %d, %v", len(entries), err)
+	}
+	last, _, err := r.Glob("more/*.md")
+	if err != nil || len(last) != 1 {
+		t.Fatalf("the 33rd file = %d, %v", len(last), err)
+	}
+	entries = append(entries, last...)
 	r.Reset()
 	var failed error
 	for _, e := range entries {
@@ -126,7 +136,7 @@ func TestTheReadersLimits(t *testing.T) {
 			break
 		}
 	}
-	if failed == nil || !strings.Contains(failed.Error(), "8 MiB") {
+	if !errors.Is(failed, files.ErrTooManyBytes) || !strings.Contains(failed.Error(), "8 MiB") {
 		t.Errorf("a read over 8 MiB = %v", failed)
 	}
 	r.Reset()
