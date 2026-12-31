@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon"
@@ -25,6 +26,9 @@ type commandRecord struct {
 	Lane       string `json:"lane,omitempty"`
 	Generation int    `json:"generation,omitempty"`
 	Command    string `json:"command,omitempty"`
+	// TypedAt is when the Enter went to the pane, in epoch milliseconds: the lane's messages wait for discovery to
+	// show a row observed after it (after_command.go), after a restart too.
+	TypedAt int64 `json:"typed_at,omitempty"`
 }
 
 // waitingCommand is a coordinator's command that waits for its worker's prompt (worker-protocol.md, "Desired
@@ -37,6 +41,8 @@ type waitingCommand struct {
 	typed       bool
 	nextTry     time.Time
 	lastFailure string
+	// typedAt is when the Enter went to the pane; zero while it has not.
+	typedAt time.Time
 }
 
 // applyCommands takes the commands of a snapshot, with d.mu held. A command it holds that the snapshot no longer
@@ -62,38 +68,34 @@ func (d *Delivery) applyCommands(items []protocol.CommandItem) {
 }
 
 // typeCommands types each waiting command whose worker is at its prompt, and returns the lanes whose commands still
-// wait: the delivery holds back their messages, so a command goes before any message to its lane. typed says a
-// command went to its pane in this pass, so discovery's snapshot read before it is stale.
-func (d *Delivery) typeCommands(ctx context.Context, rows map[string]protocol.SessionRow, now time.Time) (held map[string]bool, typed bool) {
+// wait: the delivery holds back their messages, so a command goes before any message to its lane.
+func (d *Delivery) typeCommands(ctx context.Context, rows map[string]protocol.SessionRow, now time.Time) map[string]bool {
 	d.mu.Lock()
 	waiting := make([]*waitingCommand, 0, len(d.commands))
 	for _, c := range d.commands {
 		waiting = append(waiting, c)
 	}
 	d.mu.Unlock()
-	held = map[string]bool{}
+	held := map[string]bool{}
 	for _, c := range waiting {
 		if ctx.Err() != nil {
-			return held, typed
+			return held
 		}
-		waits, sent := d.stepCommand(ctx, c, rows, now)
-		if waits {
+		if d.stepCommand(ctx, c, rows, now) {
 			held[c.item.LaneID] = true
 		}
-		typed = typed || sent
 	}
-	return held, typed
+	return held
 }
 
-// stepCommand takes one command one step on. It reports whether the command still waits for its lane, and whether
-// it was typed into the pane in this step.
-func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[string]protocol.SessionRow, now time.Time) (waits, typed bool) {
+// stepCommand takes one command one step on. It reports whether the command still waits for its lane.
+func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[string]protocol.SessionRow, now time.Time) bool {
 	item := c.item
 	if !c.consulted {
 		rec, ok, err := d.loadCommand(ctx, item.ID)
 		if err != nil {
 			d.log.Warn("a command's record cannot be read", "command", item.ID, "error", err)
-			return true, false
+			return true
 		}
 		c.consulted = true
 		if ok && (rec.Typed || rec.Intent) {
@@ -101,32 +103,32 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 			c.typed = true
 			if rec.Reported {
 				d.forgetCommand(item.ID)
-				return false, false
+				return false
 			}
 		}
 	}
 	if c.typed {
 		d.reportTyped(ctx, c)
-		return false, false
+		return false
 	}
 	if now.UnixMilli() >= item.ExpiresAt {
 		// The console expires it at the same moment, and says so.
 		d.log.Info("a command expired before its worker reached its prompt", "command", item.ID, "lane", item.LaneID)
 		d.forgetCommand(item.ID)
-		return false, false
+		return false
 	}
 	row, ok := rows[item.LaneID]
 	switch {
 	case !ok || row.Generation < item.Generation:
 		// Not in discovery's snapshot yet, or discovery has not seen the generation the command is for.
-		return true, false
+		return true
 	case row.State == protocol.StateEnded || row.Generation > item.Generation:
 		// The console drops it on its next look; nothing is typed into another generation.
 		d.log.Info("a command's worker ended or moved on before its prompt", "command", item.ID, "lane", item.LaneID)
 		d.forgetCommand(item.ID)
-		return false, false
+		return false
 	case !atPrompt(row) || row.TmuxSocket == "" || row.TmuxTarget == "" || now.Before(c.nextTry):
-		return true, false
+		return true
 	}
 	attempted := false
 	err := d.typeCommand(ctx, row, item.Text, func(ctx context.Context) error {
@@ -144,7 +146,7 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 		}
 		attempted = true
 		return nil
-	})
+	}, func() { c.typedAt = d.cfg.Now() })
 	if !attempted {
 		// Even a failed journal write may have committed before its error reached
 		// us. Reload before another attempt rather than assuming there is no intent.
@@ -154,11 +156,18 @@ func (d *Delivery) stepCommand(ctx context.Context, c *waitingCommand, rows map[
 			c.lastFailure = err.Error()
 			d.log.Warn("a command could not be typed yet", "command", item.ID, "lane", item.LaneID, "error", err)
 		}
-		return true, false
+		return true
 	}
 	c.typed, c.failed = true, err != nil
+	if !c.typedAt.IsZero() {
+		// The command may have started a turn or, as /clear does, the session's next generation, which discovery shows
+		// only at the end of a later cycle: the lane's messages wait for that (after_command.go).
+		d.mu.Lock()
+		d.holdAfterCommandLocked(item.LaneID, item.Generation, c.typedAt)
+		d.mu.Unlock()
+	}
 	d.reportTyped(ctx, c)
-	return false, true
+	return false
 }
 
 // atPrompt says a session waits at its prompt, where typed keys are a new prompt: idle, or waiting for input that
@@ -169,8 +178,8 @@ func atPrompt(row protocol.SessionRow) bool {
 }
 
 // typeCommand types the text into the pane, then Enter after the pane input's delay, so the CLI reads typing and
-// not a paste.
-func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, text string, beforeTyping func(context.Context) error) error {
+// not a paste. entered is called just before the Enter goes to the pane.
+func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, text string, beforeTyping func(context.Context) error, entered func()) error {
 	typer, err := d.cfg.Tmux(row.TmuxSocket)
 	if err != nil {
 		return err
@@ -189,7 +198,12 @@ func (d *Delivery) typeCommand(ctx context.Context, row protocol.SessionRow, tex
 			}
 			return typer.Type(ctx, target, text)
 		},
-		func(ctx context.Context, keys ...string) error { return typer.Keys(ctx, target, keys...) },
+		func(ctx context.Context, keys ...string) error {
+			if slices.Contains(keys, "Enter") {
+				entered()
+			}
+			return typer.Keys(ctx, target, keys...)
+		},
 		text, d.cfg.Timing.D(protocol.PaneEnterDelay))
 }
 
@@ -201,7 +215,7 @@ func (d *Delivery) reportTyped(ctx context.Context, c *waitingCommand) {
 	item := c.item
 	// Persist the outcome before its event. If this fails, the durable intent
 	// remains and restart recovery reports ambiguity without touching the pane.
-	if err := d.saveCommand(ctx, item, false, c.failed); err != nil {
+	if err := d.saveCommand(ctx, c, false); err != nil {
 		d.log.Warn("a command outcome could not be written", "command", item.ID, "error", err)
 		return
 	}
@@ -219,7 +233,7 @@ func (d *Delivery) reportTyped(ctx context.Context, c *waitingCommand) {
 		d.log.Warn("a command outcome could not be journaled", "event", eventType, "command", item.ID, "error", err)
 		return
 	}
-	if err := d.saveCommand(ctx, item, true, c.failed); err != nil && ctx.Err() == nil {
+	if err := d.saveCommand(ctx, c, true); err != nil && ctx.Err() == nil {
 		d.log.Warn("a command's record could not be written", "command", item.ID, "error", err)
 	}
 	d.forgetCommand(item.ID)
@@ -234,10 +248,15 @@ func (d *Delivery) forgetCommand(id string) {
 	d.settledCommands[id] = d.cfg.Now()
 }
 
-func (d *Delivery) saveCommand(ctx context.Context, item protocol.CommandItem, reported, failed bool) error {
-	raw, err := json.Marshal(commandRecord{
-		Intent: true, Typed: true, Reported: reported, Failed: failed, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
-	})
+func (d *Delivery) saveCommand(ctx context.Context, c *waitingCommand, reported bool) error {
+	item := c.item
+	rec := commandRecord{
+		Intent: true, Typed: true, Reported: reported, Failed: c.failed, Lane: item.LaneID, Generation: item.Generation, Command: item.Command,
+	}
+	if !c.typedAt.IsZero() {
+		rec.TypedAt = c.typedAt.UnixMilli()
+	}
+	raw, err := json.Marshal(rec)
 	if err != nil {
 		return err
 	}
@@ -271,6 +290,13 @@ func (d *Delivery) resumeCommands(ctx context.Context) error {
 			continue
 		}
 		id := item.Key[len(commandPrefix):]
+		// The command may have been typed just before the restart: the lane's messages wait for discovery as they
+		// would have. An intent with no outcome may have had its Enter sent, so it counts from the intent.
+		typedAt := time.UnixMilli(item.At)
+		if rec.TypedAt > 0 {
+			typedAt = time.UnixMilli(rec.TypedAt)
+		}
+		d.holdAfterCommandLocked(rec.Lane, rec.Generation, typedAt)
 		if rec.Reported {
 			d.settledCommands[id] = time.UnixMilli(item.At)
 			continue
@@ -278,7 +304,7 @@ func (d *Delivery) resumeCommands(ctx context.Context) error {
 		if d.commands[id] == nil {
 			d.commands[id] = &waitingCommand{
 				item:      protocol.CommandItem{ID: id, LaneID: rec.Lane, Generation: rec.Generation, Command: rec.Command},
-				consulted: true, typed: true, failed: rec.Failed || !rec.Typed,
+				consulted: true, typed: true, failed: rec.Failed || !rec.Typed, typedAt: typedAt,
 			}
 		}
 	}

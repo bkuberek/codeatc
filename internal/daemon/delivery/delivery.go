@@ -114,7 +114,9 @@ type Delivery struct {
 	// typed or let go, so that a snapshot that still lists one does not bring it back.
 	commands        map[string]*waitingCommand
 	settledCommands map[string]time.Time
-	wake            chan struct{}
+	// afterCommand are the lanes whose messages wait for discovery after a command typed into them.
+	afterCommand map[string]afterCommand
+	wake         chan struct{}
 
 	host     daemon.DeliveryHost
 	sessions daemon.SessionSource
@@ -195,7 +197,7 @@ func New(cfg Config) *Delivery {
 	return &Delivery{
 		cfg: cfg, log: cfg.Logger, pending: map[string]*pending{}, watching: map[string]*watch{},
 		finished: map[string]time.Time{}, wake: make(chan struct{}, 1), warned: map[string]bool{},
-		commands: map[string]*waitingCommand{}, settledCommands: map[string]time.Time{},
+		commands: map[string]*waitingCommand{}, settledCommands: map[string]time.Time{}, afterCommand: map[string]afterCommand{},
 	}
 }
 
@@ -295,13 +297,9 @@ func (d *Delivery) step(ctx context.Context) {
 	rows := d.snapshot()
 	now := d.cfg.Now()
 	// A coordinator's command goes before any message to its lane: while it waits, the lane's messages wait too.
-	held, typed := d.typeCommands(ctx, rows, now)
-	if typed {
-		// Typing a command takes seconds (the Enter, then the watch of the screen), and the command may have started
-		// a turn or, as /clear does, the session's next generation. The messages are delivered from discovery's
-		// snapshot after it, not the one read before it.
-		rows, now = d.snapshot(), d.cfg.Now()
-	}
+	held := d.typeCommands(ctx, rows, now)
+	// After a command, the lane's messages wait for discovery to show the command's effect (after_command.go).
+	d.holdAfterCommands(held, rows, now)
 	d.mu.Lock()
 	var due []*pending
 	for _, p := range d.pending {
