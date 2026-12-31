@@ -551,6 +551,14 @@
   // pings says whether a blip pings: one waiting for input or blocked, and a group with such a member or a lost one.
   function pings(b, kind) { return b.tone === 'warn' || (kind === 'group' && b.tone === 'bad'); }
 
+  // compacts says whether a blip draws the compaction's mark: a working session that compacts its context ("A blip",
+  // Compacting). A satellite and a group have no room for it.
+  function compacts(b, kind) { return !!b.compacting && kind !== 'satellite' && kind !== 'group'; }
+  // COMPACT_SPAN is how far outside its ring a compaction's rings start (a station's, the others'); COMPACT_TURN the
+  // milliseconds one takes to close in; COMPACT_STILL the phases its two rings stand at without motion.
+  var COMPACT_SPAN = { station: 10, other: 7 }, COMPACT_TURN = 1600, COMPACT_STILL = [0.3, 0.7];
+  function compactRadius(kind, s, phase) { return ringRadius(kind, s) + 1.5 + (1 - phase) * (kind === 'station' ? COMPACT_SPAN.station : COMPACT_SPAN.other); }
+
   function bodyPath(g, kind, x, y, s) {
     g.beginPath();
     if (kind === 'hex') {
@@ -593,6 +601,17 @@
         g.strokeStyle = c; g.lineWidth = 1.5; g.globalAlpha = alpha * (1 - phase) * 0.75;
         g.beginPath(); g.arc(x, y, s + 3 + phase * (station ? 16 : 11), 0, TAU); g.stroke();
       }
+    }
+    // Compacting: two dashed rings of its colour that close in on the ring every 1.6 s, squeezing its context, the
+    // reverse of a ping; two still rings with reduced motion.
+    if (compacts(b, kind)) {
+      g.lineWidth = 1.25; g.setLineDash([2, 2]); g.strokeStyle = c;
+      for (var cp = 0; cp < 2; cp++) {
+        var squeeze = env.moving ? ((now / COMPACT_TURN + seed + cp / 2) % 1) : COMPACT_STILL[cp];
+        g.globalAlpha = alpha * (0.25 + 0.65 * squeeze);
+        g.beginPath(); g.arc(x, y, compactRadius(kind, s, squeeze), 0, TAU); g.stroke();
+      }
+      g.setLineDash([]);
     }
     g.globalAlpha = lit;
     // The body: solid while the session is alive and heard, hollow while it starts, once it is done, or when it is lost.
@@ -698,6 +717,7 @@
   function extentOf(b, many) {
     var kind = blipKind(b), s = blipSize(b, many), e = blipReach(b, many);
     if (pings(b, kind)) e = Math.max(e, s + 3 + 0.75 * (kind === 'station' ? 16 : 11) + 0.75);
+    if (compacts(b, kind)) e = Math.max(e, compactRadius(kind, s, COMPACT_STILL[0]) + 0.75);
     if (b.tone === 'info' && kind !== 'satellite' && kind !== 'group') e = Math.max(e, s + 3.75);
     if (b.marks && b.marks.length && kind !== 'satellite' && kind !== 'group') e = Math.max(e, ringRadius(kind, s) + (kind === 'station' ? 0 : 0.5) + 3);
     if (b.paused) e = Math.max(e, Math.hypot(e * 0.8 + 6, e * 0.8 + 7.9));
@@ -706,11 +726,17 @@
 
   // glyphScale is the scale a glyph draws its blip at on a tile of a size: 1, or less where the blip's drawing would
   // reach past the tile (a station's beacon, a ping), so that it is drawn whole.
-  function glyphScale(b, size) { return Math.min(1, (size / 2 - 1) / extentOf(b, false)); }
+  // opts adds the owner's marks: the chosen ring (5 px) and the reticle round it (6 px and its stroke).
+  function glyphScale(b, size, opts) {
+    var e = extentOf(b, false);
+    if (opts && opts.marked) e += 5;
+    if (opts && opts.lit) e = (e + 5) * Math.SQRT2 + 1;
+    return Math.min(1, (size / 2 - 1) / e);
+  }
 
   // glyph draws one blip on a small Night tile, for the legend and the card: the scope's own drawing of it, scaled down
-  // whole where it would not fit the tile.
-  function glyph(b, size) {
+  // whole where it would not fit the tile. opts: {lit (the owner's reticle), marked (the chosen ring)}, for the legend.
+  function glyph(b, size, opts) {
     var doc = root.document, c = doc.createElement('canvas'), dpr = Math.min(3, root.devicePixelRatio || 1);
     size = size || 32;
     c.width = c.height = Math.round(size * dpr);
@@ -722,9 +748,10 @@
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.fillStyle = '#070b14';
     g.beginPath(); if (g.roundRect) g.roundRect(0, 0, size, size, size / 4); else g.rect(0, 0, size, size); g.fill();
-    var faint = b.tone === 'done' || b.tone === 'ended' || b.tone === 'faint', k = glyphScale(b, size);
+    opts = opts || {};
+    var faint = b.tone === 'done' || b.tone === 'ended' || b.tone === 'faint', k = glyphScale(b, size, opts);
     g.translate(size / 2, size / 2); g.scale(k, k);
-    drawBlip(g, b, 0, 0, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1 });
+    drawBlip(g, b, 0, 0, { col: SCREEN, now: 0, moving: false, alpha: faint ? 0.6 : 1, lit: !!opts.lit, marked: !!opts.marked });
     return c;
   }
 
@@ -977,9 +1004,12 @@
   // command (the Sessions radar's): {conversation(blip, {onNavigate}) answering {node, start(), stop()}, onToggle(id) (a session
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
+  // Subagents is on by default (G43); a stored Subagents counts only when the owner pressed it (subagentsChosen), since
+  // every display control is stored whenever one changes and an older page stored it off, its default then.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: false };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: true, subagentsChosen: false };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
+    if (!defaults.subagentsChosen) defaults.subagents = true;
     return defaults;
   }
 
@@ -1313,7 +1343,7 @@
       var button = h('button', { type: 'button', class: 'chip', text: entry[1], 'data-display': key, 'aria-pressed': String(display[key]), onclick: function () {
         display[key] = !display[key];
         if (key === 'radio' && !display.radio) { transmissions = []; U.clear(radioLog); root.clearTimeout(radioTimer); }
-        if (key === 'subagents') { setMoons(); if (W) arrange(Date.now()); showCard(); if (!running) resume(); }
+        if (key === 'subagents') { display.subagentsChosen = true; setMoons(); if (W) arrange(Date.now()); showCard(); if (!running) resume(); }
         button.setAttribute('aria-pressed', String(display[key]));
         persistDisplay(); syncToolbar(); drawStatic(); draw(Date.now(), sweepAt(Date.now()));
       } });

@@ -946,10 +946,11 @@ func (q *Queries) SetSessionState(ctx context.Context, laneID string, c StateCha
 		}
 		out = s
 		clearingDiagnostic := s.State == StateIdle && c.To == StateIdle && s.StateReason != nil && *s.StateReason == "no_transcript" && c.Reason != "no_transcript" && c.Source != StateSourceProcess
-		if s.State == c.To && !clearingDiagnostic {
+		compaction := CompactionMove(s, c.To, c.Reason)
+		if s.State == c.To && !clearingDiagnostic && !compaction {
 			return nil
 		}
-		if !validStateMove(s.State, c.To) && !clearingDiagnostic {
+		if !validStateMove(s.State, c.To) && !clearingDiagnostic && !compaction {
 			return fmt.Errorf("store: session %s %s -> %s: %w", laneID, s.State, c.To, ErrInvalidTransition)
 		}
 		if c.At != 0 && c.At <= s.StateAt && s.State != StatePending {
@@ -988,6 +989,14 @@ WHERE lane_id = $1 RETURNING `+sessionCols,
 			map[string]any{"from": s.State, "to": c.To, "reason": nullString(c.Reason), "state_source": nullString(c.Source)})
 	})
 	return out, changed, err
+}
+
+// CompactionMove says a change keeps the session's live state but starts or ends a compaction (state_reason
+// compacting, session-discovery.md, "Visible prompt fallback"): the console keeps it as a state change, so the
+// session's history and the radar show the compaction.
+func CompactionMove(s Session, to, reason string) bool {
+	was := s.StateReason != nil && *s.StateReason == protocol.StateReasonCompacting
+	return s.State == to && to != StateEnded && was != (reason == protocol.StateReasonCompacting)
 }
 
 var liveStates = []string{StateStarting, StateWorking, StateWaitingForInput, StateIdle}

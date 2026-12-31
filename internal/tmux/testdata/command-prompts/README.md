@@ -100,6 +100,7 @@ Styled `tmux capture-pane -p -e` captures of Codex CLI 0.172.0 and Claude Code 2
 - `claude-2.1.353-real-busy-tip-narrow.ansi`: the same in a 26-column pane: the spinner frame is `*`, the tip wraps onto three rows, and the footer is cut to `es…`, so only the spinner row shows the running turn.
 - `claude-2.1.353-real-idle-after-turn.ansi`: idle after a rejected edit, with the `⏸ manual mode on · ? for shortcuts` footer.
 - `claude-2.1.353-real-background-agent.ansi`: the main turn finished while a background agent runs: an empty input, `✻ Waiting for 1 background agent to finish` above it, and the agent list below the footer. The registry said `busy` at the time.
+- `claude-2.1.353-compacting.ansi` (derived): `claude-2.1.353-default-busy-empty.ansi` with its spinner row replaced by the compaction spinner a `/compact` typed at the prompt showed on Linux on December 31, 2026, `✽ Compacting conversation… (4s · ↓ 641 tokens)`. The registry said `busy` throughout, about five seconds.
 
 The Codex captures show a `⚠ 1 warning · f2 to view` notice, right-aligned in the footer, because the temporary `CODEX_HOME` lay under `/tmp`. Tests also remove the notice to get the plain footer a session without warnings shows. The other dialog and transcript layouts in `TestScreenRecognition` (a boxed dialog, transcript views quoting a dialog, numbered drafts) are derived and named as such.
 

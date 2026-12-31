@@ -349,7 +349,15 @@ button.radar-attention-pick:focus-visible { outline: 2px solid var(--focus); out
 .rl-keys { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 6px; }
 .rl-keys li { display: grid; grid-template-columns: 28px minmax(0, 1fr); align-items: center; gap: 10px; }
 .radar-glyph { display: block; flex: none; }
-@media (max-width: 720px) { .radar-legend { padding: 10px 12px; } }
+/* Each group of the Sessions key is a disclosure: open at the desk, closed on a phone (G43). */
+.rl-group { border-top: 1px solid var(--line); }
+.rl-group > summary { cursor: pointer; min-height: 36px; display: flex; align-items: center; font-size: 12px; font-weight: 600; color: var(--muted); }
+.rl-group[open] > summary { margin-bottom: 2px; }
+@media (pointer: coarse) { .rl-group > summary { min-height: 44px; } }
+@media (max-width: 720px) {
+  .radar-legend { padding: 10px 12px; }
+  .rl-group .rl-keys { grid-template-columns: repeat(auto-fill, minmax(min(100%, 15rem), 1fr)); column-gap: 12px; }
+}
 
 /* The command center: the conversation of the pinned session and the broadcast composer live in the panel, which
    scrolls; the colours are the panel's own variables, so the Night panel of full screen and the theme's panel both read

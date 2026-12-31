@@ -155,9 +155,10 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: false,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: true, subagentsChosen: false,
   });
-  assert.strictEqual(R.displayPrefs({ subagents: true }, false).subagents, true, 'Subagents on is remembered');
+  assert.strictEqual(R.displayPrefs({ subagents: false, subagentsChosen: true }, false).subagents, false, 'Subagents off, pressed by the owner, is remembered over the default');
+  assert.strictEqual(R.displayPrefs({ subagents: false, sweep: false }, false).subagents, true, 'a Subagents off stored with another control, never pressed, takes the default');
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
   assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'the old Teams toggle carries no choice');
@@ -528,6 +529,51 @@ test('a group pings in its colour while a member is lost or waiting, and not oth
   assert.ok(g.calls.filter((c) => c.op === 'stroke').every((c) => c.strokeStyle === COL.bad || c.strokeStyle === undefined), 'its rings and its ring are red');
   assert.ok(R.extentOf({ group: 5, tone: 'warn' }, false) > R.blipReach({ group: 5 }, false) + 8, 'its glyph makes room for the ping');
   assert.strictEqual(R.extentOf({ group: 5, tone: 'idle' }, false), R.blipReach({ group: 5 }, false));
+});
+
+test('a compacting session draws two dashed rings of its colour that close in on its ring, and no other blip does (G43)', () => {
+  const worker = { id: 'lane-007', tone: 'ok', compacting: true, ring: '#a0a0ff', marks: ['#d97757'] };
+  const ring = 4.5 + 3;
+  const dashed = (b, env) => {
+    const g = pen();
+    R.drawBlip(g, b, 0, 0, Object.assign({ col: COL, alpha: 1 }, env));
+    const out = [];
+    g.calls.forEach((c, i) => { if (c.op === 'arc' && c.dash && c.strokeStyle === COL.ok) out.push({ r: c.args[2], alpha: c.alpha, i }); });
+    return out;
+  };
+  const still = dashed(worker, { moving: false });
+  assert.strictEqual(still.length, 2, 'two still rings without motion');
+  assert.ok(still.every((c) => c.r > ring), 'outside its ring');
+  const [outer, inner] = still[0].r > still[1].r ? still : [still[1], still[0]];
+  assert.ok(inner.alpha > outer.alpha, 'the nearer ring is the brighter: they close in');
+  // With motion each ring closes in: a moment later it is nearer the ring, until it starts again outside.
+  const at = (now) => dashed(worker, { moving: true, now }).map((c) => c.r);
+  const a = at(1000), b = at(1100);
+  assert.ok(a.some((r, k) => b[k] < r), 'the rings move inwards over time');
+  // A waiting session pings with solid rings, not these; a satellite and a group draw none; idle draws none.
+  assert.deepStrictEqual(dashed({ id: 'x', tone: 'warn', ring: '#a0a0ff' }, { moving: false }), []);
+  assert.deepStrictEqual(dashed({ id: 'x', tone: 'ok', compacting: true, satellite: true }, { moving: false }), []);
+  assert.deepStrictEqual(dashed({ id: 'group:x', tone: 'ok', compacting: true, group: 3 }, { moving: false }), []);
+  assert.ok(R.extentOf(worker, false) > R.extentOf(Object.assign({}, worker, { compacting: false }), false), 'its glyph makes room for the rings');
+  assert.ok(R.glyphScale(worker, 28) < 1, 'and scales down to fit a legend tile');
+});
+
+test('a coordinator\'s beacon turns while it works and stands still while it waits (G43)', () => {
+  const starts = (tone, now) => {
+    const g = pen();
+    R.drawBlip(g, { id: 'coord', tone, roleInfo: { role: 'coordinator', coordinator: true } }, 0, 0, { col: COL, alpha: 1, moving: true, now });
+    return g.calls.filter((c) => c.op === 'arc' && Math.abs(c.args[2] - (7.5 + 7.5)) < 1e-9).map((c) => c.args[3]);
+  };
+  assert.strictEqual(starts('ok', 1000).length, 4, 'four arcs');
+  assert.notDeepStrictEqual(starts('ok', 1000), starts('ok', 3000), 'working: the beacon turns');
+  assert.deepStrictEqual(starts('warn', 1000), starts('warn', 3000), 'waiting: it stands still');
+  assert.deepStrictEqual(starts('idle', 1000), starts('idle', 3000), 'idle: it stands still');
+});
+
+test('a legend glyph with the owner\'s marks scales down to keep them on its tile (G43)', () => {
+  const b = { id: 'x', tone: 'ok', ring: '#a0a0ff', marks: ['#d97757'] };
+  assert.ok(R.glyphScale(b, 28, { marked: true }) < R.glyphScale(b, 28), 'the chosen ring');
+  assert.ok(R.glyphScale(b, 28, { lit: true, marked: false }) < R.glyphScale(b, 28, { marked: true }), 'the reticle reaches further');
 });
 
 test('labels go to the coordinators, the selected blip, those in trouble, those waiting, then the others', () => {

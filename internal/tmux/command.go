@@ -573,6 +573,24 @@ var commandCodexStatus = regexp.MustCompile(`^[•◦]\s+(?:Working\b|.*esc to i
 // whatever the footer shows. A busy screen read as idle could receive input meant for an idle agent, so
 // any one of these rows is enough. Conversation text quoting a hint is not a status row.
 func commandStatusBusy(lines []string) bool {
+	_, busy := commandStatusRow(lines)
+	return busy
+}
+
+// commandCompacting is Claude Code's spinner while it compacts the conversation, after its glyph, as in
+// "✻ Compacting conversation… (4s · ↓ 641 tokens)" (Claude Code 2.1.353, a /compact typed at the prompt).
+var commandCompacting = regexp.MustCompile(`^\S\s+Compacting conversation\b`)
+
+// Compacting says the screen's busy status row, the one directly above the lowest input (commandStatusBusy), is
+// Claude Code's compaction spinner: the session works on compacting its context, not on a turn of its own.
+// Conversation text that quotes the words is not a status row.
+func Compacting(screen string) bool {
+	row, busy := commandStatusRow(strings.Split(commandANSI.ReplaceAllString(screen, ""), "\n"))
+	return busy && commandCompacting.MatchString(row)
+}
+
+// commandStatusRow is the busy status row commandStatusBusy finds, without its styles and spaces.
+func commandStatusRow(lines []string) (string, bool) {
 	input := -1
 	for i := len(lines) - 1; i >= 0; i-- {
 		line := strings.TrimSpace(lines[i])
@@ -588,19 +606,19 @@ func commandStatusBusy(lines []string) bool {
 			continue
 		}
 		if strings.HasPrefix(line, "❯") || strings.HasPrefix(line, "›") {
-			return false
+			return "", false
 		}
 		seen++
 		if commandCodexStatus.MatchString(line) {
-			return true
+			return line, true
 		}
 		first, _ := utf8.DecodeRuneInString(line)
 		spinner := strings.ContainsRune("✻✽✢✳✶✷✹✺✼✵", first) || (strings.ContainsRune("·*", first) && strings.Contains(line, "…"))
 		if spinner && !commandFinished.MatchString(line) {
-			return true
+			return line, true
 		}
 	}
-	return false
+	return "", false
 }
 
 func commandIdleFooter(view string) bool {
