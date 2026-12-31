@@ -63,10 +63,15 @@
   ];
 
   // economyPatch is the merge patch of the economy settings that the Economy group's values make: only the keys that
-  // differ from the settings in effect, or null when none does.
-  function economyPatch(current, values) {
+  // differ from the settings in effect, or null when none does. A blank number field is its default, sent as null,
+  // which resets the key (Number('') would be 0, and 0 turns the hold off).
+  function economyPatch(current, values, defaults) {
     var patch = {}, any = false;
     ['digest_hold_minutes', 'digest_max_items'].forEach(function (k) {
+      if (String(values[k] == null ? '' : values[k]).trim() === '') {
+        if (defaults && Number(current[k]) !== Number(defaults[k])) { patch[k] = null; any = true; }
+        return;
+      }
       if (Number(values[k]) !== Number(current[k])) { patch[k] = Number(values[k]); any = true; }
     });
     var picked = DIGEST_CLASSES.map(function (c) { return c[0]; }).filter(function (c) { return values.digest_classes.indexOf(c) >= 0; });
@@ -122,11 +127,14 @@
   }
 
   // escalationPatch is the merge patch of the escalation settings (coordinators.md, "Escalation"): only the keys that
-  // differ from the settings in effect, or null when none does.
-  function escalationPatch(current, values) {
-    var patch = {}, any = false;
+  // differ from the settings in effect, or null when none does; a blank rounds field takes the default back.
+  function escalationPatch(current, values, defaults) {
+    var patch = {}, any = false, k = 'escalate_after_review_rounds';
     if (values.escalation !== current.escalation) { patch.escalation = values.escalation; any = true; }
-    if (Number(values.escalate_after_review_rounds) !== Number(current.escalate_after_review_rounds)) {
+    if (String(values[k] == null ? '' : values[k]).trim() === '') {
+      // A blank field saves its default, never 0.
+      if (defaults && Number(current[k]) !== Number(defaults[k])) { patch[k] = null; any = true; }
+    } else if (Number(values[k]) !== Number(current[k])) {
       patch.escalate_after_review_rounds = Number(values.escalate_after_review_rounds); any = true;
     }
     return any ? patch : null;
@@ -888,7 +896,7 @@
           boxes.map(function (b) { return b.node; }), defaultText('all of them'),
           h('span', { class: 'help', text: 'Unchecked kinds wake the coordinator at once. Your messages, workers’ reports and questions, failures and anything with a deadline within the hold always wake it.' }))),
       get: values,
-      update: function (patch) { var e = economyPatch(current, values()); if (e) patch.economy = e; },
+      update: function (patch) { var e = economyPatch(current, values(), d); if (e) patch.economy = e; },
     };
   }
 
@@ -997,7 +1005,7 @@
         h('div', { class: 'field' }, h('label', { for: 'economy-escalate-rounds', text: 'Review rounds on the same point before an attempt has failed' }), rounds, defaultText(d.escalate_after_review_rounds))),
       get: values,
       // After the Tiers group: these keys join the same economy patch.
-      update: function (patch) { var x = escalationPatch(current, values()); if (x) patch.economy = Object.assign(patch.economy || {}, x); },
+      update: function (patch) { var x = escalationPatch(current, values(), d); if (x) patch.economy = Object.assign(patch.economy || {}, x); },
     };
   }
 

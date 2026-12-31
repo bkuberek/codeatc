@@ -1183,6 +1183,10 @@ UPDATE sessions SET generation = $2, provider_session_id = $3, updated_at = $4 W
 		if err := q.escalateForCoordinator(ctx, laneID); err != nil {
 			return err
 		}
+		// What the console holds for the coordinator waits for the new generation instead (messaging.md, "Digest").
+		if err := q.readdressHeld(ctx, laneID, gen); err != nil {
+			return err
+		}
 		if err := q.settleMessages(ctx, laneID, &gen); err != nil {
 			return err
 		}

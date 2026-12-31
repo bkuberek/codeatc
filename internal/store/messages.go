@@ -278,7 +278,7 @@ WHERE id = (SELECT machine_id FROM sessions WHERE lane_id = $1)`, m.ToLaneID, no
 				return Message{}, false, err
 			}
 		}
-	} else if err := q.attachRiders(ctx, out); err != nil {
+	} else if _, err := q.attachRiders(ctx, out); err != nil {
 		return Message{}, false, err
 	}
 	if m.ReplyTo != "" {
@@ -462,14 +462,17 @@ WHERE id = $1 RETURNING `+messageCols,
 // ExpireMessages moves every queued, at_worker or handed_off message to a lane
 // whose expires_at has passed to expired with reason timed_out, and returns how
 // many it moved. The console runs it every few seconds. Owner inbox messages
-// never expire.
+// never expire. A message that rides a carrier (messaging.md, "Digest") moves
+// with it instead, unless its carrier is settled and it is still open.
 func (q *Queries) ExpireMessages(ctx context.Context) (int, error) {
 	var n int
 	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		ids, err := queryAll[idRef](ctx, q.db, `
-SELECT id FROM messages
-WHERE state IN ('queued', 'at_worker', 'handed_off') AND to_lane_id IS NOT NULL AND expires_at <= $1 AND digest_id IS NULL
-ORDER BY expires_at LIMIT 500`, q.nowMs())
+SELECT m.id FROM messages m
+WHERE m.state IN ('queued', 'at_worker', 'handed_off') AND m.to_lane_id IS NOT NULL AND m.expires_at <= $1
+  AND (m.digest_id IS NULL OR NOT EXISTS (SELECT 1 FROM messages c WHERE c.id = m.digest_id
+                                            AND c.state IN ('queued', 'at_worker', 'handed_off')))
+ORDER BY m.expires_at LIMIT 500`, q.nowMs())
 		if err != nil {
 			return fmt.Errorf("store: expire messages: %w", err)
 		}
@@ -566,11 +569,7 @@ func (q *Queries) DesiredMessages(ctx context.Context, machineID string) ([]Mess
 SELECT `+prefixed("m", messageCols)+` FROM messages m JOIN sessions s ON s.lane_id = m.to_lane_id
 WHERE s.machine_id = $1 AND s.state <> 'ended' AND m.digest_class IS NULL
   AND (m.state = 'at_worker' OR (m.state = 'queued'
-    AND NOT EXISTS (SELECT 1 FROM sessions f LEFT JOIN projects fp ON fp.id = f.project_id
-                    WHERE m.from_kind = 'session' AND f.lane_id = m.from_id AND f.role <> 'driven'
-                      AND (coalesce(fp.paused, false) OR ($3::boolean AND (f.role = 'coordinator'
-                        OR EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = f.project_id AND r.slug = f.role
-                                     AND r.lifecycle = 'standing')))))
+    AND NOT `+heldBySwitch("m", "$3")+`
     AND (s.project_id IS NULL OR (SELECT count(*) FROM messages m2 JOIN sessions s2 ON s2.lane_id = m2.to_lane_id
                                   WHERE s2.project_id = s.project_id AND m2.created_at >= $4
                                     AND (m2.created_at, m2.id) <= (m.created_at, m.id)) <= $5)))
