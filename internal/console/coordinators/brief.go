@@ -72,6 +72,9 @@ type briefData struct {
 	Generation, MaxWorkers, LaunchesPerHour, Ceiling                                      int
 	Tracker, Memory                                                                       briefTool
 	Supervised, Adopted                                                                   bool
+	// AutoPlacement is the auto_placement setting: the work cycle launches with machine auto (coordinators.md,
+	// "Automatic placement").
+	AutoPlacement bool
 	// Roles are the project's roles, for the coordinator's Roles section, and Reviewer the reviewer role's address,
 	// empty without one (roles.md, "The brief"). Role is the role a role brief is for.
 	Roles    []briefRoleEntry
@@ -334,7 +337,7 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
-		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch,
+		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, AutoPlacement: settings.AutoPlacement,
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{

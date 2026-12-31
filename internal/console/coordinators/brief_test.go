@@ -424,3 +424,21 @@ func TestBriefExplainsRoleMachineChoice(t *testing.T) {
 		}
 	}
 }
+
+// While auto_placement is on, the work cycle launches with machine auto unless the task needs a machine; off, it
+// picks one from atc_hosts (coordinators.md, "Automatic placement").
+func TestBriefLaunchesWithMachineAuto(t *testing.T) {
+	d := rolesData()
+	for _, auto := range []bool{true, false} {
+		d.AutoPlacement = auto
+		text, err := executeBrief("", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		on := "3. Launch with machine auto unless the task needs a particular machine: the console places the worker where there is most room."
+		off := "3. Call atc_hosts and pick a machine and provider within the limits."
+		if auto != strings.Contains(text, on) || auto == strings.Contains(text, off) {
+			t.Errorf("auto_placement %t: brief step 3 wrong:\n%s", auto, text)
+		}
+	}
+}

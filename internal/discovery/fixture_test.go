@@ -133,11 +133,16 @@ type countingFS struct {
 	paths     map[string]int
 	// onAccess, when set, is told the path of every stat, listing and read.
 	onAccess func(path string)
+	// onRead, when set, is told every read range.
+	onRead func(path string, off int64, n int)
 }
 
 func (c *countingFS) ReadRange(path string, off int64, n int) ([]byte, error) {
 	if c.onAccess != nil {
 		c.onAccess(path)
+	}
+	if c.onRead != nil {
+		c.onRead(path, off, n)
 	}
 	data, err := c.FS.ReadRange(path, off, n)
 	c.reads++
@@ -270,8 +275,22 @@ func (r *rig) layOut(c fixtureCase) time.Time {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mustWrite(t, filepath.Join(project, parsed.SessionID, "subagents", filepath.Base(sub)), string(text))
+			dst := filepath.Join(project, parsed.SessionID, "subagents", filepath.Base(sub))
+			mustWrite(t, dst, string(text))
 			seeFile(string(text))
+			// The file was last written at its newest record, so its subagent_list entry does not depend on when the
+			// test runs.
+			var last time.Time
+			for _, m := range timestampRe.FindAllStringSubmatch(string(text), -1) {
+				if ts, err := time.Parse(time.RFC3339Nano, m[1]); err == nil && ts.After(last) {
+					last = ts
+				}
+			}
+			if !last.IsZero() {
+				if err := os.Chtimes(dst, last, last); err != nil {
+					t.Fatal(err)
+				}
+			}
 		}
 	} else if tr := c.read(t, "transcript.jsonl"); tr != "" {
 		seeFile(tr)
