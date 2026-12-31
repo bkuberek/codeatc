@@ -57,3 +57,64 @@ test('project notification summary distinguishes inheritance from an explicit ov
   assert.equal(summary({ rules: { global: {}, alpha: { kinds: [] } } }, 'alpha'), 'custom');
   assert.equal(summary({ rules: { global: {}, beta: { kinds: ['message'] } } }, 'alpha'), 'global defaults');
 });
+
+// attention loads notifications.js with a hidden document whose visibilitychange listeners and IntersectionObservers the
+// test counts, and records the acknowledgements it posts.
+function attention() {
+  const listeners = new Set(), observers = [], posts = [];
+  const document = {
+    visibilityState: 'hidden',
+    addEventListener: (t, fn) => { if (t === 'visibilitychange') listeners.add(fn); },
+    removeEventListener: (t, fn) => { if (t === 'visibilitychange') listeners.delete(fn); },
+  };
+  class IntersectionObserver {
+    constructor(cb) { this.cb = cb; this.live = true; observers.push(this); }
+    observe(t) { this.target = t; }
+    disconnect() { this.live = false; }
+  }
+  const window = { document, IntersectionObserver, innerHeight: 800, LabUtil: { h: () => ({}) }, LabUI: {},
+    LabAPI: { notificationRequest: (method, path) => { posts.push(method + ' ' + path); return Promise.resolve({}); } } };
+  vm.runInNewContext(fs.readFileSync(__dirname + '/notifications.js', 'utf8'), { window, Set, Map });
+  const card = () => ({ isConnected: true, querySelector: () => null, getBoundingClientRect: () => ({ top: 100, bottom: 200 }) });
+  return { window, document, listeners, observers, posts, card, live: () => observers.filter((o) => o.live).length };
+}
+
+test('each redraw of an unseen card replaces its attention observer and listener rather than adding one', () => {
+  const a = attention();
+  // The Approvals page redraws every card on each refresh: 90 refreshes are 30 minutes of its 20 s poll.
+  for (let i = 0; i < 90; i++) {
+    if (i) a.observers[i - 1].target.isConnected = false; // the previous card left the page
+    a.window.LabNotifications.observeAttention(a.card(), 'request', 'R1');
+  }
+  assert.equal(a.listeners.size, 1, 'visibilitychange listeners: ' + a.listeners.size);
+  assert.equal(a.live(), 1, 'live observers: ' + a.live());
+  // Two different cards are watched side by side.
+  a.window.LabNotifications.observeAttention(a.card(), 'approval', 'A1');
+  assert.equal(a.listeners.size, 2);
+  assert.equal(a.live(), 2);
+});
+
+test('a detached card releases its attention observer and listener on the next visibility change', () => {
+  const a = attention();
+  const card = a.card();
+  a.window.LabNotifications.observeAttention(card, 'approval', 'A1');
+  card.isConnected = false; // the page was left or the card removed
+  a.document.visibilityState = 'visible';
+  a.listeners.forEach((fn) => fn());
+  assert.equal(a.listeners.size, 0);
+  assert.equal(a.live(), 0);
+  assert.deepEqual(a.posts, [], 'a detached card is not acknowledged');
+});
+
+test('a card in view of a visible page is acknowledged once and its watch released', async () => {
+  const a = attention();
+  a.document.visibilityState = 'visible';
+  a.window.LabNotifications.observeAttention(a.card(), 'request', 'R2');
+  a.observers[0].cb([{ isIntersecting: true }]);
+  await new Promise((r) => setImmediate(r));
+  assert.deepEqual(a.posts, ['POST /attention/request/R2']);
+  assert.equal(a.listeners.size, 0);
+  assert.equal(a.live(), 0);
+  a.window.LabNotifications.observeAttention(a.card(), 'request', 'R2');
+  assert.equal(a.observers.length, 1, 'an acknowledged card is not watched again');
+});

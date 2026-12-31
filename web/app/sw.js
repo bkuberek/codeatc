@@ -19,7 +19,7 @@ var SHELL = [
 ];
 
 // The static files: a plain file name below the UI's own directories, with no query. Nothing else is cached.
-var STATIC = /^\/ui\/(app|usage|vendor\/xterm|vendor\/uplot)\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
+var STATIC = /^\/ui\/(app|brand|usage|vendor\/xterm|vendor\/uplot)\/[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 var OFFLINE_PAGE = '<!doctype html>\n<html lang="en"><head><meta charset="utf-8">' +
   '<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
