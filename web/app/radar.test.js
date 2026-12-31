@@ -241,6 +241,30 @@ test('runways use unfiltered worker counts, capacity, memory, policy and reachab
   assert.match(R.machineRunway({...machine,reachable:false},4).description,/1\/3 workers.*unreachable/);
 });
 
+test('fair shares follow the caps of the reachable machines allowed workers, and flag one a whole worker over', () => {
+  const m=(id,workers,cap,extra)=>({id,name:id,live_workers:workers,effective_worker_cap:cap,reachable:true,allow_workers:true,...extra});
+  // 8 workers on alpha, 1 on beta and 3 on gamma, every cap 4: a share of 4 each.
+  const shares=R.fairShares([m('alpha',8,4),m('beta',1,4),m('gamma',3,4),m('laptop',0,4,{allow_workers:false}),m('down',3,4,{reachable:false})]);
+  assert.deepStrictEqual(shares.alpha,{fair:4,over:true});
+  assert.deepStrictEqual(shares.beta,{fair:4,over:false});
+  assert.deepStrictEqual(shares.laptop,{fair:0,over:false},'a machine outside the pool has no share');
+  assert.deepStrictEqual(shares.down,{fair:0,over:false});
+  // Caps weigh the share: 3 workers over caps 4 and 2 give 2 and 1, so 3 on the small one is 2 over.
+  const weighted=R.fairShares([m('alpha',0,4),m('beta',3,2)]);
+  assert.deepStrictEqual(weighted.beta,{fair:1,over:true});
+  // Under one worker over its share is rounding, never flagged: 3 workers on two caps of 2 give 1.5 each.
+  assert.strictEqual(R.fairShares([m('alpha',2,2),m('beta',1,2)]).alpha.over,false);
+  assert.deepStrictEqual(R.fairShares([]),{});
+  assert.deepStrictEqual(R.fairShares([m('alpha',0,0)]).alpha,{fair:0,over:false},'no caps in the pool: no share');
+  const runway=R.machineRunway({...m('alpha',8,10),capacity_available:true,report:{machine:{memory_available_bytes:8}}},4,shares.alpha);
+  assert.strictEqual(runway.over,true);
+  assert.strictEqual(runway.blocked,false);
+  assert.match(runway.description,/8\/10 workers, over its fair share of 4\.0 — available/);
+  assert.deepStrictEqual(R.sectorNames('alpha',0,runway),['alpha · 8 of 10 workers · over fair share','alpha · 8/10 workers · over fair share','alpha · 8/10']);
+  assert.strictEqual(R.machineRunway(m('beta',1,4),4,shares.beta).over,false);
+  assert.strictEqual(R.machineRunway(m('beta',1,4),4).over,false,'no share given: not over');
+});
+
 test('context fills clockwise from zero through full and warns at exactly eighty percent', () => {
   assert.deepStrictEqual(R.contextFill({context_pct:0}),{fraction:0,pct:0,hot:false});
   assert.strictEqual(R.contextFill({context_pct:79.9}).hot,false);
