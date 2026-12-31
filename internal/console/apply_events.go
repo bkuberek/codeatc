@@ -354,7 +354,7 @@ func (a *applier) messageReport(ctx context.Context, tx *store.Tx, p *protocol.M
 		return nil
 	}
 	_, _, err = tx.TransitionMessage(ctx, p.MessageID, p.State, store.Transition{
-		Reason: p.Reason, Reply: p.Reply, DeliveredVia: p.DeliveredVia, Actor: a.actor(),
+		Reason: p.Reason, Reply: redactReply(p.Reply), DeliveredVia: p.DeliveredVia, Actor: a.actor(),
 	})
 	return err
 }
