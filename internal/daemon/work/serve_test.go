@@ -17,10 +17,12 @@ import (
 
 // fakeReader answers what the test sets, and counts its reads.
 type fakeReader struct {
-	mu    sync.Mutex
-	items []protocol.WorkItem
-	err   error
-	reads atomic.Int32
+	mu         sync.Mutex
+	items      []protocol.WorkItem
+	err        error
+	dropped    int
+	lowerBound bool
+	reads      atomic.Int32
 }
 
 func (f *fakeReader) set(items []protocol.WorkItem, err error) {
@@ -37,6 +39,7 @@ func (f *fakeReader) Snapshot(context.Context) (snapshot, error) {
 		return snapshot{}, f.err
 	}
 	var s snapshot
+	s.dropped, s.droppedLowerBound = f.dropped, f.lowerBound
 	for _, it := range f.items {
 		s.add(it, nil)
 	}
@@ -268,5 +271,25 @@ func TestAOnceRelayEndsAfterItsFirstRead(t *testing.T) {
 	case <-c.closed:
 	case <-time.After(2 * time.Second):
 		t.Fatal("the socket stayed open")
+	}
+}
+
+// A change of dropped_lower_bound alone is a change: the console must hear that an exact count became a guess.
+func TestARelaySendsWhenOnlyTheLowerBoundFlagChanges(t *testing.T) {
+	reader := &fakeReader{}
+	reader.set([]protocol.WorkItem{todo("A")}, nil)
+	reader.mu.Lock()
+	reader.dropped = 1
+	reader.mu.Unlock()
+	c := serveFor(t, reader, false)
+	if snap, ok := c.next(time.Second).(protocol.WorkSnapshot); !ok || snap.Dropped != 1 || snap.DroppedLowerBound {
+		t.Fatalf("first frame = %#v", snap)
+	}
+	reader.mu.Lock()
+	reader.lowerBound = true
+	reader.mu.Unlock()
+	snap, ok := c.next(time.Second).(protocol.WorkSnapshot)
+	if !ok || snap.Dropped != 1 || !snap.DroppedLowerBound || len(snap.Items) != 1 {
+		t.Fatalf("frame after only the flag changed = %#v", snap)
 	}
 }
