@@ -15,6 +15,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console/messaging"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // Every address form of messaging.md reaches the sessions it names, and the stored message says who sent it, to
@@ -813,15 +814,11 @@ func TestProjectLimitHoldsMessages(t *testing.T) {
 	// module has seen it saturated.
 	waitForRev := func(m *machine, above int64, why string) {
 		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			if got, _ := r.st.GetMachine(r.ctx(), m.id); got.DesiredRev > above {
-				return
-			}
-			if time.Now().After(deadline) {
-				t.Fatal(why)
-			}
-			time.Sleep(10 * time.Millisecond)
+		if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool {
+			got, _ := r.st.GetMachine(r.ctx(), m.id)
+			return got.DesiredRev > above
+		}) {
+			t.Fatal(why)
 		}
 	}
 	other, _ := r.st.GetMachine(r.ctx(), gamma.id)

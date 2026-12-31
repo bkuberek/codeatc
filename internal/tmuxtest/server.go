@@ -2,6 +2,7 @@
 package tmuxtest
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -66,20 +67,30 @@ func Own(t testing.TB, socket string) {
 	})
 }
 
-// The watchdog is this test binary run again, in a session of its own (so that a Ctrl-C of go test does not reach
-// it), with watchdogEnv naming its socket, or its tmux directory when watchdogDirEnv is 1. It is started through a
-// launcher, the binary run with watchdogStageEnv set, which starts the watchdog and exits at once: the watchdog is then
-// no descendant of the test process, and its environment has no lane markers (laneMarkers), so the stop of a managed
-// session that ran the test, which ends the session's descendants and the processes that carry its markers but never a
-// tmux server (terminal.md, "Stop"), leaves it to stop the servers the test left. It waits for its standard
-// input to close, which happens when the test process that holds the pipe's other end exits or releases it, and then
-// stops the server the way Stop does, through stopSocket: the pane processes and their descendants are captured with
-// their start times before the server is killed, and a process is killed only while its PID still has that start
-// time, so a PID reused meanwhile is never signaled. After a normal cleanup it finds nothing left.
+// The watchdog is this test binary run again, once per test process, in a session of its own (so that a Ctrl-C of go
+// test does not reach it), with watchdogEnv set. It is started through a launcher, the binary run with watchdogStageEnv
+// set, which starts the watchdog and exits at once: the watchdog is then no descendant of the test process, and its
+// environment has no lane markers (laneMarkers), so the stop of a managed session that ran the test, which ends the
+// session's descendants and the processes that carry its markers but never a tmux server (terminal.md, "Stop"), leaves
+// it to stop the servers the test left. Both run in /, so neither keeps a checkout or worktree in use.
+//
+// The test process registers each socket (Own) and each tmux directory (WatchDir) with it by a line on its standard
+// input, and releases it by another once its cleanup has stopped the server. The watchdog reads until its standard
+// input closes, which happens when the test process that holds the pipe's other end exits, however it exits, and then
+// stops what is still registered the way Stop does, through stopSocket: the pane processes and their descendants are
+// captured with their start times before the server is killed, and a process is killed only while its PID still has
+// that start time, so a PID reused meanwhile is never signaled. A directory's servers are every socket below it when
+// the watchdog fires.
 const (
 	watchdogEnv      = "ATC_TMUXTEST_WATCHDOG"
-	watchdogDirEnv   = "ATC_TMUXTEST_WATCHDOG_DIR"
 	watchdogStageEnv = "ATC_TMUXTEST_WATCHDOG_LAUNCHER"
+)
+
+// The watchdog's messages, one per line: "own <id> <quoted socket>", "dir <id> <quoted directory>", "release <id>".
+const (
+	msgOwn     = "own"
+	msgDir     = "dir"
+	msgRelease = "release"
 )
 
 // laneMarkers are the variables by which a managed session's stop finds the processes of its lane (terminal.md,
@@ -93,15 +104,15 @@ func init() {
 	if os.Getenv(watchdogStageEnv) == "1" {
 		os.Exit(launchWatchdog())
 	}
-	if target := os.Getenv(watchdogEnv); target != "" {
-		runWatchdog(target, os.Getenv(watchdogDirEnv) == "1")
+	if os.Getenv(watchdogEnv) == "1" {
+		runWatchdog(os.Stdin)
 		os.Exit(0)
 	}
 	_ = os.Setenv(proc.TestProcessEnv, "1")
 }
 
 // launchWatchdog is the launcher: it starts the watchdog, this binary again without watchdogStageEnv, in a session of
-// its own, with the launcher's standard input and output, and returns the launcher's exit code at once.
+// its own, with the launcher's standard input, and returns the launcher's exit code at once.
 func launchWatchdog() int {
 	self, err := os.Executable()
 	if err != nil {
@@ -109,7 +120,8 @@ func launchWatchdog() int {
 	}
 	cmd := exec.Command(self, "-test.run=^$")
 	cmd.Env = withoutVariables(os.Environ(), watchdogStageEnv)
-	cmd.Stdin, cmd.Stdout = os.Stdin, os.Stdout
+	cmd.Stdin = os.Stdin
+	cmd.Dir = "/"
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := cmd.Start(); err != nil {
 		return 1
@@ -129,80 +141,163 @@ func withoutVariables(env []string, names ...string) []string {
 	return out
 }
 
-func runWatchdog(target string, dir bool) {
-	_, _ = io.Copy(io.Discard, os.Stdin)
-	sockets := []string{target}
-	if dir {
-		sockets, _ = filepath.Glob(filepath.Join(target, "tmux-*", "*"))
-	}
-	for _, socket := range sockets {
-		if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
-			continue
+// watchTarget is a registered socket, or a tmux directory when dir is set.
+type watchTarget struct {
+	path string
+	dir  bool
+}
+
+// runWatchdog reads registrations and releases until in ends, then stops every target still registered.
+func runWatchdog(in io.Reader) {
+	for _, target := range readRegistrations(in) {
+		sockets := []string{target.path}
+		if target.dir {
+			sockets, _ = filepath.Glob(filepath.Join(target.path, "tmux-*", "*"))
 		}
-		stopSocket(socket, proc.System(), func(string, ...any) {})
+		for _, socket := range sockets {
+			if info, err := os.Lstat(socket); err != nil || info.Mode()&os.ModeSocket == 0 {
+				continue
+			}
+			stopSocket(socket, proc.System(), func(string, ...any) {})
+		}
 	}
 }
 
-// watch starts the watchdog of a socket and returns the release that a normal cleanup calls once the server is
+// readRegistrations reads the watchdog's messages to the end of in and returns the targets registered and not
+// released, in the order of their registration. A line it cannot read is skipped, whatever its length. It reads to
+// the end of in: a read error other than the end is the end too, because nothing can be released any more, and a
+// server left running is the worse outcome.
+func readRegistrations(in io.Reader) []watchTarget {
+	registered := map[string]watchTarget{}
+	var order []string
+	reader := bufio.NewReader(in)
+	for {
+		line, readErr := reader.ReadString('\n')
+		kind, rest, _ := strings.Cut(strings.TrimSuffix(line, "\n"), " ")
+		id, quoted, _ := strings.Cut(rest, " ")
+		switch kind {
+		case msgOwn, msgDir:
+			path, err := strconv.Unquote(quoted)
+			if err != nil || id == "" {
+				break
+			}
+			if _, ok := registered[id]; !ok {
+				order = append(order, id)
+			}
+			registered[id] = watchTarget{path: path, dir: kind == msgDir}
+		case msgRelease:
+			delete(registered, id)
+		}
+		if readErr != nil {
+			break
+		}
+	}
+	targets := make([]watchTarget, 0, len(registered))
+	for _, id := range order {
+		if target, ok := registered[id]; ok {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+// watch registers a socket with the watchdog and returns the release that a normal cleanup calls once the server is
 // stopped.
 func watch(t testing.TB, socket string) (release func()) {
 	t.Helper()
-	return startWatchdog(t, socket, false)
+	return register(t, msgOwn, socket)
 }
 
-// WatchDir starts a watchdog for every tmux server whose socket lies in a tmux directory (a TMUX_TMPDIR) when the
-// test process exits without its cleanup: for a harness whose servers the code under test starts, under names not
-// known in advance. Its release is registered as a cleanup, so register WatchDir before the cleanup that stops the
-// servers, which then runs first.
+// WatchDir registers a tmux directory (a TMUX_TMPDIR) with the watchdog, which stops every tmux server whose socket
+// lies in it when the test process exits without its cleanup: for a harness whose servers the code under test
+// starts, under names not known in advance. Its release is registered as a cleanup, so register WatchDir before the
+// cleanup that stops the servers, which then runs first.
 func WatchDir(t testing.TB, dir string) {
 	t.Helper()
-	t.Cleanup(startWatchdog(t, dir, true))
+	t.Cleanup(register(t, msgDir, dir))
 }
 
-// startWatchdog starts the watchdog of a target through the launcher, and returns once the launcher has exited. Only
-// this process holds the write end of the watchdog's standard input, and only the watchdog the write end of its
-// standard output: os.Pipe sets close-on-exec, so no server or pane inherits either. The release closes the one and
-// reads the other to its end, which comes when the watchdog exits. -test.run=^$ keeps a binary that ignored the
-// variables from running any test.
-func startWatchdog(t testing.TB, target string, dir bool) (release func()) {
+// watchdog is this test process's one watchdog: the write end of its standard input, which only this process holds
+// (os.Pipe sets close-on-exec, so no server or pane inherits it), and the number of the last registration.
+var watchdog struct {
+	once     sync.Once
+	err      error
+	mu       sync.Mutex
+	w        *os.File
+	next     uint64
+	launches int
+}
+
+// register starts the watchdog the first time, and registers a target with it. The release sends the target's
+// release; it does not wait for the watchdog, which exits after the test process.
+func register(t testing.TB, kind, path string) (release func()) {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatalf("the test binary for the tmux watchdog: %v", err)
+	watchdog.once.Do(func() { watchdog.w, watchdog.err = startWatchdog() })
+	if watchdog.err != nil {
+		t.Fatalf("start the tmux watchdog: %v", watchdog.err)
 	}
-	r, w, err := os.Pipe()
+	watchdog.mu.Lock()
+	watchdog.next++
+	id := strconv.FormatUint(watchdog.next, 10)
+	err := sendWatchdog(kind + " " + id + " " + strconv.Quote(path))
+	watchdog.mu.Unlock()
 	if err != nil {
-		t.Fatalf("watchdog pipe: %v", err)
-	}
-	doneR, doneW, err := os.Pipe()
-	if err != nil {
-		_ = r.Close()
-		_ = w.Close()
-		t.Fatalf("watchdog pipe: %v", err)
-	}
-	cmd := exec.Command(self, "-test.run=^$")
-	cmd.Env = append(withoutVariables(os.Environ(), laneMarkers...), watchdogEnv+"="+target, watchdogStageEnv+"=1")
-	if dir {
-		cmd.Env = append(cmd.Env, watchdogDirEnv+"=1")
-	}
-	cmd.Stdin, cmd.Stdout = r, doneW
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
-	err = cmd.Run()
-	_ = r.Close()
-	_ = doneW.Close()
-	if err != nil {
-		_ = w.Close()
-		_ = doneR.Close()
-		t.Fatalf("start the tmux watchdog: %v", err)
+		t.Fatalf("register %s with the tmux watchdog: %v", path, err)
 	}
 	var once sync.Once
 	return func() {
 		once.Do(func() {
-			_ = w.Close()
-			_, _ = io.Copy(io.Discard, doneR)
-			_ = doneR.Close()
+			watchdog.mu.Lock()
+			defer watchdog.mu.Unlock()
+			if err := sendWatchdog(msgRelease + " " + id); err != nil {
+				t.Errorf("release %s from the tmux watchdog: %v", path, err)
+			}
 		})
 	}
+}
+
+// sendWatchdog writes one message. The caller holds watchdog.mu.
+func sendWatchdog(line string) error {
+	_, err := watchdog.w.WriteString(line + "\n")
+	return err
+}
+
+// startWatchdog starts the watchdog through the launcher, and returns the write end of its standard input once the
+// launcher has exited. -test.run=^$ keeps a binary that ignored the variables from running any test.
+func startWatchdog() (*os.File, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("the test binary: %w", err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.Command(self, "-test.run=^$")
+	cmd.Env = append(withoutVariables(os.Environ(), laneMarkers...), watchdogEnv+"=1", watchdogStageEnv+"=1",
+		"PATH="+watchdogPath(os.Getenv("PATH")))
+	cmd.Stdin = r
+	cmd.Dir = "/"
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	err = cmd.Run()
+	_ = r.Close()
+	if err != nil {
+		_ = w.Close()
+		return nil, err
+	}
+	watchdog.launches++
+	return w, nil
+}
+
+// startPath is the PATH the test process had when it started, before any test changed it.
+var startPath = os.Getenv("PATH")
+
+// watchdogPath is the PATH of the watchdog, which keeps it for as long as the test process lives: the process's
+// current PATH, the one it started with, and the system directories of ps and lsof. A test that points the PATH at
+// fakes, before or after the first registration, then never leaves the watchdog without tmux.
+func watchdogPath(current string) string {
+	dirs := append(filepath.SplitList(current), filepath.SplitList(startPath)...)
+	return strings.Join(append(dirs, "/usr/sbin", "/usr/bin", "/sbin", "/bin"), string(filepath.ListSeparator))
 }
 
 // Stop kills the exact test socket and any pane descendants that ignore hangup.

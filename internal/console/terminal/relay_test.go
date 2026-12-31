@@ -95,10 +95,7 @@ func TestAttachRefusalsComeBeforeTheUpgrade(t *testing.T) {
 	}
 
 	// The machine stops answering heartbeats: nothing can be attached to it.
-	time.Sleep(10 * time.Millisecond)
-	if _, err := e.st.MarkUnreachable(e.ctx(), time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
+	markUnreachable(t, e)
 	refused = owner.dialRefused("an attach to an unreachable machine", attachPath(observed, protocol.AttachParams{Cols: 80, Rows: 24, ReadOnly: true}))
 	if refused.StatusCode != http.StatusConflict || refused.code() != protocol.CodeMachineUnreachable {
 		t.Errorf("an unreachable machine: %d %s", refused.StatusCode, refused.Body)
