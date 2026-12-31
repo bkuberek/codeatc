@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/metrics"
 	"github.com/bkuberek/codeatc/internal/daemon"
@@ -87,6 +88,39 @@ func TestSubscriptionEventsAttributeNewUsageWithoutRelabelingOldRows(t *testing.
 	rows, err := r.st.ListUsageMinutes(r.ctx(), store.UsageMinuteFilter{MachineID: r.machine.ID})
 	if err != nil || len(rows) != 1 || rows[0].SubscriptionID == nil {
 		t.Fatal("uploaded usage was not attributed", err)
+	}
+}
+
+// X78: a session's counters are attributed by the key atcd tagged them with; a key tagged for another provider than
+// the session's is not that session's login, and leaves the row unattributed.
+func TestSessionCountersAreAttributedByTheirProvidersKey(t *testing.T) {
+	r := newRig(t)
+	r.join("alpha")
+	session := r.session("claude", claudeSID, 4100)
+	key := strings.Repeat("ab", 32)
+	emit := func(kind string, data any, lane string, generation int, at time.Time) {
+		t.Helper()
+		if _, err := r.queue.Emit(r.ctx(), daemon.EventSpec{Type: kind, Data: data, LaneID: lane, Generation: generation, At: at}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	counters := func(provider string) protocol.UsageSession {
+		return protocol.UsageSession{Provider: provider, SubscriptionKey: key, PlanType: "max", Generation: 1, InputTokens: 12,
+			Source: protocol.UsageSourceTranscript}
+	}
+	emit(protocol.EventUsageSubscription, protocol.UsageSubscription{Provider: "claude", SubscriptionKey: key, PlanType: "max"}, "", 0, t0)
+	emit(protocol.EventUsageSession, counters("claude"), session.LaneID, 1, t0)
+	r.upload()
+	row, err := r.st.LatestSessionUsage(r.ctx(), session.LaneID, 1)
+	if err != nil || row.SubscriptionID == nil {
+		t.Fatalf("counters with the session's provider were not attributed: %+v, %v", row, err)
+	}
+
+	emit(protocol.EventUsageSession, counters("codex"), session.LaneID, 1, t0.Add(time.Minute))
+	r.upload()
+	row, err = r.st.LatestSessionUsage(r.ctx(), session.LaneID, 1)
+	if err != nil || row.TakenAt != t0.Add(time.Minute).UnixMilli() || row.SubscriptionID != nil || row.Provider != "claude" {
+		t.Fatalf("counters tagged for another provider = %+v, %v; want an unattributed Claude row", row, err)
 	}
 }
 

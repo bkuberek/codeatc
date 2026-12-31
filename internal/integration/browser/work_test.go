@@ -732,8 +732,8 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			eval(`window.originalWatch = LabLive.watch; LabLive.watch = function(opts, fn){
 			if (opts.types.length === 1 && opts.types[0] === 'project.') window.settingsRefresh = fn;
 			return window.originalWatch(opts, fn); };
-			window.originalFetch = fetch; window.settingsPatches = [];
-			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); return window.originalFetch(url, options); };`)
+			window.originalFetch = fetch; window.settingsPatches = []; window.projectReads = 0;
+			window.fetch = function(url, options){ if(options && options.method === 'PATCH') window.settingsPatches.push(JSON.parse(options.body)); if(String(url).endsWith('/v1/projects/` + w.project.ID + `') && !(options && options.method && options.method !== 'GET')) window.projectReads++; return window.originalFetch(url, options); };`)
 			eval(`__browserClick([].filter.call(document.querySelectorAll('.page-head a'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Settings'; })[0])`)
 			wait(".tracker-field")
 			eval(`(function(){ var b = [].filter.call(document.querySelectorAll('.tracker-field button'), function (b) { return (b.getAttribute('aria-label') || b.textContent) === 'Test connection'; })[0]; b.scrollIntoView(); __browserClick(b); })()`)
@@ -742,6 +742,10 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			if err != nil || !strings.Contains(result, "9 items on alpha") {
 				t.Errorf("Test connection = %q, %v", result, err)
 			}
+			// A refresh that reads nothing new keeps the form, and with it the result just shown.
+			eval(`window.testNode = document.querySelector('.tracker-test'); window.readsBefore = window.projectReads; window.settingsRefresh()`)
+			bindPoll(ctx, t)(`window.projectReads > window.readsBefore`)
+			bindPoll(ctx, t)(`document.querySelector('.tracker-test') === window.testNode && window.testNode.textContent.indexOf('9 items on alpha') >= 0`)
 			eval(`document.querySelector('.tracker-test').scrollIntoView({block: 'center'})`)
 			if shots != "" {
 				settle()
@@ -809,6 +813,10 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			// a panel, not at its top, a refresh that went back to the linked section would move the page. The page has
 			// settled from the last rebuild when a section of its navigation is current.
 			poll(`document.querySelector('.settings-nav a[aria-current]') !== null`)
+			// The refresh rebuilds only when the project changed, so change it, and put it back after the rebuild.
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomySupervised, "owner"); err != nil {
+				t.Fatal(err)
+			}
 			eval(`window.scrollTo(0, document.querySelector('#settings-workers').getBoundingClientRect().top + scrollY + 60);
 			window.keptScroll = scrollY; window.formBefore = document.querySelector('.project-settings-form');
 			window.refreshFonts = new Promise(function(resolve){window.releaseRefreshFonts=resolve;});
@@ -820,6 +828,9 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 			poll(`document.querySelector('.settings-nav a[aria-current]') === null`)
 			eval(`document.querySelector('#settings-coordinator').style.paddingBottom='400px'; window.releaseRefreshFonts()`)
 			poll(`document.querySelector('.project-settings-form') !== window.formBefore && document.querySelector('.settings-nav a[aria-current]') !== null`)
+			if _, err := w.st.SetAutonomy(ctx, w.project.ID, store.AutonomyManual, "owner"); err != nil {
+				t.Fatal(err)
+			}
 			checkPoll(ctx, t, `Math.abs(scrollY - window.keptScroll) <= 1`, `document.querySelector('.settings-nav a[aria-current]') !== null`)
 			eval(`delete document.fonts.ready; document.querySelector('#settings-coordinator').style.removeProperty('padding-bottom')`)
 			eval(`window.scrollTo(0, 0)`)
