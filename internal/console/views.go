@@ -182,6 +182,9 @@ type SessionView struct {
 	ContextUsedTokens   *int64   `json:"context_used_tokens"`
 	ContextWindowTokens *int64   `json:"context_window_tokens"`
 	ContextPct          *float64 `json:"context_pct"`
+	// Held is how many messages the console holds for a coordinator's digest (messaging.md, "Digest"): the card's
+	// "3 held" with Deliver now. 0 for every other session.
+	Held int `json:"held"`
 
 	// LaunchOptions are the add_dirs and codex_config of a managed session's launch, each left out when empty, and
 	// the whole absent when it had none or the session is observed (terminal.md, "Launch options").

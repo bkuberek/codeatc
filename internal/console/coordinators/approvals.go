@@ -387,7 +387,16 @@ func (m *Module) settleNotices(ctx context.Context) {
 		if a.Kind == store.ApprovalKindRelaunch {
 			what = "relaunch"
 		}
-		m.notifyLane(ctx, coordinator, fmt.Sprintf("Your %s request %s (approval %s): %s", what, a.LaunchID, a.ID, outcome))
+		// A grant needs nothing of the coordinator: the console has launched or queued the launch itself. A denial or an
+		// expiry leaves the work to it, so it wakes; a cancellation follows a switch, whose own notice wakes it.
+		class := store.ClassWake
+		switch a.State {
+		case store.ApprovalApproved:
+			class = store.DigestApprovalGranted
+		case store.ApprovalCanceled:
+			class = store.DigestCancellation
+		}
+		m.notifyLaneAs(ctx, coordinator, class, fmt.Sprintf("Your %s request %s (approval %s): %s", what, a.LaunchID, a.ID, outcome))
 	}
 }
 
