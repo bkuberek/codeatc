@@ -74,7 +74,8 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 
 // approvalText is the inbox message that asks the owner to decide.
 func approvalText(p store.Project, target store.Machine, a store.Approval, in protocol.LabLaunch) string {
-	prompt := in.Prompt
+	// Redact before the cut: a token that crosses it would leave its first part, too short for any pattern.
+	prompt := redactedBody(in.Prompt)
 	if len(prompt) > promptExcerpt {
 		cut := promptExcerpt
 		for cut > 0 && !utf8.RuneStart(prompt[cut]) {

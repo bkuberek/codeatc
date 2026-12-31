@@ -38,10 +38,12 @@ const placeholderFormat = "[redacted:%s]"
 var redactions = []redaction{
 	{kind: "private_key", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)},
 	// An END line that no BEGIN line comes before: the text starts inside a key, as the last lines of a pane do
-	// when a key longer than the window scrolled its BEGIN line out. Everything from the start of the text
-	// through the last such END line goes, since nothing tells the key's first line from the text above it.
+	// when a key longer than the window scrolled its BEGIN line out. The contiguous base64 lines directly above the
+	// END line, which are the key body, go with it; prose above them stays. An END line quoted in a sentence has no
+	// such lines, so it takes nothing. A body line may carry a short
+	// prefix such as a program's echo (`echo: `), and blank lines may lie between, as a pane prints them.
 	// Complete blocks are already replaced by the rule above, so any END line left is one of these.
-	{kind: "private_key", re: regexp.MustCompile(`^[\s\S]*-----END [A-Z ]*PRIVATE KEY-----`)},
+	{kind: "private_key", re: regexp.MustCompile(`(?m)(?:^(?:[A-Za-z0-9_-]{1,16}: ?)?[A-Za-z0-9+/=]*[ \t]*\r?\n)+(?:[A-Za-z0-9_-]{1,16}: ?)?-----END [A-Z ]*PRIVATE KEY-----`)},
 	{kind: "anthropic_key", re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
 	{kind: "openai_key", re: regexp.MustCompile(`\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}`)},
 	{kind: "github_token", re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})`)},
@@ -59,10 +61,12 @@ var redactions = []redaction{
 	// pattern can tell from a long word, so only a join string (which holds one) and a Bearer header are caught.
 	{kind: "hex_secret", re: regexp.MustCompile(`\b[0-9a-fA-F]{64}\b`)},
 	{kind: "bearer_token", re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{20,})`), group: 1},
-	// A name that holds key, secret, token, password, credential or private_key (SIGNING_KEY, client_secret,
-	// key), quoted or not as JSON and YAML write names, then : or =, then the value, quoted or not.
+	// A name that holds secret, token, password or credential, or that ends in a key name (api_key, private_key,
+	// secret_key, access_key, signing_key, x-api-key, apiKey: key after api, private, ... as a whole segment, never
+	// sort_key, keyboard or a bare Key), quoted or not as JSON and YAML write names, then : or =, then the value,
+	// quoted or not.
 	{kind: "assignment", re: regexp.MustCompile(
-		`(?i)\b[a-z0-9_-]*(?:key|secret|token|passw(?:or)?d|credential)[a-z0-9_-]*["']?\s*[:=]\s*["']?([^\s"',;]{12,})`), group: 1, skip: allDigits},
+		`(?i)\b[a-z0-9_-]*(?:(?:api|private|secret|access|signing|auth|encryption|master|client|license|ssh|session|service)[_-]?key|secret|token|passw(?:or)?d|credential)[a-z0-9_-]*["']?\s*[:=]\s*["']?([^\s"',;]{12,})`), group: 1, skip: allDigits},
 }
 
 // Text replaces what looks like a credential with a placeholder naming its kind, and says whether it replaced

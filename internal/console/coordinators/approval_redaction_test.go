@@ -74,3 +74,28 @@ func TestAnApprovalsInboxMessageIsRedactedBeforeStoring(t *testing.T) {
 		t.Errorf("the stored inbox message holds the token:\n%s", m.Body)
 	}
 }
+
+// the inbox message quotes at most 1500 bytes of the prompt. A token that starts before that cut and ends after it
+// must not leave its first part behind: the prompt is redacted before it is cut, not after.
+func TestAPromptTokenAcrossTheExcerptCutLeavesNoPiece(t *testing.T) {
+	r := newRig(t)
+	alpha, _ := r.machine("alpha"), r.machine("beta")
+	p := r.project(map[string]any{"slug": "eta", "name": "Eta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/eta"}}, "autonomy": "supervised"})
+	coord := r.coordinator(alpha, p.ID)
+	token := "gh" + "p_" + strings.Repeat("Q6fk", 9)
+	prompt := strings.Repeat("x ", 745) + token + " and then more text to pass the cut"
+	reply, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "beta", Provider: "claude", Prompt: prompt})
+	if err != nil || reply.ApprovalID == "" {
+		t.Fatalf("launch = %+v, %v", reply, err)
+	}
+	m, err := r.st.GetMessage(t.Context(), reply.ApprovalID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(m.Body, "Q6fk") || strings.Contains(m.Body, "ghp_") {
+		t.Errorf("the stored inbox message holds a piece of the token:\n%s", m.Body)
+	}
+	if !strings.Contains(m.Body, "[redacted:") {
+		t.Errorf("the stored inbox message has no redaction marker:\n%s", m.Body)
+	}
+}

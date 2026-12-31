@@ -13,8 +13,8 @@ A security review found four places where text with the shape of a credential re
 
 ## Decisions
 
-- **An END line with no BEGIN takes everything above it.** Nothing tells a key's first line from the text above it (a pane prints prefixes such as a program's echo), so the whole start of the text goes. A false positive costs context; a false negative leaks a key.
-- **`key` anywhere in a name.** security.md already said "a name that holds `key`"; the code narrowed it. Names such as `sort_key: created_at_desc_index` now lose their value, which is the stated trade-off of the redactor.
+- **An END line with no BEGIN takes the base64 lines directly above it.** See Review fix: prose above the key body stays.
+- **`key` only as the end of a secret-like name.** See Review fix.
 - **A reported reply that grows past 8192 bytes is cut, not refused.** Refusing the report would leave the message unsettled; a send's body is refused instead because its sender is there to retry.
 - **The approval's stored launch request is not redacted.** It holds the prompt that the approved launch sends, as every launch's prompt is kept; only the texts that are messages, events and notices are redacted.
 
@@ -25,3 +25,12 @@ Under a temporary HOME with Go 1.26.12: the five new tests failed on `origin/mai
 ## Not done
 
 - The coordinator is not told (`redacted`) that its approval's inbox message was redacted: `atc_launch`'s answer has no such field.
+
+## Review fix
+
+A security review asked for four changes; each has a test that failed before it.
+
+1. **worker-protocol.md lost its title.** The first edit landed on line 1 and replaced `# Worker protocol`. The heading is back and the sentence on the reply's redaction and its 8192-byte bound is in the `message.report` row, where the event is defined.
+2. **The orphan END rule took everything above a quoted END line.** It now matches only the contiguous base64 lines directly above an END line that no BEGIN precedes, so prose such as "the file must end with -----END OPENSSH PRIVATE KEY-----" keeps everything and a pane tail whose BEGIN scrolled off still loses the key body. The first lines of such a tail may be cut mid-line; they are base64 too. A line of plain word characters directly above an END line goes with it, which errs towards redacting. Tests: `TestTextReplacesOnlyTheSecret` (prose case unchanged, prose above a cut key stays), `internal/daemon/terminal/pem_tail_test.go` still passes. Body lines may carry a short prefix (a program's echo) and blank lines may lie between, as a pane prints them; the test now waits for each key line's echo before it types the next, so the terminal's echo cannot land in the middle of the program's output under load (20 runs in a row under load, `-race`, one CPU).
+3. **`key` matched anywhere in a name.** It now counts only after `api`, `private`, `secret`, `access`, `signing`, `auth`, `encryption`, `master`, `client`, `license`, `ssh`, `session` or `service` (with or without `_` or `-`: `api_key`, `x-api-key`, `apiKey`, `SIGNING_KEY`). `Key: docs/specs/security.md`, `sort_key`, `keyboard`, `idempotency_key` ULIDs and `Primary key: ...` keep their values. A bare `key: <value>` is no longer redacted (it was too common in ordinary text); `secret`, `token`, `password` and `credential` still match anywhere in a name. security.md says so.
+4. **A token across the 1500-byte prompt cut leaked its first part.** The prompt is redacted before the excerpt cut. Test: `TestAPromptTokenAcrossTheExcerptCutLeavesNoPiece`.

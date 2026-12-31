@@ -35,12 +35,17 @@ func TestAPrivateKeyWhoseBeginLineScrolledOutIsStillRedacted(t *testing.T) {
 	for i := range body {
 		body[i] = fmt.Sprintf("Q6FAKEKEYMATERIAL%02d", i) + strings.Repeat("Ab3+", 11) + "Ab3"
 	}
-	typeLine("-----BEGIN RSA " + "PRIVATE KEY-----")
-	for _, line := range body {
+	// Each line waits for the program's echo of it, so the pane holds the key as `cat` prints it, one line after
+	// the other: the terminal's echo of the next typed line cannot land in the middle of the program's output.
+	typeAndWait := func(line string) {
 		typeLine(line)
+		waitFor(t, "the echo of a key line", func() bool { return r.screenHas(name, "echo: "+line) })
 	}
-	typeLine("-----END RSA " + "PRIVATE KEY-----")
-	waitFor(t, "the key on the screen", func() bool { return r.screenHas(name, "echo: -----END RSA") })
+	typeAndWait("-----BEGIN RSA " + "PRIVATE KEY-----")
+	for _, line := range body {
+		typeAndWait(line)
+	}
+	typeAndWait("-----END RSA " + "PRIVATE KEY-----")
 	typeLine("quit")
 
 	exited := decode[protocol.ProcessExited](t, r.waitEvent(protocol.EventSessionProcessExited, 1))
