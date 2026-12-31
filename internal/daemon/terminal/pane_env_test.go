@@ -94,3 +94,65 @@ func TestPaneCommandRefusesAnUnassignableName(t *testing.T) {
 		t.Fatalf("remove left the file: %v, %v", entries, err)
 	}
 }
+
+// readonlyNames are the variables bash, running as sh, will not assign: an assignment in a sourced file ends the
+// shell.
+var readonlyNames = []string{"UID", "EUID", "PPID", "SHELLOPTS", "BASHOPTS", "BASH_VERSINFO"}
+
+// The environment file is gone once the pane's shell has run the script, even when sourcing it ends that shell, as a
+// readonly assignment does in bash running as sh. The script runs under the machine's own /bin/sh, and under bash
+// started as sh where there is one, so the case is covered where /bin/sh is dash.
+func TestPaneScriptRemovesTheFileWhenSourcingFails(t *testing.T) {
+	shells := map[string]string{"/bin/sh": paneShell}
+	if bash, err := exec.LookPath("bash"); err == nil {
+		shells["bash as sh"] = bash
+	}
+	for label, shell := range shells {
+		for _, name := range readonlyNames {
+			t.Run(label+"/"+name, func(t *testing.T) {
+				file := filepath.Join(t.TempDir(), "env-test")
+				content := "ATC_BEFORE='kept'\n" + name + "='1'\nATC_AFTER='kept'\n"
+				if err := os.WriteFile(file, []byte(content), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				cmd := exec.CommandContext(t.Context(), shell, "-c", paneScript, "sh", file, "/usr/bin/true")
+				cmd.Args[0] = "sh"
+				cmd.Env = []string{"PATH=/usr/bin:/bin"}
+				_ = cmd.Run() // the shell may end at the assignment; the file must be gone either way
+				if _, err := os.Stat(file); !os.IsNotExist(err) {
+					t.Fatalf("the environment file was left after sourcing: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// A name the pane's shell cannot assign is refused with the variable named, and nothing is written.
+func TestPaneCommandRefusesAReadonlyShellName(t *testing.T) {
+	for _, name := range readonlyNames {
+		state := t.TempDir()
+		vars := newVariables()
+		vars.set("ATC_OK", "x")
+		vars.set(name, "1")
+		_, _, err := paneCommand(state, vars, "/bin/true", nil)
+		if err == nil || !strings.Contains(err.Error(), name) {
+			t.Fatalf("%s: want a refusal naming the variable, got %v", name, err)
+		}
+		if entries, _ := os.ReadDir(filepath.Join(state, paneEnvDir)); len(entries) != 0 {
+			t.Fatalf("%s: a file was written: %v", name, entries)
+		}
+	}
+}
+
+// A value that holds NUL is refused, because a shell cannot hold it.
+func TestPaneCommandRefusesANULValue(t *testing.T) {
+	state := t.TempDir()
+	vars := newVariables()
+	vars.set("ATC_NUL", "a\x00b")
+	if _, _, err := paneCommand(state, vars, "/bin/true", nil); err == nil {
+		t.Fatal("a value with NUL was accepted")
+	}
+	if entries, _ := os.ReadDir(filepath.Join(state, paneEnvDir)); len(entries) != 0 {
+		t.Fatalf("a file was written: %v", entries)
+	}
+}
