@@ -24,3 +24,10 @@ Three bugs of the web UI, found by a hunt of the UI:
 ## Not done
 
 No browser test of the filter: it needs a directory of over 2,000 entries behind a fake `atcd`, and the node tests load the real `browse.js`.
+
+## Review fix
+
+The review asked for changes (2 SHOULD).
+
+- A prefix read and a directory listing shared one counter, so typing in the filter while a directory opened dropped that listing and left the previous directory's entries as the whole listing. Prefix reads now have their own counter (`prefixSeq`) and never bump `seq`; a directory listing bumps both, so it drops prefix reads asked before it, and a prefix read is also dropped when `seq` changed since it was asked. Tests in `web/app/browse-filter.test.js`: the open-a-directory-then-type race (failed before the fix) and the drop of a stale prefix answer.
+- `docs/specs/files.md` said a listing asked while a file reads does not drop it; it now says a listing by prefix (the name filter) does not, and a directory listing does.

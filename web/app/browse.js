@@ -268,7 +268,7 @@
   function panel(project) {
     var U = root.LabUtil, h = U.h, UI = root.LabUI, API = root.LabAPI;
     var p = project;
-    var shown = false, hiddenAt = 0, loaded = false, seq = 0, fileSeq = 0;
+    var shown = false, hiddenAt = 0, loaded = false, seq = 0, fileSeq = 0, prefixSeq = 0;
     var machines = [], roots = [];
     var loc = { machine: '', root: '', worktree: '', path: '' };
     var file = '';               // the open file, relative to the root
@@ -430,18 +430,19 @@
     }
 
     function list(prefix, onError, then) {
-      var my = ++seq;
-      if (!prefix) { filter = ''; filterBox.value = ''; found = null; fileSeq++; }
+      // A prefix read has its own counter and never drops a directory listing; a directory listing drops prefix reads.
+      var my = prefix ? ++prefixSeq : ++seq, dir = seq;
+      if (!prefix) { prefixSeq++; filter = ''; filterBox.value = ''; found = null; fileSeq++; }
       drawCrumbs();
       if (!prefix) { U.clear(listBox); listBox.appendChild(UI.loading()); }
       API.filesList(p.id, { machine: loc.machine, root: loc.root, worktree: loc.worktree, path: loc.path }, prefix).then(function (r) {
-        if (my !== seq) return;
+        if (prefix ? (my !== prefixSeq || dir !== seq) : my !== seq) return;
         if (prefix) { if (prefix !== filter) return; found = r.entries || []; } else { entries = r.entries || []; more = r.more || 0; }
         drawList();
         if (!file && !then) { showDirectory(); keep(); }
         if (then) then();
       }, function (err) {
-        if (my !== seq) return;
+        if (prefix ? (my !== prefixSeq || dir !== seq) : my !== seq) return;
         if (onError && onError(err)) return;
         U.clear(listBox);
         listBox.appendChild(UI.errorBox(err));

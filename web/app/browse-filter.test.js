@@ -31,11 +31,11 @@ function h(tag, props, ...kids) {
 function texts(n) { return (n.textContent || '') + (n.children || []).map(texts).join(''); }
 const flush = () => new Promise((r) => setImmediate(r));
 
-function setup(fetchImpl) {
+function setup(fetchImpl, listHook) {
   const made = [];
   const hh = (...a) => { const n = h(...a); made.push(n); return n; };
   const listCalls = [];
-  const names = [];
+  const names = [{ name: 'sub', kind: 'dir' }];
   for (let i = 0; i < 1000; i++) names.push({ name: 'a' + i + '.txt', kind: 'file', size: 10 });
   for (let i = 0; i < 1000; i++) names.push({ name: 'b' + i + '.txt', kind: 'file', size: 10 });
   const window = {
@@ -52,6 +52,8 @@ function setup(fetchImpl) {
       // A directory of 2,500 entries: the first 2,000 and "more": 500; a prefix narrows it (files.md, "Limits").
       filesList: (id, loc, prefix) => {
         listCalls.push(prefix);
+        const held = listHook && listHook(prefix, loc);
+        if (held) return held;
         if (!prefix) return Promise.resolve({ entries: names, more: 500 });
         const all = names.concat([{ name: 'z1.txt', kind: 'file', size: 1 }]);
         return Promise.resolve({ entries: all.filter((e) => e.name.toLowerCase().startsWith(prefix.toLowerCase())), more: 0 });
@@ -126,5 +128,47 @@ test('control: a filter with no prior prefix listing filters locally right', asy
   const box = find('browse-filter'), list = find('browse-list');
   box.value = 'b5'; box.listeners.input();
   for (let i = 0; i < 4; i++) await flush();
+  assert.match(texts(list), /b5\.txt/);
+});
+
+test('a prefix read asked while a directory listing is in flight does not drop it (files.md, "Listing")', async () => {
+  let answerSub;
+  const { panel, find } = setup(() => new Promise(() => {}), (prefix, loc) => {
+    if (!prefix && loc.path === 'sub') return new Promise((r) => { answerSub = r; });
+    if (prefix && loc.path === 'sub') return Promise.resolve({ entries: [{ name: 'z9.txt', kind: 'file', size: 1 }], more: 0 });
+    return null;
+  });
+  panel.show();
+  for (let i = 0; i < 6; i++) await flush();
+  const box = find('browse-filter'), list = find('browse-list');
+  list.children.find((c) => texts(c).includes('sub')).listeners.click();   // opens sub: its listing is in flight
+  box.value = 'z'; box.listeners.input();                                     // the root's "more" is still set: a prefix read
+  for (let i = 0; i < 4; i++) await flush();
+  answerSub({ entries: [{ name: 'z1.txt', kind: 'file', size: 1 }, { name: 'q.txt', kind: 'file', size: 1 }], more: 0 });
+  for (let i = 0; i < 6; i++) await flush();
+  box.value = ''; box.listeners.input();
+  for (let i = 0; i < 4; i++) await flush();
+  const shown = texts(list);
+  assert.match(shown, /q\.txt/, 'the cleared filter shows sub: ' + shown);
+  assert.doesNotMatch(shown, /a0\.txt/, 'not the root: ' + shown);
+  assert.doesNotMatch(shown, /500 more entries/);
+  assert.doesNotMatch(texts(find('browse-empty')), /2000 files/);
+});
+
+test('a prefix answer for a filter that has changed is dropped', async () => {
+  const held = {};
+  const { panel, find } = setup(() => new Promise(() => {}), (prefix) => {
+    if (prefix === 'z') return new Promise((r) => { held.z = r; });
+    return null;
+  });
+  panel.show();
+  for (let i = 0; i < 6; i++) await flush();
+  const box = find('browse-filter'), list = find('browse-list');
+  box.value = 'z'; box.listeners.input();         // asked, not answered
+  box.value = 'b5'; box.listeners.input();        // a prefix of its own, answered
+  for (let i = 0; i < 4; i++) await flush();
+  held.z({ entries: [{ name: 'z1.txt', kind: 'file', size: 1 }], more: 0 });
+  for (let i = 0; i < 4; i++) await flush();
+  assert.doesNotMatch(texts(list), /z1\.txt/, 'the stale answer is dropped: ' + texts(list));
   assert.match(texts(list), /b5\.txt/);
 });
