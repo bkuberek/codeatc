@@ -20,7 +20,7 @@ import (
 
 // Module is the terminal feature. Build one with New and list it among the console's modules.
 type Module struct {
-	launchLimits func(context.Context, *store.Queries, store.Project, store.Machine, string, string, bool) error
+	launchLimits func(context.Context, *store.Queries, store.Project, store.Machine, string, string, string, bool) error
 	queueLaunch  func(context.Context, LaunchRequest, store.Actor) (protocol.LabLaunchReply, error)
 	expiries     chan store.Terminal
 
@@ -183,6 +183,6 @@ func (m *Module) SetQueueLaunch(fn func(context.Context, LaunchRequest, store.Ac
 }
 
 // SetLaunchLimits installs the project and role policy checked inside every launch transaction.
-func (m *Module) SetLaunchLimits(fn func(context.Context, *store.Queries, store.Project, store.Machine, string, string, bool) error) {
+func (m *Module) SetLaunchLimits(fn func(context.Context, *store.Queries, store.Project, store.Machine, string, string, string, bool) error) {
 	m.launchLimits = fn
 }

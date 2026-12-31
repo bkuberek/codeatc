@@ -1023,9 +1023,6 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	if err := m.checkLaunchStream(ctx, p, in.Stream); err != nil {
-		return protocol.LabLaunchReply{}, err
-	}
 	start := labRoleStart(in)
 	start.coordinatorLane = c.session.LaneID
 	req, target, err := m.roleRequest(ctx, p, r, start)

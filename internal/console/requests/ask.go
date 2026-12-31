@@ -100,14 +100,15 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 	return m.answerAsk(ctx, w, http.StatusCreated, created.Request, redacted, false)
 }
 
-// answerAsk writes the answer of an ask: where the request went, and when it expires.
+// answerAsk writes the answer of an ask: where the request went (coordinator:<slug>, or coordinator:<slug>/<stream>
+// for a stream's coordinator), and when it expires.
 func (m *Module) answerAsk(ctx context.Context, w http.ResponseWriter, status int, r store.Request, redacted, duplicate bool) error {
 	to := protocol.AddressOwner
 	if r.CoordinatorLaneID != nil && r.EscalatedAt == nil {
 		to = "coordinator"
 		if r.ProjectID != nil {
 			if p, err := m.st.GetProject(ctx, *r.ProjectID); err == nil {
-				to = protocol.AddressCoordinator + p.Slug
+				to = m.coordinatorAddress(ctx, p, *r.CoordinatorLaneID)
 			}
 		}
 	}
@@ -224,9 +225,9 @@ type route struct {
 	address     string
 }
 
-// route decides where an ask goes (owner-requests.md, "Who asks, and where it goes"): to the project's live
-// coordinator for a worker a coordinator launched and for a session of a project role, when that coordinator can
-// receive a message; to the owner for everyone else.
+// route decides where an ask goes (owner-requests.md, "Who asks, and where it goes"): for a worker a coordinator
+// launched and for a session of a project role, to its stream's live coordinator when it has a stream and that
+// coordinator can receive a message, else to the project's when it can; to the owner for everyone else.
 func (m *Module) route(ctx context.Context, asker store.Session) (route, error) {
 	// A role's session asks its project's coordinator too, whoever launched it (roles.md, "Who may do what").
 	roleSession := !protocol.BuiltinRole(asker.Role)
@@ -244,27 +245,43 @@ func (m *Module) route(ctx context.Context, asker store.Session) (route, error) 
 	if err != nil {
 		return route{}, err
 	}
-	var found []store.Session
-	for _, s := range d.Sessions() {
-		if s.Role == store.RoleCoordinator && s.ProjectID != nil && *s.ProjectID == project.ID && s.LaneID != asker.LaneID {
-			found = append(found, s)
+	if asker.StreamID != nil {
+		streams, err := m.st.StreamsByID(ctx, []string{*asker.StreamID})
+		if err != nil {
+			return route{}, err
 		}
-	}
-	var c *store.Session
-	switch {
-	case len(found) == 1:
-		c = &found[0]
-	case len(found) > 1 && project.CoordinatorLaneID != nil:
-		for i := range found {
-			if found[i].LaneID == *project.CoordinatorLaneID {
-				c = &found[i]
+		if stream, ok := streams[*asker.StreamID]; ok && stream.ProjectID == project.ID {
+			found := d.Coordinators(project, stream.ID, asker.LaneID)
+			if c, ok := messaging.NamedCoordinator(found, stream.CoordinatorLaneID); ok && answers(c) {
+				return route{coordinator: &c, address: protocol.StreamCoordinatorAddress(project.Slug, stream.Slug)}, nil
 			}
 		}
 	}
-	if c == nil || c.State == store.StatePending || !canReceive(*c) {
+	c, ok := messaging.NamedCoordinator(d.Coordinators(project, "", asker.LaneID), project.CoordinatorLaneID)
+	if !ok || !answers(c) {
 		return route{}, nil
 	}
-	return route{coordinator: c, address: protocol.AddressCoordinator + project.Slug}, nil
+	return route{coordinator: &c, address: protocol.AddressCoordinator + project.Slug}, nil
+}
+
+// coordinatorAddress is how an answer names the coordinator a request went to: coordinator:<slug>/<stream> for a
+// stream's coordinator, else coordinator:<slug>.
+func (m *Module) coordinatorAddress(ctx context.Context, p store.Project, lane string) string {
+	if c, err := m.st.GetSession(ctx, lane); err == nil {
+		if id := c.CoordinatedStream(p); id != "" {
+			if streams, err := m.st.StreamsByID(ctx, []string{id}); err == nil {
+				if s, ok := streams[id]; ok {
+					return protocol.StreamCoordinatorAddress(p.Slug, s.Slug)
+				}
+			}
+		}
+	}
+	return protocol.AddressCoordinator + p.Slug
+}
+
+// answers says a live coordinator can take a request now: it has started and can receive a message.
+func answers(c store.Session) bool {
+	return c.State != store.StatePending && canReceive(c)
 }
 
 func canReceive(s store.Session) bool {

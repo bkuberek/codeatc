@@ -181,7 +181,7 @@ func (m *Module) commandTarget(ctx context.Context, coordinator store.Session, p
 		return target, protocol.NewError(protocol.CodeForbidden,
 			"a coordinator sends commands only to the workers coordinators launched for its project, %s, and the on-demand role sessions it launched", p.Slug)
 	}
-	return target, nil
+	return target, inReach(coordinator, p, launch, "commands, reads and answers")
 }
 
 // renameReady refuses a worker that cannot take /rename now: as atPrompt, except that a worker at work takes it,

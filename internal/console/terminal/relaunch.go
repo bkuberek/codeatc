@@ -225,7 +225,7 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		Override: stored.Override, Overridden: stored.Overridden,
 	}
 	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
-		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec}
+		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec, StreamID: deref(s.StreamID)}
 		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
 			return err
 		}

@@ -34,6 +34,17 @@ type Stream struct {
 	UpdatedAt          int64   `db:"updated_at"`
 }
 
+// CoordinatedStream is the stream a coordinator session is scoped to (coordinators.md, "Streams"): its stream when
+// it holds the role coordinator of the project p and is not the session p names as its coordinator, else "". A
+// session with no stream, and the project's coordinator whatever stream it carries, coordinate the whole project.
+func (s Session) CoordinatedStream(p Project) string {
+	if s.Role != RoleCoordinator || s.StreamID == nil || s.ProjectID == nil || *s.ProjectID != p.ID ||
+		p.CoordinatorLaneID != nil && *p.CoordinatorLaneID == s.LaneID {
+		return ""
+	}
+	return *s.StreamID
+}
+
 const streamCols = `id, project_id, slug, name, position, scope_kind, scope_ref, paths, notes_root, notes_path, max_workers, lead,
   coordinator_lane_id, coordinator_adopted, created_at, updated_at`
 

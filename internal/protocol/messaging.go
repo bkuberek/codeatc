@@ -347,7 +347,7 @@ type DirectorySession struct {
 	CanReceive bool   `json:"can_receive"`
 	Route      string `json:"route,omitempty"`
 	// Addresses are the addresses that reach this session alone, best first: coordinator:<project> for a
-	// coordinator, handle:<handle>, name:<name>[@<machine>] when the name is unique among live sessions, and lane:<id>.
+	// coordinator (coordinator:<project>/<stream> for a stream's), handle:<handle>, name:<name>[@<machine>] when the name is unique among live sessions, and lane:<id>.
 	Addresses []string `json:"addresses"`
 	// Self is true for the session that asks. The daemon sets it; the console never does.
 	Self bool `json:"self,omitempty"`

@@ -167,6 +167,9 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if err := m.gate(ctx, p); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	if in.Stream, err = m.launchStream(ctx, c.session, p, in.Stream); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
 	}
@@ -178,9 +181,6 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 		if _, err := m.repository(ctx, p, in.Repository); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-	}
-	if err := m.checkLaunchStream(ctx, p, in.Stream); err != nil {
-		return protocol.LabLaunchReply{}, err
 	}
 	// The permission mode and the options are checked before the limits and before an approval is made
 	// (coordinators.md, "Launch options").
@@ -198,7 +198,7 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimits(ctx, p, target, in.Provider); err != nil {
+		if err := m.checkLimits(ctx, p, target, in.Provider, in.Stream); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		return m.requestApproval(ctx, p, target, c.session, in)
@@ -319,6 +319,9 @@ func (m *Module) postLabStop(w http.ResponseWriter, r *http.Request, machine sto
 			launch.Role != store.RoleWorker && !launchedRole {
 			return protocol.NewError(protocol.CodeForbidden,
 				"a coordinator stops only the workers the console launched for its project, %s, and the on-demand role sessions it launched", p.Slug)
+		}
+		if err := inReach(c.session, p, launch, "stops"); err != nil {
+			return err
 		}
 		// The launch is the coordinator's to stop, and so is the observed session its process became when the
 		// console ended the lane while the process ran: its lineage stands for the owner's confirmation.

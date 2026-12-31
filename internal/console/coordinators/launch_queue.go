@@ -113,6 +113,9 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := m.gate(ctx, p); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
+		if in.Stream, err = m.launchStream(ctx, c.session, p, in.Stream); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
 	}
 	var req terminal.LaunchRequest
 	var target store.Machine
@@ -249,7 +252,7 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		}
 		role = &r
 	}
-	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider); err != nil {
+	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider, req.Stream); err != nil {
 		var refusal *protocol.Error
 		if !errors.As(err, &refusal) || refusal.Code() != protocol.CodeLimitReached {
 			return nil, err

@@ -1,6 +1,7 @@
 package coordinators
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -76,21 +77,28 @@ func streamView(p store.Project, s store.Stream, live []store.Session) StreamVie
 	if s.NotesRoot != nil && s.NotesPath != nil {
 		v.Notes = &StreamNotesView{Root: *s.NotesRoot, Path: *s.NotesPath}
 	}
-	var project string
+	// The coordinator that answers the stream's address: the one the stream names, else its own live coordinator, else
+	// the project's (messaging.md, "Addressing").
+	var own, project string
 	for _, session := range live {
+		if session.ProjectID == nil || *session.ProjectID != p.ID {
+			continue
+		}
+		coordinated := session.CoordinatedStream(p)
 		switch {
-		case session.ProjectID == nil || *session.ProjectID != p.ID:
 		case s.CoordinatorLaneID != nil && session.LaneID == *s.CoordinatorLaneID:
 			v.LiveCoordinator = session.Handle
 		case session.StreamID != nil && *session.StreamID == s.ID:
 			v.Sessions = append(v.Sessions, StreamSessionView{LaneID: session.LaneID, Handle: session.Handle, Role: session.Role, State: session.State})
-		case session.Role == store.RoleCoordinator && (project == "" || p.CoordinatorLaneID != nil && session.LaneID == *p.CoordinatorLaneID):
+			if coordinated == s.ID && own == "" {
+				own = session.Handle
+			}
+		}
+		if session.Role == store.RoleCoordinator && coordinated == "" && (project == "" || p.CoordinatorLaneID != nil && session.LaneID == *p.CoordinatorLaneID) {
 			project = session.Handle
 		}
 	}
-	if v.LiveCoordinator == "" {
-		v.LiveCoordinator = project
-	}
+	v.LiveCoordinator = cmp.Or(v.LiveCoordinator, own, project)
 	return v
 }
 
@@ -346,17 +354,65 @@ func nonNilStrings(s []string) []string {
 	return s
 }
 
-// checkLaunchStream refuses an atc_launch that names a stream the project does not have, 404 not_found, before the
-// limits and before an approval is made (coordinators.md, "Tools"). The terminal's launch settles it again.
-func (m *Module) checkLaunchStream(ctx context.Context, p store.Project, stream string) error {
+// launchStream is the stream a coordinator's atc_launch goes into (coordinators.md, "Streams"), checked before the
+// limits, before an approval is made and before a launch is queued; the terminal's launch settles it again. A stream
+// the project does not have is 404 not_found. The project's coordinator launches into the stream it names, or none; a
+// stream's coordinator launches into its own, which an omitted stream means, and naming another is 403 forbidden.
+func (m *Module) launchStream(ctx context.Context, coordinator store.Session, p store.Project, named string) (string, error) {
+	own := coordinator.CoordinatedStream(p)
+	if named == "" {
+		return own, nil
+	}
+	s, err := m.st.FindStream(ctx, p.ID, named)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", protocol.NewError(protocol.CodeNotFound, "the project %s has no stream %s", p.Slug, named)
+	}
+	if err != nil {
+		return "", err
+	}
+	if own != "" && s.ID != own {
+		return "", protocol.NewError(protocol.CodeForbidden, "a stream's coordinator launches only into its own stream, not into %s", s.Slug)
+	}
+	return named, nil
+}
+
+// inReach refuses a stream's coordinator a session of another stream, or of none (coordinators.md, "Who may call a
+// tool"): the one check atc_stop, atc_relaunch, atc_command, atc_screen and atc_answer share, after their own. The
+// launch is the session the rule reads: the session itself, or the managed lane an observed session descends from.
+// The project's coordinator reaches every session its other rules allow.
+func inReach(coordinator store.Session, p store.Project, launch store.Session, tool string) error {
+	own := coordinator.CoordinatedStream(p)
+	if own == "" || launch.StreamID != nil && *launch.StreamID == own {
+		return nil
+	}
+	return protocol.NewError(protocol.CodeForbidden, "a stream's coordinator %s only the sessions of its own stream, and %s is not one of them", tool, launch.Handle)
+}
+
+// streamCap refuses a worker's launch into a stream whose max_workers its live managed workers reach, with
+// limit_reached naming the stream (coordinators.md, "Limits"); stream is its ID or slug. It reads the stream and the count on q, so that a
+// launch transaction reads them under its lock. A stream without a cap, and no stream, refuse nothing.
+func streamCap(ctx context.Context, q *store.Queries, p store.Project, stream string) error {
 	if stream == "" {
 		return nil
 	}
-	_, err := m.st.FindStream(ctx, p.ID, stream)
-	if errors.Is(err, store.ErrNotFound) {
-		return protocol.NewError(protocol.CodeNotFound, "the project %s has no stream %s", p.Slug, stream)
+	s, err := q.FindStream(ctx, p.ID, stream)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil // the launch refuses it as not_found
+	case err != nil:
+		return err
+	case s.MaxWorkers == nil:
+		return nil
 	}
-	return err
+	workers, err := q.CountSessions(ctx, store.SessionFilter{ProjectID: p.ID, StreamID: s.ID, Role: store.RoleWorker, Kind: store.KindManaged, Live: true})
+	if err != nil {
+		return err
+	}
+	if workers >= *s.MaxWorkers {
+		return protocol.NewError(protocol.CodeLimitReached, "%s: %d workers of the stream %s are live, its limit is %d; stop a finished one or wait",
+			p.Slug, workers, s.Slug, *s.MaxWorkers)
+	}
+	return nil
 }
 
 // briefStreams are the project's streams as the coordinator's brief lists them.

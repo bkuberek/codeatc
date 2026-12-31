@@ -79,3 +79,63 @@ func TestStreamAddresses(t *testing.T) {
 		t.Errorf("a stream without its project = %d %s", got.StatusCode, got.Body)
 	}
 }
+
+// A stream's coordinator (a session with the role coordinator and a stream) answers coordinator:<project>/<stream>
+// and never coordinator:<project>; the project's coordinator answers a stream without its own, and a stream's
+// coordinator that writes to its own stream's address reaches it. The directory gives each its address (slice W3 of
+// proposal 0012; messaging.md, "Addressing").
+func TestAStreamsCoordinatorAnswersItsStreamsAddress(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	p := r.project("shop")
+	billing, err := r.st.CreateStream(r.ctx(), p.ID, store.NewStream{Name: "Billing", Paths: []string{"services/api/billing/"}}, store.OwnerActor(ownerLogin))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.st.CreateStream(r.ctx(), p.ID, store.NewStream{Name: "Web", Paths: []string{"services/web/"}}, store.OwnerActor(ownerLogin)); err != nil {
+		t.Fatal(err)
+	}
+	worker := r.session(alpha, seat{name: "bill-1", role: store.RoleWorker, project: p.ID, stream: billing.ID, socket: "/tmp/cc-socks/bill-1.sock"})
+	lead := r.session(alpha, seat{name: "bill-lead", role: store.RoleCoordinator, project: p.ID, stream: billing.ID, socket: "/tmp/cc-socks/bill-lead.sock"})
+
+	reaches := func(from, address, want string) {
+		t.Helper()
+		got, err := alpha.as(from, to(address, "done"))
+		if err != nil || len(got.Messages) != 1 || got.Messages[0].LaneID != want {
+			t.Fatalf("%s = %+v, %v; want lane %s", address, got, err, want)
+		}
+	}
+	reaches(worker.LaneID, "coordinator:shop/billing", lead.LaneID)
+	for _, address := range []string{"coordinator:shop", "coordinator:shop/web"} {
+		if _, err := alpha.as(worker.LaneID, to(address, "done")); !protocol.IsCode(err, protocol.CodeNotFound) {
+			t.Fatalf("%s with only a stream's coordinator live = %v, want not_found", address, err)
+		}
+	}
+	if _, err := alpha.as(lead.LaneID, to("coordinator:shop", "status")); !protocol.IsCode(err, protocol.CodeNotFound) {
+		t.Fatalf("the stream's coordinator to coordinator:shop with none live = %v, want not_found", err)
+	}
+
+	coord := r.session(alpha, seat{name: "coord", role: store.RoleCoordinator, project: p.ID, socket: "/tmp/cc-socks/coord.sock"})
+	reaches(worker.LaneID, "coordinator:shop/billing", lead.LaneID)
+	reaches(worker.LaneID, "coordinator:shop", coord.LaneID)
+	reaches(worker.LaneID, "coordinator:shop/web", coord.LaneID)
+	reaches(lead.LaneID, "coordinator:shop/billing", coord.LaneID)
+	reaches(lead.LaneID, "coordinator:shop", coord.LaneID)
+
+	dir, err := alpha.client.Directory(r.ctx(), alpha.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := map[string]string{}
+	for _, s := range dir.Sessions {
+		first[s.LaneID] = s.Addresses[0]
+	}
+	if first[lead.LaneID] != "coordinator:shop/billing" || first[coord.LaneID] != "coordinator:shop" {
+		t.Errorf("directory first addresses = %v", first)
+	}
+	for _, dp := range dir.Projects {
+		if dp.Slug == "shop" && (dp.Coordinator != "coordinator:shop" || dp.Streams[0].Coordinator != "coordinator:shop/billing") {
+			t.Errorf("directory project = %+v", dp)
+		}
+	}
+}

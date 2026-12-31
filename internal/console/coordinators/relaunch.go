@@ -118,7 +118,7 @@ func (m *Module) coordinatorRelaunch(ctx context.Context, c caller, in protocol.
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimits(ctx, p, host, target.Provider); err != nil {
+		if err := m.checkLimits(ctx, p, host, target.Provider, deref(target.StreamID)); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		return m.requestRelaunchApproval(ctx, p, host, c.session, target, in, opts)
@@ -149,6 +149,9 @@ func (m *Module) relaunchTarget(ctx context.Context, c caller, p store.Project, 
 	if s.Kind != store.KindManaged || deref(s.ProjectID) != p.ID || s.Role != store.RoleWorker || deref(s.CoordinatorLaneID) != c.session.LaneID {
 		return s, protocol.NewError(protocol.CodeForbidden,
 			"a coordinator relaunches only the workers it launched itself, and %s is not one of them", s.Handle)
+	}
+	if err := inReach(c.session, p, s, "relaunches"); err != nil {
+		return s, err
 	}
 	if s.Live() {
 		return s, protocol.Invalid("the session is still live: stop it first")
