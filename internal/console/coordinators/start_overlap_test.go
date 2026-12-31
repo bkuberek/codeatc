@@ -78,3 +78,27 @@ func TestConcurrentStartsLaunchOneCoordinator(t *testing.T) {
 		t.Fatalf("the project names %s and has %d live coordinators: %v", deref(r.projectRow(p.ID).CoordinatorLaneID), len(got), got)
 	}
 }
+
+// A project names a lane whose session is gone (retention deletes ended sessions after 400 days, and
+// projects.coordinator_lane_id has no foreign key). The owner's start reads that row and launches, as it did
+// before the recheck: the recheck compares with what the start read on the project, not with the session it found.
+func TestStartLaunchesWhenTheProjectNamesADeletedLane(t *testing.T) {
+	r := newRig(t)
+	r.machine("alpha")
+	p := r.project(map[string]any{
+		"slug": "eps", "name": "Epsilon", "repositories": []map[string]any{{"repo_url": "https://github.com/example/eps"}},
+		"autonomy": "autonomous", "coordinator_provider": "claude",
+	})
+	coordinators.StopSupervisor(r.coord)
+	if err := r.st.RawExec(t.Context(), "UPDATE projects SET coordinator_lane_id = 'gone-lane' WHERE id = $1", p.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	s, err := r.coord.Start(t.Context(), r.projectRow(p.ID), coordinators.StartRequest{}, store.OwnerActor(ownerLogin))
+	if err != nil {
+		t.Fatalf("a start was refused for a project that names a deleted lane: %v", err)
+	}
+	if got := deref(r.projectRow(p.ID).CoordinatorLaneID); got != s.LaneID {
+		t.Errorf("the project names %q, want the new lane %s", got, s.LaneID)
+	}
+}

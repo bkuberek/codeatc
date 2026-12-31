@@ -633,6 +633,9 @@ func (m *Module) startFresh(ctx context.Context, tx *store.Tx, p store.Project, 
 	if err != nil {
 		return store.Session{}, err
 	}
+	// expected is the lane the project named when the start read it, whether or not its session still exists
+	// (retention deletes old ended sessions; projects.coordinator_lane_id has no foreign key).
+	expected := deref(p.CoordinatorLaneID)
 	if current != nil && p.CoordinatorAdopted {
 		// An adopted coordinator that ended is the console's to let go, never to restart.
 		if tx != nil {
@@ -645,22 +648,15 @@ func (m *Module) startFresh(ctx context.Context, tx *store.Tx, p store.Project, 
 		} else if p, err = m.release(ctx, p, by, ""); err != nil {
 			return store.Session{}, err
 		}
-		current = nil
+		current, expected = nil, "" // the project names no coordinator now; the tx path does not reload p
 	}
 	if current == nil || current.Kind != store.KindManaged || current.Provider != *p.CoordinatorProvider || current.MachineID != machine.ID {
-		return m.launchCoordinator(ctx, tx, p, machine, body, laneOf(current), by)
+		return m.launchCoordinator(ctx, tx, p, machine, body, expected, by)
 	}
 	body.guard = func(ctx context.Context, q *store.Queries) error { return stillCoordinator(ctx, q, p, current.LaneID) }
 	return m.restart(ctx, tx, p, *current, body, resumeVerdict{}, by)
 }
 
-// laneOf is the lane of a session, or empty for none.
-func laneOf(s *store.Session) string {
-	if s == nil {
-		return ""
-	}
-	return s.LaneID
-}
 
 // stillCoordinator refuses a start of the project's coordinator when, in the transaction that stores it, the project
 // names another coordinator than the one the start read (expected, empty for none), or the one it names runs: of two

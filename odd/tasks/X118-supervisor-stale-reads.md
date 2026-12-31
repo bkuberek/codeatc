@@ -49,3 +49,11 @@ On origin/main all four proof tests fail on SQLite and on Postgres, and so do th
 
 - **The role a replaced launched coordinator keeps.** The hunt also suggests that adoption give the earlier role back to a *launched* coordinator it replaces, not only to an adopted one. With this fix such a lane is never restarted by the console, so it stays ended with role `coordinator`. It comes back as a coordinator only if the owner relaunches that lane by hand (`POST /v1/sessions/{lane}/relaunch`). That is a product decision left to its own task.
 - **Launches already in flight.** The hands-off switch is read again in the restart's transaction but not locked: a `console_settings` row that does not exist yet cannot be held. That leaves no gap, because the events lock orders the switch's write transaction and the restart's. Pause and hands-off for a launch already stored before the switch are the hunt's item 3, a separate task.
+
+## Review fix
+
+A review found that a start was refused forever when the project named a lane whose session was gone. Retention deletes ended sessions after 400 days and `projects.coordinator_lane_id` has no foreign key, so `currentCoordinator` found no session, the start passed an empty `expected` lane, and `stillCoordinator` compared it with the lane the row still named: every owner or schedule start got "changed while it was being started: try again". On `origin/main` the same start launches.
+
+The start now compares with what it read on the project row (`expected := deref(p.CoordinatorLaneID)`), and resets it to empty when the adopted-ended branch clears the coordinator, because the transaction path does not reload the project. `laneOf` had no other use and is removed. The Start text in coordinators.md still reads correctly.
+
+New test `TestStartLaunchesWhenTheProjectNamesADeletedLane` sets `coordinator_lane_id` to a lane with no session, then starts: it fails on the branch before the fix and launches after.
