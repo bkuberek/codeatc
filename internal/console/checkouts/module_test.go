@@ -23,6 +23,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
@@ -245,19 +246,17 @@ func decodeClone(t *testing.T, body string) checkouts.View {
 // waitClone reads the clone until it finished.
 func (r *rig) waitClone(path string) checkouts.View {
 	r.t.Helper()
-	deadline := time.Now().Add(30 * time.Second)
 	var last checkouts.View
-	for time.Now().Before(deadline) {
+	if !testwait.Until(30*time.Second, 5*time.Millisecond, func() bool {
 		status, body := r.do(http.MethodGet, path, nil)
 		if status != http.StatusOK {
 			r.t.Fatalf("clone = %d %s", status, body)
 		}
-		if last = decodeClone(r.t, body); last.FinishedAt != nil {
-			return last
-		}
-		time.Sleep(20 * time.Millisecond)
+		last = decodeClone(r.t, body)
+		return last.FinishedAt != nil
+	}) {
+		r.t.Fatalf("the clone did not finish: %+v", last)
 	}
-	r.t.Fatalf("the clone did not finish: %+v", last)
 	return last
 }
 

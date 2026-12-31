@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -146,7 +145,7 @@ func TestAdoptAnObservedSessionAsCoordinator(t *testing.T) {
 
 	// Saving the settings starts nothing.
 	r.do(http.MethodPatch, "/v1/projects/lab", map[string]any{"coordinator_provider": "codex"})
-	time.Sleep(200 * time.Millisecond)
+	r.sweeps(4)
 	if all, _ := r.st.ListSessions(t.Context(), store.SessionFilter{ProjectID: p.ID, Kind: store.KindManaged, Live: true}); len(all) != 0 {
 		t.Errorf("a session was launched: %+v", all)
 	}
@@ -206,7 +205,7 @@ func TestAnAdoptedCoordinatorThatEndsIsNotRelaunched(t *testing.T) {
 		t.Errorf("after the end: project lane %v adopted %v, session %s generation %d role %s",
 			got.CoordinatorLaneID, got.CoordinatorAdopted, s.State, s.Generation, s.Role)
 	}
-	time.Sleep(200 * time.Millisecond)
+	r.sweeps(4)
 	if managed, _ := r.st.ListSessions(t.Context(), store.SessionFilter{ProjectID: p.ID, Kind: store.KindManaged}); len(managed) != 0 {
 		t.Errorf("the console launched a coordinator: %+v", managed)
 	}

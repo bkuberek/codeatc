@@ -94,6 +94,7 @@ func (m *Module) fireCommandTimer() {
 // due there (and the commands of workers that ended or moved on meanwhile), and re-arms the timer. A timer that
 // fired early, or a clock that has not reached the expiry, reads nothing and re-arms.
 func (m *Module) expireCommands(ctx context.Context) {
+	defer m.commandFires.Add(1)
 	m.mu.Lock()
 	due := m.commandArmedAt != 0 && m.commandArmedAt <= m.nowMs()
 	if !due {

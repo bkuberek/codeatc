@@ -66,6 +66,8 @@ type Module struct {
 	commandArmedAt int64
 	commandFire    chan struct{}
 	commandReads   atomic.Int64
+	sweeps         atomic.Int64 // finished passes of superviseAll, for the tests
+	commandFires   atomic.Int64 // handled firings of the commands' timer, for the tests
 	// warned is the last failure logged for each project, so a failure that repeats every tick is logged once.
 	warned map[string]string
 	// resumes is whether the console's restart of each coordinator lane resumes its last generation, worked out

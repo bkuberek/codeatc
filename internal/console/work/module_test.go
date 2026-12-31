@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
@@ -117,6 +119,9 @@ type atcd struct {
 	id     string
 	client *link.Client
 	epoch  int64
+	// clockReads counts the calls of the served relay's clock: one at the start of each read, so a number of them is
+	// a number of passes over the tracker (a send or a refresh adds a few).
+	clockReads atomic.Int64
 }
 
 func (r *rig) machine(name string, features ...string) *atcd {
@@ -189,21 +194,16 @@ func (m *atcd) serve(ctx context.Context) <-chan struct{} {
 		defer func() { _ = conn.CloseNow() }()
 		labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
 			return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})
-		}, labdwork.Timing{Every: 100 * time.Millisecond})
+		}, labdwork.Timing{Every: 100 * time.Millisecond, Now: func() time.Time { m.clockReads.Add(1); return time.Now() }})
 	}()
 	return done
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if ok() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testwait.Until(5*time.Second, 5*time.Millisecond, ok) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 // views reads a Work view's stream.
@@ -384,7 +384,10 @@ func TestTheWorkViewReadsTheTrackerWhileSomeoneLooks(t *testing.T) {
 		t.Error("a changed summary was not stored")
 	}
 	changedAt = stored.ChangedAt
-	time.Sleep(400 * time.Millisecond)
+	// atcd reads the unchanged tracker again and sends nothing, so the summary is not written: wait for it to read
+	// a few times, not for a time to pass.
+	reads := m.clockReads.Load()
+	eventually(t, "atcd to read the unchanged tracker again", func() bool { return m.clockReads.Load() >= reads+4 })
 	if again, _ := r.st.GetProjectWork(t.Context(), p.ID); again.ChangedAt != changedAt {
 		t.Error("an unchanged summary was written again")
 	}

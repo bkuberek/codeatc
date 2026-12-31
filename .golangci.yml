@@ -70,26 +70,6 @@ linters:
         linters: [forbidigo]
       # The test files that still sleep, waiting to be moved to a condition, a fake clock or testwait.Until
       # (odd/tasks/CI7-nosleeps.md, "Not done"). Remove a file's line when its last sleep goes; add none.
-      - { path: ^cmd/atc-tower/main_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/checkouts/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/adopt_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/command_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/review_idle_tick_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/coordinators/roles_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/files/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/logins/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/messaging/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/module_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/schedules/gates_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/serve_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/files_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/flows_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/harness_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/override_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/terminal/relay_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/websocket_test\.go$, linters: [forbidigo] }
-      - { path: ^internal/console/work/module_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/clone/clone_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/delivery_test\.go$, linters: [forbidigo] }
       - { path: ^internal/daemon/desired_test\.go$, linters: [forbidigo] }

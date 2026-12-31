@@ -15,6 +15,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // freeAddr returns a loopback address nothing listens on.
@@ -69,18 +70,16 @@ func answers(addr string) bool {
 
 func waitHealthy(t *testing.T, addr string) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
-	for time.Now().Before(deadline) {
+	if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool {
 		resp, err := http.Get("http://" + addr + "/healthz")
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				return
-			}
+		if err != nil {
+			return false
 		}
-		time.Sleep(20 * time.Millisecond)
+		resp.Body.Close()
+		return resp.StatusCode == http.StatusOK
+	}) {
+		t.Fatal("the console never answered /healthz")
 	}
-	t.Fatal("the console never answered /healthz")
 }
 
 func TestServeMigratesListensAndStopsOnItsContext(t *testing.T) {
@@ -231,16 +230,12 @@ func TestRetentionRunsEveryNightAt0330InTheConsoleZone(t *testing.T) {
 
 	h.clock.Set(nextRun)
 	first.fire <- nextRun
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		_, err := h.st.GetEvent(h.ctx(), ancient.Rev)
-		if errors.Is(err, store.ErrNotFound) {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the retention run did not delete the old event: %v", err)
-		}
-		time.Sleep(20 * time.Millisecond)
+	var lastErr error
+	if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool {
+		_, lastErr = h.st.GetEvent(h.ctx(), ancient.Rev)
+		return errors.Is(lastErr, store.ErrNotFound)
+	}) {
+		t.Fatalf("the retention run did not delete the old event: %v", lastErr)
 	}
 	if _, err := h.st.GetEvent(h.ctx(), recent.Rev); err != nil {
 		t.Errorf("the recent event was deleted: %v", err)
@@ -353,16 +348,11 @@ func TestTheExpirySweepRunsWhileTheConsoleServes(t *testing.T) {
 	r := &running{cancel: cancel, done: make(chan error, 1)}
 	go func() { r.done <- h.con.Run(ctx, ln) }()
 
-	deadline := time.Now().Add(10 * time.Second)
-	for {
+	if !testwait.Until(10*time.Second, 5*time.Millisecond, func() bool {
 		s, _ := h.st.GetSession(h.ctx(), pending.LaneID)
-		if s.State == store.StateEnded {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("the sweep did not end the expired launch")
-		}
-		time.Sleep(20 * time.Millisecond)
+		return s.State == store.StateEnded
+	}) {
+		t.Fatal("the sweep did not end the expired launch")
 	}
 	if err := r.stop(t); err != nil {
 		t.Error(err)

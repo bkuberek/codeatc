@@ -76,3 +76,9 @@ func (unknownScreen) ReadCommandScreen(context.Context, string, int, string) (te
 func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 	return terminal.ErrCommandNotEntered
 }
+
+// Sweeps is how many passes the supervisor loop has finished over every project's coordinator.
+func Sweeps(m *Module) int64 { return m.sweeps.Load() }
+
+// CommandFires is how many times the loop has handled a firing of the pending commands' timer.
+func CommandFires(m *Module) int64 { return m.commandFires.Load() }
