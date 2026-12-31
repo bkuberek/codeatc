@@ -178,7 +178,8 @@ type usageSnap struct {
 	reasons  int64
 	context  int64
 	// ctx is how full the context window is; the zero value is unknown.
-	ctx contextUse
+	ctx  contextUse
+	cost sessionCost
 }
 
 // usageOf totals the usage a session's files show. A Claude session's totals are complete once its scans
@@ -225,11 +226,25 @@ func (e *Engine) usageOf(r *record) usageSnap {
 	return u
 }
 
+// sessionCost is comparable by value; an empty source means the estimate is unknown.
+type sessionCost struct {
+	usd    float64
+	source string
+}
+
+// withCost selects the estimate before comparing a generation with its last report.
+func (e *Engine) withCost(provider, psid string, u usageSnap) usageSnap {
+	u.cost = e.sessionCostOf(provider, psid, u)
+	return u
+}
+
 // usagePayload builds the usage.session event data of a generation, with its cost when there is one.
-func (e *Engine) usagePayload(provider, psid string, u usageSnap, generation int) protocol.UsageSession {
+func usagePayload(provider string, u usageSnap, generation int) protocol.UsageSession {
 	p := u.payload(generation)
 	p.Provider = provider
-	p.CostUSD = e.costOf(provider, psid, u)
+	if u.cost.source != "" {
+		p.CostUSD = &u.cost.usd
+	}
 	return p
 }
 
@@ -237,22 +252,30 @@ func (e *Engine) usagePayload(provider, psid string, u usageSnap, generation int
 // that has one, and the price table's otherwise. A model the table does not list has none, which is nil and
 // never 0 (metrics.md, "Cost semantics").
 func (e *Engine) costOf(provider, psid string, u usageSnap) *float64 {
-	if !u.ok {
+	cost := e.sessionCostOf(provider, psid, u)
+	if cost.source == "" {
 		return nil
+	}
+	return &cost.usd
+}
+
+func (e *Engine) sessionCostOf(provider, psid string, u usageSnap) sessionCost {
+	if !u.ok {
+		return sessionCost{}
 	}
 	if provider == protocol.ProviderClaude && e.cfg.SessionCost != nil {
 		if usd, ok := e.cfg.SessionCost(provider, psid); ok {
-			return &usd
+			return sessionCost{usd: usd, source: "statusline"}
 		}
 	}
 	if e.cfg.Prices == nil || u.model == "" {
-		return nil
+		return sessionCost{}
 	}
 	cost, ok := e.cfg.Prices.Cost(provider, u.model, pricing.Tokens{Input: u.input, Output: u.output, CacheRead: u.cacheR, CacheCreation: u.cacheC})
 	if !ok {
-		return nil
+		return sessionCost{}
 	}
-	return &cost
+	return sessionCost{usd: cost, source: "price_table"}
 }
 
 // payload builds the usage.session event data of a generation.
