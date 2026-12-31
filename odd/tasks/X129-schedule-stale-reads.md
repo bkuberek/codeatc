@@ -13,6 +13,7 @@ Two reads that happened outside the transaction that acts on them:
 
 - The zone is read from the stored `time_zone` row (`Queries.TimeZoneNow`), not the store's memory copy: the memory copy changes only after the settings transaction returns, so it can lag a transaction that took the events lock just after that commit. Every settings write holds the events lock, so the row cannot change under a firing or a PATCH.
 - PATCH keeps its answers: the same errors, one `schedule.updated` event, no write for a change that changes nothing.
+- `TimeZoneNow` reads through `storedTimeZone`, and the store's next-run computation (X103) calls `TimeZoneNow`: one read of the zone row. PATCH wakes the timer only when it wrote.
 
 ## Tests
 
