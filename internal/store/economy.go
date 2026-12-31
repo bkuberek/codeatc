@@ -57,6 +57,8 @@ type Economy struct {
 	Tiering
 	// Escalating is slice E3's escalation settings (economy_escalation.go).
 	Escalating
+	// BudgetGuard is the budget guard's settings (coordinators.md, "Budget guard"), off by default.
+	BudgetGuard
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -109,6 +111,7 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	e.Tiering = parseTiering(doc)
 	e.ReviewSizing = parseReviewSizing(doc)
 	e.Escalating = parseEscalating(doc)
+	e.BudgetGuard = parseBudgetGuard(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
 	}
@@ -172,7 +175,7 @@ func ValidateEconomy(doc map[string]json.RawMessage) error {
 			return err
 		}
 	}
-	return nil
+	return validateBudgetGuard(doc)
 }
 
 // ClassWake marks a message that always wakes its coordinator: NewMessage.Class for the console's own notices that

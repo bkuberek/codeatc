@@ -22,13 +22,17 @@ type queueRequest struct {
 	Launch terminal.LaunchRequest `json:"launch"`
 	Input  json.RawMessage        `json:"input"`
 	TTL    string                 `json:"ttl"`
+	// Guard says the budget guard queued the launch on its own, though it did not ask to queue: a repeat of its
+	// launch ID answers the entry whatever its queue and TTL say (sameRetry).
+	Guard bool `json:"guard,omitempty"`
 }
 
 func queueableBlock(code string) bool {
 	switch code {
 	case protocol.BlockUnreachable, protocol.BlockNoReport, protocol.BlockNoCapacity,
 		protocol.BlockMemoryLow, protocol.BlockMemoryPressure, protocol.BlockDiskLow,
-		protocol.BlockWorkerCap, "max_workers", "max_sessions", "launches_per_hour", "subscription_ceiling", protocol.CodeLimitReached:
+		protocol.BlockWorkerCap, "max_workers", "max_sessions", "launches_per_hour", "subscription_ceiling", protocol.CodeLimitReached,
+		protocol.BlockSubscriptionPace, protocol.BlockDailySpendCap:
 		return true
 	}
 	return false
@@ -67,6 +71,11 @@ func (m *Module) browserQueueLaunch(ctx context.Context, req terminal.LaunchRequ
 }
 
 func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+	return m.queueLabLaunch(ctx, c, in, false)
+}
+
+// queueLabLaunch queues a launch of atc_launch; guard is set when the budget guard queues it on its own.
+func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLaunch, guard bool) (protocol.LabLaunchReply, error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	raw, err := json.Marshal(in)
@@ -90,7 +99,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := json.Unmarshal(a.Request, &stored); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-		if stored.QueuedRequest == nil || !sameQueueInput(stored.QueuedRequest.Input, raw) || deref(a.RequestedByLaneID) != by.ID || c.owner {
+		if stored.QueuedRequest == nil || !sameRetry(*stored.QueuedRequest, raw) || deref(a.RequestedByLaneID) != by.ID || c.owner {
 			return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 		}
 		return m.approvalReply(ctx, a, false)
@@ -147,7 +156,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner
 	}
-	queued := queueRequest{Launch: req, Input: raw, TTL: in.TTL}
+	queued := queueRequest{Launch: req, Input: raw, TTL: in.TTL, Guard: guard}
 	// Validate the full launch before a limit can cause it to be queued or approved.
 	if _, _, _, err := m.prepareQueued(ctx, queued, by); err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -171,7 +180,7 @@ func (m *Module) repeatQueued(ctx context.Context, launchID string, input json.R
 	if err := json.Unmarshal(entry.Request, &req); err != nil {
 		return protocol.LabLaunchReply{}, true, err
 	}
-	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameQueueInput(req.Input, input) {
+	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameRetry(req, input) {
 		return protocol.LabLaunchReply{}, true, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 	}
 	reply, err := m.queuedReply(ctx, entry)
@@ -252,7 +261,13 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		}
 		role = &r
 	}
-	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider); err != nil {
+	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider, guardLaunch{IssueRef: req.IssueRef}); err != nil {
+		if hold := asGuardHold(err); hold != nil {
+			if hold.refuse {
+				return nil, hold
+			}
+			return append(blocks, hold.block), nil
+		}
 		var refusal *protocol.Error
 		if !errors.As(err, &refusal) || refusal.Code() != protocol.CodeLimitReached {
 			return nil, err
@@ -302,7 +317,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 				return err
 			}
 			queued := store.QueuedLaunch{ID: m.st.NewID(), LaunchID: req.Launch.LaunchID, ProjectID: p.ID, MachineID: &target.ID,
-				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + ttl.Milliseconds(), LastReasons: reasons}
+				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + guardTTL(blocks, ttl, m.nowMs()).Milliseconds(), LastReasons: reasons}
 			if approval != nil {
 				_, _, err = tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decider, Note: note, Queue: &queued})
 			} else {
@@ -487,6 +502,9 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 		if len(blocks) > 0 {
 			held = true
 			scope = holdForQueueBlocks(blocks)
+			if err := extendGuardHold(ctx, tx.Queries, entry, blocks); err != nil {
+				return err
+			}
 			return checkQueuedReasons(ctx, tx.Queries, entry, blocks)
 		}
 		if entry.ExpiresAt <= m.nowMs() {
@@ -783,7 +801,8 @@ func holdForQueueBlocks(blocks []protocol.LaunchBlock) queueHold {
 	var hold queueHold
 	for _, block := range blocks {
 		switch block.Code {
-		case protocol.BlockApprovalRequired:
+		// The budget guard holds one launch: it checks each entry with its own item, so a younger entry may proceed.
+		case protocol.BlockApprovalRequired, protocol.BlockSubscriptionPace, protocol.BlockDailySpendCap:
 		case protocol.BlockProjectPolicy, protocol.CodeLimitReached:
 			hold.project = true
 		default:

@@ -136,3 +136,13 @@ test('the Short contexts settings patch as whole numbers, only when they change'
     { coordinator_compact_above_tokens: 150000, reuse_below_tokens: 100000 });
   assert.deepEqual(P.economyPatch(Object.assign({}, current, { reuse_below_tokens: 100000 }), values), { reuse_below_tokens: 0 });
 });
+
+test('the Budget guard group patches only the guard settings that changed, an empty cap as no cap', () => {
+  const current = { budget_guard: false, pace: true, pace_margin_pct: 10, soft_pct: 70, hard_pct: 90, provider_by_headroom: true, daily_spend_cap_usd: null };
+  const same = { budget_guard: false, pace: true, pace_margin_pct: '10', soft_pct: '70', hard_pct: '90', provider_by_headroom: true, daily_spend_cap_usd: '' };
+  assert.equal(P.guardPatch(current, same), null);
+  assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { budget_guard: true, soft_pct: '60' })), { budget_guard: true, soft_pct: 60 });
+  assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { daily_spend_cap_usd: ' 12.5 ' })), { daily_spend_cap_usd: 12.5 });
+  assert.deepEqual(P.guardPatch(Object.assign({}, current, { daily_spend_cap_usd: 12.5 }), same), { daily_spend_cap_usd: null });
+  assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { pace: false, provider_by_headroom: false })), { pace: false, provider_by_headroom: false });
+});

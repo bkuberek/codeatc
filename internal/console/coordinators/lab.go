@@ -117,8 +117,16 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 		reply, err = m.labQueueLaunch(ctx, c, req.LabLaunch)
 	} else if c.owner {
 		reply, err = m.ownerLaunch(ctx, req.LabLaunch)
+	} else if queued, found, qerr := m.guardQueued(ctx, c, req.LabLaunch); found || qerr != nil {
+		reply, err = queued, qerr
 	} else {
 		reply, err = m.coordinatorLaunch(ctx, c, req.LabLaunch)
+		if hold := asGuardHold(err); hold != nil && !hold.refuse {
+			// The budget guard queues what it holds, though the launch did not ask to (coordinators.md, "Budget guard").
+			queued := req.LabLaunch
+			queued.Queue, queued.TTL = true, queueTTLFor(hold, m.nowMs()).String()
+			reply, err = m.queueLabLaunch(ctx, c, queued, true)
+		}
 	}
 	if err != nil {
 		return err
@@ -199,7 +207,7 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimits(ctx, p, target, in.Provider); err != nil {
+		if err := m.checkLimits(ctx, p, target, in.Provider, guardLaunch{IssueRef: in.IssueRef}); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		return m.requestApproval(ctx, p, target, c.session, in)

@@ -75,6 +75,8 @@ type Module struct {
 	// selfAttempts counts, for each stored command of a coordinator for itself, the attempts that typed nothing
 	// (selfcommand.go).
 	selfAttempts map[string]selfAttempt
+	// estimates caches the budget guard's measures of a launch's expected cost (guard.go).
+	estimates guardEstimates
 }
 
 var (
@@ -167,6 +169,7 @@ func (m *Module) Register(r *console.Routes) error {
 	m.term.SetQueueLaunch(m.browserQueueLaunch)
 	m.term.SetLaunchLimits(m.launchLimits)
 	r.Owner("GET /v1/launch-queue", m.listQueue)
+	r.Owner("GET /v1/budget-guard", m.getGuardAlerts)
 	r.Owner("DELETE /v1/launch-queue/{queue_id}", m.deleteQueue)
 	r.Machine(protocol.PatternLabQueue, m.postLabQueue)
 	loopCtx, cancel := context.WithCancel(context.Background())

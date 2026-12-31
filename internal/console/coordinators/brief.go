@@ -70,8 +70,12 @@ type briefData struct {
 	Repositories                                                                          []briefRepository
 	Folders                                                                               []briefFolder
 	Generation, MaxWorkers, LaunchesPerHour, Ceiling                                      int
-	Tracker, Memory                                                                       briefTool
-	Supervised, Adopted                                                                   bool
+	// BudgetGuard says the project's budget guard is on, with its thresholds SoftPct and HardPct: it then takes the
+	// ceiling's place (coordinators.md, "Budget guard").
+	BudgetGuard         bool
+	SoftPct, HardPct    int
+	Tracker, Memory     briefTool
+	Supervised, Adopted bool
 	// ReuseBelowTokens and CompactAboveTokens are the project's reuse_below_tokens and coordinator_compact_above_tokens
 	// (coordinators.md, "Rules in the coordinator brief"); 0 is off.
 	ReuseBelowTokens, CompactAboveTokens int64
@@ -340,11 +344,13 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	}
 	tracker := trackerOf(p)
 	tracker.Root = trackerRoot(tracker, p.TrackerConfig, folders)
+	guard := p.EconomySettings().BudgetGuard
 	d := briefData{
 		Name: p.Name, Slug: p.Slug, Machine: place.machineName, Home: home, DefaultBranch: branch, Goal: strings.TrimSpace(p.CoordinatorBrief),
 		Repositories: repos, Folders: folders, Tracker: tracker, Memory: briefTool{Kind: p.MemoryKind, Ref: deref(p.MemoryRef)}, Autonomy: p.Autonomy,
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
+		BudgetGuard: guard.Enabled, SoftPct: guard.SoftPct, HardPct: guard.HardPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
 		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, Tiers: briefTiersOf(p, roles), Escalation: briefEscalationOf(p),
 		ReuseBelowTokens: p.EconomySettings().ReuseBelowTokens, CompactAboveTokens: p.EconomySettings().CoordinatorCompactAboveTokens,

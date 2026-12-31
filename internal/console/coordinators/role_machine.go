@@ -28,8 +28,11 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 	}
 	type candidate struct {
 		machine store.Machine
-		free    int
-		used    float64
+		// held is 0 for a machine the budget guard does not hold, 1 for one it holds, and 2 for one whose hold
+		// ends beyond the queue's limit.
+		held int
+		free int
+		used float64
 	}
 	var candidates []candidate
 	var refusal error
@@ -59,11 +62,22 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 		if err == nil {
 			_, err = m.term.Prepare(ctx, req, store.SystemActor)
 		}
-		if err == nil {
-			err = m.checkCeiling(ctx, m.st.Queries, p, machine, provider)
+		if err == nil && in.coordinatorLane == "" {
+			// The owner's and the console's own starts: the ceiling, as before; the budget guard binds only a
+			// coordinator's launches (coordinators.md, "Budget guard").
+			err = m.subscriptionCeiling(ctx, m.st.Queries, p, machine, provider)
 		}
+		held := 0
 		if err == nil && in.coordinatorLane != "" {
-			err = m.checkLimitsOf(ctx, p, &r, machine, provider)
+			err = m.checkLimitsOf(ctx, p, &r, machine, provider, guardLaunch{})
+			// A machine the budget guard holds still qualifies, after those it does not hold: the launch on it is
+			// queued until the hold ends, or refused when that is beyond the queue's limit.
+			if hold := asGuardHold(err); hold != nil {
+				held, err = 1, nil
+				if hold.refuse {
+					held = 2
+				}
+			}
 		}
 		if err != nil {
 			if refusal == nil {
@@ -71,7 +85,7 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 			}
 			continue
 		}
-		if machine.ID == preferred {
+		if machine.ID == preferred && held == 0 {
 			return machine, nil
 		}
 		count, err := m.st.CountSessions(ctx, store.SessionFilter{MachineID: machine.ID, CapCounted: true, Kind: store.KindManaged, Live: true})
@@ -87,7 +101,7 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 		if used < 0 {
 			used = 101
 		}
-		candidates = append(candidates, candidate{machine, store.EffectiveWorkerCap(machine, settings) - count, used})
+		candidates = append(candidates, candidate{machine, held, store.EffectiveWorkerCap(machine, settings) - count, used})
 	}
 	if len(candidates) == 0 {
 		if refusal != nil {
@@ -95,7 +109,9 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 		}
 		return store.Machine{}, protocol.NewError(protocol.CodeLimitReached, "%s has no eligible allowed machine for role %s", p.Slug, r.Slug)
 	}
-	slices.SortStableFunc(candidates, func(a, b candidate) int { return cmp.Or(cmp.Compare(b.free, a.free), cmp.Compare(a.used, b.used)) })
+	slices.SortStableFunc(candidates, func(a, b candidate) int {
+		return cmp.Or(cmp.Compare(a.held, b.held), cmp.Compare(b.free, a.free), cmp.Compare(a.used, b.used))
+	})
 	return candidates[0].machine, nil
 }
 

@@ -177,7 +177,16 @@
     return (points || []).map(function (p) { return trim(p.points) + ' pts ' + p.window; }).join(', ');
   }
 
-  var api = { align: align, merge: merge, topN: topN, providerOf: providerOf, formatNumber: formatNumber, formatValue: formatValue, formatBytes: formatBytes, formatDuration: formatDuration, formatAge: formatAge, subscriptionEmailNote: subscriptionEmailNote, subscriptionResetLabel: subscriptionResetLabel, taskAttemptsLabel: taskAttemptsLabel, shareLabel: shareLabel, windowPointsLabel: windowPointsLabel };
+  // paceLine writes a window's pace beside its use (coordinators.md, "Budget guard"): where use would be now on an
+  // even pace through the window, and how far use is ahead of it or behind it. '' without a pace, or without a use.
+  function paceLine(used, even) {
+    if (even === null || even === undefined || used === null || used === undefined) return '';
+    var gap = Math.round(used - even);
+    var where = gap > 0 ? gap + (gap === 1 ? ' point' : ' points') + ' ahead' : gap < 0 ? -gap + (gap === -1 ? ' point' : ' points') + ' behind' : 'on pace';
+    return 'Pace ' + Math.round(even) + '%, ' + where;
+  }
+
+  var api = { align: align, merge: merge, topN: topN, providerOf: providerOf, formatNumber: formatNumber, formatValue: formatValue, formatBytes: formatBytes, formatDuration: formatDuration, formatAge: formatAge, subscriptionEmailNote: subscriptionEmailNote, subscriptionResetLabel: subscriptionResetLabel, taskAttemptsLabel: taskAttemptsLabel, shareLabel: shareLabel, windowPointsLabel: windowPointsLabel, paceLine: paceLine };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.LabUsageData = api;
 })(typeof window !== 'undefined' ? window : globalThis);
