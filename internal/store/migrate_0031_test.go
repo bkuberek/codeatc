@@ -1,35 +1,13 @@
 package store_test
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 func TestMigration0031PreservesProjectsAndEnablesAPITrackers(t *testing.T) {
-	s := storetest.OpenUnmigrated(t)
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(s.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := 0
-	for i, m := range migrations {
-		if m.Version() == 31 {
-			split = i
-			break
-		}
-	}
-	if split == 0 {
-		t.Fatal("migration 0031 missing")
-	}
-	if err := s.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.OpenAt(t, 31)
 	for _, query := range []string{
 		`INSERT INTO projects (id, slug, name, coordinator_effort, review_policy, tracker_kind, tracker_ref, tracker_config, created_at, updated_at) VALUES ('project', 'example', 'Example', 'high', 'reviewer_role', 'files', 'tasks/*.md', '{"layout":"files"}', 1, 1)`,
 		`INSERT INTO repositories (id, project_id, slug, name, repo_url, created_at, updated_at) VALUES ('repo', 'project', 'home', 'Home', 'https://github.com/example/repo', 1, 1)`,
