@@ -42,3 +42,23 @@ func TestDecodeJSONRefusesANullCharacterInAnyString(t *testing.T) {
 		}
 	}
 }
+
+// ScrubNUL turns each null escape of a string into U+FFFD and leaves the rest of the text as it was (X126).
+func TestScrubNULReplacesOnlyNullEscapesInsideStrings(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"a\u0000":"x\u0000y\u00001"}`: `{"a\ufffd":"x\ufffdy\ufffd1"}`,
+		`{"list":["\u0000"]}`:           `{"list":["\ufffd"]}`,
+		`{"a":"back\\u0000slash"}`:      `{"a":"back\\u0000slash"}`,
+		`{"a":"\u0001 \u00e9 \n"}`:      `{"a":"\u0001 \u00e9 \n"}`,
+		`{"a":1}`:                       `{"a":1}`,
+	} {
+		if got := string(protocol.ScrubNUL([]byte(in))); got != want {
+			t.Errorf("ScrubNUL(%s) = %s, want %s", in, got, want)
+		}
+	}
+	in := []byte(`{"a":"\u0000"}`)
+	protocol.ScrubNUL(in)
+	if string(in) != `{"a":"\u0000"}` {
+		t.Error("ScrubNUL changed its argument")
+	}
+}

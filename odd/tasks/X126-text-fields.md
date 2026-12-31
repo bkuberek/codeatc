@@ -27,3 +27,7 @@ The audit listed every route that reads a JSON body (`protocol.DecodeBody` and `
 ## Not done
 
 Nothing stored is read back through the check: a null already in a database is not touched.
+
+## Review fix: atcd scrubs a null character
+
+The console's refusal of a null made a null from atcd's own sources (a discovery title, an event payload) fail a whole heartbeat or upload batch with `400 invalid`, and atcd resends the same batch, so the upload stayed wedged. `protocol.ScrubNUL` replaces each `\u0000` escape with U+FFFD; `Journal.Append` applies it to an event's data and the link client to every request body. The console keeps its refusal. Spec: `worker-protocol.md`, "No null character in a body". Tests: `internal/protocol/nul_test.go`, `internal/protocol/link/nul_test.go` (heartbeat title and upload payload reach a decoding console scrubbed) and `internal/daemon/journal/journal_test.go`; the last two fail without the fix.
