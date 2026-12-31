@@ -102,3 +102,13 @@ test('a label in both risk lists is deep', () => {
   assert.deepEqual(P.riskLabels('db', 'db, ui'), { db: 'deep', ui: 'standard' });
   assert.deepEqual(P.labelList(''), []);
 });
+
+test('a blank Economy field saves its default, never 0', () => {
+  const all = ['peer_notice', 'launch_started', 'approval_granted', 'cancellation', 'confirmation', 'console_notice'];
+  const defaults = { digest_hold_minutes: 0, digest_max_items: 10, digest_classes: all };
+  const current = { digest_hold_minutes: 30, digest_max_items: 5, digest_classes: all };
+  assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '', digest_max_items: ' ', digest_classes: all }, defaults),
+    { digest_hold_minutes: null, digest_max_items: null });
+  // A blank field whose setting is at its default already changes nothing.
+  assert.equal(P.economyPatch(defaults, { digest_hold_minutes: '', digest_max_items: '', digest_classes: all }, defaults), null);
+});

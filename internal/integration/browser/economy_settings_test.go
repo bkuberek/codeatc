@@ -63,6 +63,15 @@ func TestProjectEconomySettings(t *testing.T) {
 			if set := string(saved.Economy); !strings.Contains(set, "digest_hold_minutes") || strings.Contains(set, "digest_max_items") {
 				t.Fatalf("the save sent keys that did not change: %s", set)
 			}
+			// A field left blank saves its default, never 0: the hold goes back to its default.
+			eval(`var hold=document.querySelector('#economy-digest-hold');hold.value='';hold.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(document.querySelector('.settings-save button[type="submit"]'))`)
+			wait(`document.querySelector('.settings-save').classList.contains('hidden') && document.querySelector('#economy-digest-hold').value==='0'`)
+			if saved, err = w.st.GetProject(t.Context(), w.project.ID); err != nil {
+				t.Fatal(err)
+			}
+			if set := string(saved.Economy); strings.Contains(set, "digest_hold_minutes") || !strings.Contains(set, "digest_classes") {
+				t.Fatalf("a blank hold did not save its default: %s", set)
+			}
 			wait(`(()=>{let field=document.querySelector('[data-economy]');field.scrollIntoView({block:'center',behavior:'instant'});return document.documentElement.scrollWidth<=innerWidth})()`)
 			if dir := os.Getenv(EnvShots); dir != "" {
 				if err := os.MkdirAll(dir, 0o755); err != nil {

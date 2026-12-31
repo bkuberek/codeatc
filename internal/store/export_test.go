@@ -427,3 +427,24 @@ func (q *Queries) QueryPlan(ctx context.Context, query string, args ...any) ([]s
 	}
 	return plan, rs.Err()
 }
+
+// SetFlushHook runs fn in every digest flush after it read what is held, in the flush's transaction, until the
+// returned function resets it.
+func SetFlushHook(fn func(ctx context.Context, q *Queries) error) func() {
+	flushHook = fn
+	return func() { flushHook = nil }
+}
+
+// AttachHeldElsewhere makes a lane's held messages ride the message carrierID, as a carrier stored in another
+// transaction would: the race a flush must survive.
+func (q *Queries) AttachHeldElsewhere(ctx context.Context, laneID, carrierID string) error {
+	_, err := q.exec(ctx, "UPDATE messages SET digest_id = $2 WHERE to_lane_id = $1 AND "+heldCond("messages"), laneID, carrierID)
+	return err
+}
+
+// SetMessageStateRaw writes a message's state without its moves, events or riders: the state a carrier is left in
+// when it moved without its riders.
+func (q *Queries) SetMessageStateRaw(ctx context.Context, id, state string) error {
+	_, err := q.exec(ctx, "UPDATE messages SET state = $2 WHERE id = $1", id, state)
+	return err
+}

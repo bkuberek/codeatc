@@ -63,10 +63,15 @@
   ];
 
   // economyPatch is the merge patch of the economy settings that the Economy group's values make: only the keys that
-  // differ from the settings in effect, or null when none does.
-  function economyPatch(current, values) {
+  // differ from the settings in effect, or null when none does. A blank number field is its default, sent as null,
+  // which resets the key (Number('') would be 0, and 0 turns the hold off).
+  function economyPatch(current, values, defaults) {
     var patch = {}, any = false;
     ['digest_hold_minutes', 'digest_max_items'].forEach(function (k) {
+      if (String(values[k] == null ? '' : values[k]).trim() === '') {
+        if (defaults && Number(current[k]) !== Number(defaults[k])) { patch[k] = null; any = true; }
+        return;
+      }
       if (Number(values[k]) !== Number(current[k])) { patch[k] = Number(values[k]); any = true; }
     });
     var picked = DIGEST_CLASSES.map(function (c) { return c[0]; }).filter(function (c) { return values.digest_classes.indexOf(c) >= 0; });
@@ -883,7 +888,7 @@
           boxes.map(function (b) { return b.node; }), defaultText('all of them'),
           h('span', { class: 'help', text: 'Unchecked kinds wake the coordinator at once. Your messages, workers’ reports and questions, failures and anything with a deadline within the hold always wake it.' }))),
       get: values,
-      update: function (patch) { var e = economyPatch(current, values()); if (e) patch.economy = e; },
+      update: function (patch) { var e = economyPatch(current, values(), d); if (e) patch.economy = e; },
     };
   }
 
