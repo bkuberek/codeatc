@@ -264,6 +264,12 @@ func (q *Queries) GetProject(ctx context.Context, id string) (Project, error) {
 	return queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1", id)
 }
 
+// LockProject reads a project FOR UPDATE in the caller's transaction: a change of its coordinator, its pause or its
+// autonomy waits until the transaction ends, so a decision taken on what it read still holds when it commits.
+func (q *Queries) LockProject(ctx context.Context, id string) (Project, error) {
+	return q.lockProject(ctx, id)
+}
+
 // GetProjectBySlug returns one project by slug.
 func (q *Queries) GetProjectBySlug(ctx context.Context, slug string) (Project, error) {
 	return queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE slug = $1", slug)

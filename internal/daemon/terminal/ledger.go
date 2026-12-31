@@ -53,6 +53,9 @@ type entry struct {
 	// CleanupPending says a stop signaled the launch and its child cleanup has not succeeded yet: upkeep holds the
 	// exit report and the worktree until a retry succeeds (terminal.md, "Stop").
 	CleanupPending bool `json:"cleanup_pending,omitempty"`
+	// FailedAtStart says the start watch journaled the launch's end as session.launch_failed with exited_at_start: a
+	// stop that comes after it writes no second account of that end (terminal.md, "Exit reports").
+	FailedAtStart bool `json:"failed_at_start,omitempty"`
 	// DeadAt is when atcd saw the pane dead, in epoch milliseconds.
 	DeadAt int64 `json:"dead_at,omitempty"`
 	// Checkout, WorktreePath and Branch say where the worktree came from. Worktree is "present" until a cleanup

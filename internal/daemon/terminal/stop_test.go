@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/tmuxtest"
@@ -102,7 +103,9 @@ func TestAKillStopSendsSIGKILLAtOnce(t *testing.T) {
 	}
 }
 
-func TestAStopOfAnAlreadyDeadPaneReportsItAsExited(t *testing.T) {
+// A stop of a lane whose CLI its start watch already reported dead, as exited_at_start, ends nothing and writes no
+// second account of that end: it is applied, and the dead pane's session is closed.
+func TestAStopOfALaunchReportedDeadAtStartReportsNothing(t *testing.T) {
 	r := newRig(t, fastStart())
 	r.writeEnv(map[string]string{fakeModeEnv: "exit"})
 	rp := r.newRepo("demo")
@@ -114,10 +117,20 @@ func TestAStopOfAnAlreadyDeadPaneReportsItAsExited(t *testing.T) {
 		LaneID: item.LaneID, Generation: 1, Kind: protocol.KindManaged, PID: 12345, ProcessStartedAt: time.Now().UnixMilli(),
 		Mode: protocol.StopGraceful, RequestedAt: time.Now().UnixMilli(),
 	})
-	stopped := decode[protocol.SessionStopped](t, r.waitEvent(protocol.EventSessionStopped, 1))
-	if stopped.EndReason != protocol.EndExited || stopped.ExitCode == nil || *stopped.ExitCode != 3 {
-		t.Errorf("session.stopped = %+v, want exited with the pane's status 3", stopped)
+	key := terminal.StopKey(item.LaneID, item.Generation)
+	waitFor(t, "the stop to be applied", func() bool {
+		return r.host.outcome(key) != "" && !r.handler.Stopping(item.LaneID, item.Generation)
+	})
+	if got := r.host.outcome(key); got != "reported_at_start" {
+		t.Errorf("the stop was applied as %q, want reported_at_start", got)
 	}
+	if got := r.events.ofType(protocol.EventSessionStopped); len(got) != 0 {
+		t.Errorf("the stop wrote session.stopped after the watch's exited_at_start: %+v", got)
+	}
+	waitFor(t, "the dead pane's session to be closed", func() bool {
+		sessions, err := r.console.ListSessions(context.Background())
+		return err != nil || len(sessions) == 0
+	})
 }
 
 func TestAStopNeverSignalsAProcessThatIsNotTheOneTheConsoleTracks(t *testing.T) {

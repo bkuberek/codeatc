@@ -716,8 +716,10 @@
         else if (radar) radar.focusMessageControl();
       }
     }
+    // An Escape that something else used already (the radar ending a spotlight, clearing its selection or closing a
+    // group's list) leaves the composer and its text.
     function composerEscape(e) {
-      if (e.key === 'Escape' && composer && !root.document.fullscreenElement && !root.document.querySelector('dialog[open]')) { e.preventDefault(); closeComposer(true); }
+      if (e.key === 'Escape' && !e.defaultPrevented && composer && !root.document.fullscreenElement && !root.document.querySelector('dialog[open]')) { e.preventDefault(); closeComposer(true); }
     }
     root.document.addEventListener('keydown', composerEscape);
     function toggleComposer() { if (composer) closeComposer(); else openComposer(); }

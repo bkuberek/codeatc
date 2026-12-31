@@ -275,5 +275,6 @@ func purgeState(dir string, report *setup.Report) {
 	report.RemoveTree(paths.Attachments(), 2)
 	report.RemoveTree(paths.Uploads(), 2)
 	report.RemoveTree(filepath.Join(dir, "claude-limits"), 1)
+	report.RemoveTree(filepath.Join(dir, "pane-env"), 1)
 	report.RemoveDir(dir)
 }
