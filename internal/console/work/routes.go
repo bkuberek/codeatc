@@ -89,6 +89,8 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 			}
 			if p, err := m.st.GetProject(ctx, h.projectID); err == nil && p.UpdatedAt != updatedAt {
 				updatedAt = p.UpdatedAt
+				// A change of the project.s streams or settings: read them now, not at the next unthrottled wake.
+				_ = h.loadSessions(ctx)
 				if t, err := m.resolve(ctx, p, store.ProjectUpdate{}); err == nil {
 					h.retarget(ctx, t)
 				}

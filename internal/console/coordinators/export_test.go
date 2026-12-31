@@ -87,6 +87,13 @@ func CommandFires(m *Module) int64 { return m.commandFires.Load() }
 // WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
 func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
 
+// SuperviseRead runs the supervisor's step for one project with the project, its roles and hands-off as superviseAll
+// read them before the step: superviseAll lists them first, then looks after each project in turn, so a change the
+// owner commits in between reaches the step only through what the step reads again itself.
+func SuperviseRead(ctx context.Context, m *Module, p store.Project, roles []store.Role, handsOff bool) error {
+	return m.supervise(ctx, p, handsOff, roles)
+}
+
 // SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
 // read them. A panic is returned as an error, so a test reports it instead of crashing.
 func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff bool) (err error) {

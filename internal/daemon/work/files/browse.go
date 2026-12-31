@@ -108,7 +108,7 @@ func (r *Reader) List(rel, prefix string) ([]protocol.Entry, int, error) {
 	prefix = strings.ToLower(prefix)
 	kept := dirents[:0]
 	for _, d := range dirents {
-		if d.Name() == ".git" || (prefix != "" && !strings.HasPrefix(strings.ToLower(d.Name()), prefix)) {
+		if protocol.IsGitName(d.Name()) || (prefix != "" && !strings.HasPrefix(strings.ToLower(d.Name()), prefix)) {
 			continue
 		}
 		kept = append(kept, d)
