@@ -846,7 +846,7 @@ A retention job inside `atc-tower` runs daily at 03:30 in the console's time zon
 
 Deleting old events is the only delete the log allows; the trigger blocks updates only.
 
-`store.RunRetention` is the job: it expires pending approvals past `expires_at`, rolls usage up, and then deletes in the order of the table, each statement committing on its own so an interrupted run resumes. `store.NextRetentionRun(now, zone)` returns the next 03:30 in the zone, which the console uses to schedule it; the console takes the zone from its settings each time it schedules a run, and a change of `time_zone` wakes the scheduler so the next run moves at once. The job also keeps a few rows the table would otherwise cut:
+`store.RunRetention` is the job: it expires pending approvals past `expires_at`, rolls usage up, and then deletes in the order of the table, each statement committing on its own so an interrupted run resumes. `store.NextRetentionRun(now, zone)` returns the next 03:30 in the zone, which the console uses to schedule it; the console takes the zone from its settings each time it schedules a run, and a change of `time_zone` wakes the scheduler so the next run moves at once. A run that fails is tried again an hour later, and every hour until one succeeds; only after a success does the console wait for the next 03:30, so a failed night still gets its deletes and, on SQLite, its backup, named for the day the retry succeeds. The job also keeps a few rows the table would otherwise cut:
 
 - An ended session that another session still names in `coordinator_lane_id` stays until the session that names it is deleted.
 - `admitted` counts as settled for messages, so the owner's inbox messages (which start `admitted`) go 90 days after their last change.
