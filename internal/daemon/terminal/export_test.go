@@ -56,3 +56,6 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
+
+// Reap runs one upkeep pass synchronously.
+func (h *Handler) Reap() { h.reap(h.ctx) }

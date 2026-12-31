@@ -20,7 +20,10 @@ import (
 // removal is one worktree to remove, whoever asked for it: the end of its session, atcd's start, the daily sweep or
 // the owner.
 type removal struct {
-	laneID     string
+	laneID string
+	// launchID is the launch whose ledger entry the removal updates: an entry of another launch of the lane (a
+	// relaunch that replaced it) is left as it is.
+	launchID   string
 	generation int
 	path       string
 	branch     string
@@ -29,11 +32,19 @@ type removal struct {
 }
 
 // removeRequested applies a worktree_removals item of desired state: the owner asked for it, with force after
-// confirming. What atcd knows of the lane's worktree from its own ledger fills in what the item leaves out.
+// confirming. What atcd knows of the lane's worktree from its own ledger fills in what the item leaves out. A removal
+// never applies to a lane that runs again: one whose entry is live, or of a later generation than the item's (the lane
+// was relaunched, into the same worktree, after the owner asked), is answered session.worktree_kept, reason in_use,
+// and nothing is removed (terminal.md, "Worktrees").
 func (h *Handler) removeRequested(item protocol.WorktreeRemoval) {
 	r := removal{laneID: item.LaneID, generation: item.Generation, path: item.Path, force: item.Force}
 	if e, ok := h.ledger.get(item.LaneID); ok {
-		r.branch, r.checkout = e.Branch, e.Checkout
+		if detail := relaunchedDetail(e, item); detail != "" {
+			h.refuseRemoval(r, detail)
+			h.markApplied(removalKey(item), "refused")
+			return
+		}
+		r.launchID, r.branch, r.checkout = e.LaunchID, e.Branch, e.Checkout
 		if r.generation < 1 {
 			r.generation = e.Generation
 		}
@@ -45,20 +56,42 @@ func (h *Handler) removeRequested(item protocol.WorktreeRemoval) {
 	h.markApplied(removalKey(item), "done")
 }
 
+// relaunchedDetail says why a removal the owner asked for must not touch the lane's worktree now, or is empty when it
+// may: the lane's entry is live, or belongs to a later generation than the one the removal was asked for.
+func relaunchedDetail(e entry, item protocol.WorktreeRemoval) string {
+	switch {
+	case e.State == stateLive:
+		return fmt.Sprintf("the lane runs again (generation %d): a worktree is not removed under a running session", e.Generation)
+	case item.Generation >= 1 && e.Generation > item.Generation:
+		return fmt.Sprintf("the removal was asked for generation %d and the lane was relaunched since (generation %d)", item.Generation, e.Generation)
+	}
+	return ""
+}
+
+// refuseRemoval answers a removal that atcd does not carry out with session.worktree_kept, reason in_use, so that the
+// console drops the request; the ledger is left as it is.
+func (h *Handler) refuseRemoval(r removal, detail string) {
+	detail = keptDetail(detail)
+	h.cfg.Logger.Info("a worktree removal was refused", "lane", r.laneID, "reason", protocol.KeptInUse, "detail", detail)
+	h.emit(protocol.EventSessionWorktreeKept, r.laneID, max(r.generation, 1), protocol.WorktreeKept{
+		Path: r.path, Reason: protocol.KeptInUse, Detail: detail,
+	})
+}
+
 // cleanWorktree is the cleanup that runs when a managed session with a worktree ends: all three checks of
 // terminal.md, "Worktrees", must pass, and a worktree that fails one is kept. It returns what became of the worktree,
 // or nil when the lane has none left to clean.
-func (h *Handler) cleanWorktree(ctx context.Context, laneID string) *protocol.WorktreeOutcome {
+func (h *Handler) cleanWorktree(ctx context.Context, laneID, launchID string) *protocol.WorktreeOutcome {
 	e, ok := h.ledger.get(laneID)
-	if !ok || e.WorktreePath == "" || e.Worktree == worktreeNone || e.State == stateLive {
+	if !ok || e.LaunchID != launchID || e.WorktreePath == "" || e.Worktree == worktreeNone || e.State == stateLive {
 		return nil
 	}
 	if e.KeepWorktree {
-		h.retainWorktree(laneID)
+		h.retainWorktree(laneID, launchID)
 		return &protocol.WorktreeOutcome{Path: e.WorktreePath, Outcome: protocol.WorktreeOutcomeKept, Reason: protocol.KeptRetained}
 	}
 	out := h.removeWorktree(ctx, removal{
-		laneID: e.LaneID, generation: e.Generation, path: e.WorktreePath, branch: e.Branch, checkout: e.Checkout,
+		laneID: e.LaneID, launchID: e.LaunchID, generation: e.Generation, path: e.WorktreePath, branch: e.Branch, checkout: e.Checkout,
 	})
 	return &out
 }
@@ -79,7 +112,7 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 		h.emit(protocol.EventSessionWorktreeKept, r.laneID, r.generation, protocol.WorktreeKept{
 			Path: r.path, Reason: reason, Detail: detail,
 		})
-		_, _ = h.ledger.update(r.laneID, func(e *entry) { e.Worktree = worktreeKept })
+		h.markWorktree(r.laneID, r.launchID, worktreeKept)
 	}
 
 	if _, err := os.Stat(r.path); errors.Is(err, fs.ErrNotExist) {
@@ -152,7 +185,7 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 	// The only lock atcd lifts is the initializing lock of a worktree its ledger records for an ended lane, under the
 	// current worktree root, after the checks above passed. Other locks keep the worktree.
 	unlocked := false
-	if e, ok := h.ledger.get(r.laneID); ok && e.State != stateLive && e.Worktree != worktreeNone && e.WorktreePath == r.path &&
+	if e, ok := h.ledger.get(r.laneID); ok && e.LaunchID == r.launchID && e.State != stateLive && e.Worktree != worktreeNone && e.WorktreePath == r.path &&
 		h.ownedWorktreePath(r.path) && h.initializingWorktree(ctx, env, r.path) {
 		if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, r.checkout, "worktree", "unlock", r.path); err != nil {
 			kept(protocol.KeptRemoveFailed, err.Error())
@@ -185,13 +218,24 @@ func (h *Handler) removeWorktree(ctx context.Context, r removal) (out protocol.W
 func (h *Handler) worktreeGone(r removal, branchDeleted bool) {
 	h.cfg.Logger.Info("a worktree was removed", "lane", r.laneID, "branch_deleted", branchDeleted)
 	h.emit(protocol.EventSessionWorktreeRemoved, r.laneID, r.generation, protocol.WorktreeRemoved{Path: r.path, BranchDeleted: branchDeleted})
-	if e, ok := h.ledger.get(r.laneID); ok {
+	if e, ok := h.ledger.get(r.laneID); ok && e.LaunchID == r.launchID {
 		if e.State == stateClosed && e.PendingExit == nil {
-			_ = h.ledger.forget(r.laneID)
+			_ = h.ledger.forget(r.laneID, r.launchID)
 			return
 		}
-		_, _ = h.ledger.update(r.laneID, func(e *entry) { e.Worktree = worktreeNone })
+		h.markWorktree(r.laneID, r.launchID, worktreeNone)
 	}
+}
+
+// markWorktree records what became of the worktree in the lane's entry while it is the entry of the launch.
+func (h *Handler) markWorktree(laneID, launchID, state string) {
+	_ = h.ledger.modify(laneID, func(e *entry) bool {
+		if e.LaunchID != launchID {
+			return false
+		}
+		e.Worktree = state
+		return true
+	})
 }
 
 // mainCheckout finds the checkout a worktree belongs to: the directory that holds the repository's .git.
@@ -302,15 +346,15 @@ func lsofHolders(out string, inside func(string) bool) []cwdHolder {
 	return holders
 }
 
-func (h *Handler) retainWorktree(lane string) {
+func (h *Handler) retainWorktree(lane, launchID string) {
 	h.worktreeMu.Lock()
 	defer h.worktreeMu.Unlock()
 	e, ok := h.ledger.get(lane)
-	if !ok || e.Worktree == worktreeNone || e.Worktree == worktreeKept || e.State == stateLive {
+	if !ok || e.LaunchID != launchID || e.Worktree == worktreeNone || e.Worktree == worktreeKept || e.State == stateLive {
 		return
 	}
 	if h.emit(protocol.EventSessionWorktreeKept, lane, e.Generation, protocol.WorktreeKept{Path: e.WorktreePath, Reason: protocol.KeptRetained, Detail: "Retained after an automatic idle stop; remove explicitly when review is complete."}) {
-		_, _ = h.ledger.update(lane, func(e *entry) { e.Worktree = worktreeKept })
+		h.markWorktree(lane, launchID, worktreeKept)
 	}
 }
 

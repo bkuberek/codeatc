@@ -507,7 +507,7 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 	h.cfg.Logger.Warn("the CLI exited at start", "lane", item.LaneID, "provider", item.Provider)
 	// A child cleanup a failed stop left pending holds the worktree; the upkeep retries it (terminal.md, "Stop").
 	if h.finishCleanup(ctx, e) {
-		h.cleanWorktree(ctx, item.LaneID)
+		h.cleanWorktree(ctx, item.LaneID, e.LaunchID)
 	}
 }
 

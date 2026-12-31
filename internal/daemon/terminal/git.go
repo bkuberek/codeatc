@@ -229,7 +229,9 @@ func (h *Handler) recoverInterruptedWorktree(ctx context.Context, item protocol.
 		return fail(protocol.LaunchWorktreeFailed, "the worktree at %s is locked as initializing and cannot be recorded for cleanup: %v", spec.Path, err)
 	}
 	reason := "it could not be cleaned"
-	if out := h.cleanWorktree(ctx, item.LaneID); out != nil {
+	// The worktree is recorded in the lane's entry, which may be its earlier launch's: that entry is the one cleaned.
+	recorded, _ := h.ledger.get(item.LaneID)
+	if out := h.cleanWorktree(ctx, item.LaneID, recorded.LaunchID); out != nil {
 		if out.Outcome == protocol.WorktreeOutcomeRemoved {
 			return nil
 		}
