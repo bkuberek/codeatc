@@ -1091,7 +1091,7 @@ func (r *commandRun) chosenSessions() {
 	}
 	r.focusField(".bc-text")
 	p.keys("Check in with a one-line status.")
-	p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 3' && !document.querySelector('.bc-send').disabled`)
+	p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 3 sessions' && !document.querySelector('.bc-send').disabled`)
 	r.shoot("chosen")
 	r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 	p.waitFor(`document.querySelector('dialog.bc-confirm[open]')`)
@@ -1201,7 +1201,7 @@ func (r *commandRun) composerByFilter() {
 	r.geometry("the composer by filter")
 	r.focusField(".bc-text")
 	p.keys("Report what you are blocked on.")
-	p.waitFor(`document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+	p.waitFor(`document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 	p.read(`document.querySelector('.bc-recipients').scrollIntoView({block: 'nearest'}), ''`)
 	r.shoot("composer")
 
@@ -1231,7 +1231,7 @@ func (r *commandRun) composerByFilter() {
 // sendByFilter sends the broadcast the composer holds, and checks the rows through the API.
 func (r *commandRun) sendByFilter() {
 	p, w := r.p, r.w
-	p.waitFor(`document.querySelector('.bc-text').value === 'Report what you are blocked on.' && document.querySelector('.bc-send').textContent === 'Send to 4' && !document.querySelector('.bc-send').disabled`)
+	p.waitFor(`document.querySelector('.bc-text').value === 'Report what you are blocked on.' && document.querySelector('.bc-send').getAttribute('aria-label') === 'Send to 4 sessions' && !document.querySelector('.bc-send').disabled`)
 	r.pressAndWait(".bc-send", "the confirmation", `document.querySelector('dialog.bc-confirm[open]')`)
 	p.waitFor(`document.querySelector('dialog.bc-confirm[open]')`)
 	want := `["Send to 4 sessions?","All sessions","Each session gets this message as its own copy.","2 matching sessions cannot receive and are skipped.","Send to 4"]`
@@ -1378,7 +1378,7 @@ func (r *commandRun) listDialog() {
 	r.pressExpr(`[...document.querySelectorAll('.page-head-actions .btn')].find((b) => b.textContent === 'Broadcast')`)
 	p.waitFor(`document.querySelector('dialog.modal.broadcast-dialog[open]') && document.querySelector('dialog.broadcast-dialog .bc-count')?.textContent === '4 sessions'`)
 	if got := p.read(`(() => { const d = document.querySelector('dialog.broadcast-dialog'), f = d.querySelector('.bc-form').getBoundingClientRect(), l = d.querySelector('.bc-recipients').getBoundingClientRect();
-      return [!!d.querySelector('.bc-source'), l.top >= f.bottom - 1, [...d.querySelectorAll('.bc-actions button')].map((b) => b.textContent).join(',')].join('|'); })()`); got != "false|true|Cancel,Send to 4" {
+      return [!!d.querySelector('.bc-source'), l.top >= f.bottom - 1, [...d.querySelectorAll('.bc-actions button')].map((b) => b.textContent).join(','), d.querySelector('.bc-box .bc-send')?.getAttribute('aria-label')].join('|'); })()`); got != "false|true|Cancel|Send to 4 sessions" {
 		r.t.Errorf("the dialog = %s", got)
 	}
 	r.pressAndWait(`dialog.broadcast-dialog .bc-actions button`, "the dialog to close", `!document.querySelector('dialog.broadcast-dialog')`)

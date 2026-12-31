@@ -131,7 +131,7 @@ test('at the rate limit the preview says when the next broadcast can go', () => 
 
 test('Send names the count and is on only when a broadcast can go', () => {
   const ok = { count: 12, over_cap: false, rate: { used: 1, max: 30 }, body: 'Pause new launches.', reading: false, failed: null, sending: false };
-  assert.deepStrictEqual(B.sendState(ok), { label: 'Send to 12', enabled: true });
+  assert.deepStrictEqual(B.sendState(ok), { label: 'Send to 12 sessions', enabled: true });
   assert.deepStrictEqual(B.sendState(Object.assign({}, ok, { count: 0 })), { label: 'Send', enabled: false });
   assert.strictEqual(B.sendState(Object.assign({}, ok, { over_cap: true })).enabled, false);
   assert.strictEqual(B.sendState(Object.assign({}, ok, { rate: { used: 30, max: 30 } })).enabled, false);
