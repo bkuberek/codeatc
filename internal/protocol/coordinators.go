@@ -93,6 +93,10 @@ type LabLaunch struct {
 	// "atc_launch {role}"). With Role, the machine and the provider are the role's unless named.
 	Role    string `json:"role,omitempty"`
 	ForLane string `json:"for_lane,omitempty"`
+	// Stream is a stream of the project, by slug, that the session works for (data-model.md, "Workstreams"): the
+	// project's coordinator may name any of its project's streams, or none. With ForLane the session takes the served
+	// lane's stream.
+	Stream string `json:"stream,omitempty"`
 	// Override asks to launch over the machine's safeties, which only the owner's browser may: the console refuses
 	// it here with 403 forbidden, from a coordinator and from the owner at a shell alike (terminal.md, "Owner
 	// override"). It is a field so the refusal is said, not a silent drop of an unknown field.
@@ -125,6 +129,8 @@ func (l LabLaunch) Validate() error {
 		return errors.New("role is a slug of one of the project's roles")
 	case l.Role != "" && (l.Repository != "" || l.Directory != "" || l.Branch != "" || l.IssueRef != "" || l.BeadsIssue != ""):
 		return errors.New("a role's session runs in the role's home: name no repository, directory, branch or issue with role")
+	case l.Stream != "" && !ValidStreamSlug(l.Stream) && !ValidULID(l.Stream):
+		return errors.New("stream is the slug of one of the project's streams")
 	case l.ForLane != "" && l.Role == "":
 		return errors.New("for_lane goes with role")
 	case l.ForLane != "" && (len(l.ForLane) > 64 || strings.ContainsAny(l.ForLane, " \t\r\n\x00")):
@@ -654,13 +660,15 @@ type ProjectSettings struct {
 	Folders []ProjectFolder `json:"folders"`
 	// Roles are the project's roles by slug, with their addresses and live sessions (roles.md, "Routes"); atc_launch
 	// names an on-demand one in role.
-	Roles         []ProjectRole `json:"roles"`
-	TrackerKind   string        `json:"tracker_kind"`
-	TrackerRef    string        `json:"tracker_ref"`
-	MemoryKind    string        `json:"memory_kind"`
-	MemoryRef     string        `json:"memory_ref"`
-	BeadsDatabase string        `json:"beads_database,omitempty"`
-	EngramProject string        `json:"engram_project,omitempty"`
+	Roles []ProjectRole `json:"roles"`
+	// Streams are the project's streams in their order (data-model.md, "Workstreams"); atc_launch names one in stream.
+	Streams       []ProjectStream `json:"streams"`
+	TrackerKind   string          `json:"tracker_kind"`
+	TrackerRef    string          `json:"tracker_ref"`
+	MemoryKind    string          `json:"memory_kind"`
+	MemoryRef     string          `json:"memory_ref"`
+	BeadsDatabase string          `json:"beads_database,omitempty"`
+	EngramProject string          `json:"engram_project,omitempty"`
 	// Autonomy is manual, supervised or autonomous.
 	Autonomy string `json:"autonomy"`
 	Paused   bool   `json:"paused"`
@@ -676,6 +684,22 @@ type ProjectSettings struct {
 	LiveWorkers      int `json:"live_workers"`
 	LaunchesLastHour int `json:"launches_last_hour"`
 	PendingApprovals int `json:"pending_approvals"`
+}
+
+// ProjectStream is one stream of a project as atc_project shows it: its scope, paths, notes file (a path in one of
+// the project's repositories or folders), lead and the address its workers report to.
+type ProjectStream struct {
+	Slug       string   `json:"slug"`
+	Name       string   `json:"name"`
+	ScopeKind  string   `json:"scope_kind"`
+	ScopeRef   string   `json:"scope_ref,omitempty"`
+	Paths      []string `json:"paths"`
+	NotesRoot  string   `json:"notes_root,omitempty"`
+	NotesPath  string   `json:"notes_path,omitempty"`
+	MaxWorkers *int     `json:"max_workers"`
+	Lead       string   `json:"lead"`
+	Address    string   `json:"address"`
+	Broadcast  string   `json:"broadcast"`
 }
 
 // ProjectFolder is one folder of a project as atc_project shows it, with its paths by machine name.

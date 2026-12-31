@@ -47,7 +47,7 @@
       UI.facts((relaunch ? relaunchFacts(a, req, machine) : [
         ['Launch', h('span', null, req.provider ? UI.providerBadge(req.provider) : null, ' ' + [machine ? 'on ' + machine : '', req.mode].filter(Boolean).join(' '))],
         ['Queue if blocked', req.queue ? 'Yes, for up to ' + (req.ttl || '30m') + ' after approval' : ''],
-        ['Name', req.name], ['Directory', req.directory], ['Issue', req.issue_ref || req.beads_issue], ['Branch', req.branch], ['Model', req.model],
+        ['Name', req.name], ['Stream', req.stream], ['Directory', req.directory], ['Issue', req.issue_ref || req.beads_issue], ['Branch', req.branch], ['Model', req.model],
       ].concat(LL.optionsFacts({ add_dirs: req.add_dirs, codex_config: req.codex_config }))).concat([
         ['Asked by', a.requested_by_lane_id ? UI.link('#/sessions/' + a.requested_by_lane_id, 'coordinator ' + U.shortId(a.requested_by_lane_id)) : ''],
         ['Decided', a.decided_at ? U.clock(a.decided_at) + (a.decided_by ? ' by ' + a.decided_by : '') : ''],

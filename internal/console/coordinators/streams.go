@@ -34,8 +34,23 @@ type StreamView struct {
 	Lead               string           `json:"lead"`
 	CoordinatorLaneID  *string          `json:"coordinator_lane_id"`
 	CoordinatorAdopted bool             `json:"coordinator_adopted"`
-	CreatedAt          int64            `json:"created_at"`
-	UpdatedAt          int64            `json:"updated_at"`
+	// Address is coordinator:<project>/<stream> and Broadcast project:<project>/<stream> (messaging.md, "Addressing").
+	Address   string `json:"address"`
+	Broadcast string `json:"broadcast"`
+	// LiveCoordinator is the handle that answers Address now: the stream's live coordinator, else the project's; empty
+	// while neither is live. Sessions are the stream's live sessions, oldest first.
+	LiveCoordinator string              `json:"live_coordinator"`
+	Sessions        []StreamSessionView `json:"sessions"`
+	CreatedAt       int64               `json:"created_at"`
+	UpdatedAt       int64               `json:"updated_at"`
+}
+
+// StreamSessionView is one live session of a stream.
+type StreamSessionView struct {
+	LaneID string `json:"lane_id"`
+	Handle string `json:"handle"`
+	Role   string `json:"role"`
+	State  string `json:"state"`
 }
 
 // StreamScopeView is a stream's scope: its kind, and the tracker project's ID or the label.
@@ -50,15 +65,31 @@ type StreamNotesView struct {
 	Path string `json:"path"`
 }
 
-// streamView renders one stream.
-func streamView(s store.Stream) StreamView {
+// streamView renders one stream of the project p, with the project's live sessions.
+func streamView(p store.Project, s store.Stream, live []store.Session) StreamView {
 	v := StreamView{
+		Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Broadcast: protocol.StreamProjectAddress(p.Slug, s.Slug), Sessions: []StreamSessionView{},
 		ID: s.ID, ProjectID: s.ProjectID, Slug: s.Slug, Name: s.Name, Position: s.Position,
 		Scope: StreamScopeView{Kind: s.ScopeKind, Ref: deref(s.ScopeRef)}, Paths: nonNilStrings(s.Paths), MaxWorkers: s.MaxWorkers,
 		Lead: s.Lead, CoordinatorLaneID: s.CoordinatorLaneID, CoordinatorAdopted: s.CoordinatorAdopted, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 	if s.NotesRoot != nil && s.NotesPath != nil {
 		v.Notes = &StreamNotesView{Root: *s.NotesRoot, Path: *s.NotesPath}
+	}
+	var project string
+	for _, session := range live {
+		switch {
+		case session.ProjectID == nil || *session.ProjectID != p.ID:
+		case s.CoordinatorLaneID != nil && session.LaneID == *s.CoordinatorLaneID:
+			v.LiveCoordinator = session.Handle
+		case session.StreamID != nil && *session.StreamID == s.ID:
+			v.Sessions = append(v.Sessions, StreamSessionView{LaneID: session.LaneID, Handle: session.Handle, Role: session.Role, State: session.State})
+		case session.Role == store.RoleCoordinator && (project == "" || p.CoordinatorLaneID != nil && session.LaneID == *p.CoordinatorLaneID):
+			project = session.Handle
+		}
+	}
+	if v.LiveCoordinator == "" {
+		v.LiveCoordinator = project
 	}
 	return v
 }
@@ -74,8 +105,19 @@ func (m *Module) streamViews(ctx context.Context, projects []store.Project) (map
 	if err != nil {
 		return nil, err
 	}
+	if len(streams) == 0 {
+		return out, nil
+	}
+	live, err := m.st.ListSessions(ctx, store.SessionFilter{Live: true, Limit: 1000})
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]store.Project, len(projects))
+	for _, p := range projects {
+		byID[p.ID] = p
+	}
 	for _, s := range streams {
-		out[s.ProjectID] = append(out[s.ProjectID], streamView(s))
+		out[s.ProjectID] = append(out[s.ProjectID], streamView(byID[s.ProjectID], s, live))
 	}
 	return out, nil
 }
@@ -145,7 +187,11 @@ func (m *Module) writeStream(w http.ResponseWriter, r *http.Request, status int,
 	if err != nil {
 		return err
 	}
-	protocol.WriteJSON(w, status, map[string]any{"stream": streamView(s)})
+	live, err := m.st.ListSessions(r.Context(), store.SessionFilter{Live: true, ProjectID: p.ID, Limit: 1000})
+	if err != nil {
+		return err
+	}
+	protocol.WriteJSON(w, status, map[string]any{"stream": streamView(p, s, live)})
 	return nil
 }
 
@@ -298,4 +344,54 @@ func nonNilStrings(s []string) []string {
 		return []string{}
 	}
 	return s
+}
+
+// checkLaunchStream refuses an atc_launch that names a stream the project does not have, 404 not_found, before the
+// limits and before an approval is made (coordinators.md, "Tools"). The terminal's launch settles it again.
+func (m *Module) checkLaunchStream(ctx context.Context, p store.Project, stream string) error {
+	if stream == "" {
+		return nil
+	}
+	_, err := m.st.FindStream(ctx, p.ID, stream)
+	if errors.Is(err, store.ErrNotFound) {
+		return protocol.NewError(protocol.CodeNotFound, "the project %s has no stream %s", p.Slug, stream)
+	}
+	return err
+}
+
+// briefStreams are the project's streams as the coordinator's brief lists them.
+func briefStreams(ctx context.Context, q *store.Queries, p store.Project) ([]briefStream, error) {
+	streams, err := q.ListStreams(ctx, p.ID)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]briefStream, 0, len(streams))
+	for _, s := range streams {
+		entry := briefStream{
+			Slug: s.Slug, Name: s.Name, ScopeKind: s.ScopeKind, ScopeRef: deref(s.ScopeRef), Lead: s.Lead,
+			Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Paths: s.Paths, MaxWorkers: s.MaxWorkers,
+		}
+		if s.NotesPath != nil && s.NotesRoot != nil {
+			entry.Notes = *s.NotesPath + " in " + *s.NotesRoot
+		}
+		if entry.Paths == nil {
+			entry.Paths = []string{}
+		}
+		out = append(out, entry)
+	}
+	return out, nil
+}
+
+// nameStreamScopes names each tracker project stream's Linear project from the Work view's cache, when it has read
+// the project's items; a brief never waits on the tracker.
+func (m *Module) nameStreamScopes(p store.Project, streams []briefStream) {
+	if m.work == nil || p.TrackerKind != protocol.TrackerLinear || len(streams) == 0 {
+		return
+	}
+	names := m.work.CachedLinearProjects(p.ID, deref(p.TrackerRef), p.TrackerConfig)
+	for i := range streams {
+		if streams[i].ScopeKind == protocol.StreamScopeTrackerProject {
+			streams[i].ScopeName = names[streams[i].ScopeRef]
+		}
+	}
 }

@@ -686,3 +686,36 @@ func (q *Queries) touchProject(ctx context.Context, projectID string) error {
 	}
 	return nil
 }
+
+// checkSessionStream refuses a launch into a stream that is not one of the launch's project's, checked in the launch's
+// transaction so that a stream deleted since the request was read is not_found. An empty stream is none.
+func (q *Queries) checkSessionStream(ctx context.Context, streamID, projectID string) error {
+	if streamID == "" {
+		return nil
+	}
+	// The row lock orders the launch with a delete of the stream: a delete that locked first leaves no row, and one
+	// that comes after sees this launch's live session and is stream_in_use.
+	_, err := queryOne[Stream](ctx, q.db, "SELECT "+streamCols+" FROM workstreams WHERE id = $1 AND project_id = $2 FOR UPDATE", streamID, projectID)
+	if errors.Is(err, ErrNotFound) {
+		return protocol.NewError(protocol.CodeNotFound, "the project has no such stream")
+	}
+	return err
+}
+
+// StreamsByID reads the streams of the given IDs, for the views that name a session's stream. Unknown IDs are left
+// out.
+func (q *Queries) StreamsByID(ctx context.Context, ids []string) (map[string]Stream, error) {
+	out := make(map[string]Stream, len(ids))
+	if len(ids) == 0 {
+		return out, nil
+	}
+	rows, err := queryAll[Stream](ctx, q.db, `SELECT `+streamCols+` FROM workstreams WHERE id = ANY($1)`, ids)
+	if err != nil {
+		return nil, err
+	}
+	for _, s := range rows {
+		normalizeStream(&s)
+		out[s.ID] = s
+	}
+	return out, nil
+}

@@ -179,7 +179,7 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	launched, err := m.term.Launch(ctx, terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
 		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
-		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders,
+		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, Folder: in.Folder, Folders: in.Folders, Stream: in.Stream,
 	}, store.OwnerActor(m.owner))
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -234,6 +234,9 @@ func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Proj
 			return protocol.LabLaunchReply{}, err
 		}
 	}
+	if err := m.checkLaunchStream(ctx, p, in.Stream); err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	// The permission mode and the options are checked before the limits and before an approval is made
 	// (coordinators.md, "Launch options").
 	permission, err := m.term.CheckPermission(ctx, workerRequest(p, target, c.session.LaneID, in), target, p)
@@ -268,7 +271,7 @@ func workerRequest(p store.Project, target store.Machine, coordinatorLane string
 		LaunchID: in.LaunchID, Machine: target.ID, Project: p.ID, Repository: in.Repository, Provider: in.Provider,
 		Role: protocol.RoleWorker, Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
-		Folder: in.Folder, Folders: in.Folders,
+		Folder: in.Folder, Folders: in.Folders, Stream: in.Stream,
 	}
 }
 

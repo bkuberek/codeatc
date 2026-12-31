@@ -106,6 +106,11 @@ type LaunchRequest struct {
 	// of the project to the launch (folders.md, "Launches"); the ones with attach always are added unnamed.
 	Folder  string   `json:"folder,omitempty"`
 	Folders []string `json:"folders,omitempty"`
+	// Stream is a stream of the project, by ID or slug, that the session works for (data-model.md, "Workstreams"). A role
+	// session that serves a lane takes that lane's.
+	Stream string `json:"stream,omitempty"`
+	// stream is the stream the launch settled (launchStream).
+	stream *store.Stream
 	// repeat is the folders of the launch a relaunch repeats, as they were: a relaunch resolves no folder again, and
 	// its prompt holds the note already.
 	repeat *launchFolders
@@ -121,6 +126,9 @@ type LaunchRequest struct {
 	// openingPrompt is the task a relaunch carries from the lane's earlier launches, kept in the stored spec when this
 	// launch brings no prompt of its own (storedSpec).
 	openingPrompt string
+	// streamBlock is the stream block the prompt holds, kept in the stored spec so that a relaunch can swap it for the
+	// stream's as it is then (restream).
+	streamBlock string
 	// promptIsNotice says the prompt is the console's resume notice, not a task: the opening prompt is kept.
 	promptIsNotice bool
 	// storeOnly checks a launch a schedule stores, to run later: what the machine's atcd can apply is checked when
@@ -139,6 +147,8 @@ type storedSpec struct {
 	protocol.LaunchItem
 	OpeningPrompt string `json:"opening_prompt,omitempty"`
 	ForLane       string `json:"for_lane,omitempty"`
+	// StreamBlock is the stream block the opening prompt holds (LaunchRequest.streamBlock).
+	StreamBlock string `json:"stream_block,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -160,6 +170,9 @@ func (m *Module) Launch(ctx context.Context, req LaunchRequest, by store.Actor) 
 	st := m.routes.Store()
 	machine, project, err := m.resolve(ctx, req)
 	if err != nil {
+		return Launched{}, err
+	}
+	if err := m.launchStream(ctx, &req, project); err != nil {
 		return Launched{}, err
 	}
 	if req.LaunchID == "" {
@@ -214,6 +227,9 @@ func (m *Module) Prepare(ctx context.Context, req LaunchRequest, by store.Actor)
 	if err != nil {
 		return store.LaunchRequest{}, err
 	}
+	if err := m.launchStream(ctx, &req, project); err != nil {
+		return store.LaunchRequest{}, err
+	}
 	if !protocol.ValidULID(req.LaunchID) {
 		return store.LaunchRequest{}, protocol.Invalid("launch_id is a ULID")
 	}
@@ -247,12 +263,21 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	if item.Prompt != "" && !req.promptIsNotice {
 		opening = item.Prompt
 	}
-	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID})
+	// A new worker's prompt holds its stream's block (workerPrompt); a relaunch's holds the one restream left.
+	block := req.streamBlock
+	if req.repeat == nil && cmpOr(req.Role, protocol.RoleWorker) == protocol.RoleWorker {
+		block = StreamBlock(project, req.stream)
+	}
+	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID, StreamBlock: block})
 	if err != nil {
 		return store.LaunchRequest{}, err
 	}
 	addDirs, codexConfig := recordedOptions(item)
 	folder, folders := launchFolders{folder: item.Folder, folders: item.Folders}.slugs()
+	stream := ""
+	if req.stream != nil {
+		stream = req.stream.ID
+	}
 	startReason := store.StartInitial
 	if req.resumedFrom != "" {
 		startReason = store.StartResume
@@ -260,7 +285,7 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	return store.LaunchRequest{
 		StartReason: startReason, ResumedFromLaneID: req.resumedFrom, AddDirs: addDirs, CodexConfig: codexConfig, Folder: folder, Folders: folders,
 		LaneID: item.LaneID, LaunchID: req.LaunchID, MachineID: machine.ID, ProjectID: project.ID, Provider: req.Provider,
-		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID,
+		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID, StreamID: stream,
 		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, Title: item.Name, RequestedBy: by,
 		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: item.Role},
 		Override: item.OwnerOverride, Overridden: overridden,
@@ -487,7 +512,16 @@ func (m *Module) repository(ctx context.Context, project store.Project, idOrSlug
 // for a coordinator, or in a project with no worker prompt, the prompt as given. A relaunch repeats the prompt of
 // its last generation, which holds the worker prompt already.
 func WorkerPrompt(project store.Project, role, prompt string) string {
+	return workerPrompt(project, role, nil, prompt)
+}
+
+// workerPrompt is WorkerPrompt with the stream block of a worker's stream between the project's worker prompt and the
+// launch's prompt (coordinators.md, "Opening prompts").
+func workerPrompt(project store.Project, role string, stream *store.Stream, prompt string) string {
 	instructions := strings.TrimSpace(project.WorkerPrompt)
+	if block := StreamBlock(project, stream); block != "" && cmpOr(role, protocol.RoleWorker) == protocol.RoleWorker {
+		instructions = strings.TrimSpace(instructions + "\n\n" + block)
+	}
 	switch {
 	case instructions == "" || cmpOr(role, protocol.RoleWorker) != protocol.RoleWorker:
 		return prompt

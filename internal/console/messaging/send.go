@@ -161,6 +161,9 @@ func (m *Module) sendIn(ctx context.Context, tx *store.Tx, from sender, in proto
 			Select: protocol.BroadcastSelectRecord{ProjectID: t.project.ID, Project: t.project.Slug}, Skipped: b.broadcastSkipped(t.skipped),
 			Kind: base.Kind, BodyBytes: len(body), Attached: len(in.Attachments), Redacted: redacted, ExpiresAt: base.ExpiresAt,
 		}
+		if t.stream != nil {
+			sent.Select.StreamID, sent.Select.Stream = t.stream.ID, t.stream.Slug
+		}
 		if err := appendBroadcastSent(ctx, tx, from, base.BroadcastID, sent, stored); err != nil {
 			return protocol.SendReply{}, nil, err
 		}
@@ -353,8 +356,10 @@ type target struct {
 	console   bool
 	broadcast bool
 	project   *store.Project
-	sessions  []store.Session
-	skipped   []protocol.SkippedRecipient
+	// stream narrows a project: address to the sessions of one of its streams.
+	stream   *store.Stream
+	sessions []store.Session
+	skipped  []protocol.SkippedRecipient
 }
 
 // resolve turns an address into recipients (messaging.md, "Addressing"). An address that names nothing is
@@ -487,10 +492,26 @@ func projectNamed(ctx context.Context, q *store.Queries, name string) (store.Pro
 	return p, err
 }
 
-func (b *book) resolveCoordinator(ctx context.Context, q *store.Queries, from sender, slug string) (target, error) {
+// resolveCoordinator names a project's live coordinator, or with coordinator:<project>/<stream> the stream's: its own
+// live coordinator, else the project's (messaging.md, "Addressing").
+func (b *book) resolveCoordinator(ctx context.Context, q *store.Queries, from sender, value string) (target, error) {
+	slug, streamSlug, scoped := protocol.SplitStreamTarget(value)
 	p, err := projectNamed(ctx, q, slug)
 	if err != nil {
 		return target{}, err
+	}
+	if scoped {
+		stream, err := streamNamed(ctx, q, p, streamSlug)
+		if err != nil {
+			return target{}, err
+		}
+		if stream.CoordinatorLaneID != nil && *stream.CoordinatorLaneID != from.id {
+			for _, s := range b.sessions {
+				if s.LaneID == *stream.CoordinatorLaneID {
+					return b.direct(s)
+				}
+			}
+		}
 	}
 	var found []store.Session
 	named := false
@@ -568,14 +589,23 @@ func (b *book) isCoordinatorOf(lane, projectID string) bool {
 // resolveProject names every live session of the project but the sender, in the order they started. A session
 // that has no way to take a message is skipped, and named in the answer, so that one session that cannot
 // receive does not stop the others from hearing.
-func (b *book) resolveProject(ctx context.Context, q *store.Queries, from sender, slug string) (target, error) {
+func (b *book) resolveProject(ctx context.Context, q *store.Queries, from sender, value string) (target, error) {
+	slug, streamSlug, scoped := protocol.SplitStreamTarget(value)
 	p, err := projectNamed(ctx, q, slug)
 	if err != nil {
 		return target{}, err
 	}
 	t := target{broadcast: true, project: &p}
+	if scoped {
+		stream, err := streamNamed(ctx, q, p, streamSlug)
+		if err != nil {
+			return target{}, err
+		}
+		t.stream = &stream
+	}
 	for _, s := range b.sessions {
-		if s.ProjectID == nil || *s.ProjectID != p.ID || s.LaneID == from.id || s.State == store.StatePending {
+		if s.ProjectID == nil || *s.ProjectID != p.ID || s.LaneID == from.id || s.State == store.StatePending ||
+			t.stream != nil && (s.StreamID == nil || *s.StreamID != t.stream.ID) {
 			continue
 		}
 		if r := receivingOf(s); !r.OK {
@@ -585,7 +615,22 @@ func (b *book) resolveProject(ctx context.Context, q *store.Queries, from sender
 		t.sessions = append(t.sessions, s)
 	}
 	if len(t.sessions) == 0 {
+		if t.stream != nil {
+			return target{}, protocol.NewError(protocol.CodeNotFound, "stream %s of %s has no other live session that can receive a message", t.stream.Slug, p.Slug)
+		}
 		return target{}, protocol.NewError(protocol.CodeNotFound, "project %s has no other live session that can receive a message", p.Slug)
 	}
 	return t, nil
+}
+
+// streamNamed finds a stream of the project by its slug or ID; one the project lacks is not_found.
+func streamNamed(ctx context.Context, q *store.Queries, p store.Project, name string) (store.Stream, error) {
+	if name == "" {
+		return store.Stream{}, protocol.NewError(protocol.CodeNotFound, "project %s has no stream \"\": an address with a / names a stream", p.Slug)
+	}
+	s, err := q.FindStream(ctx, p.ID, name)
+	if errors.Is(err, store.ErrNotFound) {
+		return store.Stream{}, protocol.NewError(protocol.CodeNotFound, "project %s has no stream %q", p.Slug, name)
+	}
+	return s, err
 }

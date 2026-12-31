@@ -286,6 +286,18 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		}
 		out.Roles = append(out.Roles, pr)
 	}
+	streams, err := m.st.ListStreams(ctx, p.ID)
+	if err != nil {
+		return out, err
+	}
+	out.Streams = []protocol.ProjectStream{}
+	for _, s := range streams {
+		out.Streams = append(out.Streams, protocol.ProjectStream{
+			Slug: s.Slug, Name: s.Name, ScopeKind: s.ScopeKind, ScopeRef: deref(s.ScopeRef), Paths: nonNilStrings(s.Paths),
+			NotesRoot: deref(s.NotesRoot), NotesPath: deref(s.NotesPath), MaxWorkers: s.MaxWorkers, Lead: s.Lead,
+			Address: protocol.StreamCoordinatorAddress(p.Slug, s.Slug), Broadcast: protocol.StreamProjectAddress(p.Slug, s.Slug),
+		})
+	}
 	all, err := m.st.ListMachines(ctx, true)
 	if err != nil {
 		return out, err

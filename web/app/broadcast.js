@@ -20,7 +20,7 @@
 
   // --- the selection ---
 
-  function defaultFilter() { return { role: 'all', role_slug: '', project: '', machine: '', states: [], include_nested: false }; }
+  function defaultFilter() { return { role: 'all', role_slug: '', project: '', stream: '', machine: '', states: [], include_nested: false }; }
 
   // normalizeFilter reads a remembered filter, keeping only what the form can show.
   function normalizeFilter(saved) {
@@ -29,6 +29,7 @@
     if (ROLES.some(function (r) { return r[0] === saved.role; })) f.role = saved.role;
     if (f.role === 'roles' && typeof saved.role_slug === 'string') f.role_slug = saved.role_slug;
     if (typeof saved.project === 'string') f.project = saved.project;
+    if (f.project && typeof saved.stream === 'string') f.stream = saved.stream;
     if (typeof saved.machine === 'string') f.machine = saved.machine;
     if (Array.isArray(saved.states)) f.states = STATES.map(function (s) { return s[0]; }).filter(function (s) { return saved.states.indexOf(s) >= 0; });
     f.include_nested = saved.include_nested === true;
@@ -41,6 +42,7 @@
     if (f.role !== 'all') select.role = f.role;
     if (f.role === 'roles' && f.role_slug) select.role_slug = f.role_slug;
     if (f.project) select.project = f.project;
+    if (f.project && f.stream) select.stream = f.stream;
     if (f.machine) select.machine = f.machine;
     if (f.states.length) select.states = f.states.slice();
     if (f.include_nested) select.include_nested = true;
@@ -57,7 +59,7 @@
     var parts = [];
     if (select.role === 'roles' && select.role_slug) parts.push('Role ' + select.role_slug);
     else if (select.role && select.role !== 'all' && ROLE_WORDS[select.role]) parts.push(ROLE_WORDS[select.role]);
-    if (select.project) parts.push(select.project);
+    if (select.project) parts.push(select.project + (select.stream ? ' · stream ' + select.stream : ''));
     if (select.machine) parts.push('on ' + select.machine);
     var states = (select.states || []).map(function (s) { return STATE_WORDS[s] || String(s).replace(/_/g, ' '); });
     if (states.length) parts.push(states.join(' or '));
@@ -289,7 +291,9 @@
     var roleSelect = h('select', { 'aria-label': 'Role', onchange: function () { filter.role = roleSelect.value; filter.role_slug = ''; changed(); } },
       ROLES.map(function (r) { return h('option', { value: r[0], text: r[1] }); }));
     var slugSelect = h('select', { 'aria-label': 'Project role', onchange: function () { filter.role_slug = slugSelect.value; changed(); } });
-    var projectSelect = h('select', { 'aria-label': 'Project', onchange: function () { filter.project = projectSelect.value; changed(); } });
+    var projectSelect = h('select', { 'aria-label': 'Project', onchange: function () { filter.project = projectSelect.value; filter.stream = ''; changed(); } });
+    var streamSelect = h('select', { 'aria-label': 'Stream', onchange: function () { filter.stream = streamSelect.value; changed(); } });
+    var streamField = h('label', { class: 'bc-field' }, h('span', { text: 'Stream' }), streamSelect);
     var machineSelect = h('select', { 'aria-label': 'Machine', onchange: function () { filter.machine = machineSelect.value; changed(); } });
     var nestedBox = h('input', { type: 'checkbox', onchange: function () { filter.include_nested = nestedBox.checked; changed(); } });
     var stateChips = h('div', { class: 'chips bc-states', role: 'group', 'aria-label': 'State' }, STATES.map(function (s) {
@@ -307,6 +311,7 @@
     filterBox.appendChild(roleHint);
     filterBox.appendChild(slugField);
     filterBox.appendChild(h('label', { class: 'bc-field' }, h('span', { text: 'Project' }), projectSelect));
+    filterBox.appendChild(streamField);
     filterBox.appendChild(h('label', { class: 'bc-field' }, h('span', { text: 'Machine' }), machineSelect));
     filterBox.appendChild(h('div', { class: 'bc-field' }, h('span', { text: 'State' }), stateChips));
     filterBox.appendChild(h('label', { class: 'toggle bc-nested' }, nestedBox, ' Include nested sessions'));
@@ -327,6 +332,11 @@
       var slugs = roleSlugs(data.sessions);
       var fixed = false;
       if (!setOptions(projectSelect, [['', 'All projects']].concat(projects.map(function (p) { return [p, p]; })), filter.project)) { filter.project = ''; fixed = true; }
+      // A project with streams offers them (messaging.md, "Owner broadcasts"); a project without hides the field.
+      var chosenProject = (data.projects || []).filter(function (p) { return p.slug === filter.project; })[0];
+      var streams = ((chosenProject && chosenProject.streams) || []).map(function (s) { return s.slug; });
+      if (!setOptions(streamSelect, [['', 'Any stream']].concat(streams.map(function (s) { return [s, s]; })), filter.stream)) { filter.stream = ''; fixed = true; }
+      streamField.classList.toggle('hidden', !streams.length);
       if (!setOptions(machineSelect, [['', 'Any machine']].concat(machines.map(function (m) { return [m, m]; })), filter.machine)) { filter.machine = ''; fixed = true; }
       if (!setOptions(slugSelect, [['', 'Any project role']].concat(slugs.map(function (s) { return [s, s]; })), filter.role_slug)) { filter.role_slug = ''; fixed = true; }
       roleSelect.value = filter.role;

@@ -308,8 +308,8 @@ func TestStreamSettingsAreValidated(t *testing.T) {
 	}
 }
 
-// streamColumns are the project columns migration 0055 adds, which the project queries read: a test that runs the
-// store on an older schema adds them first and drops them before it migrates on.
+// streamColumns are the columns migration 0055 adds that the store's queries read, the project's settings and
+// sessions.stream_id: a test that runs the store on an older schema adds them first and drops them before it migrates on.
 func streamColumns(st *store.Store, add bool) []string {
 	skip := "TEXT[] NOT NULL DEFAULT '{}'"
 	if st.Backend() == "sqlite" {
@@ -327,6 +327,12 @@ func streamColumns(st *store.Store, add bool) []string {
 		} else {
 			out = append(out, "ALTER TABLE projects DROP COLUMN "+c[0])
 		}
+	}
+	// The session queries read sessions.stream_id, which launches write from slice W2.
+	if add {
+		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT")
+	} else {
+		out = append(out, "ALTER TABLE sessions DROP COLUMN stream_id")
 	}
 	return out
 }
