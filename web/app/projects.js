@@ -1203,7 +1203,29 @@
     return Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
   }
 
+  // projectView is a project's page. Its address names the project by ID or by slug (the Files tab, a Work item's file
+  // link and Open in Files write the slug), but the sessions, approvals, events, messages and launch queue it reads
+  // are filtered by the project's ID: it reads the project first, and builds the page on its ID.
   function projectView(host, params) {
+    var page = null, gone = false;
+    var wait = h('div', null, UI.loading());
+    host.appendChild(wait);
+    API.project(params.id).then(function (r) {
+      if (gone) return;
+      var p = r.project || r;
+      host.removeChild(wait);
+      page = projectPage(host, { id: p.id, query: params.query });
+    }, function (e) {
+      if (gone) return;
+      U.clear(wait);
+      wait.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Project' })));
+      wait.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
+    });
+    return function () { gone = true; if (page) page(); };
+  }
+
+  // projectPage draws the page of the project whose ID is params.id.
+  function projectPage(host, params) {
     var id = params.id;
     var head = h('div', { class: 'page-head' });
     var body = h('div', null, UI.loading());
