@@ -42,3 +42,7 @@ Left as designed: the watch treats a failed machine read as a missed poke. Produ
 ## Not done
 
 The original failure has no log, so its cause is not proven.
+
+## Review fix
+
+The review found one clock left: the machine's link client closes a watch stream after `protocol.WatchDeadAfter` (45 seconds) of silence, so a lost hint would close `hints` and fail the test then, not wait for `go test -timeout`. The test now watches through its own client with `link.WithWatchIdle(time.Hour)`, the same hour as the rig's poll and open wait.
