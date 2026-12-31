@@ -337,10 +337,6 @@
   // barThickness is B, the bar's thickness as a row or a rail: 48 px, or 56 px for a coarse pointer.
   function barThickness(coarse) { return coarse ? 56 : 48; }
 
-  // readoutLine is the height of a row's readout line, which lies above its controls' line: a count and 8 px, so 36 px,
-  // or 44 px for a coarse pointer.
-  function readoutLine(coarse) { return coarse ? 44 : 36; }
-
   // rimOf is the circle's radius on a square of a side: half of it less 26 px, or 20 px on a square under 420 px. No
   // control bounds it.
   function rimOf(side) { return side / 2 - (side < 420 ? 20 : 26); }
@@ -385,23 +381,26 @@
   function zoomModel(coarse, n) { var b = coarse ? 40 : 32, k = n || 3; return { w: b + 8, h: k * b + (k - 1) * 2 + 8 }; }
   function zoomRect(side, coarse, n) { var m = zoomModel(coarse, n); return { x: ZOOM_EDGE, y: side - ZOOM_EDGE - m.h, w: m.w, h: m.h }; }
 
-  // barModel is the bar's two groups at their widest: the readout with every state of the page present, each count with
-  // three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
+  // barModel is the bar's two groups at their widest: the readout with the attention count and every state of the page
+  // present, each count with three digits and the page's longest word, and the controls. The place of the bar is decided from it, never from the
   // counts at the time, so that it does not change when a state appears or disappears. A count is at least 28 px high
   // (36 px for a coarse pointer), as a control is 36 px wide and high (44 px); the sizes of the stylesheet are these.
   // words are the readout's words, controls the number of controls. On a rail a count is its dot above its number: 9 px,
   // a 3 px gap, a 13 px number, 4 px of padding above and below and a 1 px border, so 35 px, or 36 px for a coarse
-  // pointer; the model's rail is the column of every state's count.
-  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2;
+  // pointer; the model's rail is the column of the attention count and every state's count. The attention count leads the
+  // readout: its glyph (the waiting blip's dot with its ping rings, 16 px) and its number, with no word, so it is narrower
+  // than a state's count, and on a rail its glyph above its number makes it 16 + 3 + 13 + 8 + 2 = 42 px high. A readout
+  // that scrolls (a row's or a rail's) has HUD_PAD px of padding round its counts, which holds their focus outlines whole.
+  var DIGITS = 3, DIGIT_PX = 8, WORD_PX = 6.5, RAIL_COUNT = 9 + 3 + 13 + 8 + 2, RAIL_ATTENTION = 16 + 3 + 13 + 8 + 2, HUD_PAD = 3;
   function barModel(coarse, words, controls) {
     var count = coarse ? 36 : 28, button = coarse ? 44 : 36, longest = 0, n = (words || []).length;
     (words || []).forEach(function (word) { longest = Math.max(longest, String(word).length); });
     return {
       // dot, number and word with their gaps and padding, one above another with no gap
-      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: n * count },
+      readout: { w: 7 + 9 + 6 + DIGITS * DIGIT_PX + 6 + Math.ceil(longest * WORD_PX) + 9 + 2, h: (n + 1) * count },
       // the buttons with a 2 px gap, 3 px of padding and a 1 px border
       controls: { w: controls * button + Math.max(0, controls - 1) * 2 + 8, h: button + 8 },
-      rail: n * Math.max(count, RAIL_COUNT),
+      rail: n * Math.max(count, RAIL_COUNT) + Math.max(count, RAIL_ATTENTION) + 2 * HUD_PAD,
     };
   }
 
@@ -438,7 +437,7 @@
   // leaves the corners as soon as they no longer hold it, and goes back to them from a row or a rail only when they hold
   // it on a square BAR_RETURN px smaller.
   // It answers {layout ('below', 'beside' or 'drawer'), dock ('over', 'top' or 'side'), size (the square's side S),
-  // bar (the row above the square, 0 unless the bar is a row: B and the readout's line), rail (the rail at its left, 0
+  // bar (the row above the square, 0 unless the bar is a row: B), rail (the rail at its left, 0
   // unless a rail: B, or 2 B with two columns), columns (a rail's columns, 0 unless a rail), thickness (B), height (the
   // frame's), panelHeight (a Below panel's, else the square's side), panelShown (whether the panel shows)}.
   function layoutFrame(m) {
@@ -453,7 +452,7 @@
     // An upright frame is never a drawer: an upright window is Below whatever room is left under the frame's top.
     if (H >= 0.85 * W || m.upright) {
       out.size = squareOf(W);
-      if (!corners(out.size)) { out.dock = 'top'; out.bar = B + readoutLine(m.coarse); }
+      if (!corners(out.size)) { out.dock = 'top'; out.bar = B; }
       out.panelShown = shown === null ? true : shown;
       out.panelHeight = Math.max(H - out.size - out.bar - FRAME_GAP, 20 * rem);
       out.height = out.bar + out.size + (out.panelShown ? FRAME_GAP + out.panelHeight : 0);
@@ -1204,15 +1203,17 @@
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
     display.panel = panelVisible;
     panel.open = panelVisible;
-    // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
-    // when nothing waits, the count in the controls' own style while a row is on screen, and the count in amber while
-    // the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab bar). It is
-    // built once and changes its text, class and labels in place, so a press on it across an update still clicks.
-    // Details stays a plain toggle.
+    // The attention count, the readout's first count, shows how many rows Needs attention lists while any does: the
+    // waiting blip's glyph with its ping rings and the number, in the readout's own style while a row is on screen, and
+    // in amber while the section is not on screen (the panel hidden, or its rows scrolled away or below the phone's tab
+    // bar). At 0 it goes, as a state's count with no blip does; the bar's place reserves its room, so nothing moves. It
+    // is built once and changes its text, class and labels in place, so a press on it across an update still clicks.
+    // Details stays a plain toggle, and reaches Needs attention when nothing waits.
     var attentionTotal = 0;
-    var attentionCount = h('span', { class: 'radar-attention-count', 'aria-hidden': 'true', text: '0' });
-    var attentionButton = h('button', { type: 'button', class: 'radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0),
-      onclick: showAttention }, attentionCount);
+    var attentionCount = h('span', { class: 'radar-hud-n radar-attention-count', 'aria-hidden': 'true', text: '0' });
+    var attentionButton = h('button', { type: 'button', class: 'radar-hud-attention radar-attention-toggle radar-attention-none', 'data-focus-key': 'radar-attention', 'aria-controls': controlsId + '-panel', 'aria-label': attentionLabel(0), title: attentionLabel(0), hidden: true,
+      onclick: showAttention }, h('span', { class: 'radar-hud-ping', 'aria-hidden': 'true' }), attentionCount);
+    hud.appendChild(attentionButton);
     // attentionSeen holds the rows of Needs attention that are on screen: at least 90 % of the 44 px row in the viewport,
     // above the tab bar, and inside the panel's scroll box. Without IntersectionObserver the rows count as on screen
     // whenever the panel shows.
@@ -1240,6 +1241,13 @@
     function syncDetails() {
       var n = attentionTotal, state = attentionState(n, panelVisible && attentionOnScreen());
       setCount(attentionCount, n);
+      if (attentionButton.hidden !== !n) {
+        var had = root.document.activeElement === attentionButton;
+        attentionButton.hidden = !n;
+        // The attention count that goes with the focus hands it to the first count left, or to the bar's first control.
+        if (had && !n) { var next = hud.querySelector('.radar-hud-item:not([hidden])') || actions.querySelector('button'); if (next) next.focus({ preventScroll: true }); }
+        syncMore();
+      }
       attentionButton.classList.toggle('radar-attention-none', state === 'none');
       attentionButton.classList.toggle('radar-attention-waiting', state === 'waiting');
       var label = attentionLabel(n);
@@ -1296,7 +1304,7 @@
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
-    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton); actions.appendChild(attentionButton);
+    actions.appendChild(optionsButton); if (messageButton) actions.appendChild(messageButton); actions.appendChild(drawerButton); actions.appendChild(fullButton);
     var chosenLog = h('div', { class: 'sr-only radar-chosen-log', 'aria-live': 'polite' });
     frameEl.appendChild(chosenLog);
     // The list of a group ("A blip", Groups), beside its marker over the scope.
@@ -2742,13 +2750,14 @@
       spot = tone;
       syncHud(); redraw();
     }
-    // outOfView are the shown counts that the readout's box does not hold whole, along its length: across on a row, down
-    // on a rail. Over the corners every count is in view.
+    // outOfView are the shown state counts that the readout's box does not hold whole, along its length: across on a row,
+    // down on a rail. Over the corners every count is in view. The attention count leads the readout, so it is in view
+    // unless the owner scrolled past it, and the more cue counts states.
     function outOfView() {
       if (frameEl.classList.contains('radar-dock-over')) return [];
       var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect();
       return Array.prototype.filter.call(hud.children, function (item) {
-        if (item.hidden) return false;
+        if (item.hidden || !item.classList.contains('radar-hud-item')) return false;
         var r = item.getBoundingClientRect();
         return down ? r.top < box.top - 0.5 || r.bottom > box.bottom + 0.5 : r.left < box.left - 0.5 || r.right > box.right + 0.5;
       });
@@ -2784,6 +2793,19 @@
       syncMore();
     }
     hud.addEventListener('scroll', function () { syncMore(); }, { passive: true });
+    // A count the focus reaches comes wholly into view with its focus outline, HUD_PAD px inside the readout's scroll box: the
+    // browser scrolls a count that is partly in view no further than its edge, or not at all.
+    hud.addEventListener('focusin', function (e) {
+      var item = e.target;
+      if (item.parentNode !== hud || frameEl.classList.contains('radar-dock-over')) return;
+      var down = frameEl.classList.contains('radar-dock-side'), box = hud.getBoundingClientRect(), r = item.getBoundingClientRect();
+      if (down) {
+        if (r.top < box.top + HUD_PAD) hud.scrollTop -= box.top + HUD_PAD - r.top;
+        else if (r.bottom > box.bottom - HUD_PAD) hud.scrollTop += r.bottom - box.bottom + HUD_PAD;
+      } else if (r.left < box.left + HUD_PAD) hud.scrollLeft -= box.left + HUD_PAD - r.left;
+      else if (r.right > box.right - HUD_PAD) hud.scrollLeft += r.right - box.right + HUD_PAD;
+      syncMore();
+    });
 
     // --- chosen sessions and the composer's recipients ---
 
@@ -3263,7 +3285,7 @@
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
-    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
+    fitLabel: fitLabel, glyphWidths: glyphWidths, arcGlyphs: arcGlyphs, glyphBox: glyphBox, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, optionsSpan: optionsSpan, barModel: barModel, railHolds: railHolds, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
     ZOOM_STEPS: ZOOM_STEPS, ZOOM_MAX: ZOOM_MAX, clampView: clampView, zoomStep: zoomStep, zoomAbout: zoomAbout, viewPoint: viewPoint, scopePoint: scopePoint, zoomModel: zoomModel, zoomRect: zoomRect,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,

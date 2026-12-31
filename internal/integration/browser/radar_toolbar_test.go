@@ -20,9 +20,9 @@ import (
 // for an immersive frame the window's height less 8 px and the tab bar), within 1 px, with the bar's place given to the rule
 // as its memory, so that the place must be one the rule keeps at these measures; the square must sit after the frame's
 // padding and its bar (a row above it, a rail at its left), and each place must look as it is described: over the corners,
-// the readout 10 px in from the top and left edges and the controls 10 px in from the top and right edges; a row, B and the
-// readout's line tall and as wide as the square, wholly above it, the readout centred in its first line and the controls in
-// its second; a rail, B wide a column and as tall as the square, wholly at its left, with the controls above the readout in
+// the readout 10 px in from the top and left edges and the controls 10 px in from the top and right edges; a row, one line B
+// tall and as wide as the square, wholly above it, the readout's first count 8 px in from its left and the controls 6 px in from
+// its right, both centred in the line; a rail, B wide a column and as tall as the square, wholly at its left, with the controls above the readout in
 // one column or the controls' column at the left of the readout's in two. page is "sessions" or "work", whose readouts
 // differ. It answers {bad: [what differs], layout, dock, size, columns}.
 func radarRule(page string) string {
@@ -36,7 +36,7 @@ func radarRule(page string) string {
  const tab = !full && tb && tb.height > 0 && tcs.display !== 'none' && tcs.visibility !== 'hidden' && tb.top < innerHeight ? Math.ceil(innerHeight - tb.top) : 0;
  const immersive = f.classList.contains('radar-immersive');
  const height = Math.max(0, innerHeight - (full ? pad('Top') + pad('Bottom') : immersive ? 8 + tab : Math.max(0, r.top + scrollY) + 20));
- const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48, line = coarse ? 44 : 36;
+ const coarse = matchMedia('(pointer: coarse)').matches, B = coarse ? 56 : 48;
  if (immersive !== (!full && innerWidth > innerHeight && innerHeight <= 500)) bad.push('immersive is ' + immersive + ' at ' + innerWidth + 'x' + innerHeight);
  const layout = ['below', 'beside', 'drawer'].find((k) => f.classList.contains('radar-' + k)), dock = ['over', 'top', 'side'].find((k) => f.classList.contains('radar-dock-' + k));
  const fit = LabRadar.layoutFrame({width, height, coarse, rem: parseFloat(getComputedStyle(document.documentElement).fontSize) || 16,
@@ -48,8 +48,9 @@ func radarRule(page string) string {
  if (!near(s.width, fit.size) || !near(s.height, fit.size)) bad.push('the square is ' + s.width + 'x' + s.height + ', the rule gives ' + fit.size + ' for ' + width + 'x' + height);
  if (!near(s.left, r.left + pad('Left') + fit.rail) || !near(s.top, r.top + pad('Top') + fit.bar)) bad.push('the square is at ' + s.left + ',' + s.top + ', not after the padding, the rail and the row');
  if (dock === 'over' && !(near(hud.left, s.left + 10) && near(hud.top, s.top + 10) && near(act.right, s.right - 10) && near(act.top, s.top + 10))) bad.push('the groups are not 10 px in from the corners');
- if (dock === 'top' && !(near(b.height, B + line) && near(fit.bar, B + line) && near(b.width, s.width) && b.bottom <= s.top + 0.5 && near(b.left, s.left) && near(hud.left, s.left + 8) && near(act.right, s.right - 6) &&
-   near(hud.top + hud.height / 2, b.top + line / 2, 2.5) && near(act.top + act.height / 2, b.top + line + B / 2, 2.5))) bad.push('the row is not a readout line and B tall above the square with its groups 8 px and 6 px in');
+ const lead = [...document.querySelectorAll('.radar-hud > .radar-hud-attention, .radar-hud > .radar-hud-item')].find((e) => !e.hidden), first = lead ? lead.getBoundingClientRect() : hud;
+ if (dock === 'top' && !(near(b.height, B) && near(fit.bar, B) && near(b.width, s.width) && b.bottom <= s.top + 0.5 && near(b.left, s.left) && near(first.left + document.querySelector('.radar-hud').scrollLeft, s.left + 8) && near(act.right, s.right - 6) &&
+   near(hud.top + hud.height / 2, b.top + B / 2, 2.5) && near(act.top + act.height / 2, b.top + B / 2, 2.5) && hud.right <= act.left + 0.5)) bad.push('the row is not one line B tall above the square with the readout 8 px in from its left and the controls 6 px in from its right');
  const split = f.classList.contains('radar-rail-split');
  if (dock === 'side' && split !== (fit.columns === 2)) bad.push('the rail has ' + (split ? 2 : 1) + ' columns, the rule gives ' + fit.columns);
  if (dock === 'side' && !(near(b.width, fit.rail) && near(b.height, s.height) && b.right <= s.left + 0.5 && near(b.top, s.top) && near(act.left + act.width / 2, b.left + B / 2, 2.5) &&
@@ -65,7 +66,7 @@ func radarRuleHolds(page string) string { return "(" + radarRule(page) + ").bad.
 // come within 8 px of the circle, which is half the square less 26 px (20 px under 420 px): the bar never lies on it.
 const barClearOfCircle = `(() => {
  const s = document.querySelector('.radar-scope').getBoundingClientRect(), cx = s.left + s.width / 2, cy = s.top + s.height / 2, rim = s.width / 2 - (s.width < 420 ? 20 : 26), bad = [];
- for (const e of document.querySelectorAll('.radar-hud, .radar-hud-item:not([hidden]), .radar-actions, .radar-actions button')) {
+ for (const e of document.querySelectorAll('.radar-hud, .radar-hud-item:not([hidden]), .radar-hud-attention:not([hidden]), .radar-actions, .radar-actions button')) {
    const r = e.getBoundingClientRect();
    if (r.width === 0 || r.height === 0) continue;
    const nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
@@ -83,7 +84,7 @@ const radarControlSizes = `(() => {
    if (!b.getAttribute('aria-label') || !b.title) bad.push('a control has no name or title');
    if (Math.abs(r.width - side) > 0.5 || Math.abs(r.height - side) > 0.5) bad.push((b.getAttribute('aria-label') || b.className) + ' is ' + r.width + 'x' + r.height);
  }
- for (const b of document.querySelectorAll('.radar-hud-item:not([hidden])')) {
+ for (const b of document.querySelectorAll('.radar-hud-item:not([hidden]), .radar-hud-attention:not([hidden])')) {
    if (b.getBoundingClientRect().height < count - 0.5) bad.push(b.getAttribute('aria-label') + ' is ' + b.getBoundingClientRect().height + ' high');
  }
  return bad;
@@ -277,8 +278,8 @@ func TestRadarCornerControlsAvoidCanvasLabels(t *testing.T) {
 			// Four sectors put the names of two at the diagonals, where the corners' groups are: the wide probe's names must keep clear.
 			probeWidth, keyCount := "356", "8"
 			if size == "wide" {
-				probeWidth, keyCount = "1100", "4"
-				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(1300, 1500)); err != nil {
+				probeWidth, keyCount = "1200", "4"
+				if err := chromedp.Do(p.ctx, chromedp.EmulateViewport(1400, 1600)); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -462,7 +463,7 @@ const barAndCircle = `(() => {
  const box = canvas.getBoundingClientRect(), cx = box.left + rim.x, cy = box.top + rim.x, bad = [];
  const s = document.querySelector('.radar-scope').getBoundingClientRect(), want = s.width / 2 - (s.width < 420 ? 20 : 26);
  if (Math.abs(rim.r - want) > 0.5) bad.push('the circle is ' + rim.r + ' px, the rule gives ' + want);
- for (const e of document.querySelectorAll('.radar-hud, .radar-hud-item:not([hidden]), .radar-actions, .radar-actions button')) {
+ for (const e of document.querySelectorAll('.radar-hud, .radar-hud-item:not([hidden]), .radar-hud-attention:not([hidden]), .radar-actions, .radar-actions button')) {
    const r = e.getBoundingClientRect();
    if (r.width === 0 || r.height === 0) continue;
    const nx = Math.max(r.left, Math.min(cx, r.right)), ny = Math.max(r.top, Math.min(cy, r.bottom));
@@ -476,12 +477,12 @@ const barAndCircle = `(() => {
 })()`
 
 // tabOrder presses Tab from the scope through the readout's counts, the more cue while it shows, and the controls, and says what
-// each key landed on: "count" for a count, "more" for the cue, a control by its name, and "attention" for the attention control,
-// whose name follows the rows of Needs attention. The order is the one the bar shows: the counts and the cue, then the controls,
+// each key landed on: "count" for a state's count, "more" for the cue, a control by its name, and "attention" for the attention
+// count, the readout's first, whose name follows the rows of Needs attention. The order is the one the bar shows: the counts and the cue, then the controls,
 // except on a rail, which has the controls above or beside the counts.
 func (p *terminalPage) tabOrder() []string {
 	p.t.Helper()
-	counts, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-hud-item:not([hidden])').length)`))
+	counts, err := strconv.Atoi(p.read(`String(document.querySelectorAll('.radar-hud-item:not([hidden]), .radar-hud-attention:not([hidden])').length)`))
 	if err != nil {
 		p.t.Fatal(err)
 	}
@@ -498,7 +499,7 @@ func (p *terminalPage) tabOrder() []string {
 			p.t.Fatal(err)
 		}
 		p.waitFor(`document.activeElement !== window.__tabFrom`)
-		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-hud-item') ? 'count' : a.classList.contains('radar-hud-more') ? 'more' : a.classList.contains('radar-attention-toggle') ? 'attention' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
+		landed := p.read(`(() => { const a = document.activeElement; return a.classList.contains('radar-attention-toggle') ? 'attention' : a.classList.contains('radar-hud-item') ? 'count' : a.classList.contains('radar-hud-more') ? 'more' : a.closest('.radar-actions') ? (a.getAttribute('aria-label') || '').replace(/,.*/, '') : a.className; })()`)
 		got = append(got, landed)
 	}
 	return got
@@ -506,10 +507,10 @@ func (p *terminalPage) tabOrder() []string {
 
 // The bar keeps off the scope's circle: at a desk, phone upright and phone on its side, in normal and full-screen mode, on the
 // Sessions and Work radars, with the options closed and open, the circle's radius is half the square's side less 26 px (20 px
-// under 420 px) and no rectangle of the bar comes within 8 px of the rim. The bar is over the corners at 2560x1300, a row above
+// under 420 px) and no rectangle of the bar comes within 8 px of the rim. The bar is over the corners at 2560x1440, a row above
 // the square at 390x844, and a rail at its left at 844x390 and at 1440x900, where the corners cannot hold the readout's full
 // column clear of the circle; the row and the rail lie wholly outside the square. The controls are one group in the order Filters,
-// Message sessions (Sessions Radar), Details, Full screen and the attention control, and the tab order runs from the scope through the bar in the order it
+// Message sessions (Sessions Radar), Details and Full screen, the attention count leads the readout, and the tab order runs from the scope through the bar in the order it
 // shows: the readout's counts and then the controls, or on a rail the controls and then the counts. With ATC_BROWSER_SHOTS set it keeps a screenshot of each, with the options closed and open.
 func TestRadarControlsClearTheCircle(t *testing.T) {
 	path := chromium(t)
@@ -522,7 +523,7 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 		width, height int64
 		mobile        bool
 		dock          string // the bar's place in normal mode, on Sessions
-	}{{"wide", 2560, 1300, false, "over"}, {"desk", 1440, 900, false, "side"}, {"portrait", 390, 844, true, "top"}, {"landscape", 844, 390, true, "side"}} {
+	}{{"wide", 2560, 1440, false, "over"}, {"desk", 1440, 900, false, "side"}, {"portrait", 390, 844, true, "top"}, {"landscape", 844, 390, true, "side"}} {
 		for _, scheme := range []string{"light", "dark"} {
 			t.Run(size.name+"-"+scheme, func(t *testing.T) {
 				kind := "desk"
@@ -582,12 +583,9 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 							if page == "work" {
 								wantOrder = []string{"Filters", "Details"}
 							}
-							// The attention control always shows, the last of the group, after Full screen; its name follows the rows.
+							// The group ends with Full screen; the attention count is not a control but the readout's first count.
 							order := slices.Clone(got.Order)
-							if n := len(order); n > 0 && strings.HasSuffix(order[n-1], "your attention") {
-								order[n-1] = "attention"
-							}
-							if n := len(order); got.Group != 1 || n != len(wantOrder)+2 || !slices.Equal(order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(order[n-2], "ull screen") || order[n-1] != "attention" {
+							if n := len(order); got.Group != 1 || n != len(wantOrder)+1 || !slices.Equal(order[:len(wantOrder)], wantOrder) || !strings.HasSuffix(order[n-1], "ull screen") {
 								t.Errorf("%s %s: the controls are %d group(s) in the order %v", page, state, got.Group, got.Order)
 							}
 							if !open {
@@ -596,7 +594,11 @@ func TestRadarControlsClearTheCircle(t *testing.T) {
 								if slices.Contains(tabs, "more") {
 									more = []string{"more"}
 								}
-								counts := slices.Repeat([]string{"count"}, len(tabs)-len(order)-len(more))
+								var lead []string
+								if slices.Contains(tabs, "attention") {
+									lead = []string{"attention"}
+								}
+								counts := slices.Concat(lead, slices.Repeat([]string{"count"}, len(tabs)-len(order)-len(more)-len(lead)))
 								want := slices.Concat(counts, more, order)
 								if got.Dock == "side" {
 									want = slices.Concat(order, counts, more)

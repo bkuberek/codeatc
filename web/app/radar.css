@@ -38,7 +38,7 @@
 /* --- the frame --- */
 
 .radar-frame {
-  --radar-b: 48px; --radar-line: 36px;
+  --radar-b: 48px;
   --stage-bg: #070b14; --stage-ink: #e8edf7; --stage-ink-2: #c2cbdd; --stage-muted: #a9b7cf; --stage-line: #26344f; --stage-line-2: #394b6b;
   position: relative; box-sizing: border-box; width: 100%; height: var(--radar-height, auto);
   display: grid; gap: 16px; align-items: start; align-content: start;
@@ -46,7 +46,7 @@
 }
 .radar-frame.radar-below { grid-template-columns: minmax(0, 1fr); }
 .radar-frame.radar-drawer { grid-template-columns: calc(var(--radar-rail, 0px) + var(--radar-size, 600px)); }
-@media (pointer: coarse) { .radar-frame { --radar-b: 56px; --radar-line: 44px; } }
+@media (pointer: coarse) { .radar-frame { --radar-b: 56px; } }
 
 /* --- the stage: the square and its bar --- */
 
@@ -76,15 +76,15 @@
   justify-content: space-between; align-items: flex-start; pointer-events: none;
 }
 .radar-dock-over .radar-bar > * { pointer-events: auto; }
-/* A row: above the square and as wide as it, two lines: the readout's (--radar-line), 8 px in from the left with the more
-   cue at its end, and under it the controls' (B), 6 px in from the right. */
+/* A row: above the square and as wide as it, one line B tall: the readout 8 px in from the left (its 3 px of padding
+   included) with the more cue at its end, and the controls 6 px in from the right. */
 .radar-dock-top .radar-bar {
-  grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: var(--radar-line) var(--radar-b);
-  align-items: center; gap: 0 6px; padding: 0 6px 0 8px;
+  grid-column: 1 / -1; grid-row: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-rows: var(--radar-b);
+  align-items: center; gap: 0 6px; padding: 0 6px 0 5px;
 }
 .radar-dock-top .radar-hud { grid-column: 1; grid-row: 1; }
 .radar-dock-top .radar-hud-more { grid-column: 2; grid-row: 1; }
-.radar-dock-top .radar-actions { grid-column: 1 / -1; grid-row: 2; justify-self: end; }
+.radar-dock-top .radar-actions { grid-column: 3; grid-row: 1; }
 /* A rail: B wide at the square's left and as tall as it, the controls on top, the readout under them and the more cue
    last (radar.js puts the controls' group first in the bar on a rail, so that the order on the screen is the tab order). */
 .radar-dock-side .radar-bar { grid-column: 1; grid-row: 1 / -1; flex-direction: column; align-items: center; justify-content: flex-start; gap: 6px; padding: 6px 0; }
@@ -103,11 +103,13 @@
    radar.js): a word wider than the model, from a fallback font or a larger minimum font size, is cut with an ellipsis, and
    the count's title names it whole. */
 .radar-dock-over .radar-hud { flex-direction: column; align-items: flex-start; max-width: var(--radar-readout, 128px); }
-.radar-dock-over .radar-hud-item { max-width: 100%; }
+.radar-dock-over .radar-hud-item, .radar-dock-over .radar-hud-attention { max-width: 100%; }
 .radar-dock-over .radar-hud-n { flex: none; }
 .radar-dock-over .radar-hud-word { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding-block: 2px; margin-block: -2px; }
-.radar-dock-top .radar-hud { flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; }
-.radar-dock-side .radar-hud { flex: 0 1 auto; flex-direction: column; align-items: center; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; }
+/* A readout that scrolls clips what passes its padding box: its 3 px of padding hold the counts' focus outlines (2 px,
+   1 px out) whole, and its scroll padding keeps them whole when a count the focus reaches scrolls into view. */
+.radar-dock-top .radar-hud { flex: 1 1 auto; overflow-x: auto; scrollbar-width: none; padding: 3px; scroll-padding: 3px; }
+.radar-dock-side .radar-hud { flex: 0 1 auto; flex-direction: column; align-items: center; box-sizing: border-box; width: 100%; min-height: 0; overflow-y: auto; scrollbar-width: none; padding: 3px; scroll-padding: 3px; }
 .radar-hud::-webkit-scrollbar { display: none; }
 /* The more cue: how many counts are out of view, at the readout's end. */
 .radar-hud-more {
@@ -119,15 +121,15 @@
 .radar-hud-more:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
 .radar-bar .radar-hud-more[hidden] { display: none; }
 .radar-dock-side .radar-hud-more { min-width: 0; width: calc(var(--radar-b) - 12px); padding: 0; }
-.radar-hud-item {
+.radar-hud-item, .radar-hud-attention {
   display: inline-flex; align-items: center; gap: 6px; flex: none; box-sizing: border-box; min-height: 28px; padding: 0 9px 0 7px; margin: 0;
   font: 500 12px/1 var(--font-body); color: var(--stage-ink-2); background: transparent;
   border: 1px solid transparent; border-radius: 999px; cursor: pointer;
 }
-.radar-hud-item[hidden] { display: none; }
+.radar-hud-item[hidden], .radar-hud-attention[hidden] { display: none; }
 .radar-hud-item.radar-hud-out { opacity: 0; }
-.radar-hud-item:hover { background: rgba(122, 162, 255, .1); }
-.radar-hud-item:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
+.radar-hud-item:hover, .radar-hud-attention:hover { background: rgba(122, 162, 255, .1); }
+.radar-hud-item:focus-visible, .radar-hud-attention:focus-visible { outline: 2px solid var(--beacon-400); outline-offset: 1px; }
 .radar-hud-item[aria-pressed="true"] { color: var(--stage-ink); border-color: var(--tone); background: color-mix(in srgb, var(--tone) 16%, transparent); }
 .radar-hud-n { font: 650 13px/1 var(--font-mono); color: var(--stage-ink); font-variant-numeric: tabular-nums; }
 .radar-hud-dot { flex: none; width: 9px; height: 9px; border-radius: 50%; background: var(--tone); box-sizing: border-box; }
@@ -141,17 +143,28 @@
 .radar-hud-item[data-tone="idle"] { --tone: var(--ink-300); }
 .radar-hud-item[data-tone="done"] { --tone: var(--radar-400); }
 .radar-hud-item[data-tone="ended"], .radar-hud-item[data-tone="faint"] { --tone: var(--ink-400); }
+/* The attention count: the waiting blip's glyph, a Beacon dot with two ping rings, and the number; in the readout's own
+   style while a row of Needs attention is on screen, and amber while rows wait off screen. */
+.radar-hud-attention { --tone: var(--beacon-400); }
+.radar-hud-ping {
+  flex: none; width: 16px; height: 16px; border-radius: 50%;
+  background: radial-gradient(circle closest-side, var(--beacon-400) 0 31%, transparent 31% 50%,
+    color-mix(in srgb, var(--beacon-400) 70%, transparent) 50% 62%, transparent 62% 81%,
+    color-mix(in srgb, var(--beacon-400) 40%, transparent) 81% 94%, transparent 94%);
+}
+.radar-hud-attention.radar-attention-waiting { color: var(--beacon-400); background: #3a2a0d; border-color: color-mix(in srgb, var(--beacon-400) 45%, transparent); }
+.radar-hud-attention.radar-attention-waiting .radar-hud-n { color: var(--beacon-400); }
+.radar-hud-attention.radar-attention-waiting:hover { background: #4a3611; }
 /* On a rail the readout is the dots and counts alone, one above the other; the words stay in each button's name. */
-.radar-dock-side .radar-hud-item { flex-direction: column; gap: 3px; justify-content: center; width: 100%; padding: 4px 2px; border-radius: 8px; }
+.radar-dock-side .radar-hud-item, .radar-dock-side .radar-hud-attention { flex-direction: column; gap: 3px; justify-content: center; width: 100%; padding: 4px 2px; border-radius: 8px; }
 .radar-dock-side .radar-hud-word { display: none; }
 /* The word shows on a stage at least 560 px wide, and never on a rail. */
 @container radar-bar (max-width: 559.98px) {
   .radar-hud-word { display: none; }
-  .radar-hud-item { gap: 5px; padding: 0 7px 0 6px; }
+  .radar-hud-item, .radar-hud-attention { gap: 5px; padding: 0 7px 0 6px; }
 }
 
-/* The controls: one group, Filters, Message sessions (Sessions Radar), the attention count (while Needs attention is off
-   screen), Details and Full screen. */
+/* The controls: one group, Filters, Message sessions (Sessions Radar), Details and Full screen. */
 .radar-actions {
   display: flex; flex: none; box-sizing: border-box; padding: 3px; gap: 2px;
   background: rgba(10, 17, 31, .8); border: 1px solid var(--stage-line); border-radius: 12px;
@@ -168,16 +181,9 @@
 .radar-actions svg { width: 18px; height: 18px; }
 .radar-filter-count { position: absolute; top: 1px; right: 1px; font-size: 10px; line-height: 14px; border-radius: 8px; background: #183a39; color: #4de3c1; padding: 0 4px; }
 .radar-chosen-count { background: #3a2a0d; color: var(--beacon-400); }
-/* The attention control always shows its count: dim at 0, in the controls' own style while a row of Needs attention is
-   on screen, and amber while rows wait off screen. */
-.radar-actions .radar-attention-none { color: #7d8aa3; }
-.radar-actions .radar-attention-none .radar-attention-count { font-weight: 500; }
-.radar-actions .radar-attention-waiting { background: #3a2a0d; color: var(--beacon-400); }
-.radar-actions .radar-attention-waiting:hover { background: #4a3611; color: var(--beacon-400); }
-.radar-attention-count { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; line-height: 1; }
 @media (pointer: coarse) {
   .radar-actions button { width: 44px; height: 44px; min-height: 44px; }
-  .radar-hud-item, .radar-hud-more { min-height: 36px; }
+  .radar-hud-item, .radar-hud-attention, .radar-hud-more { min-height: 36px; }
 }
 
 /* --- zoom: a column in the square's bottom-left corner, 10 px in (radar.js, zoomModel): zoom in, zoom out, and fit while

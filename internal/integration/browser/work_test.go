@@ -257,7 +257,7 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 		name          string
 		width, height int64
 		mobile        bool
-	}{{"wide", 2560, 1300, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
+	}{{"wide", 2560, 1440, false}, {"desk", 1440, 900, false}, {"phone", 390, 844, true}} {
 		t.Run(size.name, func(t *testing.T) {
 			opts := append(slices.Clone(chromedp.DefaultExecAllocatorOptions[:]), chromedp.ExecPath(path), chromedp.NoSandbox,
 				chromedp.WindowSize(int(size.width), int(size.height)))
@@ -633,13 +633,13 @@ func TestTheWorkViewInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			// Nothing waits under a filter that shows only done items: the control is a dim 0 named "Nothing needs your attention", and
-			// with the panel hidden a press opens it on Needs attention, which says so.
+			// Nothing waits under a filter that shows only done items: the attention count goes (its name is "Nothing needs your
+			// attention"), and with the panel hidden Details opens it on Needs attention, which says so.
 			eval(workFilterJS("state", "done"))
 			waitFor(`document.querySelector('.radar-attention-empty') && document.querySelector('.radar-attention-toggle') === window.__attn && ` + attentionControlIs("none") + ` && window.__attn.getAttribute('aria-label') === 'Nothing needs your attention'`)
 			eval(`__browserClick(window.__details)`)
 			waitFor(`document.querySelector('.radar-panel').hidden && ` + attentionControlIs("none"))
-			eval(`__browserClick(window.__attn)`)
+			eval(`__browserClick(window.__details)`)
 			waitFor(`(() => { const p = document.querySelector('.radar-panel'), n = document.querySelector('.radar-needs').getBoundingClientRect(), e = document.querySelector('.radar-attention-empty');
 				return !p.hidden && getComputedStyle(p).display !== 'none' && window.__details.getAttribute('aria-expanded') === 'true' && e.textContent === 'Nothing needs attention.' &&
 					n.height > 0 && n.top < innerHeight && n.bottom > 0; })() && ` + attentionControlIs("none"))

@@ -680,7 +680,7 @@ test('the bar is 48 px thick, or 56 px for a coarse pointer', () => {
 
 test('the corners hold the bar clear only on a large square, and the place never depends on the counts', () => {
   const model = R.barModel(false, SESSION_WORDS, 4);
-  assert.strictEqual(model.readout.h, 7 * 28, 'a full column of counts, each 28 px');
+  assert.strictEqual(model.readout.h, 8 * 28, 'a full column of counts, the attention count and every state, each 28 px');
   assert.strictEqual(model.controls.w, 4 * 36 + 3 * 2 + 8);
   const clear = [];
   for (let side = 240; side <= 2400; side++) clear.push(R.cornersHold(side, model));
@@ -705,7 +705,7 @@ test('the corners hold the bar clear only on a large square, and the place never
 
 test('a coarse pointer has larger controls and counts in the model', () => {
   const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 4);
-  assert.strictEqual(coarse.readout.h, 7 * 36);
+  assert.strictEqual(coarse.readout.h, 8 * 36);
   assert.strictEqual(coarse.controls.w, 4 * 44 + 3 * 2 + 8);
   assert.ok(coarse.controls.h > fine.controls.h);
   assert.ok(R.barModel(false, SESSION_WORDS, 3).controls.w < fine.controls.w, 'Work has no Message sessions control');
@@ -713,21 +713,21 @@ test('a coarse pointer has larger controls and counts in the model', () => {
 
 test('Below: an upright frame has the square at the full width, with a row above it where the corners do not hold the bar', () => {
   const phone = R.layoutFrame(frame({ width: 390, height: 700 }));
-  // A row is two lines: the readout's (36 px) above the controls' (B).
-  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 48 + 36, 0]);
-  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 84 - 16, 20 * 16), 'the room left, or 20 rem');
-  assert.strictEqual(phone.height, 84 + 390 + 16 + phone.panelHeight);
+  // A row is one line, B tall: the readout at its left and the controls at its right.
+  assert.deepStrictEqual([phone.layout, phone.dock, phone.size, phone.bar, phone.rail], ['below', 'top', 390, 48, 0]);
+  assert.strictEqual(phone.panelHeight, Math.max(700 - 390 - 48 - 16, 20 * 16), 'the room left, or 20 rem');
+  assert.strictEqual(phone.height, 48 + 390 + 16 + phone.panelHeight);
   assert.strictEqual(phone.panelShown, true, 'a Below panel is shown unless the owner hid it');
   // H ≥ 0.85 W is the line: a frame as tall as that is Below, a shade shorter is not.
   assert.strictEqual(R.layoutFrame(frame({ width: 1000, height: 850 })).layout, 'below');
   assert.notStrictEqual(R.layoutFrame(frame({ width: 1000, height: 849 })).layout, 'below');
   const tablet = R.layoutFrame(frame({ width: 768, height: 1000 }));
-  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 84], 'a 768 px square is under what the corners need');
+  assert.deepStrictEqual([tablet.layout, tablet.dock, tablet.size, tablet.bar], ['below', 'top', 768, 48], 'a 768 px square is under what the corners need');
   const huge = R.layoutFrame(frame({ width: 1400, height: 1400 }));
   assert.deepStrictEqual([huge.layout, huge.dock, huge.size, huge.bar], ['below', 'over', 1400, 0]);
   assert.strictEqual(huge.panelHeight, 20 * 16, 'a panel is at least 20 rem tall');
-  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 56 + 44);
-  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 84 + 390, 'a hidden panel takes no room');
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, coarse: true })).bar, 56);
+  assert.strictEqual(R.layoutFrame(frame({ width: 390, height: 700, panelShown: false })).height, 48 + 390, 'a hidden panel takes no room');
 });
 
 test('an upright window is Below whatever room is left under the frame, so an upright frame is never a drawer', () => {
@@ -741,8 +741,8 @@ test('an upright window is Below whatever room is left under the frame, so an up
 
 test('a rail is one column where it holds the controls and every count, else two where the width spares the second', () => {
   const fine = R.barModel(false, SESSION_WORDS, 4), coarse = R.barModel(true, SESSION_WORDS, 5);
-  assert.strictEqual(fine.rail, 7 * 35, 'a rail count is its dot above its number, 35 px');
-  assert.strictEqual(coarse.rail, 7 * 36, 'or 36 px for a coarse pointer');
+  assert.strictEqual(fine.rail, 42 + 7 * 35 + 6, 'the attention count is its glyph above its number, 42 px; a state count its dot above its number, 35 px; and the readout has 3 px of padding at each end');
+  assert.strictEqual(coarse.rail, 42 + 7 * 36 + 6, 'a state count is 36 px for a coarse pointer');
   // One column holds 6 + the controls + 6 + every count + 6.
   const need = 6 + coarse.controls.w + 6 + coarse.rail + 6;
   assert.strictEqual(R.railHolds(need, coarse), true);
@@ -785,11 +785,11 @@ test('Beside: a 22 rem panel and a square of at least 85% of min(H, 480 px) fit 
 });
 
 test('Beside with a very large square holds the bar over the corners, and the rail is what the other places use', () => {
-  const wide = R.layoutFrame(frame({ width: 2500, height: 1200 }));
-  assert.deepStrictEqual([wide.layout, wide.dock, wide.size, wide.rail], ['beside', 'over', 1200, 0]);
+  const wide = R.layoutFrame(frame({ width: 2500, height: 1300 }));
+  assert.deepStrictEqual([wide.layout, wide.dock, wide.size, wide.rail], ['beside', 'over', 1300, 0]);
   // With the bar over the corners the panel takes the width, and no rail takes any: the square is min(H, W - P).
-  const limited = R.layoutFrame(frame({ width: 1500, height: 1200 }));
-  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1500 - 22 * 16 - 16]);
+  const limited = R.layoutFrame(frame({ width: 1600, height: 1300 }));
+  assert.deepStrictEqual([limited.layout, limited.dock, limited.size], ['beside', 'over', 1600 - 22 * 16 - 16]);
   // The same frame a little narrower cannot hold it over the corners, so the bar is a rail, which takes its width from the square.
   const railed = R.layoutFrame(frame({ width: 1400, height: 1150 }));
   assert.deepStrictEqual([railed.layout, railed.dock, railed.size], ['beside', 'side', 1400 - 48 - 22 * 16 - 16]);
@@ -831,7 +831,7 @@ test('a layout that is no square larger than the frame lets no part of the bar l
           assert.ok(fit.size >= R.BAR_OVER && fit.bar === 0 && fit.rail === 0, JSON.stringify([width, height, fit]));
           assert.ok(R.cornersHold(fit.size, R.barModel(coarse, SESSION_WORDS, 4)), JSON.stringify([width, height, fit]));
         } else {
-          if (fit.dock === 'top') assert.strictEqual(fit.bar, R.barThickness(coarse) + R.readoutLine(coarse), 'a row is B and the readout line');
+          if (fit.dock === 'top') assert.strictEqual(fit.bar, R.barThickness(coarse), 'a row is one line, B tall');
           else assert.strictEqual(fit.rail, fit.columns * R.barThickness(coarse), 'a rail is B a column');
           // A rail of one column holds the controls and every count, or a second column would cost the square or the layout.
           if (fit.dock === 'side' && fit.columns === 1 && !R.railHolds(fit.size, R.barModel(coarse, SESSION_WORDS, 4))) {
@@ -937,7 +937,7 @@ test('the place with a memory is still a place the corners hold, or a row or a r
           assert.ok(R.cornersHold(fit.size, R.barModel(false, SESSION_WORDS, 4)), JSON.stringify([width, height, dock, fit]));
           assert.ok(fit.bar === 0 && fit.rail === 0);
         } else {
-          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, fit.dock === 'top' ? 48 + 36 : 48 * fit.columns);
+          assert.strictEqual(fit.dock === 'top' ? fit.bar : fit.rail, fit.dock === 'top' ? 48 : 48 * fit.columns);
         }
       }
     }
