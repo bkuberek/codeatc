@@ -140,6 +140,9 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	if in.Project == "" {
 		return protocol.LabLaunchReply{}, protocol.Invalid("the owner's launch names the project")
 	}
+	if in.Lead {
+		return protocol.LabLaunchReply{}, protocol.Invalid("a lead is launched by the project's coordinator, not by the owner")
+	}
 	if in.Role != "" {
 		return m.ownerRoleLaunch(ctx, in)
 	}
@@ -170,6 +173,15 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if in.Stream, err = m.launchStream(ctx, c.session, p, in.Stream); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	lead := notLead
+	switch {
+	case in.Lead:
+		if lead, err = leadLaunchLevel(c.session, p, in.Stream); err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+	case c.session.Lead == subLeadLevel && in.Role != "":
+		return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeForbidden, "a sub-lead launches workers only, not a session of the role %s", in.Role)
+	}
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
 	}
@@ -184,7 +196,7 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	}
 	// The permission mode and the options are checked before the limits and before an approval is made
 	// (coordinators.md, "Launch options").
-	permission, err := m.term.CheckPermission(ctx, workerRequest(p, target, c.session.LaneID, in), target, p)
+	permission, err := m.term.CheckPermission(ctx, launchRequest(p, target, c.session.LaneID, in, lead), target, p)
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
@@ -198,12 +210,12 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimits(ctx, p, target, in.Provider, in.Stream); err != nil {
+		if err := m.checkLimitsWith(ctx, m.st.Queries, p, nil, lead, target, in.Provider, in.Stream); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}
-	launched, err := m.term.Launch(ctx, workerRequest(p, target, c.session.LaneID, in), c.actor(m.owner))
+	launched, err := m.term.Launch(ctx, launchRequest(p, target, c.session.LaneID, in, lead), c.actor(m.owner))
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
@@ -218,6 +230,16 @@ func workerRequest(p store.Project, target store.Machine, coordinatorLane string
 		CoordinatorLaneID: coordinatorLane, AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: true,
 		Folder: in.Folder, Folders: in.Folders, Stream: in.Stream,
 	}
+}
+
+// launchRequest is the terminal's launch of a coordinator's worker, or of a lead (level above 0), which holds the
+// coordinator role in the stream the launch names (coordinators.md, "Leads").
+func launchRequest(p store.Project, target store.Machine, coordinatorLane string, in protocol.LabLaunch, lead int) terminal.LaunchRequest {
+	req := workerRequest(p, target, coordinatorLane, in)
+	if lead > notLead {
+		req.Role, req.Lead = protocol.RoleCoordinator, lead
+	}
+	return req
 }
 
 // repeatedLaunch answers a launch ID the console has seen: the session it made, or the approval it waits on. A
@@ -316,9 +338,9 @@ func (m *Module) postLabStop(w http.ResponseWriter, r *http.Request, machine sto
 			return err
 		}
 		if deref(target.ProjectID) != p.ID || deref(launch.ProjectID) != p.ID || launch.Kind != store.KindManaged ||
-			launch.Role != store.RoleWorker && !launchedRole {
+			launch.Role != store.RoleWorker && !launchedRole && !stopsLead(c.session, p, launch) {
 			return protocol.NewError(protocol.CodeForbidden,
-				"a coordinator stops only the workers the console launched for its project, %s, and the on-demand role sessions it launched", p.Slug)
+				"a coordinator stops only the workers the console launched for its project, %s, the on-demand role sessions it launched, and the leads it may stop", p.Slug)
 		}
 		if err := inReach(c.session, p, launch, "stops"); err != nil {
 			return err

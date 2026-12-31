@@ -200,6 +200,8 @@ type SessionView struct {
 	WorkTotal *int    `json:"work_total"`
 	// Stream is the stream of the project the session works for, null for none (data-model.md, "Workstreams").
 	Stream *SessionStream `json:"stream"`
+	// Lead is 1 for an on-demand lead and 2 for a sub-lead, absent for any other session (coordinators.md, "Leads").
+	Lead int `json:"lead,omitempty"`
 
 	// placeIn is the directory of a directory launch whose repository placeDirectoryLaunches still has to work out,
 	// and launchRepository the repository its launch item names.
@@ -241,6 +243,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		v.Warnings = []string{}
 	}
 	v.ResumedFromLaneID = s.ResumedFromLaneID
+	v.Lead = s.Lead
 	v.WorkState, v.WorkNote, v.WorkAt, v.WorkDone, v.WorkTotal = s.WorkState, s.WorkNote, s.WorkAt, s.WorkDone, s.WorkTotal
 	if s.Kind == store.KindManaged && len(s.LaunchSpec) > 0 {
 		var item protocol.LaunchItem

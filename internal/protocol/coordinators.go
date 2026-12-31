@@ -96,6 +96,9 @@ type LabLaunch struct {
 	// project's coordinator may name any of its project's streams, or none. With ForLane the session takes the served
 	// lane's stream.
 	Stream string `json:"stream,omitempty"`
+	// Lead launches an on-demand lead of Stream instead of a worker: a session with the coordinator role scoped to the
+	// stream (coordinators.md, "Leads"). From a lead at lead_depth 3 it launches a sub-lead into the lead's own stream.
+	Lead bool `json:"lead,omitempty"`
 	// Override asks to launch over the machine's safeties, which only the owner's browser may: the console refuses
 	// it here with 403 forbidden, from a coordinator and from the owner at a shell alike (terminal.md, "Owner
 	// override"). It is a field so the refusal is said, not a silent drop of an unknown field.
@@ -130,6 +133,10 @@ func (l LabLaunch) Validate() error {
 		return errors.New("a role's session runs in the role's home: name no repository, directory, branch or issue with role")
 	case l.Stream != "" && !ValidStreamSlug(l.Stream) && !ValidULID(l.Stream):
 		return errors.New("stream is the slug of one of the project's streams")
+	case l.Lead && (l.Role != "" || l.ForLane != ""):
+		return errors.New("a lead is a coordinator of its stream: name no role or for_lane with lead")
+	case l.Lead && l.Queue:
+		return errors.New("a lead is launched now or not at all: lead cannot be queued")
 	case l.ForLane != "" && l.Role == "":
 		return errors.New("for_lane goes with role")
 	case l.ForLane != "" && (len(l.ForLane) > 64 || strings.ContainsAny(l.ForLane, " \t\r\n\x00")):
@@ -672,6 +679,8 @@ type ProjectSettings struct {
 	LiveWorkers      int `json:"live_workers"`
 	LaunchesLastHour int `json:"launches_last_hour"`
 	PendingApprovals int `json:"pending_approvals"`
+	// LiveLeads counts the project's live on-demand leads, sub-leads included, against max_leads.
+	LiveLeads int `json:"live_leads"`
 }
 
 // ProjectStream is one stream of a project as atc_project shows it: its scope, paths, notes file (a path in one of
@@ -767,6 +776,11 @@ type ProjectLimits struct {
 	LaunchesPerHour             int            `json:"launches_per_hour"`
 	MemoryFloorBytes            int64          `json:"memory_floor_bytes"`
 	WorkersPerMachine           map[string]int `json:"workers_per_machine"`
+	// LeadsAllowed, LeadDepth, MaxLeads and MaxLeadsPerStream bind atc_launch {lead} (coordinators.md, "Leads").
+	LeadsAllowed      bool `json:"leads_allowed"`
+	LeadDepth         int  `json:"lead_depth"`
+	MaxLeads          int  `json:"max_leads"`
+	MaxLeadsPerStream int  `json:"max_leads_per_stream"`
 }
 
 // ResolveIssue accepts the previous release's spelling until v0.3.0.

@@ -181,6 +181,7 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		Limits: protocol.ProjectLimits{
 			MaxWorkers: p.MaxWorkers, Machines: []string{}, SubscriptionCeilingPct: p.SubscriptionCeilingPct,
 			LaunchesPerHour: p.LaunchesPerHour, StopIdleWorkersAfterMinutes: p.StopIdleWorkersAfterMinutes, MemoryFloorBytes: consoleSettings.MemoryFloorBytes, WorkersPerMachine: map[string]int{},
+			LeadsAllowed: p.LeadsAllowed, LeadDepth: p.LeadDepth, MaxLeads: p.MaxLeads, MaxLeadsPerStream: p.MaxLeadsPerStream,
 		},
 	}
 	if p.CoordinatorMachineID != nil {
@@ -290,6 +291,9 @@ func (m *Module) settings(ctx context.Context, p store.Project) (protocol.Projec
 		return out, err
 	}
 	if out.LaunchesLastHour, err = m.launchesLastHour(ctx, p.ID); err != nil {
+		return out, err
+	}
+	if out.LiveLeads, err = m.st.CountSessions(ctx, store.SessionFilter{ProjectID: p.ID, Leads: true, Kind: store.KindManaged, Live: true}); err != nil {
 		return out, err
 	}
 	pending, err := m.st.ListApprovals(ctx, store.ApprovalFilter{ProjectID: p.ID, State: store.ApprovalPending, Limit: 1000})

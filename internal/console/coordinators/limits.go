@@ -101,16 +101,16 @@ func (m *Module) machineBlocksWith(ctx context.Context, q *store.Queries, machin
 // for none), that one of the project's limits or the stream's cap forbids, with limit_reached and a reason the
 // coordinator can act on (coordinators.md, "Limits").
 func (m *Module) checkLimits(ctx context.Context, p store.Project, machine store.Machine, provider, stream string) error {
-	return m.checkLimitsWith(ctx, m.st.Queries, p, nil, machine, provider, stream)
+	return m.checkLimitsWith(ctx, m.st.Queries, p, nil, notLead, machine, provider, stream)
 }
 
 // checkLimitsOf is checkLimits for a worker (role nil) or a session of an on-demand role, which max_sessions bounds in
 // place of max_workers (roles.md, "Limits").
 func (m *Module) checkLimitsOf(ctx context.Context, p store.Project, role *store.Role, machine store.Machine, provider string) error {
-	return m.checkLimitsWith(ctx, m.st.Queries, p, role, machine, provider, "")
+	return m.checkLimitsWith(ctx, m.st.Queries, p, role, notLead, machine, provider, "")
 }
 
-func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider, stream string) error {
+func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, lead int, machine store.Machine, provider, stream string) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
@@ -136,7 +136,7 @@ func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.
 	if len(blocks) > 0 {
 		return refuse("%s takes no worker now: %s", machine.Name, strings.Join(blocks, "; "))
 	}
-	return m.projectLimitsOf(ctx, q, p, role, machine, provider, stream)
+	return m.projectLimitsOf(ctx, q, p, role, lead, machine, provider, stream)
 }
 
 // ProjectLimits is the part of the limits a schedule's launch and its resume of a worker are bound by (schedules.md,
@@ -145,12 +145,13 @@ func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.
 // machine, and the cap of the worker's stream (its ID, "" for none). A failure is limit_reached; the machine policy
 // is not checked, since the owner named the machine.
 func (m *Module) ProjectLimits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider, stream string) error {
-	return m.projectLimitsOf(ctx, tx.Queries, p, nil, machine, provider, stream)
+	return m.projectLimitsOf(ctx, tx.Queries, p, nil, notLead, machine, provider, stream)
 }
 
-// projectLimitsOf is the project's policy for a worker (role nil) into a stream (its ID or slug, "" for none), or for a
-// session of an on-demand role, which max_sessions bounds in place of max_workers and the stream's cap.
-func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider, stream string) error {
+// projectLimitsOf is the project's policy for a worker (role nil) into a stream (its ID or slug, "" for none), for a
+// session of an on-demand role, which max_sessions bounds in place of max_workers and the stream's cap, or for a lead
+// (lead above 0), which the lead settings bound in their place.
+func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, lead int, machine store.Machine, provider, stream string) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
@@ -161,6 +162,11 @@ func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.
 		}
 		if live >= role.MaxSessions {
 			return refuse("the role %s has %d live sessions, its max_sessions; stop a finished one or wait", role.Slug, live)
+		}
+	} else if lead > notLead {
+		// A lead is bound by the lead settings, not by max_workers or its stream's cap (coordinators.md, "Leads").
+		if err := leadLimits(ctx, q, p, stream); err != nil {
+			return err
 		}
 	} else {
 		workers, err := q.CountSessions(ctx, store.SessionFilter{ProjectID: p.ID, Role: store.RoleWorker, Kind: store.KindManaged, Live: true})
@@ -224,7 +230,7 @@ func orNone(names []string) string {
 
 // launchLimits is the final check under the launch transaction's write lock; stream is the ID of the launch's stream,
 // "" for none.
-func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider, stream string, coordinator bool) error {
+func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider, stream string, lead int, coordinator bool) error {
 	var role *store.Role
 	if slug != "" && slug != store.RoleWorker && slug != store.RoleCoordinator && slug != store.RoleDriven {
 		r, err := q.FindRole(ctx, p.ID, slug)
@@ -241,7 +247,7 @@ func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Pro
 		}
 	}
 	if coordinator {
-		return m.checkLimitsWith(ctx, q, p, role, machine, provider, stream)
+		return m.checkLimitsWith(ctx, q, p, role, lead, machine, provider, stream)
 	}
 	return nil
 }

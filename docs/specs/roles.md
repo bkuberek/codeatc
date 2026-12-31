@@ -145,9 +145,11 @@ A role session is a managed launch through the terminal module, with:
 | `atc_command`, `atc_screen`, `atc_answer` | — (the pane view) | The on-demand sessions it launched, as its workers | No | No |
 | Message | Any | Any | Any (the usual guards) | Any |
 | `atc_launch` a worker | Yes | Yes | No | No |
+| `atc_launch {stream, lead: true}`: an on-demand lead (slice W4a, [coordinators.md, "Leads"](./coordinators.md#leads)) | No (`400 invalid`) | The project's coordinator, into a stream with `lead: on_demand`, while `leads_allowed` is on; a lead at `lead_depth` 3 a sub-lead into its own stream; any other coordinator, a sub-lead included, `403 forbidden` | No | No |
+| Stop a lead | Browser and `atc stop` | The project's coordinator, any lead of its project; a lead, the sub-leads it launched | No | No |
 | `atc_ask` | — | Asks the owner | Asks the coordinator when one is live, else the owner | As today |
 
-A role session launches nothing: `atc_launch`, `atc_relaunch` and `atc_stop` are a coordinator's, and a role's session is refused (`403 forbidden`), so the limits and approvals have one caller to check. A coordinator never stops, commands, reads or answers a standing role's session, nor an on-demand session another coordinator lane or the owner launched (`403 forbidden`). `atc_relaunch` stays a worker's.
+A lead is a coordinator of its stream, and a sub-lead launches workers only: no role session and no lead (`403 forbidden`). A role session launches nothing: `atc_launch`, `atc_relaunch` and `atc_stop` are a coordinator's, and a role's session is refused (`403 forbidden`), so the limits and approvals have one caller to check. A coordinator never stops, commands, reads or answers a standing role's session, nor an on-demand session another coordinator lane or the owner launched (`403 forbidden`). `atc_relaunch` stays a worker's.
 
 ## Limits
 

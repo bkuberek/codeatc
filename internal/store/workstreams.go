@@ -87,14 +87,14 @@ type TrackerProject struct {
 }
 
 // checkStreamShape refuses a stream that data-model.md, "Workstreams" does not take, against its project's tracker.
-// W1 takes the lead none only.
+// W4a takes the leads none and on_demand; standing comes with W3b.
 func checkStreamShape(p Project, s Stream) error {
 	name := s.Name
 	switch {
 	case name == "" || len(name) > protocol.MaxStreamName || strings.ContainsFunc(name, unicode.IsControl):
 		return protocol.Invalid("a stream's name is 1 to %d bytes on one line", protocol.MaxStreamName)
-	case s.Lead != protocol.StreamLeadNone:
-		return protocol.Invalid("a stream's lead is none: per-stream coordinators and leads come with later slices")
+	case s.Lead != protocol.StreamLeadNone && s.Lead != protocol.StreamLeadOnDemand:
+		return protocol.Invalid("a stream's lead is none or on_demand: standing coordinators come with a later slice")
 	case s.MaxWorkers != nil && (*s.MaxWorkers < 0 || *s.MaxWorkers > 20):
 		return protocol.Invalid("a stream's max_workers is from 0 to 20, or empty for the project's cap alone")
 	case len(s.Paths) > protocol.MaxStreamPaths:

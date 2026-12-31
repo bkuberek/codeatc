@@ -120,6 +120,9 @@ type LaunchRequest struct {
 	CoordinatorScope bool `json:"-"`
 	// ServedLaneID is resolved by the role launcher and stays in console-only metadata.
 	ServedLaneID string `json:"-"`
+	// Lead is set by the coordinators feature for an on-demand lead (1) or a sub-lead (2), whose Role is coordinator
+	// (coordinators.md, "Leads"); no body sets it.
+	Lead int `json:"-"`
 	// resumedFrom is the ended observed lane a Resume here launch continues: the new lane is driven, and its
 	// generation 1 starts with the reason resume.
 	resumedFrom string
@@ -129,6 +132,8 @@ type LaunchRequest struct {
 	// streamBlock is the stream block the prompt holds, kept in the stored spec so that a relaunch can swap it for the
 	// stream's as it is then (restream).
 	streamBlock string
+	// leadBlock is the lead block a new lead's prompt starts with (LeadBlock), which the stored spec keeps as its stream block.
+	leadBlock string
 	// promptIsNotice says the prompt is the console's resume notice, not a task: the opening prompt is kept.
 	promptIsNotice bool
 	// storeOnly checks a launch a schedule stores, to run later: what the machine's atcd can apply is checked when
@@ -265,7 +270,10 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	}
 	// A new worker's prompt holds its stream's block (workerPrompt); a relaunch's holds the one restream left.
 	block := req.streamBlock
-	if req.repeat == nil && cmpOr(req.Role, protocol.RoleWorker) == protocol.RoleWorker {
+	switch {
+	case req.repeat == nil && req.Lead > 0:
+		block = req.leadBlock
+	case req.repeat == nil && cmpOr(req.Role, protocol.RoleWorker) == protocol.RoleWorker:
 		block = StreamBlock(project, req.stream)
 	}
 	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID, StreamBlock: block})
@@ -285,9 +293,9 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	return store.LaunchRequest{
 		StartReason: startReason, ResumedFromLaneID: req.resumedFrom, AddDirs: addDirs, CodexConfig: codexConfig, Folder: folder, Folders: folders,
 		LaneID: item.LaneID, LaunchID: req.LaunchID, MachineID: machine.ID, ProjectID: project.ID, Provider: req.Provider,
-		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID, StreamID: stream,
+		Role: item.Role, Spec: spec, ExpiresAt: expires, CoordinatorLaneID: req.CoordinatorLaneID, ApprovalID: req.ApprovalID, StreamID: stream, Lead: req.Lead,
 		IssueRef: item.IssueRef, Branch: branchOf(item), Mode: item.Mode, PromptBytes: len(item.Prompt), Model: item.Model, Effort: item.Effort, Title: item.Name, RequestedBy: by,
-		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: item.Role},
+		Handle:   store.HandleSource{Name: item.Name, Prefix: protocol.HandlePrefix(project.Slug, machine.Name), Role: handleRole(item.Role, req.Lead)},
 		Override: item.OwnerOverride, Overridden: overridden,
 	}, nil
 }
@@ -639,7 +647,7 @@ func (m *Module) launchCheck(safety Safety, coordinator bool) func(context.Conte
 			return err
 		}
 		if m.launchLimits != nil {
-			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, r.StreamID, coordinator); err != nil {
+			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, r.StreamID, r.Lead, coordinator); err != nil {
 				return err
 			}
 		}

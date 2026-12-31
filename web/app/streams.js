@@ -8,6 +8,8 @@
   var UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   var MAX_PATHS = 16;
   var MAX_STREAMS = 12;
+  // LEADS are the leads a stream takes here: standing coordinators come with a later slice (coordinators.md, "Leads").
+  var LEADS = ['none', 'on_demand'];
 
   // scopeOptions are the scopes a project's tracker allows: a tracker project only with Linear, a label with any
   // tracker, and paths alone always.
@@ -50,6 +52,8 @@
     var notesPath = String(v.notes_path || '').trim();
     var notes = notesPath ? { root: String(v.notes_root || '').trim(), path: notesPath } : null;
     if (notes && !notes.root) throw new Error('Choose where the notes file is.');
+    var lead = v.lead || 'none';
+    if (LEADS.indexOf(lead) < 0) throw new Error('A stream’s lead is None or On demand.');
     if (!s) {
       var slug = String(v.slug || '').trim();
       if (slug && !SLUG.test(slug)) throw new Error('The slug is a lowercase letter, then letters, digits and hyphens, up to 32 characters.');
@@ -59,6 +63,7 @@
       body.paths = paths;
       if (notes) body.notes = notes;
       if (maxWorkers !== null) body.max_workers = maxWorkers;
+      if (lead !== 'none') body.lead = lead;
       return body;
     }
     if (name !== s.name) body.name = name;
@@ -68,13 +73,21 @@
     var wasNotes = s.notes ? s.notes.root + '\n' + s.notes.path : '';
     if ((notes ? notes.root + '\n' + notes.path : '') !== wasNotes) body.notes = notes;
     if (maxWorkers !== (s.max_workers === undefined ? null : s.max_workers)) body.max_workers = maxWorkers;
+    if (lead !== (s.lead || 'none')) body.lead = lead;
     return body;
+  }
+
+  // leadNote is what a stream's card says of its lead: "" unless its lead is on_demand, and that leads are off when the
+  // project does not allow them, so the project's coordinator handles the stream itself.
+  function leadNote(p, s) {
+    if (s.lead !== 'on_demand' || p.leads_allowed !== false) return '';
+    return 'Leads are off: the project’s coordinator handles this stream itself until you allow leads.';
   }
 
   // proposalBody is the request of Make a stream: the tracker project's scope and name.
   function proposalBody(p) { return { name: p.name || p.id, scope: { kind: 'tracker_project', ref: p.id } }; }
 
-  var X = { scopeOptions: scopeOptions, scopeText: scopeText, parsePaths: parsePaths, streamBody: streamBody, proposalBody: proposalBody, MAX_STREAMS: MAX_STREAMS };
+  var X = { scopeOptions: scopeOptions, scopeText: scopeText, parsePaths: parsePaths, streamBody: streamBody, proposalBody: proposalBody, leadNote: leadNote, MAX_STREAMS: MAX_STREAMS };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI;
@@ -100,7 +113,10 @@
       { name: 'notes_path', label: 'Notes file', value: s && s.notes ? s.notes.path : '', mono: true, placeholder: 'docs/streams/billing.md',
         help: 'A short markdown file the stream’s sessions read first. Blank: none. The console never reads it.' },
       { name: 'max_workers', label: 'Worker cap', type: 'number', min: 0, max: 20, value: s && s.max_workers !== null && s.max_workers !== undefined ? s.max_workers : '',
-        help: 'At most this many of the project’s workers for this stream. Blank: the project’s cap alone.' });
+        help: 'At most this many of the project’s workers for this stream. Blank: the project’s cap alone.' },
+      { name: 'lead', label: 'Lead', type: 'select', value: s ? s.lead || 'none' : 'none',
+        options: [['none', 'None: the project’s coordinator handles it'], ['on_demand', 'On demand: the project’s coordinator may start a lead for it']],
+        help: 'A lead is a session with the coordinator’s rights over this stream alone, which launches its workers, within the project’s lead settings.' });
     return UI.form({
       title: s ? 'Edit ' + s.slug : 'Add a stream to ' + p.name,
       submit: s ? 'Save' : 'Add',
@@ -131,8 +147,10 @@
     return h('article', { class: 'folder-card stream-card', 'data-stream': s.slug },
       h('header', { class: 'folder-head' },
         h('div', { class: 'folder-title' }, h('strong', { text: s.name }), ' ', h('span', { class: 'sub mono', text: s.slug })),
-        h('div', { class: 'folder-badges' }, UI.badge(scopeText(s), 'muted'), s.max_workers !== null && s.max_workers !== undefined ? UI.badge('at most ' + s.max_workers + ' workers', 'accent') : null)),
+        h('div', { class: 'folder-badges' }, UI.badge(scopeText(s), 'muted'), s.max_workers !== null && s.max_workers !== undefined ? UI.badge('at most ' + s.max_workers + ' workers', 'accent') : null,
+          s.lead === 'on_demand' ? UI.badge('lead on demand', 'accent') : null)),
       unmatched ? h('p', { class: 'note warn', text: 'The project no longer reads Linear: this stream matches no item.' }) : null,
+      leadNote(p, s) ? h('p', { class: 'note warn leads-off', text: leadNote(p, s) }) : null,
       h('p', { class: 'folder-meta', text: 'Paths: ' + ((s.paths || []).join(', ') || 'none') + ' · Notes: ' + (s.notes ? s.notes.root + ':' + s.notes.path : 'none') }),
       h('div', { class: 'btn-row wrap' },
         UI.action('button', { class: 'btn small', type: 'button', text: 'Up', 'aria-label': 'Move ' + s.name + ' up', disabled: s.position === 0, onclick: function () { return move(s.position - 1); } }),

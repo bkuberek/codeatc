@@ -59,3 +59,64 @@ func TestTheBriefListsStreams(t *testing.T) {
 		t.Error("a project without streams reads of streams")
 	}
 }
+
+// A project with a stream whose lead is on_demand gets the Leads part of the Streams section, the lead argument of
+// atc_launch and the rule to stop a lead, while the owner allows leads; with leads off it says to handle those streams
+// itself, and a project whose streams have no on_demand lead reads nothing of leads (coordinators.md, "Leads").
+func TestTheBriefTellsWhenToLaunchALead(t *testing.T) {
+	d := briefData{Name: "Shop", Slug: "shop", Machine: "alpha", Home: "shop", DefaultBranch: "main", Generation: 1,
+		Tracker: briefTool{Kind: "none"}, Memory: briefTool{Kind: "none"}, Autonomy: "autonomous",
+		AutonomyText: "Your launches proceed within the limits below.", MergePolicy: "owner", MergeText: "The owner merges.", CycleMerge: "Report to owner.",
+		Machines: "alpha", MachineCaps: "alpha 3", MaxWorkers: 3, LaunchesPerHour: 12, Ceiling: 90, MemoryFloor: "4 GiB",
+		Repositories: []briefRepository{{Slug: "shop", Home: true, RepoURL: "https://github.com/example/repo", Path: "/home/user/development/example/repo", DefaultBranch: "main"}},
+		Streams: []briefStream{
+			{Slug: "billing", Name: "Billing", ScopeKind: "none", Paths: []string{"services/api/billing/"}, Lead: "on_demand", Address: "coordinator:shop/billing"},
+			{Slug: "web", Name: "Web", ScopeKind: "none", Paths: []string{"services/web/"}, Lead: "none", Address: "coordinator:shop/web"},
+		},
+		Leads: &briefLeads{Allowed: true, Depth: 2, Max: 3, MaxPerStream: 1},
+	}
+	render := func() string {
+		t.Helper()
+		got, err := executeBrief("", d)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	got := render()
+	for _, text := range []string{
+		"- Billing (billing): no tracker scope: its items are the sessions launched into it; owns the paths services/api/billing/; lead on demand; address coordinator:shop/billing.",
+		"### Leads",
+		"which launches the stream's workers and reports to you at coordinator:shop.",
+		"atc_launch with stream, lead: true, a machine and a provider as for a worker",
+		"At most 3 leads run at a time, and 1 in one stream",
+		"Stop the lead with atc_stop once its batch is merged.",
+		", and with lead: true starts that stream's on-demand lead instead of a worker",
+		"- Launch a lead only into a stream with lead on demand, and stop it with atc_stop once its batch is merged.",
+	} {
+		if !strings.Contains(got, text) {
+			t.Errorf("the brief lacks %q", text)
+		}
+	}
+	if strings.Contains(got, "sub-lead") {
+		t.Error("the brief at lead_depth 2 offers a sub-lead")
+	}
+	if strings.Contains(got, "- Web (web): no tracker scope: its items are the sessions launched into it; owns the paths services/web/; lead") {
+		t.Error("a stream without on_demand reads as having a lead")
+	}
+	d.Leads.Depth = 3
+	if got := render(); !strings.Contains(got, "(and, for a large batch, one level of sub-lead)") {
+		t.Error("the brief at lead_depth 3 does not offer a sub-lead")
+	}
+	d.Leads.Allowed = false
+	off := render()
+	if !strings.Contains(off, "The owner does not allow leads now: handle the items of every stream yourself, those with lead on demand included.") ||
+		strings.Contains(off, "lead: true") || strings.Contains(off, "- Launch a lead") {
+		t.Errorf("the brief with leads off:\n%s", off)
+	}
+	d.Leads = nil
+	d.Streams[0].Lead = "none"
+	if none := render(); strings.Contains(none, "lead") || strings.Contains(none, "Lead") {
+		t.Error("a project without an on_demand stream reads of leads")
+	}
+}

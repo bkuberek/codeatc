@@ -122,9 +122,15 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 			a.ID, p.Slug, in.Provider, in.Role, target.Name, serves, named, forStream+describeOptions(&opts), a.ID,
 			time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), cmpOr(prompt, "(the role's brief)"))
 	}
-	return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s worker on %s for %s%s, in %s on %s%s%s.\n"+
+	kind := "worker"
+	if in.Lead {
+		// A lead's approval names its stream first (coordinators.md, "Leads").
+		kind = "lead of the stream " + stream.Name + " (" + stream.Slug + ")"
+		forStream = ""
+	}
+	return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s %s on %s for %s%s, in %s on %s%s%s.\n"+
 		"Approve or deny it in the console (POST /v1/approvals/%s/approve or /deny); it expires at %s.\n\nOpening prompt:\n%s",
-		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describePermission(p, in), forStream+describeOptions(&opts), a.ID,
+		a.ID, p.Slug, in.Provider, kind, target.Name, issue, named, repository, branch, describePermission(p, in), forStream+describeOptions(&opts), a.ID,
 		time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), prompt)
 }
 
@@ -396,7 +402,13 @@ func (m *Module) approve(ctx context.Context, a store.Approval, by, note string)
 			return nil, a, err
 		}
 	} else {
-		launch = workerRequest(p, target, deref(a.RequestedByLaneID), req.LabLaunch)
+		lead := notLead
+		if req.Lead {
+			if lead, err = m.approvalLeadLevel(ctx, a); err != nil {
+				return nil, a, err
+			}
+		}
+		launch = launchRequest(p, target, deref(a.RequestedByLaneID), req.LabLaunch, lead)
 	}
 	launch.LaunchID, launch.ApprovalID = a.LaunchID, a.ID
 	prepared, err := m.term.Prepare(ctx, launch, store.OwnerActor(by))

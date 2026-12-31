@@ -80,6 +80,16 @@ type briefData struct {
 	// Streams are the project's streams, for the coordinator's Streams section, in their order (data-model.md,
 	// "Workstreams"); empty in a role's brief and in a project without streams.
 	Streams []briefStream
+	// Leads are the project's lead settings, set only when one of its streams has the lead on_demand (coordinators.md,
+	// "Leads").
+	Leads *briefLeads
+}
+
+// briefLeads are what the coordinator's brief says of on-demand leads: whether the owner allows them, how deep they go
+// and how many may run.
+type briefLeads struct {
+	Allowed                  bool
+	Depth, Max, MaxPerStream int
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -361,6 +371,12 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 	if roleID == "" {
 		if d.Streams, err = briefStreams(ctx, q, p); err != nil {
 			return briefData{}, err
+		}
+		for _, s := range d.Streams {
+			if s.Lead == protocol.StreamLeadOnDemand {
+				d.Leads = &briefLeads{Allowed: p.LeadsAllowed, Depth: p.LeadDepth, Max: p.MaxLeads, MaxPerStream: p.MaxLeadsPerStream}
+				break
+			}
 		}
 	}
 	switch p.Autonomy {

@@ -334,9 +334,11 @@ type DirectorySession struct {
 	Project  string `json:"project,omitempty"`
 	// Stream is the slug of the project's stream the session works for, absent for none.
 	Stream string `json:"stream,omitempty"`
-	Role   string `json:"role"`
-	Kind   string `json:"kind"`
-	State  string `json:"state"`
+	// Lead is 1 for an on-demand lead and 2 for a sub-lead of the stream, absent for any other session.
+	Lead  int    `json:"lead,omitempty"`
+	Role  string `json:"role"`
+	Kind  string `json:"kind"`
+	State string `json:"state"`
 	// StateReason says why the session is in its state, such as awaiting_input or awaiting_permission for
 	// waiting_for_input, which a coordinator tells apart before it answers with atc_answer.
 	StateReason string `json:"state_reason,omitempty"`

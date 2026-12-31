@@ -37,3 +37,19 @@ test('Make a stream posts the tracker project as the scope, named by it', () => 
   assert.equal(S.scopeText({ scope: { kind: 'label', ref: 'search' } }), 'label search');
   assert.equal(S.scopeText({ scope: { kind: 'none' } }), 'paths only');
 });
+
+test('a stream sends its lead only when it is on demand or changed, and refuses another', () => {
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'services/web/', lead: 'on_demand' }, null), { name: 'Web', paths: ['services/web/'], lead: 'on_demand' });
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'services/web/', lead: 'none' }, null), { name: 'Web', paths: ['services/web/'] });
+  const s = { name: 'Web', scope: { kind: 'none' }, paths: ['services/web/'], notes: null, max_workers: null, lead: 'none' };
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'services/web/', lead: 'on_demand' }, s), { lead: 'on_demand' });
+  assert.deepEqual(S.streamBody({ name: 'Web', scope_kind: 'none', paths: 'services/web/', lead: 'none' }, s), {});
+  assert.throws(() => S.streamBody({ name: 'Web', paths: 'a/', lead: 'standing' }, null), /lead/);
+});
+
+test('an on-demand stream says leads are off while the project does not allow them', () => {
+  const onDemand = { lead: 'on_demand' };
+  assert.match(S.leadNote({ leads_allowed: false }, onDemand), /Leads are off/);
+  assert.equal(S.leadNote({ leads_allowed: true }, onDemand), '');
+  assert.equal(S.leadNote({ leads_allowed: false }, { lead: 'none' }), '');
+});

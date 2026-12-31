@@ -329,10 +329,11 @@ func streamColumns(st *store.Store, add bool) []string {
 		}
 	}
 	// The session queries read sessions.stream_id, which launches write from slice W2.
+	// They read sessions.lead too, which launches write from slice W4 (migration 0054).
 	if add {
-		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT")
+		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT", "ALTER TABLE sessions ADD COLUMN lead SMALLINT NOT NULL DEFAULT 0")
 	} else {
-		out = append(out, "ALTER TABLE sessions DROP COLUMN stream_id")
+		out = append(out, "ALTER TABLE sessions DROP COLUMN stream_id", "ALTER TABLE sessions DROP COLUMN lead")
 	}
 	return out
 }
