@@ -599,3 +599,113 @@ func TestLedgerAggregateDoesNotDuplicateTestFailure(t *testing.T) {
 		t.Fatal(request.Title)
 	}
 }
+
+// One hang is one failure (CI10): a package that timed out with several tests running opens one issue, titled by the
+// test the panic lists first (the longest running), with every running test and its duration in the body. A test that
+// failed on its own keeps its own issue, and a failed build is still the package.
+func TestLedgerOneIssuePerHang(t *testing.T) {
+	type request struct{ Title, Body string }
+	issues := func(t *testing.T, f ledgerFixture) []request {
+		t.Helper()
+		var out []request
+		for _, line := range strings.Split(strings.TrimSpace(f.read(t, "writes.jsonl")), "\n") {
+			var r request
+			if err := json.Unmarshal([]byte(line), &r); err != nil {
+				t.Fatal(err)
+			}
+			out = append(out, r)
+		}
+		return out
+	}
+	t.Run("captured stream", func(t *testing.T) {
+		stream, err := os.ReadFile(filepath.Join("testdata", "parallel-timeout.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		f := newLedgerFixture(t, string(stream))
+		if err := f.run(t, false); err != nil {
+			t.Fatal(err)
+		}
+		got := issues(t, f)
+		if len(got) != 2 {
+			t.Fatalf("want one issue for the failed test and one for the hang, got %d: %+v", len(got), got)
+		}
+		titles := []string{got[0].Title, got[1].Title}
+		if titles[0] != "CI failure: TestFails in example.com/tr" || titles[1] != "CI failure: TestHangA in example.com/tr" {
+			t.Fatalf("wrong titles: %q", titles)
+		}
+		for _, want := range []string{"| Running when the package failed | `TestHangA` (1s)<br>`TestHangB` (1s) |", "| Test | `TestHangA` |"} {
+			if !strings.Contains(got[1].Body, want) {
+				t.Fatalf("hang body lacks %q:\n%s", want, got[1].Body)
+			}
+		}
+		if strings.Contains(got[0].Body, "Running when the package failed") {
+			t.Fatalf("a failed test's issue lists the hang:\n%s", got[0].Body)
+		}
+	})
+	// The first test the panic lists is the longest running, whatever the order of the stream's run lines.
+	t.Run("title is the longest running", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"Action":"run","Package":"example.com/tr","Test":"TestShort"}`,
+			`{"Action":"run","Package":"example.com/tr","Test":"TestLong"}`,
+			`{"Action":"output","Package":"example.com/tr","Test":"TestShort","Output":"\trunning tests:\n"}`,
+			`{"Action":"output","Package":"example.com/tr","Test":"TestShort","Output":"\t\tTestLong (9m59s)\n"}`,
+			`{"Action":"output","Package":"example.com/tr","Test":"TestShort","Output":"\t\tTestShort (2m3.5s)\n"}`,
+			`{"Action":"fail","Package":"example.com/tr"}`,
+		}, "\n")
+		f := newLedgerFixture(t, stream)
+		if err := f.run(t, false); err != nil {
+			t.Fatal(err)
+		}
+		got := issues(t, f)
+		if len(got) != 1 || got[0].Title != "CI failure: TestLong in example.com/tr" || !strings.Contains(got[0].Body, "`TestLong` (9m59s)<br>`TestShort` (2m3.5s)") {
+			t.Fatalf("wrong hang issue: %+v", got)
+		}
+	})
+	// Several tests running and no list to say which ran longest: the hang is "(timeout)", with all of them in the body.
+	t.Run("no list", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"Action":"run","Package":"example.com/tr","Test":"TestA"}`,
+			`{"Action":"run","Package":"example.com/tr","Test":"TestB"}`,
+			`{"Action":"fail","Package":"example.com/tr"}`,
+		}, "\n")
+		f := newLedgerFixture(t, stream)
+		if err := f.run(t, false); err != nil {
+			t.Fatal(err)
+		}
+		got := issues(t, f)
+		if len(got) != 1 || got[0].Title != "CI failure: (timeout) in example.com/tr" || !strings.Contains(got[0].Body, "`TestA`<br>`TestB`") {
+			t.Fatalf("wrong hang issue: %+v", got)
+		}
+		// The same hang the next night comments on the same issue.
+		f.put(t, "open.jsonl", `{"number":7,"title":"CI failure: (timeout) in example.com/tr"}`+"\n")
+		if err := f.run(t, false); err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(f.read(t, "calls"), "issues/7/comments") {
+			t.Fatalf("the repeated hang did not comment on its issue: %s", f.read(t, "calls"))
+		}
+	})
+	// A hostile name in the list is neither a title nor in a body; a failed build is still the package.
+	t.Run("hostile list and failed build", func(t *testing.T) {
+		stream := strings.Join([]string{
+			`{"Action":"run","Package":"example.com/tr","Test":"TestA"}`,
+			`{"Action":"output","Package":"example.com/tr","Test":"TestA","Output":"\trunning tests:\n"}`,
+			"{\"Action\":\"output\",\"Package\":\"example.com/tr\",\"Test\":\"TestA\",\"Output\":\"\\t\\tTestA (1s)\\n\"}",
+			`{"Action":"output","Package":"example.com/tr","Test":"TestA","Output":"\t\t@evil|x (1s)\n"}`,
+			`{"Action":"fail","Package":"example.com/tr"}`,
+			`{"Action":"fail","Package":"example.com/build"}`,
+		}, "\n")
+		f := newLedgerFixture(t, stream)
+		if err := f.run(t, false); err != nil {
+			t.Fatal(err)
+		}
+		got := issues(t, f)
+		if len(got) != 2 || got[0].Title != "CI failure: (package) in example.com/build" || got[1].Title != "CI failure: TestA in example.com/tr" {
+			t.Fatalf("wrong issues: %+v", got)
+		}
+		if row, _, _ := strings.Cut(strings.SplitN(got[1].Body, "Running when the package failed | ", 2)[1], "\n"); strings.Contains(row, "evil") {
+			t.Fatalf("a name outside the running tests reached the table: %s", row)
+		}
+	})
+}
