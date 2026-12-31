@@ -528,7 +528,9 @@ func (q *Queries) ListOpenMessages(ctx context.Context, laneID string) ([]Messag
 // "Kill switches": a coordinator, worker or role session of a paused project, and a coordinator or a standing role's
 // session while hands-off is on, roles.md, "Autonomy and kill switches"), and
 // while its project has already had ProjectMessageLimit messages in the last ProjectMessageWindow (messaging.md,
-// "Guards"): the messages past the limit wait, oldest first, until the window has room.
+// "Guards"): the messages past the limit wait, oldest first, until the window has room. The console's own notices
+// (from_kind system) are held by neither: they bypass message holds (messaging.md, "What the recipient sees"), so a
+// notice reaches a session of a saturated project, though it still counts toward the project's limit.
 func (q *Queries) DesiredMessages(ctx context.Context, machineID string) ([]Message, error) {
 	handsOff, err := q.HandsOff(ctx)
 	if err != nil {
@@ -560,7 +562,7 @@ WHERE s.machine_id = $1 AND s.state <> 'ended'
                       AND (coalesce(fp.paused, false) OR ($3::boolean AND (f.role = 'coordinator'
                         OR EXISTS (SELECT 1 FROM project_roles r WHERE r.project_id = f.project_id AND r.slug = f.role
                                      AND r.lifecycle = 'standing')))))
-    AND (c.cut_at IS NULL OR (m.created_at, m.id) < (c.cut_at, c.cut_id))))
+    AND (m.from_kind = 'system' OR c.cut_at IS NULL OR (m.created_at, m.id) < (c.cut_at, c.cut_id))))
 ORDER BY m.created_at, m.id LIMIT $2`,
 		machineID, DesiredMessageLimit, handsOff, now-ProjectMessageWindow.Milliseconds(), ProjectMessageLimit)
 }

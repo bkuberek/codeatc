@@ -11,6 +11,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon"
 	"github.com/bkuberek/codeatc/internal/daemon/fakeconsole"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/protocol/link"
 )
 
 func eventually(t *testing.T, what string, condition func() bool) {
@@ -197,10 +198,11 @@ func TestEventsQueueWhileTheConsoleIsAwayAndReplayInOrder(t *testing.T) {
 	r.console.SetDown(true)
 	var queued []protocol.Event
 	for range 6 {
+		tried := r.console.Calls(fakeconsole.RouteEvents)
 		queued = append(queued, emitStopped(t, host, 3)...)
-		time.Sleep(20 * time.Millisecond)
+		// atcd tries to send them, and the console is away.
+		eventually(t, "an upload while the console is away", func() bool { return r.console.Calls(fakeconsole.RouteEvents) > tried })
 	}
-	time.Sleep(200 * time.Millisecond)
 	if got := r.console.HighWater(); got != 2 {
 		t.Fatalf("the console stored events while it was away: high-water mark %d", got)
 	}
@@ -213,26 +215,40 @@ func TestEventsQueueWhileTheConsoleIsAwayAndReplayInOrder(t *testing.T) {
 	}
 }
 
+// backoffStep returns the bounds of the nth wait of the backoff (counted from 1), as atcd scales it: one second
+// doubling to the 60-second cap, each within the jitter.
+func backoffStep(n int) (low, high time.Duration) {
+	step := link.BackoffBase
+	for range n - 1 {
+		step = min(2*step, link.BackoffMax)
+	}
+	timing := daemon.Timing{Scale: scale}
+	// A microsecond either side absorbs the rounding of the two multiplications.
+	return timing.D(time.Duration(float64(step)*(1-link.BackoffJitter))) - time.Microsecond,
+		timing.D(time.Duration(float64(step)*(1+link.BackoffJitter))) + time.Microsecond
+}
+
 func TestAbsentConsoleIsRetriedWithGrowingBackoff(t *testing.T) {
 	r := newRig(t)
+	clock := newFakeClock()
 	r.console.SetDown(true)
-	r.start()
-	time.Sleep(1500 * time.Millisecond)
-	times := r.console.CallTimes(fakeconsole.RouteSessions)
-	if len(times) < 4 {
-		t.Fatalf("atcd tried %d times in 1.5 s, it should keep trying", len(times))
+	r.start(func(c *daemon.Config) { c.Timing = c.Timing.WithTimer(clock.timer) })
+	// Nine failures take the backoff past its cap: each attempt waits the next step, and tries once when it ends.
+	const failures = 9
+	for attempt := 1; attempt <= failures; attempt++ {
+		wait := clock.timerMade(t, attempt)
+		if calls := r.console.Calls(fakeconsole.RouteSessions); calls != attempt {
+			t.Fatalf("atcd tried %d times before its wait number %d", calls, attempt)
+		}
+		if low, high := backoffStep(attempt); wait < low || wait > high {
+			t.Fatalf("wait %d is %v, want %v to %v", attempt, wait, low, high)
+		}
+		clock.Advance(wait)
 	}
-	if len(times) > 14 {
-		t.Fatalf("atcd tried %d times in 1.5 s: the backoff is not growing", len(times))
-	}
-	var gaps []time.Duration
-	for i := 1; i < len(times); i++ {
-		gaps = append(gaps, times[i].Sub(times[i-1]))
-	}
-	if gaps[len(gaps)-1] < 3*gaps[0] {
-		t.Fatalf("the waits did not grow: %v", gaps)
-	}
+	// The tenth attempt fails as well; the console is back for the eleventh.
+	last := clock.timerMade(t, failures+1)
 	r.console.SetDown(false)
+	clock.Advance(last)
 	eventually(t, "a session once the console is back", func() bool { return len(r.console.Sessions()) == 1 })
 }
 
@@ -452,9 +468,12 @@ func TestEventsThatTheConsoleWouldRejectAreRefusedAtTheSource(t *testing.T) {
 			t.Errorf("%s was journaled", name)
 		}
 	}
-	time.Sleep(100 * time.Millisecond)
-	if n := len(r.console.Events()); n != 0 {
-		t.Fatalf("the console stored %d events though every emit was refused", n)
+	// A valid event after them: the journal keeps its order, so anything refused that was journaled anyway would
+	// reach the console before it.
+	valid := emitStopped(t, host, 1)
+	eventually(t, "the valid event stored", func() bool { return r.console.HighWater() == valid[0].Seq })
+	if stored := r.console.Events(); len(stored) != 1 || stored[0].ID != valid[0].ID {
+		t.Fatalf("the console stored %s though every emit before the valid one was refused", mustJSON(stored))
 	}
 }
 

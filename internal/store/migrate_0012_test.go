@@ -12,6 +12,20 @@ import (
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
+// openMigratedTo is a fresh store holding the embedded migrations up to and including version n, after checking
+// that version n has the name the test expects.
+func openMigratedTo(t *testing.T, n int, name string, opts ...store.Option) *store.Store {
+	t.Helper()
+	migs, err := store.EmbeddedMigrations()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(migs) < n || migs[n-1].Name() != name {
+		t.Fatalf("migration %d is not %s: %d migrations", n, name, len(migs))
+	}
+	return storetest.OpenAt(t, n+1, opts...)
+}
+
 // migrateTo applies the embedded migrations up to and including version n, after checking that version n has the
 // name the test expects.
 func migrateTo(t *testing.T, s *store.Store, n int, name string) {
@@ -43,9 +57,8 @@ func connect(t *testing.T, url string) *pgx.Conn {
 // meet, and seeds each counter with its highest number (data-model.md, "Migrations").
 func TestMigrate0012GivesEverySessionAHandle(t *testing.T) {
 	storetest.RequirePostgres(t, "it checks Postgres migration 0012 on data")
-	s := storetest.OpenUnmigrated(t)
+	s := openMigratedTo(t, 11, "settings_access")
 	ctx := context.Background()
-	migrateTo(t, s, 11, "settings_access")
 	url := s.DatabaseURL()
 	long := strings.Repeat("platform-", 6) + "xx" // 56 characters; with "one" and "two", cut alike for a worker's handle
 	rawExec(t, url, `INSERT INTO machines (id, name, created_at, updated_at) VALUES

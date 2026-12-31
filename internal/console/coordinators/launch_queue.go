@@ -22,6 +22,14 @@ type queueRequest struct {
 	Launch terminal.LaunchRequest `json:"launch"`
 	Input  json.RawMessage        `json:"input"`
 	TTL    string                 `json:"ttl"`
+	// ServedLaneID is the role launch's resolved for_lane: the launch request never serializes it, so the entry and
+	// the approval keep it here and prepareQueued sets it back (roles.md, atc_launch {role}).
+	ServedLaneID string `json:"served_lane_id,omitempty"`
+}
+
+// newQueueRequest is the stored form of a launch the queue or an approval holds.
+func newQueueRequest(launch terminal.LaunchRequest, input json.RawMessage, ttl string) queueRequest {
+	return queueRequest{Launch: launch, Input: input, TTL: ttl, ServedLaneID: launch.ServedLaneID}
 }
 
 func queueableBlock(code string) bool {
@@ -63,7 +71,7 @@ func (m *Module) browserQueueLaunch(ctx context.Context, req terminal.LaunchRequ
 	} else if !errors.Is(err, store.ErrNotFound) {
 		return protocol.LabLaunchReply{}, err
 	}
-	return m.submitQueue(ctx, queueRequest{Launch: req, Input: raw, TTL: req.TTL}, by, nil, "", "")
+	return m.submitQueue(ctx, newQueueRequest(req, raw, req.TTL), by, nil, "", "")
 }
 
 func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
@@ -150,7 +158,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner
 	}
-	queued := queueRequest{Launch: req, Input: raw, TTL: in.TTL}
+	queued := newQueueRequest(req, raw, in.TTL)
 	// Validate the full launch before a limit can cause it to be queued or approved.
 	if _, _, _, err := m.prepareQueued(ctx, queued, by); err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -188,6 +196,7 @@ func (m *Module) repeatQueued(ctx context.Context, launchID string, input json.R
 // prepareQueued validates permanent conditions before checking any temporary limit.
 func (m *Module) prepareQueued(ctx context.Context, req queueRequest, by store.Actor) (store.LaunchRequest, store.Project, store.Machine, error) {
 	launch := req.Launch
+	launch.ServedLaneID = cmpOr(launch.ServedLaneID, req.ServedLaneID)
 	if launch.ExpiresInMs < 0 || launch.ExpiresInMs > store.MaxLaunchTTL.Milliseconds() {
 		return store.LaunchRequest{}, store.Project{}, store.Machine{}, protocol.Invalid("expires_in_ms is positive and at most 24h")
 	}
@@ -248,9 +257,6 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 			return nil, protocol.Blocked(blocks, false, "%s", b.Message)
 		}
 	}
-	if by.Kind != store.ActorSession {
-		return blocks, nil
-	}
 	var role *store.Role
 	if req.Role != "" && req.Role != protocol.RoleWorker {
 		r, err := m.roleForLaunch(ctx, p, req.Role, req.CoordinatorLaneID != "")
@@ -258,6 +264,21 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 			return nil, err
 		}
 		role = &r
+	}
+	if by.Kind != store.ActorSession {
+		// The owner is bound by no project limit, but by the role's max_sessions (roles.md, "Limits"): a block that
+		// queues, not a refusal CreateLaunch would make in the transaction.
+		if role != nil {
+			live, err := m.liveRoleSessions(ctx, q, p, *role)
+			if err != nil {
+				return nil, err
+			}
+			if live >= role.MaxSessions {
+				blocks = append(blocks, protocol.LaunchBlock{Code: protocol.CodeLimitReached,
+					Message: fmt.Sprintf("%s: the role %s has %d live sessions, its max_sessions; stop a finished one or wait", p.Slug, role.Slug, live)})
+			}
+		}
+		return blocks, nil
 	}
 	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider); err != nil {
 		var refusal *protocol.Error
@@ -290,7 +311,11 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 	if approval != nil {
 		approvalID = approval.ID
 	}
+	// An approval past its expiry is settled expired by DecideApproval; the settlement commits and the error is
+	// returned after the transaction, so the approval does not stay pending.
+	var closed error
 	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+		closed = nil
 		// Resolve again under the events lock so a settings or policy change cannot slip between checks and storage.
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
@@ -312,6 +337,10 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + ttl.Milliseconds(), LastReasons: reasons}
 			if approval != nil {
 				_, _, err = tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decider, Note: note, Queue: &queued})
+				if errors.Is(err, store.ErrApprovalExpired) {
+					closed = err
+					return nil
+				}
 			} else {
 				_, err = tx.QueueLaunch(ctx, queued)
 			}
@@ -324,6 +353,10 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 		}
 		if approval != nil {
 			_, s, err := tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decider, Note: note, Launch: prepared})
+			if errors.Is(err, store.ErrApprovalExpired) {
+				closed = err
+				return nil
+			}
 			if s != nil {
 				session = *s
 			}
@@ -339,6 +372,9 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 	}
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
+	}
+	if closed != nil {
+		return protocol.LabLaunchReply{}, closed
 	}
 	m.hub.Poke()
 	if entry != nil {
@@ -425,7 +461,9 @@ func (m *Module) runLaunchQueue(ctx context.Context) {
 			hold, err = m.retryQueued(ctx, entry)
 			if err == nil {
 				heldMachines[machine] = heldMachines[machine] || hold.machine
-				heldProjects[entry.ProjectID] = heldProjects[entry.ProjectID] || hold.project
+				// Only a coordinator's entry sets a project hold: the owner is bound by no project limit, so its role-full block
+				// must not hold the coordinators' younger entries (launch_queue_ownerhold_test.go).
+				heldProjects[entry.ProjectID] = heldProjects[entry.ProjectID] || hold.project && entry.RequestedByKind == store.ActorSession
 			}
 		}
 		if err != nil && ctx.Err() == nil {

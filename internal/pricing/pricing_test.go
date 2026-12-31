@@ -47,10 +47,15 @@ func TestCost(t *testing.T) {
 	if !ok || math.Abs(got-(2*1.75+14+4*0.175)) > 1e-9 {
 		t.Errorf("gpt-5.3-codex = %v, %v (cache writes are free)", got, ok)
 	}
+	// gpt-6.1-sol, the Codex model of the runs proposal 0011 measured: 2 + 10 + 4 * 0.1 for 1M input, 1M output and 4M cached.
+	got, ok = table.Cost("codex", "gpt-6.1-sol", Tokens{Input: 1e6, Output: 1e6, CacheRead: 4e6})
+	if !ok || math.Abs(got-12.4) > 1e-9 {
+		t.Errorf("gpt-6.1-sol = %v, %v", got, ok)
+	}
 }
 
 func TestAnUnknownModelHasNoEstimate(t *testing.T) {
-	for _, model := range []string{"", "haiku", "gpt-6.2-astra", "claude-opus-9"} {
+	for _, model := range []string{"", "haiku", "gpt-9-nova", "claude-opus-9"} {
 		if got, ok := Default().Cost("claude", model, Tokens{Input: 1000}); ok || got != 0 {
 			t.Errorf("model %q = %v, %v; want no estimate", model, got, ok)
 		}
