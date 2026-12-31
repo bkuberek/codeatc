@@ -526,3 +526,75 @@ func TestRollupUsageDaily(t *testing.T) {
 		t.Fatalf("Dec 1 after the late minute = %+v", rows)
 	}
 }
+
+// X84 review: a reading exactly a minute after a row is a new row, and a reading between two rows a minute apart
+// is dropped (it is within a minute of both).
+func TestProviderWindowBoundaryAndBetweenRows(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	at := f.ms()
+	resets := at + 2*3600*1000
+	record := func(offset int64, pct float64) bool {
+		t.Helper()
+		ok, err := f.RecordProviderWindow(f.ctx, store.ProviderWindow{Provider: "claude", WindowName: "five_hour",
+			ObservedAt: at + offset, MachineID: alpha.ID, UsedPct: pct, ResetsAt: &resets, Source: "statusline"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ok
+	}
+	if !record(0, 10) || !record(60000, 20) {
+		t.Fatal("a reading exactly a minute after a row was not stored as a new row")
+	}
+	if record(30000, 15) {
+		t.Fatal("a reading between two rows a minute apart was stored")
+	}
+	series, err := f.ListProviderWindows(f.ctx, store.ProviderClaude, "five_hour", 0, 100)
+	if err != nil || len(series) != 2 {
+		t.Fatalf("series = %+v, %v; want the two rows a minute apart", series, err)
+	}
+}
+
+// X84 review: after MergeSubscriptions one key can hold two rows less than a minute apart; a newer reading moves
+// only the newest of them, and is stored instead of colliding on the primary key.
+func TestProviderWindowAfterMergeMovesOnlyTheNewestRow(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	a, err := f.CreateSubscription(f.ctx, "claude", "Account A")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := f.CreateSubscription(f.ctx, "claude", "Account B")
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := f.ms()
+	resets := at + 2*3600*1000
+	record := func(offset int64, pct float64, sub string) {
+		t.Helper()
+		ok, err := f.RecordProviderWindow(f.ctx, store.ProviderWindow{Provider: "claude", WindowName: "five_hour",
+			ObservedAt: at + offset, MachineID: alpha.ID, UsedPct: pct, ResetsAt: &resets, Source: "statusline", SubscriptionID: &sub})
+		if err != nil || !ok {
+			t.Fatalf("reading of %v percent at offset %d: stored = %v, %v", pct, offset, ok, err)
+		}
+	}
+	record(0, 10, a.ID)
+	record(20000, 20, b.ID)
+	if err := f.MergeSubscriptions(f.ctx, a.ID, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	record(50000, 100, b.ID)
+	rows, err := f.ListSubscriptionWindows(f.ctx, "claude", "five_hour", b.ID, 0, at+3600*1000, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[int64]float64{}
+	for _, r := range rows {
+		if r.WindowName == "five_hour" {
+			got[r.ObservedAt-at] = r.UsedPct
+		}
+	}
+	if len(got) != 2 || got[0] != 10 || got[50000] != 100 {
+		t.Fatalf("rows by offset = %v; want 10%% at 0 and 100%% at +50000", got)
+	}
+}

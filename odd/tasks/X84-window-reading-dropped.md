@@ -26,3 +26,12 @@ Branch `fix/x84-window-reading`. Specs: data-model.md ("Usage snapshots"), worke
 ## Not done
 
 The Q3 hunt's daemon-side test (two reports under a minute apart in observed time) is not added: it asserts `atcd` behaviour this fix keeps on purpose.
+
+## Review fix
+
+A review found that the `UPDATE` moved every row of the key in the minute before the reading. `MergeSubscriptions` relabels `provider_windows` rows without spacing them, so a merged key can hold two rows less than a minute apart; a newer reading within a minute of both moved both onto one primary key, and the event was refused with `ErrConflict` (the X84 symptom again).
+
+The `UPDATE` now moves only the row with the newest `observed_at` of the key in the minute before the reading. The older close row stays, as the merge left it.
+
+- `TestProviderWindowAfterMergeMovesOnlyTheNewestRow` (SQLite and Postgres) merges two keys with rows 20 s apart and records a reading 50 s after the first; it failed with a UNIQUE/23505 conflict before the fix.
+- `TestProviderWindowBoundaryAndBetweenRows` covers a reading exactly 60 s after a row (a new row) and a reading between two rows a minute apart (dropped).

@@ -160,14 +160,18 @@ func (q *Queries) RecordProviderWindow(ctx context.Context, w ProviderWindow) (b
 	}
 	args := []any{w.Provider, w.WindowName, w.ObservedAt, w.MachineID, w.UsedPct, w.ResetsAt, w.WindowMinutes, w.PlanType,
 		w.Source, providerWindowMinGap.Milliseconds(), w.SubscriptionID}
-	// The older neighbour, if no row of the key is as new or newer within the minute, and no row of another
-	// subscription already holds the primary key the reading would take.
+	// The newest row of the key in the minute before the reading (only one: after a subscription merge a key can
+	// hold two rows less than a minute apart, and moving both would collide), if no row of the key is as new or
+	// newer within the minute, and no row of another subscription already holds the primary key the reading would take.
 	tag, err := q.exec(ctx, `
 UPDATE provider_windows SET observed_at = $3::bigint, used_pct = $5::numeric, resets_at = $6::bigint,
   window_minutes = $7::int, plan_type = $8::text, source = $9::text
 WHERE provider = $1::text AND window_name = $2::text AND machine_id = $4::text
   AND subscription_id IS NOT DISTINCT FROM $11::text
-  AND observed_at > $3::bigint - $10::bigint AND observed_at < $3::bigint
+  AND observed_at = (SELECT max(o.observed_at) FROM provider_windows o
+    WHERE o.provider = $1::text AND o.window_name = $2::text AND o.machine_id = $4::text
+      AND o.subscription_id IS NOT DISTINCT FROM $11::text
+      AND o.observed_at > $3::bigint - $10::bigint AND o.observed_at < $3::bigint)
   AND NOT EXISTS (
     SELECT 1 FROM provider_windows n
     WHERE n.provider = $1::text AND n.window_name = $2::text AND n.machine_id = $4::text
