@@ -19,6 +19,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -160,16 +161,29 @@ func SameDirectory(a, b string) bool {
 
 // Placeholder says whether the directory at path holds nothing but other checkouts of the registry nested below it,
 // and the directories that lead to them: a clone can go there, around them. An empty directory is one. nested is
-// every checkout path of the registry on this machine.
+// every checkout path of the registry on this machine. A directory on the way to a nested checkout holds nothing
+// else either, at any depth: a file beside the way would end up inside the new work tree.
 func Placeholder(path string, nested []string) (bool, error) {
-	entries, err := os.ReadDir(path)
+	return holdsOnlyWays(filepath.Clean(path), nestedBelow(path, nested))
+}
+
+// holdsOnlyWays says whether dir holds nothing but the checkouts of below and the directories that lead to them,
+// whose own contents it checks the same way. A nested checkout's contents are its own.
+func holdsOnlyWays(dir string, below []string) (bool, error) {
+	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return false, err
 	}
-	below := nestedBelow(path, nested)
 	for _, e := range entries {
-		if !e.IsDir() || !leadsTo(filepath.Join(path, e.Name()), below) {
+		sub := filepath.Join(dir, e.Name())
+		if !e.IsDir() || !leadsTo(sub, below) {
 			return false, nil
+		}
+		if slices.Contains(below, sub) {
+			continue
+		}
+		if ok, err := holdsOnlyWays(sub, below); err != nil || !ok {
+			return false, err
 		}
 	}
 	return true, nil

@@ -53,6 +53,9 @@ type entry struct {
 	// CleanupPending says a stop signaled the launch and its child cleanup has not succeeded yet: upkeep holds the
 	// exit report and the worktree until a retry succeeds (terminal.md, "Stop").
 	CleanupPending bool `json:"cleanup_pending,omitempty"`
+	// FailedAtStart says the start watch journaled the launch's end as session.launch_failed with exited_at_start: a
+	// stop that comes after it writes no second account of that end (terminal.md, "Exit reports").
+	FailedAtStart bool `json:"failed_at_start,omitempty"`
 	// DeadAt is when atcd saw the pane dead, in epoch milliseconds.
 	DeadAt int64 `json:"dead_at,omitempty"`
 	// Checkout, WorktreePath and Branch say where the worktree came from. Worktree is "present" until a cleanup
@@ -235,11 +238,26 @@ func (l *ledger) retire(laneID, launchID string, change func(*entry)) (bool, err
 	return true, l.save()
 }
 
-// forget drops an entry that has nothing left to do.
-func (l *ledger) forget(laneID string) error {
+// closeIf marks the lane's entry closed only while it is the entry of the launch: a relaunch of the lane replaces
+// the entry (put), and an upkeep pass or a stop that read the earlier launch's entry must not end the relaunch's. It
+// reports whether it changed the entry.
+func (l *ledger) closeIf(laneID, launchID string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if _, ok := l.entries[laneID]; !ok {
+	e, ok := l.entries[laneID]
+	if !ok || e.LaunchID != launchID {
+		return false, nil
+	}
+	e.State = stateClosed
+	return true, l.save()
+}
+
+// forget drops the lane's entry, which has nothing left to do, while it is the entry of the launch: a relaunch's entry
+// that replaced it meanwhile stays.
+func (l *ledger) forget(laneID, launchID string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e, ok := l.entries[laneID]; !ok || e.LaunchID != launchID {
 		return nil
 	}
 	delete(l.entries, laneID)

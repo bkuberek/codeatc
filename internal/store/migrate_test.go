@@ -65,6 +65,7 @@ var wantTables = []string{
 	"usage_slot",
 	"usage_slot_cutover",
 	"usage_subscription_daily",
+	"workstreams",
 }
 
 func tableNames(t *testing.T, s *store.Store) []string {

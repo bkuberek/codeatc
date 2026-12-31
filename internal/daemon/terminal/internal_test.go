@@ -275,7 +275,7 @@ func TestALedgerThatCannotBeReadIsMovedAsideAndLabdStartsEmpty(t *testing.T) {
 		t.Errorf("the unreadable file was not moved aside: %v", err)
 	}
 
-	if err := l.put(entry{LaneID: "L1", State: stateLive, Worktree: worktreePresent}); err != nil {
+	if err := l.put(entry{LaneID: "L1", LaunchID: "A1", State: stateLive, Worktree: worktreePresent}); err != nil {
 		t.Fatal(err)
 	}
 	info, err := os.Stat(path)
@@ -289,7 +289,19 @@ func TestALedgerThatCannotBeReadIsMovedAsideAndLabdStartsEmpty(t *testing.T) {
 	if e, ok := again.get("L1"); !ok || e.State != stateLive || e.Worktree != worktreePresent {
 		t.Errorf("entry = %+v", e)
 	}
-	if err := again.forget("L1"); err != nil || again.active() {
+	if ok, err := again.closeIf("L1", "B1"); ok || err != nil {
+		t.Errorf("closeIf of another launch: %v, %v", ok, err)
+	}
+	if err := again.forget("L1", "B1"); err != nil || !again.active() {
+		t.Errorf("forget of another launch dropped the entry: %v", err)
+	}
+	if e, _ := again.get("L1"); e.State != stateLive {
+		t.Errorf("another launch's close changed the entry: %+v", e)
+	}
+	if ok, err := again.closeIf("L1", "A1"); !ok || err != nil {
+		t.Errorf("closeIf of the launch: %v, %v", ok, err)
+	}
+	if err := again.forget("L1", "A1"); err != nil || again.active() {
 		t.Errorf("forget: %v, active %v", err, again.active())
 	}
 }
