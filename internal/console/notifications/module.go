@@ -358,27 +358,29 @@ func (m *Module) device(w http.ResponseWriter, r *http.Request, owner console.Ow
 	if err != nil {
 		return err
 	}
-	id := m.st.NewID()
 	primary := len(ds) == 0
-	for _, d := range ds {
-		if d.Provider == "webpush" {
-			c, err := m.decrypt(d)
+	d := store.NotificationDestination{ID: m.st.NewID(), Provider: "webpush", Primary: primary, Fanout: !primary, Link: m.base != ""}
+	for _, existing := range ds {
+		if existing.Provider == "webpush" {
+			c, err := m.decrypt(existing)
 			if err != nil {
 				return err
 			}
 			if c.Subscription != nil && c.Subscription.Endpoint == in.Subscription.Endpoint {
-				id = d.ID
-				primary = d.Primary
+				d = existing
+				break
 			}
 		}
 	}
 	c := credentials{Subscription: &in.Subscription}
 	raw, _ := json.Marshal(c)
-	secret, err := m.v.seal(id, "webpush", raw)
+	secret, err := m.v.seal(d.ID, "webpush", raw)
 	if err != nil {
 		return err
 	}
-	d := store.NotificationDestination{ID: id, Provider: "webpush", Label: preview(in.Label), Enabled: true, Primary: primary, Fanout: !primary, Link: m.base != "", Secret: secret}
+	d.Label = preview(in.Label)
+	d.Enabled = true
+	d.Secret = secret
 	if err = m.st.SaveNotificationDestination(r.Context(), d, true, store.OwnerActor(owner.Login)); err != nil {
 		return err
 	}

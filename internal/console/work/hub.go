@@ -24,6 +24,11 @@ type View struct {
 	Tracker           ViewTracker              `json:"tracker"`
 	// Reading says a read is under way and no snapshot came yet.
 	Reading bool `json:"reading"`
+	// Streams are the project.s streams in order, StreamProposals the tracker projects no stream claims (Make a
+	// stream), and StreamsFromTracker the project.s setting (work.md, "Streams").
+	Streams            []ViewStream     `json:"streams"`
+	StreamProposals    []StreamProposal `json:"stream_proposals"`
+	StreamsFromTracker string           `json:"streams_from_tracker"`
 }
 
 // ViewError is the last failed read.
@@ -74,6 +79,7 @@ type hub struct {
 	last      []byte
 	retry     *time.Timer
 	statusNow string
+	streams   streamSet
 }
 
 // acquire returns the project's hub with a viewer counted on it, made when there is none.
@@ -244,6 +250,7 @@ func (h *hub) run(rel *relay, t target) {
 			h.m.summaries.record(context.Background(), h.projectID, t.machine.ID, &f, nil)
 			h.broadcast()
 			h.updateBranches(context.Background())
+			h.createStreams(context.Background())
 		case protocol.ErrorFrame:
 			if f.ReqID != "" {
 				h.answer(f.ReqID, f)
@@ -403,6 +410,10 @@ func (h *hub) read(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	streams, err := h.loadStreams(ctx)
+	if err != nil {
+		return err
+	}
 	names := make(map[string]string, len(machines))
 	status := ""
 	h.mu.Lock()
@@ -412,6 +423,7 @@ func (h *hub) read(ctx context.Context) error {
 			status = machineStatus(machine)
 		}
 	}
+	h.streams = streams
 	h.sessions, h.requests, h.names, h.statusNow = sessions, requests, names, status
 	h.mu.Unlock()
 	h.updateBranches(ctx)
@@ -444,6 +456,7 @@ func (h *hub) view() View {
 	}
 	v.Items, v.SessionsFree = join(items, h.sessions, h.names)
 	attachRequests(v.Items, h.requests)
+	v.StreamProposals, v.Streams, v.StreamsFromTracker = h.streams.assign(v.Items), h.streams.views(), h.streams.fromTracker
 	return v
 }
 
