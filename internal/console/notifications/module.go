@@ -536,8 +536,8 @@ func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Ow
 	if err := m.v.addVersion(); err != nil {
 		return err
 	}
-	err := m.st.InTx(r.Context(), func(tx *store.Tx) error {
-		ds, err := tx.NotificationDestinations(r.Context())
+	err := m.st.InTx(r.Context(), func(ctx context.Context, tx *store.Tx) error {
+		ds, err := tx.NotificationDestinations(ctx)
 		if err != nil {
 			return err
 		}
@@ -550,11 +550,11 @@ func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Ow
 			if err != nil {
 				return err
 			}
-			if err = tx.ReplaceNotificationCiphertext(r.Context(), "notification_destinations", d.ID, secret); err != nil {
+			if err = tx.ReplaceNotificationCiphertext(ctx, "notification_destinations", d.ID, secret); err != nil {
 				return err
 			}
 		}
-		prepared, err := tx.PreparedNotificationJobs(r.Context())
+		prepared, err := tx.PreparedNotificationJobs(ctx)
 		if err != nil {
 			return err
 		}
@@ -571,13 +571,13 @@ func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Ow
 			if err != nil {
 				return err
 			}
-			if err = tx.ReplaceNotificationPayload(r.Context(), j.ID, secret); err != nil {
+			if err = tx.ReplaceNotificationPayload(ctx, j.ID, secret); err != nil {
 				return err
 			}
 		}
-		secret, err := tx.NotificationSecret(r.Context(), "vapid")
+		secret, err := tx.NotificationSecret(ctx, "vapid")
 		if errors.Is(err, store.ErrNotFound) {
-			_, err = tx.AppendEvent(r.Context(), store.NewEvent{Type: "notification.key_rotated", Actor: store.OwnerActor(owner.Login), Subject: store.Subject{Kind: store.SubjectConsole, ID: store.ConsoleSubjectID}})
+			_, err = tx.AppendEvent(ctx, store.NewEvent{Type: "notification.key_rotated", Actor: store.OwnerActor(owner.Login), Subject: store.Subject{Kind: store.SubjectConsole, ID: store.ConsoleSubjectID}})
 			return err
 		}
 		if err != nil {
@@ -591,10 +591,10 @@ func (m *Module) rotate(w http.ResponseWriter, r *http.Request, owner console.Ow
 		if err != nil {
 			return err
 		}
-		if err := tx.SaveNotificationSecret(r.Context(), "vapid", secret); err != nil {
+		if err := tx.SaveNotificationSecret(ctx, "vapid", secret); err != nil {
 			return err
 		}
-		_, err = tx.AppendEvent(r.Context(), store.NewEvent{Type: "notification.key_rotated", Actor: store.OwnerActor(owner.Login), Subject: store.Subject{Kind: store.SubjectConsole, ID: store.ConsoleSubjectID}})
+		_, err = tx.AppendEvent(ctx, store.NewEvent{Type: "notification.key_rotated", Actor: store.OwnerActor(owner.Login), Subject: store.Subject{Kind: store.SubjectConsole, ID: store.ConsoleSubjectID}})
 		return err
 	})
 	if err != nil {

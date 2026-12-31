@@ -16,11 +16,12 @@ import (
 	"testing"
 	"time"
 
-	daemonwork "github.com/bkuberek/codeatc/internal/daemon/work"
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	daemonwork "github.com/bkuberek/codeatc/internal/daemon/work"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestReviewDroppedOpenIssuesNotice(t *testing.T) {

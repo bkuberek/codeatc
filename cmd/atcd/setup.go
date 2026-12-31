@@ -30,6 +30,9 @@ var serviceEnvKeys = []string{
 // selfPath is the path atcd was started as, which its unit runs. Tests replace it.
 var selfPath = func() (string, error) { return setup.Executable(os.Args[0]) }
 
+// newHost is the machine setup and teardown install on. Tests replace it to choose the service manager.
+var newHost = setup.NewHost
+
 // setupMachine is `atcd setup [--name NAME] [<join-string>]` (deployment.md, "atcd setup"): it joins the console when
 // this machine has not, writes the service env file, and installs and starts atcd's service.
 func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) int {
@@ -52,6 +55,10 @@ func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) 
 	}
 	if *name != "" && !protocol.ValidMachineName(*name) {
 		_, _ = fmt.Fprintf(stderr, "atcd: setup: --name %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens\n", *name)
+		return setup.ExitUsage
+	}
+	if protocol.ReservedMachineName(*name) {
+		_, _ = fmt.Fprintf(stderr, "atcd: setup: --name %q: %s\n", *name, protocol.ReservedMachineNameMessage)
 		return setup.ExitUsage
 	}
 	if joinString != "" {
@@ -77,7 +84,7 @@ func setupMachine(ctx context.Context, args []string, stdout, stderr io.Writer) 
 // installMachine runs the steps of `atcd setup`. Every check that can refuse comes before the join, which spends
 // the join token.
 func installMachine(ctx context.Context, name, joinString string, stdout io.Writer) error {
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		return err
 	}
@@ -191,7 +198,7 @@ func teardownMachine(ctx context.Context, args []string, stdout, stderr io.Write
 	if status := migrate(stderr); status != daemon.ExitOK {
 		return status
 	}
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "atcd: teardown: %v\n", err)
 		return setup.Code(err)

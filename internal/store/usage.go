@@ -1,9 +1,11 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -185,29 +187,109 @@ SELECT `+providerWindowCols+` FROM (
 // reading of the machine's effective current subscription, whichever machine reported
 // it: a window is the account's, so a machine that reports none of its own still has
 // its account's. MachineID is the machine the reading applies to. A machine with no
-// effective subscription has only its own unattributed readings. Historical readings
+// effective subscription has only its own unattributed readings. Of readings observed
+// at the same instant, the one of the lowest machine ID counts. Historical readings
 // stay available through LatestProviderWindows.
+//
+// It never ranks the window history (data-model.md, provider_windows): one query lists
+// the reading groups, the accounts machines are on and each machine on none, and one
+// query per group seeks that group's window names and newest readings by index.
 func (q *Queries) CurrentProviderWindows(ctx context.Context) ([]ProviderWindow, error) {
-	return queryAll[ProviderWindow](ctx, q.db, `
-WITH latest AS (
-  SELECT pw.*, row_number() OVER (
-    PARTITION BY pw.provider, pw.window_name, pw.subscription_id, CASE WHEN pw.subscription_id IS NULL THEN pw.machine_id END
-    ORDER BY pw.observed_at DESC, pw.machine_id) AS rn
-  FROM provider_windows pw
-), effective AS (
+	groups, err := queryAll[windowGroup](ctx, q.db, `
+WITH effective AS (
   SELECT machine_id, provider, coalesce(override_id, detected_id) AS subscription_id FROM machine_subscriptions
 )
-SELECT `+providerWindowCols+` FROM (
-SELECT l.provider, l.window_name, l.observed_at, e.machine_id, l.used_pct, l.resets_at, l.window_minutes, l.plan_type,
-  l.source, l.subscription_id
-FROM latest l JOIN effective e ON e.provider = l.provider AND e.subscription_id = l.subscription_id
-WHERE l.rn = 1
+SELECT machine_id, provider, subscription_id FROM effective WHERE subscription_id IS NOT NULL
 UNION ALL
-SELECT l.provider, l.window_name, l.observed_at, l.machine_id, l.used_pct, l.resets_at, l.window_minutes, l.plan_type,
-  l.source, l.subscription_id
-FROM latest l LEFT JOIN effective e ON e.machine_id = l.machine_id AND e.provider = l.provider
-WHERE l.rn = 1 AND l.subscription_id IS NULL AND e.subscription_id IS NULL
-) x ORDER BY provider, window_name, machine_id`)
+SELECT m.id, p.provider, NULL FROM machines m CROSS JOIN (SELECT 'claude' AS provider UNION ALL SELECT 'codex') p
+WHERE NOT EXISTS (SELECT 1 FROM effective e
+  WHERE e.machine_id = m.id AND e.provider = p.provider AND e.subscription_id IS NOT NULL)`)
+	if err != nil {
+		return nil, fmt.Errorf("store: current provider windows: %w", mapErr(err))
+	}
+	// An account's readings apply to every machine on it; read them once.
+	type key struct{ provider, subscription string }
+	machinesOf := map[key][]string{}
+	var order []windowGroup
+	for _, g := range groups {
+		if g.SubscriptionID == nil {
+			order = append(order, g)
+			continue
+		}
+		k := key{g.Provider, *g.SubscriptionID}
+		if _, seen := machinesOf[k]; !seen {
+			order = append(order, g)
+		}
+		machinesOf[k] = append(machinesOf[k], g.MachineID)
+	}
+	var out []ProviderWindow
+	for _, g := range order {
+		query, args := newestOfUnattributed, []any{g.Provider, g.MachineID}
+		appliesTo := []string{g.MachineID}
+		if g.SubscriptionID != nil {
+			query, args = newestOfAccount, []any{g.Provider, *g.SubscriptionID}
+			appliesTo = machinesOf[key{g.Provider, *g.SubscriptionID}]
+		}
+		newest, err := queryAll[ProviderWindow](ctx, q.db, query, args...)
+		if err != nil {
+			return nil, fmt.Errorf("store: current provider windows: %w", mapErr(err))
+		}
+		for _, w := range newest {
+			for _, machine := range appliesTo {
+				w.MachineID = machine
+				out = append(out, w)
+			}
+		}
+	}
+	slices.SortFunc(out, func(a, b ProviderWindow) int {
+		return cmp.Or(cmp.Compare(a.Provider, b.Provider), cmp.Compare(a.WindowName, b.WindowName),
+			cmp.Compare(a.MachineID, b.MachineID))
+	})
+	return out, nil
+}
+
+// windowGroup is a group of readings CurrentProviderWindows takes the newest of: an account a machine is on, or the
+// unattributed readings of a machine on no account of the provider.
+type windowGroup struct {
+	MachineID      string  `db:"machine_id"`
+	Provider       string  `db:"provider"`
+	SubscriptionID *string `db:"subscription_id"`
+}
+
+// newestOfAccount and newestOfUnattributed return the newest reading of each window of one group of readings: an
+// account's ($1 provider, $2 subscription) whichever machine reported it, or a machine's unattributed ones ($1
+// provider, $2 machine). They walk the group's window names one index seek at a time and read each newest reading
+// by primary key, so neither ranks the history nor depends on a planner estimate of the walk: the account's readings
+// use provider_windows_subscription, the unattributed ones provider_windows_unattributed.
+var (
+	newestOfAccount      = newestOfGroup("pw.subscription_id = $2 AND pw.provider = $1")
+	newestOfUnattributed = newestOfGroup("pw.subscription_id IS NULL AND pw.machine_id = $2 AND pw.provider = $1")
+)
+
+func newestOfGroup(group string) string {
+	cols := []string{"used_pct", "resets_at", "window_minutes", "plan_type", "source", "subscription_id"}
+	for i, col := range cols {
+		cols[i] = "(SELECT r." + col + " FROM provider_windows r WHERE r.provider = $1 AND r.window_name = n.window_name" +
+			" AND r.observed_at = n.observed_at AND r.machine_id = n.machine_id) AS " + col
+	}
+	return `
+WITH RECURSIVE names (window_name) AS (
+  SELECT (SELECT pw.window_name FROM provider_windows pw WHERE ` + group + ` ORDER BY pw.window_name LIMIT 1)
+  UNION ALL
+  SELECT (SELECT pw.window_name FROM provider_windows pw WHERE ` + group + ` AND pw.window_name > names.window_name
+    ORDER BY pw.window_name LIMIT 1)
+  FROM names WHERE names.window_name IS NOT NULL
+), latest (window_name, observed_at) AS (
+  SELECT names.window_name, (SELECT max(pw.observed_at) FROM provider_windows pw
+    WHERE ` + group + ` AND pw.window_name = names.window_name)
+  FROM names WHERE names.window_name IS NOT NULL
+), n (window_name, observed_at, machine_id) AS (
+  SELECT latest.window_name, latest.observed_at, (SELECT min(pw.machine_id) FROM provider_windows pw
+    WHERE ` + group + ` AND pw.window_name = latest.window_name AND pw.observed_at = latest.observed_at)
+  FROM latest
+)
+SELECT $1 AS provider, n.window_name, n.observed_at, n.machine_id, ` + strings.Join(cols, ", ") + `
+FROM n`
 }
 
 // ListProviderWindows returns the readings of one provider and window since a
@@ -276,7 +358,7 @@ func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
 	}
 	detail := jsonArg(u.Detail, "{}")
 	delta := u
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if err := q.lockUsageDay(ctx, u.MinuteAt); err != nil {
 			return err
 		}
@@ -363,7 +445,7 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 			return invalid("minute_at %d is not the start of a UTC minute", u.MinuteAt)
 		}
 	}
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for len(rows) > 0 {
 			batch := rows[:min(len(rows), seedUsageBatch)]
 			rows = rows[len(batch):]
@@ -724,7 +806,7 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 	}
 	previous = max(previous, firstCompleteDay)
 	for day := previous; day < cutoff; day += 86400000 {
-		run := func(tq *Queries) error {
+		run := func(ctx context.Context, tq *Queries) error {
 			if e := tq.lockUsageDay(ctx, day); e != nil {
 				return e
 			}
@@ -733,9 +815,9 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 			return e
 		}
 		if q.inScope {
-			err = run(q)
+			err = run(ctx, q)
 		} else {
-			err = q.begin.run(ctx, func(c conn) error { return run(q.txQueries(c, nil, 0)) })
+			err = q.begin.run(ctx, func(ctx context.Context, c conn) error { return run(ctx, q.txQueries(c, nil, 0)) })
 		}
 		if err != nil {
 			return

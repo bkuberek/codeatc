@@ -143,7 +143,7 @@ func TestProviderWindowCancellationDuringAdmission(t *testing.T) {
 	releaseWriter := func() { once.Do(func() { close(release) }) }
 	writer := make(chan error, 1)
 	go func() {
-		writer <- st.InTx(t.Context(), func(_ *store.Tx) error {
+		writer <- st.InTx(t.Context(), func(context.Context, *store.Tx) error {
 			close(held)
 			<-release
 			return nil

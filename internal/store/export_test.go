@@ -408,3 +408,22 @@ func (s *Store) DisableSQLiteBusyWait(ctx context.Context) error {
 	_, err := s.db.Exec(ctx, "PRAGMA busy_timeout=0")
 	return err
 }
+
+// QueryPlan is SQLite's EXPLAIN QUERY PLAN of a statement the store sent, one step's detail per line.
+func (q *Queries) QueryPlan(ctx context.Context, query string, args ...any) ([]string, error) {
+	rs, err := q.db.Query(ctx, "EXPLAIN QUERY PLAN "+query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rs.Close()
+	var plan []string
+	for rs.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rs.Scan(&id, &parent, &unused, &detail); err != nil {
+			return nil, err
+		}
+		plan = append(plan, detail)
+	}
+	return plan, rs.Err()
+}

@@ -12,8 +12,8 @@ import (
 	"github.com/bkuberek/codeatc/internal/setup/setuptest"
 )
 
-// sandbox points atcd at a throwaway home with the fake service managers, and makes the binary the unit runs a
-// script that sleeps, so the fake systemctl starts no atcd.
+// sandbox points atcd at a throwaway home with the fake service managers, installs with systemd on every operating
+// system, and makes the binary the unit runs a script that sleeps, so the fake systemctl starts no atcd.
 func sandbox(t *testing.T) *setuptest.Sandbox {
 	t.Helper()
 	box := setuptest.New(t)
@@ -28,6 +28,9 @@ func sandbox(t *testing.T) *setuptest.Sandbox {
 	old := selfPath
 	selfPath = func() (string, error) { return self, nil }
 	t.Cleanup(func() { selfPath = old })
+	oldHost := newHost
+	newHost = setuptest.SystemdHost
+	t.Cleanup(func() { newHost = oldHost })
 	return box
 }
 
@@ -152,6 +155,9 @@ func TestSetupRefusesBeforeItJoins(t *testing.T) {
 		t.Errorf("a bad ATCD_LOG_LEVEL: %d %s", status, stderr)
 	}
 	t.Setenv("ATCD_LOG_LEVEL", "")
+	if status, _, stderr := atcd(t, "setup", "--name", "auto", joinString); status != 2 || !strings.Contains(stderr, "auto and any are reserved") {
+		t.Errorf("a reserved name: %d %s", status, stderr)
+	}
 	if status, _, stderr := atcd(t, "setup", "--name", "beta"); status != 2 || !strings.Contains(stderr, "has not joined") {
 		t.Errorf("no join string: %d %s", status, stderr)
 	}

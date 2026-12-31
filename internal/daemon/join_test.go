@@ -228,16 +228,21 @@ func TestJoinRefusesWhatIsNoJoinString(t *testing.T) {
 	}
 }
 
+// A name that is no machine name, or one a launch names instead of a machine (auto, any), is refused before the join.
 func TestJoinRefusesAnInvalidMachineName(t *testing.T) {
-	console := fakeconsole.New(t)
-	opts := joinOptions(t, console.NewJoinString("beta"))
-	opts.Name = "Not A Name"
-	_, err := daemon.Join(context.Background(), opts)
-	if daemon.ExitCode(err) != daemon.ExitJoinRefused || !strings.Contains(err.Error(), "--name") {
-		t.Fatalf("got %v", err)
-	}
-	if console.Calls(fakeconsole.RouteRegister) != 0 {
-		t.Fatal("an invalid name reached the console")
+	for _, name := range []string{"Not A Name", "auto", "any"} {
+		t.Run(name, func(t *testing.T) {
+			console := fakeconsole.New(t)
+			opts := joinOptions(t, console.NewJoinString("beta"))
+			opts.Name = name
+			_, err := daemon.Join(context.Background(), opts)
+			if daemon.ExitCode(err) != daemon.ExitJoinRefused || !strings.Contains(err.Error(), "--name") {
+				t.Fatalf("got %v", err)
+			}
+			if console.Calls(fakeconsole.RouteRegister) != 0 {
+				t.Fatal("an invalid name reached the console")
+			}
+		})
 	}
 }
 

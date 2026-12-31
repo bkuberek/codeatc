@@ -14,13 +14,12 @@ import (
 
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
-	"github.com/bkuberek/codeatc/internal/setup"
 	"github.com/bkuberek/codeatc/internal/setup/setuptest"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// setupSandbox points setup at a throwaway home with the fake service managers, and gives it binaries that are
-// scripts, so nothing real is installed.
+// setupSandbox points setup at a throwaway home with the fake service managers, installs with systemd on every
+// operating system, and gives it binaries that are scripts, so nothing real is installed.
 func setupSandbox(t *testing.T) *setuptest.Sandbox {
 	t.Helper()
 	box := setuptest.New(t)
@@ -42,6 +41,9 @@ func setupSandbox(t *testing.T) *setuptest.Sandbox {
 	old := selfPath
 	selfPath = func() (string, error) { return filepath.Join(bin, "atc-tower"), nil }
 	t.Cleanup(func() { selfPath = old })
+	oldHost := newHost
+	newHost = setuptest.SystemdHost
+	t.Cleanup(func() { newHost = oldHost })
 	return box
 }
 
@@ -75,6 +77,7 @@ func TestSetupChecksEverythingBeforeItWrites(t *testing.T) {
 		{"an unknown flag", []string{"setup", "local", "--base-url", "http://x"}, 2, "base-url"},
 		{"a bad zone", []string{"setup", "local", "--time-zone", "Mars/Base"}, 2, "--time-zone"},
 		{"a bad machine", []string{"setup", "local", "--machine", "9lives"}, 2, "--machine"},
+		{"a reserved machine name", []string{"setup", "local", "--machine", "auto"}, 2, "auto and any are reserved"},
 		{"a public listen address", []string{"setup", "local", "--listen", "0.0.0.0:18741", "--machine", "box"}, 2, "ATC_TOWER_LISTEN"},
 		{"a value the env file cannot hold", []string{"setup", "local", "--database-url", "postgres://u:it's@db/x", "--machine", "box"}, 2, "ATC_TOWER_DATABASE_URL"},
 		{"a relative SQLite path", []string{"setup", "local", "--database-url", "sqlite://lab.db", "--machine", "box"}, 2, "ATC_TOWER_DATABASE_URL"},
@@ -267,7 +270,7 @@ func TestSetupConsoleNeedsNoBaseURL(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		t.Fatal(err)
 	}

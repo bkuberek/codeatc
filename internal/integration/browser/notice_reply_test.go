@@ -62,7 +62,7 @@ func newNoticeWorld(t *testing.T) *noticeWorld {
 	notice := func(about, body string) store.Message {
 		t.Helper()
 		var msg store.Message
-		if err := w.st.InTx(ctx, func(tx *store.Tx) error {
+		if err := w.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 			seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 			if err != nil {
 				return err

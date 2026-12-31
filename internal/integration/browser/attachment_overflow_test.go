@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bkuberek/codeatc/internal/protocol"
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 // Long text must scroll inside the shared preview, without widening its card or page.
@@ -33,7 +34,7 @@ func TestAttachmentPreviewOverflow(t *testing.T) {
 		t.Fatal(err)
 	}
 	var msg store.Message
-	if err := w.st.InTx(ctx, func(tx *store.Tx) error {
+	if err := w.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSession, sender.LaneID)
 		if err != nil {
 			return err

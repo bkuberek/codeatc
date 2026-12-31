@@ -5,13 +5,15 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"testing"
+
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/emulation"
 	"github.com/chromedp/chromedp"
-	"testing"
+
+	"github.com/chromedp/cdproto/network"
 
 	"github.com/bkuberek/codeatc/internal/store"
-	"github.com/chromedp/cdproto/network"
 )
 
 func TestRadarOperations(t *testing.T) {

@@ -61,7 +61,7 @@ func (m *Module) send(ctx context.Context, from sender, in protocol.SendBody, an
 	}
 	var reply protocol.SendReply
 	var notes []ownerNotice // owner notices to raise once the transaction is over
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var err error
 		reply, notes, err = m.sendIn(ctx, tx, from, in, body, redacted, answers)
 		return err
