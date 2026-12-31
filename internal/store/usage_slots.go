@@ -335,7 +335,13 @@ func labelsForSlot(u UsageMinute) slotLabels {
 func (q *Queries) removeEmptyUsageSlot(ctx context.Context, u UsageMinute) error {
 	labels := labelsForSlot(u)
 	where := ""
+	// Cost is REAL on SQLite, so adding and subtracting minute costs can leave
+	// float noise; treat less than half a micro-dollar (the NUMERIC(12,6) scale) as zero.
 	for _, column := range strings.Split(slotCounters, ",") {
+		if column == "cost_usd" {
+			where += " AND abs(coalesce(cost_usd,0))<0.0000005"
+			continue
+		}
 		where += " AND coalesce(" + column + ",0)=0"
 	}
 	_, err := q.exec(ctx, `DELETE FROM usage_slot WHERE machine_id=$1 AND provider=$2 AND provider_session_id=$3 AND model=$4

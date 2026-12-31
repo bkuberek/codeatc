@@ -299,6 +299,83 @@ func TestLedgerRecognizesBrowserShardReports(t *testing.T) {
 	}
 }
 
+// The nightly soak (soak.yml) names each job and artifact with its run; the ledger reads them as it reads CI's, with
+// the job's own artifact, and a scheduled run on main records like a push.
+func TestLedgerRecognizesSoakReports(t *testing.T) {
+	for _, tc := range []struct{ job, artifact string }{
+		{"system (no database, run 1)", "go-test-json-system-none-run-1-attempt-1"},
+		{"system (sqlite, run 2)", "go-test-json-system-sqlite-run-2-attempt-1"},
+		{"system (postgres, run 3)", "go-test-json-system-postgres-run-3-attempt-1"},
+		{"browser (sqlite, shard 1, run 1)", "go-test-json-browser-sqlite-shard-1-run-1-attempt-1"},
+		{"browser (postgres, shard 2, run 3)", "go-test-json-browser-postgres-shard-2-run-3-attempt-1"},
+	} {
+		t.Run(tc.job, func(t *testing.T) {
+			f := newLedgerFixture(t, mixedRun)
+			f.put(t, "run.json", `{"head_sha":"`+strings.Repeat("a", 40)+`","head_branch":"main","event":"schedule","head_repository":{"full_name":"example/repo"}}`)
+			f.put(t, "jobs.jsonl", fmt.Sprintf("{\"id\":1,\"name\":%q,\"conclusion\":\"failure\"}\n", tc.job))
+			// The run's other report, under the name without the run, is never read for this job.
+			f.put(t, "artifacts.jsonl", fmt.Sprintf("{\"id\":12,\"name\":%q,\"expired\":false,\"size_in_bytes\":100}\n{\"id\":10,\"name\":%q,\"expired\":false,\"size_in_bytes\":100}\n",
+				strings.Replace(tc.artifact, "-run-", "-run-9", 1), tc.artifact))
+			if err := f.run(t, false); err != nil {
+				t.Fatal(err)
+			}
+			writes := f.read(t, "writes.jsonl")
+			if writes == "" || !strings.Contains(writes, tc.job) || !strings.Contains(writes, "| Event | schedule |") || !strings.Contains(writes, "| Branch | `main` |") {
+				t.Fatalf("soak failure missing from ledger: %s", writes)
+			}
+		})
+	}
+	// Names outside the soak's matrix are not test jobs: no report is read for them.
+	for _, job := range []string{"system (sqlite, run 4)", "system (sqlite, run 1, shard 1)", "browser (sqlite, run 1)x"} {
+		t.Run(job, func(t *testing.T) {
+			f := newLedgerFixture(t, mixedRun)
+			f.put(t, "jobs.jsonl", fmt.Sprintf("{\"id\":1,\"name\":%q,\"conclusion\":\"failure\"}\n", job))
+			if err := f.run(t, false); err != nil {
+				t.Fatal(err)
+			}
+			if strings.Contains(f.read(t, "calls"), "/zip") || f.read(t, "writes.jsonl") != "" {
+				t.Fatalf("%q was read as a test job", job)
+			}
+		})
+	}
+}
+
+// The soak's job and artifact names are the ones the ledger reads, it is one of the workflows the ledger follows, and
+// it runs system and browser three times on both backends with the browser budgets on.
+func TestSoakWorkflowMatchesTheLedger(t *testing.T) {
+	read := func(name string) string {
+		data, err := os.ReadFile("../../.github/workflows/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	soak, ledger := read("soak.yml"), read("ci-failures.yml")
+	for _, want := range []string{
+		"name: Soak\n",
+		"  schedule:\n    - cron: ",
+		"        backend: [no database, sqlite, postgres]\n        run: [1, 2, 3]\n",
+		"        backend: [sqlite, postgres]\n        shard: [1, 2]\n        run: [1, 2, 3]\n",
+		"    name: system (${{ matrix.backend }}, run ${{ matrix.run }})\n",
+		"    name: browser (${{ matrix.backend }}, shard ${{ matrix.shard }}, run ${{ matrix.run }})\n",
+		"run: make test-group GROUP=system ",
+		"run: make test-browser BROWSER_SHARD=",
+		"go-test-json-system-${{ matrix.backend == 'no database' && 'none' || matrix.backend }}-run-${{ matrix.run }}-attempt-${{ github.run_attempt }}",
+		"go-test-json-browser-${{ matrix.backend }}-shard-${{ matrix.shard }}-run-${{ matrix.run }}-attempt-${{ github.run_attempt }}",
+		"ATC_BROWSER_BUDGET: \"1\"",
+	} {
+		if !strings.Contains(soak, want) {
+			t.Errorf("soak.yml missing %q", want)
+		}
+	}
+	if strings.Contains(read("ci.yml"), "ATC_BROWSER_BUDGET") {
+		t.Error("ci.yml turns the browser budgets on; only the soak does")
+	}
+	if !strings.Contains(ledger, "    workflows: [CI, Soak]\n") || !strings.Contains(ledger, `(,\ run\ [1-3])?`) {
+		t.Error("the ledger does not follow the soak")
+	}
+}
+
 func TestLedgerStressAndInfrastructure(t *testing.T) {
 	for _, tc := range []struct{ name, event, branch, job, changed, stream, title string }{
 		{"dispatch", "workflow_dispatch", "topic", "stress (sqlite, chunk 0)", "", `{"Package":"./internal/alpha","Name":"TestAlpha","Fail":1}`, "CI failure: TestAlpha in internal/alpha"},

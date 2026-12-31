@@ -76,3 +76,6 @@ func (unknownScreen) ReadCommandScreen(context.Context, string, int, string) (te
 func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 	return terminal.ErrCommandNotEntered
 }
+
+// WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
+func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
