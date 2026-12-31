@@ -61,6 +61,9 @@ func TestLabLaunchRole(t *testing.T) {
 		{Role: "reviewer"},
 		{Role: "reviewer", ForLane: "codeatc-worker-3", Provider: "codex", Machine: "alpha"},
 		{Machine: "alpha", Provider: "claude"},
+		// No machine, or auto, asks the console to place the worker (coordinators.md, "Automatic placement").
+		{Provider: "claude"},
+		{Machine: "auto", Provider: "claude"},
 	}
 	for _, l := range ok {
 		if err := l.Validate(); err != nil {
@@ -73,7 +76,7 @@ func TestLabLaunchRole(t *testing.T) {
 		{Role: "reviewer", IssueRef: "bd-1"},
 		{Role: "reviewer", Provider: "gpt"},
 		{Machine: "alpha", Provider: "claude", ForLane: "x"},
-		{Provider: "claude"},
+		{Machine: "any", Provider: "claude"},
 	}
 	for _, l := range bad {
 		if l.Validate() == nil {

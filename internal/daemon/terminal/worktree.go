@@ -395,39 +395,43 @@ func (h *Handler) initializingWorktree(ctx context.Context, env []string, path s
 	return err == nil && strings.TrimSpace(string(reason)) == initializingLock
 }
 
-// pathLocks hands out one lock for each worktree path, with paths compared by the real path of their directory.
-type pathLocks struct {
+// keyLocks hands out one lock for each key.
+type keyLocks struct {
 	mu   sync.Mutex
-	held map[string]*pathLock
+	held map[string]*keyLock
 }
 
-type pathLock struct {
+type keyLock struct {
 	mu    sync.Mutex
 	users int
 }
 
-// lockWorktreePath waits for the lock of the worktree at path and returns the function that gives it back.
-func (h *Handler) lockWorktreePath(path string) (unlock func()) {
-	key := filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path))
-	paths := &h.worktreePaths
-	paths.mu.Lock()
-	if paths.held == nil {
-		paths.held = map[string]*pathLock{}
+// lock waits for the lock of key and returns the function that gives it back.
+func (k *keyLocks) lock(key string) (unlock func()) {
+	k.mu.Lock()
+	if k.held == nil {
+		k.held = map[string]*keyLock{}
 	}
-	l := paths.held[key]
+	l := k.held[key]
 	if l == nil {
-		l = &pathLock{}
-		paths.held[key] = l
+		l = &keyLock{}
+		k.held[key] = l
 	}
 	l.users++
-	paths.mu.Unlock()
+	k.mu.Unlock()
 	l.mu.Lock()
 	return func() {
 		l.mu.Unlock()
-		paths.mu.Lock()
+		k.mu.Lock()
 		if l.users--; l.users == 0 {
-			delete(paths.held, key)
+			delete(k.held, key)
 		}
-		paths.mu.Unlock()
+		k.mu.Unlock()
 	}
+}
+
+// lockWorktreePath waits for the lock of the worktree at path, with paths compared by the real path of their
+// directory, and returns the function that gives it back.
+func (h *Handler) lockWorktreePath(path string) (unlock func()) {
+	return h.worktreePaths.lock(filepath.Join(resolvePath(filepath.Dir(path)), filepath.Base(path)))
 }
