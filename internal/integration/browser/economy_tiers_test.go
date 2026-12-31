@@ -79,6 +79,17 @@ func TestProjectTierSettings(t *testing.T) {
 			if set := string(saved.Economy); strings.Contains(set, "tier_choice") || strings.Contains(set, "default_tier") || strings.Contains(set, "digest_") {
 				t.Fatalf("the save sent keys that did not change: %s", set)
 			}
+			// The stored tiers name only the cell the owner changed, so the defaults (the coordinator tier among them)
+			// stay defaults.
+			var stored struct {
+				Tiers map[string]map[string]store.TierEntry `json:"tiers"`
+			}
+			if err := json.Unmarshal(saved.Economy, &stored); err != nil {
+				t.Fatal(err)
+			}
+			if len(stored.Tiers) != 1 || len(stored.Tiers["light"]) != 1 || stored.Tiers["light"]["claude"].Model != "haiku" {
+				t.Fatalf("the save pinned cells the owner left at their default: %s", saved.Economy)
+			}
 			// The table scrolls inside its own box; the page never scrolls sideways.
 			wait(`(()=>{let field=document.querySelector('[data-economy-tiers]');field.scrollIntoView({block:'start',behavior:'instant'});return document.documentElement.scrollWidth<=innerWidth})()`)
 			if dir := os.Getenv(EnvShots); dir != "" {

@@ -283,9 +283,11 @@ func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Pr
 	}
 	opts := body.options(protocol.LaunchOptions{})
 	model, effort := coordinatorTier(p, *p.CoordinatorProvider)
-	if deref(p.CoordinatorEffort) == "" {
-		// The coordinator tier's effort is a default: an atcd that cannot apply one runs the CLI's.
-		effort = terminal.TierEffort(machine, effort)
+	var dropped bool
+	if deref(p.CoordinatorEffort) == "" && body.Effort == nil {
+		// The coordinator tier's effort is a default: an atcd that cannot apply one runs the CLI's, and the launch
+		// records that it was dropped.
+		effort, dropped = terminal.TierEffort(machine, effort, "")
 	}
 	if body.Model != nil {
 		model = *body.Model
@@ -303,6 +305,7 @@ func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Pr
 	}
 	// The coordinator runs at the coordinator tier, recorded as such (coordinators.md, "The coordinator's tier").
 	prepared.Tier = protocol.TierCoordinator
+	prepared.TierEffortDropped = dropped
 	prepared.ScheduleID = body.ScheduleID
 	var s store.Session
 	save := func(ctx context.Context, tx *store.Tx) error {

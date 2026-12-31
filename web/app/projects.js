@@ -108,12 +108,30 @@
     return JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
   }
 
+  // tierCells is the tiers object a patch stores: only the cells (a tier's entry for a provider) that differ from the
+  // defaults, so a later change of a default reaches every cell the owner left alone; null when none differs, which
+  // resets the stored tiers to the defaults.
+  function tierCells(tiers, defaults) {
+    var out = {}, any = false;
+    Object.keys(tiers || {}).forEach(function (t) {
+      Object.keys(tiers[t] || {}).forEach(function (pr) {
+        var e = tiers[t][pr] || {}, d = ((defaults || {})[t] || {})[pr] || {};
+        if ((e.model || '') !== (d.model || '') || (e.effort || '') !== (d.effort || '')) {
+          (out[t] = out[t] || {})[pr] = { model: e.model || '', effort: e.effort || '' };
+          any = true;
+        }
+      });
+    });
+    return any ? out : null;
+  }
+
   // tiersPatch is the merge patch of the tier settings that the Tiers group's values make: only the keys that differ
-  // from the settings in effect, or null when none does. tiers goes whole, every tier and provider.
-  function tiersPatch(current, values) {
+  // from the settings in effect, or null when none does. When a cell changed, tiers names every cell that differs from
+  // the defaults (the merge patch replaces the key), never the cells the owner left at their default.
+  function tiersPatch(current, values, defaults) {
     var patch = {}, any = false;
     function set(k, v) { patch[k] = v; any = true; }
-    if (!sameJSON(values.tiers, current.tiers)) set('tiers', values.tiers);
+    if (!sameJSON(values.tiers, current.tiers)) set('tiers', tierCells(values.tiers, defaults));
     ['tier_choice', 'default_tier'].forEach(function (k) { if (values[k] !== current[k]) set(k, values[k]); });
     if (!sameJSON(values.risk_labels, current.risk_labels || {})) set('risk_labels', values.risk_labels);
     if (!!values.bugs_first !== !!current.bugs_first) set('bugs_first', !!values.bugs_first);
@@ -942,10 +960,10 @@
       name: 'economy_tiers', label: '', type: 'custom',
       node: h('div', { class: 'economy-field', 'data-economy-tiers': '' },
         h('h4', { text: 'Tiers' }),
-        h('span', { class: 'help', text: 'Each tier is a model and an effort per provider. A launch names a tier; a model or effort it also names wins. Empty: the CLI’s default.' }),
+        h('span', { class: 'help', text: 'Each tier is a model and an effort per provider. A launch names a tier; a model or effort it also names wins, and is recorded as an override. Empty: the CLI’s default.' }),
         h('div', { class: 'tier-table-wrap' }, table), lists,
         h('div', { class: 'field' }, h('label', { for: 'economy-tier-choice', text: 'Who chooses a launch’s tier' }), choice, defaultText('the coordinator picks'),
-          h('span', { class: 'help', text: 'Fixed: the brief carries no rubric and the coordinator may name no other tier. You may always name any tier yourself.' })),
+          h('span', { class: 'help', text: 'Fixed: the brief carries no rubric and the coordinator may name no other tier, model or effort. You may always name any yourself.' })),
         h('div', { class: 'field' }, h('label', { for: 'economy-default-tier', text: 'Default tier' }), deflt, defaultText(d.default_tier || 'standard'),
           h('span', { class: 'help', text: 'The tier of a worker launch that names none.' })),
         h('div', { class: 'field' }, h('label', { for: 'economy-risk-deep', text: 'Labels that make an item deep' }), deepLabels, defaultText(labelsOf(dr, 'deep') || 'none'),
@@ -959,7 +977,7 @@
           h('span', { class: 'help', text: 'Comma-separated, beside the tracker’s own bug type.' }))),
       get: values,
       // After the Quiet coordinator group, which sets patch.economy: these keys join it.
-      update: function (patch) { var t = tiersPatch(current, values()); if (t) patch.economy = Object.assign(patch.economy || {}, t); },
+      update: function (patch) { var t = tiersPatch(current, values(), d.tiers); if (t) patch.economy = Object.assign(patch.economy || {}, t); },
     };
   }
 

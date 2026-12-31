@@ -23,3 +23,24 @@ func coordinatorTier(p store.Project, provider string) (model, effort string) {
 	entry := p.EconomySettings().Entry(protocol.TierCoordinator, provider)
 	return cmpOr(deref(p.CoordinatorModel), entry.Model), cmpOr(deref(p.CoordinatorEffort), entry.Effort)
 }
+
+// checkFixedOptions refuses a coordinator's launch that names a model or effort other than the default tier's entry
+// for the provider while tier_choice is fixed (coordinators.md, "Tiers"): the owner fixed what every launch runs, so
+// a model or effort the coordinator names cannot leave the tier, as a bound role's cannot leave its binding. A bound
+// role's own checks apply instead; the owner's launches are not bound.
+func checkFixedOptions(p store.Project, provider, model, effort string) error {
+	t := p.EconomySettings().Tiering
+	if t.TierChoice != store.TierChoiceFixed {
+		return nil
+	}
+	entry := t.Entry(t.DefaultTier, provider)
+	if model != "" && model != entry.Model {
+		return protocol.Invalid("tier_choice is fixed: every launch runs at the default tier, %s, whose %s model is %s; name no model",
+			t.DefaultTier, provider, orCLIDefault(entry.Model))
+	}
+	if effort != "" && effort != entry.Effort {
+		return protocol.Invalid("tier_choice is fixed: every launch runs at the default tier, %s, whose %s effort is %s; name no effort",
+			t.DefaultTier, provider, orCLIDefault(entry.Effort))
+	}
+	return nil
+}

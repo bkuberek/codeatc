@@ -1,6 +1,7 @@
 package coordinators_test
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -126,10 +127,25 @@ func TestAdoptAnObservedSessionAsCoordinator(t *testing.T) {
 		}
 		bodies = append(bodies, msg.Body)
 	}
-	if len(bodies) == 1 && bodies[0] != edited ||
-		!strings.Contains(bodies[0], "The owner made this session the coordinator") ||
-		!strings.HasSuffix(bodies[len(bodies)-1], "Start with the open pull requests.") {
-		t.Errorf("brief messages = %q", bodies)
+	// Without their part headers, the parts rejoined are the edited brief, up to the newlines splitBrief trims at each
+	// cut: nothing dropped, repeated or reordered.
+	rest := edited
+	for i, body := range bodies {
+		if len(bodies) > 1 {
+			header := fmt.Sprintf("(Coordinator brief, part %d of %d.)\n\n", i+1, len(bodies))
+			if !strings.HasPrefix(body, header) {
+				t.Fatalf("part %d has no header %q: %q", i+1, header, body)
+			}
+			body = strings.TrimPrefix(body, header)
+		}
+		rest = strings.TrimLeft(rest, "\n")
+		if body == "" || !strings.HasPrefix(rest, body) {
+			t.Fatalf("part %d is not the next piece of the brief:\npart: %q\nrest: %q", i+1, body, rest)
+		}
+		rest = rest[len(body):]
+	}
+	if strings.TrimLeft(rest, "\n") != "" {
+		t.Errorf("the parts leave out the end of the brief: %q", rest)
 	}
 
 	// atcd keeps reporting the session as it sees it, here in another project's directory: the role and the

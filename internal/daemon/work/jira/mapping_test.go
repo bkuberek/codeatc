@@ -120,6 +120,14 @@ func TestTheEstimateField(t *testing.T) {
 			t.Errorf("%q: estimate %v, want none", field, *e)
 		}
 	}
+	// Jira sends an unset custom field as null: no estimate, not 0.
+	var unset issue
+	if err := json.Unmarshal([]byte(`{"key":"PRJ-2","fields":{"summary":"x","status":{"name":"To Do","statusCategory":{"key":"new"}},"customfield_10016":null}}`), &unset); err != nil {
+		t.Fatal(err)
+	}
+	if e := unset.item(nil, false, "customfield_10016").Estimate; e != nil {
+		t.Errorf("a null estimate field = %v, want none", *e)
+	}
 	if _, err := ParseConfig("PRJ", json.RawMessage(`{"url":"https://jira.example.com","token_file":"/home/user/token","deployment":"cloud","estimate_field":"summary"}`)); err == nil {
 		t.Error("an estimate_field that is no custom field was taken")
 	}

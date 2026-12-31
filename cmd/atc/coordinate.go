@@ -470,7 +470,7 @@ func projectText(p protocol.ProjectSettings) string {
 		fmt.Fprintf(&b, "beads        %s\nengram       %s\nmerging      %s\n", orDash(p.BeadsDatabase), orDash(p.EngramProject), p.MergePolicy)
 	}
 	fmt.Fprintf(&b, "review       %s\n", orDash(p.ReviewPolicy))
-	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), p.Coordinator.Model, orDash(p.Coordinator.Effort), p.Coordinator.Machine,
+	fmt.Fprintf(&b, "coordinator  %s %s, effort %s on %s %s\n", orDash(p.Coordinator.Provider), coordinatorModelText(p.Coordinator), orDash(p.Coordinator.Effort), p.Coordinator.Machine,
 		p.Coordinator.Address)
 	b.WriteString(tiersText(p.Tiers))
 	rate := "no limit"
@@ -601,3 +601,17 @@ func tiersText(t protocol.ProjectTiers) string {
 }
 
 func orDefault(s string) string { return cmp.Or(s, "default") }
+
+// coordinatorModelText is the coordinator's model for atc project: a running coordinator whose model neither
+// discovery nor its launch names ran the CLI's default, which is unknown here; one not started yet takes the CLI's
+// default.
+func coordinatorModelText(c protocol.ProjectCoordinator) string {
+	switch {
+	case c.Model != "":
+		return c.Model
+	case c.LaneID != "":
+		return "unknown"
+	default:
+		return "(the CLI's default)"
+	}
+}

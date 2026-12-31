@@ -28,9 +28,9 @@ Proposal 0011, slice E1 ([coordinators.md](./coordinators.md#tiers)). Migration 
 A role's **binding** for the provider a launch resolves is its own model and effort, field by field, then its tier's entry for that provider; so a tier's change in Settings reaches a role bound to it. A launch resolves:
 
 - **A bound role** (`coordinator_chooses` false) keeps its binding. A coordinator's launch that names a tier other than the role's, whose entry differs from the binding in model or effort, is refused `400 invalid`, naming the role's binding and the tier's; a tier that matches it is accepted, so a coordinator that always names a tier is not refused for it. A model or effort that differs from the binding is refused as before.
-- **A `coordinator_chooses` role**, and every owner's launch, resolves the launch's explicit `model` and `effort` first, then the tier it names, then the role's binding.
+- **A `coordinator_chooses` role**, and every owner's launch, resolves the launch's explicit `model` and `effort` first, then the tier it names, then the role's binding. A model or effort it names that differs from the named tier's entry, or, with no tier named, from the binding of a role bound to a tier, is recorded as `tier_override`. With `tier_choice` `fixed`, a coordinator's launch of such a role that names a model or effort other than the default tier's entry is refused `400 invalid` ([coordinators.md](./coordinators.md#tiers)).
 
-The session records the tier the launch named, else the role's (empty for neither), and the coordinator's `tier_reason`. A tier's effort is a default: on a machine whose `atcd` cannot apply an effort, the role's launch runs at the CLI's default effort (the role's own effort is refused there as before).
+The session records the tier the launch named, else the role's (empty for neither), and the coordinator's `tier_reason`. A tier's effort is a default: on a machine whose `atcd` cannot apply an effort, the role's launch runs at the CLI's default effort and `session.launch_requested` records `tier_effort_dropped` (the role's own effort is refused there as before).
 
 ## Data
 
