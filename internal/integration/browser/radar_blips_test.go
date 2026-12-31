@@ -27,7 +27,7 @@ import (
 // and keeps the rim's radius and the sector names drawn on the scope's static layer.
 const blipProbe = `(() => {
   const proto = CanvasRenderingContext2D.prototype, orig = {};
-  ['clearRect', 'arc', 'fill', 'stroke', 'moveTo', 'lineTo', 'closePath', 'beginPath', 'fillText', 'roundRect'].forEach((k) => orig[k] = proto[k]);
+  ['clearRect', 'arc', 'fill', 'stroke', 'moveTo', 'lineTo', 'closePath', 'beginPath', 'fillText', 'roundRect', 'fillRect'].forEach((k) => orig[k] = proto[k]);
   const fresh = () => ({ fills: [], strokes: [], hexes: [], texts: [], plates: [] });
   const main = (c) => c.canvas.isConnected && !!c.canvas.closest('.radar-scope');
   // The static layer is a canvas outside the page: the rim is its largest full circle round the centre (the runways
@@ -58,6 +58,11 @@ const blipProbe = `(() => {
   proto.fill = function () {
     if (main(this) && last) window.__frame.fills.push(Object.assign({ style: String(this.fillStyle), alpha: this.globalAlpha }, last));
     return orig.fill.apply(this, arguments);
+  };
+  // A square provider mark (Codex) is a fill of radius 2 at its centre, with square set.
+  proto.fillRect = function (x, y, w, h) {
+    if (main(this)) window.__frame.fills.push({ style: String(this.fillStyle), alpha: this.globalAlpha, x: x + w / 2, y: y + h / 2, r: w / 2, square: true });
+    return orig.fillRect.apply(this, arguments);
   };
   proto.stroke = function () {
     if (main(this)) window.__frame.strokes.push(Object.assign({ style: String(this.strokeStyle), alpha: this.globalAlpha, dash: this.getLineDash().length, pts: path.slice() }, last || {}));
@@ -100,6 +105,11 @@ const blipProbe = `(() => {
   window.__providerAt = (id, ring) => {
     const p = window.__blipAt(id), dot = window.__frame.fills.find((s) => s.r === 2 && Math.hypot(s.x - p.x - Math.cos(-Math.PI / 4) * ring, s.y - p.y - Math.sin(-Math.PI / 4) * ring) < 0.5);
     return dot ? dot.style : '';
+  };
+  // providerShapeAt is the shape of that mark: 'square' for Codex, 'dot' for Claude Code.
+  window.__providerShapeAt = (id, ring) => {
+    const p = window.__blipAt(id), dot = window.__frame.fills.find((s) => s.r === 2 && Math.hypot(s.x - p.x - Math.cos(-Math.PI / 4) * ring, s.y - p.y - Math.sin(-Math.PI / 4) * ring) < 0.5);
+    return dot ? (dot.square ? 'square' : 'dot') : '';
   };
   // bodyOf is how a blip's body is drawn: its fill, and whether its outline is dashed.
   // named says whether a handle is written on the scope, whole or cut.
@@ -302,10 +312,15 @@ func TestRadarBlipSystem(t *testing.T) {
 				// The satellite orbits its parent, 4 px outside its parent's marks.
 				p.waitFor(fmt.Sprintf(`(() => { const a = __blipAt(%s), b = __blipAt(%s), parent = __blipData.blips.find((x) => x.id === %s);
 				  return Math.abs(Math.hypot(a.x - b.x, a.y - b.y) - (LabRadar.blipReach(parent, false) + 6.4)) < 0.5; })()`, js(lane("nested")), js(lane("workerA")), js(lane("workerA"))))
-				// The provider: a dot of its colour on the ring, at the top right; the ring of a dot, a hexagon and a station.
-				for key, want := range map[string][2]string{"workerA": {"8", "#d97757"}, "workerB": {"8", "#10a37f"}, "planner": {"9.1", "#10a37f"},
-					"reviewer": {"9.1", "#d97757"}, "coordinator": {"10.5", "#d97757"}, "harbor": {"10.5", "#10a37f"}} {
+				// The provider: a mark of its colour on the ring (a dot for Claude Code, a square for Codex), at the top right; the ring of a dot, a hexagon and a station.
+				for key, want := range map[string][2]string{"workerA": {"8", "#d97757"}, "workerB": {"8", "#a463f2"}, "planner": {"9.1", "#a463f2"},
+					"reviewer": {"9.1", "#d97757"}, "coordinator": {"10.5", "#d97757"}, "harbor": {"10.5", "#a463f2"}} {
 					p.waitFor(fmt.Sprintf(`window.__providerAt(%s, %s) === %s`, js(lane(key)), want[0], js(want[1])))
+					shape := "dot"
+					if want[1] == "#a463f2" {
+						shape = "square"
+					}
+					p.waitFor(fmt.Sprintf(`window.__providerShapeAt(%s, %s) === %s`, js(lane(key)), want[0], js(shape)))
 				}
 				// How: starting, done and lost are hollow; a lost one is dashed; the others are solid.
 				for key, want := range map[string]string{"starting": "hollow", "done": "hollow", "stalled": "dashed", "workerA": "solid", "workerC": "solid"} {
@@ -385,7 +400,7 @@ func TestRadarBlipSystem(t *testing.T) {
 				p.read(fmt.Sprintf(`String(__browserClick(document.querySelector('.radar-item[data-blip=%s]')))`, js(lane("workerB"))))
 				p.waitFor(`document.querySelector('.radar-scope').dataset.teamLight === '0' && document.querySelector('.radar-scope').dataset.teamLinks === '1'`)
 				// The legend draws the radar's own glyphs: three roles, the satellite, the moons and a group, six states, three ring marks.
-				p.waitFor(`document.querySelectorAll('.radar-legend canvas.radar-glyph').length === 15 && document.querySelector('.radar-legend').textContent.includes('Project role') && document.querySelector('.radar-legend').textContent.includes('A group')`)
+				p.waitFor(`document.querySelectorAll('.radar-legend canvas.radar-glyph').length === 16 && document.querySelector('.radar-legend').textContent.includes('Project role') && document.querySelector('.radar-legend').textContent.includes('A group')`)
 				// A lost session's option says its state and the flag that draws it lost.
 				p.waitFor(fmt.Sprintf(`/, working, (stalled|unreachable)/.test(document.getElementById(__blipData.blips.find((b) => b.id === %s).optionId).textContent)`, js(lane("stalled"))))
 				satelliteMarks(p, lane("nested"), w.lanes["nested"].Handle)
@@ -452,7 +467,7 @@ func crowdProbe(width, n int) string {
   const blips = Array.from({ length: %d }, (_, i) => {
     const station = i %% 13 === 0, hex = i %% 7 === 3, id = 'crowd-' + String(i).padStart(2, '0');
     return { id, sector: 'alpha', r: [0.675, 0.6, 0.45, 0.6, 0.325][i %% 5], tone: station ? 'ok' : tones[i %% tones.length],
-      roleInfo: LabRadar.roleInfo(station ? 'coordinator' : hex ? 'reviewer' : 'worker'), ring: ['#a855f7', '#2563eb', '#16a34a'][i %% 3], marks: [i %% 2 ? '#10a37f' : '#d97757'],
+      roleInfo: LabRadar.roleInfo(station ? 'coordinator' : hex ? 'reviewer' : 'worker'), ring: ['#a855f7', '#2563eb', '#16a34a'][i %% 3], marks: [i %% 2 ? '#a463f2' : '#d97757'],
       label: station ? 'example-coordinator-for-the-release-' + i : 'example-worker-with-a-long-handle-' + i, sub: 'example · ' + (i %% 4) + '/4', anchor: station ? 'example' : '' };
   });
   window.__blipData = { blips };

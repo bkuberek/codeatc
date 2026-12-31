@@ -309,7 +309,7 @@ test('the role is the shape: a coordinator a station, a project role a hexagon, 
   assert.strictEqual(kind('worker'), 'dot');
   assert.strictEqual(kind('driven'), 'dot');
   assert.strictEqual(kind(null), 'dot');
-  assert.strictEqual(kind('worker', { marks: ['#10a37f'] }), 'dot', 'Codex is a dot like Claude Code');
+  assert.strictEqual(kind('worker', { marks: [R.providerMark('codex')] }), 'dot', 'Codex is a dot like Claude Code');
   assert.strictEqual(kind('worker', { satellite: true }), 'satellite');
   assert.strictEqual(R.blipKind({ shape: 'square' }), 'square', 'a Work page\'s owner item');
   assert.strictEqual(R.blipSize({ roleInfo: R.roleInfo('coordinator') }, false), 7.5);
@@ -489,6 +489,22 @@ function pen() {
   return g;
 }
 const COL = { ok: '#4de3c1', warn: '#ffb547', bad: '#ff6b6b', info: '#7aa2ff', idle: '#8d9bb8', done: '#4de3c1', ended: '#5b6b8c', faint: '#5b6b8c' };
+
+test('the provider mark is a round dot for Claude Code and a square for Codex, so that the provider shows without its colour', () => {
+  const css = require('node:fs').readFileSync(require('node:path').join(__dirname, '../usage/usage.css'), 'utf8');
+  for (const p of ['claude', 'codex']) assert.strictEqual(R.providerMark(p), css.match(new RegExp('--' + p + ': (#[0-9a-f]{6})'))[1], p + '\'s fallback is the token of usage.css');
+  const marks = (provider) => {
+    const g = pen();
+    R.drawBlip(g, { id: 'w', tone: 'ok', roleInfo: R.roleInfo('worker'), marks: [R.providerMark(provider)] }, 0, 0, { col: COL, alpha: 1 });
+    return { squares: g.calls.filter((c) => c.op === 'fillRect' && c.fillStyle === R.providerMark(provider)), dots: g.calls.filter((c) => c.op === 'arc' && c.args[2] === 2 && c.fillStyle === R.providerMark(provider)) };
+  };
+  const claude = marks('claude'), codex = marks('codex');
+  assert.strictEqual(claude.dots.length, 1, 'Claude Code: one round dot');
+  assert.strictEqual(claude.squares.length, 0, 'Claude Code: no square');
+  assert.strictEqual(codex.squares.length, 1, 'Codex: one square');
+  assert.deepStrictEqual(codex.squares[0].args.slice(2), [4, 4], 'Codex: 4 px, as wide as the dot');
+  assert.strictEqual(codex.dots.length, 0, 'Codex: no round dot');
+});
 
 test('a selected, chosen and paused satellite keeps the reticle, the chosen ring and the pause bars', () => {
   const g = pen();

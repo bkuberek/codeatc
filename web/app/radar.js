@@ -644,12 +644,15 @@
       }
       reach = br + 1;
     }
-    // The provider: a small dot of its brand's colour on the ring, at the top right.
+    // The provider: a small mark of its brand's colour on the ring, at the top right: a dot for Claude Code, a square for
+    // Codex, so that the two differ without their colours.
     (own && b.marks || []).slice(0, 3).forEach(function (mark, i) {
-      var a = -Math.PI / 4 + i * 0.5, r = ring + (station ? 0 : 0.5);
+      var a = -Math.PI / 4 + i * 0.5, r = ring + (station ? 0 : 0.5), mx = x + Math.cos(a) * r, my = y + Math.sin(a) * r;
       g.globalAlpha = alpha; g.fillStyle = '#070b14';
-      g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 3, 0, TAU); g.fill();
-      g.fillStyle = mark; g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0, TAU); g.fill();
+      g.beginPath(); g.arc(mx, my, 3, 0, TAU); g.fill();
+      g.fillStyle = mark;
+      if (markIsSquare(mark)) g.fillRect(mx - 2, my - 2, 4, 4);
+      else { g.beginPath(); g.arc(mx, my, 2, 0, TAU); g.fill(); }
     });
     // The moons: the session's active subagents, small dots of its colour round its disc.
     var moons = moonPoints(b, env.many, now, env.moving);
@@ -903,6 +906,20 @@
     var v = root.getComputedStyle ? root.getComputedStyle(root.document.documentElement).getPropertyValue(name).trim() : '';
     return v || fallback;
   }
+
+  // providerMark is the colour of a provider's dot: the --claude or --codex token of usage.css (read once it is found,
+  // the same in both schemes), or its value there where the page has no stylesheet (a node test). A mark is a colour,
+  // and the Codex colour is also drawn as a square, so that the provider shows without its colour (console-api.md,
+  // "Providers in the UI").
+  var PROVIDER_FALLBACK = { claude: '#d97757', codex: '#a463f2' }, providerSeen = {};
+  function providerMark(provider) {
+    var name = provider === 'codex' ? 'codex' : 'claude';
+    if (providerSeen[name]) return providerSeen[name];
+    var v = root.getComputedStyle ? cssVar('--' + name, '').toLowerCase() : '';
+    if (v) providerSeen[name] = v;
+    return v || PROVIDER_FALLBACK[name];
+  }
+  function markIsSquare(color) { return String(color).toLowerCase() === providerMark('codex'); }
 
   // fitLabel reuses fitted text and its width until the source, canvas font, or available width changes.
   function fitLabel(ctx, text, limit, cached) {
@@ -2486,7 +2503,9 @@
         h('span', { class: 'radar-item-sessions' }, (b.marks || []).map(function (color, i) {
           var label = (b.markLabels || [])[i] || 'Session';
           var dot = h('span', { class: 'radar-item-session', role: 'img', 'aria-label': label, title: label });
-          dot.style.backgroundColor = color; return dot;
+          dot.style.backgroundColor = color;
+          if (markIsSquare(color)) dot.classList.add('radar-item-session-square');
+          return dot;
         })));
       if (old) old.replaceWith(row);
       itemRows[b.id] = row;
@@ -2994,7 +3013,7 @@
   }
 
   var Radar = {
-    itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
+    providerMark: providerMark, itemSignature: itemSignature, countWords: countWords, panelHead: panelHead, sessionAttention: sessionAttention, inboxRows: inboxRows,
     attentionLabel: attentionLabel, attentionState: attentionState, ATTENTION_CAP: ATTENTION_CAP, attentionList: attentionList, attentionGlyph: attentionGlyph, attentionSignature: attentionSignature,
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
