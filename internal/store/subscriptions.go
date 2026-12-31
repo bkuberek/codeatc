@@ -160,7 +160,7 @@ func (q *Queries) generatedSubscriptionName(ctx context.Context, provider, excep
 	}
 }
 
-func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan, email string) (*string, error) {
+func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan, email string, observedAt int64) (*string, error) {
 	if err := protocol.ValidateSubscription(key, plan); err != nil {
 		return nil, invalid("invalid subscription metadata")
 	}
@@ -195,7 +195,15 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan,
 		}
 	}
 	if plan != "" {
-		if _, err := q.exec(ctx, `UPDATE subscriptions SET plan_type=$2 WHERE id=$1`, id, plan); err != nil {
+		// An event time has no upper bound, so a machine whose clock runs ahead would pin the plan until real time
+		// caught up: the observation never counts as later than the store's own clock.
+		if now := q.nowMs(); observedAt > now {
+			observedAt = now
+		}
+		// The plan belongs to the account, not to the machine that reported it: a report replaces it only when it
+		// is not older than the stored observation, so an offline machine's backlog never rewinds it.
+		if _, err := q.exec(ctx, `UPDATE subscriptions SET plan_type=$2, plan_observed_at=$3
+   WHERE id=$1 AND (plan_observed_at IS NULL OR plan_observed_at <= $3)`, id, plan, observedAt); err != nil {
 			return nil, mapErr(err)
 		}
 	}
@@ -208,11 +216,17 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan,
 	return &id, nil
 }
 
-// DetectSubscription records the latest machine login, with the email of its account when the machine reported
-// one, without changing manual overrides.
+// DetectSubscription is DetectSubscriptionAt observed now.
 func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key, plan, email string) error {
+	return q.DetectSubscriptionAt(ctx, machine, provider, key, plan, email, q.nowMs())
+}
+
+// DetectSubscriptionAt records the latest machine login, with the email of its account when the machine reported
+// one, without changing manual overrides.
+// The plan it carries counts as observed at observedAt (epoch ms, the event's occurred_at, capped at the store's now).
+func (q *Queries) DetectSubscriptionAt(ctx context.Context, machine, provider, key, plan, email string, observedAt int64) error {
 	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
-		id, err := q.detectedSubscription(ctx, provider, key, plan, email)
+		id, err := q.detectedSubscription(ctx, provider, key, plan, email, observedAt)
 		if err != nil {
 			return err
 		}
@@ -222,12 +236,18 @@ func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key
 	})
 }
 
-// ResolveSubscription attributes one new row. It never retroactively labels old usage, and it never changes a
-// stored email.
+// ResolveSubscription is ResolveSubscriptionAt observed now.
 func (q *Queries) ResolveSubscription(ctx context.Context, machine, provider, key, plan string) (*string, error) {
+	return q.ResolveSubscriptionAt(ctx, machine, provider, key, plan, q.nowMs())
+}
+
+// ResolveSubscriptionAt attributes one new row. It never retroactively labels old usage, and it never changes a
+// stored email.
+// The plan it carries counts as observed at observedAt (epoch ms, the event's occurred_at, capped at the store's now).
+func (q *Queries) ResolveSubscriptionAt(ctx context.Context, machine, provider, key, plan string, observedAt int64) (*string, error) {
 	var result *string
 	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
-		id, err := q.detectedSubscription(ctx, provider, key, plan, "")
+		id, err := q.detectedSubscription(ctx, provider, key, plan, "", observedAt)
 		if err != nil {
 			return err
 		}
