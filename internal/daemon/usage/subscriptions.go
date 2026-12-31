@@ -35,15 +35,151 @@ type subscriptionDetector struct {
 	mismatchLogged bool // the log line about a stale Claude file has been written
 	refresh        bool // the next Claude lookup runs whatever its age (set by WakeSubscriptions)
 
+	started       time.Time          // when the collector was made: windows are held at most detectionWait after it
+	held          []daemon.EventSpec // usage.window and usage.session events waiting for their provider's first detection
+	codexAnswered time.Time          // the last Codex read that answered; zero when none has
+	codexWoken    bool               // a provider sign-in woke detection and no Codex read has run since
+	stopping      bool               // Run is stopping: windows are journaled at once, and the held ones go out
+
 	// Test hooks: nil runs the real CLI.
 	claudeStatus func(ctx context.Context, env []string) ([]byte, error)
 	codexSession func(ctx context.Context, env []string) (codexAnswers, error)
 }
 
-func newSubscriptionDetector() *subscriptionDetector {
+const (
+	// detectionWait bounds how long after atcd starts a window reading or a session's counters wait for their
+	// provider's first detection pass, so that they carry the login's key (metrics.md, "Subscription detection and
+	// assignment"). After it, they are journaled at once, with whatever detection knows.
+	detectionWait = 5 * time.Minute
+
+	// maxHeldWindows bounds the readings and counters waiting for detection; past it, one is journaled at once.
+	maxHeldWindows = 256
+
+	// codexKeepFor is how long a failed Codex read keeps the last answer's detection.
+	codexKeepFor = 10 * time.Minute
+)
+
+func newSubscriptionDetector(now time.Time) *subscriptionDetector {
 	return &subscriptionDetector{
 		current: map[string]protocol.UsageSubscription{}, wake: make(chan struct{}, 1), since: map[string]int64{},
-		emails: map[string]emailLookup{},
+		emails: map[string]emailLookup{}, started: now,
+	}
+}
+
+// pending says whether a usage event of provider waits for detection at now: atcd started less than
+// detectionWait ago and has no secret yet, or no detection pass has reported the provider since the secret came.
+// The caller holds d.mu.
+func (d *subscriptionDetector) pending(provider string, now time.Time) bool {
+	if now.Sub(d.started) >= detectionWait {
+		return false
+	}
+	_, known := d.current[provider]
+	return d.secret == "" || !known
+}
+
+// usageWindow returns the window reading an event carries, whether as the typed payload or, from session discovery,
+// already encoded.
+func usageWindow(event daemon.EventSpec) (protocol.UsageWindow, bool) {
+	if event.Type != protocol.EventUsageWindow {
+		return protocol.UsageWindow{}, false
+	}
+	switch data := event.Data.(type) {
+	case protocol.UsageWindow:
+		return data, true
+	case json.RawMessage:
+		var w protocol.UsageWindow
+		if json.Unmarshal(data, &w) != nil {
+			return protocol.UsageWindow{}, false
+		}
+		return w, true
+	}
+	return protocol.UsageWindow{}, false
+}
+
+// usageSession returns the counters a usage.session event carries, whether as the typed payload or, from session
+// discovery, already encoded. Its provider is "" when the event names none.
+func usageSession(event daemon.EventSpec) (protocol.UsageSession, bool) {
+	if event.Type != protocol.EventUsageSession {
+		return protocol.UsageSession{}, false
+	}
+	switch data := event.Data.(type) {
+	case protocol.UsageSession:
+		return data, true
+	case json.RawMessage:
+		var s protocol.UsageSession
+		if json.Unmarshal(data, &s) != nil {
+			return protocol.UsageSession{}, false
+		}
+		return s, true
+	}
+	return protocol.UsageSession{}, false
+}
+
+// usageKey returns the provider and the subscription key of a usage.window or usage.session event, and whether it is
+// one with a provider.
+func usageKey(event daemon.EventSpec) (provider, key string, ok bool) {
+	if w, ok := usageWindow(event); ok {
+		return w.Provider, w.SubscriptionKey, true
+	}
+	if s, ok := usageSession(event); ok && s.Provider != "" {
+		return s.Provider, s.SubscriptionKey, true
+	}
+	return "", "", false
+}
+
+// HoldUsage keeps a usage.window or usage.session event out of the journal while its provider's detection is
+// pending, and reports whether it did. releaseWindows journals it once detection has run, or detectionWait after
+// atcd started.
+func (c *Collector) HoldUsage(event daemon.EventSpec) bool {
+	provider, key, ok := usageKey(event)
+	if !ok || key != "" {
+		return false
+	}
+	d := c.subscriptions
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopping || len(d.held) >= maxHeldWindows || !d.pending(provider, c.now()) {
+		return false
+	}
+	d.held = append(d.held, event)
+	return true
+}
+
+// releaseWindows journals the held readings whose provider no longer waits, in the order they came. A reading whose
+// Emit fails is logged and dropped, not held again: it would otherwise wait past detectionWait.
+func (c *Collector) releaseWindows(ctx context.Context) { c.release(ctx, false) }
+
+// releaseHeld journals every held reading, waiting or not, with whatever detection knows (none when no pass has
+// run), and holds no reading after it. Run calls it on a graceful stop: a held reading lives only in memory, and its
+// source (session discovery's offsets, for one) already counts it journaled.
+func (c *Collector) releaseHeld(ctx context.Context) { c.release(ctx, true) }
+
+func (c *Collector) release(ctx context.Context, stop bool) {
+	h := c.host.Load()
+	if h == nil {
+		return
+	}
+	d := c.subscriptions
+	now := c.now()
+	d.mu.Lock()
+	if stop {
+		d.stopping = true
+	}
+	var ready, wait []daemon.EventSpec
+	for _, event := range d.held {
+		provider, _, _ := usageKey(event)
+		if !stop && d.pending(provider, now) {
+			wait = append(wait, event)
+		} else {
+			ready = append(ready, event)
+		}
+	}
+	d.held = wait
+	d.mu.Unlock()
+	for _, event := range ready {
+		if _, err := (*h).Emit(ctx, event); err != nil {
+			c.log().Error("a held usage event was not journaled", "error", err)
+		}
 	}
 }
 
@@ -102,11 +238,13 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 }
 
 // WakeSubscriptions runs subscription detection now, after a provider sign-in changed an account (terminal.md,
-// "Provider sign-in"), and has it ask the Claude CLI who is signed in again whatever the age of the last answer. A
-// wake already pending stands for this one.
+// "Provider sign-in"), and has it ask the Claude CLI who is signed in again whatever the age of the last answer. The
+// next Codex read that fails clears Codex detection instead of keeping it, since the account may have changed. A wake
+// already pending stands for this one.
 func (c *Collector) WakeSubscriptions() {
 	c.subscriptions.mu.Lock()
 	c.subscriptions.refresh = true
+	c.subscriptions.codexWoken = true
 	c.subscriptions.mu.Unlock()
 	select {
 	case c.subscriptions.wake <- struct{}{}:
@@ -199,11 +337,25 @@ func (c *Collector) subscription(provider string) protocol.UsageSubscription {
 	return c.subscriptions.current[provider]
 }
 
+// keepCodex says whether a failed Codex read leaves detection as it is: within codexKeepFor of the last read that
+// answered or, before any has, of atcd's start. Past that, Codex detection is unavailable and reports no key.
+func (c *Collector) keepCodex() bool {
+	d := c.subscriptions
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	since := d.codexAnswered
+	if since.IsZero() {
+		since = d.started
+	}
+	return c.now().Sub(since) < codexKeepFor
+}
+
 func (c *Collector) runSubscriptions(ctx context.Context) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	for {
 		c.pollSubscriptions(ctx)
+		c.releaseWindows(ctx)
 		select {
 		case <-ctx.Done():
 			return
@@ -232,8 +384,14 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	readings := []protocol.UsageSubscription{claude}
 	var codexReadings []Reading
 	codex := protocol.UsageSubscription{Provider: protocol.ProviderCodex}
+	skipCodex := false
 	command, _ := toolpath.Look(daemon.ToolDirs(c.opts.Home), "codex")
 	if session := c.subscriptions.codexSession; session != nil || command != "" {
+		// A wake that comes during the read stands for the next pass.
+		c.subscriptions.mu.Lock()
+		woken := c.subscriptions.codexWoken
+		c.subscriptions.codexWoken = false
+		c.subscriptions.mu.Unlock()
 		probeCtx, cancel := context.WithTimeout(ctx, codexProbeTimeout)
 		var answers codexAnswers
 		var err error
@@ -243,7 +401,17 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 			answers, err = callSubscriptionAppServer(probeCtx, command, env)
 		}
 		cancel()
+		if err != nil && !woken && c.keepCodex() {
+			// A read that failed (a timeout, or an app-server that did not answer) says nothing about who is signed
+			// in: the last answer's detection stands, so this pass reports nothing for Codex. Not after a sign-in
+			// through CodeATC, which may have changed the account: then the pass reports no key.
+			c.log().Debug("the Codex subscription read failed; the last detection stands")
+			skipCodex = true
+		}
 		if err == nil {
+			c.subscriptions.mu.Lock()
+			c.subscriptions.codexAnswered = c.now()
+			c.subscriptions.mu.Unlock()
 			codex = parseCodexSubscription(answers.RateLimits, secret)
 			windows, _ := ParseCodexRateLimits(answers.RateLimits)
 			for _, window := range windows {
@@ -262,7 +430,9 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 			}
 		}
 	}
-	readings = append(readings, codex)
+	if !skipCodex {
+		readings = append(readings, codex)
+	}
 	for _, reading := range readings {
 		c.subscriptions.mu.Lock()
 		if c.subscriptions.secret != secret {
@@ -405,9 +575,19 @@ func runClaudeAuthStatus(ctx context.Context, command string, env []string) ([]b
 var errNoClaude = errors.New("claude was not found")
 
 // TagUsage adds the cached digest before journaling; a replay retains its original attribution.
+// A window reading or a session's counters from session discovery arrive encoded, and are decoded here so they are
+// tagged like the others; counters that name no provider (from an older engine) are left as they are.
 func (c *Collector) TagUsage(event daemon.EventSpec) daemon.EventSpec {
+	if w, ok := usageWindow(event); ok {
+		event.Data = w
+	} else if s, ok := usageSession(event); ok && s.Provider != "" {
+		event.Data = s
+	}
 	switch p := event.Data.(type) {
 	case protocol.UsageSession:
+		if p.Provider == "" {
+			break
+		}
 		sub := c.subscription(p.Provider)
 		p.SubscriptionKey, p.PlanType = sub.SubscriptionKey, sub.PlanType
 		event.Data = p
