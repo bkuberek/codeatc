@@ -57,6 +57,16 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
 
+// WorktreeAddedKey is the journal key that records a launch added its worktree.
+func WorktreeAddedKey(launchID string) string { return worktreeAddedKey(launchID) }
+
+// HoldDirectory takes the Codex launch lock of a directory, so a Codex launch in it waits after its worktree is
+// added, until the returned function is called or the handler stops.
+func (h *Handler) HoldDirectory(dir string) func() {
+	release, _ := h.lockDirectory(h.ctx, dir)
+	return release
+}
+
 // OnWatchLocked sets a function a start watch that found the pane dead runs once it holds the lane's cleanup lock,
 // before it checks whether the launch is still its to report. Set it before the launch.
 func (h *Handler) OnWatchLocked(hook func(laneID string)) { h.watchLocked = hook }
