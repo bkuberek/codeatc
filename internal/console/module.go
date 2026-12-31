@@ -40,6 +40,8 @@ type Owner struct {
 	Login string
 	// sessionDigest is the digest of the session token, empty before sign-in.
 	sessionDigest string
+	// sessionExpiresAt is when the session ends, in Unix milliseconds.
+	sessionExpiresAt int64
 }
 
 // OwnerHandler answers a request of the signed-in owner. A returned error is answered as the error envelope.
