@@ -98,6 +98,7 @@ One console runs per database, so one timer runs; the claim below would still ke
 One transaction per schedule:
 
 1. Lock the schedule's row (`FOR UPDATE` on Postgres) and check that `next_run_at` still equals the instant the timer read; otherwise roll back (the owner changed it) and let the timer read again.
+   A row that is paused when it is locked (an older race could leave one with a `next_run_at`) is not fired: the transaction clears its `next_run_at` and commits.
 2. The slots due are `next_run_at` and every `next()` after it that is not after now.
 3. The latest slot fires when now is less than one hour after it. Every other slot, and the latest when it is an hour late or more, is missed.
 4. **Claim:** insert a `schedule_runs` row per slot, with `trigger` `schedule`. `UNIQUE (schedule_id, trigger, due_at)` makes a slot's claim once: a conflict rolls back the whole transaction, and the timer reads again. A missed slot's row is `skipped`, `missed`; a firing writes at most 1,000 of them, and then one more row for the rest, whose `due_at` is the first slot it covers and whose `detail` gives their count and the last slot. The missed slots' rows are inserted first; the row of the slot that fires is inserted once its outcome is known (after step 6), so it is written once and never updated. A conflict on it rolls the action's writes back with the rest, so the claim holds the same.

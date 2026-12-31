@@ -26,3 +26,9 @@ Each test commits a change between a route's read and its write, from the module
 - `TestResumeRacingAZoneChangeUsesTheNewZone`: a resume around a change of `time_zone` starts at 09:00 in the new zone. Before: 09:00 in the old zone.
 
 The stress gate passed for all three (20 runs each, `-race`, two loaded CPUs) on SQLite and Postgres. `internal/store` and `internal/console/schedules` pass on both backends.
+
+## Review fix
+
+The review found that rows the old race had already written (`paused = true` with a `next_run_at`) would still fire after the upgrade, because `fireSchedule` checked only `next_run_at`. No migration: the guard is in `fireSchedule`. In the transaction that locks the row, a paused row has its `next_run_at` cleared (`Queries.ClearPausedScheduleNext`) and nothing fires; the transaction commits. The Decisions entry that left this guard out no longer holds: the writers are fixed, but rows written before the fix remain.
+
+`TestPausedRowWithADueNextRunDoesNotFire` inserts the bad row directly, fires it when due, and asserts no run was written and `next_run_at` is cleared and the schedule still paused. It failed before the guard. `schedules.md`, "Firing", step 1 says so.

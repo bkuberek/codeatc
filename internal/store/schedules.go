@@ -389,6 +389,15 @@ func (q *Queries) SetScheduleNext(ctx context.Context, id string, next *int64) e
 	return nil
 }
 
+// ClearPausedScheduleNext clears next_run_at of a schedule that is paused: a row the pre-X103 race left with a next run.
+func (q *Queries) ClearPausedScheduleNext(ctx context.Context, id string) error {
+	if _, err := q.exec(ctx, "UPDATE schedules SET next_run_at = NULL, updated_at = $2 WHERE id = $1 AND paused",
+		id, q.nowMs()); err != nil {
+		return fmt.Errorf("store: clear paused schedule next run: %w", mapErr(err))
+	}
+	return nil
+}
+
 // ScheduleName is the name of a schedule, for the wrapper line of a message it sent; empty when it is gone.
 func (q *Queries) ScheduleName(ctx context.Context, id string) (string, error) {
 	var name string

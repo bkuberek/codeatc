@@ -102,3 +102,27 @@ func TestResumeRacingAZoneChangeUsesTheNewZone(t *testing.T) {
 		t.Errorf("next run %s is not 09:00 in the new zone", next.Format(time.RFC3339))
 	}
 }
+
+// A row the old race wrote, paused with a next run that has come, does not fire: the firing clears the next run
+// and writes no run (X103 review).
+func TestPausedRowWithADueNextRunDoesNotFire(t *testing.T) {
+	r := newRig(t)
+	s, _ := r.sendSchedule("stale", "0 * * * *")
+	if err := r.st.RawExec(t.Context(), "UPDATE schedules SET paused = true WHERE id = $1", s.ID); err != nil {
+		t.Fatal(err)
+	}
+	stale := r.schedule(s.ID)
+	if !stale.Paused || stale.NextRunAt == nil {
+		t.Fatalf("setup: paused=%v next_run_at=%v", stale.Paused, stale.NextRunAt)
+	}
+	r.clock.Set(time.UnixMilli(*stale.NextRunAt))
+	if err := r.fire(s.ID); err != nil {
+		t.Fatalf("fire: %v", err)
+	}
+	if runs := r.runs(s.ID); len(runs) != 0 {
+		t.Errorf("a paused schedule wrote %d runs", len(runs))
+	}
+	if got := r.schedule(s.ID); !got.Paused || got.NextRunAt != nil {
+		t.Errorf("after the firing: paused=%v next_run_at=%v, want paused with no next run", got.Paused, got.NextRunAt)
+	}
+}
