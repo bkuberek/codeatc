@@ -49,6 +49,7 @@ func (m *Module) hosts(ctx context.Context) (protocol.Hosts, error) {
 		if r := report(machine); r != nil {
 			h.MemoryPressure, h.MemoryAvailableBytes = r.Machine.MemoryPressure, r.Machine.MemoryAvailableBytes
 			h.Load1, h.Cores, clis = r.Machine.Load1, r.Machine.Cores, r.Providers
+			h.Worktrees = r.Worktrees
 		}
 		if len(clis) == 0 {
 			clis = manifestProviders(machine.Manifest)

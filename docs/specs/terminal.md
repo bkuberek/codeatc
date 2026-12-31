@@ -64,7 +64,7 @@ tmux's command line reads an argument that ends in a semicolon as the end of a c
 
 ### Keep the server alive across `atcd` restarts
 
-The tmux server forks from `atcd`, so the service manager must not kill it when `atcd` stops.
+The tmux server forks from `atcd`, so the service manager must not kill it when `atcd` stops. The `tmux` call that can start the server runs in the root directory, which the server keeps as its working directory for as long as it runs; a server started from inside a worktree would keep that worktree `in_use` ([Worktrees](#worktrees)).
 
 - Linux systemd user unit: `KillMode=process`, `Restart=always`, `RestartSec=5`. systemd's default `KillMode=control-group` kills every process in the unit's cgroup, including a tmux server that `atcd` forked, whatever its parent is now. On Linux, lingering must be on for the owner's user (`loginctl enable-linger`), or the user manager stops at logout.
 - macOS LaunchAgent: `AbandonProcessGroup` set to `true`, `KeepAlive` set to `true`. Spike S4 showed that the tmux server survives launchd restarts and unloads even without `AbandonProcessGroup`, because it daemonizes into its own process group; the setting stays as a guard for child processes ([deployment.md](./deployment.md#service-units)).
@@ -419,7 +419,7 @@ All daemon-owned Git commands, including checkout clones, Clone here, and worktr
 
 Cleanup runs when a managed session with a worktree ends (a stop, a process that died, a dead pane that was closed, a machine that rebooted), on every `atcd` start, and daily at 04:00 local time for worktrees kept earlier. `atcd` removes the worktree only when all three checks pass:
 
-1. No process has its working directory inside the path (Linux: `/proc/*/cwd`; macOS: `lsof -d cwd -Fn`). Otherwise the reason is `in_use`.
+1. No process has its working directory inside the path (Linux: `/proc/*/cwd`; macOS: `lsof -d cwd -Fpcn`). Otherwise the reason is `in_use`, and the detail names up to 5 of those processes by command name and PID, such as `tmux (pid 1340)`, and how many more there are.
 2. `git -C <path> status --porcelain` prints nothing. Otherwise the reason is `uncommitted`.
 3. `git -C <path> rev-list --count <branch> --not --remotes` prints `0`. Otherwise the reason is `unpushed`.
 

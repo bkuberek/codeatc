@@ -1260,3 +1260,34 @@ func TestProjectTrackerThroughTheOwnerAPI(t *testing.T) {
 		t.Fatalf("to none = %s", got.body)
 	}
 }
+
+// atc_hosts carries the worktree count of each machine's last report, and none for a machine whose report has none.
+func TestHostsCarryTheWorktreeCount(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	r.machine("beta")
+	machine, err := r.st.GetMachine(t.Context(), alpha.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report protocol.ResourceReport
+	if err := json.Unmarshal(machine.LastReport, &report); err != nil {
+		t.Fatal(err)
+	}
+	report.Worktrees = &protocol.WorktreeUsage{Count: 5, Bytes: 3 << 30, CheckedAgeMs: 1000}
+	if _, err := alpha.client.Heartbeat(t.Context(), protocol.HeartbeatRequest{Epoch: alpha.epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := alpha.client.Hosts(t.Context(), alpha.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hosts.Hosts {
+		switch {
+		case h.Name == "alpha" && (h.Worktrees == nil || h.Worktrees.Count != 5 || h.Worktrees.Bytes != 3<<30):
+			t.Errorf("alpha's worktrees = %+v", h.Worktrees)
+		case h.Name == "beta" && h.Worktrees != nil:
+			t.Errorf("beta's worktrees = %+v", h.Worktrees)
+		}
+	}
+}
