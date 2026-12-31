@@ -93,27 +93,7 @@ func TestIdleWorkerStopsAnAdoptedWorker(t *testing.T) {
 // launch it descends from. A session whose lane a stop ended, and one the owner started, stay driven.
 func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	clock := storetest.NewClock(t0)
-	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := 0
-	for i, m := range migrations {
-		if m.Version() == 39 {
-			split = i
-			break
-		}
-	}
-	if split == 0 {
-		t.Fatal("migration 0039 missing")
-	}
-	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.OpenAt(t, 39, store.WithClock(clock.Now))
 	// The fixtures below are written by this release's store, which reads the column of a later migration (0041):
 	// it is added for them and dropped again before the migrations run.
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
