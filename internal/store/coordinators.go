@@ -69,10 +69,36 @@ func (q *Queries) SetSessionRole(ctx context.Context, laneID, role, projectID st
 		if err != nil {
 			return fmt.Errorf("store: set session role: %w", err)
 		}
-		return q.emit(ctx, by, "session.role_changed", Subject{SubjectSession, laneID},
-			map[string]any{"from": cur.Role, "to": role, "project_id": nullString(projectID)})
+		if err := q.emit(ctx, by, "session.role_changed", Subject{SubjectSession, laneID},
+			map[string]any{"from": cur.Role, "to": role, "project_id": nullString(projectID)}); err != nil {
+			return err
+		}
+		return q.dropPendingCommandOfRole(ctx, out)
 	})
 	return out, err
+}
+
+// dropPendingCommandOfRole deletes the pending command of a session whose role just changed, with
+// session.command_expired (reason role_changed), and moves its machine to a new revision so the command leaves
+// desired state. A coordinator queued it for the session as it was: its rules (coordinators.md, atc_command) were
+// checked then, and a session adopted as a coordinator or a standing role's session, or let go, is no longer the
+// worker they allowed (X113).
+func (q *Queries) dropPendingCommandOfRole(ctx context.Context, s Session) error {
+	dropped, err := queryAll[PendingCommand](ctx, q.db,
+		"DELETE FROM pending_commands WHERE lane_id = $1 RETURNING "+pendingCommandCols, s.LaneID)
+	if err != nil {
+		return fmt.Errorf("store: drop pending command: %w", mapErr(err))
+	}
+	for _, c := range dropped {
+		if err := q.emit(ctx, SystemActor, "session.command_expired", Subject{SubjectSession, s.LaneID},
+			map[string]any{"command_id": c.ID, "command": c.Command, "reason": CommandExpiredRoleChanged}); err != nil {
+			return err
+		}
+		if _, err := q.bumpDesiredRev(ctx, s.MachineID); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // RecordCommandSent writes session.command_sent: a coordinator typed a slash

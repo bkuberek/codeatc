@@ -252,7 +252,7 @@ The project page's **Coordinator** panel becomes **Roles**. The coordinator's ca
 | `role.updated` | owner, or system (letting go of an adopted session that ended) | project | `role_id`, `slug`, `fields` (the changed field names) and the changed values, but `description` and `instructions`, of which only their sizes; a start, an adoption and a release record `lane_id` and `adopted` |
 | `role.deleted` | owner | project | `role_id`, `slug` |
 
-Launches, adoption and release also write `session.launch_requested` (with the role's slug in `role`) and `session.role_changed`, as they do for the coordinator.
+Launches, adoption and release also write `session.launch_requested` (with the role's slug in `role`) and `session.role_changed`, as they do for the coordinator. Adoption and release also drop the session's pending command, which a coordinator queued for a worker ([coordinators.md](./coordinators.md#how-the-console-applies-this), "Commands when idle").
 
 ## Database cost
 
