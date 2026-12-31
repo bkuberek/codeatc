@@ -67,3 +67,14 @@ test('clearing the goal sends an empty string while clearing the custom opening 
     { name: 'coordinator_prompt', type: 'custom', value: 'Coordinate the project.' },
   ], { coordinator_brief: '  ', coordinator_prompt: '' }), { coordinator_brief: '', coordinator_prompt: null });
 });
+
+test('the Settings signature ignores what the form does not show, and sees what it does', () => {
+  const project = { id: 'P1', name: 'alpha', autonomy: 'manual', coordinator_state: 'idle' };
+  const base = P.settingsSignature(project, machines);
+  const busy = machines.map((m) => ({ ...m, last_seen: 99, load: 3 }));
+  assert.equal(P.settingsSignature({ ...project, coordinator_state: 'working' }, busy), base, 'live state and heartbeats change nothing');
+  assert.notEqual(P.settingsSignature({ ...project, autonomy: 'supervised' }, machines), base, 'a project field');
+  assert.notEqual(P.settingsSignature(project, machines.map((m, i) => (i ? m : { ...m, name: 'renamed' }))), base, 'a machine name');
+  assert.notEqual(P.settingsSignature(project, machines.map((m, i) => (i ? m : { ...m, allow_workers: false }))), base, 'a machine marked for workers');
+  assert.notEqual(P.settingsSignature(project, machines.slice(1)), base, 'a machine gone');
+});

@@ -372,6 +372,11 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 			return store.Session{}, err
 		}
 	}
+	if len(row.SubagentList) > 0 {
+		if d.SubagentList, err = json.Marshal(row.SubagentList); err != nil {
+			return store.Session{}, err
+		}
+	}
 	s, _, err := tx.DiscoverSession(ctx, d)
 	return s, err
 }
@@ -385,6 +390,16 @@ func (a *applier) end(ctx context.Context, tx *store.Tx, s store.Session, row pr
 			params.Reason = info.EndReason
 		}
 		params.ExitCode, params.Signal = info.ExitCode, info.Signal
+	}
+	// The final row lists the subagents with none active (session-discovery.md, "Subagents").
+	if s.Live() && !sameSubagents(s.SubagentList, row.SubagentList) {
+		raw, err := json.Marshal(nonNilSubagents(row.SubagentList))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.UpdateSession(ctx, s.LaneID, store.SessionUpdate{SubagentList: raw, Actor: a.actor()}); err != nil {
+			return err
+		}
 	}
 	_, _, err := tx.EndSession(ctx, s.LaneID, params)
 	return err
@@ -512,6 +527,13 @@ func (a *applier) patch(ctx context.Context, tx *store.Tx, s store.Session, row 
 		}
 		u.Messaging, changed = raw, true
 	}
+	if !sameSubagents(s.SubagentList, row.SubagentList) {
+		raw, err := json.Marshal(nonNilSubagents(row.SubagentList))
+		if err != nil {
+			return u, false, err
+		}
+		u.SubagentList, changed = raw, true
+	}
 	return u, changed, nil
 }
 
@@ -533,6 +555,22 @@ func sameMessaging(stored json.RawMessage, row *protocol.Messaging) bool {
 	a, errA := json.Marshal(have)
 	b, errB := json.Marshal(row)
 	return errA == nil && errB == nil && string(a) == string(b)
+}
+
+// sameSubagents compares the stored subagent_list with a row's, as typed values, as sameMessaging does.
+func sameSubagents(stored json.RawMessage, row []protocol.Subagent) bool {
+	var have []protocol.Subagent
+	if len(stored) > 0 && json.Unmarshal(stored, &have) != nil {
+		return false
+	}
+	return slices.Equal(have, row) || (len(have) == 0 && len(row) == 0)
+}
+
+func nonNilSubagents(list []protocol.Subagent) []protocol.Subagent {
+	if list == nil {
+		return []protocol.Subagent{}
+	}
+	return list
 }
 
 // endAbsent ends every live lane of the machine that the snapshot does not list, with end_reason exited

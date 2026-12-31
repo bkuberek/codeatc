@@ -156,6 +156,7 @@ type SettingsValues struct {
 	NewMachinesRunWorkers     bool            `json:"new_machines_run_workers"`
 	DefaultCoordinatorMachine *MachineRefView `json:"default_coordinator_machine"`
 	UnreadBadge               bool            `json:"unread_badge"`
+	AutoPlacement             bool            `json:"auto_placement"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -171,6 +172,7 @@ type SettingDefaults struct {
 	MemoryFloorBytes      int64  `json:"memory_floor_bytes"`
 	NewMachinesRunWorkers bool   `json:"new_machines_run_workers"`
 	UnreadBadge           bool   `json:"unread_badge"`
+	AutoPlacement         bool   `json:"auto_placement"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -209,13 +211,13 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 		Settings: SettingsValues{
 			DefaultWorktreeRoot: s.DefaultWorktreeRoot,
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
-			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge,
+			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, AutoPlacement: s.AutoPlacement,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
 			DefaultWorktreeRoot: def.DefaultWorktreeRoot,
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
-			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge,
+			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, AutoPlacement: def.AutoPlacement,
 		},
 		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
 	}
@@ -323,7 +325,7 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge:
+	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)
