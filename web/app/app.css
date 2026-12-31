@@ -742,6 +742,9 @@ table.machine-rows td.main { min-width: 9rem; }
 .meter-cell .mbar { width: 100%; min-width: 3rem; max-width: 4.5rem; }
 .meter-sub, .load-tag { grid-column: 1 / -1; font-size: 11.5px; line-height: 1.2; color: var(--muted); }
 .load-tag { font-weight: 600; }
+button.load-tag { justify-self: start; margin: 0; padding: 0; border: 0; background: none; font-family: inherit; text-align: left; cursor: default;
+  -webkit-tap-highlight-color: transparent; }
+.load-tag.mark-busy { color: var(--ink); }
 .meter-num.mark-warning, .load-tag.mark-warning { color: var(--warn-ink); }
 .meter-num.mark-critical, .load-tag.mark-critical { color: var(--bad-ink); }
 .meter-cell.muted .meter-num { color: var(--muted); }
@@ -775,11 +778,11 @@ button.prov-chip { margin: 0; font-family: inherit; text-align: left; cursor: de
 .prov-item { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 0; min-width: 0; }
 .prov-version { max-width: 12rem; padding-left: 9px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font-family: var(--font-mono); font-size: 10.5px; line-height: 1; color: var(--muted); font-variant-numeric: tabular-nums; }
-.prov-tip { inset: auto; margin: 0; position: fixed; width: max-content; max-width: min(22rem, calc(100vw - 16px)); padding: 10px 12px;
+.detail-tip { inset: auto; margin: 0; position: fixed; width: max-content; max-width: min(22rem, calc(100vw - 16px)); padding: 10px 12px;
   border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); box-shadow: var(--pop-shadow);
   font-size: 12.5px; line-height: 1.45; pointer-events: none; }
-.prov-tip-head { display: block; margin-bottom: 2px; font-size: 13px; }
-.prov-tip-line { color: var(--ink-2); }
+.detail-tip-head { display: block; margin-bottom: 2px; font-size: 13px; }
+.detail-tip-line { color: var(--ink-2); }
 .atcd-cell { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 12.5px; }
 .atcd-cell.same .atcd-version { color: var(--muted); }
 .atcd-cell .badge { font-family: var(--font-body); }

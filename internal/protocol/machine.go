@@ -368,6 +368,16 @@ type MachineReadings struct {
 	IOPressureSomeAvg10     *float64 `json:"io_pressure_some_avg10,omitempty"`
 	IOPressureSomeAvg60     *float64 `json:"io_pressure_some_avg60,omitempty"`
 	UptimeMs                *int64   `json:"uptime_ms,omitempty"`
+	// The CPU readings of G42 (worker-protocol.md, "Heartbeat"): PSI over 5 minutes on Linux, the CPU model, the
+	// performance and efficiency cores on macOS, the busiest process names on Linux, and whether the CPU was thermally
+	// throttled since the previous report on Linux.
+	CPUPressureSomeAvg300 *float64     `json:"cpu_pressure_some_avg300,omitempty"`
+	IOPressureSomeAvg300  *float64     `json:"io_pressure_some_avg300,omitempty"`
+	CPUModel              string       `json:"cpu_model,omitempty"`
+	PerformanceCores      *int         `json:"performance_cores,omitempty"`
+	EfficiencyCores       *int         `json:"efficiency_cores,omitempty"`
+	TopProcesses          []TopProcess `json:"top_processes,omitempty"`
+	CPUThrottled          *bool        `json:"cpu_throttled,omitempty"`
 }
 
 // Validate checks that the shares are 0 to 100 and the sizes and the uptime not negative.
@@ -382,6 +392,8 @@ func (r MachineReadings) Validate() error {
 		{"cpu_pressure_some_avg60", r.CPUPressureSomeAvg60},
 		{"io_pressure_some_avg10", r.IOPressureSomeAvg10},
 		{"io_pressure_some_avg60", r.IOPressureSomeAvg60},
+		{"cpu_pressure_some_avg300", r.CPUPressureSomeAvg300},
+		{"io_pressure_some_avg300", r.IOPressureSomeAvg300},
 	}
 	for _, share := range shares {
 		if share.value != nil && !(*share.value >= 0 && *share.value <= 100) {
@@ -401,7 +413,7 @@ func (r MachineReadings) Validate() error {
 			return fmt.Errorf("%s is not negative", size.name)
 		}
 	}
-	return nil
+	return r.validateCPU()
 }
 
 // MachineReport is what atcd measured of its machine.

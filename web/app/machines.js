@@ -54,7 +54,7 @@
       h('button', { class: 'btn primary', type: 'button', text: 'Add a machine', onclick: function () { addMachineDialog().then(load); } })));
     host.appendChild(body);
     var Fleet = root.LabFleet;
-    var tip = Fleet.tipper(), chipTip = Fleet.chipTipper();
+    var tip = Fleet.tipper(), detailTip = Fleet.detailTipper();
 
     // Each read takes the console's version afresh, so a tab left open across an upgrade of the console compares
     // each atcd with the console that runs now.
@@ -64,6 +64,7 @@
         API.consoleInfo(true).then(function (c) { return c.version || ''; }, function () { return ''; }),
         API.joinTokens().then(function (r) { return r.join_tokens || []; }, function () { return []; }),
         API.usageWindows().then(function (r) { return r.windows || []; }, function () { return []; }),
+        API.settings().then(function (r) { return r.settings.memory_floor_bytes; }, function () { return null; }),
       ]).then(function (r) {
         var restore = UI.captureState(body);
         var machines = r[0].machines || [];
@@ -72,7 +73,7 @@
         var next = Fleet.summaryLine(machines);
         summaryHost.replaceWith(next);
         summaryHost = next;
-        body.appendChild(Fleet.listTable({ machines: machines, windows: r[3], consoleVersion: r[1], now: now }, tip, chipTip));
+        body.appendChild(Fleet.listTable({ machines: machines, windows: r[3], consoleVersion: r[1], now: now, memoryFloor: r[4] }, tip, detailTip));
         if (r[2].length) {
           body.appendChild(UI.panel('Join tokens waiting to be used', UI.table([
             { label: 'Machine', cell: function (g) { return g.machine_name; } },
@@ -83,12 +84,12 @@
         }
         restore();
         tip.reopen();
-        chipTip.reopen();
+        detailTip.reopen();
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
     load();
     var stop = Live.watch({ types: ['machine.', 'join_grant.'], every: 20000 }, load);
-    return function () { stop(); tip.stop(); chipTip.stop(); };
+    return function () { stop(); tip.stop(); detailTip.stop(); };
   }
 
   function terminalReason(m, count) {

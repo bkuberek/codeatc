@@ -86,7 +86,7 @@ const machineListRowsJS = `JSON.stringify(Object.fromEntries([].map.call(documen
 		kind: status.className.replace(/.*status-/, ''), system: text(cell('Machine').querySelector('.machine-sys')),
 		cpu: text(cell('CPU').querySelector('.meter-num')), memory: text(cell('Memory').querySelector('.meter-num')), disk: text(cell('Disk').querySelector('.meter-num')),
 		marks: [].map.call(tr.querySelectorAll('.meter-num.mark-warning, .meter-num.mark-critical'), function (n) { return n.closest('[data-metric]').dataset.metric + ':' + n.className.replace(/.*mark-/, ''); }).join(','),
-		load: text(tr.querySelector('.load-tag')), loadMark: (function (l) { var m = l && /mark-(\w+)/.exec(l.className); return m ? m[1] : ''; })(tr.querySelector('.load-tag')), workers: text(cell('Workers').querySelector('.meter-num')),
+		load: text(tr.querySelector('.load-tag [aria-hidden]')), loadMark: (function (l) { var m = l && /mark-(\w+)/.exec(l.className); return m ? m[1] : ''; })(tr.querySelector('.load-tag')), workers: text(cell('Workers').querySelector('.meter-num')),
 		chips: [].map.call(tr.querySelectorAll('.prov-chip-label'), text), titles: [].map.call(tr.querySelectorAll('.prov-chip'), function (c) { return c.querySelector('.sr-only').textContent; }),
 		pcts: [].map.call(tr.querySelectorAll('.prov-chip-pct'), function (p) { return p.lastChild.textContent + ':' + p.className.replace(/.*use-/, ''); }),
 		described: [].map.call(tr.querySelectorAll('.prov-chip'), function (c) { var d = document.getElementById(c.getAttribute('aria-describedby')); return d ? d.textContent : ''; }),
@@ -100,12 +100,13 @@ const machineListRowsJS = `JSON.stringify(Object.fromEntries([].map.call(documen
 
 // TestTheMachinesListInABrowser proves the Machines list (console-api.md, "The Machines list") at 1440 by 900 and 390
 // by 844 in both schemes: the fleet's line, one status per machine from its reachability and health with its notes a
-// press or a hover away (and still open across a refresh), the meters with their marks and the load under CPU marked
-// only where it matters, workers against the cap, provider chips with the account's domain and the weekly use and never
+// press or a hover away (and still open across a refresh) with its warnings in words and its placement, the meters
+// with their marks and the CPU load's level and details under CPU, workers against the cap, provider chips with the account's domain and the weekly use and never
 // an email, the CLI version under each chip, each chip's details in its description and its tooltip,
 // the system, atcd flagged only when it differs from the console, a stale heard time, rows of one height on a desk, no
 // sideways scroll, and that a list read after the console's upgrade compares atcd with the new version. With
-// ATC_BROWSER_SHOTS set it keeps a screenshot of the list, of an open status and of an open chip tooltip.
+// ATC_BROWSER_SHOTS set it keeps a screenshot of the list, of an open status, of an open chip tooltip and of an open
+// load tooltip.
 func TestTheMachinesListInABrowser(t *testing.T) {
 	path := chromium(t)
 	old := version.Version
@@ -191,7 +192,11 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 		}
 	}
 	w.seedHealth(map[string]store.Machine{"alpha": alpha, "beta": beta, "gamma": gamma}, map[string]protocol.ResourceReport{
-		"alpha": healthReport(nil),
+		"alpha": healthReport(func(r *protocol.ResourceReport) {
+			r.Machine.CPUModel, r.Machine.CPUThrottled = "Example CPU 9000", new(false)
+			r.Machine.CPUPressureSomeAvg300, r.Machine.IOPressureSomeAvg300 = new(1.5), new(0.5)
+			r.Machine.TopProcesses = []protocol.TopProcess{{Name: "node", CPUPct: 180.4}, {Name: "codex", CPUPct: 30}}
+		}),
 		"beta": healthReport(func(r *protocol.ResourceReport) {
 			r.Machine.Cores = 12
 			r.Machine.Load5 = 21.84
@@ -327,7 +332,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 				a, b, g, d, z := rows["alpha"], rows["beta"], rows["gamma"], rows["delta"], rows["zeta"]
-				if a.Status != "healthy" || a.Count != "" || a.CPU != "18%" || a.Memory != "40%" || a.Disk != "19%" || a.Marks != "" || a.Load != "load 0.12" || a.LoadMark != "" ||
+				if a.Status != "healthy" || a.Count != "" || a.CPU != "18%" || a.Memory != "40%" || a.Disk != "19%" || a.Marks != "" || a.Load != "0.2× ok" || a.LoadMark != "ok" ||
 					a.Workers != "2 / 4" || a.System != "Linux · amd64" || a.Atcd != "0.4.2" || a.Stale || a.Uses != 2 ||
 					!slices.Equal(a.Chips, []string{"example.com", "example.org"}) {
 					t.Errorf("alpha's row = %+v", a)
@@ -335,7 +340,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				if len(a.Titles) != 2 || a.Titles[0] != "Claude Code: user@example.com · weekly 61%" || a.Titles[1] != "Codex: dev@example.org · weekly 88%" {
 					t.Errorf("alpha's chips say %q", a.Titles)
 				}
-				if b.Status != "warning" || b.Count != "1" || b.Kind != "warn" || b.Load != "load 1.82" || b.LoadMark != "warning" || b.Workers != "1 / 4" ||
+				if b.Status != "warning" || b.Count != "1" || b.Kind != "warn" || b.Load != "1.8× overloaded" || b.LoadMark != "critical" || b.Workers != "1 / 4" ||
 					b.System != "macOS · arm64" || b.Atcd != "0.4.1update available" {
 					t.Errorf("beta's row = %+v", b)
 				}
@@ -398,7 +403,8 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				}
 				waitFor(popOpen + ` && ` + gammaStatus + `.getAttribute('aria-expanded') === 'true'`)
 				pop := read(popOpen + `.textContent`)
-				if !strings.Contains(pop, "Disk 4.0% free at /home/user") || !strings.Contains(pop, "Memory available 7.9%") || !strings.Contains(pop, protocol.WarnOTLPUnavailable) {
+				if !strings.Contains(pop, "Disk 4.0% free at /home/user") || !strings.Contains(pop, "Memory available 7.9%") || !strings.Contains(pop, protocol.WarnOTLPUnavailable) ||
+					!strings.Contains(pop, "Telemetry does not reach atcd") || !strings.Contains(pop, "PlacementNot taking workers: the owner has not marked it for workers.") {
 					t.Errorf("gamma's notes = %q", pop)
 				}
 				if read(`String((function (p, b) { var r = p.getBoundingClientRect(), s = b.getBoundingClientRect(); return r.top >= s.bottom && r.left >= 0 && r.right <= innerWidth; })(`+popOpen+`, `+gammaStatus+`))`) != "true" {
@@ -471,7 +477,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 
 				// A chip's tooltip: its details on focus (a tap focuses a chip on a touch screen) and on a press, kept across a
 				// refresh while the chip has the focus, and closed by Escape; on a desk also while the pointer rests on it.
-				const chipTip = `document.querySelector('.prov-tip:popover-open')`
+				const chipTip = `document.querySelector('.detail-tip:popover-open')`
 				const alphaChip = `document.querySelector('table.rows tbody tr:nth-child(1) .prov-chip')`
 				tipSays := func(want ...string) string {
 					cond := chipTip + ` && ` + chipTip + `.getAttribute('aria-hidden') === 'true'`
@@ -510,6 +516,26 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 					}
 					waitFor(`!` + chipTip)
 				}
+
+				// alpha's load describes its Linux readings: threads and model, pressure over three spans, the busiest names.
+				if got := read(`document.getElementById(document.querySelector('table.rows tbody tr:nth-child(1) .load-tag').getAttribute('aria-describedby')).textContent`); !strings.Contains(got, "16 threads · Example CPU 9000. CPU pressure 2% · 2% · 2% (10 s, 1 min, 5 min). IO pressure 0% · 1% · 1% (10 s, 1 min, 5 min). Busiest: node 180% · codex 30%. No thermal throttling") {
+					t.Errorf("alpha's load says %q", got)
+				}
+				// The load under CPU opens its details the same way: beta, a Mac at 21.8 on 12 cores, is overloaded.
+				betaLoad := `document.querySelector('table.rows tbody tr:nth-child(2) .load-tag')`
+				if got := read(`(function (b) { var d = document.getElementById(b.getAttribute('aria-describedby')); return b.querySelector('.sr-only').textContent + '|' + (d ? d.textContent : ''); })(` + betaLoad + `)`); !strings.HasPrefix(got, "CPU load 1.8 per core, overloaded|CPU load: overloaded, 1.8× (21.8 / 12 cores). CPU-bound: work waits for the CPU 2% of the time; fewer workers would run faster. Load 2.40 · 21.84 · 1.50 (1, 5, 15 min)") {
+					t.Errorf("beta's load says %q", got)
+				}
+				if err := chromedp.Do(ctx, clickButton(`table.rows tbody tr:nth-child(2) .load-tag`)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(tipSays("CPU load: overloaded, 1.8× (21.8 / 12 cores)", "CPU-bound", "Load per core 0.20 · 1.82 · 0.13") + ` && document.activeElement === ` + betaLoad)
+				shoot("load", false)
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`!` + chipTip)
+				read(`document.activeElement.blur(), 'ok'`)
 
 				// After the console's upgrade, the next read of the list compares each atcd with the new version.
 				read(`(function () { var fetch = window.fetch; window.fetch = function (u, init) { return fetch(u, init).then(function (r) {

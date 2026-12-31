@@ -63,9 +63,10 @@ type SystemSampler struct {
 	// Roots returns the checkout and folder paths of the project registry; nil reads none.
 	Roots func() []string
 
-	probe fsProbe // nil means systemProbe{}
-	cpu   cpuState
-	disk  diskStep
+	probe     fsProbe // nil means systemProbe{}
+	cpu       cpuState
+	cpuDetail cpuDetail
+	disk      diskStep
 }
 
 // NewSystemSampler returns the sampler of this machine.
@@ -99,10 +100,17 @@ func (s *SystemSampler) Sample(ctx context.Context) (Sample, error) {
 	cpu, io := readPressures(ctx)
 	if cpu != nil {
 		readings.CPUPressureSomeAvg10, readings.CPUPressureSomeAvg60 = &cpu.Avg10, &cpu.Avg60
+		if cpu.HasAvg300 {
+			readings.CPUPressureSomeAvg300 = &cpu.Avg300
+		}
 	}
 	if io != nil {
 		readings.IOPressureSomeAvg10, readings.IOPressureSomeAvg60 = &io.Avg10, &io.Avg60
+		if io.HasAvg300 {
+			readings.IOPressureSomeAvg300 = &io.Avg300
+		}
 	}
+	s.cpuDetail.read(ctx, readings)
 	if readings.UptimeMs, err = readUptime(ctx); err != nil {
 		errs = append(errs, fmt.Errorf("uptime: %w", err))
 	}
@@ -279,7 +287,11 @@ func parseMeminfo(text string) (meminfo, error) {
 
 // pressureSome is the "some" line of a /proc/pressure file: the share of time at least one task stalled, over 10 and
 // 60 seconds.
-type pressureSome struct{ Avg10, Avg60 float64 }
+// pressureSome is the "some" line of a pressure file; Avg300 is absent (HasAvg300 false) from a line without it.
+type pressureSome struct {
+	Avg10, Avg60, Avg300 float64
+	HasAvg300            bool
+}
 
 // parsePressure reads the "some" line of a /proc/pressure file.
 func parsePressure(text string) (pressureSome, error) {
@@ -304,6 +316,11 @@ func parsePressure(text string) (pressureSome, error) {
 					return pressureSome{}, err
 				}
 				out.Avg60, have60 = v, true
+			}
+			if value, ok := strings.CutPrefix(field, "avg300="); ok {
+				if v, err := strconv.ParseFloat(value, 64); err == nil && v >= 0 && v <= 100 {
+					out.Avg300, out.HasAvg300 = v, true
+				}
 			}
 		}
 		if have10 && have60 {

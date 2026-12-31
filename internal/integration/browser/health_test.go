@@ -260,7 +260,7 @@ func TestTheMachineHealthInABrowser(t *testing.T) {
 					return [tr.querySelector('td.main a').textContent, {
 						status: tr.querySelector('.machine-status .status-word').textContent,
 						meters: [].map.call(tr.querySelectorAll('.meter-cell[data-metric]'), function (c) { return c.dataset.metric + ' ' + c.querySelector('.meter-num').textContent; }).join(' · '),
-						load: load ? ((/mark-(\w+)/.exec(load.className) || [])[1] || 'plain') + ' ' + load.textContent : '',
+						load: load ? ((/mark-(\w+)/.exec(load.className) || [])[1] || 'plain') + ' ' + load.querySelector('[aria-hidden]').textContent : '',
 						marked: [].map.call(tr.querySelectorAll('.meter-num.mark-warning, .meter-num.mark-critical'), function (p) { return p.parentNode.dataset.metric + ':' + p.className.replace(/.*mark-/, ''); }).join(',')
 					}];
 				})))`)
@@ -268,10 +268,10 @@ func TestTheMachineHealthInABrowser(t *testing.T) {
 				if err := json.Unmarshal([]byte(rowsJSON), &rows); err != nil {
 					t.Fatal(err)
 				}
-				if got := rows["alpha"]; got.Status != "healthy" || got.Meters != "cpu 18% · memory 40% · disk 19%" || got.Load != "plain load 0.12" || got.Marked != "" {
+				if got := rows["alpha"]; got.Status != "healthy" || got.Meters != "cpu 18% · memory 40% · disk 19%" || got.Load != "ok 0.2× ok" || got.Marked != "" {
 					t.Errorf("alpha's row = %+v", got)
 				}
-				if got := rows["beta"]; got.Status != "warning" || got.Load != "warning load 1.82" || got.Marked != "" {
+				if got := rows["beta"]; got.Status != "warning" || got.Load != "critical 1.8× overloaded" || got.Marked != "" {
 					t.Errorf("beta's row = %+v", got)
 				}
 				if got := rows["gamma"]; got.Status != "critical" || got.Marked != "memory:warning,disk:critical" {
