@@ -252,7 +252,7 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		}
 		return err
 	case *protocol.UsageSubscription:
-		return tx.DetectSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, p.Email)
+		return tx.DetectSubscriptionAt(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, p.Email, ev.OccurredAt)
 	case *protocol.UsageSession:
 		return a.usageSession(ctx, tx, ev, p)
 	case *protocol.UsageWindow:
@@ -412,7 +412,7 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 	if err != nil {
 		return err
 	}
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, s.Provider, p.SubscriptionKey, p.PlanType)
+	subscription, err := tx.ResolveSubscriptionAt(ctx, a.machine.ID, s.Provider, p.SubscriptionKey, p.PlanType, ev.OccurredAt)
 	if err != nil {
 		return err
 	}
@@ -431,7 +431,7 @@ func (a *applier) usageSession(ctx context.Context, tx *store.Tx, ev protocol.Ev
 // usageWindow records a subscription window reading. The store drops one that arrives within a minute of a stored
 // reading of the same window, and that is not a refusal.
 func (a *applier) usageWindow(ctx context.Context, tx *store.Tx, ev protocol.Event, p *protocol.UsageWindow) error {
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+	subscription, err := tx.ResolveSubscriptionAt(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, ev.OccurredAt)
 	if err != nil {
 		return err
 	}
@@ -472,7 +472,7 @@ func (a *applier) applyRollup(ctx context.Context, tx *store.Tx, ev protocol.Eve
 		_, err := a.keep(ctx, tx, ev, ev.Data)
 		return err
 	}
-	subscription, err := tx.ResolveSubscription(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType)
+	subscription, err := tx.ResolveSubscriptionAt(ctx, a.machine.ID, p.Provider, p.SubscriptionKey, p.PlanType, ev.OccurredAt)
 	if err != nil {
 		return err
 	}
