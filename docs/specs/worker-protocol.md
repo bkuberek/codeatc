@@ -179,6 +179,7 @@ Each `atcd` process start opens a new epoch. The console increments `machines.ep
 | `checkouts` | The report's `checkouts` and `clone` relays (release P6, [Heartbeat](#heartbeat)) | The machine's checkouts are `unknown`, and Clone here refuses `409 clone_unsupported` |
 | `all_permission_modes` | A launch item's `permission_mode` beyond Claude's `default`, `acceptEdits`, `plan` and `bypassPermissions` and Codex's `default`, `full_auto` and `bypass` ([terminal.md](./terminal.md#launch-command)) | A launch with another mode, its own or the project's, is refused, `409 permission_mode_unsupported` |
 | `command_enter` | The pane relay's `command_enter` frame: a guarded Enter on a command left unsent ([terminal.md](./terminal.md#slash-command-input)) | The console sends no key to settle a command left unsent, and notifies instead |
+| `idle_worker_stops` | Conditional automatic idle stops: fresh-state guarding and persistent worktree retention ([Conditional idle stops](#conditional-idle-stops)) | The console sends no automatic idle-stop item; explicit owner stops are unaffected |
 
 The console keeps the list of the machine's current session in memory and in `manifest` (as `features`), and ignores a name it does not know. The protocol number does not change: an `atcd` without the field gets no item it cannot apply, and an older console ignores the field.
 

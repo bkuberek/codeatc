@@ -534,7 +534,6 @@ Browser tests wait for the requested item and its owner request in the current s
 
 ## Deferred
 
-- Linear and Jira (phase E, decision W1): credential files on the tracker machine, their readers, mappings and fragments, and Settings' fields for them.
 - Editing items from the console.
 
 
