@@ -160,6 +160,7 @@ type SessionView struct {
 	CLIVersion      *string         `json:"cli_version"`
 	Entrypoint      *string         `json:"entrypoint"`
 	Subagents       int             `json:"subagents"`
+	SubagentList    json.RawMessage `json:"subagent_list"`
 	Messaging       json.RawMessage `json:"messaging"`
 	Warnings        []string        `json:"warnings"`
 	LastActivityAt  *int64          `json:"last_activity_at"`
@@ -224,7 +225,7 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 		TmuxTarget: s.TmuxTarget, PID: s.PID, ProcessStartedAt: s.ProcessStartedAt, ClientPID: s.ClientPID,
 		CWD: s.CWD, WorktreePath: s.WorktreePath, WorktreeState: s.WorktreeState, Branch: s.Branch,
 		IssueRef: s.IssueRef, Title: s.Title, Model: s.Model, Effort: s.Effort, CLIVersion: s.CLIVersion,
-		Entrypoint: s.Entrypoint, Subagents: s.Subagents, Messaging: s.Messaging, Warnings: s.Warnings,
+		Entrypoint: s.Entrypoint, Subagents: s.Subagents, SubagentList: s.SubagentList, Messaging: s.Messaging, Warnings: s.Warnings,
 		LastActivityAt: s.LastActivityAt, StopRequestedAt: s.StopRequestedAt, StopMode: s.StopMode,
 		StartedAt: s.StartedAt, EndedAt: s.EndedAt, EndReason: s.EndReason, CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
@@ -269,6 +270,9 @@ func sessionView(s store.Session, machine store.Machine, nowMs int64) SessionVie
 	}
 	if len(v.Messaging) == 0 {
 		v.Messaging = json.RawMessage(`{}`)
+	}
+	if len(v.SubagentList) == 0 {
+		v.SubagentList = json.RawMessage(`[]`)
 	}
 	v.Freshness = FreshnessLastReported
 	if machine.Reachable {
