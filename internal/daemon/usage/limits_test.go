@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -564,5 +565,59 @@ func TestTheAppServerExchangeFailsOnAnErrorOrASilentServer(t *testing.T) {
 	blocked, _ := io.Pipe()
 	if _, err := exchange(ctx, out, blocked); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// A live Claude session that discovery follows for SilentStatusLineAfter with no drop file means the status line
+// writes none for atcd: atcd warns once, and again only after SilentStatusLineEvery. A session with a file, a Codex
+// session and a session discovery stopped asking about do not count.
+func TestASilentStatusLineIsWarnedAboutAtMostOnceEverySixHours(t *testing.T) {
+	r := newRig(t)
+	logs := &bytes.Buffer{}
+	r.host.logger = slog.New(slog.NewTextHandler(&lockedWriter{w: logs}, nil))
+	dir := filepath.Join(r.stateDir, LimitsDirName)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	const silentSID, gone = "6f0c2c1e-0000-4000-8000-0000000000bb", "6f0c2c1e-0000-4000-8000-0000000000cc"
+	warnings := func() int { return strings.Count(logs.String(), "no status line drop file") }
+	// run moves the clock in steps of a minute, with discovery asking about the sessions it follows at each step.
+	run := func(d time.Duration, asked ...string) {
+		t.Helper()
+		for end := r.clock.Now().Add(d); r.clock.Now().Before(end); {
+			r.clock.Advance(time.Minute)
+			for _, psid := range asked {
+				r.c.SessionContext(protocol.ProviderClaude, psid)
+			}
+			r.c.SessionContext(protocol.ProviderCodex, codexSID)
+			drop(t, dir, dropSID, func(b map[string]any) { b["written_at"] = float64(r.clock.Now().Unix()) })
+			r.c.pollLimits(context.Background())
+		}
+	}
+
+	// Discovery stops asking about gone after ten minutes: it is forgotten, and never counts.
+	run(10*time.Minute, dropSID, silentSID, gone)
+	run(SilentStatusLineAfter-10*time.Minute, dropSID, silentSID) // silentSID was first asked about a minute in
+	if warnings() != 0 {
+		t.Fatalf("warned before %v: %s", SilentStatusLineAfter, logs)
+	}
+	run(time.Minute, dropSID, silentSID)
+	if warnings() != 1 || !strings.Contains(logs.String(), "sessions=1") || !strings.Contains(logs.String(), dir) {
+		t.Fatalf("after %v: %d warnings: %s", SilentStatusLineAfter, warnings(), logs)
+	}
+	run(SilentStatusLineEvery-time.Minute, dropSID, silentSID)
+	if warnings() != 1 {
+		t.Fatalf("warned again within %v: %s", SilentStatusLineEvery, logs)
+	}
+	run(time.Minute, dropSID, silentSID)
+	if warnings() != 2 {
+		t.Fatalf("not warned again after %v: %s", SilentStatusLineEvery, logs)
+	}
+
+	// Once the status line writes the session's file, nothing is missing any more.
+	drop(t, dir, silentSID, nil)
+	run(SilentStatusLineEvery+time.Minute, dropSID, silentSID)
+	if warnings() != 2 {
+		t.Fatalf("warned about a session with a file: %s", logs)
 	}
 }

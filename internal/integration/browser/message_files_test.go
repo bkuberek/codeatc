@@ -39,12 +39,12 @@ func TestMessageFileDrawer(t *testing.T) {
 		}
 	}
 	var msg store.Message
-	err = w.st.InTx(ctx0, func(tx *store.Tx) error {
-		seq, err := tx.NextSenderSeq(ctx0, store.FromSession, sender.LaneID)
+	err = w.st.InTx(ctx0, func(ctx context.Context, tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSession, sender.LaneID)
 		if err != nil {
 			return err
 		}
-		msg, _, err = tx.CreateMessage(ctx0, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSession,
+		msg, _, err = tx.CreateMessage(ctx, store.NewMessage{Address: protocol.AddressOwner, FromKind: store.FromSession,
 			FromID: sender.LaneID, SenderSeq: seq, Kind: store.MsgNotice,
 			Body: "[plan](./drawer.md#owner-inbox) and [missing](./missing.md)"})
 		return err

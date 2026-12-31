@@ -250,6 +250,8 @@
 .radar-panel .radar-panel-title { margin: 0; font: 600 17px/1.25 var(--font-display); letter-spacing: -0.01em; text-transform: none; color: var(--ink); }
 .radar-panel-sub { margin: 3px 0 0; color: var(--muted); font-size: 13px; }
 .radar-panel-sub[hidden] { display: none; }
+.radar-panel-action { margin: 6px 0 0; }
+.radar-panel-action[hidden] { display: none; }
 .radar-panel-body { display: flex; flex-direction: column; gap: 18px; box-sizing: border-box; padding: 16px 16px calc(16px + var(--radar-panel-tail, 0px)); }
 .radar-panel-overview { display: contents; }
 .radar-panel h2, .radar-items > summary, .radar-reading > summary { font: 600 13px/1.2 var(--font-body); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }

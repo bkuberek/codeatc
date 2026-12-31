@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"testing"
@@ -72,8 +73,8 @@ func TestNotificationsRollbackClaimsRetentionAndQuietBound(t *testing.T) {
 	f := newFixture(t)
 	d := notificationDestination(t, f)
 	stop := errors.New("rollback")
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
-		_, _, err := tx.CreateMessage(f.ctx, store.NewMessage{Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 1, Kind: store.MsgInstruction, Body: "example"})
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		_, _, err := tx.CreateMessage(ctx, store.NewMessage{Address: "owner", FromKind: store.FromSession, FromID: "alpha", SenderSeq: 1, Kind: store.MsgInstruction, Body: "example"})
 		if err != nil {
 			return err
 		}

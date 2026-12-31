@@ -117,6 +117,8 @@ type Scan struct {
 	Costs map[string]costReading
 	// Contexts holds the context window reading of each session, by provider session ID.
 	Contexts map[string]contextReading
+	// Files holds the sessions that have a file written in the last 7 days, usable or not.
+	Files map[string]bool
 	// Ignored counts the files that were present and unusable, and Deleted the old ones removed.
 	Ignored, Deleted int
 }
@@ -149,7 +151,7 @@ func EnsureLimitsDir(stateDir string) (string, error) {
 // another schema, and one whose session_id is not its name; it deletes the files last modified more than 7 days
 // ago. It never fails on one bad file: that file is counted and skipped.
 func ScanDropDir(dir string, now time.Time) (Scan, error) {
-	scan := Scan{Costs: map[string]costReading{}, Contexts: map[string]contextReading{}}
+	scan := Scan{Costs: map[string]costReading{}, Contexts: map[string]contextReading{}, Files: map[string]bool{}}
 	entries, err := os.ReadDir(dir)
 	if errors.Is(err, fs.ErrNotExist) {
 		return scan, nil
@@ -176,6 +178,7 @@ func ScanDropDir(dir string, now time.Time) (Scan, error) {
 			}
 			continue
 		}
+		scan.Files[stem] = true
 		if info.Size() > MaxDropBytes {
 			scan.Ignored++
 			continue

@@ -959,13 +959,13 @@ func TestWaitingMessageNotifiesTheOwnerAndTheSender(t *testing.T) {
 	worker := r.started(launched, store.StateIdle, "")
 	send := func(body string) store.Message {
 		var msg store.Message
-		err := r.st.InTx(t.Context(), func(tx *store.Tx) error {
-			seq, err := tx.NextSenderSeq(t.Context(), store.FromSession, coord.LaneID)
+		err := r.st.InTx(t.Context(), func(ctx context.Context, tx *store.Tx) error {
+			seq, err := tx.NextSenderSeq(ctx, store.FromSession, coord.LaneID)
 			if err != nil {
 				return err
 			}
 			generation := worker.Generation
-			msg, _, err = tx.CreateMessage(t.Context(), store.NewMessage{
+			msg, _, err = tx.CreateMessage(ctx, store.NewMessage{
 				Address: protocol.AddressLane + worker.LaneID, ToLaneID: worker.LaneID, ToGeneration: &generation,
 				FromKind: store.FromSession, FromID: coord.LaneID, SenderSeq: seq, Kind: store.MsgInstruction, Body: body,
 			})

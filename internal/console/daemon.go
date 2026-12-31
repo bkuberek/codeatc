@@ -189,7 +189,7 @@ func (c *Console) heartbeat(w http.ResponseWriter, r *http.Request, m store.Mach
 func (c *Console) applySnapshot(ctx context.Context, m store.Machine, rows []protocol.SessionRow) error {
 	a := c.newApplier(m)
 	a.snapshot = true
-	err := c.st.InTx(ctx, func(tx *store.Tx) error {
+	err := c.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		for _, row := range rows {
 			if row.LaneID != "" {
 				a.seenLanes[string(row.LaneID)] = true
@@ -249,7 +249,7 @@ func (c *Console) upload(w http.ResponseWriter, r *http.Request, m store.Machine
 func (c *Console) ingest(ctx context.Context, m store.Machine, req protocol.UploadRequest) (protocol.UploadReply, error) {
 	var reply protocol.UploadReply
 	var a *applier
-	err := c.st.InTx(ctx, func(tx *store.Tx) error {
+	err := c.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		cur, err := tx.LockMachine(ctx, m.ID)
 		if err != nil {
 			return err
