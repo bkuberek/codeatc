@@ -2801,21 +2801,24 @@
     }
 
     // While a text field of the panel has the focus the frame keeps its layout, whatever a phone's keyboard does to the
-    // viewport's height, and lays out again when the field loses the focus. A focused field scrolls into view on a coarse pointer.
+    // viewport's height, and lays out again when the field loses the focus, once the event that took the focus has run its
+    // course: a tap takes the focus on its press and clicks in the same task, so the frame keeps its layout until the click
+    // has landed on what the finger touched. A focused field scrolls into view on a coarse pointer.
     function isTextField(el) {
       return !!el && (el.tagName === 'TEXTAREA' || (el.tagName === 'INPUT' && !/^(checkbox|radio|button|submit|reset|file|range|color|image|hidden)$/.test(el.type)));
     }
+    var release = 0;
     panel.addEventListener('focusin', function (e) {
       if (!isTextField(e.target)) return;
       typing = true;
+      if (release) { root.clearTimeout(release); release = 0; }
       if (root.matchMedia && root.matchMedia('(pointer: coarse)').matches) {
         root.setTimeout(function () { if (root.document.activeElement === e.target) e.target.scrollIntoView({ block: 'nearest' }); }, 120);
       }
     });
     panel.addEventListener('focusout', function (e) {
-      if (!typing || (panel.contains(e.relatedTarget) && isTextField(e.relatedTarget))) return;
-      typing = false;
-      root.setTimeout(onResize, 0);
+      if (!typing || release || (panel.contains(e.relatedTarget) && isTextField(e.relatedTarget))) return;
+      release = root.setTimeout(function () { release = 0; typing = false; onResize(); }, 0);
     });
 
     var ro = root.ResizeObserver ? new root.ResizeObserver(function () { if (resize()) redraw(); }) : null;
