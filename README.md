@@ -136,8 +136,8 @@ These versions are tested: the test fixtures were captured from them ([session-d
 
 | Tool | macOS | Linux |
 |---|---|---|
-| Claude Code | 2.1.332 | 2.1.346, 2.1.353 |
-| Codex | 0.177.3 | 0.172.0, 0.180.0 |
+| Claude Code | 2.1.332, 2.1.353 | 2.1.346, 2.1.353 |
+| Codex | 0.177.3, 0.180.0 | 0.172.0, 0.180.0 |
 | tmux | 3.8 | 3.6 |
 
 The tmux versions are those the terminal behavior was checked on.

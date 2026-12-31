@@ -1,0 +1,20 @@
+{
+  "provider": "codex",
+  "files": [
+    "rollout.jsonl",
+    "session_index.jsonl",
+    "ps.txt",
+    "tmux-list-panes.txt",
+    "cwd.txt"
+  ],
+  "rollout_lines": 40,
+  "created_by_cli_version": "0.180.0",
+  "running_cli_version": "codex-cli 0.180.0",
+  "lock_present": true,
+  "lock_holder_pids": [
+    79703
+  ],
+  "case": "waiting-approval",
+  "os": "darwin",
+  "note": "--no-daemon TUI, -a on-request -s read-only, effort low, exec approval prompt open"
+}
