@@ -58,3 +58,7 @@ Tests, each failing before the fix:
 ## Not done
 
 The file browser compares places by spelling, with the wider fold, not by identity: its roots come from the registry and every path stays inside one, so another spelling of a refused directory can only be reached through a root that already holds it. The console's folder and worktree-root checks compare spelling only, as they cannot see the machine's file system; `atcd` checks by identity when it uses the path. Unicode normalization (APFS also takes composed and decomposed accents for one name) is left to the identity checks: every refused name is ASCII.
+
+## Test builds and the module cache
+
+This change makes `golang.org/x/text` a direct dependency, so every `go build` a test runs under a temporary `HOME` downloaded it into a module cache under that directory. Go makes those files read-only, and `t.TempDir` cleanup failed (`unlinkat ... permission denied`) in the integration tests. `internal/gobuild` now builds for every test that runs `go build` (`internal/integration`, `internal/console/terminal`, `internal/daemon/terminal`, `internal/setup`): it reads `GOMODCACHE` and `GOCACHE` once when the test binary starts, before a test changes `HOME`, passes them to the build, and adds `-modcacherw` to `GOFLAGS` so a download into a temporary directory can still be removed. `TestCommandKeepsCachesAfterHomeChanges` covers it.

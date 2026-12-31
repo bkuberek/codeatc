@@ -26,6 +26,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon"
 	dterm "github.com/bkuberek/codeatc/internal/daemon/terminal"
 	"github.com/bkuberek/codeatc/internal/fakeagent"
+	"github.com/bkuberek/codeatc/internal/gobuild"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
@@ -52,8 +53,11 @@ func TestMain(m *testing.M) {
 		os.Exit(1)
 	}
 	fakeCLIPath = filepath.Join(dir, "fakecli")
-	build := exec.Command(goTool(), "build", "-o", fakeCLIPath, "../../daemon/terminal/testdata/fakecli")
-	build.Env = append(os.Environ(), "CGO_ENABLED=0")
+	build := gobuild.Command(fakeCLIPath, "../../daemon/terminal/testdata/fakecli", "")
+	if build == nil {
+		fmt.Fprintln(os.Stderr, "the go tool is not on the path")
+		os.Exit(1)
+	}
 	if out, err := build.CombinedOutput(); err != nil {
 		fmt.Fprintf(os.Stderr, "building the fake CLI: %v\n%s", err, out)
 		os.Exit(1)
@@ -61,14 +65,6 @@ func TestMain(m *testing.M) {
 	code := storetest.Run(m)
 	_ = os.RemoveAll(dir)
 	os.Exit(code)
-}
-
-// goTool is the go command that builds the fake CLI.
-func goTool() string {
-	if path, err := exec.LookPath("go"); err == nil {
-		return path
-	}
-	return filepath.Join(os.Getenv("GOROOT"), "bin", "go")
 }
 
 // logBuffer collects the console's log.
