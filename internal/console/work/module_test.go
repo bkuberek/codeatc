@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -591,6 +592,76 @@ func TestAChangeInsideTheReadIntervalShowsAtItsEnd(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.con.Hub().Poke()
+	until(t, views, "the request on K1", func(v work.View) bool {
+		for _, it := range v.Items {
+			if it.ID == "K1" {
+				return len(it.Requests) == 1 && it.Requests[0].ID == req.Request.ID
+			}
+		}
+		return false
+	})
+}
+
+// A change committed while the view is reading, after it read the requests, is read again after that read: the poke
+// it makes during the read is never lost (work.md, "Sessions on an item").
+func TestAChangeDuringAReadIsReadAfterIt(t *testing.T) {
+	var (
+		mu      sync.Mutex
+		armed   bool
+		entered = make(chan struct{})
+		release = make(chan struct{})
+	)
+	hold := func() {
+		mu.Lock()
+		hit := armed
+		armed = false
+		mu.Unlock()
+		if hit {
+			close(entered)
+			<-release
+		}
+	}
+	r := newRig(t, work.WithAfterRequestsRead(hold))
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n"+
+		"| **K1** Print it | the owner: Print budget | blocked |\n\n"+
+		"## Waiting on the owner\n\n| Owner item | Decides or does | What waits on it |\n|---|---|---|\n| **Print budget** | Raise the budget | K1 |\n")
+	p := r.project(m, checkout)
+	if status, body := r.do(http.MethodPatch, "/v1/projects/demo", map[string]any{"tracker_ref": "docs/ledger.md", "tracker_config": map[string]any{"layout": "table"}}); status != http.StatusOK {
+		t.Fatalf("patch = %d %s", status, body)
+	}
+	asker, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleCoordinator,
+		Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	m.serve(t.Context())
+	until(t, views, "the ledger's items", func(v work.View) bool { return len(v.Items) == 2 })
+	// The next read stops after it read the requests; the request is asked and poked while it is stopped there.
+	mu.Lock()
+	armed = true
+	mu.Unlock()
+	r.con.Hub().Poke()
+	select {
+	case <-entered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no read began after the poke")
+	}
+	req, err := r.st.CreateRequest(t.Context(), store.NewRequest{ID: r.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
+		ProjectID: p.ID, Item: "Print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget?", Options: []string{"Yes", "No"},
+		ExpiresAt: r.st.Now().Add(time.Hour).UnixMilli()})
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	r.con.Hub().Poke()
+	close(release)
 	until(t, views, "the request on K1", func(v work.View) bool {
 		for _, it := range v.Items {
 			if it.ID == "K1" {

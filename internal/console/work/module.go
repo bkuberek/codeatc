@@ -43,6 +43,7 @@ type Option func(*options)
 type options struct {
 	openWait, idleClose, sessionsEvery, readWait time.Duration
 	firstAnswerTimer                             func(time.Duration, func()) func()
+	afterRequests                                func()
 }
 
 // WithTiming shortens the module's waits for tests.
@@ -60,6 +61,12 @@ func WithReadWait(wait time.Duration) Option {
 // starts its own timer; stopping must be safe to repeat.
 func WithFirstAnswerTimer(start func(time.Duration, func()) func()) Option {
 	return func(o *options) { o.firstAnswerTimer = start }
+}
+
+// WithAfterRequestsRead runs f in every read of a viewed project's sessions, after its requests are read and before
+// the rest: a test holds a read there to land a change during it.
+func WithAfterRequestsRead(f func()) Option {
+	return func(o *options) { o.afterRequests = f }
 }
 
 // Module is the work feature of the console.

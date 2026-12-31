@@ -323,6 +323,24 @@ func TestOwnerBlockersOnTheWorkPage(t *testing.T) {
 			eval(`__browserClick(document.querySelector('details.work-owner > summary'));` + workFilterJS("state", "in_review"))
 			until(`!!document.querySelector('details.work-owner') && !document.querySelector('details.work-owner').open && JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner === 'closed'`)
 			eval(workFilterJS("state"))
+			// Only a click on the summary stores the choice: a toggle without a click, on the strip or on one a redraw
+			// has replaced, stores nothing.
+			eval(`window.__toggled = 0; window.__oldStrip = document.querySelector('details.work-owner');
+				window.__oldStrip.addEventListener('toggle', () => window.__toggled++); window.__oldStrip.open = true`)
+			waitFor("the strip's toggle without a click", `window.__toggled === 1`)
+			if got := read(`String(JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner)`); got != "closed" {
+				t.Errorf("the preference after a toggle without a click = %s, want closed", got)
+			}
+			eval(workFilterJS("state", "in_review"))
+			waitFor("a redrawn strip", `!!document.querySelector('details.work-owner') && document.querySelector('details.work-owner') !== window.__oldStrip && !window.__oldStrip.isConnected`)
+			eval(`window.__oldStrip.open = false`)
+			waitFor("the replaced strip's first toggle", `window.__toggled === 2`)
+			eval(`window.__oldStrip.open = true`)
+			waitFor("the replaced strip's second toggle", `window.__toggled === 3`)
+			if got := read(`String(JSON.parse(localStorage.getItem('lab-ui-project-work') || '{}').owner) + ' ' + document.querySelector('details.work-owner').open`); got != "closed false" {
+				t.Errorf("the preference and strip after a replaced strip toggled = %s, want closed false", got)
+			}
+			eval(workFilterJS("state"))
 			mu.Lock()
 			defer mu.Unlock()
 			if len(errs) > 0 {

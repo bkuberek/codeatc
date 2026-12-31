@@ -791,12 +791,9 @@
               onclick: function () { answer(o.request, null); } })
               : h('span', { class: 'sub work-not-asked', text: 'Not asked yet' }));
         })) : h('p', { class: 'note', text: 'Nothing waits on you.' }));
+      // Only the summary's click stores the choice: a toggle event also follows d.open = open here, and can reach a strip
+      // a redraw has replaced.
       d.open = open;
-      d.addEventListener('toggle', function () {
-        if (!q.open.length) return;
-        var now = d.open ? 'open' : 'closed';
-        if (prefs.owner !== now) { prefs.owner = now; save(); }
-      });
       return d;
     }
 
