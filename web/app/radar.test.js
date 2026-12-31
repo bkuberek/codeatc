@@ -155,8 +155,9 @@ test('work items: backlog outside, then to do, in progress, in review, and done 
 
 test('display preferences default to a collapsed fullscreen toolbar and respect reduced motion', () => {
   assert.deepStrictEqual(R.displayPrefs(null, false), {
-    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true,
+    normal: false, full: false, sweep: true, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: false,
   });
+  assert.strictEqual(R.displayPrefs({ subagents: true }, false).subagents, true, 'Subagents on is remembered');
   assert.strictEqual(R.displayPrefs(null, true).sweep, false);
   assert.strictEqual(R.displayPrefs({ full: true, sweep: true }, true).sweep, true);
   assert.strictEqual('teams' in R.displayPrefs({ teams: true }, false), false, 'the old Teams toggle carries no choice');
@@ -189,7 +190,7 @@ test('panel groups follow the requested state order while preserving radar order
   assert.deepStrictEqual(blips.map(b => b.id), ['b1', 'r1', 'b2']);
 });
 
-test('hovering an Items row selects it for a mouse only, and not within the row or while a blip is pinned', () => {
+test('hovering an Items row selects it for a mouse only, and not within the row, while a blip is pinned or in a one-column panel', () => {
   const row = { contains: (n) => n === 'inside' };
   const over = (extra) => Object.assign({ type: 'pointerover', pointerType: 'mouse', relatedTarget: 'outside' }, extra);
   assert.strictEqual(R.hoverSkips(over(), row, ''), false);
@@ -198,6 +199,10 @@ test('hovering an Items row selects it for a mouse only, and not within the row 
   assert.strictEqual(R.hoverSkips(over({ pointerType: '' }), row, ''), true);
   assert.strictEqual(R.hoverSkips(over(), row, 'lane-1'), true);
   assert.strictEqual(R.hoverSkips(over({ relatedTarget: 'inside' }), row, ''), true);
+  // In a one-column panel the card shows above Items: a hover that selected would move the row from under the pointer.
+  assert.strictEqual(R.hoverSkips(over(), row, '', true), true);
+  assert.strictEqual(R.hoverSkips(over(), row, '', false), false);
+  assert.strictEqual(R.hoverSkips({ type: 'click', pointerType: 'mouse' }, row, '', true), false);
   // A click or a focus is never skipped here, whatever the pointer.
   assert.strictEqual(R.hoverSkips({ type: 'click', pointerType: 'touch' }, row, 'lane-1'), false);
   assert.strictEqual(R.hoverSkips({ type: 'focusin' }, row, 'lane-1'), false);
@@ -1082,4 +1087,38 @@ test('a coordinator lights a reverse-ordered chain of 1,000 nested sessions in l
   reads = 0;
   oldLightSet(blips, 'c');
   assert.ok(reads > 100 * n, 'the first light read ' + reads + ': the bound would catch it');
+});
+
+test('a session\'s active subagents are moons round its disc, which the disc and its satellites\' orbit make room for', () => {
+  const worker = { id: 'lane-w', tone: 'ok', ring: '#88f', marks: ['#d97757'] };
+  const own = R.blipReach(worker, false);
+  const mooned = Object.assign({}, worker, { moons: 3 });
+  const reach = R.blipReach(mooned, false);
+  assert.ok(Math.abs(reach - (own + 2.6 + R.MOON_SIZE + 0.5)) < 1e-9, 'the disc reaches round the moons: ' + reach);
+  assert.ok(R.orbit(mooned, 1, false) > R.orbit(worker, 1, false), 'satellites orbit outside the moons');
+  assert.ok(R.extentOf(mooned, false) >= reach, 'the extent covers the moons');
+  assert.ok(R.MOON_SIZE < 2.4, 'a moon is smaller than a satellite');
+
+  const points = R.moonPoints(mooned, false, 0, false);
+  assert.strictEqual(points.length, 3);
+  points.forEach((p) => assert.ok(Math.abs(Math.hypot(p.x, p.y) - (own + 2.6)) < 1e-9, 'each moon on its circle'));
+  const spread = Math.hypot(points[0].x - points[1].x, points[0].y - points[1].y);
+  assert.ok(Math.abs(spread - 2 * (own + 2.6) * Math.sin(Math.PI / 3)) < 1e-9, 'spread evenly');
+  assert.deepStrictEqual(R.moonPoints(mooned, false, 5000, false), points, 'still without motion');
+  assert.notDeepStrictEqual(R.moonPoints(mooned, false, 3000, true), points, 'turning with motion');
+  assert.strictEqual(R.moonPoints(Object.assign({}, worker, { moons: 40 }), false, 0, false).length, R.MAX_MOONS, 'at most eight drawn');
+  assert.strictEqual(R.moonPoints(worker, false, 0, false).length, 0, 'no subagent, no moon');
+  assert.strictEqual(R.moonPoints({ id: 'n', satellite: true, tone: 'ok', moons: 2 }, false, 0, false).length, 0, 'a satellite has none');
+  assert.strictEqual(R.moonPoints({ id: 'g', group: 4, tone: 'ok', moons: 2 }, false, 0, false).length, 0, 'a group has none');
+  const station = { id: 'c', tone: 'ok', ring: '#88f', roleInfo: { role: 'coordinator', coordinator: true }, moons: 1 };
+  assert.ok(R.blipReach(station, false) > R.blipReach(Object.assign({}, station, { moons: 0 }), false), 'a coordinator\'s moons ride outside its beacon');
+
+  const g = pen();
+  const drawn = R.drawBlip(g, mooned, 10, 20, { col: COL, alpha: 1 });
+  const dots = g.calls.filter((c) => c.op === 'arc' && c.args[2] === R.MOON_SIZE);
+  assert.strictEqual(dots.length, 3, 'three moons drawn');
+  dots.forEach((d, i) => {
+    assert.ok(Math.abs(d.args[0] - (10 + points[i].x)) < 1e-9 && Math.abs(d.args[1] - (20 + points[i].y)) < 1e-9, 'where moonPoints says');
+  });
+  assert.ok(drawn >= reach - 1e-9, 'the reach a label clears covers the moons');
 });

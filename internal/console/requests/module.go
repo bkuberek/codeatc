@@ -102,10 +102,15 @@ func (m *Module) Register(r *console.Routes) error {
 // caller is a session that calls a machine route, as the console checks it: a live lane of the machine that
 // forwards the call.
 func (m *Module) caller(ctx context.Context, machine store.Machine, from protocol.SendFrom, ownerRefusal *protocol.Error) (store.Session, error) {
+	return callerIn(ctx, m.st.Queries, machine, from, ownerRefusal)
+}
+
+// callerIn is caller read through q, which an ask's transaction passes to read the caller again where it acts.
+func callerIn(ctx context.Context, q *store.Queries, machine store.Machine, from protocol.SendFrom, ownerRefusal *protocol.Error) (store.Session, error) {
 	if from.Kind == protocol.FromOwner {
 		return store.Session{}, ownerRefusal
 	}
-	s, err := m.st.GetSession(ctx, from.LaneID)
+	s, err := q.GetSession(ctx, from.LaneID)
 	switch {
 	case errors.Is(err, store.ErrNotFound), err == nil && s.MachineID != machine.ID:
 		return store.Session{}, protocol.NewError(protocol.CodeForbidden, "lane:%s is not a session of this machine", from.LaneID)

@@ -2,7 +2,8 @@ name: CI failures
 
 # The CI failure ledger (deployment.md, "CI failure ledger"). When a run of ci.yml or of the nightly soak (soak.yml)
 # fails, on any branch and for any event, this workflow reads bounded test and stress reports of jobs that failed in
-# that attempt, and for each test that failed opens one issue, labeled ci-failure and untriaged, or comments on the
+# that attempt, and for each failure (a package that hung is one failure, however many tests it stopped) opens one
+# issue, labeled ci-failure and untriaged, or comments on the
 # open issue of that test. A passing run opens nothing. Fork runs get a summary only, never labels, issues or comments.
 #
 # Trust boundary. A workflow_run run uses this file as it is on the default branch, and gets the token below whatever
@@ -96,31 +97,55 @@ jobs:
           api --paginate "repos/$REPO/actions/runs/$RUN_ID/artifacts?per_page=100" --jq '.artifacts[]' |
             jq -s -c '[.[] | {id, name: (.name | tostring), size: .size_in_bytes, expired}]' >artifacts.json
 
-          # The innermost failed tests of one go test -json stream, with the end of their output, as lines of JSON. A
-          # test still running when its package failed (a panic, a timeout) failed; a package that failed with no
-          # test failed or running (a failed build) counts as one failure, with test "". Lines that are not JSON
-          # objects are ignored.
+          # The failures of one go test -json stream, with the end of their output, as lines of JSON. A test that
+          # reported a failure and none of whose subtests did is one failure. The tests still running when their
+          # package failed (a panic, a timeout) are one failure for the package, a hang: titled by the test the panic
+          # lists first under "running tests:" (Go sorts by name), considering only valid names. Without a valid
+          # listed title, use the single valid running name or "(timeout)" (also for panics). The body carries valid
+          # running tests by duration, longest first, then unknown durations; ties sort by name. A package
+          # that failed with no test failed or running (a failed build) is one failure, with test "". Lines that are
+          # not JSON objects are ignored; a name in the panic's list counts only when it is a test the stream shows
+          # running.
           cat >failures.jq <<'JQ'
+          def plain: test("^(Test|Fuzz|Example)[A-Za-z0-9_]{0,150}(/[!-~]{1,200})*$")
+            and (test("[`<>@\\\\|]") | not) and (length <= 400);
+          def seconds: [scan("([0-9]+(?:\\.[0-9]+)?)([hms])") | (.[0] | tonumber) * (if .[1] == "h" then 3600 elif .[1] == "m" then 60 else 1 end)] | add // -1;
           def key: [.p, .t] | tojson;
           [inputs | fromjson? | objects | select(.Package | type == "string")
-            | select(.Action | IN("run", "cont", "pause", "pass", "fail", "skip"))
-            | {a: .Action, p: .Package, t: (.Test // "" | tostring)}]
-          | (reduce .[] as $e ({}; .[$e | key] = $e) | [.[]]) as $last
+            | if (.Action | IN("run", "cont", "pause", "pass", "fail", "skip")) then {a: .Action, p: .Package, t: (.Test // "" | tostring)}
+              elif .Action == "output" and (.Output | type == "string") and (.Output | test("^\\trunning tests:\\n$|^\\t\\t[^ \\n]+ \\([0-9.hms]{1,30}\\)\\n$"))
+              then {p: .Package, o: .Output}
+              else empty end] as $ev
+          | [$ev[] | select(.a)] as $acts
+          | [$ev[] | select(.o)] as $lines
+          | def listed($p): [$lines[] | select(.p == $p)] | (to_entries | map(select(.value.o == "\trunning tests:\n")) | last.key) as $i
+              | if $i == null then [] else .[$i + 1:] | map(.o | capture("^\\t\\t(?<t>[^ \\n]+) \\((?<d>[0-9.hms]{1,30})\\)\\n$")) end;
+          (reduce $acts[] as $e ({}; .[$e | key] = $e) | [.[]]) as $last
           | [$last[] | select(.t == "" and .a == "fail") | .p] as $failed_pkgs
           | [$last[] | select(.t != "" and (.a == "fail" or ((.a | IN("run", "cont")) and (.p | IN($failed_pkgs[])))))] as $failed
           | [$failed[] | select(. as $f | $failed | any(.p == $f.p and (.t | startswith($f.t + "/"))) | not)] as $leaves
-          | ($leaves + [$failed_pkgs[] | select(. as $p | $leaves | any(.p == $p) | not) | {p: ., t: ""}])
-          | map({p, t}) | unique
+          | [$leaves[] | select(.a == "fail") | {p, t}] as $fails
+          | [$leaves[] | select(.a != "fail")] as $running
+          | [[$running[].p] | unique[] | . as $p
+              | [$running[] | select(.p == $p) | .t] as $all_names
+              | [$all_names[] | select(plain)] as $names
+              | listed($p) as $list
+              | (first($list[] | select(.t | plain) | select(.t as $n | $names | any(. == $n or startswith($n + "/"))) | .t)
+                  // (if ($names | length) == 1 then $names[0] else "(timeout)" end)) as $title
+              | {p: $p, t: $title, dropped: (($all_names | length) - ($names | length)), hang: ([$names[] as $n | {t: $n, d: ([$list[] | select(.t == $n) | .d][0] // ""), r: ([$list[] | select(.t == $n) | .d | seconds][0] // -1)}]
+                  | sort_by([-.r, .t]) | map(del(.r)) | .[:50])}] as $hangs
+          | ($fails + $hangs + [$failed_pkgs[] | select(. as $p | $leaves | any(.p == $p) | not) | {p: ., t: ""}])
+          | unique
           JQ
           cat >output.jq <<'JQ'
-          ($keys[0] | map([.p, .t] | tojson) | INDEX(.)) as $want
+          ([$keys[0] | to_entries[] | .key as $i | .value as $e | ($e.hang // [{t: $e.t}])[] | {k: ([$e.p, .t] | tojson), i: ($i | tostring)}] | INDEX(.k)) as $want
           | reduce (inputs | fromjson? | objects | select(.Action | IN("output", "build-output"))
               | {k: ([(.Package // (.ImportPath // "" | tostring | sub(" .*$"; "")) | tostring), (.Test // "" | tostring)] | tojson),
                  o: (.Output // "" | tostring)}
               | select($want[.k])) as $e
-            ({}; .[$e.k] = ((.[$e.k] // "") + $e.o)[-20000:])
+            ({}; .[$want[$e.k].i] = ((.[$want[$e.k].i] // "") + $e.o)[-20000:])
           | . as $out
-          | $keys[0][] | . + {output: ($out[[.p, .t] | tojson] // "")}
+          | $keys[0] | to_entries[] | .key as $i | .value + {output: ($out[$i | tostring] // "")}
           JQ
 
           # Artifact members go only to stdout, never to archive-controlled paths.
@@ -234,12 +259,18 @@ jobs:
               summary "- \`$job_name\` failed, and its test report shows no failed test."
               infra
             fi
+            dropped=$(jq '[.[].dropped // 0] | add // 0' keys.json)
+            if ((dropped > 0)); then
+              summary "- $dropped running test names were omitted: not plain Go names."
+            fi
             jq -R -n -c --slurpfile keys keys.json -f output.jq stream.json |
               jq -c --arg job "$job_name" --arg job_id "$job_id" --arg database "$database" '
+                def plain: test("^(Test|Fuzz|Example)[A-Za-z0-9_]{0,150}(/[!-~]{1,200})*$")
+                  and (test("[`<>@\\\\|]") | not) and (length <= 400);
                 ((.p | test("^[A-Za-z0-9][A-Za-z0-9._~/-]{0,250}$"))
-                  and (.t == "" or (.t | test("^(Test|Fuzz|Example)[A-Za-z0-9_]{0,150}(/[!-~]{1,200})*$")
-                    and (test("[`<>@\\\\|]") | not) and (length <= 400)))) as $ok
-                | {package: .p, test: .t, output: .output, job: $job, job_id: $job_id, database: $database, ok: $ok}' >>failures.jsonl
+                  and (.t == "" or .t == "(timeout)" or (.t | plain))
+                  and ((.hang // []) | all(.t | plain))) as $ok
+                | {package: .p, test: .t, output: .output, hang: (.hang // []), job: $job, job_id: $job_id, database: $database, ok: $ok}' >>failures.jsonl
             rm -f artifact.zip stream.json keys.json
           done < <(jq -c '.[]' failed-jobs.json)
 
@@ -291,6 +322,8 @@ jobs:
               else "### \(.job) in run \($run_id), attempt \($attempt)\n\n"
               + "| | |\n|---|---|\n"
               + "| Test | `\($t | name)` |\n"
+              + (if (.hang // []) | length > 0 then "| Running when the package failed | "
+                  + ([.hang[] | "`\(.t)`" + (if .d == "" then "" else " (\(.d))" end)] | join("<br>")) + " |\n" else "" end)
               + "| Package | `\($t.short)` |\n"
               + "| Job | [\(.job)](https://github.com/\($repo)/actions/runs/\($run_id)/job/\(.job_id)) |\n"
               + "| Database | \(.database) |\n"

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	clonelock "github.com/bkuberek/codeatc/internal/checkout"
+	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -78,7 +79,10 @@ type workspace struct {
 	checkout     string
 	worktreePath string
 	branch       string
-	warnings     []string
+	// added says this launch made the worktree, and newBranch that it made the branch too: a launch that fails
+	// later removes what it added (terminal.md, "Launch flow").
+	added, newBranch bool
+	warnings         []string
 	// readOnly are the real paths of a Codex launch's folders it may not write (folders.md, "Who writes").
 	readOnly []string
 }
@@ -165,6 +169,11 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	spec := item.Worktree
 	checkout := ws.checkout
 	ws.worktreePath, ws.branch, ws.dir = spec.Path, spec.Branch, spec.Path
+	// The worktree root is checked by its spelling where the console resolves it; here it is checked by what it is, so
+	// another name for a refused directory, such as the Data volume's firmlink on macOS, never holds a worktree.
+	if why := attachpath.PlaceRefusal(spec.Path, h.cfg.Home); why != "" {
+		return ws, fail(protocol.LaunchWorktreeFailed, "the worktree %s is in %s, which no worktree root may be", spec.Path, why)
+	}
 
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, "check-ref-format", "--branch", spec.Branch); err != nil {
 		return ws, fail(protocol.LaunchWorktreeFailed, "the branch name %q is not valid: %v", spec.Branch, err)
@@ -176,8 +185,21 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 			return ws, failed
 		}
 	}
-	// A retried launch finds its worktree already there, on the same branch.
-	if h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch) {
+	// A retried launch, or a relaunch, finds its worktree already there, on the same branch. A removal of the worktree
+	// under way finishes first, so the launch never reuses a worktree that is being deleted; a removal the owner asks
+	// for later is refused while the launch is in progress (terminal.md, "Worktrees").
+	unlockPath := h.lockWorktreePath(spec.Path)
+	reuse := h.isWorktreeOf(ctx, env, checkout, spec.Path, spec.Branch)
+	unlockPath()
+	if reuse {
+		if h.worktreeReused != nil {
+			h.worktreeReused(item.LaneID)
+		}
+		// When this launch added the worktree before atcd restarted, the journal says so, and the launch still owns
+		// it: a spawn failure removes it as if just added.
+		if outcome, ok, err := h.host.Applied(ctx, worktreeAddedKey(item.LaunchID)); err == nil && ok {
+			ws.added, ws.newBranch = true, outcome == addedWithBranch
+		}
 		return ws, nil
 	}
 
@@ -191,8 +213,7 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 		return ws, fail(protocol.LaunchWorktreeFailed, "the parent of %s cannot be made: %v", spec.Path, err)
 	}
 	// A removal of the worktree at this path waits until the add is over, so it never finds the add half done.
-	unlockPath := h.lockWorktreePath(spec.Path)
-	defer unlockPath()
+	defer h.lockWorktreePath(spec.Path)()
 	args := []string{"worktree", "add", spec.Path, spec.Branch}
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, "rev-parse", "--verify", "--quiet", "refs/heads/"+spec.Branch); err != nil {
 		args = []string{"worktree", "add", "-b", spec.Branch, spec.Path, base}
@@ -200,6 +221,12 @@ func (h *Handler) prepareWorktree(ctx context.Context, item protocol.LaunchItem,
 	if _, err := h.git(ctx, env, h.cfg.Timing.GitLimit, checkout, args...); err != nil {
 		return ws, h.addFailure(item, err)
 	}
+	ws.added, ws.newBranch = true, args[2] == "-b"
+	outcome := addedOnBranch
+	if ws.newBranch {
+		outcome = addedWithBranch
+	}
+	h.markApplied(worktreeAddedKey(item.LaunchID), outcome)
 	return ws, nil
 }
 
@@ -229,7 +256,9 @@ func (h *Handler) recoverInterruptedWorktree(ctx context.Context, item protocol.
 		return fail(protocol.LaunchWorktreeFailed, "the worktree at %s is locked as initializing and cannot be recorded for cleanup: %v", spec.Path, err)
 	}
 	reason := "it could not be cleaned"
-	if out := h.cleanWorktree(ctx, item.LaneID); out != nil {
+	// The worktree is recorded in the lane's entry, which may be its earlier launch's: that entry is the one cleaned.
+	recorded, _ := h.ledger.get(item.LaneID)
+	if out := h.cleanWorktree(ctx, item.LaneID, recorded.LaunchID); out != nil {
 		if out.Outcome == protocol.WorktreeOutcomeRemoved {
 			return nil
 		}

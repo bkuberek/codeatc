@@ -491,14 +491,44 @@
   // HOLLOW tones have no body yet or any more: a session that is starting, one the console cannot hear, one that is done.
   var HOLLOW = { info: true, bad: true, done: true };
 
-  // blipReach is the radius of a blip's disc, what no other blip may overlap: its body and ring, or a station's beacon.
-  // The provider's dot, which sits on the ring, reaches less than the gap between discs beyond it.
+  // blipReach is the radius of a blip's disc, what no other blip may overlap: its body and ring, or a station's beacon,
+  // and its moons' circle when it has moons. The provider's dot, which sits on the ring, reaches less than the gap
+  // between discs beyond it.
   function blipReach(b, many) {
+    var own = ownReach(b, many);
+    return moonCount(b) ? moonOrbit(own) + MOON_SIZE + 0.5 : own;
+  }
+
+  // ownReach is the radius of a blip's body and ring, or a station's beacon, without its moons.
+  function ownReach(b, many) {
     var kind = blipKind(b), s = blipSize(b, many);
     if (kind === 'satellite' || kind === 'group') return s + 1;
     if (kind === 'station') return beaconRadius(s) + 0.75;
     if (b.ring || (b.marks && b.marks.length)) return ringRadius(kind, s) + ringWidth(kind, many) / 2;
     return (kind === 'square' ? s * 1.35 : kind === 'hex' ? s * 1.12 : s) + (HOLLOW[b.tone] ? 0.875 : 0);
+  }
+
+  // Moons ("A blip", Shape): with Subagents on, each active subagent of a session is a 1.2 px dot on a circle 2.6 px
+  // outside the blip's disc, at most MAX_MOONS of them, turning once every MOON_TURN milliseconds. b.moons is how many the
+  // scope draws; a satellite and a group draw none.
+  var MOON_SIZE = 1.2, MOON_GAP = 2.6, MAX_MOONS = 8, MOON_TURN = 12000;
+  function moonCount(b) {
+    var kind = blipKind(b);
+    return kind === 'satellite' || kind === 'group' ? 0 : Math.max(0, Math.min(MAX_MOONS, b.moons | 0));
+  }
+  function moonOrbit(own) { return own + MOON_GAP; }
+
+  // moonPoints are where a blip's moons are drawn now, relative to its centre: spread evenly from an angle its ID
+  // fixes, turning while the scope moves.
+  function moonPoints(b, many, now, moving) {
+    var n = moonCount(b), out = [];
+    if (!n) return out;
+    var orbit = moonOrbit(ownReach(b, many)), base = (hash32(b.id + ':moons') / 4294967296) * TAU + (moving ? (now / MOON_TURN) * TAU : 0);
+    for (var k = 0; k < n; k++) {
+      var a = base + k * TAU / n;
+      out.push({ x: Math.cos(a) * orbit, y: Math.sin(a) * orbit });
+    }
+    return out;
   }
 
   // SATELLITE_REACH is the radius of a satellite's disc.
@@ -621,6 +651,13 @@
       g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 3, 0, TAU); g.fill();
       g.fillStyle = mark; g.beginPath(); g.arc(x + Math.cos(a) * r, y + Math.sin(a) * r, 2, 0, TAU); g.fill();
     });
+    // The moons: the session's active subagents, small dots of its colour round its disc.
+    var moons = moonPoints(b, env.many, now, env.moving);
+    if (moons.length) {
+      g.globalAlpha = lit; g.fillStyle = c;
+      moons.forEach(function (m) { g.beginPath(); g.arc(x + m.x, y + m.y, MOON_SIZE, 0, TAU); g.fill(); });
+      reach = Math.max(reach, moonOrbit(ownReach(b, env.many)) + MOON_SIZE + 0.5);
+    }
     if (b.paused) {
       // Paused: two bars at the blip's top left, clear of its label at the right.
       g.strokeStyle = col.warn; g.globalAlpha = Math.max(alpha, 0.2); g.lineWidth = 1.75;
@@ -900,16 +937,17 @@
   // is chosen or let go), onMessage() (the Message sessions control and M), isChoosing() (plain clicks choose)}. The page
   // then calls setMarks(chosen, preview, checkable) and setComposer({form, recipients}) as the composer opens and closes.
   function displayPrefs(saved, reduced) {
-    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true };
+    var defaults = { normal: false, full: false, sweep: !reduced, titles: true, details: true, sectors: true, legendClosed: false, panel: false, itemsClosed: false, radio: true, team: true, subagents: false };
     Object.keys(defaults).forEach(function (k) { if (saved && typeof saved[k] === 'boolean') defaults[k] = saved[k]; });
     return defaults;
   }
 
   // hoverSkips says that a pointerover on an Items row selects nothing: the pointer is not a mouse (touch and pen select
   // on the tap alone; a touch's pointerover comes right before its click, and selecting then moves the row under it),
-  // a blip is pinned, or the pointer only moved within the row.
-  function hoverSkips(e, row, pinned) {
-    return e.type === 'pointerover' && (e.pointerType !== 'mouse' || !!pinned || row.contains(e.relatedTarget));
+  // a blip is pinned, the pointer only moved within the row, or the panel has one column (narrow): there the card sits
+  // above Items, and showing it would move the row from under the pointer before its click.
+  function hoverSkips(e, row, pinned, narrow) {
+    return e.type === 'pointerover' && (e.pointerType !== 'mouse' || !!pinned || !!narrow || row.contains(e.relatedTarget));
   }
 
   function groupBlips(blips, states) {
@@ -1063,7 +1101,11 @@
     var filterCount = 0;
     var legendDisclosure = h('details', { class: 'radar-reading' }, h('summary', { text: 'Reading the radar' }), legend);
     legendDisclosure.open = !display.legendClosed;
-    legendDisclosure.addEventListener('toggle', function () { display.legendClosed = !legendDisclosure.open; persistDisplay(); });
+    // A toggle event also follows the build's own setting of open; only a change is the owner's.
+    legendDisclosure.addEventListener('toggle', function () {
+      if (display.legendClosed === !legendDisclosure.open) return;
+      display.legendClosed = !legendDisclosure.open; persistDisplay();
+    });
     var prompt = h('p', { class: 'radar-prompt', text: 'Pick a blip or an attention item to see its details.' });
     var attention = h('div', { class: 'radar-attention' });
     var itemsList = h('div', { class: 'radar-items-list' });
@@ -1071,6 +1113,7 @@
     itemsDisclosure.open = !display.itemsClosed;
     itemsDisclosure.addEventListener('toggle', function () {
       if (panel.classList.contains('radar-panel-wide')) { if (!itemsDisclosure.open) itemsDisclosure.open = true; return; }
+      if (display.itemsClosed === !itemsDisclosure.open) return;
       display.itemsClosed = !itemsDisclosure.open; persistDisplay();
     });
     var command = opts.command || null;
@@ -1084,6 +1127,9 @@
     var panel = h('details', { id: controlsId + '-panel', class: 'radar-panel' }, h('summary', { text: 'Radar details' }), head, panelBody);
     var panelVisible = savedDisplay && typeof savedDisplay.panel === 'boolean' ? display.panel : false;
     var panelInitialized = !!(savedDisplay && typeof savedDisplay.panel === 'boolean');
+    // panelChosen: the panel's state is the owner's (stored, or set by their press), not the layout's default, which
+    // is never stored.
+    var panelChosen = panelInitialized;
     display.panel = panelVisible;
     panel.open = panelVisible;
     // The attention control, the last of the bar's controls, always shows how many rows Needs attention lists: a dim 0
@@ -1132,7 +1178,7 @@
     function showAttention() {
       if (!panelVisible) {
         forcedPanel = false;
-        panelVisible = true; display.panel = true; persistDisplay();
+        panelVisible = true; display.panel = true; panelChosen = true; persistDisplay();
         syncPanel(); resize(); redraw();
       }
       var first = attention.querySelector('.radar-attention-item');
@@ -1142,7 +1188,7 @@
     }
     var drawerButton = h('button', { type: 'button', class: 'radar-panel-toggle', 'data-focus-key': 'radar-details', 'aria-controls': controlsId + '-panel', 'aria-label': 'Details', title: 'Details', 'aria-expanded': String(panelVisible), onclick: function () {
       forcedPanel = false;
-      panelVisible = !panelVisible; display.panel = panelVisible; persistDisplay();
+      panelVisible = !panelVisible; display.panel = panelVisible; panelChosen = true; persistDisplay();
       syncPanel(); resize(); redraw();
     } }, controlIcon('panel'));
     var forcedPanel = false;   // the composer opened a hidden panel, which closing it hides again
@@ -1174,7 +1220,7 @@
     panel.addEventListener('toggle', function () {
       if (panel.open === panelVisible) return;
       forcedPanel = false;
-      panelVisible = panel.open; display.panel = panelVisible; persistDisplay();
+      panelVisible = panel.open; display.panel = panelVisible; panelChosen = true; persistDisplay();
       syncPanel(); resize(); redraw();
     });
     frameEl.appendChild(panel);
@@ -1189,7 +1235,10 @@
     frameEl.appendChild(groupList);
     syncPanel();
     function persistDisplay() {
-      try { if (toolbarConfig.storageKey) root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(display)); } catch (e) { /* private mode */ }
+      if (!toolbarConfig.storageKey) return;
+      var stored = Object.assign({}, display);
+      if (!panelChosen) delete stored.panel;
+      try { root.localStorage.setItem(toolbarConfig.storageKey, JSON.stringify(stored)); } catch (e) { /* private mode */ }
     }
     // The Filters control keeps its icon and its badge, which only change their text and their attributes: a press on a
     // child that an update replaced would not click, and every draw of a page gives the count again.
@@ -1213,11 +1262,13 @@
     var displayEntries = [['sweep', 'Sweep'], ['titles', 'Titles'], ['details', 'Details'], ['sectors', 'Sector names']];
     if (opts.communications) displayEntries.push(['radio', 'Radio']);
     if (opts.coordinators) displayEntries.push(['team', 'Light a coordinator\'s project']);
+    if (opts.subagents) displayEntries.push(['subagents', 'Subagents']);
     displayEntries.forEach(function (entry) {
       var key = entry[0];
       var button = h('button', { type: 'button', class: 'chip', text: entry[1], 'data-display': key, 'aria-pressed': String(display[key]), onclick: function () {
         display[key] = !display[key];
         if (key === 'radio' && !display.radio) { transmissions = []; U.clear(radioLog); root.clearTimeout(radioTimer); }
+        if (key === 'subagents') { setMoons(); if (W) arrange(Date.now()); showCard(); if (!running) resume(); }
         button.setAttribute('aria-pressed', String(display[key]));
         persistDisplay(); syncToolbar(); drawStatic(); draw(Date.now(), sweepAt(Date.now()));
       } });
@@ -1764,7 +1815,8 @@
         g.blip = { id: g.id, group: g.ids.length, tone: tone };
         g.name = ['Group of ' + g.ids.length].concat(URGENT.filter(function (t) { return count[t]; }).map(function (t) { return count[t] + ' ' + words[t]; })).join(', ');
       });
-      listedKey = '';
+      // null equals no key, not even '' (no group shown), so the list is rebuilt, or hidden when its group dissolved.
+      listedKey = null;
       syncGroupList();
     }
 
@@ -1828,6 +1880,15 @@
     // project, its team and their satellites (lightSet). Null otherwise. The draw asks every frame, so the answer is kept
     // until the blips, the coordinator or the toggle change, and the index until the blips do.
     var lightCache = { blips: null, index: null, id: null, set: null };
+
+    // setMoons gives each blip the moons the scope draws: its active subagents (b.subagents) while the Subagents
+    // display option is on, none while it is off. The moons are part of a blip's disc, so the places follow.
+    function setMoons() {
+      var on = !!(opts.subagents && display.subagents);
+      blips.forEach(function (b) { b.moons = on ? Math.max(0, b.subagents | 0) : 0; });
+    }
+    // cardOptions is what a blip's card is told of the display options: whether it lists the subagents.
+    function cardOptions() { return { subagents: !!(opts.subagents && display.subagents) }; }
     function focusSet(id) {
       if (!display.team || !byId[id]) return null;
       if (lightCache.blips !== blips) { lightCache.blips = blips; lightCache.index = lightIndex(blips); lightCache.id = null; }
@@ -2280,7 +2341,7 @@
       syncItemSelection();
       prompt.hidden = !!b;
       if (!b || !b.card) { U.clear(card); shownCard = null; card.classList.add('hidden'); return; }
-      var content = b.card();
+      var content = b.card(cardOptions());
       var openProps = { class: 'btn small radar-open', type: 'button', text: 'Open', onclick: function () { if (byId[b.id]) open(byId[b.id]); } };
       var actions = h('div', { class: 'btn-row radar-card-actions' },
         root.LabUI && root.LabUI.action ? root.LabUI.action('button', openProps) : h('button', openProps));
@@ -2643,16 +2704,25 @@
       placeChildren(itemsList, groups.length ? sections : [itemsNote]);
       // Setting the scroll lays out every row, so only a list the owner scrolled gets it back.
       if (scroll) itemsList.scrollTop = scroll;
-      if (focusedId && itemRows[focusedId]) itemRows[focusedId].focus({ preventScroll: true });
+      // The focus goes back to a row the update rebuilt or moved; that focus selects nothing (a row chosen with Shift
+      // keeps the focus its press gave it, and is not pinned by the next update).
+      if (focusedId && itemRows[focusedId] && root.document.activeElement !== itemRows[focusedId]) {
+        refocusing = true;
+        try { itemRows[focusedId].focus({ preventScroll: true }); } finally { refocusing = false; }
+      }
       syncItemSelection();
     }
     // On the Sessions radar a click on a row with Shift, Ctrl or Cmd, or any click while the composer chooses, chooses
-    // the session instead of pinning it. A row that is pressed with such a click is not pinned by the focus it takes.
-    var rowPress = false;
+    // the session instead of pinning it. A row that is pressed with such a click is not pinned by the focus it takes; the
+    // press ends with a mouse button's release, wherever it is, or a cancel, so a press dragged off its row leaves the next
+    // focus selecting. A touch or pen takes the focus after its release, with the click, which ends the press then.
+    var rowPress = false, refocusing = false;
+    function endRowPress(e) { if (e.type === 'pointercancel' || e.pointerType === 'mouse') rowPress = false; }
     function choosingGesture(e) { return !!command && (e.shiftKey || e.ctrlKey || e.metaKey || command.isChoosing()); }
     function selectItem(e) {
       var row = e.target.closest('.radar-item');
-      if (!row || !itemsList.contains(row) || hoverSkips(e, row, pinned)) return;
+      if (!row || !itemsList.contains(row) || hoverSkips(e, row, pinned, !panel.classList.contains('radar-panel-wide'))) return;
+      if (e.type === 'focusin' && refocusing) return;
       var id = row.getAttribute('data-blip');
       if (e.type === 'click' && choosingGesture(e)) { rowPress = false; command.onToggle(id); return; }
       if (e.type === 'focusin' && rowPress) return;
@@ -2664,6 +2734,8 @@
     itemsList.addEventListener('focusin', selectItem);
     itemsList.addEventListener('click', selectItem);
     itemsList.addEventListener('pointerdown', function (e) { rowPress = choosingGesture(e); });
+    root.addEventListener('pointerup', endRowPress, true);
+    root.addEventListener('pointercancel', endRowPress, true);
 
     // nearest is the blip or group drawn nearest a point within reach: {blip} or {group}, or null. A member of a group is
     // reached through its group.
@@ -2772,6 +2844,7 @@
       blips = list.filter(function (b) { return secByKey[b.sector]; });
       byId = {};
       blips.forEach(function (b) { b.angle = angleIn(secByKey[b.sector], b.id); byId[b.id] = b; });
+      setMoons();
       // The drawing's order, by rank (drawRank), and the coordinators, which the labels name first.
       var ranks = [[], [], [], [], [], []];
       stations = new Set();
@@ -2928,6 +3001,8 @@
         if (root.visualViewport) root.visualViewport.removeEventListener('resize', onResize);
         root.document.removeEventListener('fullscreenchange', onFullscreenChange);
         root.document.removeEventListener('keydown', onDocKey);
+        root.removeEventListener('pointerup', endRowPress, true);
+        root.removeEventListener('pointercancel', endRowPress, true);
         if (ro) ro.disconnect();
         if (topRO) topRO.disconnect();
         if (topMO) topMO.disconnect();
@@ -2950,7 +3025,7 @@
     roleInfo: roleInfo, teamColor: teamColor, contextFill: contextFill, sessionActions: sessionActions, RADIO_MS: RADIO_MS, radioTransmission: radioTransmission, teamLinks: teamLinks, machineRunway: machineRunway, fairShares: fairShares, sectorNames: sectorNames, sweepLight: sweepLight, SWEEP_TAIL: SWEEP_TAIL, SCOPE_INK: SCOPE_INK, SCOPE_LINES: SCOPE_LINES, RING: RING, DRIFT_HALF_MS: DRIFT_HALF_MS, hash32: hash32, steps: steps, band: band, finished: finished,
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
-    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
+    READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP, moonPoints: moonPoints, MOON_SIZE: MOON_SIZE, MAX_MOONS: MAX_MOONS,
     rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;

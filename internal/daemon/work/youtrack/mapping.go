@@ -91,10 +91,21 @@ func (r *Reader) mapIssue(source issue, detail bool) protocol.WorkItem {
 			continue
 		}
 		for _, target := range link.Issues {
+			kind := strings.ToLower(strings.TrimSpace(label))
 			if !IssuePattern.MatchString(target.ID) {
+				// An open dependency the reader cannot place still holds the item back.
+				if kind == "depends on" && target.Resolved == nil {
+					text := clip(target.ID, 200, true)
+					if text == "" {
+						text = "an issue with no readable ID"
+					}
+					if len(item.Unresolved) < protocol.MaxWorkUnresolved && !slices.Contains(item.Unresolved, text) {
+						item.Unresolved = append(item.Unresolved, text)
+					}
+				}
 				continue
 			}
-			switch strings.ToLower(strings.TrimSpace(label)) {
+			switch kind {
 			case "depends on":
 				if target.Resolved == nil && len(item.BlockedBy) < protocol.MaxWorkBlockers && !slices.Contains(item.BlockedBy, target.ID) {
 					item.BlockedBy = append(item.BlockedBy, target.ID)
@@ -106,7 +117,7 @@ func (r *Reader) mapIssue(source issue, detail bool) protocol.WorkItem {
 			}
 		}
 	}
-	item.Ready = item.State == protocol.WorkTodo && len(item.BlockedBy) == 0
+	item.Ready = item.State == protocol.WorkTodo && len(item.BlockedBy) == 0 && len(item.Unresolved) == 0
 	if detail {
 		item.Body = clip(source.Description, protocol.MaxWorkBody, false)
 	}

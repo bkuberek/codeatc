@@ -336,3 +336,49 @@ func TestThreadOpenCountsOnlyWhatStillNeedsTheRecipient(t *testing.T) {
 		}
 	}
 }
+
+// The project hold is decided against one cutoff per project (X121): the message that brings the project's hour to
+// ProjectMessageLimit is offered and the next ones wait, a message the machine already holds (at_worker) is offered
+// past the limit, and another project on the same machine is not held by the first one's hour.
+func TestDesiredMessagesHoldStartsAfterTheProjectsLimitthMessage(t *testing.T) {
+	f := newMsgFixture(t)
+	other := f.machine(t, "beta")
+	p, _ := f.GetProjectBySlug(f.ctx, "ropeshift")
+	busy := f.started(t, other.ID, p.ID, 21)
+	quiet := f.project(t, "example")
+	elsewhere := f.started(t, f.host.ID, quiet.ID, 22)
+
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		for seq := range int64(store.ProjectMessageLimit - 1) {
+			if _, _, err := tx.CreateMessage(ctx, store.NewMessage{
+				Address: "lane:" + busy.LaneID, ToLaneID: busy.LaneID, FromKind: store.FromOwner, FromID: owner, SenderSeq: seq + 1,
+				Kind: store.MsgNotice, Body: "x",
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Second)
+	last := f.send(t, 1) // the project's ProjectMessageLimit-th message of the hour
+	f.clock.Advance(time.Second)
+	held := f.send(t, 2)
+	taken := f.send(t, 3)
+	if _, _, err := f.TransitionMessage(f.ctx, taken.ID, store.MsgAtWorker, store.Transition{Actor: store.MachineActor(f.host.ID)}); err != nil {
+		t.Fatal(err)
+	}
+	f.clock.Advance(time.Second)
+	unrelated := f.send(t, 4, func(n *store.NewMessage) { n.Address, n.ToLaneID = "lane:"+elsewhere.LaneID, elsewhere.LaneID })
+
+	got, err := f.DesiredMessages(f.ctx, f.host.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{last.ID, taken.ID, unrelated.ID}; !slices.Equal(ids(got), want) {
+		t.Fatalf("desired = %v, want %v (the %dth message, the one at the worker, the other project's); %v is held",
+			ids(got), want, store.ProjectMessageLimit, held.ID)
+	}
+}

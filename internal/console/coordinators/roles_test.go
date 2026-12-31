@@ -6,7 +6,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -150,7 +149,7 @@ func TestAStandingRoleStartsAndRestarts(t *testing.T) {
 		"slug": "planner", "name": "Planner", "description": "Plans tasks.", "lifecycle": "standing", "home": "lyra",
 		"instructions": "Write each plan to plans/<task>.md and answer with it.",
 	})
-	time.Sleep(200 * time.Millisecond)
+	r.sweeps(4)
 	if sessions, _ := r.st.ListSessions(t.Context(), store.SessionFilter{ProjectID: p.ID}); len(sessions) != 0 {
 		t.Fatalf("the console started a role by itself: %+v", sessions)
 	}
@@ -205,7 +204,7 @@ func TestAStandingRoleStartsAndRestarts(t *testing.T) {
 	if got := r.do(http.MethodPatch, "/v1/projects/lyra", map[string]any{"autonomy": "manual"}); got.status != http.StatusOK {
 		t.Fatal(got.status)
 	}
-	time.Sleep(200 * time.Millisecond)
+	r.sweeps(4)
 	if s, _ := r.st.GetSession(t.Context(), lane.LaneID); s.StopRequestedAt != nil || s.State == store.StateEnded {
 		t.Errorf("manual stopped the planner: %+v", s)
 	}
@@ -219,7 +218,7 @@ func TestAStandingRoleStartsAndRestarts(t *testing.T) {
 	if _, _, err := r.st.EndSession(t.Context(), lane.LaneID, store.EndParams{Reason: store.EndStopped, Actor: store.SystemActor}); err != nil {
 		t.Fatal(err)
 	}
-	time.Sleep(200 * time.Millisecond)
+	r.sweeps(4)
 	if s, _ := r.st.GetSession(t.Context(), lane.LaneID); s.State != store.StateEnded {
 		t.Errorf("a planner the owner stopped was restarted: %s", s.State)
 	}

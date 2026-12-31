@@ -22,3 +22,14 @@ import "testing"
 func TestP1(t *testing.T) { t.Parallel() }
 func TestHang(t *testing.T) { t.Parallel(); select {} }
 ```
+
+`parallel-timeout.jsonl` (CI10) used, in one package: a failing test, a parallel test that passes, and two parallel tests that hang, so the timeout panic lists two running tests beside a test that failed on its own:
+
+```go
+package tr
+import ("testing"; "time")
+func TestFails(t *testing.T) { t.Error("failed on purpose") }
+func TestP1(t *testing.T)    { t.Parallel() }
+func TestHangA(t *testing.T) { t.Parallel(); time.Sleep(10 * time.Millisecond); select {} }
+func TestHangB(t *testing.T) { t.Parallel(); select {} }
+```

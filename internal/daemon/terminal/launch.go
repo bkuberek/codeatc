@@ -18,6 +18,8 @@ const maxScreenTailLines = 40
 // session.launch_failed, and every outcome is recorded in the journal so that the item is never started twice.
 func (h *Handler) launch(item protocol.LaunchItem) {
 	ctx := h.ctx
+	// An owner's removal of the lane's worktree is refused until the launch is over (terminal.md, "Worktrees").
+	defer h.beginLaunch(item.LaneID)()
 	if h.cfg.Now().UnixMilli() >= item.ExpiresAt {
 		h.failLaunch(item, fail(protocol.LaunchExpired, "the launch expired before atcd started it"))
 		return
@@ -217,13 +219,13 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	case item.Provider == protocol.ProviderClaude:
 		var err error
 		if sessionID, err = uuid4(rand.Read); err != nil {
-			h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "no random session ID: %v", err))
+			h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "no random session ID: %v", err))
 			return
 		}
 	}
 	prompt, err := h.promptArgument(item.LaunchID, item.Prompt)
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
 	var notice []string
@@ -240,11 +242,16 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	}
 	args, err := launchArguments(item, sessionID, prompt, ws.dir, addDirs, notice)
 	if err != nil {
+		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
+		return
+	}
+	command, removeEnv, err := paneCommand(h.host.Paths().Dir, vars, cli, args)
+	if err != nil {
 		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
 	spec := tmux.PaneSpec{
-		Name: name, Window: item.Provider, Dir: ws.dir, Command: paneCommand(vars, cli, args),
+		Name: name, Window: item.Provider, Dir: ws.dir, Command: command,
 		Options: []tmux.Option{
 			{Key: tmux.OptionLane, Value: item.LaneID},
 			{Key: tmux.OptionLaunch, Value: item.LaunchID},
@@ -261,7 +268,11 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		err = open()
 	}
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
+		// The env file is removed here: a pane that did start is failed below and never needs it.
+		removeEnv()
+		// tmux may have made the session before the error (a set-option after new-session failed), so the worktree
+		// goes only when no session of the launch is there.
+		h.failOpened(ctx, item, ws, spec.Name, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
 		return
 	}
 	name = spec.Name
@@ -269,8 +280,12 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 
 	facts, failed := h.paneFacts(ctx, name)
 	if failed != nil {
-		_ = h.console.Close(ctx, name)
-		h.failLaunch(item, failed)
+		if err := h.console.Close(ctx, name); err != nil {
+			h.cfg.Logger.Warn("the session of a failed launch could not be closed", "lane", item.LaneID, "error", err)
+			h.failOpened(ctx, item, ws, name, failed)
+			return
+		}
+		h.failSpawn(ctx, item, ws, failed)
 		return
 	}
 	// From here the session is addressed by its ID, which a rename of its name does not change.
@@ -548,7 +563,7 @@ func (h *Handler) reportDeadAtStartLocked(ctx context.Context, item protocol.Lau
 	h.cfg.Logger.Warn("the CLI exited at start", "lane", item.LaneID, "provider", item.Provider)
 	// A child cleanup a failed stop left pending holds the worktree; the upkeep retries it (terminal.md, "Stop").
 	if h.finishCleanupLocked(ctx, e) {
-		h.cleanWorktree(ctx, item.LaneID)
+		h.cleanWorktree(ctx, item.LaneID, e.LaunchID)
 	}
 }
 

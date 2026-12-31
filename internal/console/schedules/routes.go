@@ -461,7 +461,7 @@ func (m *Module) patchSchedule(w http.ResponseWriter, r *http.Request, owner con
 	}
 	now := m.now()
 	if in.Cron != nil || in.At != nil {
-		cron, at, timing, err := timingIn{Cron: in.Cron, At: in.At}.parse(loc, now)
+		cron, at, _, err := timingIn{Cron: in.Cron, At: in.At}.parse(loc, now)
 		if err != nil {
 			return err
 		}
@@ -472,9 +472,9 @@ func (m *Module) patchSchedule(w http.ResponseWriter, r *http.Request, owner con
 			} else {
 				changes["at"], changes["cron"] = *at, nil
 			}
-			if !cur.Paused {
-				u.SetNext, u.Next = true, instant(timing.Next(now))
-			}
+			// The store computes the next run from the row it locks, so a pause that commits after this read leaves
+			// none, and the zone is the one stored then.
+			u.Next = nextAfter(now)
 		}
 	}
 	if len(in.Action) > 0 && string(in.Action) != "null" {
@@ -552,17 +552,10 @@ func (m *Module) setPaused(w http.ResponseWriter, r *http.Request, owner console
 	if err != nil {
 		return err
 	}
-	var next *int64
+	var next store.NextRun
 	if !paused {
-		loc, _, err := m.zone(ctx)
-		if err != nil {
-			return err
-		}
-		timing, err := timingOf(s.Schedule, loc)
-		if err != nil {
-			return err
-		}
-		next = instant(timing.Next(m.now()))
+		// From the timing and the zone the store locks, not those read here: an edit that commits in between wins.
+		next = nextAfter(m.now())
 	}
 	if _, changed, err := m.st.SetSchedulePaused(ctx, s.ID, paused, next, "", store.OwnerActor(owner.Login)); err != nil {
 		return err
@@ -628,4 +621,15 @@ func (m *Module) getMachineSchedule(w http.ResponseWriter, r *http.Request, _ st
 	}
 	protocol.WriteJSON(w, http.StatusOK, out)
 	return nil
+}
+
+// nextAfter is the store's computation of a schedule's next run: the first slot of its locked timing after now.
+func nextAfter(now time.Time) store.NextRun {
+	return func(s store.Schedule, loc *time.Location) (*int64, error) {
+		timing, err := timingOf(s, loc)
+		if err != nil {
+			return nil, err
+		}
+		return instant(timing.Next(now)), nil
+	}
 }
