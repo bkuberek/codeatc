@@ -116,6 +116,8 @@ CREATE TABLE projects (
   coordinator_adopted      BOOLEAN NOT NULL DEFAULT false, -- true: the owner adopted it; false: the console launched it
   coordinator_restart_resume BOOLEAN NOT NULL DEFAULT false, -- migration 0014; the console's restart resumes the coordinator's conversation
   trust_own_worktrees      BOOLEAN NOT NULL DEFAULT true, -- migration 0049; atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts
+  done_keep_days           INTEGER NOT NULL DEFAULT 7 CHECK (done_keep_days BETWEEN 0 AND 3650), -- migration 0051; the Work page archives done items older than this
+  done_max_items           INTEGER NOT NULL DEFAULT 20 CHECK (done_max_items BETWEEN 0 AND 1000), -- migration 0051; and those past the newest this many
   max_workers              INT     NOT NULL DEFAULT 3 CHECK (max_workers BETWEEN 0 AND 20),
   launches_per_hour        INTEGER NOT NULL DEFAULT 12 CHECK (launches_per_hour >= 0), -- 0: no limit
   allowed_machine_ids      TEXT[]  NOT NULL DEFAULT '{}',
@@ -183,6 +185,8 @@ Before release P6, step 1 fell through to step 4 directly. No machine switches p
 `coordinator_restart_resume` makes the console's automatic restart of a coordinator it launched resume the last conversation, with a fresh start when that is impossible or the conversation is full ([coordinators.md](./coordinators.md#how-the-console-applies-this)); the owner changes it with `PATCH /v1/projects/{project}`.
 
 `trust_own_worktrees` (migration 0049, on by default for new and existing projects) is "Trust the project's own worktrees automatically" in Settings → Workers: each launch carries it to `atcd` as `trust_own_dirs`, read from the project each time desired state is built (so a queued launch, or one waiting for approval, follows a change; the stored launch item's copy is not used, and a repeated launch request does not compare it), and `atcd` then answers Claude Code's trust dialog when it names exactly the launch's own worktree or checkout ([terminal.md](./terminal.md#first-run-dialogs)). The migration adds the column with its default on SQLite and Postgres, and rewrites no row.
+
+`done_keep_days` and `done_max_items` (migration 0051) are "Keep done items on the board for N days" and "Show at most M done items" in Settings → Work. The Work page reads them with the project and archives, by filtering only, the done items past either ([work.md](./work.md#the-work-page), Archived done items); nothing else reads them, and no tracker read or snapshot changes with them. The migration adds both columns with their defaults and checks on SQLite and Postgres, and rewrites no row.
 
 `coordinator_lane_id` names the project's coordinator session and `coordinator_adopted` how it came to be one: false for a session the console launched as the coordinator, which it restarts when it ends, and true for a session the owner adopted, which it never restarts. Both are set and cleared together, by the coordinators feature only ([coordinators.md](./coordinators.md#how-the-console-applies-this)). The `coordinator_` provider, model and machine are the settings of a coordinator the owner starts from the console, and nothing else reads them.
 
@@ -1141,6 +1145,8 @@ Migration `0036_stop_idle_workers.sql` adds `projects.stop_idle_workers_after_mi
 Migration `0037_idle_stop_evidence.sql` adds nullable `sessions.idle_stop_invalidated_at` and `sessions.stop_idle_state_at`. The first requires a later idle transition after new work; the second distinguishes conditional automatic stops from explicit stops and carries their authorizing idle evidence. New work cancels only conditional stops, preserving explicit owner stop requests.
 
 Migration `0050_dialog_notice.sql` adds `sessions.dialog_noticed_generation` (integer, null until set), on SQLite and Postgres, rewriting no row. The console sets it to the session's generation when it tells the owner and the coordinator about a dialog the worker waits on before its first prompt, from `session.dialog_waiting` or from discovery's `awaiting_dialog`, in one conditional update, and tells only when that update changes the row: once per generation ([terminal.md](./terminal.md#first-run-dialogs)).
+
+Migration `0051_done_archive.sql` adds `projects.done_keep_days` (integer, default 7, range 0–3650) and `projects.done_max_items` (integer, default 20, range 0–1000), on SQLite and Postgres, rewriting no row ([work.md](./work.md#the-work-page), Archived done items).
 
 Migration `0038_idle_stop_retention.sql` adds `sessions.stop_keep_worktree` (boolean, default false). Automatic idle-stop requests set it; cancellation or relaunch clears it. The daemon persists `keep_worktree` on its ledger entry before stopping and exempts that entry from automatic cleanup, including after restarts. Explicit removals remain available. `session.worktree_kept` accepts reason `retained` for this policy.
 

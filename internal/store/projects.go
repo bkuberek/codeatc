@@ -79,13 +79,18 @@ type Project struct {
 	CoordinatorRestartResume bool `db:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
 	TrustOwnWorktrees bool `db:"trust_own_worktrees"`
+	// DoneKeepDays and DoneMaxItems are "Keep done items on the board for N days" and "Show at most M done items"
+	// (migration 0051; work.md, "The Work page", Archived done items): the Work page filters the rest out.
+	DoneKeepDays int `db:"done_keep_days"`
+	DoneMaxItems int `db:"done_max_items"`
 }
 
 const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_ref, memory_kind, memory_ref,
   brief_template, autonomy, paused,
   merge_policy, review_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
-  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees`
+  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees,
+  done_keep_days, done_max_items`
 
 // colorPattern is the CHECK on projects.color.
 var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
@@ -304,6 +309,9 @@ type ProjectUpdate struct {
 	CoordinatorRestartResume *bool
 	// TrustOwnWorktrees: atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts.
 	TrustOwnWorktrees *bool
+	// DoneKeepDays and DoneMaxItems: the Work page's archive of done items (0 to 3650 days, 0 to 1000 items).
+	DoneKeepDays *int
+	DoneMaxItems *int
 }
 
 type setClause struct {
@@ -381,6 +389,8 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 	num("launches_per_hour", u.LaunchesPerHour, cur.LaunchesPerHour)
 	num("stop_idle_workers_after_minutes", u.StopIdleWorkersAfterMinutes, cur.StopIdleWorkersAfterMinutes)
 	num("subscription_ceiling_pct", u.SubscriptionCeilingPct, cur.SubscriptionCeilingPct)
+	num("done_keep_days", u.DoneKeepDays, cur.DoneKeepDays)
+	num("done_max_items", u.DoneMaxItems, cur.DoneMaxItems)
 	if u.CoordinatorRestartResume != nil && *u.CoordinatorRestartResume != cur.CoordinatorRestartResume {
 		s.add("coordinator_restart_resume", *u.CoordinatorRestartResume, *u.CoordinatorRestartResume)
 	}
