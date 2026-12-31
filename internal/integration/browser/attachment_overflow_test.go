@@ -12,10 +12,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bkuberek/codeatc/internal/protocol"
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 // Long text must scroll inside the shared preview, without widening its card or page.

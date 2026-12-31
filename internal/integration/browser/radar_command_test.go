@@ -487,8 +487,8 @@ func (r *commandRun) press(selector string, mods ...chromedp.Modifier) {
 func (r *commandRun) pin(key string) {
 	r.t.Helper()
 	lane := r.lane(key)
-	// A text field that has the focus holds the frame's layout, which is laid out again when the field blurs, in the
-	// middle of the tap. The owner leaves the field before tapping a row, as a person who is done typing does.
+	// The owner leaves the field before tapping a row, as a person who is done typing does; TestRadarTapWhileTypingLandsOnTheRow
+	// taps a row with the field focused.
 	r.p.read(`(() => { const a = document.activeElement; if (a && (a.tagName === 'TEXTAREA' || a.tagName === 'INPUT')) a.blur(); return ''; })()`)
 	r.conversationSettled()
 	r.press(r.item(key))
@@ -510,7 +510,7 @@ func (r *commandRun) focusField(selector string) {
 }
 
 // pressAndWait presses an element once and waits for what it does to show.
-func (r *commandRun) pressAndWait(selector, what, done string, mods ...chromedp.Modifier) {
+func (r *commandRun) pressAndWait(selector, _, done string, mods ...chromedp.Modifier) {
 	r.t.Helper()
 	r.press(selector, mods...)
 	r.p.waitFor(done)
