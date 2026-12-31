@@ -79,8 +79,11 @@ func (h *Handler) stop(item protocol.StopItem) {
 
 // stopManaged is steps 1 to 3 for a managed session: find the lane's session by @lab_lane, read its pane, signal the
 // process atcd started, wait. The session is addressed by its ID from there on, so a rename during the wait of up to
-// 12 seconds does not read as a session that is gone.
+// 12 seconds does not read as a session that is gone. It holds the lane's cleanup lock throughout, so a start watch
+// that finds the pane dead meanwhile waits and then leaves the end to the stop.
 func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stopResult, error) {
+	unlock := h.laneCleanups.lock(item.LaneID)
+	defer unlock()
 	began := time.Now()
 	result, err := h.stopManagedProcess(ctx, item)
 	if err != nil || result.foreign {
