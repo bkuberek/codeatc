@@ -167,3 +167,18 @@ func keptReasonText(reason string) string {
 		return "it could not be removed"
 	}
 }
+
+// redactReply takes what looks like a credential out of a reply atcd reports, before the console stores it: it is
+// text a session wrote, as a reply sent with POST /v1/send is (security.md, "Secrets in data"). A placeholder can be
+// longer than what it replaces, so the reply is bounded again to a message body's size, keeping its start.
+func redactReply(reply string) string {
+	out, _ := redact.Text(reply)
+	if len(out) <= protocol.MaxMessageBody {
+		return out
+	}
+	cut := protocol.MaxMessageBody
+	for cut > 0 && !utf8.RuneStart(out[cut]) {
+		cut--
+	}
+	return out[:cut]
+}

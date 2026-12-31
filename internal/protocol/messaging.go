@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // The routes of messaging (messaging.md, "Sending"; worker-protocol.md, "Messages"). The machine routes carry
@@ -194,6 +195,8 @@ func (b SendBody) Validate() error {
 		return errors.New("body is not empty")
 	case len(b.Body) > MaxMessageBody:
 		return fmt.Errorf("body is at most %d bytes", MaxMessageBody)
+	case !utf8.ValidString(b.Body) || strings.ContainsRune(b.Body, 0):
+		return errors.New("body is UTF-8 text with no null character")
 	case b.Kind != "" && !oneOf(b.Kind, MessageInstruction, MessageNotice, MessageAnswer):
 		return errors.New("kind is instruction, notice or answer")
 	case b.ExpiresInMs != 0 && (b.ExpiresInMs < MinMessageExpiry.Milliseconds() || b.ExpiresInMs > MaxMessageExpiry.Milliseconds()):

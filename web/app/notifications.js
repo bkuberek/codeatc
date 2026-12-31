@@ -74,12 +74,15 @@
     function update() { var p = provider.value; sample.textContent = 'Sent to ' + p + ': ' + (privateAlert.input.checked ? 'A message is waiting in CodeATC' : 'example · reviewer · request · Review the deployment plan (at most 240 characters)') + (link.input.checked ? ' + console link' : ' (no link)');
       hint.textContent = { pushover: 'Register a Pushover application and supply its API token and your user or group key. A receiving Pushover client is required.', gotify: 'Create an application in your Gotify server. Supply the server base URL and application token; receiving clients must reach that server.', matrix: 'Supply the homeserver base URL, room ID (not alias), and access token of an account already joined to a dedicated unencrypted room. Encrypted rooms are unsupported. Source markdown is sent literally.', email: 'Supply smtp://host:port (default 587), SMTP username, app password, sender and one recipient mailbox. The relay must support STARTTLS with a trusted certificate and AUTH PLAIN. Never supply your account password.', ntfy: 'Supply the topic URL and optional access token. Protected topics are recommended. Self-hosted mobile clients must reach their server; iOS origin fetch may fail off-network.', discord: 'Create a channel incoming webhook; no bot registration is needed.', telegram: 'Reuse or create a bot, send /start, and supply the bot token and chat ID.', google_chat: 'Requires a space webhook in an eligible Google Workspace account.', slack: 'Requires an app with incoming webhooks enabled.', webhook: 'Supply your HTTPS endpoint and a signing secret of at least 32 characters. Verify HMAC-SHA256 and timestamp within five minutes; deduplicate delivery IDs for 24 hours.', webpush: 'Register from Enable on this device. Use this form to change delivery policy.' }[p];
       url.placeholder = p === 'email' ? 'smtp://smtp.example.com:587' : (d.id ? 'Leave blank to keep saved URL' : 'https://…'); url.parentNode.hidden = p === 'telegram' || p === 'webpush' || p === 'pushover'; token.parentNode.hidden = ['telegram', 'ntfy', 'webhook', 'pushover', 'gotify', 'matrix'].indexOf(p) < 0; chat.parentNode.hidden = p !== 'telegram'; signing.parentNode.hidden = p !== 'webhook'; privateNetwork.node.hidden = ['ntfy', 'webhook', 'gotify', 'matrix', 'email'].indexOf(p) < 0; Object.keys(extra).forEach(function (key) { extra[key].input.parentNode.hidden = key === 'user_key' ? p !== 'pushover' : key === 'room_id' ? p !== 'matrix' : p !== 'email'; }); }
+    var saveButton = h('button', { type: 'submit', class: 'btn primary', text: 'Save destination' });
     var form = h('form', { class: 'settings-form notification-editor' }, field('Label', name), field('Channel', provider), hint, field('Destination URL (secret)', url), field('Access / bot token (replacement)', token), field('Telegram chat ID (replacement)', chat), field('Webhook signing secret (replacement)', signing), Object.keys(extra).map(function (key) { return field(extra[key].label + ' (replacement)', extra[key].input); }), enabled.node, primary.node, fanout.node, privateAlert.node, link.node, h('p', { class: 'note', text: 'Including a console link shares its hostname with the receiving service, including hosted chat providers.' }), privateNetwork.node, sample,
-      h('button', { type: 'submit', class: 'btn primary', text: 'Save destination' }));
-    form.addEventListener('submit', function (e) { e.preventDefault(); if (!d.id && provider.value === 'webpush') { UI.toast('Use Enable on this device.', 'error'); return; }
+      saveButton);
+    var saving = false;
+    form.addEventListener('submit', function (e) { e.preventDefault(); if (saving) return; if (!d.id && provider.value === 'webpush') { UI.toast('Use Enable on this device.', 'error'); return; }
       var value = { label: name.value, provider: provider.value, enabled: enabled.input.checked, primary: primary.input.checked, fanout: fanout.input.checked, private_alert: privateAlert.input.checked, include_link: link.input.checked, allow_private: !privateNetwork.node.hidden && privateNetwork.input.checked, confirm_private_host: privateHostConfirmed, credentials: { url: url.parentNode.hidden ? '' : url.value, token: token.parentNode.hidden ? '' : token.value, chat_id: chat.parentNode.hidden ? '' : chat.value, signing_secret: signing.parentNode.hidden ? '' : signing.value } };
       Object.keys(extra).forEach(function (key) { if (!extra[key].input.parentNode.hidden) value.credentials[key] = extra[key].input.value; });
-      action(call(d.id ? 'PUT' : 'POST', '/destinations' + (d.id ? '/' + encodeURIComponent(d.id) : ''), value)).then(function (r) { if (r) { close(); load(); } });
+      saving = true; saveButton.disabled = true;
+      action(call(d.id ? 'PUT' : 'POST', '/destinations' + (d.id ? '/' + encodeURIComponent(d.id) : ''), value)).then(function (r) { saving = false; saveButton.disabled = false; if (r) { close(); load(); } });
     });
     var close = function () { form.remove(); }; form.appendChild(button('Cancel', function () { close(); }));
     if (!host) { host = root.document.querySelector('.notifications'); }
@@ -120,19 +123,28 @@
     return link;
   }
 
-  // Acknowledge only after insertion, foreground visibility, and actual viewport intersection.
-  var acknowledged = new Set();
+  // Acknowledge only after insertion, foreground visibility, and actual viewport intersection. One watch per card: a
+  // redraw replaces the card's watch, and a watch whose card has left the page is released (console-api.md, "Leaving a page").
+  var acknowledged = new Set(), watching = new Map();
   function observeAttention(node, kind, id) {
-    if (!root.IntersectionObserver || acknowledged.has(kind + '/' + id)) return;
-    var key = kind + '/' + id, target = node.querySelector('header') || node;
+    var key = kind + '/' + id;
+    if (watching.has(key)) watching.get(key)();
+    if (!root.IntersectionObserver || acknowledged.has(key)) return;
+    var target = node.querySelector('header') || node;
     var observer = new root.IntersectionObserver(function (entries) { entries.forEach(function (entry) { if (entry.isIntersecting) seen(); }); }, { threshold: 0.5 });
+    function release() {
+      observer.disconnect(); root.document.removeEventListener('visibilitychange', seen);
+      if (watching.get(key) === release) watching.delete(key);
+    }
     function seen() {
-      if (root.document.visibilityState !== 'visible' || !target.isConnected) return;
+      if (!target.isConnected) { release(); return; }
+      if (root.document.visibilityState !== 'visible') return;
       var rect = target.getBoundingClientRect();
       if (rect.bottom <= 0 || rect.top >= root.innerHeight) return;
-      observer.disconnect(); root.document.removeEventListener('visibilitychange', seen);
+      release();
       call('POST', '/attention/' + kind + '/' + encodeURIComponent(id), {}).then(function () { if (acknowledged.size > 1000) acknowledged.clear(); acknowledged.add(key); }).catch(function () {});
     }
+    watching.set(key, release);
     root.document.addEventListener('visibilitychange', seen); observer.observe(target);
   }
   root.LabNotifications = { render: render, summary: summary, ruleSummary: ruleSummary, stopDevice: stopDevice, observeAttention: observeAttention };

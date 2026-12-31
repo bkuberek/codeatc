@@ -111,6 +111,7 @@ func (m *Module) hookStage(ctx context.Context, name string) {
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
+	defer m.sweeps.Add(1)
 	m.stage(ctx, stageIdleWorkers, m.superviseIdleWorkers)
 	m.stage(ctx, stageLaunchQueue, m.runLaunchQueue)
 	m.stage(ctx, stageSelfCommands, m.typeSelfCommands)
