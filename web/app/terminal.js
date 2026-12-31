@@ -191,6 +191,7 @@
       if (!text && Date.now() < enterDueAt) return;
       if (!attached()) { UI.toast(NOT_SENT, 'error'); return; }
       composeInput.value = '';
+      keptText = '';
       fitCompose();
       if (text) enterDueAt = Date.now() + ENTER_DELAY_MS;
       composeQueue = composeQueue.then(function () {
@@ -706,7 +707,7 @@
       socket.binaryType = 'arraybuffer';
       var mine = socket;
       mine.onopen = function () {
-        opened = true; everOpened = true; delay = RETRY_FIRST;
+        opened = true; everOpened = true; delay = RETRY_FIRST; keptText = '';
         reconnectButton.classList.add('hidden');
         say(readOnly ? 'Read-only' : 'Attached', 'ok');
         focusTyping();

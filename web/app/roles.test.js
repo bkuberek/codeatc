@@ -133,3 +133,9 @@ test('roleBody refuses a name, description or instructions over the store’s by
   assert.throws(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(22000) }), null, project), /64 KiB/);
   assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(21845) }), null, project));
 });
+
+// Go's strings.TrimSpace strips U+0085 (next line); the form trims the same, so the store sees what the form checked.
+test('roleBody trims U+0085 as the store does', () => {
+  const b = R.roleBody(Object.assign({ slug: 'planner', lifecycle: 'standing', home: 'lyra', mode: 'checkout', provider: 'claude', max_sessions: '1' }, { name: '\u0085Lead\u0085' }), null, project);
+  assert.equal(b.name, 'Lead');
+});

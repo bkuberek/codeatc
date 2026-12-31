@@ -20,3 +20,14 @@ test('restoreLine keeps what the owner typed since after the restored lines', ()
 test('restoreLine ignores a kept text that the owner has since edited away', () => {
   assert.equal(C.restoreLine('new', 'A', 'B').value, 'B\nnew');
 });
+
+// A stale kept text (the owner sent the restored lines, then typed the same text again) must not put the new draft
+// ahead of a queued line: terminal.js clears kept on submit, so the next restore starts from nothing.
+test('restoreLine puts a queued line ahead of a draft equal to a stale kept text', () => {
+  let s = C.restoreLine('', '', 'y');
+  assert.equal(s.kept, 'y');
+  // submit: the owner sends the restored line; terminal.js resets kept to ''.
+  const kept = '';
+  assert.equal(C.restoreLine('y', kept, 'ls').value, 'ls\ny');
+  assert.equal(C.restoreLine('y', 'y', 'ls').value, 'y\nls', 'the stale kept text is what put the draft first');
+});

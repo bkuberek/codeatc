@@ -56,15 +56,18 @@
     return (project.folders || []).some(function (f) { return f.slug === slug; }) ? 'folder' : 'repository';
   }
 
+  // goTrim trims as Go's strings.TrimSpace does: JS trim() keeps U+0085, which TrimSpace strips.
+  function goTrim(s) { return String(s || '').replace(/^[\s\u0085]+|[\s\u0085]+$/g, ''); }
+
   // CONTROL is any Unicode control character (category Cc), which the store refuses in a name and a description.
   var CONTROL = /[\u0000-\u001f\u007f-\u009f]/;
 
   // roleBody turns the dialog's values into a request: every field when adding (r null), and only the changed ones when
   // editing. It throws an Error that names what is wrong, before anything is sent.
   function roleBody(v, r, project) {
-    var name = String(v.name || '').trim();
-    var description = String(v.description || '').trim();
-    var instructions = String(v.instructions || '').trim();
+    var name = goTrim(v.name);
+    var description = goTrim(v.description);
+    var instructions = goTrim(v.instructions);
     if (!name) throw new Error('A role needs a name.');
     if (utf8Length(name) > MAX_NAME || CONTROL.test(name)) throw new Error('The name is one line of at most ' + MAX_NAME + ' bytes.');
     if (utf8Length(description) > MAX_DESCRIPTION || CONTROL.test(description)) throw new Error('The description is one line of at most ' + MAX_DESCRIPTION + ' bytes.');

@@ -13,3 +13,8 @@ Two nits that the X105 review found.
 
 - `web/app/termcompose.test.js` (new) and `roles.test.js`: `roleBody` with tab, NUL, ESC, DEL, NEL and C1 controls fails on the X105 base.
 - Browser: `TestTheTerminalComposeLineRestoresQueuedLinesInOrder` fails on the X105 base (the line reads `third\nsecond\nfirst`).
+
+## Review fixes
+
+- The compose line's kept text is cleared when a line is submitted and when the socket opens, so a stale kept text can no longer put a new draft ahead of a queued line (test in `termcompose.test.js`).
+- The role form trims like Go's `strings.TrimSpace`, which also strips U+0085 (test in `roles.test.js`).
