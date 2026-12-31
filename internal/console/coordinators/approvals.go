@@ -14,6 +14,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/redact"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
@@ -61,7 +62,7 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 		}
 		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
-			Kind: store.MsgInstruction, Body: approvalText(p, target, a, in) + queueApprovalText(in),
+			Kind: store.MsgInstruction, Body: redactedBody(approvalText(p, target, a, in) + queueApprovalText(in)),
 		})
 		return err
 	})
@@ -260,6 +261,14 @@ func (m *Module) decide(approve bool) console.OwnerHandler {
 		if len(in.Note) > 2000 {
 			return protocol.Invalid("note is at most 2000 bytes")
 		}
+		// The note goes to the approval row, approval.decided and the coordinator's notice: what looks like a
+		// credential is taken out first, as from an owner request's note (security.md, "Secrets in data").
+		if note, redacted := redact.Text(in.Note); redacted {
+			if len(note) > 2000 {
+				return protocol.Invalid("note is at most 2000 bytes once credentials are redacted")
+			}
+			in.Note = note
+		}
 		ctx := r.Context()
 		a, err := m.st.GetApproval(ctx, r.PathValue("id"))
 		if err != nil {
@@ -425,4 +434,12 @@ func queueApprovalText(in protocol.LabLaunch) string {
 	}
 	ttl, _ := protocol.QueueTTL(true, in.TTL)
 	return fmt.Sprintf("\n\nIf approved while capacity or limits block it, queue this launch for up to %s. The wait starts after approval.", ttl)
+}
+
+// redactedBody is the body of an approval's inbox message as it is stored: a message of the coordinator's session
+// that quotes the prompt it wrote, so what looks like a credential is taken out, as from every other session's
+// message (security.md, "Secrets in data").
+func redactedBody(body string) string {
+	out, _ := redact.Text(body)
+	return out
 }

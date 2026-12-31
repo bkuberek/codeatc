@@ -1,4 +1,4 @@
-# Worker protocol
+The stored event omits `reply`, which goes to the message row only, so that message retention decides how long the text lives. The console redacts the reply as a message body ([security.md](./security.md#secrets-in-data)) before it stores it, and bounds it again to 8192 bytes, keeping its start # Worker protocol
 
 This spec defines how `atcd`, the daemon on each machine, talks to `atc-tower` on the console machine. `atcd` always dials out, over Tailscale HTTPS in a fleet and over HTTP on loopback in local mode: it joins once with a join string, registers for a per-machine credential, opens an epoch, heartbeats every 10 seconds with a resource report, reads a small desired state when a watch stream hints at a new revision, uploads its events in order against a high-water mark, and opens a WebSocket on demand for terminal attach, pane views and live summaries. The console never connects to a machine. The protocol is adapted from RopeShift's plane protocol at commit `a830cb4`, minus work orders, leases, fences and everything above them.
 

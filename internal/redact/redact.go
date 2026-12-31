@@ -37,13 +37,21 @@ const placeholderFormat = "[redacted:%s]"
 
 var redactions = []redaction{
 	{kind: "private_key", re: regexp.MustCompile(`-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|$)`)},
+	// An END line that no BEGIN line comes before: the text starts inside a key, as the last lines of a pane do
+	// when a key longer than the window scrolled its BEGIN line out. Everything from the start of the text
+	// through the last such END line goes, since nothing tells the key's first line from the text above it.
+	// Complete blocks are already replaced by the rule above, so any END line left is one of these.
+	{kind: "private_key", re: regexp.MustCompile(`^[\s\S]*-----END [A-Z ]*PRIVATE KEY-----`)},
 	{kind: "anthropic_key", re: regexp.MustCompile(`\bsk-ant-[A-Za-z0-9_-]{20,}`)},
 	{kind: "openai_key", re: regexp.MustCompile(`\bsk-(?:proj-|svcacct-|admin-)?[A-Za-z0-9_-]{32,}`)},
 	{kind: "github_token", re: regexp.MustCompile(`\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})`)},
 	{kind: "gitlab_token", re: regexp.MustCompile(`\bglpat-[A-Za-z0-9_-]{20,}`)},
-	{kind: "slack_token", re: regexp.MustCompile(`\bxox[abprs]-[A-Za-z0-9-]{20,}`)},
+	// Every xox<letter>- token: bot, user, app-level, refresh (xoxe-, and xoxe.xoxp- for a rotated user token)
+	// and client (xoxc-) tokens.
+	{kind: "slack_token", re: regexp.MustCompile(`\bxox[a-z](?:\.xox[a-z])?-[A-Za-z0-9-]{20,}`)},
 	{kind: "aws_access_key", re: regexp.MustCompile(`\b(?:AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{16}\b`)},
-	{kind: "google_api_key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}\b`)},
+	// No word boundary after the key: its last character can be a hyphen, after which \b fails before a space.
+	{kind: "google_api_key", re: regexp.MustCompile(`\bAIza[0-9A-Za-z_-]{35}`)},
 	{kind: "stripe_key", re: regexp.MustCompile(`\b[sr]k_(?:live|test)_[A-Za-z0-9]{20,}`)},
 	{kind: "jwt", re: regexp.MustCompile(`\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}`)},
 	{kind: "join_string", re: regexp.MustCompile(`\blab-join-1\.[A-Za-z0-9_-]{16,}`)},
@@ -51,8 +59,10 @@ var redactions = []redaction{
 	// pattern can tell from a long word, so only a join string (which holds one) and a Bearer header are caught.
 	{kind: "hex_secret", re: regexp.MustCompile(`\b[0-9a-fA-F]{64}\b`)},
 	{kind: "bearer_token", re: regexp.MustCompile(`(?i)\bbearer\s+([A-Za-z0-9._~+/=-]{20,})`), group: 1},
+	// A name that holds key, secret, token, password, credential or private_key (SIGNING_KEY, client_secret,
+	// key), quoted or not as JSON and YAML write names, then : or =, then the value, quoted or not.
 	{kind: "assignment", re: regexp.MustCompile(
-		`(?i)\b(?:[a-z0-9_-]*(?:api[_-]?key|secret|token|passw(?:or)?d|credential|private[_-]?key)[a-z0-9_-]*)\s*[:=]\s*["']?([^\s"',;]{12,})`), group: 1, skip: allDigits},
+		`(?i)\b[a-z0-9_-]*(?:key|secret|token|passw(?:or)?d|credential)[a-z0-9_-]*["']?\s*[:=]\s*["']?([^\s"',;]{12,})`), group: 1, skip: allDigits},
 }
 
 // Text replaces what looks like a credential with a placeholder naming its kind, and says whether it replaced
@@ -60,24 +70,42 @@ var redactions = []redaction{
 func Text(body string) (string, bool) {
 	out, changed := body, false
 	for _, r := range redactions {
-		if !r.re.MatchString(out) {
-			continue
-		}
-		replaced := r.re.ReplaceAllStringFunc(out, func(match string) string {
-			placeholder := strings.Replace(placeholderFormat, "%s", r.kind, 1)
-			if r.group == 0 {
-				return placeholder
-			}
-			sub := r.re.FindStringSubmatch(match)
-			if len(sub) <= r.group || sub[r.group] == "" || strings.HasPrefix(sub[r.group], "[redacted:") ||
-				(r.skip != nil && r.skip(sub[r.group])) {
-				return match
-			}
-			return strings.Replace(match, sub[r.group], placeholder, 1)
-		})
-		if replaced != out {
+		if replaced := r.apply(out); replaced != out {
 			out, changed = replaced, true
 		}
 	}
 	return out, changed
+}
+
+// apply replaces every match of r in s. When r names a group, only that group's bytes are replaced, by their
+// position in the match: the same text can come earlier in the match, as a name that ends with its own value does.
+func (r redaction) apply(s string) string {
+	matches := r.re.FindAllStringSubmatchIndex(s, -1)
+	if matches == nil {
+		return s
+	}
+	placeholder := strings.Replace(placeholderFormat, "%s", r.kind, 1)
+	var b strings.Builder
+	last, replaced := 0, false
+	for _, m := range matches {
+		start, end := m[0], m[1]
+		if r.group != 0 {
+			start, end = m[2*r.group], m[2*r.group+1]
+			if start < 0 || start == end {
+				continue
+			}
+			secret := s[start:end]
+			if strings.HasPrefix(secret, "[redacted:") || (r.skip != nil && r.skip(secret)) {
+				continue
+			}
+		}
+		b.WriteString(s[last:start])
+		b.WriteString(placeholder)
+		last, replaced = end, true
+	}
+	if !replaced {
+		return s
+	}
+	b.WriteString(s[last:])
+	return b.String()
 }

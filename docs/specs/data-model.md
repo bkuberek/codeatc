@@ -1097,7 +1097,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `launch.queued` | owner or session | project | `queue_id`, `launch_id`, `machine_id`, `expires_at`, `reasons` (code/message array) |
 | `launch.dequeued` | system, owner, or session | project | `queue_id`, `reason` (`started`, `expired`, `canceled`, `failed`), `lane_id`, `reasons` |
 | `approval.requested` | session | approval | `kind` (`launch` or `relaunch`), `launch_id`, `project_id`, `provider`, `machine_id`, `issue_ref` (`beads_issue` in events stored before migration 0011); for a relaunch also `lane_id`, `generation` and `resume` |
-| `approval.decided` | owner | approval | `state` (`approved` or `denied`), `note`, `resulting_lane_id` |
+| `approval.decided` | owner | approval | `state` (`approved` or `denied`), `note` (redacted, [security.md](./security.md#secrets-in-data)), `resulting_lane_id` |
 | `approval.expired`, `approval.canceled` | system | approval | `reason` (for a canceled relaunch whose lane moved on, `lane_changed`) |
 | `request.created` | session (the asker) | request | `kind`, `asker_lane_id`, `project_id`, `to` (`coordinator` or `owner`), `coordinator_lane_id`, `option_count`, `question_bytes`, `detail_bytes`, `item_bytes` (when it names an item), `attachments` (each `id`, `media_type`, `size_bytes`), `expires_at`, `redacted`; never the question, the item, the detail, an option, a file name or a path |
 | `request.escalated` | session (the coordinator), or system | request | `reason` (`coordinator`, `coordinator_ended`, `coordinator_changed`, `undelivered`), `note_bytes` |
