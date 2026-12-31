@@ -219,8 +219,14 @@ func orNone(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-// launchLimits is the final check under the launch transaction's write lock.
+// launchLimits is the final check under the launch transaction's write lock. A coordinator's launch first checks the
+// project's autonomy level and the kill switches as the transaction reads them, then the limits.
 func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider string, coordinator bool) error {
+	if coordinator {
+		if err := gateWith(ctx, q, p); err != nil {
+			return err
+		}
+	}
 	var role *store.Role
 	if slug != "" && slug != store.RoleWorker && slug != store.RoleCoordinator && slug != store.RoleDriven {
 		r, err := q.FindRole(ctx, p.ID, slug)

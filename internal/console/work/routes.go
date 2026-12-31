@@ -52,24 +52,23 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 	keepalive := time.NewTicker(keepaliveEvery)
 	defer keepalive.Stop()
 	updatedAt := p.UpdatedAt
-	// later fires when a wake came inside the sessions interval: the change is read once the interval has passed.
-	var later <-chan time.Time
-	changed := func() {
-		wait, err := h.loadSessions(ctx, false)
-		if err != nil {
-			return
+	// A change inside SessionsEvery of the last read is read when the interval ends: due is the time of the
+	// earliest such change, and later holds the timer that reads it.
+	var due time.Time
+	later := time.NewTimer(time.Hour)
+	later.Stop()
+	defer later.Stop()
+	readFor := func(changed time.Time) error {
+		wait, err := h.readAfter(ctx, changed)
+		switch {
+		case wait > 0 && due.IsZero():
+			due = changed
+			later.Reset(wait)
+		case wait == 0 && err == nil && !due.IsZero():
+			due = time.Time{}
+			later.Stop()
 		}
-		if wait > 0 {
-			later = time.After(wait)
-			return
-		}
-		if p, err := m.st.GetProject(ctx, h.projectID); err == nil && p.UpdatedAt != updatedAt {
-			updatedAt = p.UpdatedAt
-			if t, err := m.resolve(ctx, p, store.ProjectUpdate{}); err == nil {
-				h.retarget(ctx, t)
-			}
-		}
-		h.broadcast()
+		return err
 	}
 	for {
 		wake := m.routes.Hub().Wait()
@@ -78,11 +77,23 @@ func (m *Module) stream(w http.ResponseWriter, r *http.Request, _ console.Owner)
 			if !ok || !write("event: snapshot\ndata: "+string(data)+"\n\n") {
 				return nil
 			}
+		case <-later.C:
+			changed := due
+			due = time.Time{}
+			if readFor(changed) == nil {
+				h.broadcast()
+			}
 		case <-wake:
-			changed()
-		case <-later:
-			later = nil
-			changed()
+			if err := readFor(time.Now()); err != nil {
+				continue
+			}
+			if p, err := m.st.GetProject(ctx, h.projectID); err == nil && p.UpdatedAt != updatedAt {
+				updatedAt = p.UpdatedAt
+				if t, err := m.resolve(ctx, p, store.ProjectUpdate{}); err == nil {
+					h.retarget(ctx, t)
+				}
+			}
+			h.broadcast()
 		case <-keepalive.C:
 			if !write(": keepalive\n\n") {
 				return nil

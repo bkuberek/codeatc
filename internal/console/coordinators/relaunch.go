@@ -201,7 +201,7 @@ func (m *Module) requestRelaunchApproval(ctx context.Context, p store.Project, h
 		}
 		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
-			Kind: store.MsgInstruction, Body: relaunchApprovalText(p, a, req),
+			Kind: store.MsgInstruction, Body: redactedBody(relaunchApprovalText(p, a, req)),
 		})
 		return err
 	})

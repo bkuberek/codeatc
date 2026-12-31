@@ -72,7 +72,7 @@ func (m *Module) postProgress(w http.ResponseWriter, r *http.Request, machine st
 		m.mu.Unlock()
 		if h != nil {
 			h.refresh(ctx)
-			_, _ = h.loadSessions(ctx, true)
+			_ = h.loadSessions(ctx)
 			h.broadcast()
 		}
 		m.routes.Hub().Poke()

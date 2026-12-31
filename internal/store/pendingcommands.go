@@ -12,6 +12,7 @@ const (
 	CommandExpiredTimeout           = "timeout"
 	CommandExpiredLaneEnded         = "lane_ended"
 	CommandExpiredGenerationChanged = "generation_changed"
+	CommandExpiredRoleChanged       = "role_changed"
 )
 
 // PendingCommand is a coordinator's slash command that waits for its worker's prompt (atc_command with when_idle,
@@ -40,7 +41,10 @@ type NewPendingCommand struct {
 	Text              string
 	InstructionsBytes int
 	By                string
-	Timeout           time.Duration
+	// Role is the session's role when the caller checked the coordinator's rules: a session whose role changed since
+	// is refused (ErrConflict), since adopting it into a role drops its pending command (X113).
+	Role    string
+	Timeout time.Duration
 }
 
 // QueueCommand stores a lane's pending command in place of the one it had, writes session.command_queued (and
@@ -56,6 +60,9 @@ func (q *Queries) QueueCommand(ctx context.Context, c NewPendingCommand) (Pendin
 		s, err := q.lockSession(ctx, c.LaneID)
 		if err != nil {
 			return err
+		}
+		if s.Role != c.Role {
+			return fmt.Errorf("%w: lane:%s is a %s session now, no longer the %s it was checked as", ErrConflict, c.LaneID, s.Role, c.Role)
 		}
 		old, err := queryOne[PendingCommand](ctx, q.db,
 			"SELECT "+pendingCommandCols+" FROM pending_commands WHERE lane_id = $1", c.LaneID)

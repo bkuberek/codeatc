@@ -96,7 +96,7 @@ func (m *Module) acquireTarget(ctx context.Context, projectID string, t target) 
 	}
 	m.mu.Unlock()
 	h = &hub{m: m, projectID: projectID, viewers: 1, subs: map[chan []byte]struct{}{}, pending: map[string]chan protocol.Frame{}, target: t}
-	if _, err := h.loadSessions(ctx, true); err != nil {
+	if err := h.loadSessions(ctx); err != nil {
 		return nil, err
 	}
 	// Another subscriber may have finished its initial read while this one
@@ -361,29 +361,47 @@ func (h *hub) answer(reqID string, f protocol.Frame) {
 	}
 }
 
-// loadSessions reads the project's sessions and machine names, at most every SessionsEvery unless forced. A read it
-// holds back answers how long to wait before asking again: a change that wakes the stream inside the interval must
-// still be read, or the view would not show it until the next commit.
-func (h *hub) loadSessions(ctx context.Context, force bool) (time.Duration, error) {
+// loadSessions reads the project's sessions, requests and machine names now.
+func (h *hub) loadSessions(ctx context.Context) error {
 	h.mu.Lock()
-	if wait := h.m.opts.sessionsEvery - time.Since(h.readAt); !force && wait > 0 {
+	h.readAt = time.Now()
+	h.mu.Unlock()
+	return h.read(ctx)
+}
+
+// readAfter reads the project's sessions, requests and machine names for a change the console committed at
+// changed, at most every SessionsEvery. It reads nothing when a read began at or after changed, which
+// saw the change; inside SessionsEvery of the last read it reads nothing and returns how long until it may, so the
+// caller reads then and the change is not left for a later one (work.md, "Sessions on an item").
+func (h *hub) readAfter(ctx context.Context, changed time.Time) (time.Duration, error) {
+	h.mu.Lock()
+	if !h.readAt.Before(changed) {
 		h.mu.Unlock()
-		return wait, nil
+		return 0, nil
+	}
+	if since := time.Since(h.readAt); since < h.m.opts.sessionsEvery {
+		h.mu.Unlock()
+		return h.m.opts.sessionsEvery - since, nil
 	}
 	h.readAt = time.Now()
 	h.mu.Unlock()
+	return 0, h.read(ctx)
+}
+
+// read reads the project's sessions, requests and machine names.
+func (h *hub) read(ctx context.Context) error {
 	since := h.m.st.Now().AddDate(0, 0, -RecentDays).UnixMilli()
 	sessions, err := h.m.st.ListWorkSessions(ctx, h.projectID, since)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	requests, err := h.m.st.ListItemRequests(ctx, h.projectID)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	machines, err := h.m.st.ListMachines(ctx, true)
 	if err != nil {
-		return 0, err
+		return err
 	}
 	names := make(map[string]string, len(machines))
 	status := ""
@@ -397,7 +415,7 @@ func (h *hub) loadSessions(ctx context.Context, force bool) (time.Duration, erro
 	h.sessions, h.requests, h.names, h.statusNow = sessions, requests, names, status
 	h.mu.Unlock()
 	h.updateBranches(ctx)
-	return 0, nil
+	return nil
 }
 
 // view builds what the viewers see now.
