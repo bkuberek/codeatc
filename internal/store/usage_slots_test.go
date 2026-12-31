@@ -3,7 +3,6 @@ package store_test
 import (
 	"context"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -59,24 +58,8 @@ func TestUTCSlotsKeepDisplayDaysAcrossDSTAndFractionalOffsets(t *testing.T) {
 func beforeUsageSlots(t *testing.T) *fixture {
 	t.Helper()
 	clock := storetest.NewClock(t0)
-	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, m := range migrations {
-		if m.Version() == 43 {
-			if err := st.MigrateWith(t.Context(), migrations[:i]); err != nil {
-				t.Fatal(err)
-			}
-			return &fixture{Store: st, clock: clock, ctx: t.Context()}
-		}
-	}
-	t.Fatal("missing migration 0043")
-	return nil
+	st := storetest.OpenAt(t, 43, store.WithClock(clock.Now))
+	return &fixture{Store: st, clock: clock, ctx: t.Context()}
 }
 
 func TestUsageSlotMigrationBackfillsExactlyAndKeepsLegacyCoverage(t *testing.T) {

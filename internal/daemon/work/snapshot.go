@@ -172,3 +172,22 @@ func encodedSize(items []protocol.WorkItem) int {
 	}
 	return len(data)
 }
+
+// dropInvalid leaves out every item that does not validate on the wire, counts it in dropped, and answers the first
+// item's error, so that one bad item never keeps the rest of the board from the console (work.md, "The work relay").
+func (s *snapshot) dropInvalid() error {
+	var first error
+	kept := s.items[:0]
+	for _, item := range s.items {
+		if err := item.Validate(); err != nil {
+			if first == nil {
+				first = err
+			}
+			s.dropped++
+			continue
+		}
+		kept = append(kept, item)
+	}
+	s.items = kept
+	return first
+}

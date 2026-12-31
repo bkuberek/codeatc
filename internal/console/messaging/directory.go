@@ -90,7 +90,8 @@ func (b *book) projectSlug(s store.Session) string {
 
 // addresses lists the addresses that reach the session and no other, best first: coordinator:<project> for the
 // project's coordinator, then handle:<handle>, which always works, then name:<name> when no other live session has
-// the name, then name:<name>@<machine> when no other session of the machine has it, and lane:<id>, which always works.
+// the name and it does not read as name:<prefix>@<machine>, then name:<name>@<machine> when no other session of the
+// machine has it, and lane:<id>, which always works.
 func (b *book) addresses(s store.Session) []string {
 	return b.addressesOf(s, true)
 }
@@ -112,7 +113,9 @@ func (b *book) addressesOf(s store.Session, withHandle bool) []string {
 		out = append(out, protocol.AddressHandle+s.Handle)
 	}
 	if name := title(s); name != "" {
-		if b.byName[name] == 1 {
+		// A name that ends in @<a machine's name> reads as that machine's session of the shorter name, so only
+		// name:<name>@<machine> reaches it.
+		if whole, _ := b.splitName(name); whole == name && b.byName[name] == 1 {
 			out = append(out, protocol.AddressName+name)
 		}
 		if machine := b.machineName(s); machine != "" && b.byNameOnMachine[[2]string{name, s.MachineID}] == 1 {

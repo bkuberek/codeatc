@@ -96,9 +96,13 @@ func (m *Module) queueWorkerCommand(ctx context.Context, w http.ResponseWriter, 
 	}
 	queued, replaced, err := m.st.QueueCommand(ctx, store.NewPendingCommand{
 		LaneID: target.LaneID, Generation: target.Generation, Command: command, Text: text,
-		InstructionsBytes: len(strings.TrimSpace(in.Instructions)), By: c.session.LaneID, Timeout: in.Timeout(),
+		InstructionsBytes: len(strings.TrimSpace(in.Instructions)), By: c.session.LaneID, Role: target.Role, Timeout: in.Timeout(),
 	})
 	if err != nil {
+		if errors.Is(err, store.ErrConflict) {
+			// Adopted into a role since commandTarget read it: no longer a session the coordinator may command (X113).
+			return protocol.NewError(protocol.CodeForbidden, "lane:%s changed role while the command was checked; a coordinator commands only its workers", target.LaneID)
+		}
 		return err
 	}
 	m.scheduleCommand(queued)
