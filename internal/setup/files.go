@@ -163,10 +163,10 @@ func RemoveGlob(pattern string) (int, error) {
 // and then each directory it emptied, dir included. Anything deeper, or a directory it could not empty, stays, and
 // is returned, so that a directory set to a wrong path loses nothing but such files.
 //
-// It never follows a symbolic link. One below dir is removed as the entry it is. One where a directory is walked, dir
-// itself included, stays and is returned, as anything that is not a directory there does: what it points to is not
-// the program's to remove. Each directory is opened relative to the one above it (os.Root) and checked to be the one
-// that was looked at, so a link swapped in while it runs is not followed either.
+// It never follows a symbolic link. If dir itself is a link or anything else that is not a directory, it stays and
+// is returned. Links below dir are removed as links, with their targets untouched. Each directory is opened relative
+// to the one above it (os.Root) and checked to be the one that was looked at, so a link swapped in while it runs is
+// not followed either.
 func RemoveTree(dir string, depth int) (kept []string, err error) {
 	parent, err := os.OpenRoot(filepath.Dir(dir))
 	if errors.Is(err, fs.ErrNotExist) {

@@ -14,6 +14,8 @@ Branch `fix/x148-purge-follows-symlink`. Specs: deployment.md ("Teardown").
 
 The parent of the subtree root is opened as it is, links included, so a state or data directory that the owner moved behind a link still purges.
 
+Review clarified the teardown spec and `RemoveTree` comment: only the subtree root is kept when it is a link or another non-directory; links below it are unlinked with their targets untouched. The spec also records the existing behavior that mount points inside the tree are walked within the same depth limit. These wording changes leave executable code unchanged.
+
 ## Decisions
 
 - A linked root is kept rather than unlinked. Purge cannot tell a stale link from a relocated subtree that holds the owner's data. Keeping and naming the link leaves that call to the owner, and matches how teardown treats anything it did not expect ("keeps, and names, anything deeper").
@@ -26,6 +28,8 @@ The parent of the subtree root is opened as it is, links included, so a state or
 - `TestRemoveTreeUnlinksLinksBelowTheRoot` covers links to a directory, to a file and to nothing, at both depths. It passed on main and still passes; it guards the part of the old behaviour that was right.
 
 The tests use temporary directories only. `go vet` passes for `GOOS=darwin`. `os.Root` uses the same no-follow `openat` calls on macOS as on Linux, but the tests were not run on macOS.
+
+For the wording review, `go test -race ./internal/setup/` passes under a temporary home, and package lint and `make hygiene` pass. No tests or executable code changed, so no additional stress run is required.
 
 ## Not done
 
