@@ -40,16 +40,20 @@ func priorRole(s store.Session) string {
 }
 
 // adoptable refuses a session the owner may not make the project's coordinator: one that has ended or not started,
-// one of another project, one that coordinates another project, one that cannot take messages (a coordinator gets
-// its brief and its workers' answers as messages), and any while the project has a coordinator that runs.
+// one of another project, one holding another role, one that cannot take messages (a coordinator gets
+// its brief and its workers' answers as messages), and any while the project is manual or has a coordinator that runs.
 func adoptable(ctx context.Context, q *store.Queries, p store.Project, s store.Session) error {
 	switch {
+	case p.Autonomy == store.AutonomyManual:
+		return protocol.Invalid("%s is at the manual level, which has no coordinator: set it to supervised or autonomous first", p.Slug)
 	case s.State == store.StateEnded:
 		return protocol.NewError(protocol.CodeLaneEnded, "lane:%s has ended", s.LaneID)
 	case s.State == store.StatePending:
 		return protocol.Invalid("lane:%s has not started yet", s.LaneID)
 	case s.ProjectID == nil || *s.ProjectID != p.ID:
 		return protocol.Invalid("lane:%s is not a session of %s: only a session of the project can be its coordinator", s.LaneID, p.Slug)
+	case s.Role != store.RoleWorker && s.Role != store.RoleDriven:
+		return protocol.Invalid("lane:%s is the %s of %s: release it first", s.LaneID, s.Role, p.Slug)
 	}
 	others, err := q.ProjectsCoordinatedBy(ctx, s.LaneID)
 	if err != nil {
