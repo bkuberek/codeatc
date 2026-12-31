@@ -846,6 +846,11 @@
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
       trustOwnField(p),
+      // The Work page's archive of done items (work.md, "The Work page", Archived done items).
+      { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
+        help: 'Days from when an item was closed (or last changed). Older done items are archived: left out of Columns, List and Radar until you show them. 0: archive every done item. Nothing changes in the tracker or the task files.' },
+      { name: 'done_max_items', label: 'Show at most this many done items', type: 'number', min: 0, max: 1000, value: p.done_max_items === undefined ? 20 : p.done_max_items,
+        help: 'The newest first, in each lane of Columns and List, and in total on the radar. The rest are archived as well.' },
       colorField(p),
     ]);
     return fields;
@@ -879,6 +884,7 @@
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
+      ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];

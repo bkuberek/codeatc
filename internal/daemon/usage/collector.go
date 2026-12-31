@@ -132,6 +132,7 @@ type Collector struct {
 	limits    *limitsReader
 	costs     *costBook
 	contexts  *contextBook
+	watch     *dropWatch
 	// dropsRead says the drop directory has been read into costs and contexts at least once.
 	dropsRead atomic.Bool
 }
@@ -205,6 +206,7 @@ func New(opts Options) *Collector {
 	c.limits = newLimitsReader(opts.StateDir, opts.Limits, opts.Now)
 	c.costs = newCostBook()
 	c.contexts = newContextBook()
+	c.watch = newDropWatch()
 	c.forwarder = newForwarder(opts, c)
 	return c
 }
@@ -229,6 +231,7 @@ func (c *Collector) SessionContext(provider, providerSessionID string) *discover
 	if provider != protocol.ProviderClaude {
 		return nil
 	}
+	c.watch.follow(providerSessionID, c.now())
 	c.firstDrops()
 	if r, ok := c.contexts.get(providerSessionID); ok {
 		return &r
