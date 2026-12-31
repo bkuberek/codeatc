@@ -23,3 +23,9 @@ The reader now reads in two passes that share the 500-item budget: open issues f
 ## Not done
 
 Nothing. The reader tests use local TLS fakes only, with no timers or processes.
+
+## Review fix
+
+- The test fixture now gives the closed issues the low keys (PRJ-1..500 resolved, PRJ-501 open, as in the hunt) and the open issues the high keys, and the fake answers a combined `open OR resolved` query in key order. The tests now fail on the old reader because the open issue is missing, not because the fake ignored the JQL. The misleading comment and a dead branch in the test are gone.
+- The closed pass now orders by `resolved DESC, key DESC`. Issues resolved in the same second have no defined order otherwise, and Data Center pages by `startAt`, so a page could repeat or skip issues. The key makes the order unique. `work.md` and the test assertion carry the same text.
+- Known and accepted: an issue that changes state between the two passes within one poll may be missing or counted once more in `dropped` for that snapshot; the next poll corrects it.

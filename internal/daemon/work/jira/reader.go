@@ -63,7 +63,7 @@ func (r *Reader) list(ctx context.Context) ([]protocol.WorkItem, int, bool, erro
 	}
 	// Open issues first, then the recently resolved ones, in one shared budget: work.md, "The work item".
 	open := `project = "` + r.project + `" AND statusCategory != Done ORDER BY key ASC`
-	closed := `project = "` + r.project + `" AND statusCategory = Done AND resolved >= -14d ORDER BY resolved DESC`
+	closed := `project = "` + r.project + `" AND statusCategory = Done AND resolved >= -14d ORDER BY resolved DESC, key DESC`
 	var items []protocol.WorkItem
 	seen := map[string]bool{}
 	dropped, lowerBound, err := r.readPass(ctx, auth, open, maxItems, &items, seen)
