@@ -7,7 +7,6 @@ import (
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/console"
-	"github.com/bkuberek/codeatc/internal/setup"
 )
 
 func TestSetupProxyHeaderConfiguration(t *testing.T) {
@@ -17,7 +16,7 @@ func TestSetupProxyHeaderConfiguration(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		t.Fatal(err)
 	}

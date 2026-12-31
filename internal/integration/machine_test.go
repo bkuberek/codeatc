@@ -32,12 +32,29 @@ type fixtureCase struct {
 // captured sets are one per CLI version and system, so the version is whichever one the system has.
 func fixtureFor(t *testing.T, provider, name string) fixtureCase {
 	t.Helper()
-	matches, err := filepath.Glob(filepath.Join(fixtureRoot, provider, "*", runtime.GOOS, name))
+	return fixtureOn(t, provider, runtime.GOOS, name)
+}
+
+// fixtureOn finds the case of a provider by name as it was captured on one operating system.
+func fixtureOn(t *testing.T, provider, goos, name string) fixtureCase {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(fixtureRoot, provider, "*", goos, name))
 	if err != nil || len(matches) != 1 {
-		t.Fatalf("fixture %s/%s for %s: %v %v", provider, name, runtime.GOOS, matches, err)
+		t.Fatalf("fixture %s/%s for %s: %v %v", provider, name, goos, matches, err)
 	}
 	return fixtureCase{dir: matches[0]}
 }
+
+// workingFixture is a Claude Code session in the middle of a turn on every operating system: the Linux capture of
+// working-tool. The macOS capture is of an older version whose registry says shell after its transcript finished the
+// turn, which the current rule reads as idle. layClaude writes procStart in the form of the machine it runs on.
+func workingFixture(t *testing.T) fixtureCase {
+	t.Helper()
+	return fixtureOn(t, "claude", workingFixtureOS, "working-tool")
+}
+
+// workingFixtureOS is the system whose captures hold a working session.
+const workingFixtureOS = "linux"
 
 func (c fixtureCase) read(t *testing.T, file string) []byte {
 	t.Helper()

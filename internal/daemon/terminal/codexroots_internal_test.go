@@ -60,7 +60,12 @@ func TestCodexReadOnlyFolders(t *testing.T) {
 	if !slices.Equal(args, []string{"-c", `sandbox_workspace_write.writable_roots=["/home/user/.cache"]`}) || len(warnings) != 0 {
 		t.Errorf("args %q, warnings %q", args, warnings)
 	}
-	args, _ = codexReadOnlyFolders(config, "/var/tmp/u", "/w", nil, []string{"/tmp/notes", "/var/tmp/u/kb"})
+	// Read folders arrive as real paths: /tmp is /private/tmp on macOS.
+	tmp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	args, _ = codexReadOnlyFolders(config, "/var/tmp/u", "/w", nil, []string{filepath.Join(tmp, "notes"), "/var/tmp/u/kb"})
 	if !slices.Equal(args, []string{"-c", "sandbox_workspace_write.exclude_slash_tmp=true", "-c", "sandbox_workspace_write.exclude_tmpdir_env_var=true"}) {
 		t.Errorf("tmp args %q", args)
 	}
