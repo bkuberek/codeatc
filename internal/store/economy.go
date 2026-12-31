@@ -59,6 +59,8 @@ type Economy struct {
 	Escalating
 	// BudgetGuard is the budget guard's settings (coordinators.md, "Budget guard"), off by default.
 	BudgetGuard
+	// Preset is the preset the owner applied last in the Models and tiers panel, "" for none (economy_preset.go).
+	Preset string `json:"preset"`
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -112,6 +114,7 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	e.ReviewSizing = parseReviewSizing(doc)
 	e.Escalating = parseEscalating(doc)
 	e.BudgetGuard = parseBudgetGuard(doc)
+	e.Preset = parsePreset(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
 	}

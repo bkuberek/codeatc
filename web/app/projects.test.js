@@ -146,3 +146,58 @@ test('the Budget guard group patches only the guard settings that changed, an em
   assert.deepEqual(P.guardPatch(Object.assign({}, current, { daily_spend_cap_usd: 12.5 }), same), { daily_spend_cap_usd: null });
   assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { pace: false, provider_by_headroom: false })), { pace: false, provider_by_headroom: false });
 });
+
+// The Models and tiers panel's presets (console-api.md, "Economy presets"), read from the embedded file itself.
+const PRESETS = JSON.parse(require('fs').readFileSync(require('path').join(__dirname, '../../internal/console/economy/presets.json'), 'utf8'));
+const ECONOMY_DEFAULTS = {
+  tiers: PRESETS.presets[0].economy.tiers, tier_choice: 'coordinator', default_tier: 'standard',
+  risk_labels: PRESETS.presets[0].economy.risk_labels, bugs_first: true, bug_labels: ['bug', 'regression'],
+  escalation: 'coordinator', escalate_after_review_rounds: 2, review_sizing: false, digest_hold_minutes: 0, digest_max_items: 10,
+  digest_classes: PRESETS.presets[0].economy.digest_classes, coordinator_compact_above_tokens: 0, reuse_below_tokens: 0,
+  budget_guard: false, pace: true, pace_margin_pct: 10, soft_pct: 70, hard_pct: 90, provider_by_headroom: true, daily_spend_cap_usd: null, preset: '',
+};
+
+// formValues is what the panel's groups read after a preset filled them: numbers as the fields' text.
+function formValues(x) {
+  const v = JSON.parse(JSON.stringify(x));
+  ['digest_hold_minutes', 'digest_max_items', 'coordinator_compact_above_tokens', 'reuse_below_tokens', 'escalate_after_review_rounds',
+    'pace_margin_pct', 'soft_pct', 'hard_pct'].forEach((k) => { v[k] = String(v[k]); });
+  v.daily_spend_cap_usd = v.daily_spend_cap_usd === null ? '' : String(v.daily_spend_cap_usd);
+  return v;
+}
+
+test('a preset fills every setting from the file, a null keeping the default', () => {
+  const economy = PRESETS.presets.find((p) => p.name === 'economy');
+  const x = P.presetValues(economy, ECONOMY_DEFAULTS);
+  assert.equal(x.coordinator_compact_above_tokens, 150000);
+  assert.equal(x.reuse_below_tokens, 100000);
+  assert.equal(x.digest_hold_minutes, 30);
+  assert.equal(x.review_sizing, true);
+  assert.deepEqual(x.tiers.deep.claude, { model: 'opus', effort: 'high' });
+  assert.equal(x.daily_spend_cap_usd, null);
+  assert.equal(x.budget_guard, false, 'no preset turns the budget guard on');
+  assert.equal(ECONOMY_DEFAULTS.tiers.deep.claude.model, '', 'filling copies, never changes the defaults');
+});
+
+test('the panel says Economy, then Economy, edited once a field differs', () => {
+  const economy = PRESETS.presets.find((p) => p.name === 'economy');
+  const full = P.presetValues(economy, ECONOMY_DEFAULTS);
+  const v = formValues(full);
+  assert.equal(P.presetDiffers(economy, full, v, '10'), false);
+  const match = (values, idle) => PRESETS.presets.filter((p) => !P.presetDiffers(p, P.presetValues(p, ECONOMY_DEFAULTS), values, idle)).map((p) => p.name)[0];
+  assert.equal(P.presetStatus(match(v, '10'), 'economy', PRESETS.presets), 'Economy');
+  // The budget guard's switch is not a preset's.
+  assert.equal(P.presetDiffers(economy, full, Object.assign({}, v, { budget_guard: true }), '10'), false);
+  // One cell of the tiers table, the idle stop, or a digest class edited: Economy, edited.
+  const cell = JSON.parse(JSON.stringify(v));
+  cell.tiers.light.claude = { model: 'haiku', effort: 'low' };
+  assert.equal(P.presetDiffers(economy, full, cell, '10'), true);
+  assert.equal(P.presetStatus(match(cell, '10'), 'economy', PRESETS.presets), 'Economy, edited');
+  assert.equal(P.presetDiffers(economy, full, v, '15'), true);
+  assert.equal(P.presetDiffers(economy, full, Object.assign({}, v, { digest_classes: ['peer_notice'] }), '10'), true);
+  // Defaults are a preset too; edited settings that no preset was applied to are Custom.
+  const defaults = PRESETS.presets.find((p) => p.name === 'defaults');
+  const dv = formValues(P.presetValues(defaults, ECONOMY_DEFAULTS));
+  assert.equal(P.presetStatus(match(dv, '30'), '', PRESETS.presets), 'Defaults');
+  assert.equal(P.presetStatus(match(cell, '30'), '', PRESETS.presets), 'Custom');
+});

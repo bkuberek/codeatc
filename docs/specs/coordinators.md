@@ -66,7 +66,7 @@ An attempt that fails (blocked, its acceptance checks failing after it says done
 
 ## Tiers
 
-Proposal 0011, slice E1. A project has four **tiers**, `light`, `standard`, `deep` and `coordinator`, each a model and an effort per provider (`claude`, `codex`), kept in `projects.economy` as `tiers` ([data-model.md](./data-model.md#projects)). An empty model is the CLI's default model and an empty effort the CLI's default effort. By default `light`, `standard` and `deep` are empty, so a launch runs as it did before tiers, and `coordinator` is a mid tier: Claude `sonnet` at `medium`, Codex the CLI's default model at `low` (the owner's decision on proposal 0011). `sonnet` and `opus` are Claude Code's aliases for the latest model of each family, so a tier names no version. Settings shows them in the Economy section's **Tiers** group ([console-api.md](./console-api.md#project-settings-page)), and `atc_project` and `atc project` show them under `tiers`.
+Proposal 0011, slice E1. A project has four **tiers**, `light`, `standard`, `deep` and `coordinator`, each a model and an effort per provider (`claude`, `codex`), kept in `projects.economy` as `tiers` ([data-model.md](./data-model.md#projects)). An empty model is the CLI's default model and an empty effort the CLI's default effort. By default `light`, `standard` and `deep` are empty, so a launch runs as it did before tiers, and `coordinator` is a mid tier: Claude `sonnet` at `medium`, Codex the CLI's default model at `low` (the owner's decision on proposal 0011). `sonnet` and `opus` are Claude Code's aliases for the latest model of each family, so a tier names no version. Settings shows them in the Models and tiers panel's **Tiers** group ([console-api.md](./console-api.md#project-settings-page)), and `atc_project` and `atc project` show them under `tiers`.
 
 **A launch's tier.** `atc_launch {tier, tier_reason}` (and `atc launch --tier <tier> --tier-reason <text>`) names `light`, `standard` or `deep`, and one line of at most 300 bytes on why; anything else is `400 invalid`. A worker launch takes the model and the effort it does not name from the tier's entry for its provider, field by field: what the launch names wins, and when it also named the tier, the fields it set over the entry are recorded as `tier_override` in its `session.launch_requested`. A worker launch that names no tier takes the project's `default_tier` (default `standard`), so nothing that forgets it runs on the top model by accident; the owner's launches from the browser and from `atc launch` take it too. The tier and its reason are stored with the session (`sessions.tier`, `sessions.tier_reason`) and in its `session.launch_requested`; the session's JSON, its page, its radar card ("light · sonnet · medium"), and `atc_sessions` and `atc sessions` (a `TIER` column) show it. A tier's effort is a default: on a machine whose `atcd` cannot apply a launch's effort (no `launch_effort` feature) the launch runs at the CLI's default effort instead of being refused, while an effort the launch names itself is still refused there ([terminal.md](./terminal.md#launch-options)). A relaunch and a restart keep the lane's tier, model and effort, as they keep model and effort.
 
@@ -88,7 +88,7 @@ Proposal 0011, slice E3 ("Reviews sized to risk"). With `review_sizing` on (defa
 - **CI first.** The brief tells the coordinator to ask for a review only once CI is green on the head it names, where the repository has it: a red build goes back to its author first.
 - **A fix round reviews the fix.** After `[review changes]`, once the author has pushed the fix, the next review names the fix's range, `old_head..new_head` from the head the last review named to the new head, unless the fix touched files the first review did not see, or `old_head` is not an ancestor of `new_head` (the branch was rebased or force-pushed); then it names the whole range again. The reviewer role's brief says to review the range it is given ([roles.md](./roles.md#the-brief)).
 
-With it off, the briefs and the launches are what they were before the setting, byte for byte. Settings shows it in the Economy section's **Reviews** group ([console-api.md](./console-api.md#project-settings-page)), and `atc_project` shows it under `tiers` as `review_sizing`; `atc project` adds a `reviews` line while it is on.
+With it off, the briefs and the launches are what they were before the setting, byte for byte. Settings shows it in the Models and tiers panel's **Reviews** group ([console-api.md](./console-api.md#project-settings-page)), and `atc_project` shows it under `tiers` as `review_sizing`; `atc project` adds a `reviews` line while it is on.
 
 ### Tier settings
 
@@ -133,7 +133,7 @@ Unless `escalation` is `off`, the brief gives the coordinator's opening prompt t
 | `escalation` | `coordinator`, `owner` or `off` | `coordinator` |
 | `escalate_after_review_rounds` | a whole number from 1 to 10 | 2 |
 
-Settings shows them in the Economy section's **Escalation** group, after Tiers ([console-api.md](./console-api.md#project-settings-page)).
+Settings shows them in the Models and tiers panel's **Escalation** group, after Tiers ([console-api.md](./console-api.md#project-settings-page)).
 
 ## Autonomy levels
 
@@ -195,7 +195,7 @@ The coordinator brief names `queue` and `ttl` and recommends queueing temporaril
 
 ## Budget guard
 
-The budget guard paces a project's coordinator launches against the subscription windows ([proposal 0011](../proposals/0011-economy.md), slice E4). It is optional and **off** unless the owner turns it on for the project. Its settings are keys of the project's economy settings (`projects.economy`, [data-model.md](./data-model.md#projects)), each with its default, shown in the Economy panel's **Budget guard** group ([console-api.md](./console-api.md#project-settings-page)):
+The budget guard paces a project's coordinator launches against the subscription windows ([proposal 0011](../proposals/0011-economy.md), slice E4). It is optional and **off** unless the owner turns it on for the project. Its settings are keys of the project's economy settings (`projects.economy`, [data-model.md](./data-model.md#projects)), each with its default, shown in the Models and tiers panel's **Budget guard** group ([console-api.md](./console-api.md#project-settings-page)):
 
 | Key | What it controls | Default |
 |---|---|---|

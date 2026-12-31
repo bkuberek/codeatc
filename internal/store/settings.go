@@ -26,12 +26,16 @@ const (
 	// SettingUnreadBadge shows the inbox's unread count on the tab and the app icon (notifications.md, "The unread
 	// count outside the page").
 	SettingUnreadBadge = "unread_badge"
+	// SettingNewProjectEconomy and SettingNewProjectStopIdle are the console's defaults for new projects (proposal 0011,
+	// slice E6; console-api.md, "Settings"): the economy settings and the idle stop a new project starts with.
+	SettingNewProjectEconomy  = "new_project_economy"
+	SettingNewProjectStopIdle = "new_project_stop_idle_workers_after_minutes"
 )
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingUnreadBadge,
+	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingNewProjectEconomy, SettingNewProjectStopIdle,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -44,6 +48,10 @@ const (
 	DefaultMemoryFloorBytes int64 = 4 << 30
 	// MaxMemoryFloorBytes is the largest memory floor: 1 TiB.
 	MaxMemoryFloorBytes int64 = 1 << 40
+	// DefaultStopIdleWorkersAfterMinutes is a project's idle stop when nothing names one; MaxStopIdleWorkersAfterMinutes
+	// its bound, a week.
+	DefaultStopIdleWorkersAfterMinutes = 30
+	MaxStopIdleWorkersAfterMinutes     = 10080
 )
 
 // timeZoneLockKey serializes first-start zone settlement.
@@ -71,12 +79,18 @@ type Settings struct {
 	// UnreadBadge shows the inbox's unread count in the tab's title, on the favicon and on the app's icon, and puts it
 	// in Web Push payloads.
 	UnreadBadge bool
+	// NewProjectEconomy is the economy object a new project starts with, as stored: only the keys the owner set; ""
+	// is {}, every setting at its default. A string keeps Settings comparable.
+	NewProjectEconomy string
+	// NewProjectStopIdleMinutes is the stop_idle_workers_after_minutes of a new project that names none.
+	NewProjectStopIdleMinutes int
 }
 
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true}
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true,
+		NewProjectStopIdleMinutes: DefaultStopIdleWorkersAfterMinutes}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -569,6 +583,20 @@ func validateSetting(key string, v any) error {
 		if !ok || id == "" {
 			return invalid("%s is a machine", key)
 		}
+	case SettingNewProjectEconomy:
+		raw, ok := v.(json.RawMessage)
+		var doc map[string]json.RawMessage
+		if !ok || json.Unmarshal(raw, &doc) != nil || doc == nil {
+			return invalid("%s is an object of economy settings", key)
+		}
+		if err := ValidateEconomy(doc); err != nil {
+			return invalid("%s: %s", key, strings.TrimPrefix(err.Error(), ErrInvalid.Error()+": "))
+		}
+	case SettingNewProjectStopIdle:
+		n, ok := v.(int)
+		if !ok || n < 0 || n > MaxStopIdleWorkersAfterMinutes {
+			return invalid("%s is an integer from 0 to %d", key, MaxStopIdleWorkersAfterMinutes)
+		}
 	default:
 		return invalid("%s is not a setting", key)
 	}
@@ -584,10 +612,12 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var s string
 		err = json.Unmarshal(raw, &s)
 		v = s
-	case SettingDefaultWorkerCap:
+	case SettingDefaultWorkerCap, SettingNewProjectStopIdle:
 		var n int
 		err = json.Unmarshal(raw, &n)
 		v = n
+	case SettingNewProjectEconomy:
+		v = slices.Clone(raw)
 	case SettingMemoryFloorBytes:
 		var n int64
 		err = json.Unmarshal(raw, &n)
@@ -635,6 +665,16 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.UnreadBadge = def.UnreadBadge
 		if v != nil {
 			s.UnreadBadge = v.(bool)
+		}
+	case SettingNewProjectEconomy:
+		s.NewProjectEconomy = ""
+		if v != nil {
+			s.NewProjectEconomy = string(v.(json.RawMessage))
+		}
+	case SettingNewProjectStopIdle:
+		s.NewProjectStopIdleMinutes = def.NewProjectStopIdleMinutes
+		if v != nil {
+			s.NewProjectStopIdleMinutes = v.(int)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""

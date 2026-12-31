@@ -167,13 +167,47 @@
     return any ? patch : null;
   }
 
+  // presetValues is every economy setting a preset fills (console-api.md, "Economy presets"): the defaults, with the
+  // preset's values over them; a null value is the setting's default.
+  function presetValues(preset, defaults) {
+    var x = JSON.parse(JSON.stringify(defaults || {}));
+    var e = (preset && preset.economy) || {};
+    Object.keys(e).forEach(function (k) {
+      if (e[k] !== null) x[k] = JSON.parse(JSON.stringify(e[k]));
+      else if (!(k in x)) x[k] = null;
+    });
+    return x;
+  }
+
+  // presetDiffers says whether the Models and tiers panel's values (every group's, merged) differ from a preset's
+  // settings, full as presetValues makes them, and idle, the idle stop field's value, from the preset's. The budget
+  // guard's switch is not a preset's, so it never makes a difference.
+  function presetDiffers(preset, full, v, idle) {
+    var project = (preset && preset.project) || {};
+    if (idle !== undefined && project.stop_idle_workers_after_minutes !== undefined && Number(idle) !== Number(project.stop_idle_workers_after_minutes)) return true;
+    return !!(economyPatch(full, v, full) || tiersPatch(full, v) || escalationPatch(full, v, full) || reviewsPatch(full, v) ||
+      guardPatch(Object.assign({}, full, { budget_guard: !!v.budget_guard }), v));
+  }
+
+  // presetStatus is the Presets group's status: the label of the preset the fields match, else the preset applied
+  // last followed by ", edited", else Custom.
+  function presetStatus(matched, applied, presets) {
+    function label(name) {
+      var p = (presets || []).filter(function (x) { return x.name === name; })[0];
+      return p ? p.label : name;
+    }
+    if (matched) return label(matched);
+    if (applied) return label(applied) + ', edited';
+    return 'Custom';
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
       : 'the other provider';
   }
 
-  var X = { settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, escalationPatch: escalationPatch, reviewsPatch: reviewsPatch, guardPatch: guardPatch, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { settingsPatch: settingsPatch, economyPatch: economyPatch, tiersPatch: tiersPatch, escalationPatch: escalationPatch, reviewsPatch: reviewsPatch, guardPatch: guardPatch, presetValues: presetValues, presetDiffers: presetDiffers, presetStatus: presetStatus, riskLabels: riskLabels, labelList: labelList, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -893,6 +927,14 @@
     };
   }
 
+  // setSelect selects a value in a select, adding the option when the select lacks it (a preset may name an effort a
+  // provider's list leaves out).
+  function setSelect(sel, v) {
+    v = v === null || v === undefined ? '' : String(v);
+    if (![].some.call(sel.options, function (o) { return o.value === v; })) sel.appendChild(h('option', { value: v, text: v }));
+    sel.value = v;
+  }
+
   // economyField is the Economy group of Settings (proposal 0011, "Settings and UI"; messaging.md, "Digest"): every
   // automatic economy behaviour with its default beside it. The defaults keep the behaviour from before economy mode.
   function economyField(p) {
@@ -933,7 +975,12 @@
         h('div', { class: 'field' }, h('label', { for: 'economy-reuse-below', text: 'Give a finished worker its next task below (tokens)' }), reuse, defaultText(d.reuse_below_tokens + ' (no limit)'),
           h('span', { class: 'help', text: 'The coordinator reuses a finished worker only for a task in the same area while its context is under this, and otherwise stops it and launches a fresh one. 0: it gives the next task at once or stops the worker. Idle workers are stopped under Limits and machines.' }))),
       get: values,
-      update: function (patch) { var e = economyPatch(current, values(), d); if (e) patch.economy = e; },
+      update: function (patch) { var x = economyPatch(current, values(), d); if (x) patch.economy = Object.assign(patch.economy || {}, x); },
+      fill: function (x) {
+        hold.value = String(x.digest_hold_minutes); max.value = String(x.digest_max_items);
+        compact.value = String(x.coordinator_compact_above_tokens); reuse.value = String(x.reuse_below_tokens);
+        boxes.forEach(function (b) { b.box.checked = (x.digest_classes || []).indexOf(b.box.value) >= 0; });
+      },
     };
   }
 
@@ -1000,6 +1047,7 @@
         h('h4', { text: 'Tiers' }),
         h('span', { class: 'help', text: 'Each tier is a model and an effort per provider. A launch names a tier; a model or effort it also names wins. Empty: the CLI’s default.' }),
         h('div', { class: 'tier-table-wrap' }, table), lists,
+        h('span', { class: 'help', text: 'Codex has no model aliases: the Economy preset keeps the Codex CLI’s default model and sets the effort only.' }),
         h('div', { class: 'field' }, h('label', { for: 'economy-tier-choice', text: 'Who chooses a launch’s tier' }), choice, defaultText('the coordinator picks'),
           h('span', { class: 'help', text: 'Fixed: the brief carries no rubric and the coordinator may name no other tier. You may always name any tier yourself.' })),
         h('div', { class: 'field' }, h('label', { for: 'economy-default-tier', text: 'Default tier' }), deflt, defaultText(d.default_tier || 'standard'),
@@ -1014,8 +1062,20 @@
         h('div', { class: 'field' }, h('label', { for: 'economy-bug-labels', text: 'Labels that make an item a bug' }), bugLabels, defaultText((d.bug_labels || []).join(', ') || 'none'),
           h('span', { class: 'help', text: 'Comma-separated, beside the tracker’s own bug type.' }))),
       get: values,
-      // After the Quiet coordinator group, which sets patch.economy: these keys join it.
+      // Every group's keys join the same economy patch.
       update: function (patch) { var t = tiersPatch(current, values()); if (t) patch.economy = Object.assign(patch.economy || {}, t); },
+      fill: function (x) {
+        TIERS.forEach(function (tier) {
+          TIER_PROVIDERS.forEach(function (pr) {
+            var entry = ((x.tiers || {})[tier[0]] || {})[pr[0]] || {}, c = cells[tier[0]][pr[0]];
+            c.model.value = entry.model || '';
+            setSelect(c.effort, entry.effort || '');
+          });
+        });
+        setSelect(choice, x.tier_choice); setSelect(deflt, x.default_tier);
+        deepLabels.value = labelsOf(x.risk_labels, 'deep'); standardLabels.value = labelsOf(x.risk_labels, 'standard');
+        bugsFirst.checked = !!x.bugs_first; bugLabels.value = (x.bug_labels || []).join(', ');
+      },
     };
   }
 
@@ -1043,6 +1103,7 @@
       get: values,
       // After the Tiers group: these keys join the same economy patch.
       update: function (patch) { var x = escalationPatch(current, values(), d); if (x) patch.economy = Object.assign(patch.economy || {}, x); },
+      fill: function (x) { setSelect(rule, x.escalation); rounds.value = String(x.escalate_after_review_rounds); },
     };
   }
 
@@ -1063,6 +1124,7 @@
       get: values,
       // After the Escalation group: its key joins the same economy patch.
       update: function (patch) { var r = reviewsPatch(current, values()); if (r) patch.economy = Object.assign(patch.economy || {}, r); },
+      fill: function (x) { box.checked = !!x.review_sizing; },
     };
   }
 
@@ -1117,7 +1179,87 @@
         var g = guardPatch(current, values());
         if (g) patch.economy = Object.assign(patch.economy || {}, g);
       },
+      // A preset fills every value but the switch: no preset turns the guard on or off.
+      fill: function (x) {
+        pace.checked = !!x.pace; headroom.checked = !!x.provider_by_headroom;
+        margin.value = String(x.pace_margin_pct); soft.value = String(x.soft_pct); hard.value = String(x.hard_pct);
+        cap.value = x.daily_spend_cap_usd === null || x.daily_spend_cap_usd === undefined ? '' : String(x.daily_spend_cap_usd);
+      },
     };
+  }
+
+  // presetsField is the Presets group of the Models and tiers panel (console-api.md, "Project settings page"): Defaults
+  // and Economy fill every field of the panel, and the idle stop, once, and save nothing; the status names the preset
+  // the fields match, or the one applied last with ", edited". members are the panel's other groups, and idleOf finds
+  // the idle stop's field in the form.
+  function presetsField(p, presets, members, idleOf) {
+    var list = (presets && presets.presets) || [];
+    var d = p.economy_defaults || {};
+    var stored = (p.economy || {}).preset || '', applied = stored;
+    var status = h('span', { class: 'preset-status', role: 'status', 'data-preset-status': '' });
+    var node;
+    function values() { var v = {}; members().forEach(function (m) { Object.assign(v, m.get()); }); return v; }
+    function idle() { var f = idleOf(node); return f ? f.value : undefined; }
+    function refresh() {
+      var v = values(), i = idle();
+      var match = list.filter(function (preset) { return !presetDiffers(preset, presetValues(preset, d), v, i); })[0];
+      status.textContent = presetStatus(match && match.name, applied, list);
+    }
+    function apply(preset) {
+      var x = presetValues(preset, d);
+      members().forEach(function (m) { m.fill(x); });
+      var f = idleOf(node), project = preset.project || {};
+      if (f && project.stop_idle_workers_after_minutes !== undefined) f.value = String(project.stop_idle_workers_after_minutes);
+      applied = preset.name;
+      node.dispatchEvent(new Event('input', { bubbles: true }));
+      refresh();
+    }
+    var economy = list.filter(function (x) { return x.name === 'economy'; })[0];
+    var idleNote = economy && economy.project && economy.project.stop_idle_workers_after_minutes !== undefined
+      ? ' Economy also sets “Stop idle workers after” to ' + economy.project.stop_idle_workers_after_minutes + ' minutes.' : '';
+    node = h('div', { class: 'economy-field economy-presets', 'data-economy-presets': '' },
+      h('h4', { text: 'Presets' }),
+      list.length ? h('div', { class: 'btn-row preset-buttons' }, list.map(function (preset) {
+        return h('button', { class: 'btn', type: 'button', 'data-preset': preset.name, text: preset.label, onclick: function () { apply(preset); } });
+      }), status) : h('p', { class: 'help', text: 'The presets did not load.' }),
+      h('span', { class: 'help', text: 'A preset fills every field below once; edit any of them, then save. Neither turns the budget guard on, and neither changes the coordinator’s model and effort overrides.' + idleNote }));
+    return {
+      name: 'economy_presets', label: '', type: 'custom', node: node,
+      get: function () { return applied; },
+      update: function (patch) { if (applied && applied !== stored) patch.economy = Object.assign(patch.economy || {}, { preset: applied }); },
+      refresh: refresh,
+    };
+  }
+
+  // coordinatorTierField shows the Coordinator panel's provider, model and effort as the coordinator tier: the Tiers
+  // table's Coordinator row as the owner edits it. The model and effort fields after it override the tier.
+  function coordinatorTierField(p) {
+    var tiers = ((p.economy || {}).tiers || (p.economy_defaults || {}).tiers || {}).coordinator || {};
+    var line = h('span', { class: 'coordinator-tier', 'data-coordinator-tier': '' });
+    function entry(provider) {
+      var model = document.getElementById('tier-coordinator-' + provider + '-model'), effort = document.getElementById('tier-coordinator-' + provider + '-effort');
+      var saved = tiers[provider] || {};
+      return { model: model ? model.value.trim() : (saved.model || ''), effort: effort ? effort.value : (saved.effort || '') };
+    }
+    function text(name, e) { return name + ' ' + (e.model || 'the CLI’s default model') + ', ' + (e.effort || 'the CLI’s default effort'); }
+    function refresh() { line.textContent = text('Claude', entry('claude')) + ' · ' + text('Codex', entry('codex')); }
+    refresh();
+    return {
+      name: 'coordinator_tier', label: '', type: 'custom',
+      node: h('div', { class: 'coordinator-tier-field' }, h('strong', { text: 'Tier: coordinator' }), ' ', line,
+        h('span', { class: 'help', text: 'Edit the tier in Models and tiers. A model or effort set below overrides the tier’s, field by field; empty takes the tier.' })),
+      get: function () { return null; },
+      update: function () {},
+      refresh: refresh,
+    };
+  }
+
+  // economyFields are the Models and tiers panel's groups, in order: Presets, Tiers and Order of work, Quiet
+  // coordinator and Short contexts, Escalation, Reviews and Budget guard. The project page and the console's Defaults
+  // for new projects share them; idleOf finds the idle stop's field.
+  function economyFields(p, presets, idleOf) {
+    var members = [tiersField(p), economyField(p), escalationField(p), reviewsField(p), budgetGuardField(p)];
+    return [presetsField(p, presets, function () { return members; }, idleOf)].concat(members);
   }
 
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
@@ -1155,7 +1297,7 @@
     };
   }
 
-  function settingsFields(p, machines) {
+  function settingsFields(p, machines, presets) {
     var repos = p.repositories || [];
     var fields = [{ name: 'name', label: 'Name', value: p.name, required: true }].concat(repos.length ? [
       { name: 'home_repository', label: 'Home repository', type: 'select', value: p.home_repository || '', options: repos.map(function (r) { return [r.slug, r.name + ' (' + r.slug + ')']; }), help: 'The coordinator runs in it, and launches that name no repository use it.' },
@@ -1170,8 +1312,8 @@
       { name: 'subscription_ceiling_pct', label: 'Subscription ceiling (%)', type: 'number', min: 1, max: 100, value: p.subscription_ceiling_pct, help: 'No new launches when a provider’s window is above this.' },
       { name: 'coordinator_provider', label: 'New coordinator: provider', type: 'select', value: p.coordinator_provider || '', options: [['', 'Not set'], ['claude', 'Claude Code'], ['codex', 'Codex']],
         help: 'What “Start a new coordinator” on the project’s page starts. Saving these settings starts and stops nothing.' },
-      LL.modelField(p.coordinator_provider, p.coordinator_model, 'coordinator_model', 'coordinator_provider', 'New coordinator: model'),
-      LL.effortField(p.coordinator_provider, p.coordinator_effort, 'coordinator_effort', 'coordinator_provider', 'New coordinator: effort'),
+      LL.modelField(p.coordinator_provider, p.coordinator_model, 'coordinator_model', 'coordinator_provider', 'New coordinator: model override'),
+      LL.effortField(p.coordinator_provider, p.coordinator_effort, 'coordinator_effort', 'coordinator_provider', 'New coordinator: effort override'),
       { name: 'coordinator_machine_id', label: 'New coordinator: machine', type: 'select', value: p.coordinator_machine_id || '', options: [['', 'The default machine']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       LL.permissionField('claude', p.claude_permission_mode, 'claude_permission_mode', null, 'Claude permission mode (workers and coordinator)'),
       LL.permissionField('codex', p.codex_permission_mode, 'codex_permission_mode', null, 'Codex permission mode (workers and coordinator)'),
@@ -1184,11 +1326,11 @@
       { name: 'worker_prompt', label: 'Worker prompt', type: 'textarea', rows: 6, value: p.worker_prompt || '',
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
-      economyField(p),
-      tiersField(p),
-      escalationField(p),
-      reviewsField(p),
-      budgetGuardField(p),
+    ]).concat(economyFields(p, presets, function (node) {
+      var form = node.closest('form');
+      return form && form.querySelector('[name="stop_idle_workers_after_minutes"]');
+    })).concat([
+      coordinatorTierField(p),
       trustOwnField(p),
       // The Work page's archive of done items (work.md, "The Work page", Archived done items).
       { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
@@ -1225,8 +1367,8 @@
       ['folders', 'Folders', 'Manage the directories and access rules shared with project sessions.', []],
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
-      ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
-      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_tiers', 'economy_escalation', 'economy_reviews', 'economy_guard']],
+      ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_tier', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
+      ['economy', 'Models and tiers', 'Choose each tier’s model and effort, and how CodeATC spends credits. Each setting shows its default; the defaults keep how CodeATC worked before, except the coordinator’s mid tier and bugs first.', ['economy_presets', 'economy_tiers', 'economy', 'economy_escalation', 'economy_reviews', 'economy_guard']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
@@ -1245,6 +1387,7 @@
       return settingsPatch(fields, values);
     }
     function changed() {
+      fields.forEach(function (f) { if (f.refresh) f.refresh(); });
       var n = Object.keys(patch()).length;
       dirty = n > 0;
       saveBar.classList.toggle('hidden', !dirty);
@@ -1359,7 +1502,7 @@
         root.cancelAnimationFrame(positionFrame);
         if (observer) observer.disconnect();
         if (saveObserver) saveObserver.disconnect();
-        fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }));
+        fields = settingsFields(p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }), r[0].economy_presets);
         groups = []; panels = {}; links = [];
         U.clear(host);
         host.appendChild(h('div', { class: 'page-head' }, h('div', null,
@@ -1692,5 +1835,6 @@
     return function () { gone = true; if (work) work.stop(); };
   }
 
-  root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView, settingsView: settingsView };
+  root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView, settingsView: settingsView,
+    economyFields: economyFields };
 })(typeof window !== 'undefined' ? window : globalThis);

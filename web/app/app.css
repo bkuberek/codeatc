@@ -350,6 +350,11 @@ input.narrow { width: 5.5rem; }
 .economy-field h4 { margin: 0; font-size: 14px; }
 .economy-field input[type="number"] { max-width: 10rem; }
 .economy-default { font-size: 12px; color: var(--muted); }
+.preset-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.preset-status { font-size: 13px; font-weight: 600; }
+.coordinator-tier-field { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; }
+.coordinator-tier-field .help { flex-basis: 100%; }
+.new-project-defaults { display: flex; flex-direction: column; gap: 18px; }
 /* The Budget guard group: its settings show only while its switch is on. */
 .economy-guard-settings { display: flex; flex-direction: column; gap: 14px; padding-left: 12px; border-left: 2px solid var(--line); }
 .economy-guard-settings[hidden] { display: none; }

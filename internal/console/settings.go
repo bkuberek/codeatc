@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/console/economy"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/version"
@@ -145,6 +146,8 @@ type SettingsResponse struct {
 	Set      []string        `json:"set"`
 	Defaults SettingDefaults `json:"defaults"`
 	Console  BootstrapInfo   `json:"console"`
+	// EconomyPresets are the presets of the Defaults for new projects panel (console-api.md, "Economy presets").
+	EconomyPresets *economy.File `json:"economy_presets"`
 }
 
 // SettingsValues are the value each runtime setting has now.
@@ -156,6 +159,10 @@ type SettingsValues struct {
 	NewMachinesRunWorkers     bool            `json:"new_machines_run_workers"`
 	DefaultCoordinatorMachine *MachineRefView `json:"default_coordinator_machine"`
 	UnreadBadge               bool            `json:"unread_badge"`
+	// NewProjectEconomy is the economy settings a new project starts with, each key at its value or its default, and
+	// NewProjectStopIdleMinutes its idle stop (console-api.md, "Settings").
+	NewProjectEconomy         store.Economy `json:"new_project_economy"`
+	NewProjectStopIdleMinutes int           `json:"new_project_stop_idle_workers_after_minutes"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -166,11 +173,13 @@ type MachineRefView struct {
 
 // SettingDefaults are what a reset gives. time_zone has none.
 type SettingDefaults struct {
-	DefaultWorktreeRoot   string `json:"default_worktree_root"`
-	DefaultWorkerCap      int    `json:"default_worker_cap"`
-	MemoryFloorBytes      int64  `json:"memory_floor_bytes"`
-	NewMachinesRunWorkers bool   `json:"new_machines_run_workers"`
-	UnreadBadge           bool   `json:"unread_badge"`
+	DefaultWorktreeRoot       string        `json:"default_worktree_root"`
+	DefaultWorkerCap          int           `json:"default_worker_cap"`
+	MemoryFloorBytes          int64         `json:"memory_floor_bytes"`
+	NewMachinesRunWorkers     bool          `json:"new_machines_run_workers"`
+	UnreadBadge               bool          `json:"unread_badge"`
+	NewProjectEconomy         store.Economy `json:"new_project_economy"`
+	NewProjectStopIdleMinutes int           `json:"new_project_stop_idle_workers_after_minutes"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -205,19 +214,26 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 		return SettingsResponse{}, err
 	}
 	def := store.DefaultSettings(c.cfg.Mode == ModeLocal)
+	presets, err := economy.Default()
+	if err != nil {
+		return SettingsResponse{}, err
+	}
 	resp := SettingsResponse{
 		Settings: SettingsValues{
 			DefaultWorktreeRoot: s.DefaultWorktreeRoot,
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
 			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge,
+			NewProjectEconomy: store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)), NewProjectStopIdleMinutes: s.NewProjectStopIdleMinutes,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
 			DefaultWorktreeRoot: def.DefaultWorktreeRoot,
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge,
+			NewProjectEconomy: store.ParseEconomy(nil), NewProjectStopIdleMinutes: def.NewProjectStopIdleMinutes,
 		},
-		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
+		EconomyPresets: presets,
+		Console:        BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
 	}
 	// The machine a coordinator with no machine of its own would start on now, which the start reads anyway.
 	m, err := c.st.DefaultCoordinatorMachine(ctx)
@@ -329,6 +345,30 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is true or false", key)
 		}
 		return b, nil
+	case store.SettingNewProjectStopIdle:
+		n, ok := jsonInt(raw, store.MaxStopIdleWorkersAfterMinutes)
+		if !ok {
+			return nil, protocol.Invalid("%s is an integer from 0 to %d", key, store.MaxStopIdleWorkersAfterMinutes)
+		}
+		return int(n), nil
+	case store.SettingNewProjectEconomy:
+		// A merge patch on the stored object, as a project's economy takes one: a key replaces its value, and null
+		// returns it to its default. An object left with no key is the default, no row.
+		s, err := c.st.GetSettings(ctx)
+		if err != nil {
+			return nil, err
+		}
+		merged, err := store.MergeEconomy(json.RawMessage(s.NewProjectEconomy), raw)
+		if errors.Is(err, store.ErrInvalid) {
+			return nil, protocol.Invalid("%s: %s", key, invalidDetail(err))
+		}
+		if err != nil {
+			return nil, err
+		}
+		if string(merged) == "{}" {
+			return nil, nil
+		}
+		return merged, nil
 	case store.SettingDefaultCoordinatorMachine:
 		var ref string
 		if json.Unmarshal(raw, &ref) != nil || strings.TrimSpace(ref) == "" {

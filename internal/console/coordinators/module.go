@@ -113,6 +113,7 @@ func (m *Module) Register(r *console.Routes) error {
 	m.st, m.log, m.hub, m.owner, m.now = r.Store(), r.Logger(), r.Hub(), r.Config().OwnerLogin, r.Store().Now
 
 	r.Owner("GET "+PathProjects, m.listProjects)
+	r.Owner("GET "+PathEconomyPresets, m.economyPresets)
 	r.Owner("POST "+PathProjects, m.createProject)
 	r.Owner("GET "+PathProject, m.getProject)
 	r.Owner("PATCH "+PathProject, m.updateProject)
@@ -187,14 +188,16 @@ func (m *Module) Register(r *console.Routes) error {
 // The owner's routes of this module (console-api.md, "Projects, approvals and switches"). {project} is a project's
 // ID or slug.
 const (
-	PathProjects     = "/v1/projects"
-	PathProject      = "/v1/projects/{project}"
-	PathHandsOff     = "/v1/hands-off"
-	PathAllowWorkers = "/v1/machines/{id}/allow-workers"
-	PathApprovals    = "/v1/approvals"
-	PathApproval     = "/v1/approvals/{id}"
-	PathRelaunch     = "/v1/sessions/{lane_id}/relaunch"
-	PathHosts        = "/v1/hosts"
+	PathProjects = "/v1/projects"
+	// PathEconomyPresets is the presets of the Models and tiers panel (console-api.md, "Economy presets").
+	PathEconomyPresets = "/v1/economy/presets"
+	PathProject        = "/v1/projects/{project}"
+	PathHandsOff       = "/v1/hands-off"
+	PathAllowWorkers   = "/v1/machines/{id}/allow-workers"
+	PathApprovals      = "/v1/approvals"
+	PathApproval       = "/v1/approvals/{id}"
+	PathRelaunch       = "/v1/sessions/{lane_id}/relaunch"
+	PathHosts          = "/v1/hosts"
 )
 
 // kick wakes the loop, after a change that may need a coordinator stopped, let go or restarted.

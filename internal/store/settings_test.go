@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"slices"
 	"testing"
@@ -16,7 +17,7 @@ func TestSettingsDefaults(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true}
+	want := store.Settings{DefaultWorktreeRoot: "~/development/.worktrees", DefaultWorkerCap: 2, MemoryFloorBytes: 4 << 30, UnreadBadge: true, NewProjectStopIdleMinutes: 30}
 	if s != want || len(set) != 0 {
 		t.Fatalf("settings = %+v, set %v, want %+v and none set", s, set, want)
 	}
@@ -413,5 +414,42 @@ func TestSettleTimeZoneByDefault(t *testing.T) {
 	}
 	if s, _ := g.GetSettings(g.ctx); s.TimeZone != "" {
 		t.Fatalf("stored %q", s.TimeZone)
+	}
+}
+
+// The console's defaults for new projects (console-api.md, "Settings"): new_project_economy takes only an economy
+// object the registry accepts, new_project_stop_idle_workers_after_minutes 0 to 10080, and both survive a fresh read.
+func TestNewProjectDefaultsSettings(t *testing.T) {
+	f := newFixture(t)
+	for _, bad := range []map[string]any{
+		{store.SettingNewProjectEconomy: json.RawMessage(`{"nope": 1}`)},
+		{store.SettingNewProjectEconomy: json.RawMessage(`{"digest_hold_minutes": -1}`)},
+		{store.SettingNewProjectEconomy: json.RawMessage(`[1]`)},
+		{store.SettingNewProjectEconomy: "{}"},
+		{store.SettingNewProjectStopIdle: 10081},
+	} {
+		if _, err := f.ChangeSettings(f.ctx, bad, owner, nil); !errors.Is(err, store.ErrInvalid) {
+			t.Errorf("%v = %v, want invalid", bad, err)
+		}
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{
+		store.SettingNewProjectEconomy:  json.RawMessage(`{"digest_hold_minutes":30,"preset":"economy"}`),
+		store.SettingNewProjectStopIdle: 10,
+	}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.LoadSettings(f.ctx, false); err != nil {
+		t.Fatal(err)
+	}
+	s, set, _ := f.SettingsState(f.ctx)
+	if e := store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)); e.DigestHoldMinutes != 30 || e.Preset != store.PresetEconomy ||
+		s.NewProjectStopIdleMinutes != 10 || !slices.Contains(set, store.SettingNewProjectEconomy) {
+		t.Fatalf("settings = %+v, set %v", s, set)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingNewProjectEconomy: nil, store.SettingNewProjectStopIdle: nil}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, _, _ := f.SettingsState(f.ctx); s.NewProjectEconomy != "" || s.NewProjectStopIdleMinutes != 30 {
+		t.Fatalf("after reset = %+v", s)
 	}
 }
