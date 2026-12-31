@@ -26,8 +26,9 @@ type stopResult struct {
 	// session is the ID of the lane's tmux session, which the stop closes once it has reported the end. It is empty
 	// when the lane has no session any more.
 	session string
-	// reported is a launch whose end its start watch already reported, as session.launch_failed with exited_at_start:
-	// the stop ends nothing, cleans the children and closes the session, and writes no second account of the end.
+	// reported is a launch whose end is already reported: by its start watch, as session.launch_failed with
+	// exited_at_start, or by the upkeep, as session.process_exited. The stop ends nothing, cleans the children and closes the
+	// session, and writes no second account of the end.
 	reported bool
 }
 
@@ -110,7 +111,7 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 		return result, err
 	}
 	if result.endReason == protocol.EndExited {
-		result.reported = h.failedAtStart(item.LaneID)
+		result.reported = h.endReported(item.LaneID)
 	}
 	if e, ok := h.ledger.get(item.LaneID); ok {
 		// A pane that was dead or gone before any signal still leaves its children; the mark holds the upkeep back
@@ -219,12 +220,14 @@ func (h *Handler) stopManagedProcess(ctx context.Context, item protocol.StopItem
 	return stopResult{endReason: end, session: info.ID}, nil
 }
 
-// failedAtStart says whether the lane's launch has ended and its start watch journaled that end as
-// session.launch_failed with exited_at_start. The caller holds the lane's cleanup lock, under which the watch writes
-// the dead entry, the report and the mark, so the answer cannot change meanwhile.
-func (h *Handler) failedAtStart(laneID string) bool {
+// endReported says whether the lane's launch has ended and an account of that end is already written: its start watch
+// journaled it as session.launch_failed with exited_at_start, or the upkeep retired the entry with a
+// session.process_exited report. The caller holds the lane's cleanup lock: the watch writes its mark under it, and the
+// upkeep retires an entry only while no stop of the lane runs, in one write with the mark, so the answer cannot change
+// meanwhile.
+func (h *Handler) endReported(laneID string) bool {
 	e, ok := h.ledger.get(laneID)
-	return ok && e.State != stateLive && e.FailedAtStart
+	return ok && e.State != stateLive && (e.FailedAtStart || e.ExitReported)
 }
 
 // deadResult describes a dead pane's process.
