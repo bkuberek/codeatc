@@ -224,6 +224,11 @@ main() {
 	mkdir -p "$prefix" || die "could not create $prefix; pass --prefix with a directory you own (this script never uses sudo)"
 	[ -w "$prefix" ] || die "$prefix is not writable; pass --prefix with a directory you own (this script never uses sudo)"
 
+	# Check every destination before replacing any installed binary. -d follows links.
+	for b in $bins; do
+		[ ! -d "$prefix/$b" ] || die "$prefix/$b is a directory; nothing was installed"
+	done
+
 	for b in $bins; do
 		# A new file renamed into place: a running binary is replaced, not overwritten.
 		new=$prefix/.$b.new.$$
