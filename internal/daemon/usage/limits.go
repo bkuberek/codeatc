@@ -3,6 +3,7 @@ package usage
 import (
 	"context"
 	"path/filepath"
+	"sort"
 	"sync"
 	"time"
 
@@ -40,6 +41,15 @@ type limitsReader struct {
 
 	mu    sync.Mutex
 	state map[string]*windowState
+
+	// logins holds, by session, the Claude login detected when atcd first saw the session's drop file.
+	logins map[string]sessionLogin
+}
+
+// sessionLogin is the Claude login a session started under, and the console secret its key was derived with.
+type sessionLogin struct {
+	subscription protocol.UsageSubscription
+	secret       string
 }
 
 // windowState is what was last reported of one window.
@@ -63,7 +73,7 @@ func newLimitsReader(stateDir string, opts LimitsOptions, now func() time.Time) 
 	if dir == "" && stateDir != "" {
 		dir = filepath.Join(stateDir, LimitsDirName)
 	}
-	return &limitsReader{dir: dir, opts: opts, now: now, state: map[string]*windowState{}}
+	return &limitsReader{dir: dir, opts: opts, now: now, state: map[string]*windowState{}, logins: map[string]sessionLogin{}}
 }
 
 // due returns the readings that should be reported now, and remembers them as reported. A reading is due when
@@ -110,7 +120,7 @@ func (c *Collector) pollLimits(ctx context.Context) int {
 		c.log().Warn("live Claude sessions have no status line drop file: the status line writes none for atcd, so Claude's windows, cost and context are not read on this machine",
 			"sessions", sessions, "dir", c.limits.dir, "after", SilentStatusLineAfter.String())
 	}
-	return c.emitWindows(ctx, c.limits.due(scan.Windows, c.now()))
+	return c.emitWindows(ctx, c.limits.due(c.attributeDrops(scan), c.now()))
 }
 
 // readDrops reads the drop directory into the books of costs and context readings.
@@ -177,4 +187,61 @@ func (c *Collector) runLimits(ctx context.Context) {
 		case <-tick.C:
 		}
 	}
+}
+
+// attributeDrops gives each status line reading the Claude login of its session, and returns the newest reading of
+// each window per login. A Claude session keeps the token of the login it started under, so after a login change
+// the sessions started before it go on reporting the earlier account's windows (metrics.md, "Claude status line
+// drop file"). A session takes the login detected when atcd first sees its drop file. Readings of a session of the
+// current login carry no key here and are tagged like any other reading; a session of an earlier login carries
+// that login's key and plan, and one first seen with no detected login is not reported once a login is detected.
+// Before the first detection every reading goes out untagged, and waits for it as before.
+func (c *Collector) attributeDrops(scan Scan) []Reading {
+	d := c.subscriptions
+	d.mu.RLock()
+	current, known := d.current[protocol.ProviderClaude]
+	secret := d.secret
+	d.mu.RUnlock()
+	known = known && secret != ""
+
+	r := c.limits
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for session := range r.logins {
+		if !scan.Files[session] {
+			delete(r.logins, session)
+		}
+	}
+	best := map[string]Reading{}
+	var order []string
+	for _, reading := range scan.BySession {
+		if known {
+			login, seen := r.logins[reading.SessionID]
+			if !seen || login.secret != secret {
+				login = sessionLogin{subscription: current, secret: secret}
+				r.logins[reading.SessionID] = login
+			}
+			if login.subscription.SubscriptionKey != current.SubscriptionKey {
+				if login.subscription.SubscriptionKey == "" {
+					continue
+				}
+				reading.Window.SubscriptionKey = login.subscription.SubscriptionKey
+				reading.Window.PlanType = login.subscription.PlanType
+			}
+		}
+		key := reading.Window.WindowName + "/" + reading.Window.SubscriptionKey
+		old, seen := best[key]
+		if !seen {
+			order = append(order, key)
+		}
+		if !seen || reading.ObservedAt > old.ObservedAt {
+			best[key] = reading
+		}
+	}
+	sort.Strings(order)
+	out := make([]Reading, 0, len(order))
+	for _, key := range order {
+		out = append(out, best[key])
+	}
+	return out
 }
