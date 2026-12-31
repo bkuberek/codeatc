@@ -26,6 +26,9 @@ type stopResult struct {
 	// session is the ID of the lane's tmux session, which the stop closes once it has reported the end. It is empty
 	// when the lane has no session any more.
 	session string
+	// reported is a launch whose end its start watch already reported, as session.launch_failed with exited_at_start:
+	// the stop ends nothing, cleans the children and closes the session, and writes no second account of the end.
+	reported bool
 }
 
 // stop applies one stop item (terminal.md, "Stop"). A managed session ends its process and then its tmux session
@@ -55,13 +58,14 @@ func (h *Handler) stop(item protocol.StopItem) {
 		}
 		return
 	}
-	stopped := protocol.SessionStopped{Mode: item.Mode, EndReason: result.endReason, ExitCode: result.exitCode, Signal: result.signal}
-	if !h.emit(protocol.EventSessionStopped, item.LaneID, item.Generation, stopped) {
+	if result.reported {
+		// The watch's session.launch_failed ended the lane at the console: of two accounts of one end, one is
+		// written (terminal.md, "Exit reports").
+		h.markApplied(stopKey(item.LaneID, item.Generation), endReportedAtStart)
+		h.cfg.Logger.Info("stopped a lane whose launch was already reported failed", "lane", item.LaneID)
+	} else if !h.reportStopped(item, result) {
 		return
 	}
-	h.markApplied(stopKey(item.LaneID, item.Generation), result.endReason)
-	h.cfg.Logger.Info("stopped", "lane", item.LaneID, "kind", item.Kind, "end_reason", result.endReason)
-
 	if item.Kind == protocol.KindManaged && !result.foreign {
 		// The console ended the lane on the event. The session is the one found by @lab_lane when the stop began,
 		// closed by its ID (the same session whatever a rename did to its name meanwhile); closing a session that is
@@ -77,10 +81,26 @@ func (h *Handler) stop(item protocol.StopItem) {
 	}
 }
 
+// endReportedAtStart is the journal outcome of a stop whose launch its start watch had already reported failed.
+const endReportedAtStart = "reported_at_start"
+
+// reportStopped journals session.stopped for a stop that was carried out and records the stop applied. It reports
+// whether the event was journaled.
+func (h *Handler) reportStopped(item protocol.StopItem, result stopResult) bool {
+	stopped := protocol.SessionStopped{Mode: item.Mode, EndReason: result.endReason, ExitCode: result.exitCode, Signal: result.signal}
+	if !h.emit(protocol.EventSessionStopped, item.LaneID, item.Generation, stopped) {
+		return false
+	}
+	h.markApplied(stopKey(item.LaneID, item.Generation), result.endReason)
+	h.cfg.Logger.Info("stopped", "lane", item.LaneID, "kind", item.Kind, "end_reason", result.endReason)
+	return true
+}
+
 // stopManaged is steps 1 to 3 for a managed session: find the lane's session by @lab_lane, read its pane, signal the
 // process atcd started, wait. The session is addressed by its ID from there on, so a rename during the wait of up to
 // 12 seconds does not read as a session that is gone. It holds the lane's cleanup lock throughout, so a start watch
-// that finds the pane dead meanwhile waits and then leaves the end to the stop.
+// that finds the pane dead meanwhile waits and then leaves the end to the stop. A watch that took the lock first and
+// reported the CLI dead has written the end's account; the stop then cleans the children and reports nothing.
 func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stopResult, error) {
 	unlock := h.laneCleanups.lock(item.LaneID)
 	defer unlock()
@@ -88,6 +108,9 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 	result, err := h.stopManagedProcess(ctx, item)
 	if err != nil || result.foreign {
 		return result, err
+	}
+	if result.endReason == protocol.EndExited {
+		result.reported = h.failedAtStart(item.LaneID)
 	}
 	if e, ok := h.ledger.get(item.LaneID); ok {
 		// A pane that was dead or gone before any signal still leaves its children; the mark holds the upkeep back
@@ -194,6 +217,14 @@ func (h *Handler) stopManagedProcess(ctx context.Context, item protocol.StopItem
 		return result, nil
 	}
 	return stopResult{endReason: end, session: info.ID}, nil
+}
+
+// failedAtStart says whether the lane's launch has ended and its start watch journaled that end as
+// session.launch_failed with exited_at_start. The caller holds the lane's cleanup lock, under which the watch writes
+// the dead entry, the report and the mark, so the answer cannot change meanwhile.
+func (h *Handler) failedAtStart(laneID string) bool {
+	e, ok := h.ledger.get(laneID)
+	return ok && e.State != stateLive && e.FailedAtStart
 }
 
 // deadResult describes a dead pane's process.

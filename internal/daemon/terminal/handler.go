@@ -68,6 +68,9 @@ type Handler struct {
 	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
 	// cleanup lock and before it checks whether the launch is still its to report.
 	watchLocked func(laneID string)
+	// watchReports, when set by a test, runs in a start watch that holds the lane's cleanup lock and has found the
+	// launch still its to report, right before it reports the CLI dead.
+	watchReports func(laneID string)
 	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
 	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.

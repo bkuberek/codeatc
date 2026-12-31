@@ -73,3 +73,10 @@ func (h *Handler) CleanupLockUsers(laneID string) int {
 
 // FinishCleanup runs finishCleanup: the retry of a pending child cleanup, with the entry as the caller read it.
 func (h *Handler) FinishCleanup(e LedgerEntry) bool { return h.finishCleanup(h.ctx, e) }
+
+// OnWatchReports sets a function a start watch runs once it holds the lane's cleanup lock and has found the launch
+// still its to report, right before it reports the CLI dead. Set it before the launch.
+func (h *Handler) OnWatchReports(hook func(laneID string)) { h.watchReports = hook }
+
+// StopKey is the journal key a stop of the lane's generation is applied under.
+func StopKey(laneID string, generation int) string { return stopKey(laneID, generation) }
