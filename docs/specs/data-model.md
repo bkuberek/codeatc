@@ -118,6 +118,13 @@ CREATE TABLE projects (
   trust_own_worktrees      BOOLEAN NOT NULL DEFAULT true, -- migration 0049; atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts
   done_keep_days           INTEGER NOT NULL DEFAULT 7 CHECK (done_keep_days BETWEEN 0 AND 3650), -- migration 0051; the Work page archives done items older than this
   done_max_items           INTEGER NOT NULL DEFAULT 20 CHECK (done_max_items BETWEEN 0 AND 1000), -- migration 0051; and those past the newest this many
+  streams_from_tracker     TEXT    NOT NULL DEFAULT 'propose', -- migration 0055; the stream settings of [Workstreams](#workstreams)
+  stream_skip              TEXT[]  NOT NULL DEFAULT '{}',
+  leads_allowed            BOOLEAN NOT NULL DEFAULT true,
+  lead_depth               INT     NOT NULL DEFAULT 2,
+  max_leads                INT     NOT NULL DEFAULT 3,
+  max_leads_per_stream     INT     NOT NULL DEFAULT 1,
+  standing_leads_allowed   BOOLEAN NOT NULL DEFAULT true,
   max_workers              INT     NOT NULL DEFAULT 3 CHECK (max_workers BETWEEN 0 AND 20),
   launches_per_hour        INTEGER NOT NULL DEFAULT 12 CHECK (launches_per_hour >= 0), -- 0: no limit
   allowed_machine_ids      TEXT[]  NOT NULL DEFAULT '{}',
@@ -295,6 +302,7 @@ CREATE TABLE sessions (
   stop_mode            TEXT    CHECK (stop_mode IN ('graceful', 'kill')),
   dialog_noticed_generation INTEGER,                 -- migration 0050; the generation whose dialog before the first prompt the console told about
   tier                 TEXT    NOT NULL DEFAULT '', -- migration 0054; the launch's tier (proposal 0011): light, standard or deep from slice E1, empty before it and for observed sessions
+  stream_id            TEXT    REFERENCES workstreams (id) ON DELETE SET NULL, -- migration 0055; the session's stream ([Workstreams](#workstreams)), set from W2
   started_at BIGINT, ended_at BIGINT,
   end_reason           TEXT    CHECK (end_reason IN ('exited', 'dormant', 'stopped', 'killed', 'launch_failed',
                                                      'launch_expired', 'process_gone', 'machine_revoked')),
@@ -1072,6 +1080,7 @@ Every event type is listed here with its actor and subject kinds and its `data` 
 | `session.handle_changed` | owner | session | `from`, `to` |
 | `session.role_changed` | owner (adopting or releasing a coordinator or a standing role's session), or system (letting go of one at `manual` or after it ended) | session | `from`, `to`, `project_id` |
 | `role.created`, `role.updated`, `role.deleted` | owner (system for `role.updated` when the console lets go of an adopted session that ended) | project | Release A7: [roles.md](./roles.md#events) |
+| `stream.created`, `stream.updated`, `stream.deleted` | owner, or system for `stream.created` of a stream the console makes from the tracker (`streams_from_tracker` `create`) | project | `stream_id`, `slug` and the fields that changed with their values (`stream.created`: every field; `stream.updated`: `fields` and each changed one, and `skipped` when a scope change added a tracker project to `stream_skip`; `stream.deleted`: `skipped`, the tracker project it added to `stream_skip`); never the notes file's contents. [Workstreams](#workstreams) |
 | `session.answer_sent` | session (the coordinator whose `atc_answer` typed it) | session (the worker) | `generation`, `key` (the key sequence, when the answer was keys), `text_bytes` (the size of the typed text, never the text), `enter` |
 | `session.command_sent` | session (the coordinator whose `atc_command` typed it) | session (the worker) | `command` (what was typed: `/compact`, `/clear` or `/new`), `generation`, `instructions_bytes` (the size of `/compact`'s instructions, never their text) |
 | `session.command_queued` | session (the coordinator whose `atc_command` with `when_idle` queued it) | session (the worker) | `command_id`, `command`, `generation`, `instructions_bytes`, `expires_at`, `replaced_command_id` (when it replaced one) |
@@ -1169,6 +1178,70 @@ Migration `0041_repository_checkout_path.sql` adds `repositories.checkout_path`,
 Migration `0042_notice_subjects.sql` also adds `messages.notice_kind` (non-null text, empty by default): `acknowledgement` explicitly marks a console notice that asks a session to reply, and `input_waiting` marks a notice about unsent terminal input so its reply dialog warns that delivery may wait. Existing idle-worker warnings referenced by `idle_worker_watches.notice_id` are marked acknowledgement by ID, never by text. It adds `messages.about_lane_id` (nullable text, `REFERENCES sessions (lane_id) ON DELETE SET NULL`) and the partial index `messages_about`, which keeps the `SET NULL` of a deleted session cheap. It links each unrequested-end notice already in the owner's inbox, whose text has the fixed form `Worker <handle> (lane:<id>) on <machine> ended without a stop request`, to the session it names when that session exists; every other stored message names no session, so its Reply in the inbox is off ([messaging.md](./messaging.md#replies-to-notices-of-the-console)). The column needs no new table, so the copy order of the SQLite-to-Postgres copy is unchanged.
 
 Migration `0046_linear_scope.sql` permits a NULL Linear tracker reference for viewer or explicit-project scope. No credential or issue storage is added. Validation still requires a team for the legacy team scope.
+
+## Workstreams
+
+A project's optional **workstreams** (streams), from slice W1 of [proposal 0012](../proposals/0012-workstreams.md): a named part of its work, selected by a tracker project (a Linear project), by a label, or by paths in the repository, with an optional notes file and an optional cap of workers. A project with no stream behaves as before, but for one line: the table holds no row of it and `sessions.stream_id` is NULL, and the Work page proposes its Linear projects as streams when its tracker reads Linear in scope `mine` or with explicit `projects` and `streams_from_tracker` is `propose`, the default; **Dismiss** silences a proposal ([work.md, "Streams"](./work.md#streams)). What the Work view does with streams is in [work.md, "Streams"](./work.md#streams).
+
+```sql
+CREATE TABLE workstreams (
+  id                  TEXT    PRIMARY KEY,
+  project_id          TEXT    NOT NULL REFERENCES projects (id) ON DELETE CASCADE,
+  slug                TEXT    NOT NULL,          -- ^[a-z][a-z0-9-]{0,31}$, not a reserved word of roles; checked in Go; never changes
+  name                TEXT    NOT NULL,          -- 1 to 200 bytes, one line
+  position            INT     NOT NULL,          -- the owner's order, 0 to n-1 without gaps; the first stream whose scope matches an item has it
+  scope_kind          TEXT    NOT NULL DEFAULT 'none' CHECK (scope_kind IN ('none', 'tracker_project', 'label')),
+  scope_ref           TEXT,                      -- tracker_project: a Linear project UUID in lowercase; label: the label; NULL for none
+  paths               TEXT[]  NOT NULL DEFAULT '{}', -- at most 16 prefixes in the home repository, or <repository slug>:<prefix>
+  notes_root          TEXT,                      -- the slug of one of the project's repositories or folders
+  notes_path          TEXT,                      -- a .md file relative to notes_root; the console never reads it
+  max_workers         INT     CHECK (max_workers BETWEEN 0 AND 20), -- NULL: the project's cap alone
+  lead                TEXT    NOT NULL DEFAULT 'none' CHECK (lead IN ('none', 'standing', 'on_demand')), -- none only until W3
+  coordinator_lane_id TEXT    REFERENCES sessions (lane_id) ON DELETE SET NULL, -- a standing stream's coordinator (W3); the console writes it
+  coordinator_adopted BOOLEAN NOT NULL DEFAULT false,
+  created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL,
+  UNIQUE (project_id, slug),
+  CONSTRAINT workstreams_scope_ref_check CHECK ((scope_kind = 'none') = (scope_ref IS NULL)),
+  CONSTRAINT workstreams_notes_check CHECK ((notes_root IS NULL) = (notes_path IS NULL))
+);
+
+ALTER TABLE sessions ADD COLUMN stream_id TEXT REFERENCES workstreams (id) ON DELETE SET NULL; -- W2 sets it
+CREATE INDEX sessions_stream ON sessions (stream_id) WHERE stream_id IS NOT NULL;
+```
+
+The project's stream settings are columns of `projects`. All are stored and validated from W1; each takes effect with the slice that reads it.
+
+| Column | Values | Default | Read from |
+|---|---|---|---|
+| `streams_from_tracker` | `propose`: the Work page shows **Make a stream** for a Linear project no stream claims; `create`: the console makes the stream | `propose` | W1 |
+| `stream_skip` | Linear project UUIDs, in lowercase, at most 100, that the Work page does not propose and `create` leaves alone | `{}` | W1 |
+| `leads_allowed` | Whether the project's coordinator may start on-demand leads | true | W4 |
+| `lead_depth` | 2 or 3 | 2 | W4 |
+| `max_leads` | 1 to 12 | 3 | W4 |
+| `max_leads_per_stream` | 1 to 4 | 1 | W4 |
+| `standing_leads_allowed` | Whether a stream may have a standing coordinator | true | W3 |
+
+A change of these columns alone moves no machine's desired state, which does not hold them.
+
+**Rules checked in Go** (`400 invalid` naming the field):
+
+- At most 12 streams a project. A slug free in the project and none of the reserved words of [roles.md](./roles.md#data); without one, the console makes it from the name (lowercase, every run of other characters one `-`, at most 32 bytes, `s-` before one that does not start with a letter, then `-2`, `-3` and so on when it is taken or reserved).
+- Scope `none` with no paths is refused. `tracker_project` only while the project's tracker is `linear`, with a project UUID, and one stream per tracker project. `label` only with a tracker other than `none`, 1 to 64 bytes on one line, matched ignoring case.
+- A path is relative, without an empty, `.` or `..` element, a backslash or a control character, at most 256 bytes; a `<repository slug>:` prefix names a repository of the project. Each path once.
+- `notes_path` follows the `files` tracker reference's rules without a glob character ([work.md, "Trackers"](./work.md#trackers)), and `notes_root` names a repository or folder of the project; the two are set together.
+- `lead` is `none` until W3. A `lead` change while the stream has a live coordinator is `409 stream_in_use`.
+- `coordinator_lane_id` and `coordinator_adopted` are written only by the console.
+- A position past the end appends; a move renumbers the others so the positions run from 0 without gaps.
+
+**A tracker change** keeps the streams. A `tracker_project` stream of a project that no longer reads Linear matches no item, and Settings says so beside it.
+
+**Deleting a stream** with a live session (its coordinator, or a session whose `stream_id` names it) is `409 stream_in_use`, naming the session. Ended sessions keep their history through `ON DELETE SET NULL`. Deleting a `tracker_project` stream, or changing its scope to another, adds its tracker project to `stream_skip`, so the Work page does not propose it and `create` does not make it again; so does **Dismiss** of a proposal (`POST /v1/projects/{project}/stream-skip`). Making a stream for that tracker project, by hand, with **Make a stream** or by changing a stream's scope to it, takes it off. A change that would add to a list that holds 100 already is refused with `409 stream_skip_full`, and writes nothing: the owner clears the list in Settings first.
+
+A change of a stream moves the project's `updated_at`, which an open Work view reads to see its streams changed.
+
+**Events** `stream.created`, `stream.updated` and `stream.deleted` ([Event catalog](#event-catalog)), with the owner as actor, or `system` for a stream the console makes from the tracker, with the changed fields; never the notes file's contents.
+
+Migration `0055_workstreams.sql` creates `workstreams` and `sessions_stream`, adds `sessions.stream_id` (nullable, no default) and the seven project columns with their defaults, in both dialects, rewriting no row. The copy order of the SQLite-to-Postgres copy puts `workstreams` after `sessions`, and copies `sessions.stream_id` once every row is in.
 
 ## Configurable worktree roots
 

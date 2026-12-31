@@ -307,6 +307,7 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE sessions ADD COLUMN subagent_list JSONB NOT NULL DEFAULT '[]'"); err != nil {
 		t.Fatal(err)
 	}
+	laterStreamColumns(t, st, true)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
 		t.Fatal(err)
 	}
@@ -394,6 +395,7 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE sessions DROP COLUMN subagent_list"); err != nil {
 		t.Fatal(err)
 	}
+	laterStreamColumns(t, st, false)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}
@@ -627,6 +629,7 @@ func before0041(t *testing.T) *fixture {
 		}
 	}
 	addLaterProjectColumns(t, st)
+	laterStreamColumns(t, st, true)
 	return &fixture{Store: st, clock: clock, ctx: t.Context()}
 }
 
@@ -639,6 +642,7 @@ func (f *fixture) after0041(t *testing.T) {
 		}
 	}
 	dropLaterProjectColumns(t, f)
+	laterStreamColumns(t, f.Store, false)
 	if err := f.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
