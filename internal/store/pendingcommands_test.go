@@ -1,10 +1,12 @@
 package store_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
@@ -26,7 +28,7 @@ func (f *fixture) queue(t *testing.T, worker, coord store.Session, command strin
 	t.Helper()
 	pc, replaced, err := f.QueueCommand(f.ctx, store.NewPendingCommand{
 		LaneID: worker.LaneID, Generation: worker.Generation, Command: command, Text: command, By: coord.LaneID,
-		Timeout: 30 * time.Minute,
+		Role: worker.Role, Timeout: 30 * time.Minute,
 	})
 	if err != nil {
 		t.Fatalf("QueueCommand: %v", err)
@@ -144,19 +146,22 @@ func TestDesiredCommandsAreHeldBySwitchesAndTheManualLevel(t *testing.T) {
 // nothing is due.
 func TestExpirePendingCommands(t *testing.T) {
 	f, m, p, coord, worker := pendingFixture(t)
-	if got, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
+	if got, _, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
 		t.Fatalf("expire with none = %v, %v", got, err)
 	}
 	pc, _ := f.queue(t, worker, coord, "/compact")
 	f.clock.Advance(29 * time.Minute)
-	if got, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
+	if got, _, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 0 {
 		t.Fatalf("expire early = %v, %v", got, err)
 	}
 	f.clock.Advance(time.Minute)
 	before, _ := f.GetMachine(f.ctx, m.ID)
-	got, err := f.ExpirePendingCommands(f.ctx)
+	got, asOf, err := f.ExpirePendingCommands(f.ctx)
 	if err != nil || len(got) != 1 || got[0].ID != pc.ID {
 		t.Fatalf("expire on time = %v, %v", got, err)
+	}
+	if want := f.clock.Now().UnixMilli(); asOf != want {
+		t.Fatalf("expire on time read as of %d, want %d", asOf, want)
 	}
 	after, _ := f.GetMachine(f.ctx, m.ID)
 	if after.DesiredRev <= before.DesiredRev {
@@ -175,11 +180,65 @@ func TestExpirePendingCommands(t *testing.T) {
 	if got := f.desiredCommandIDs(t, m.ID); len(got) != 0 {
 		t.Fatalf("desired lists an ended worker's command: %v", got)
 	}
-	if got, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 1 || got[0].ID != ended.ID {
+	if got, _, err := f.ExpirePendingCommands(f.ctx); err != nil || len(got) != 1 || got[0].ID != ended.ID {
 		t.Fatalf("expire ended = %v, %v", got, err)
 	}
 	evs, _ = f.EventsOfType(f.ctx, "session.command_expired", 0, 10)
 	if len(evs) != 2 || jsonField(t, evs[1].Data, "reason") != store.CommandExpiredLaneEnded {
 		t.Fatalf("expired events = %+v", evs)
+	}
+}
+
+// A session whose role changes is no longer the worker its coordinator's command was checked for (X113): the change
+// deletes its pending command with session.command_expired (reason role_changed) and moves its machine to a new
+// revision, so the command leaves desired state. Letting it go again does not bring the command back.
+func TestSetSessionRoleDropsTheLanesPendingCommand(t *testing.T) {
+	f, m, p, coord, worker := pendingFixture(t)
+	pc, _ := f.queue(t, worker, coord, "/clear")
+	before, _ := f.GetMachine(f.ctx, m.ID)
+
+	if _, err := f.SetSessionRole(f.ctx, worker.LaneID, store.RoleCoordinator, p.ID, store.OwnerActor(owner)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.GetPendingCommand(f.ctx, worker.LaneID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("pending command after the role change = %+v, %v", got, err)
+	}
+	if ids := f.desiredCommandIDs(t, m.ID); len(ids) != 0 {
+		t.Fatalf("desired commands = %v, want none", ids)
+	}
+	after, _ := f.GetMachine(f.ctx, m.ID)
+	if after.DesiredRev <= before.DesiredRev {
+		t.Fatalf("desired rev %d -> %d, want it moved", before.DesiredRev, after.DesiredRev)
+	}
+	evs, _ := f.EventsOfType(f.ctx, protocol.EventSessionCommandExpired, 0, 10)
+	if len(evs) != 1 || evs[0].SubjectID != worker.LaneID || jsonField(t, evs[0].Data, "command_id") != pc.ID ||
+		jsonField(t, evs[0].Data, "reason") != store.CommandExpiredRoleChanged {
+		t.Fatalf("expired events = %+v", evs)
+	}
+
+	if _, err := f.SetSessionRole(f.ctx, worker.LaneID, worker.Role, p.ID, store.OwnerActor(owner)); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.GetPendingCommand(f.ctx, worker.LaneID); !errors.Is(err, store.ErrNotFound) {
+		t.Fatalf("pending command after the release = %+v, %v", got, err)
+	}
+}
+
+// QueueCommand refuses a session whose role is not the one the caller checked, so an adoption that commits between
+// the coordinator's checks and the write cannot leave a command behind for the adopted session (X113).
+func TestQueueCommandRefusesASessionWhoseRoleChanged(t *testing.T) {
+	f, m, p, coord, worker := pendingFixture(t)
+	if _, err := f.SetSessionRole(f.ctx, worker.LaneID, store.RoleCoordinator, p.ID, store.OwnerActor(owner)); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := f.QueueCommand(f.ctx, store.NewPendingCommand{
+		LaneID: worker.LaneID, Generation: worker.Generation, Command: "/clear", Text: "/clear", By: coord.LaneID,
+		Role: worker.Role, Timeout: 30 * time.Minute,
+	})
+	if !errors.Is(err, store.ErrConflict) {
+		t.Fatalf("QueueCommand for the adopted session = %v, want a conflict", err)
+	}
+	if ids := f.desiredCommandIDs(t, m.ID); len(ids) != 0 {
+		t.Fatalf("desired commands = %v, want none", ids)
 	}
 }

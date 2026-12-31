@@ -54,7 +54,11 @@ func TestCloudPagingAndDetail(t *testing.T) {
 			return
 		}
 		query := r.URL.Query()
-		if !strings.Contains(query.Get("jql"), `project = "PRJ"`) || !strings.Contains(query.Get("jql"), "resolved >= -14d") || query.Get("startAt") != "" || strings.Contains(query.Get("fields"), "description") {
+		if strings.Contains(query.Get("jql"), "statusCategory = Done") {
+			_, _ = w.Write([]byte(`{"issues":[],"isLast":true}`))
+			return
+		}
+		if !strings.Contains(query.Get("jql"), `project = "PRJ"`) || !strings.Contains(query.Get("jql"), "statusCategory != Done") || query.Get("startAt") != "" || strings.Contains(query.Get("fields"), "description") {
 			t.Error("wrong search query")
 		}
 		if query.Get("nextPageToken") == "" {
@@ -77,7 +81,7 @@ func TestCloudPagingAndDetail(t *testing.T) {
 	if err != nil || !strings.Contains(detail.Body, "Example description") {
 		t.Fatalf("detail: %+v %v", detail, err)
 	}
-	if !reflect.DeepEqual(paths, []string{"/rest/api/3/search/jql", "/rest/api/3/search/jql", "/rest/api/3/issue/PRJ-1"}) {
+	if !reflect.DeepEqual(paths, []string{"/rest/api/3/search/jql", "/rest/api/3/search/jql", "/rest/api/3/search/jql", "/rest/api/3/issue/PRJ-1"}) {
 		t.Fatal(paths)
 	}
 	if _, err := reader.Item(context.Background(), "EXT-1"); err == nil {
@@ -90,6 +94,10 @@ func TestDataCenterPaging(t *testing.T) {
 	reader, _ := newTestReader(t, "data_center", func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer EXAMPLE_READ_TOKEN" || r.URL.Path != "/rest/api/2/search" {
 			t.Error("wrong Data Center request")
+		}
+		if strings.Contains(r.URL.Query().Get("jql"), "statusCategory = Done") {
+			_, _ = w.Write([]byte(`{"startAt":0,"total":0,"issues":[]}`))
+			return
 		}
 		offset := r.URL.Query().Get("startAt")
 		offsets = append(offsets, offset)
@@ -187,7 +195,7 @@ func TestCredentialRereadAndRefusal(t *testing.T) {
 	if err := os.Chmod(file, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.List(context.Background()); err == nil || calls != 1 {
+	if _, err := reader.List(context.Background()); err == nil || calls != 2 {
 		t.Fatalf("unsafe file used: %v calls %d", err, calls)
 	}
 	if err := os.Chmod(file, 0o600); err != nil {
@@ -200,7 +208,7 @@ func TestCredentialRereadAndRefusal(t *testing.T) {
 	if err := os.WriteFile(file, []byte(strings.Replace(string(data), reader.config.URL, "https://example.com", 1)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.List(context.Background()); err == nil || calls != 1 {
+	if _, err := reader.List(context.Background()); err == nil || calls != 2 {
 		t.Fatal("host binding ignored")
 	}
 	if err := os.Remove(file); err != nil {
@@ -209,7 +217,7 @@ func TestCredentialRereadAndRefusal(t *testing.T) {
 	if err := os.Symlink("missing", file); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := reader.List(context.Background()); err == nil || calls != 1 {
+	if _, err := reader.List(context.Background()); err == nil || calls != 2 {
 		t.Fatal("symlink accepted")
 	}
 }

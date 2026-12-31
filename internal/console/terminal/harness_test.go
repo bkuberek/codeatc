@@ -31,6 +31,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 	"github.com/bkuberek/codeatc/internal/tmuxtest"
 )
 
@@ -671,14 +672,24 @@ func (m *machine) project(slug string) store.Project {
 // waitFor polls until the condition holds or fifteen seconds pass.
 func waitFor(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(15 * time.Second)
-	for time.Now().Before(deadline) {
-		if condition() {
-			return
-		}
-		time.Sleep(25 * time.Millisecond)
+	if !testwait.Until(15*time.Second, 5*time.Millisecond, condition) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
-	t.Fatalf("timed out waiting for %s", what)
+}
+
+// markUnreachable marks the machines whose heartbeat is more than a millisecond old, once there is one: it waits
+// on the store's clock passing that millisecond, not on a sleep.
+func markUnreachable(t *testing.T, e *env) {
+	t.Helper()
+	if !testwait.Until(15*time.Second, time.Millisecond, func() bool {
+		ids, err := e.st.MarkUnreachable(e.ctx(), time.Millisecond)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(ids) > 0
+	}) {
+		t.Fatal("no machine went stale")
+	}
 }
 
 // session reads a stored session.

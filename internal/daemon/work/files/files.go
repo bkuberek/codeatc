@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // Limits of one read (work.md, "The file reader").
@@ -29,6 +30,9 @@ const (
 
 // ErrTooManyFiles is a glob that matched more than MaxFiles files.
 var ErrTooManyFiles = fmt.Errorf("more than %d files match", MaxFiles)
+
+// ErrTooManyBytes is a read whose files hold more than MaxReadBytes, which the tracker reports as too_many_files.
+var ErrTooManyBytes = fmt.Errorf("the files of a read hold more than %d MiB", MaxReadBytes>>20)
 
 // ErrCheckout is a checkout that is no directory.
 var ErrCheckout = errors.New("the checkout is not a directory")
@@ -74,8 +78,10 @@ func New(root string, rules attachpath.Rules) (*Reader, error) {
 func (r *Reader) Reset() { r.budget = MaxReadBytes }
 
 // Glob expands a pattern relative to the checkout (filepath.Glob's syntax; no **), and checks each match: its real
-// path is inside the checkout's, ends in .md, has no .git element, and passes the attachment path check. It answers
-// the matches that passed, sorted by path, and those it refused.
+// path is inside the checkout's, ends in .md, has no .git element, passes the attachment path check, and has a
+// name the wire carries (protocol.ValidBrowsePath: no control character, valid UTF-8). It answers the matches that
+// passed, sorted by path, and those it refused. Matches whose sizes add up to more than MaxReadBytes are
+// ErrTooManyBytes, before anything is read, so the limit holds whatever a caller serves from a cache.
 func (r *Reader) Glob(pattern string) ([]Entry, []Refused, error) {
 	if filepath.IsAbs(pattern) || slices.Contains(strings.Split(filepath.ToSlash(pattern), "/"), "..") {
 		return nil, nil, fmt.Errorf("%s is not relative to the checkout", pattern)
@@ -90,6 +96,7 @@ func (r *Reader) Glob(pattern string) ([]Entry, []Refused, error) {
 	slices.Sort(matches)
 	var entries []Entry
 	var refused []Refused
+	var total int64
 	for _, m := range matches {
 		entry, why := r.check(m, MaxFileBytes)
 		if why != "" {
@@ -97,6 +104,10 @@ func (r *Reader) Glob(pattern string) ([]Entry, []Refused, error) {
 			continue
 		}
 		entries = append(entries, entry)
+		total += entry.Size
+	}
+	if total > MaxReadBytes {
+		return nil, nil, ErrTooManyBytes
 	}
 	return entries, refused, nil
 }
@@ -112,6 +123,9 @@ func (r *Reader) rel(p string) string {
 // check decides whether one match may be read, at most limit bytes.
 func (r *Reader) check(p string, limit int64) (Entry, string) {
 	rel := r.rel(p)
+	if protocol.ValidBrowsePath(rel) != nil {
+		return Entry{}, "its name holds a control character or is not UTF-8"
+	}
 	if hasGit(rel) {
 		return Entry{}, "it is under .git"
 	}
@@ -153,7 +167,7 @@ func hasGit(rel string) bool {
 // within the read's byte budget.
 func (r *Reader) Read(e Entry) ([]byte, error) {
 	if e.Size > r.budget {
-		return nil, fmt.Errorf("a read holds at most %d MiB", MaxReadBytes>>20)
+		return nil, ErrTooManyBytes
 	}
 	limit := e.limit
 	if limit == 0 {

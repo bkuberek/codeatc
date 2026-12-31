@@ -1,35 +1,13 @@
 package store_test
 
 import (
-	"strings"
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 func TestMigration0047RestoresManagedProject(t *testing.T) {
-	s := storetest.OpenUnmigrated(t)
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(s.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := -1
-	for i, migration := range migrations {
-		if migration.Version() == 47 {
-			split = i
-			break
-		}
-	}
-	if split < 0 {
-		t.Fatal("expected migration 47")
-	}
-	if err := s.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.OpenAt(t, 47)
 	for _, sql := range []string{
 		`INSERT INTO projects (id, slug, name, created_at, updated_at) VALUES ('alpha', 'alpha', 'Alpha', 1, 1), ('beta', 'beta', 'Beta', 1, 1)`,
 		`INSERT INTO machines (id, name, created_at, updated_at) VALUES ('machine', 'alpha', 1, 1)`,

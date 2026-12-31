@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,6 +28,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
@@ -39,6 +41,7 @@ const (
 
 type rig struct {
 	t    *testing.T
+	con  *console.Console
 	st   *store.Store
 	srv  *httptest.Server
 	ckie *http.Cookie
@@ -65,7 +68,7 @@ func newRig(t *testing.T, opts ...work.Option) *rig {
 	srv := httptest.NewServer(con.Handler())
 	t.Cleanup(srv.Close)
 	t.Cleanup(con.Close)
-	r := &rig{t: t, st: st, srv: srv}
+	r := &rig{t: t, con: con, st: st, srv: srv}
 	if status, body := r.do(http.MethodPost, "/v1/session", map[string]string{"token": ownerToken}); status != http.StatusOK {
 		t.Fatalf("sign-in = %d %s", status, body)
 	}
@@ -117,6 +120,9 @@ type atcd struct {
 	id     string
 	client *link.Client
 	epoch  int64
+	// clockReads counts the calls of the served relay's clock: one at the start of each read, so a number of them is
+	// a number of passes over the tracker (a send or a refresh adds a few).
+	clockReads atomic.Int64
 }
 
 func (r *rig) machine(name string, features ...string) *atcd {
@@ -189,21 +195,16 @@ func (m *atcd) serve(ctx context.Context) <-chan struct{} {
 		defer func() { _ = conn.CloseNow() }()
 		labdwork.Serve(ctx, conn, item.Work.Once, func() (labdwork.Reader, error) {
 			return labdwork.NewReader(*item.Work, labdwork.Env{Rules: attachpath.Rules{GOOS: runtime.GOOS}})
-		}, labdwork.Timing{Every: 100 * time.Millisecond})
+		}, labdwork.Timing{Every: 100 * time.Millisecond, Now: func() time.Time { m.clockReads.Add(1); return time.Now() }})
 	}()
 	return done
 }
 
 func eventually(t *testing.T, what string, ok func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for time.Now().Before(deadline) {
-		if ok() {
-			return
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testwait.Until(5*time.Second, 5*time.Millisecond, ok) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
-	t.Fatalf("timed out waiting for %s", what)
 }
 
 // views reads a Work view's stream.
@@ -384,7 +385,10 @@ func TestTheWorkViewReadsTheTrackerWhileSomeoneLooks(t *testing.T) {
 		t.Error("a changed summary was not stored")
 	}
 	changedAt = stored.ChangedAt
-	time.Sleep(400 * time.Millisecond)
+	// atcd reads the unchanged tracker again and sends nothing, so the summary is not written: wait for it to read
+	// a few times, not for a time to pass.
+	reads := m.clockReads.Load()
+	eventually(t, "atcd to read the unchanged tracker again", func() bool { return m.clockReads.Load() >= reads+4 })
 	if again, _ := r.st.GetProjectWork(t.Context(), p.ID); again.ChangedAt != changedAt {
 		t.Error("an unchanged summary was written again")
 	}
@@ -508,4 +512,198 @@ func TestTheWorkViewAttachesRequestsToOwnerItems(t *testing.T) {
 	if len(k2.Requests) != 0 || len(k2.Outside) != 1 || k2.Outside[0].Who != "courier" {
 		t.Fatalf("K2 = %+v", k2)
 	}
+}
+
+// errorCode is the code of a console error answer, "" when the body is not one.
+func errorCode(body string) string {
+	var got protocol.ErrorBody
+	if json.Unmarshal([]byte(body), &got) != nil {
+		return ""
+	}
+	return got.Error.Code
+}
+
+// The item's detail is read through the open relay (work.md, "Owner routes"): 409 not_open while none is open, and
+// 409 machine_unreachable when the machine's atcd holds the relay open and never answers.
+func TestWorkItemDetailRefusals(t *testing.T) {
+	r := newRig(t, work.WithTiming(2*time.Second, 500*time.Millisecond, 0))
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "odd", "tasks", "T1.md"), "# First task\n\nStatus: ready\n")
+	r.project(m, checkout)
+	const itemPath = "/v1/projects/demo/work/items/T1"
+
+	// Nobody looks at the Work view: no hub, so no relay.
+	if status, body := r.do(http.MethodGet, itemPath, nil); status != http.StatusConflict || errorCode(body) != protocol.CodeNotOpen {
+		t.Fatalf("an item with no viewer = %d %s, want 409 %s", status, body, protocol.CodeNotOpen)
+	}
+
+	// A viewer asks for the relay, and atcd has not opened it yet: the hub exists, its relay is not open.
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	until(t, views, "a view that reads", func(v work.View) bool { return v.Reading })
+	if status, body := r.do(http.MethodGet, itemPath, nil); status != http.StatusConflict || errorCode(body) != protocol.CodeNotOpen {
+		t.Fatalf("an item before atcd opens the relay = %d %s, want 409 %s", status, body, protocol.CodeNotOpen)
+	}
+
+	// atcd opens the relay and reads every frame, answering none: the console waits for its open wait.
+	var item protocol.RelayItem
+	eventually(t, "a work relay in desired state", func() bool {
+		relays := m.workRelays()
+		if len(relays) > 0 {
+			item = relays[0]
+		}
+		return len(relays) > 0
+	})
+	conn, err := m.client.DialRelay(t.Context(), m.epoch, item.RelayID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = conn.CloseNow() })
+	go func() {
+		for {
+			if _, _, err := conn.Read(t.Context()); err != nil {
+				return
+			}
+		}
+	}()
+	// The relay counts as open a moment after the dial: until then the answer is not_open.
+	var status int
+	var body string
+	eventually(t, "the console to wait for atcd's answer", func() bool {
+		status, body = r.do(http.MethodGet, itemPath, nil)
+		return errorCode(body) != protocol.CodeNotOpen
+	})
+	if status != http.StatusConflict || errorCode(body) != protocol.CodeMachineUnreachable {
+		t.Fatalf("an item atcd never answers = %d %s, want 409 %s", status, body, protocol.CodeMachineUnreachable)
+	}
+}
+
+// launchOn starts a worker session on the machine, as the console's launch route records it.
+func (r *rig) launchOn(m *atcd, p store.Project) store.Session {
+	r.t.Helper()
+	s, _, err := r.st.CreateLaunch(r.t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleWorker,
+		Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	return s
+}
+
+// atc_progress refusals (work.md, "atc_progress"): another machine's lane, an ended lane, an item outside the
+// tracker's ID shape, and the hourly limit; and the note is redacted as a message body is.
+func TestProgressRefusals(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha", protocol.FeatureWork)
+	beta := r.machine("beta", protocol.FeatureWork)
+	p := r.project(alpha, t.TempDir())
+	lane := r.launchOn(alpha, p)
+	from := func(laneID string) protocol.SendFrom {
+		return protocol.SendFrom{Kind: protocol.FromSession, LaneID: laneID, Generation: 1}
+	}
+	progress := func(m *atcd, laneID string, body protocol.ProgressBody) (protocol.ProgressReply, error) {
+		return m.client.Progress(t.Context(), protocol.ProgressRequest{Epoch: m.epoch, From: from(laneID), ProgressBody: body})
+	}
+
+	// A lane of another machine, or none at all, is not the caller's: 403.
+	if _, err := progress(beta, lane.LaneID, protocol.ProgressBody{Note: "mine now"}); !protocol.IsCode(err, protocol.CodeForbidden) {
+		t.Errorf("another machine's lane = %v, want %s", err, protocol.CodeForbidden)
+	}
+	if _, err := progress(alpha, r.st.NewID(), protocol.ProgressBody{Note: "no such lane"}); !protocol.IsCode(err, protocol.CodeForbidden) {
+		t.Errorf("an unknown lane = %v, want %s", err, protocol.CodeForbidden)
+	}
+	if got, err := r.st.GetSession(t.Context(), lane.LaneID); err != nil || got.WorkNote != nil {
+		t.Fatalf("a refused call wrote to the lane: %+v, %v", got, err)
+	}
+
+	// The item is checked against the project's tracker: the files tracker takes a file's stem.
+	if _, err := progress(alpha, lane.LaneID, protocol.ProgressBody{Item: "not an id"}); !protocol.IsCode(err, protocol.CodeInvalid) {
+		t.Errorf("an item outside the tracker's ID shape = %v, want %s", err, protocol.CodeInvalid)
+	}
+
+	// The note is redacted before it is stored.
+	key := "sk-ant-" + strings.Repeat("a1B2", 8)
+	reply, err := progress(alpha, lane.LaneID, protocol.ProgressBody{Note: "the key is " + key + " today"})
+	if err != nil || !reply.Changed {
+		t.Fatalf("a note with a key = %+v, %v", reply, err)
+	}
+	stored, err := r.st.GetSession(t.Context(), lane.LaneID)
+	if err != nil || stored.WorkNote == nil {
+		t.Fatalf("session = %+v, %v", stored, err)
+	}
+	if strings.Contains(*stored.WorkNote, "sk-ant") || strings.Contains(reply.Note, "sk-ant") || !strings.Contains(*stored.WorkNote, "[redacted:anthropic_key]") {
+		t.Errorf("stored note = %q, reply note = %q", *stored.WorkNote, reply.Note)
+	}
+
+	// Calls past the hourly limit are 429 limit_reached, changed or not. The limiter counted two calls of this lane so
+	// far (the item and the note): a call refused as another machine's lane never reaches it.
+	const counted = 2
+	for i := counted; i < work.ProgressPerHour; i++ {
+		if _, err := progress(alpha, lane.LaneID, protocol.ProgressBody{Note: "the key is " + key + " today"}); err != nil {
+			t.Fatalf("call %d within the limit: %v", i+1, err)
+		}
+	}
+	_, err = progress(alpha, lane.LaneID, protocol.ProgressBody{Note: "one too many"})
+	if !protocol.IsCode(err, protocol.CodeLimitReached) {
+		t.Fatalf("a call past %d an hour = %v, want %s", work.ProgressPerHour, err, protocol.CodeLimitReached)
+	}
+	if got, err := r.st.GetSession(t.Context(), lane.LaneID); err != nil || got.WorkNote == nil || *got.WorkNote == "one too many" {
+		t.Errorf("a limited call wrote its note: %+v, %v", got, err)
+	}
+
+	// An ended lane answers 409 lane_ended, whatever the limit (another lane, so the limiter is not what answers).
+	ended := r.launchOn(alpha, p)
+	if _, _, err := r.st.EndSession(t.Context(), ended.LaneID, store.EndParams{Reason: store.EndStopped}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := progress(alpha, ended.LaneID, protocol.ProgressBody{Note: "after the end"}); !protocol.IsCode(err, protocol.CodeLaneEnded) {
+		t.Errorf("an ended lane = %v, want %s", err, protocol.CodeLaneEnded)
+	}
+}
+
+// A change the console commits within SessionsEvery of the view's last read is read when that time is up: the view
+// never waits for an unrelated later change to show it (work.md, "Sessions on an item").
+func TestAChangeInsideTheReadIntervalShowsAtItsEnd(t *testing.T) {
+	r := newRig(t, work.WithTiming(2*time.Second, 500*time.Millisecond, 2*time.Second))
+	m := r.machine("alpha", protocol.FeatureWork)
+	checkout := t.TempDir()
+	write(t, filepath.Join(checkout, "docs", "ledger.md"), "## s1\n\n| Unit | Waits on | State |\n|---|---|---|\n"+
+		"| **K1** Print it | the owner: Print budget | blocked |\n\n"+
+		"## Waiting on the owner\n\n| Owner item | Decides or does | What waits on it |\n|---|---|---|\n| **Print budget** | Raise the budget | K1 |\n")
+	p := r.project(m, checkout)
+	if status, body := r.do(http.MethodPatch, "/v1/projects/demo", map[string]any{"tracker_ref": "docs/ledger.md", "tracker_config": map[string]any{"layout": "table"}}); status != http.StatusOK {
+		t.Fatalf("patch = %d %s", status, body)
+	}
+	asker, _, err := r.st.CreateLaunch(t.Context(), store.LaunchRequest{
+		LaunchID: r.st.NewID(), MachineID: m.id, ProjectID: p.ID, Provider: store.ProviderClaude, Role: store.RoleCoordinator,
+		Spec: json.RawMessage(`{"prompt":"x"}`), RequestedBy: store.OwnerActor(ownerLogin),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	views := r.views(ctx, "demo")
+	m.serve(t.Context())
+	until(t, views, "the ledger's items", func(v work.View) bool { return len(v.Items) == 2 })
+	// The view read the sessions and requests as it opened, moments ago: this change lands inside the interval, and
+	// nothing pokes the console after it.
+	req, err := r.st.CreateRequest(t.Context(), store.NewRequest{ID: r.st.NewID(), AskerLaneID: asker.LaneID, AskerGeneration: asker.Generation,
+		ProjectID: p.ID, Item: "Print budget", Kind: protocol.RequestDecision, Question: "Raise the print budget?", Options: []string{"Yes", "No"},
+		ExpiresAt: r.st.Now().Add(time.Hour).UnixMilli()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.con.Hub().Poke()
+	until(t, views, "the request on K1", func(v work.View) bool {
+		for _, it := range v.Items {
+			if it.ID == "K1" {
+				return len(it.Requests) == 1 && it.Requests[0].ID == req.Request.ID
+			}
+		}
+		return false
+	})
 }
