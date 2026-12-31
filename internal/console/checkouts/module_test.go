@@ -40,7 +40,10 @@ type rig struct {
 	ckie *http.Cookie
 }
 
-func newRig(t *testing.T) *rig {
+func newRig(t *testing.T) *rig { return newRigWait(t, 5*time.Second) }
+
+// newRigWait is newRig with the wait for atcd to open a clone's relay set to openWait.
+func newRigWait(t *testing.T, openWait time.Duration) *rig {
 	t.Helper()
 	st := storetest.New(t)
 	vars := map[string]string{
@@ -52,7 +55,7 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	term := terminal.New()
-	clones := checkouts.New(checkouts.WithTiming(5*time.Second, time.Minute, 5*time.Second))
+	clones := checkouts.New(checkouts.WithTiming(openWait, time.Minute, 5*time.Second))
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(io.Discard, nil))),
 		console.WithModules(term, coordinators.New(term, coordinators.WithClones(clones)), clones))
 	if err != nil {
@@ -161,6 +164,20 @@ func (m *machine) beat(checked ...protocol.CheckoutStatus) {
 		Providers: []protocol.ProviderInfo{},
 		Capacity:  protocol.Capacity{Available: true, Reasons: []string{}},
 		Checkouts: checked,
+	}
+	if _, err := m.client.Heartbeat(m.r.t.Context(), protocol.HeartbeatRequest{Epoch: m.epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
+		m.r.t.Fatal(err)
+	}
+}
+
+// beatWithoutHome sends a heartbeat whose report names no home volume.
+func (m *machine) beatWithoutHome() {
+	m.r.t.Helper()
+	report := protocol.ResourceReport{
+		IntervalMs: 10000,
+		Machine:    protocol.MachineReport{Cores: 4},
+		Providers:  []protocol.ProviderInfo{},
+		Capacity:   protocol.Capacity{Available: true, Reasons: []string{}},
 	}
 	if _, err := m.client.Heartbeat(m.r.t.Context(), protocol.HeartbeatRequest{Epoch: m.epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
 		m.r.t.Fatal(err)
@@ -423,5 +440,58 @@ func TestRepositoryCheckoutPathRoute(t *testing.T) {
 	}
 	if v := r.repository(repoPath); v.CheckoutPathSource != store.CheckoutSourceURL || v.ProjectCheckoutPath != "~/development/example/acme" {
 		t.Fatalf("after clearing = %+v", v)
+	}
+}
+
+// A clone that has not finished blocks a second one of the same repository, and a machine runs at most
+// MaxPerMachine clones at once; a machine that has not reported its home has no path to clone into (console-api.md,
+// "Clone here"). No atcd serves the relay, so each clone stays open for the whole test.
+func TestCloneHereConcurrencyRefusals(t *testing.T) {
+	r := newRigWait(t, time.Minute)
+	repos := []store.NewRepository{
+		{Slug: "one", RepoURL: "git@github.com:example/one.git"},
+		{Slug: "two", RepoURL: "git@github.com:example/two.git"},
+		{Slug: "three", RepoURL: "git@github.com:example/three.git"},
+	}
+	if _, err := r.st.CreateProject(t.Context(), store.NewProject{Slug: "acme", Name: "acme", Repositories: repos}, ownerLogin); err != nil {
+		t.Fatal(err)
+	}
+	alpha := r.machine("alpha", protocol.FeatureCheckouts)
+	alpha.beat()
+	beta := r.machine("beta", protocol.FeatureCheckouts)
+	beta.beat()
+	clonePath := func(repo, machine string) string {
+		return "/v1/projects/acme/repositories/" + repo + "/checkouts/" + machine + "/clone"
+	}
+	refusedWith := func(path, code string) {
+		t.Helper()
+		status, body := r.do(http.MethodPost, path, nil)
+		var got protocol.ErrorBody
+		if status != http.StatusConflict || json.Unmarshal([]byte(body), &got) != nil || got.Error.Code != code {
+			t.Fatalf("POST %s = %d %s, want 409 %s", path, status, body, code)
+		}
+	}
+	if status, body := r.do(http.MethodPost, clonePath("one", "alpha"), nil); status != http.StatusAccepted {
+		t.Fatalf("first clone = %d %s", status, body)
+	}
+	// The same repository on the same machine: refused while the first has not finished.
+	refusedWith(clonePath("one", "alpha"), protocol.CodeCloneInProgress)
+	if status, body := r.do(http.MethodPost, clonePath("two", "alpha"), nil); status != http.StatusAccepted {
+		t.Fatalf("second clone = %d %s", status, body)
+	}
+	// The machine's third: refused, though it is a different repository.
+	refusedWith(clonePath("three", "alpha"), protocol.CodeCloneInProgress)
+	// The limit is per machine: another machine takes the same clone.
+	if status, body := r.do(http.MethodPost, clonePath("three", "beta"), nil); status != http.StatusAccepted {
+		t.Fatalf("clone on another machine = %d %s", status, body)
+	}
+
+	// A machine whose report names no home has no path: 400 invalid, and no clone is recorded.
+	gamma := r.machine("gamma", protocol.FeatureCheckouts)
+	gamma.beatWithoutHome()
+	status, body := r.do(http.MethodPost, clonePath("one", "gamma"), nil)
+	var got protocol.ErrorBody
+	if status != http.StatusBadRequest || json.Unmarshal([]byte(body), &got) != nil || got.Error.Code != protocol.CodeInvalid {
+		t.Fatalf("clone on a machine without a home = %d %s, want 400 %s", status, body, protocol.CodeInvalid)
 	}
 }
