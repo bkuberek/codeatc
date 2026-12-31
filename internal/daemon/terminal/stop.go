@@ -32,6 +32,9 @@ type stopResult struct {
 	// session is the ID of the lane's tmux session, which the stop closes once it has reported the end. It is empty
 	// when the lane has no session any more.
 	session string
+	// launchID is the launch the stop ended, as the lane's entry named it under the lane's cleanup lock: the stop
+	// closes that launch's entry and no other. It is empty when the lane has no entry.
+	launchID string
 }
 
 // stop applies one stop item (terminal.md, "Stop"). A managed session ends its process and then its tmux session
@@ -71,8 +74,16 @@ func (h *Handler) stop(item protocol.StopItem) {
 				h.cfg.Logger.Warn("the tmux session of a stopped lane could not be closed", "lane", item.LaneID, "error", err)
 			}
 		}
-		if e, ok := h.ledger.get(item.LaneID); ok {
+		if h.stopClosing != nil {
+			h.stopClosing(item.LaneID, "close")
+		}
+		// Only the stopped launch's entry is closed: once the event is out, the console may relaunch the lane, and
+		// the relaunch's live entry is never closed by this stop (terminal.md, "Launch flow").
+		if e, ok := h.ledger.get(item.LaneID); ok && result.launchID != "" && e.LaunchID == result.launchID {
 			h.closeEntry(ctx, e)
+		}
+		if h.stopClosing != nil {
+			h.stopClosing(item.LaneID, "closed")
 		}
 	}
 }
@@ -145,6 +156,7 @@ func (h *Handler) stopManaged(ctx context.Context, item protocol.StopItem) (stop
 		return result, nil
 	}
 	if e, ok := h.ledger.get(item.LaneID); ok {
+		result.launchID = e.LaunchID
 		// A pane that was dead or gone before any signal still leaves its children; the mark holds the upkeep back
 		// until their cleanup succeeds.
 		if err := h.setCleanupPending(e.LaneID, e.LaunchID, true); err != nil {
