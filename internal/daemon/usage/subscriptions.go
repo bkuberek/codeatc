@@ -36,7 +36,7 @@ type subscriptionDetector struct {
 	refresh        bool // the next Claude lookup runs whatever its age (set by WakeSubscriptions)
 
 	started       time.Time          // when the collector was made: windows are held at most detectionWait after it
-	held          []daemon.EventSpec // usage.window events waiting for their provider's first detection
+	held          []daemon.EventSpec // usage.window and usage.session events waiting for their provider's first detection
 	codexAnswered time.Time          // the last Codex read that answered; zero when none has
 	codexWoken    bool               // a provider sign-in woke detection and no Codex read has run since
 	stopping      bool               // Run is stopping: windows are journaled at once, and the held ones go out
@@ -47,12 +47,12 @@ type subscriptionDetector struct {
 }
 
 const (
-	// detectionWait bounds how long after atcd starts a window reading waits for its provider's first detection
-	// pass, so that it carries the login's key (metrics.md, "Subscription detection and assignment"). After it,
-	// readings are journaled at once, with whatever detection knows.
+	// detectionWait bounds how long after atcd starts a window reading or a session's counters wait for their
+	// provider's first detection pass, so that they carry the login's key (metrics.md, "Subscription detection and
+	// assignment"). After it, they are journaled at once, with whatever detection knows.
 	detectionWait = 5 * time.Minute
 
-	// maxHeldWindows bounds the readings waiting for detection; past it, a reading is journaled at once.
+	// maxHeldWindows bounds the readings and counters waiting for detection; past it, one is journaled at once.
 	maxHeldWindows = 256
 
 	// codexKeepFor is how long a failed Codex read keeps the last answer's detection.
@@ -66,7 +66,7 @@ func newSubscriptionDetector(now time.Time) *subscriptionDetector {
 	}
 }
 
-// pending says whether a window reading of provider waits for detection at now: atcd started less than
+// pending says whether a usage event of provider waits for detection at now: atcd started less than
 // detectionWait ago and has no secret yet, or no detection pass has reported the provider since the secret came.
 // The caller holds d.mu.
 func (d *subscriptionDetector) pending(provider string, now time.Time) bool {
@@ -96,17 +96,49 @@ func usageWindow(event daemon.EventSpec) (protocol.UsageWindow, bool) {
 	return protocol.UsageWindow{}, false
 }
 
-// HoldUsage keeps a usage.window event out of the journal while its provider's detection is pending, and reports
-// whether it did. releaseWindows journals it once detection has run, or detectionWait after atcd started.
+// usageSession returns the counters a usage.session event carries, whether as the typed payload or, from session
+// discovery, already encoded. Its provider is "" when the event names none.
+func usageSession(event daemon.EventSpec) (protocol.UsageSession, bool) {
+	if event.Type != protocol.EventUsageSession {
+		return protocol.UsageSession{}, false
+	}
+	switch data := event.Data.(type) {
+	case protocol.UsageSession:
+		return data, true
+	case json.RawMessage:
+		var s protocol.UsageSession
+		if json.Unmarshal(data, &s) != nil {
+			return protocol.UsageSession{}, false
+		}
+		return s, true
+	}
+	return protocol.UsageSession{}, false
+}
+
+// usageKey returns the provider and the subscription key of a usage.window or usage.session event, and whether it is
+// one with a provider.
+func usageKey(event daemon.EventSpec) (provider, key string, ok bool) {
+	if w, ok := usageWindow(event); ok {
+		return w.Provider, w.SubscriptionKey, true
+	}
+	if s, ok := usageSession(event); ok && s.Provider != "" {
+		return s.Provider, s.SubscriptionKey, true
+	}
+	return "", "", false
+}
+
+// HoldUsage keeps a usage.window or usage.session event out of the journal while its provider's detection is
+// pending, and reports whether it did. releaseWindows journals it once detection has run, or detectionWait after
+// atcd started.
 func (c *Collector) HoldUsage(event daemon.EventSpec) bool {
-	w, ok := usageWindow(event)
-	if !ok || w.SubscriptionKey != "" {
+	provider, key, ok := usageKey(event)
+	if !ok || key != "" {
 		return false
 	}
 	d := c.subscriptions
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.stopping || len(d.held) >= maxHeldWindows || !d.pending(w.Provider, c.now()) {
+	if d.stopping || len(d.held) >= maxHeldWindows || !d.pending(provider, c.now()) {
 		return false
 	}
 	d.held = append(d.held, event)
@@ -135,8 +167,8 @@ func (c *Collector) release(ctx context.Context, stop bool) {
 	}
 	var ready, wait []daemon.EventSpec
 	for _, event := range d.held {
-		w, _ := usageWindow(event)
-		if !stop && d.pending(w.Provider, now) {
+		provider, _, _ := usageKey(event)
+		if !stop && d.pending(provider, now) {
 			wait = append(wait, event)
 		} else {
 			ready = append(ready, event)
@@ -146,7 +178,7 @@ func (c *Collector) release(ctx context.Context, stop bool) {
 	d.mu.Unlock()
 	for _, event := range ready {
 		if _, err := (*h).Emit(ctx, event); err != nil {
-			c.log().Error("a held window reading was not journaled", "error", err)
+			c.log().Error("a held usage event was not journaled", "error", err)
 		}
 	}
 }
@@ -543,13 +575,19 @@ func runClaudeAuthStatus(ctx context.Context, command string, env []string) ([]b
 var errNoClaude = errors.New("claude was not found")
 
 // TagUsage adds the cached digest before journaling; a replay retains its original attribution.
-// A window reading from session discovery arrives encoded, and is decoded here so it is tagged like the others.
+// A window reading or a session's counters from session discovery arrive encoded, and are decoded here so they are
+// tagged like the others; counters that name no provider (from an older engine) are left as they are.
 func (c *Collector) TagUsage(event daemon.EventSpec) daemon.EventSpec {
 	if w, ok := usageWindow(event); ok {
 		event.Data = w
+	} else if s, ok := usageSession(event); ok && s.Provider != "" {
+		event.Data = s
 	}
 	switch p := event.Data.(type) {
 	case protocol.UsageSession:
+		if p.Provider == "" {
+			break
+		}
 		sub := c.subscription(p.Provider)
 		p.SubscriptionKey, p.PlanType = sub.SubscriptionKey, sub.PlanType
 		event.Data = p
