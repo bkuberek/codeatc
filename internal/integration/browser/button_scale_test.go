@@ -71,13 +71,15 @@ func TestButtonScale(t *testing.T) {
 	w := newWorld(t)
 	w.seedRadar()
 	cookie := w.signIn()
-	pages := []struct{ name, hash, ready, open string }{
-		{"sessions", "#/", `document.querySelector('.page-head .btn')`, `document.querySelector('[data-view=list]') && (document.querySelector('[data-view=list]').getAttribute('aria-pressed') === 'true' || __browserClick(document.querySelector('[data-view=list]'))), ''`},
-		{"radar", "#/", `document.querySelector('.radar-scope [role=option]') && document.fonts.status === 'loaded'`, `__browserClick(document.querySelector('[data-view=radar]')), ''`},
-		{"machines", "#/machines", `document.querySelector('.page-head .btn')`, ``},
-		{"inbox", "#/inbox", `document.querySelector('.view .btn, .view .chip')`, ``},
-		{"settings", "#/settings", `document.querySelector('.view .btn, .view .switch')`, ``},
-		{"launch", "#/", `document.querySelector('dialog[open] .btn')`, `__browserClick([...document.querySelectorAll('.page-head .btn, .fab')].find((b) => /Launch/.test(b.textContent) && b.getClientRects().length)), ''`},
+	// Each page's ready condition is polled, and does what opens the page (a view toggle, the Launch dialog) only while the
+	// page is not yet in that state, so that a press that a redraw takes away is pressed again on the next poll.
+	pages := []struct{ name, hash, ready string }{
+		{"sessions", "#/", `(() => { const b = document.querySelector('[data-view=list]'); if (!b) return false; if (b.getAttribute('aria-pressed') !== 'true') { __browserClick(b); return false; } return !!document.querySelector('.page-head .btn'); })()`},
+		{"radar", "#/", `(() => { const b = document.querySelector('[data-view=radar]'); if (!b) return false; if (b.getAttribute('aria-pressed') !== 'true') { __browserClick(b); return false; } return !!document.querySelector('.radar-scope [role=option]') && document.fonts.status === 'loaded'; })()`},
+		{"machines", "#/machines", `document.querySelector('.page-head .btn')`},
+		{"inbox", "#/inbox", `document.querySelector('.view .btn, .view .chip')`},
+		{"settings", "#/settings", `document.querySelector('.view .btn, .view .switch')`},
+		{"launch", "#/", `(() => { if (document.querySelector('dialog[open] .btn')) return true; const b = [...document.querySelectorAll('.page-head .btn')].find((x) => /Launch/.test(x.textContent) && x.getClientRects().length); if (b) __browserClick(b); return false; })()`},
 	}
 	for _, size := range []struct {
 		name          string
@@ -96,10 +98,6 @@ func TestButtonScale(t *testing.T) {
 					p.prefix = fmt.Sprintf("buttons-%s-%s", size.name, scheme)
 					p.navigate(w.base + "/" + page.hash)
 					p.waitFor(fmt.Sprintf(`innerWidth === %d && document.querySelector('.page-head, .view')`, size.width))
-					if page.open != "" {
-						p.waitFor(`document.querySelector('.page-head .btn') || document.querySelector('[data-view]')`)
-						p.read(page.open)
-					}
 					p.waitFor(page.ready)
 					p.read(`scrollTo(0, 0), ''`)
 					p.shoot(page.name)
