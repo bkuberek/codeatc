@@ -33,3 +33,12 @@ Each view now keeps a `gone` flag, which its stop sets. Every read's callback re
 
 - No browser test was added or changed. The leaks depend on the order of a read and a navigation, which node tests control exactly, and nothing visible changed. The browser stress gate does not apply.
 - The finding names a third caller of `observeAttention` in `work.js`, but `work.js` on `origin/main` does not call it. The callers are `requests.js` and `control.js`, and the fix covers every caller.
+
+## Review fix
+
+A review found the same leak on the machine page, and a weak spot in the new tests.
+
+- **The machine page** (`machines.js`). Its first read's callback built the Health panel (an interval and a listener) and the Stats panel (an interval, a live watch, a visibility listener and an observer) with no check that the owner had left, and the page's stop only stops panels that exist. Leaving `#/machines/{id}` before its reads answered left both panels running for as long as the tab stayed open. `machineView` now keeps a `gone` flag, which its stop sets; the success and the error callback of its read return when it is set. The spec's "Leaving a page" paragraph lists the machine page.
+- **Other views.** Every other view in `web/app` was checked for a panel or watch built in a first-read callback. The work page and the project settings page already keep a `gone` flag. The list and detail pages of broadcasts, threads, schedules, settings, switches and usage build no live panel from a read: their only watch starts with the page and their stop releases it. The Accounts and Checkouts panels of the machine page start timers only on an action of the owner, and the machine page no longer builds them after leaving.
+- **Tests** (`leave.test.js`). A machine page left before its read builds no Health, Stats, Accounts or Checkouts panel and draws nothing; it failed before the fix (`origin` code built them). A control test checks that a page read before it is left builds the panels once and stops both. The negative tests no longer drain a fixed count of turns: `landing()` makes a read that records when the view's chain took its answer, and `settle(read)` waits for that condition before the assertion, failing if the view never took the answer.
+- `node --test web/app/*.test.js` passes.

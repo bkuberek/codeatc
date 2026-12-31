@@ -69,7 +69,25 @@ function page() {
   document.body.appendChild(host);
   return { document, ctx, run, live, host };
 }
-const settle = async () => { for (let i = 0; i < 8; i++) await new Promise((r) => setImmediate(r)); };
+// landing makes a read the test answers by hand. The answer is delivered to the view's own callback in a later job, so
+// delivered() says the view's chain took it, and settle waits on that condition, not on a count of turns.
+function landing(name) {
+  let resolve;
+  const answer = new Promise((r) => { resolve = r; });
+  const state = { name, delivered: false };
+  const read = { then(ok, bad) { return answer.then((v) => { state.delivered = true; return ok ? ok(v) : v; }, bad); } };
+  return { state, read, land: (v) => resolve(v) };
+}
+// settle waits until every given read's answer reached the view, then lets the jobs that follow it run: the stubs
+// resolve at once, so the rest of the chain is promise jobs, which one turn of the event loop runs to the end.
+const settle = async (...reads) => {
+  const until = Date.now() + 5000;
+  while (!reads.every((r) => r.state.delivered)) {
+    if (Date.now() > until) assert.fail('the stubbed read ' + reads.find((r) => !r.state.delivered).state.name + ' was never taken by the view');
+    await new Promise((r) => setImmediate(r));
+  }
+  await new Promise((r) => setImmediate(r));
+};
 
 // --- the pane view ---
 
@@ -83,29 +101,29 @@ function paneView() {
   }
   FakeEventSource.CLOSED = 2;
   p.ctx.EventSource = FakeEventSource;
-  let land;
+  const read = landing('sessionDetail');
   p.ctx.LabAPI = {
-    sessionDetail: () => new Promise((r) => { land = r; }),
+    sessionDetail: () => read.read,
     paneURL: (lane) => '/v1/sessions/' + lane + '/pane',
   };
   p.run('pane.js');
   const stop = p.ctx.LabPane.paneView(p.host, { lane: 'LANE-A' });
-  const detail = () => land({ session: { lane_id: 'LANE-A', handle: 'alpha-1', name: 'w', machine_name: 'alpha', kind: 'managed', state: 'working' } });
-  return { stop, detail, open: () => streams.filter((s) => !s.closed) };
+  const detail = () => read.land({ session: { lane_id: 'LANE-A', handle: 'alpha-1', name: 'w', machine_name: 'alpha', kind: 'managed', state: 'working' } });
+  return { stop, detail, read, open: () => streams.filter((s) => !s.closed) };
 }
 
 test('leaving the pane view before the session is read opens no pane stream', async () => {
   const v = paneView();
   v.stop(); // the owner leaves while GET /v1/sessions/{lane} is still out
   v.detail();
-  await settle();
+  await settle(v.read);
   assert.strictEqual(v.open().length, 0, v.open().length + ' pane stream(s) open after the view was left: ' + v.open().map((s) => s.url).join(', '));
 });
 
 test('leaving the pane view after the session is read closes its pane stream', async () => {
   const v = paneView();
   v.detail();
-  await settle();
+  await settle(v.read);
   assert.strictEqual(v.open().length, 1, 'the pane stream opens once the session is read');
   v.stop();
   assert.strictEqual(v.open().length, 0);
@@ -116,10 +134,10 @@ test('leaving the pane view after the session is read closes its pane stream', a
 function sessionView() {
   const p = page();
   p.run('selection.js');
-  let land;
+  const read = landing('sessionDetail');
   p.ctx.LabAPI = {
     machines: () => Promise.resolve({ machines: [] }), projects: () => Promise.resolve({ projects: [] }),
-    sessionDetail: () => new Promise((r) => { land = r; }),
+    sessionDetail: () => read.read,
     eventsFor: () => Promise.resolve([]),
     threads: () => Promise.resolve({ threads: [] }),
   };
@@ -128,8 +146,8 @@ function sessionView() {
   p.ctx.LabPlace = require(path.join(__dirname, 'place.js'));
   for (const f of ['messages.js', 'sessions.js']) p.run(f);
   const stop = p.ctx.LabSessions.sessionView(p.host, { lane: 'L1' });
-  const detail = () => land({ session: { lane_id: 'L1', state: 'idle', machine_id: 'M1', machine_name: 'alpha', provider: 'claude', kind: 'managed', role: 'driven' }, generations: [] });
-  return { stop, detail, live: p.live, host: p.host };
+  const detail = () => read.land({ session: { lane_id: 'L1', state: 'idle', machine_id: 'M1', machine_name: 'alpha', provider: 'claude', kind: 'managed', role: 'driven' }, generations: [] });
+  return { stop, detail, read, live: p.live, host: p.host };
 }
 
 test('leaving a session page before its first read starts no Messages panel watch', async () => {
@@ -137,7 +155,7 @@ test('leaving a session page before its first read starts no Messages panel watc
   await settle();
   v.stop(); // the owner navigates away (app.js render calls the view's stop)
   v.detail();
-  await settle();
+  await settle(v.read);
   assert.strictEqual(v.live.started - v.live.stopped, 0, 'live watches left running: started ' + v.live.started + ', stopped ' + v.live.stopped);
   assert.strictEqual(v.host.all((e) => e.tagName === 'H1').length, 0, 'the page drew after it was left');
 });
@@ -146,7 +164,7 @@ test('leaving a session page after its first read stops its watches', async () =
   const v = sessionView();
   await settle();
   v.detail();
-  await settle();
+  await settle(v.read);
   assert.ok(v.live.started >= 2, 'the page and its Messages panel watch once read: ' + v.live.started);
   v.stop();
   assert.strictEqual(v.live.started - v.live.stopped, 0);
@@ -157,10 +175,10 @@ test('leaving a session page after its first read stops its watches', async () =
 function projectView() {
   const p = page();
   const made = { stats: 0, browse: 0, messagesStopped: 0 };
-  let land;
+  const read = landing('project');
   p.ctx.localStorage = { getItem: () => 'files', setItem() {} }; // the Files tab is remembered
   p.ctx.LabAPI = {
-    project: () => new Promise((r) => { land = r; }),
+    project: () => read.read,
     sessions: () => Promise.resolve({ sessions: [] }),
     approvals: () => Promise.resolve({ approvals: [] }),
     eventsFor: () => Promise.resolve([]),
@@ -179,15 +197,15 @@ function projectView() {
   p.ctx.LabBrowse = { panel: () => { made.browse++; return { node: node(), update() {}, open() {}, show() {}, hide() {}, stop() {} }; } };
   p.run('projects.js');
   const stop = p.ctx.LabProjects.projectView(p.host, { id: 'P1', query: {} });
-  const detail = () => land({ project: { id: 'P1', slug: 'example', name: 'Example', autonomy: 'supervised', max_workers: 1, subscription_ceiling_pct: 80, tracker_kind: 'none', memory_kind: 'none' } });
-  return { stop, detail, made, live: p.live, host: p.host };
+  const detail = () => read.land({ project: { id: 'P1', slug: 'example', name: 'Example', autonomy: 'supervised', max_workers: 1, subscription_ceiling_pct: 80, tracker_kind: 'none', memory_kind: 'none' } });
+  return { stop, detail, read, made, live: p.live, host: p.host };
 }
 
 test('leaving a project page before its first read builds no Stats or Files panel', async () => {
   const v = projectView();
   v.stop();
   v.detail();
-  await settle();
+  await settle(v.read);
   assert.deepStrictEqual({ stats: v.made.stats, browse: v.made.browse }, { stats: 0, browse: 0 }, 'panels built after the page was left');
   assert.strictEqual(v.live.started - v.live.stopped, 0);
 });
@@ -195,8 +213,54 @@ test('leaving a project page before its first read builds no Stats or Files pane
 test('a project page read before it is left builds its Stats and Files panels once', async () => {
   const v = projectView();
   v.detail();
-  await settle();
+  await settle(v.read);
   assert.deepStrictEqual({ stats: v.made.stats, browse: v.made.browse }, { stats: 1, browse: 1 });
   v.stop();
+  assert.strictEqual(v.live.started - v.live.stopped, 0);
+});
+
+// --- the machine page ---
+
+function machineView() {
+  const p = page();
+  const made = { health: 0, stats: 0, accounts: 0, checkouts: 0, stopped: 0 };
+  const read = landing('machine');
+  const node = () => p.document.createElement('div');
+  p.ctx.LabAPI = {
+    machine: () => read.read,
+    sessions: () => Promise.resolve({ sessions: [] }),
+    terminals: () => Promise.resolve({ terminals: [] }),
+    consoleInfo: () => Promise.resolve({ version: '1.0.0' }),
+    launchQueue: () => Promise.resolve({ entries: [] }),
+  };
+  p.ctx.LabSessions = { context: () => Promise.resolve({ machines: [], projects: [], projectsById: {} }) };
+  p.ctx.LabHealth = { machinePanel: () => { made.health++; return { node: node(), update() {}, stop() { made.stopped++; } }; } };
+  p.ctx.LabStats = { machinePanel: () => { made.stats++; return { node: node(), update() {}, stop() { made.stopped++; } }; } };
+  p.ctx.LabAccounts = { panel: () => { made.accounts++; return { node: node(), update() {}, stop() { made.stopped++; } }; } };
+  p.ctx.LabCheckouts = { machinePanel: () => { made.checkouts++; return { node: node(), update() {} }; } };
+  p.ctx.LabLaunch = { queuePanel: () => null };
+  p.run('machines.js');
+  const stop = p.ctx.LabMachines.machineView(p.host, { id: 'M1' });
+  const detail = () => read.land({ machine: { id: 'M1', name: 'alpha', status: 'reachable', allow_workers: true, effective_worker_cap: 2, capacity_available: true, created_at: '2026-01-01T00:00:00Z' } });
+  return { stop, detail, read, made, live: p.live, host: p.host };
+}
+
+test('leaving a machine page before its first read builds no Health or Stats panel', async () => {
+  const v = machineView();
+  v.stop(); // the owner leaves while GET /v1/machines/{id} is still out
+  v.detail();
+  await settle(v.read);
+  assert.deepStrictEqual(v.made, { health: 0, stats: 0, accounts: 0, checkouts: 0, stopped: 0 }, 'panels built after the page was left');
+  assert.strictEqual(v.live.started - v.live.stopped, 0, 'live watches left running');
+  assert.strictEqual(v.host.all((e) => e.tagName === 'H1' && e.textContent === 'alpha').length, 0, 'the page drew after it was left');
+});
+
+test('a machine page read before it is left builds its panels once and stops them', async () => {
+  const v = machineView();
+  v.detail();
+  await settle(v.read);
+  assert.deepStrictEqual({ health: v.made.health, stats: v.made.stats }, { health: 1, stats: 1 });
+  v.stop();
+  assert.strictEqual(v.made.stopped, 2, 'the Health and Stats panels stop with the page');
   assert.strictEqual(v.live.started - v.live.stopped, 0);
 });
