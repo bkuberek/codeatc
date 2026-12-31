@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // Limits of one read (work.md, "The file reader").
@@ -145,8 +146,9 @@ func (r *Reader) check(p string, limit int64) (Entry, string) {
 	return Entry{Rel: rel, Real: resolved, Size: info.Size(), ModTime: info.ModTime(), limit: limit}, ""
 }
 
+// hasGit says whether a relative path has a .git element, in any case: on macOS .GIT is the same directory.
 func hasGit(rel string) bool {
-	return slices.Contains(strings.Split(rel, "/"), ".git")
+	return slices.ContainsFunc(strings.Split(rel, "/"), protocol.IsGitName)
 }
 
 // Read reads one entry, without following a link at the last step and only when the open file is the one checked,

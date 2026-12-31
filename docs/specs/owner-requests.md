@@ -129,7 +129,7 @@ The second line is `Answered by the owner.` or `Answered by coordinator:<slug>.`
 
 1. Resolve symbolic links (`filepath.EvalSymlinks`) and check the given path and the real path against the refusals; a missing file is `400 invalid`.
 2. `lstat` the real path: a regular file only (`400 invalid` for a directory, a device, a socket or a FIFO), at most 10 MiB (`413 too_large`).
-3. Open the real path with `O_NOFOLLOW`, `fstat` the open file, and require the device and inode of step 2, so a file swapped between the check and the open is refused (`400 invalid`, "the file changed while it was read").
+3. Open the real path one directory at a time from the root, each with `O_NOFOLLOW` relative to the one before, `fstat` the open file, and require the device and inode of step 2, so a file or a directory above it swapped between the check and the open is refused (`400 invalid`, "the file changed while it was read"). Each directory on the way is compared by device and inode with the refused places, so another spelling of one (another case on macOS, or the `/System/Volumes/Data` firmlink) is `403 forbidden` too.
 4. Read at most 10 MiB and one byte, sniff the type, and compute the SHA-256. A type off the list is `400 invalid`.
 
 When every file passed, and their total is at most 25 MiB (`413 too_large`), `atcd` uploads them in one call as the asker ([worker-protocol.md](./worker-protocol.md#attachments)) and forwards the ask with the IDs the console gave. A refusal names the path and the reason and sends nothing. `atcd` keeps no copy.
