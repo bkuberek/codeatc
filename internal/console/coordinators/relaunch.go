@@ -186,7 +186,7 @@ func (m *Module) requestRelaunchApproval(ctx context.Context, p store.Project, h
 	}
 	var a store.Approval
 	var created bool
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		a, created, err = tx.CreateApproval(ctx, store.NewApproval{
 			ID: m.st.NewID(), ProjectID: p.ID, RequestedByLaneID: lane.LaneID, LaunchID: in.LaunchID, Request: raw,
 			Provider: target.Provider, MachineID: host.ID, IssueRef: deref(target.IssueRef),

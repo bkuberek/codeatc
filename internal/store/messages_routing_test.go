@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"slices"
 	"testing"
 	"time"
@@ -159,9 +160,9 @@ func TestSaturatedProjectsAndTheMachinesToTell(t *testing.T) {
 	remote := f.started(t, other.ID, p.ID, 21)
 	loner := f.started(t, other.ID, "", 22)
 
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
 		for seq := range int64(3) {
-			if _, _, err := tx.CreateMessage(f.ctx, store.NewMessage{
+			if _, _, err := tx.CreateMessage(ctx, store.NewMessage{
 				Address: "lane:" + f.worker.LaneID, ToLaneID: f.worker.LaneID, FromKind: store.FromOwner, FromID: owner, SenderSeq: seq + 1,
 				Kind: store.MsgNotice, Body: "x",
 			}); err != nil {
@@ -272,9 +273,9 @@ func TestDesiredMessagesWaitPastTheProjectLimitUntilTheHourHasRoom(t *testing.T)
 	busy := f.started(t, other.ID, p.ID, 21)
 
 	var first store.Message
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
 		for seq := range int64(store.ProjectMessageLimit) {
-			m, _, err := tx.CreateMessage(f.ctx, store.NewMessage{
+			m, _, err := tx.CreateMessage(ctx, store.NewMessage{
 				Address: "lane:" + busy.LaneID, ToLaneID: busy.LaneID, FromKind: store.FromOwner, FromID: owner, SenderSeq: seq + 1,
 				Kind: store.MsgNotice, Body: "x",
 			})

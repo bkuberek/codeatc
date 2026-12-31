@@ -128,7 +128,7 @@ type CreatedRequest struct {
 // ErrInvalid. A file that is no unclaimed upload of the asker is ErrInvalid, and nothing is stored.
 func (q *Queries) CreateRequest(ctx context.Context, n NewRequest) (CreatedRequest, error) {
 	var out CreatedRequest
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		state := RequestAtOwner
 		if n.CoordinatorLaneID != "" {
@@ -341,7 +341,7 @@ type RequestAnswer struct {
 // owner that a coordinator answers ErrRequestEscalated; both return the request as it is.
 func (q *Queries) AnswerRequest(ctx context.Context, id string, a RequestAnswer) (Request, error) {
 	var out Request
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := q.lockRequest(ctx, id)
 		if err != nil {
 			return err
@@ -442,7 +442,7 @@ ORDER BY created_at, id`, r.ID)
 // and request.escalated. A closed request is ErrRequestClosed and one at the owner ErrRequestEscalated.
 func (q *Queries) EscalateRequest(ctx context.Context, id, coordinatorLaneID, note string) (Request, error) {
 	var out Request
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := q.lockRequest(ctx, id)
 		if err != nil {
 			return err
@@ -642,7 +642,7 @@ type canceledRow struct {
 // ErrRequestClosed.
 func (q *Queries) CancelRequest(ctx context.Context, id string) (Request, error) {
 	var out Request
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := q.lockRequest(ctx, id)
 		if err != nil {
 			return err
@@ -689,7 +689,7 @@ func (q *Queries) canceled(ctx context.Context, r Request, from string, actor Ac
 // while it waited on it, the messages settled, and request.expired. A request that is closed, or not yet due,
 // changes nothing; expired says whether it moved.
 func (q *Queries) ExpireRequest(ctx context.Context, id string) (r Request, expired bool, err error) {
-	err = q.atomic(ctx, func(q *Queries) error {
+	err = q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		before, err := q.lockRequest(ctx, id)
 		if err != nil {

@@ -105,7 +105,7 @@ func marshalData(v any) ([]byte, error) {
 // AppendEvent appends a console-written event and returns it with its rev.
 func (q *Queries) AppendEvent(ctx context.Context, e NewEvent) (Event, error) {
 	var out Event
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var err error
 		out, _, err = q.insertEvent(ctx, e)
 		return err
@@ -123,7 +123,7 @@ func (q *Queries) AppendUploadedEvent(ctx context.Context, e NewEvent) (ev Event
 	if e.ID == "" {
 		return Event{}, false, invalid("uploaded event needs an ID")
 	}
-	err = q.atomic(ctx, func(q *Queries) error {
+	err = q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var err error
 		ev, inserted, err = q.insertEvent(ctx, e)
 		return err

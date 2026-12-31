@@ -1,6 +1,7 @@
 package messaging_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -17,8 +18,8 @@ import (
 func (r *rig) notice(lane, about, body string, kinds ...string) store.Message {
 	r.t.Helper()
 	var msg store.Message
-	err := r.st.InTx(r.ctx(), func(tx *store.Tx) error {
-		seq, err := tx.NextSenderSeq(r.ctx(), store.FromSystem, store.SystemActor.ID)
+	err := r.st.InTx(r.ctx(), func(ctx context.Context, tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
 		}
@@ -30,7 +31,7 @@ func (r *rig) notice(lane, about, body string, kinds ...string) store.Message {
 		if lane != "" {
 			m.Address, m.ToLaneID = protocol.AddressLane+lane, lane
 		}
-		msg, _, err = tx.CreateMessage(r.ctx(), m)
+		msg, _, err = tx.CreateMessage(ctx, m)
 		return err
 	})
 	if err != nil {

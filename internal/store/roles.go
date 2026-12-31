@@ -230,7 +230,7 @@ func (q *Queries) CreateRole(ctx context.Context, projectID string, n NewRole, b
 		return Role{}, err
 	}
 	var out Role
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		p, err := q.lockProject(ctx, projectID)
 		if err != nil {
 			return err
@@ -306,7 +306,7 @@ func (q *Queries) UpdateRole(ctx context.Context, id string, u RoleUpdate, by st
 		return Role{}, protocol.Invalid("a role's home changes as its kind and its ID together")
 	}
 	var out Role
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.lockRole(ctx, id)
 		if err != nil {
 			return err
@@ -417,7 +417,7 @@ func (q *Queries) UpdateRole(ctx context.Context, id string, u RoleUpdate, by st
 // DeleteRole removes a role and writes role.deleted; a folder it manages loses its manager (the foreign key). A role
 // with a live session is role_in_use. Ended sessions keep its slug, as history.
 func (q *Queries) DeleteRole(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := q.lockRole(ctx, id)
 		if err != nil {
 			return err
@@ -439,7 +439,7 @@ func (q *Queries) DeleteRole(ctx context.Context, id, by string) error {
 // an empty lane clears them. Naming what the role names already writes nothing.
 func (q *Queries) SetRoleLane(ctx context.Context, roleID, laneID string, adopted bool, by Actor) error {
 	adopted = adopted && laneID != ""
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.lockRole(ctx, roleID)
 		if err != nil {
 			return err
