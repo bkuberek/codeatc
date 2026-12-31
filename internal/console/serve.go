@@ -207,36 +207,13 @@ func (c *Console) guard(ctx context.Context, job func(context.Context) error) (e
 
 // retention runs the retention job every night at 03:30 in the console's time zone (data-model.md, "Retention").
 // It takes the zone from the settings each time it schedules a run, and a change of the zone wakes it, so the next
-// run moves at once.
+// run moves at once. A run that fails is tried again after retentionRetry, until one succeeds; only then does it
+// wait for the next 03:30.
 func (c *Console) retention(ctx context.Context) {
+	retry := false
 	for {
-		s, err := c.st.GetSettings(ctx)
-		if err != nil {
-			c.log.Error("retention is not scheduled: trying again later", "error", err, "wait", retentionRetry.String())
-			select {
-			case <-ctx.Done():
-				return
-			case <-c.opts.after(retentionRetry):
-			}
-			continue
-		}
-		next, err := store.NextRetentionRun(c.now(), s.TimeZone)
-		if err != nil {
-			// No zone is settled, which only a console built without Serve can be in: wait for one.
-			select {
-			case <-ctx.Done():
-				return
-			case <-c.zoneChanged:
-			}
-			continue
-		}
-		wait := next.Sub(c.now())
-		select {
-		case <-ctx.Done():
+		if !retry && !c.waitForRetentionRun(ctx) {
 			return
-		case <-c.zoneChanged:
-			continue
-		case <-c.opts.after(wait):
 		}
 		report, err := c.RunRetention(ctx)
 		if err != nil {
@@ -246,8 +223,45 @@ func (c *Console) retention(ctx context.Context) {
 				return
 			case <-c.opts.after(retentionRetry):
 			}
+			retry = true
 			continue
 		}
+		retry = false
 		c.log.Info("retention ran", "approvals_expired", report.ApprovalsExpired, "daily_rollup_rows", report.DailyRollupRows, "deleted", report.Deleted)
+	}
+}
+
+// waitForRetentionRun waits until the next 03:30 in the console's zone, and reports false when ctx ends first. A
+// change of the zone while it waits moves the run.
+func (c *Console) waitForRetentionRun(ctx context.Context) bool {
+	for {
+		s, err := c.st.GetSettings(ctx)
+		if err != nil {
+			c.log.Error("retention is not scheduled: trying again later", "error", err, "wait", retentionRetry.String())
+			select {
+			case <-ctx.Done():
+				return false
+			case <-c.opts.after(retentionRetry):
+			}
+			continue
+		}
+		next, err := store.NextRetentionRun(c.now(), s.TimeZone)
+		if err != nil {
+			// No zone is settled, which only a console built without Serve can be in: wait for one.
+			select {
+			case <-ctx.Done():
+				return false
+			case <-c.zoneChanged:
+			}
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-c.zoneChanged:
+			continue
+		case <-c.opts.after(next.Sub(c.now())):
+			return true
+		}
 	}
 }
