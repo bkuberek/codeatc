@@ -106,7 +106,7 @@ func (p Progress) Applied(s Session) ProgressRow {
 // sameSteps reports whether two optional step counts are equal.
 func sameSteps(a, b *int) bool { return (a == nil) == (b == nil) && (a == nil || *a == *b) }
 
-// ReportProgress records a session's own atc_progress. It reads the lane by key and writes only when the issue,
+// ReportProgress records a session's own atc_progress. It reads the lane by key inside its transaction, after the events lock every write transaction takes first (so overlapping calls of one lane run one after the other) and writes only when the issue,
 // the state, the note or the steps change: one UPDATE and one session.work_changed event, which counts the note's
 // bytes and never holds its text. It answers the session as it is after the call and whether it changed. An ended
 // lane is ErrConflict-free: the caller checks the state it read.
@@ -114,30 +114,32 @@ func (q *Queries) ReportProgress(ctx context.Context, laneID string, p Progress)
 	if (p.Done == nil) != (p.Total == nil) || (p.Total != nil && (*p.Total < 1 || *p.Done < 0 || *p.Done > *p.Total)) {
 		return Session{}, false, fmt.Errorf("store: report progress: steps are 0 <= done <= total with total >= 1, given together")
 	}
-	cur, err := q.GetSession(ctx, laneID)
-	if err != nil {
-		return Session{}, false, err
-	}
-	row := p.Applied(cur)
-	if row.Item == deref(cur.IssueRef) && row.State == deref(cur.WorkState) && row.Note == deref(cur.WorkNote) &&
-		sameSteps(row.Done, cur.WorkDone) && sameSteps(row.Total, cur.WorkTotal) {
-		return cur, false, nil
-	}
 	var out Session
-	err = q.atomic(ctx, func(ctx context.Context, q *Queries) error {
+	changed := false
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
+		cur, err := queryOne[Session](ctx, q.db, "SELECT "+sessionCols+" FROM sessions WHERE lane_id = $1", laneID)
+		if err != nil {
+			return err
+		}
+		row := p.Applied(cur)
+		if row.Item == deref(cur.IssueRef) && row.State == deref(cur.WorkState) && row.Note == deref(cur.WorkNote) &&
+			sameSteps(row.Done, cur.WorkDone) && sameSteps(row.Total, cur.WorkTotal) {
+			out = cur
+			return nil
+		}
 		now := q.nowMs()
-		var err error
 		out, err = queryOne[Session](ctx, q.db, `UPDATE sessions SET issue_ref = $2, work_state = $3, work_note = $4,
   work_done = $5, work_total = $6, work_at = $7, updated_at = $7 WHERE lane_id = $1 AND state <> 'ended' RETURNING `+sessionCols,
 			laneID, nullString(row.Item), nullString(row.State), nullString(row.Note), row.Done, row.Total, now)
 		if err != nil {
 			return fmt.Errorf("store: report progress: %w", err)
 		}
+		changed = true
 		return q.emit(ctx, SessionActor(laneID), "session.work_changed", Subject{SubjectSession, laneID},
 			protocol.WorkChanged{Item: row.Item, State: row.State, NoteBytes: len(row.Note), Done: row.Done, Total: row.Total})
 	})
 	if err != nil {
 		return Session{}, false, err
 	}
-	return out, true, nil
+	return out, changed, nil
 }
