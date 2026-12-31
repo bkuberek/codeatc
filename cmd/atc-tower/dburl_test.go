@@ -7,6 +7,7 @@ import (
 	"testing"
 	"testing/iotest"
 
+	"github.com/bkuberek/codeatc/internal/compat"
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/store"
 )
@@ -81,18 +82,23 @@ func TestDBCopyRefusesAnEndWithoutAURL(t *testing.T) {
 		{"an unset variable", nil, "", "env:ATC_TEST_UNSET", "--from: ATC_TEST_UNSET is unset or empty"},
 		{"no variable name", nil, "", "env:", "--from env: needs the name of a variable"},
 		{"an empty standard input", nil, "", "-", "--from -: the first line of standard input is empty"},
-		{"a blank first line", nil, "  \nsqlite:///x.db\n", "-", "the first line of standard input is empty"},
-		{"no secrets file and no HOME", nil, "", "secrets", "neither ATC_TOWER_SECRETS_FILE nor HOME is set"},
-		{"a missing default secrets file", map[string]string{"HOME": home}, "", "secrets", "--from secrets: "},
-		{"a relative secrets file", map[string]string{console.EnvSecretsFile: "secrets"}, "", "secrets", "must be an absolute path"},
-		{"a secrets file without the URL", map[string]string{console.EnvSecretsFile: withURL}, "", "secrets", "holds no ATC_TOWER_DATABASE_URL"},
-		{"a secrets file serve refuses", map[string]string{console.EnvSecretsFile: open}, "", "secrets", "must have mode 0600"},
+		{"a blank first line", nil, "  \nsqlite:///x.db\n", "-", "--from -: the first line of standard input is empty"},
+		{"a first line over 64 KiB", nil, strings.Repeat("x", maxStdinURL), "-", "--from -: the first line of standard input is longer than 65536 bytes"},
+		{"no secrets file and no HOME", nil, "", "secrets", "--from secrets: neither ATC_TOWER_SECRETS_FILE nor HOME is set"},
+		{"a missing default secrets file", map[string]string{"HOME": home}, "", "secrets",
+			"--from secrets: lstat " + console.DefaultSecretsFile(home) + ": no such file or directory"},
+		{"a relative secrets file", map[string]string{console.EnvSecretsFile: "secrets"}, "", "secrets",
+			"--from secrets: configuration error: ATC_TOWER_SECRETS_FILE must be an absolute path"},
+		{"a secrets file without the URL", map[string]string{console.EnvSecretsFile: withURL}, "", "secrets",
+			"--from secrets: " + withURL + " holds no ATC_TOWER_DATABASE_URL"},
+		{"a secrets file serve refuses", map[string]string{console.EnvSecretsFile: open}, "", "secrets",
+			"--from secrets: configuration error: ATC_TOWER_SECRETS_FILE must have mode 0600"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			// The environment holds a database URL with a password, which a secrets end never falls back on.
 			code, stdout, stderr := invokeWithStdin(t, environ(tt.env), tt.stdin, "db", "copy", "--from", tt.from, "--to", dst)
-			if code != 2 || !strings.Contains(stderr, tt.stderr) || stdout != "" {
+			if code != 2 || stderr != "atc-tower: db copy: "+tt.stderr+"\n" || stdout != "" {
 				t.Fatalf("exit %d, stdout %q, stderr %q, want exit 2 and %q", code, stdout, stderr, tt.stderr)
 			}
 			if strings.Contains(stderr, password) {
@@ -109,37 +115,87 @@ func TestDBCopyRefusesAnEndWithoutAURL(t *testing.T) {
 	}
 }
 
-// A URL with a password on the command line still works in this release, after a warning that names the flag and
-// never the URL; one without a password, or from a variable, draws no warning.
-func TestDBCopyWarnsOfAPasswordOnTheCommandLine(t *testing.T) {
-	dst := store.SQLiteURL(filepath.Join(t.TempDir(), "dst.db"))
+// A URL with a password on the command line, or any value that is neither a form nor a sqlite: or postgres(ql)://
+// URL, is refused at once: exit 2, a message that names the flag and the four forms and never the value, nothing
+// moved and nothing opened. A URL without a password, or one from a variable, is not refused.
+func TestDBCopyRefusesAPasswordOnTheCommandLine(t *testing.T) {
+	home := t.TempDir()
+	config, data := compat.ConsoleConfigDir(home), compat.ConsoleDataDir(home)
+	for _, d := range []compat.Dir{config, data} {
+		if err := os.MkdirAll(d.Old, 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	srcPath, dstPath := filepath.Join(t.TempDir(), "src.db"), filepath.Join(t.TempDir(), "dst.db")
+	src, dst := store.SQLiteURL(srcPath), store.SQLiteURL(dstPath)
 	inURL := "postgres://atc_tower:" + password + "@127.0.0.1:1/atc_tower?sslmode=disable"
+	refused := func(flag string) string {
+		return "atc-tower: db copy: " + flag + " takes secrets, env:NAME, - (the first line of standard input), or a sqlite: or " +
+			"postgres:// URL without a password, because every user of this machine can read the command line\n"
+	}
 	tests := []struct {
 		name string
 		args []string
-		warn string
+		flag string
 	}{
-		{"user information", []string{"--from", inURL, "--to", dst}, "the URL of --from may hold a password"},
-		{"a password parameter", []string{"--from", "postgres://127.0.0.1:1/x?sslmode=disable&password=" + password, "--to", dst}, "the URL of --from"},
-		{"the destination", []string{"--from", "env:ATC_TEST_SRC", "--to", inURL}, "the URL of --to may hold a password"},
-		{"a key=value connection string", []string{"--from", "host=127.0.0.1 port=1 password=" + password, "--to", dst}, "the URL of --from"},
-		{"no password", []string{"--from", "postgres://atc_tower@127.0.0.1:1/atc_tower?sslmode=disable", "--to", dst}, ""},
-		{"a variable", []string{"--from", "env:ATC_TEST_SRC", "--to", dst}, ""},
+		{"user information", []string{"--from", inURL, "--to", dst}, "--from"},
+		{"an empty password", []string{"--from", "postgres://atc_tower:@127.0.0.1:1/atc_tower", "--to", dst}, "--from"},
+		{"a password parameter", []string{"--from", "postgres://127.0.0.1:1/x?sslmode=disable&password=" + password, "--to", dst}, "--from"},
+		{"an sslpassword parameter", []string{"--from", "postgresql://127.0.0.1:1/x?sslpassword=" + password, "--to", dst}, "--from"},
+		{"the destination", []string{"--from", src, "--to", inURL}, "--to"},
+		{"the destination after standard input", []string{"--from", "-", "--to", inURL}, "--to"},
+		{"a key=value connection string", []string{"--from", "host=127.0.0.1 port=1 password=" + password, "--to", dst}, "--from"},
+		{"a mistyped secrets", []string{"--from", "secret", "--to", dst}, "--from"},
+		{"an uppercase env:", []string{"--from", "ENV:ATC_TEST_SRC", "--to", dst}, "--from"},
+		{"env without a colon", []string{"--from", src, "--to", "env"}, "--to"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Nothing listens on port 1, so every copy stops at opening a Postgres end, after the warning.
-			code, stdout, stderr := invoke(t, environ(map[string]string{"ATC_TEST_SRC": inURL}), append([]string{"db", "copy"}, tt.args...)...)
-			if code != 1 {
-				t.Fatalf("exit %d, stdout %q, stderr %q, want 1", code, stdout, stderr)
-			}
-			if tt.warn == "" && strings.Contains(stderr, "warning") || tt.warn != "" && !strings.Contains(stderr, "warning: "+tt.warn) {
-				t.Errorf("stderr %q, want the warning %q", stderr, tt.warn)
+			getenv := environ(map[string]string{"HOME": home, "ATC_TEST_SRC": inURL})
+			code, stdout, stderr := invokeWithStdin(t, getenv, src+"\n", append([]string{"db", "copy"}, tt.args...)...)
+			if code != 2 || stdout != "" || stderr != refused(tt.flag) {
+				t.Fatalf("exit %d, stdout %q, stderr %q, want exit 2 and %q", code, stdout, stderr, refused(tt.flag))
 			}
 			if strings.Contains(stdout+stderr, password) {
 				t.Errorf("db copy printed the password: %q", stderr)
 			}
+			for _, d := range []compat.Dir{config, data} {
+				if _, err := os.Lstat(d.New); !os.IsNotExist(err) {
+					t.Fatalf("%s moved (%v)", d.Old, err)
+				}
+			}
+			for _, path := range []string{srcPath, dstPath} {
+				if _, err := os.Stat(path); !os.IsNotExist(err) {
+					t.Errorf("%s was opened: %v", path, err)
+				}
+			}
 		})
+	}
+	for name, from := range map[string]string{
+		"no password": "postgres://atc_tower@127.0.0.1:1/atc_tower?sslmode=disable",
+		"a variable":  "env:ATC_TEST_SRC",
+	} {
+		t.Run(name, func(t *testing.T) {
+			// Nothing listens on port 1, so the copy stops at opening the source, after the command line is accepted.
+			code, stdout, stderr := invoke(t, environ(map[string]string{"ATC_TEST_SRC": inURL}), "db", "copy", "--from", from, "--to", dst)
+			if code != 1 || strings.Contains(stderr, "takes secrets") || strings.Contains(stdout+stderr, password) {
+				t.Fatalf("exit %d, stdout %q, stderr %q, want exit 1 at opening the source", code, stdout, stderr)
+			}
+		})
+	}
+}
+
+// --from and --to with the same value are refused before anything opens: exit 2.
+func TestDBCopyRefusesTheSameEndTwice(t *testing.T) {
+	dstPath := filepath.Join(t.TempDir(), "dst.db")
+	for _, end := range []string{"secrets", "env:ATC_TEST_SRC", store.SQLiteURL(dstPath)} {
+		code, stdout, stderr := invoke(t, environ(nil), "db", "copy", "--from", end, "--to", end)
+		if code != 2 || stdout != "" || stderr != "atc-tower: db copy: --from and --to name the same database\n" {
+			t.Errorf("%s twice: exit %d, stdout %q, stderr %q", end, code, stdout, stderr)
+		}
+	}
+	if _, err := os.Stat(dstPath); !os.IsNotExist(err) {
+		t.Errorf("the database was opened: %v", err)
 	}
 }
 

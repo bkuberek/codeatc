@@ -79,7 +79,8 @@ directory (default atc-demo in the temporary directory) that it removes when it 
 db copy copies the console's database to another backend, or to another database of the same backend, with the
 console stopped. Each end is a postgres:// URL or sqlite:///absolute/path, given as secrets (ATC_TOWER_DATABASE_URL
 in the secrets file), env:NAME (the variable NAME), - (the first line of standard input), or the URL itself when it
-holds no password: the command line is visible to every user of the machine. The destination must hold no row.
+holds no password. A URL with a password is refused, because every user of the machine can read the command line.
+--from and --to name different ends. The destination must hold no row.
 Copy notification-keys.json separately with mode 0600 to restore encrypted notification credentials.
 
 serve reads nonsecret settings from the environment and secrets directly from a private file:
@@ -246,9 +247,13 @@ func dbCommand(ctx context.Context, args []string, getenv func(string) string, s
 		fmt.Fprintln(stderr, "atc-tower: db copy: only one of --from and --to can read standard input")
 		return exitUsage
 	}
+	if *from == *to {
+		fmt.Fprintln(stderr, "atc-tower: db copy: --from and --to name the same database")
+		return exitUsage
+	}
 	ends := []*dbEnd{{flag: "--from", value: *from}, {flag: "--to", value: *to}}
 	for _, end := range ends {
-		if err := end.resolve(getenv, stdin, stderr); err != nil {
+		if err := end.resolve(getenv, stdin); err != nil {
 			fmt.Fprintf(stderr, "atc-tower: db copy: %v\n", err)
 			return exitUsage
 		}

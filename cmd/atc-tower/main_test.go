@@ -174,6 +174,8 @@ func TestNothingMovesBeforeACommandStartsItsWork(t *testing.T) {
 		{"teardown", "-h"}, {"teardown", "--bogus"}, {"teardown", "now"},
 		{"db", "-h"}, {"db", "copy", "-h"}, {"db", "copy", "--bogus"}, {"db", "copy", "--from", "sqlite:///x.db"},
 		{"db", "copy", "--from", "env:ATC_TEST_UNSET", "--to", "sqlite:///x.db"}, {"db", "copy", "--from", "-", "--to", "-"},
+		{"db", "copy", "--from", "postgres://u:" + password + "@127.0.0.1:1/x", "--to", "sqlite:///x.db"},
+		{"db", "copy", "--from", "secret", "--to", "sqlite:///x.db"}, {"db", "copy", "--from", "secrets", "--to", "secrets"},
 	} {
 		code, _, stderr := invoke(t, getenv, args...)
 		if strings.Contains(stderr, "moved ") {

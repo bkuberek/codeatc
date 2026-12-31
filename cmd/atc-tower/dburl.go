@@ -30,8 +30,9 @@ type dbEnd struct {
 }
 
 // resolve sets the URL of an end that does not read the secrets file. Its errors name the flag and, for env:NAME,
-// the variable, never a value. A URL given on the command line with a password still works, after a warning.
-func (e *dbEnd) resolve(getenv func(string) string, stdin io.Reader, stderr io.Writer) error {
+// the variable, never a value. It refuses a URL on the command line that may hold a password, and any other value
+// that is not a sqlite: or postgres(ql):// URL, such as a mistyped form.
+func (e *dbEnd) resolve(getenv func(string) string, stdin io.Reader) error {
 	switch {
 	case e.value == dbFromSecrets:
 		return nil
@@ -53,7 +54,7 @@ func (e *dbEnd) resolve(getenv func(string) string, stdin io.Reader, stderr io.W
 		return nil
 	}
 	if mayHoldPassword(e.value) {
-		fmt.Fprintf(stderr, "atc-tower: db copy: warning: the URL of %s may hold a password, which every user of this machine can read in the process list; give it as secrets, env:NAME or - instead, because the next release refuses it\n", e.flag)
+		return fmt.Errorf("%s takes secrets, env:NAME, - (the first line of standard input), or a sqlite: or postgres:// URL without a password, because every user of this machine can read the command line", e.flag)
 	}
 	e.url = e.value
 	return nil
