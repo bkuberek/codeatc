@@ -100,12 +100,16 @@ jobs:
           # The failures of one go test -json stream, with the end of their output, as lines of JSON. A test that
           # reported a failure and none of whose subtests did is one failure. The tests still running when their
           # package failed (a panic, a timeout) are one failure for the package, a hang: titled by the test the panic
-          # lists first under "running tests:" (the longest running), or "(timeout)" when it lists none of them and
-          # more than one is running, and carrying every running test with its duration from that list. A package
+          # lists first under "running tests:" (Go sorts by name), considering only valid names. Without a valid
+          # listed title, use the single valid running name or "(timeout)" (also for panics). The body carries valid
+          # running tests by duration, longest first, then unknown durations; ties sort by name. A package
           # that failed with no test failed or running (a failed build) is one failure, with test "". Lines that are
           # not JSON objects are ignored; a name in the panic's list counts only when it is a test the stream shows
           # running.
           cat >failures.jq <<'JQ'
+          def plain: test("^(Test|Fuzz|Example)[A-Za-z0-9_]{0,150}(/[!-~]{1,200})*$")
+            and (test("[`<>@\\\\|]") | not) and (length <= 400);
+          def seconds: [scan("([0-9]+(?:\\.[0-9]+)?)([hms])") | (.[0] | tonumber) * (if .[1] == "h" then 3600 elif .[1] == "m" then 60 else 1 end)] | add // -1;
           def key: [.p, .t] | tojson;
           [inputs | fromjson? | objects | select(.Package | type == "string")
             | if (.Action | IN("run", "cont", "pause", "pass", "fail", "skip")) then {a: .Action, p: .Package, t: (.Test // "" | tostring)}
@@ -123,12 +127,13 @@ jobs:
           | [$leaves[] | select(.a == "fail") | {p, t}] as $fails
           | [$leaves[] | select(.a != "fail")] as $running
           | [[$running[].p] | unique[] | . as $p
-              | [$running[] | select(.p == $p) | .t] as $names
+              | [$running[] | select(.p == $p) | .t] as $all_names
+              | [$all_names[] | select(plain)] as $names
               | listed($p) as $list
-              | (first($list[] | select(.t as $n | $names | any(. == $n or startswith($n + "/"))) | .t)
+              | (first($list[] | select(.t | plain) | select(.t as $n | $names | any(. == $n or startswith($n + "/"))) | .t)
                   // (if ($names | length) == 1 then $names[0] else "(timeout)" end)) as $title
-              | {p: $p, t: $title, hang: ([$names[] as $n | {t: $n, d: ([$list[] | select(.t == $n) | .d][0] // ""), r: ([$list[].t] | index($n) // 1000)}]
-                  | sort_by([.r, .t]) | map(del(.r)) | .[:50])}] as $hangs
+              | {p: $p, t: $title, dropped: (($all_names | length) - ($names | length)), hang: ([$names[] as $n | {t: $n, d: ([$list[] | select(.t == $n) | .d][0] // ""), r: ([$list[] | select(.t == $n) | .d | seconds][0] // -1)}]
+                  | sort_by([-.r, .t]) | map(del(.r)) | .[:50])}] as $hangs
           | ($fails + $hangs + [$failed_pkgs[] | select(. as $p | $leaves | any(.p == $p) | not) | {p: ., t: ""}])
           | unique
           JQ
@@ -253,6 +258,10 @@ jobs:
             if [[ $(cat keys.json) == "[]" ]]; then
               summary "- \`$job_name\` failed, and its test report shows no failed test."
               infra
+            fi
+            dropped=$(jq '[.[].dropped // 0] | add // 0' keys.json)
+            if ((dropped > 0)); then
+              summary "- $dropped running test names were omitted: not plain Go names."
             fi
             jq -R -n -c --slurpfile keys keys.json -f output.jq stream.json |
               jq -c --arg job "$job_name" --arg job_id "$job_id" --arg database "$database" '
