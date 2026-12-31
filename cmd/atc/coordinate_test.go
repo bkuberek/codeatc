@@ -599,3 +599,23 @@ func TestLaunchTextIncludesComputedWorktreePath(t *testing.T) {
 		t.Fatalf("launch text omits path: %s", text)
 	}
 }
+
+// atc launch prints where the console placed a launch that named no machine, and why; atc hosts names a machine over
+// its fair share (coordinators.md, "Automatic placement").
+func TestPlacementAndFairShareText(t *testing.T) {
+	placement := "placed on beta: 1 of 4 workers, 21.8 GiB free; then alpha: 3 of 4 workers, 10.1 GiB free"
+	text := launchText(protocol.LabLaunchReply{LaneID: "lane", Machine: "beta", Project: "demo", Created: true, Placement: placement})
+	if !strings.HasPrefix(text, "launched lane:lane on beta") || !strings.HasSuffix(text, "\n"+placement+"\n") {
+		t.Fatalf("launch text:\n%s", text)
+	}
+	if text := launchText(protocol.LabLaunchReply{LaneID: "lane", Machine: "beta", Project: "demo", Created: true}); strings.Contains(text, "placed") {
+		t.Fatalf("an explicit launch printed a placement:\n%s", text)
+	}
+	text = hostsText(protocol.Hosts{Hosts: []protocol.Host{
+		{Name: "alpha", Status: "reachable", Workers: 8, WorkerCap: 8, CapCounted: 8, FairShare: 2, OverFairShare: true, Blocked: []string{}, Providers: []protocol.HostCLI{}},
+		{Name: "beta", Status: "reachable", Workers: 0, WorkerCap: 8, FairShare: 2, Blocked: []string{}, Providers: []protocol.HostCLI{}},
+	}})
+	if !strings.Contains(text, "alpha is over its fair share: 8 sessions against a share of 2.0; launch with --machine auto\n") || strings.Contains(text, "beta is over") {
+		t.Fatalf("hosts text:\n%s", text)
+	}
+}

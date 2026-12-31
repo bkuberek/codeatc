@@ -26,12 +26,15 @@ const (
 	// SettingUnreadBadge shows the inbox's unread count on the tab and the app icon (notifications.md, "The unread
 	// count outside the page").
 	SettingUnreadBadge = "unread_badge"
+	// SettingAutoPlacement places a worker launch that names no machine, or auto, on the machine with the most room
+	// (coordinators.md, "Automatic placement").
+	SettingAutoPlacement = "auto_placement"
 )
 
 // RuntimeSettingKeys lists the runtime settings in the order the API shows them.
 var RuntimeSettingKeys = []string{
 	SettingDefaultWorktreeRoot, SettingTimeZone, SettingDefaultWorkerCap, SettingMemoryFloorBytes, SettingNewMachinesRunWorkers,
-	SettingDefaultCoordinatorMachine, SettingUnreadBadge,
+	SettingDefaultCoordinatorMachine, SettingUnreadBadge, SettingAutoPlacement,
 }
 
 // The defaults of a missing row, and the bounds a stored value keeps to.
@@ -71,12 +74,14 @@ type Settings struct {
 	// UnreadBadge shows the inbox's unread count in the tab's title, on the favicon and on the app's icon, and puts it
 	// in Web Push payloads.
 	UnreadBadge bool
+	// AutoPlacement places a worker launch that names no machine, or auto; off, such a launch is refused.
+	AutoPlacement bool
 }
 
 // DefaultSettings are the settings of a console with no stored row. local is ATC_TOWER_MODE=local, which turns
 // new_machines_run_workers on.
 func DefaultSettings(local bool) Settings {
-	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true}
+	return Settings{DefaultWorktreeRoot: protocol.DefaultWorktreeRoot, DefaultWorkerCap: DefaultWorkerCap, NewMachinesRunWorkers: local, MemoryFloorBytes: DefaultMemoryFloorBytes, UnreadBadge: true, AutoPlacement: true}
 }
 
 // EffectiveWorkerCap is the cap of workers the limits apply to a machine: its own, else the default setting.
@@ -560,7 +565,7 @@ func validateSetting(key string, v any) error {
 		if !ok || n < 0 || n > MaxMemoryFloorBytes {
 			return invalid("%s is an integer from 0 to %d", key, MaxMemoryFloorBytes)
 		}
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
 		if _, ok := v.(bool); !ok {
 			return invalid("%s is true or false", key)
 		}
@@ -592,7 +597,7 @@ func decodeSetting(key string, raw json.RawMessage) (any, error) {
 		var n int64
 		err = json.Unmarshal(raw, &n)
 		v = n
-	case SettingNewMachinesRunWorkers, SettingUnreadBadge:
+	case SettingNewMachinesRunWorkers, SettingUnreadBadge, SettingAutoPlacement:
 		var b bool
 		err = json.Unmarshal(raw, &b)
 		v = b
@@ -635,6 +640,11 @@ func applySetting(s *Settings, key string, v any, local bool) {
 		s.UnreadBadge = def.UnreadBadge
 		if v != nil {
 			s.UnreadBadge = v.(bool)
+		}
+	case SettingAutoPlacement:
+		s.AutoPlacement = def.AutoPlacement
+		if v != nil {
+			s.AutoPlacement = v.(bool)
 		}
 	case SettingDefaultCoordinatorMachine:
 		s.DefaultCoordinatorMachine = ""
