@@ -85,7 +85,7 @@ func (q *Queries) AttachToMessage(ctx context.Context, ids []string, uploaderKin
 		return nil, invalid("a message carries at most %d attachments", MaxAttachmentsPerMessage)
 	}
 	out := make([]Attachment, 0, len(ids))
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		for _, id := range ids {
 			a, err := queryOne[Attachment](ctx, q.db, "SELECT "+attachmentCols+" FROM attachments WHERE id = $1 FOR UPDATE", id)

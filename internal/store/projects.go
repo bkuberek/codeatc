@@ -150,7 +150,7 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		return Project{}, invalid("project slug %q does not match %s", p.Slug, slugPattern)
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		id := p.ID
 		if id == "" {
@@ -416,7 +416,7 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 		u.Color = &color
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: update project: %w", err)
@@ -462,7 +462,7 @@ func (q *Queries) SetCoordinatorLane(ctx context.Context, projectID, laneID stri
 // with the actor.
 func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID string, adopted bool, by Actor) error {
 	adopted = adopted && laneID != ""
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		tag, err := q.db.Exec(ctx,
 			"UPDATE projects SET coordinator_lane_id = $2, coordinator_adopted = $3, updated_at = $4 WHERE id = $1",
 			projectID, nullString(laneID), adopted, q.nowMs())
@@ -483,7 +483,7 @@ func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID s
 
 // ArchiveProject archives a project; it stays readable.
 func (q *Queries) ArchiveProject(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		tag, err := q.db.Exec(ctx,
 			"UPDATE projects SET archived_at = coalesce(archived_at, $2), updated_at = $2 WHERE id = $1 AND archived_at IS NULL", id, now)
@@ -517,7 +517,7 @@ func (q *Queries) SetAutonomy(ctx context.Context, id, to, by string) (Project, 
 		return Project{}, invalid("unknown autonomy level %q", to)
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: set autonomy: %w", err)
@@ -557,7 +557,7 @@ func (q *Queries) SetAutonomy(ctx context.Context, id, to, by string) (Project, 
 // value changes nothing.
 func (q *Queries) SetPaused(ctx context.Context, id string, paused bool, by string) (Project, error) {
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: set paused: %w", err)
@@ -594,7 +594,7 @@ func (q *Queries) SetPaused(ctx context.Context, id string, paused bool, by stri
 // ends at once. It returns the lanes it asked to stop.
 func (q *Queries) StopProjectWorkers(ctx context.Context, projectID, by string) ([]string, error) {
 	var lanes []string
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.GetProject(ctx, projectID); err != nil {
 			return err
 		}
@@ -700,7 +700,7 @@ func (q *Queries) HandsOff(ctx context.Context) (bool, error) {
 // console.hands_off_changed. Turning it on cancels every pending approval.
 // Setting the current value changes nothing.
 func (q *Queries) SetHandsOff(ctx context.Context, on bool, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.HandsOff(ctx)
 		if err != nil {
 			return err

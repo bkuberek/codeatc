@@ -24,7 +24,7 @@ const selfCommandCols = "lane_id, generation, command, text, instructions_bytes,
 // identical text in the same generation. Session locking serializes concurrent queues.
 func (q *Queries) QueueSelfCommand(ctx context.Context, c SelfCommand) (SelfCommand, *SelfCommand, error) {
 	var previous *SelfCommand
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.lockSession(ctx, c.LaneID); err != nil {
 			return err
 		}

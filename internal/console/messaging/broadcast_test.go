@@ -2,6 +2,7 @@ package messaging_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1456,9 +1457,9 @@ func TestBroadcastRowsAreHeldByTheProjectLimit(t *testing.T) {
 	r := newRig(t)
 	f := r.fleet()
 	busy := f.by["demo-coordinator"]
-	err := r.st.InTx(r.ctx(), func(tx *store.Tx) error {
+	err := r.st.InTx(r.ctx(), func(ctx context.Context, tx *store.Tx) error {
 		for seq := range int64(store.ProjectMessageLimit - 1) {
-			chatter, _, err := tx.CreateMessage(r.ctx(), store.NewMessage{
+			chatter, _, err := tx.CreateMessage(ctx, store.NewMessage{
 				Address: "lane:" + busy.LaneID, ToLaneID: busy.LaneID, FromKind: store.FromOwner, FromID: ownerLogin, SenderSeq: seq + 1,
 				Kind: store.MsgNotice, Body: "chatter",
 			})
@@ -1466,7 +1467,7 @@ func TestBroadcastRowsAreHeldByTheProjectLimit(t *testing.T) {
 				return err
 			}
 			// The chatter counts in the project's window but is not offered, so that it does not fill the machine's list.
-			if _, _, err := tx.TransitionMessage(r.ctx(), chatter.ID, store.MsgExpired, store.Transition{}); err != nil {
+			if _, _, err := tx.TransitionMessage(ctx, chatter.ID, store.MsgExpired, store.Transition{}); err != nil {
 				return err
 			}
 		}

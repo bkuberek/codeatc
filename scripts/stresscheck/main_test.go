@@ -82,7 +82,7 @@ func TestSplitPlanAndVerification(t *testing.T) {
 	for _, item := range selected {
 		durations[item] = 180
 	}
-	m, err := measuredMatrix(plan, durations)
+	m, err := measuredMatrix(plan, durations, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -399,7 +399,7 @@ func TestManyPackagesFitByGroupingRunsWherePackagesAreBuilt(t *testing.T) {
 			durations[item] = 14
 		}
 	}
-	m, err := measuredMatrix(plan, durations)
+	m, err := measuredMatrix(plan, durations, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
