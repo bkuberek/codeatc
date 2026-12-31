@@ -144,12 +144,12 @@ A launch sets no telemetry variables. The CLIs send telemetry to `atcd`'s loopba
 
 ### Launch command
 
-The tmux pane runs the command directly, with no shell, as RopeShift's `PaneSpec` requires. The command is `/usr/bin/env -u SSH_AUTH_SOCK` followed by every variable as `KEY=VALUE`, then the CLI's absolute path, then its arguments. `env` clears any SSH agent left in an older tmux server before applying the opted-in variables and replaces itself with the CLI, so the pane's PID is the CLI's process.
+No variable's value is on a command line: a command line is readable by every local user (`ps`, `/proc/<pid>/cmdline`) and kept by anything that records process starts, and the variables carry the env file's secrets. `atcd` writes the variables to a new file in `~/.local/state/atcd/pane-env/` (mode `0600` in a `0700` directory), one `NAME='value'` line each, the value single-quoted with every `'` in it written `'\''`; a name that is not a shell name (`[A-Za-z_][A-Za-z0-9_]*`) refuses the launch with `spawn_failed`. The tmux pane runs `/bin/sh -c '<script>' sh <file> <CLI's absolute path> <arguments>`, where the script is a fixed string that no value reaches: `unset SSH_AUTH_SOCK; set -a; . "$1"; set +a; /bin/rm -f -- "$1"; shift; exec "$@"`. It clears any SSH agent left in an older tmux server, exports the variables (the file holds only assignments, so reading it runs nothing), removes the file, and replaces itself with the CLI, so the pane's PID is the CLI's process; `rm` is named by its path because the file may set `PATH`. When tmux starts no session, `atcd` removes the file itself. This is the pane's only shell: the CLI and its arguments are passed as they are, with no shell parsing, as RopeShift's `PaneSpec` requires. The test `TestQ6EnvFileSecretsStayOffTheCommandLine` records the argument vector of every tmux client `atcd` runs and the pane's start command, and fails if a value of the env file is in either.
 
 Claude Code:
 
 ```text
-/usr/bin/env K=V ... /home/user/.local/share/mise/shims/claude \
+/bin/sh -c '<script>' sh <file> /home/user/.local/share/mise/shims/claude \
   [--add-dir <path> <path>...] --session-id <uuid> --name <name> --remote-control <name> \
   --settings '{"promptSuggestionEnabled":false}' \
   [--model <model>] [--permission-mode <mode>] [--resume <id>] [<prompt>]
@@ -170,7 +170,7 @@ A resume launch passes `--resume <id>` and no `--session-id`: `claude --help` sa
 Codex:
 
 ```text
-/usr/bin/env K=V ... /home/user/.local/share/mise/shims/codex --no-daemon \
+/bin/sh -c '<script>' sh <file> /home/user/.local/share/mise/shims/codex --no-daemon \
   [--add-dir <path>]... [-c <key>=<value>]... \
   [-m <model>] [<permission flags>] \
   -c 'projects={"<dir>"={trust_level="trusted"}}' \
@@ -666,7 +666,7 @@ A `terminal.opened` that arrives for a terminal the console already closed (its 
 1. If `expires_at` has passed, report `terminal.open_failed` with `open_expired`.
 2. If a tmux session on the console's socket has `@lab_terminal` equal to the ID (an `atcd` that stopped after creating it), report `terminal.opened` with its pane.
 3. Preflight: tmux on `PATH` (else `tmux_missing`), the directory exists and is a directory (else `cwd_missing`; no `cwd` is the home directory), and the shell is an executable file (else `shell_missing`).
-4. Create the session in the call that configures the server, as a launch does ([tmux sockets](#tmux-sockets)), with `new-session -d -P -F '#{pane_pid}' -s term-<id in lowercase> -n shell -x 200 -y 50 -c <cwd> -- /usr/bin/env K=V ... <shell> -l`, then `set-option -t =term-<id>: @lab_terminal <id>` and `set-option -w -t =term-<id>: remain-on-exit off`, so the session ends the moment its shell exits. A tmux failure is `spawn_failed`.
+4. Create the session in the call that configures the server, as a launch does ([tmux sockets](#tmux-sockets)), with `new-session -d -P -F '#{pane_pid}' -s term-<id in lowercase> -n shell -x 200 -y 50 -c <cwd> -- /bin/sh -c '<script>' sh <file> <shell> -l` (the variables in a private file, as a launch passes them: [Launch command](#launch-command)), then `set-option -t =term-<id>: @lab_terminal <id>` and `set-option -w -t =term-<id>: remain-on-exit off`, so the session ends the moment its shell exits. A tmux failure is `spawn_failed`.
 5. Record the terminal in `terminals.json` in the state directory (mode 0600: the ID, the PID and its start time), and report `terminal.opened` with `pid`, `process_started_at`, `tmux_target` (`term-<id>:<window_id>.<pane_id>`), `shell` and `cwd`.
 
 The shell is the owner's login shell from the password database: `getent passwd <uid>`, field 7, on Linux, and `dscl . -read /Users/<user> UserShell` on macOS; else `atcd`'s `SHELL`; else `/bin/sh`. It runs as a login shell (`-l`), so it reads the owner's profile. Its environment is steps 1 to 4 of [Environment](#environment), except that it keeps the owner’s SSH agent without requiring `ATCD_PASS_SSH_AGENT=1` (including an override in the env file), plus `ATC_MACHINE` and `ATC_TERMINAL_ID`; it has no `ATC_LANE_ID`, `ATC_HANDLE`, `ATC_ROLE` or `ATC_PROJECT`. An `atc` command run in it has a controlling terminal and no session among its ancestors, so the local socket takes it as the owner at a shell ([security.md](./security.md#local-socket)).

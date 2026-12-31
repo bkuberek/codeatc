@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strconv"
@@ -154,9 +155,6 @@ func (h *Handler) launchEnvironment(ctx context.Context, item protocol.LaunchIte
 	}
 	return vars, nil
 }
-
-// envBinary is where `env` is on every machine atcd runs on.
-const envBinary = "/usr/bin/env"
 
 // permissionFlags maps a launch's permission mode to the provider's flags (terminal.md, "Launch command").
 //
@@ -309,13 +307,66 @@ func launchArguments(item protocol.LaunchItem, sessionID, prompt, dir string, ad
 	return args, nil
 }
 
-// paneCommand clears a stale SSH agent from tmux before applying the launch variables and CLI's path and
-// arguments. env replaces itself with the CLI, so the pane's process is the CLI's.
-func paneCommand(vars *variables, cli string, args []string) []string {
-	command := []string{envBinary, "-u", "SSH_AUTH_SOCK"}
-	command = append(command, vars.list()...)
-	command = append(command, cli)
-	return append(command, args...)
+// paneShell runs paneScript. It is the pane's only shell, and no value reaches its text.
+const paneShell = "/bin/sh"
+
+// paneScript clears any SSH agent left in an older tmux server, exports the launch variables from the private file
+// named by $1, removes the file, and replaces itself with the CLI and its arguments, so the pane's PID is the CLI's
+// process. The file holds only NAME='value' lines that paneEnvFile writes, so sourcing it runs no command. rm is
+// named by its path because the file may set PATH.
+const paneScript = `unset SSH_AUTH_SOCK; set -a; . "$1"; set +a; /bin/rm -f -- "$1"; shift; exec "$@"`
+
+// paneEnvDir is the directory, under atcd's state directory, of the files that carry a pane's variables.
+const paneEnvDir = "pane-env"
+
+// shellName is a variable name the pane's shell can assign.
+var shellName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+
+// paneCommand keeps every variable's value off command lines (terminal.md, "Launch command"): the values go to a
+// mode-0600 file in a mode-0700 directory, and the command is paneShell running paneScript with the file's path, then
+// the CLI's path and arguments. remove deletes the file, for a pane that did not start; the pane's shell deletes it
+// once it has read it.
+func paneCommand(stateDir string, vars *variables, cli string, args []string) (command []string, remove func(), err error) {
+	path, err := paneEnvFile(stateDir, vars)
+	if err != nil {
+		return nil, nil, err
+	}
+	command = append([]string{paneShell, "-c", paneScript, "sh", path, cli}, args...)
+	return command, func() { _ = os.Remove(path) }, nil
+}
+
+// paneEnvFile writes the variables as NAME='value' lines, each value single-quoted with every quote in it closed,
+// escaped and reopened, to a new private file in the pane environment directory of atcd's state directory, and
+// returns its path.
+func paneEnvFile(stateDir string, vars *variables) (string, error) {
+	var b strings.Builder
+	for _, name := range vars.order {
+		value := vars.values[name]
+		if !shellName.MatchString(name) || strings.ContainsRune(value, 0) {
+			return "", fmt.Errorf("variable %q cannot be passed to a pane", name)
+		}
+		b.WriteString(name + "='" + strings.ReplaceAll(value, "'", `'\''`) + "'\n")
+	}
+	dir := filepath.Join(stateDir, paneEnvDir)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", fmt.Errorf("make the pane environment directory: %w", err)
+	}
+	if err := os.Chmod(dir, 0o700); err != nil {
+		return "", fmt.Errorf("keep the pane environment directory private: %w", err)
+	}
+	file, err := os.CreateTemp(dir, "env-")
+	if err != nil {
+		return "", fmt.Errorf("make the pane environment file: %w", err)
+	}
+	_, err = file.WriteString(b.String())
+	if closeErr := file.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		_ = os.Remove(file.Name())
+		return "", fmt.Errorf("write the pane environment file: %w", err)
+	}
+	return file.Name(), nil
 }
 
 // promptArgument keeps every nonempty brief in a private file, off process command lines.

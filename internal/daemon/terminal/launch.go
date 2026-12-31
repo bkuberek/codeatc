@@ -243,8 +243,13 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
+	command, removeEnv, err := paneCommand(h.host.Paths().Dir, vars, cli, args)
+	if err != nil {
+		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		return
+	}
 	spec := tmux.PaneSpec{
-		Name: name, Window: item.Provider, Dir: ws.dir, Command: paneCommand(vars, cli, args),
+		Name: name, Window: item.Provider, Dir: ws.dir, Command: command,
 		Options: []tmux.Option{
 			{Key: tmux.OptionLane, Value: item.LaneID},
 			{Key: tmux.OptionLaunch, Value: item.LaunchID},
@@ -261,6 +266,8 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		err = open()
 	}
 	if err != nil {
+		// No session started, so no pane will read and remove the file.
+		removeEnv()
 		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
 		return
 	}
