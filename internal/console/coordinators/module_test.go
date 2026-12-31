@@ -21,6 +21,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/protocol/link"
 	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/bkuberek/codeatc/internal/store/storetest"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 func TestMain(m *testing.M) { os.Exit(storetest.Run(m)) }
@@ -258,12 +259,19 @@ func codeOf(err error) string {
 // eventually waits for a condition the module's loop brings about.
 func eventually(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(20 * time.Millisecond)
+	if !testwait.Until(5*time.Second, 5*time.Millisecond, cond) {
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// sweeps waits until the module's loop has finished n more passes over the projects, so that the n-1 passes between
+// ran whole after the test changed something. A test that asserts that nothing happened waits on this, not on a
+// sleep: under load a sleep can end before one pass ran, and the assertion then proves nothing.
+func (r *rig) sweeps(n int64) {
+	r.t.Helper()
+	want := coordinators.Sweeps(r.coord) + n
+	if !testwait.Until(30*time.Second, time.Millisecond, func() bool { return coordinators.Sweeps(r.coord) >= want }) {
+		r.t.Fatalf("the module made %d of %d passes", n-(want-coordinators.Sweeps(r.coord)), n)
 	}
 }
 
@@ -802,7 +810,7 @@ func TestCoordinatorLaunchAndRestart(t *testing.T) {
 	if got := r.do(http.MethodPatch, "/v1/projects/eps", map[string]any{"coordinator_provider": "claude", "autonomy": "autonomous"}); got.status != http.StatusOK {
 		t.Fatalf("settings = %d %s", got.status, got.body)
 	}
-	time.Sleep(300 * time.Millisecond) // six ticks of the loop
+	r.sweeps(6)
 	if got, _ := r.st.GetProject(t.Context(), p.ID); got.CoordinatorLaneID != nil {
 		t.Fatalf("the console started a coordinator by itself: lane %s", *got.CoordinatorLaneID)
 	}
@@ -962,7 +970,7 @@ func TestCoordinatorLaunchFailures(t *testing.T) {
 
 	r.failLaunch(alpha, lane, protocol.LaunchNotLoggedIn, "claude is not signed in")
 	eventually(t, "the owner to be told why", func() bool { return r.noticesWith("claude is not signed in") == 1 })
-	time.Sleep(300 * time.Millisecond) // six ticks of the loop
+	r.sweeps(6)
 	if s, _ := r.st.GetSession(t.Context(), lane); s.Generation != 1 || s.State != store.StateEnded {
 		t.Fatalf("the coordinator was restarted: generation %d, %s", s.Generation, s.State)
 	}

@@ -293,26 +293,7 @@ func TestAHomeChangeMovesEveryMachine(t *testing.T) {
 // layout after it.
 func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	clock := storetest.NewClock(t0)
-	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := -1
-	for i, m := range migrations {
-		if m.Version() == 41 {
-			split = i
-		}
-	}
-	if split < 0 {
-		t.Fatal("migration 0041 missing")
-	}
-	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	st := storetest.OpenAt(t, 41, store.WithClock(clock.Now))
 	// The fixtures are written by this release's store, which reads the column 0041 adds: it is added for them and
 	// dropped again before the migration runs.
 	if err := st.RawExec(t.Context(), "ALTER TABLE repositories ADD COLUMN checkout_path TEXT"); err != nil {
@@ -323,6 +304,9 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	}
 	// The columns later migrations add, which the project queries read (0049, 0051).
 	addLaterProjectColumns(t, st)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions ADD COLUMN subagent_list JSONB NOT NULL DEFAULT '[]'"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
 		t.Fatal(err)
 	}
@@ -407,6 +391,9 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 		t.Fatal(err)
 	}
 	dropLaterProjectColumns(t, st)
+	if err := st.RawExec(t.Context(), "ALTER TABLE sessions DROP COLUMN subagent_list"); err != nil {
+		t.Fatal(err)
+	}
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}
@@ -633,27 +620,8 @@ func TestTheFirstUseOfACheckoutPinsIt(t *testing.T) {
 func before0041(t *testing.T) *fixture {
 	t.Helper()
 	clock := storetest.NewClock(t0)
-	st := storetest.OpenUnmigrated(t, store.WithClock(clock.Now))
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(st.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := -1
-	for i, m := range migrations {
-		if m.Version() == 41 {
-			split = i
-		}
-	}
-	if split < 0 {
-		t.Fatal("migration 0041 missing")
-	}
-	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
-	for _, q := range []string{"ALTER TABLE machines ADD COLUMN worktree_root TEXT", "ALTER TABLE repositories ADD COLUMN checkout_path TEXT", "ALTER TABLE machines ADD COLUMN home TEXT"} {
+	st := storetest.OpenAt(t, 41, store.WithClock(clock.Now))
+	for _, q := range []string{"ALTER TABLE machines ADD COLUMN worktree_root TEXT", "ALTER TABLE repositories ADD COLUMN checkout_path TEXT", "ALTER TABLE machines ADD COLUMN home TEXT", "ALTER TABLE sessions ADD COLUMN subagent_list JSONB NOT NULL DEFAULT '[]'"} {
 		if err := st.RawExec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
@@ -665,7 +633,7 @@ func before0041(t *testing.T) *fixture {
 func (f *fixture) after0041(t *testing.T) {
 	t.Helper()
 	// An older console pinned nothing at launch and had no home column: this release's store did, so both go.
-	for _, q := range []string{"ALTER TABLE machines DROP COLUMN worktree_root", "DELETE FROM repository_checkouts", "ALTER TABLE repositories DROP COLUMN checkout_path", "ALTER TABLE machines DROP COLUMN home"} {
+	for _, q := range []string{"ALTER TABLE machines DROP COLUMN worktree_root", "DELETE FROM repository_checkouts", "ALTER TABLE repositories DROP COLUMN checkout_path", "ALTER TABLE machines DROP COLUMN home", "ALTER TABLE sessions DROP COLUMN subagent_list"} {
 		if err := f.RawExec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}

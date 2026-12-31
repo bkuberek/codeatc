@@ -3,6 +3,7 @@ package coordinators
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -77,5 +78,25 @@ func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 	return terminal.ErrCommandNotEntered
 }
 
+// Sweeps is how many passes the supervisor loop has finished over every project's coordinator.
+func Sweeps(m *Module) int64 { return m.sweeps.Load() }
+
+// CommandFires is how many times the loop has handled a firing of the pending commands' timer.
+func CommandFires(m *Module) int64 { return m.commandFires.Load() }
+
 // WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
 func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
+
+// SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
+// read them. A panic is returned as an error, so a test reports it instead of crashing.
+func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff bool) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("the supervisor panicked: %v", v)
+		}
+	}()
+	return m.supervise(ctx, p, handsOff, nil)
+}
+
+// SuperviseRecovered runs f as superviseAll runs one project's step: a panic becomes an error.
+func SuperviseRecovered(m *Module, f func() error) error { return m.recovered(f) }

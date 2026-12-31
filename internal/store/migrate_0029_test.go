@@ -1,7 +1,6 @@
 package store_test
 
 import (
-	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/store"
@@ -9,27 +8,7 @@ import (
 )
 
 func TestMigration0029KeepsExistingReviewPolicy(t *testing.T) {
-	s := storetest.OpenUnmigrated(t)
-	migrations, err := store.EmbeddedMigrations()
-	if strings.HasPrefix(s.DatabaseURL(), "sqlite:") {
-		migrations, err = store.EmbeddedSQLiteMigrations()
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	split := 0
-	for i, migration := range migrations {
-		if migration.Version() == 29 {
-			split = i
-			break
-		}
-	}
-	if split == 0 {
-		t.Fatal("migration 0029 missing")
-	}
-	if err := s.MigrateWith(t.Context(), migrations[:split]); err != nil {
-		t.Fatal(err)
-	}
+	s := storetest.OpenAt(t, 29)
 	if err := s.RawExec(t.Context(), `INSERT INTO projects (id, slug, name, merge_policy, created_at, updated_at) VALUES ('existing', 'example', 'Example', 'coordinator_after_review', 1, 1)`); err != nil {
 		t.Fatal(err)
 	}
