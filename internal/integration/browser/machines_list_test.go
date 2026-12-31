@@ -523,7 +523,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				}
 				// The load under CPU opens its details the same way: beta, a Mac at 21.8 on 12 cores, is overloaded.
 				betaLoad := `document.querySelector('table.rows tbody tr:nth-child(2) .load-tag')`
-				if got := read(`(function (b) { var d = document.getElementById(b.getAttribute('aria-describedby')); return b.querySelector('.sr-only').textContent + '|' + (d ? d.textContent : ''); })(` + betaLoad + `)`); !strings.HasPrefix(got, "CPU load 1.8 per core, overloaded|CPU load: overloaded, 1.8× (21.8 / 12 cores). CPU-bound: work waits for the CPU 2% of the time; fewer workers would run faster. Load 2.40 · 21.84 · 1.50 (1, 5, 15 min)") {
+				if got := read(`(function (b) { var d = document.getElementById(b.getAttribute('aria-describedby')); return b.querySelector('.sr-only').textContent + '|' + (d ? d.textContent : ''); })(` + betaLoad + `)`); !strings.HasPrefix(got, "CPU load 1.8 per core, overloaded|CPU load: overloaded, 1.8× (21.8 / 12 cores). CPU-bound: work waits for the CPU 2% of the time; fewer workers would run faster. The level reads the larger of the 1 and 5 min load; the status word reads the 5 min load. Load 2.40 · 21.84 · 1.50 (1, 5, 15 min)") {
 					t.Errorf("beta's load says %q", got)
 				}
 				if err := chromedp.Do(ctx, clickButton(`table.rows tbody tr:nth-child(2) .load-tag`)); err != nil {
