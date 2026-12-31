@@ -189,3 +189,31 @@ func TestAnAddFailureNamesAnEndedLaneOfThisAtcdAndNoOther(t *testing.T) {
 		})
 	}
 }
+
+func TestLsofHoldersNamesTheProcessesInsideTheWorktree(t *testing.T) {
+	out := "p40\ncsleep\nn/home/user/development/.worktrees/example/repo/L1\n" +
+		"p12\nctmux\nn/home/user/development/.worktrees/example/repo/L1/internal/tmux\n" +
+		"p13\nczsh\nn/home/user/development/.worktrees/example/repo/L10\n" +
+		"p14\ncnode\nn/home/user\n"
+	want := "/home/user/development/.worktrees/example/repo/L1"
+	inside := func(cwd string) bool { return cwd == want || strings.HasPrefix(cwd, want+"/") }
+	got := lsofHolders(out, inside)
+	if len(got) != 2 || got[0] != (cwdHolder{pid: 12, command: "tmux"}) || got[1] != (cwdHolder{pid: 40, command: "sleep"}) {
+		t.Errorf("holders = %+v", got)
+	}
+}
+
+func TestInUseDetailNamesAtMostFiveProcesses(t *testing.T) {
+	if got, want := inUseDetail([]cwdHolder{{pid: 1340, command: "tmux"}}), "a process has its working directory in the worktree: tmux (pid 1340)"; got != want {
+		t.Errorf("detail = %q, want %q", got, want)
+	}
+	var many []cwdHolder
+	for pid := 1; pid <= 7; pid++ {
+		many = append(many, cwdHolder{pid: pid, command: "sleep"})
+	}
+	many[0].command = ""
+	want := "processes have their working directory in the worktree: a process (pid 1), sleep (pid 2), sleep (pid 3), sleep (pid 4), sleep (pid 5), and 2 more"
+	if got := inUseDetail(many); got != want {
+		t.Errorf("detail = %q, want %q", got, want)
+	}
+}

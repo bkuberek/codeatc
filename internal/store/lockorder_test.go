@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 
@@ -44,15 +45,15 @@ func TestWriteTransactionsOfOneMachineDoNotDeadlock(t *testing.T) {
 			return err
 		})
 		run(func() error {
-			return f.InTx(f.ctx, func(tx *store.Tx) error {
-				if _, err := tx.LockMachine(f.ctx, m.ID); err != nil {
+			return f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+				if _, err := tx.LockMachine(ctx, m.ID); err != nil {
 					return err
 				}
-				_, err := tx.GetSession(f.ctx, stopping.LaneID)
+				_, err := tx.GetSession(ctx, stopping.LaneID)
 				if err != nil {
 					return err
 				}
-				_, _, err = tx.SetSessionState(f.ctx, stopping.LaneID, store.StateChange{To: store.StateWorking})
+				_, _, err = tx.SetSessionState(ctx, stopping.LaneID, store.StateChange{To: store.StateWorking})
 				return err
 			})
 		})

@@ -39,6 +39,10 @@ type Machine struct {
 	facts *Facts
 	// checkouts is the last check of each repository of the registry, nil before the first (SetCheckouts).
 	checkouts []checkedCheckout
+	// worktrees is the last count of the worktree root, nil before the first (SetWorktrees), and worktreesAt when it
+	// ran.
+	worktrees   *protocol.WorktreeUsage
+	worktreesAt time.Time
 }
 
 // checkedCheckout is a repository's checkout as atcd last found it, and when.
@@ -55,6 +59,24 @@ func (m *Machine) SetCheckouts(statuses []protocol.CheckoutStatus, at time.Time)
 	for i, s := range statuses {
 		m.checkouts[i] = checkedCheckout{status: s, at: at}
 	}
+}
+
+// SetWorktrees keeps the count of the worktree root that ran at at, for the next reports.
+func (m *Machine) SetWorktrees(usage protocol.WorktreeUsage, at time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.worktrees, m.worktreesAt = &usage, at
+}
+
+// worktreesChecked returns the last count of the worktree root with its age at now; nil before the first. The caller
+// holds the lock.
+func (m *Machine) worktreesChecked(now time.Time) *protocol.WorktreeUsage {
+	if m.worktrees == nil {
+		return nil
+	}
+	usage := *m.worktrees
+	usage.CheckedAgeMs = max(now.Sub(m.worktreesAt).Milliseconds(), 0)
+	return &usage
 }
 
 // checkoutsChecked returns the checkouts with their check age at now; nil before the first check. The caller holds
@@ -197,6 +219,7 @@ func (m *Machine) Measure(ctx context.Context, interval time.Duration, sessionsR
 		Warnings:        m.warningList(),
 		ParseRejects:    m.rejects,
 		Checkouts:       m.checkoutsChecked(m.now()),
+		Worktrees:       m.worktreesChecked(m.now()),
 	}
 	m.counter++
 	m.pending = &measured{id: m.counter, at: m.now(), report: report}

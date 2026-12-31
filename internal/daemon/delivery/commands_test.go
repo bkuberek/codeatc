@@ -73,7 +73,7 @@ func TestACommandIsTypedAtThePromptBeforeTheMessagesOfItsLane(t *testing.T) {
 	e.source.change(s.lane, func(r *protocol.SessionRow) {
 		r.State, r.StateReason = protocol.StateWaitingForInput, protocol.StateReasonAwaitingPermission
 	})
-	time.Sleep(50 * time.Millisecond)
+	e.passes(50)
 	if got := s.socket.lines(); len(got) != 0 {
 		t.Fatalf("a message went before the command: %v", got)
 	}
@@ -96,7 +96,7 @@ func TestACommandIsTypedAtThePromptBeforeTheMessagesOfItsLane(t *testing.T) {
 	e.applyAll(nil, cmd)
 	e.restart()
 	e.applyAll(nil, cmd)
-	time.Sleep(50 * time.Millisecond)
+	e.passes(50)
 	if got := joinedCommandCalls(e.panes.all()); len(got) != 2 || len(e.typedReports()) != 1 {
 		t.Fatalf("typed again: %v, reports %d", got, len(e.typedReports()))
 	}
@@ -117,7 +117,7 @@ func TestACommandThatCannotBeTypedLetsTheMessagesGo(t *testing.T) {
 		command(withdrawn.lane, "/compact", time.Now().Add(time.Hour)),
 	)
 	eventually(t, "the message of the expired command's lane", func() bool { return len(expired.socket.lines()) == 1 })
-	time.Sleep(50 * time.Millisecond)
+	e.passes(50)
 	if got := withdrawn.socket.lines(); len(got) != 0 {
 		t.Fatalf("a message went before a waiting command: %v", got)
 	}
@@ -249,7 +249,7 @@ func TestUnconfirmedCommandReportsFailureWithoutSuccessOrRetyping(t *testing.T) 
 	before := len(e.panes.all())
 	e.restart()
 	e.applyAll(nil, cmd)
-	time.Sleep(50 * time.Millisecond)
+	e.passes(50)
 	if len(e.panes.all()) != before {
 		t.Fatal("failed command retyped after restart")
 	}

@@ -83,6 +83,9 @@ type Project struct {
 	// (migration 0051; work.md, "The Work page", Archived done items): the Work page filters the rest out.
 	DoneKeepDays int `db:"done_keep_days"`
 	DoneMaxItems int `db:"done_max_items"`
+	// Economy is the economy settings (migration 0056; data-model.md, "Projects"), an object whose absent keys take
+	// their defaults; EconomySettings reads it.
+	Economy json.RawMessage `db:"economy"`
 }
 
 const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_ref, memory_kind, memory_ref,
@@ -90,7 +93,7 @@ const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_r
   merge_policy, review_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
   updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees,
-  done_keep_days, done_max_items`
+  done_keep_days, done_max_items, economy`
 
 // colorPattern is the CHECK on projects.color.
 var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
@@ -139,6 +142,8 @@ type NewProject struct {
 	ClaudePermissionMode        string
 	CodexPermissionMode         string
 	Color                       string // '#rrggbb' in either case; "" is none
+	// Economy is the economy settings, checked as MergeEconomy checks a patch; nil is {}.
+	Economy json.RawMessage
 }
 
 // CreateProject registers a project and writes project.created, then adds its
@@ -150,7 +155,7 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		return Project{}, invalid("project slug %q does not match %s", p.Slug, slugPattern)
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		id := p.ID
 		if id == "" {
@@ -175,20 +180,23 @@ func (q *Queries) CreateProject(ctx context.Context, p NewProject, by string) (P
 		if !ok {
 			return invalid("color %q is #rrggbb", p.Color)
 		}
+		economy, err := MergeEconomy(nil, p.Economy)
+		if err != nil {
+			return err
+		}
 		idleMinutes := 30
 		if p.StopIdleWorkersAfterMinutes != nil {
 			idleMinutes = *p.StopIdleWorkersAfterMinutes
 		}
-		var err error
 		out, err = queryOne[Project](ctx, q.db, `
 INSERT INTO projects (id, slug, name, tracker_kind, tracker_ref, autonomy,
   merge_policy, coordinator_provider, coordinator_machine_id, coordinator_brief, max_workers, allowed_machine_ids,
   subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, created_at, updated_at, coordinator_model,
   memory_kind, memory_ref, brief_template, coordinator_prompt, worker_prompt, color, launches_per_hour,
-  tracker_config, tracker_machine_id, coordinator_effort, review_policy, stop_idle_workers_after_minutes)
+  tracker_config, tracker_machine_id, coordinator_effort, review_policy, stop_idle_workers_after_minutes, economy)
 VALUES ($1, $2, $3, coalesce($4, 'none'), $5, coalesce($6, 'manual'), coalesce($7, 'owner'), $8, $9,
   $10, $11, $12, $13, coalesce($14, 'default'), coalesce($15, 'default'), $16, $16, $17,
-  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27, coalesce($28, 'reviewer_role'), $29)
+  coalesce($18, 'none'), $19, $20, $21, $22, $23, $24, $25, $26, $27, coalesce($28, 'reviewer_role'), $29, $30)
 RETURNING `+projectCols,
 			id, p.Slug, p.Name, nullString(p.TrackerKind),
 			nullString(p.TrackerRef), nullString(p.Autonomy), nullString(p.MergePolicy),
@@ -196,7 +204,7 @@ RETURNING `+projectCols,
 			allowed, ceilingOrDefault(p.SubscriptionCeilingPct), nullString(p.ClaudePermissionMode),
 			nullString(p.CodexPermissionMode), now, nullString(p.CoordinatorModel),
 			nullString(p.MemoryKind), nullString(p.MemoryRef), p.BriefTemplate, p.CoordinatorPrompt, p.WorkerPrompt,
-			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort), nullString(p.ReviewPolicy), idleMinutes)
+			nullString(color), launchesPerHour, []byte(orEmptyObject(p.TrackerConfig)), nullString(p.TrackerMachineID), nullString(p.CoordinatorEffort), nullString(p.ReviewPolicy), idleMinutes, []byte(economy))
 		if err != nil {
 			return fmt.Errorf("store: create project: %w", err)
 		}
@@ -227,6 +235,7 @@ RETURNING `+projectCols,
 			"coordinator_provider": out.CoordinatorProvider, "coordinator_model": out.CoordinatorModel, "coordinator_effort": out.CoordinatorEffort,
 			"autonomy": out.Autonomy, "merge_policy": out.MergePolicy, "review_policy": out.ReviewPolicy, "max_workers": out.MaxWorkers,
 			"stop_idle_workers_after_minutes": out.StopIdleWorkersAfterMinutes,
+			"economy": out.Economy,
 			"launches_per_hour":               out.LaunchesPerHour, "allowed_machine_ids": out.AllowedMachineIDs, "subscription_ceiling_pct": out.SubscriptionCeilingPct,
 		}
 		if out.Color != nil {
@@ -312,6 +321,8 @@ type ProjectUpdate struct {
 	// DoneKeepDays and DoneMaxItems: the Work page's archive of done items (0 to 3650 days, 0 to 1000 items).
 	DoneKeepDays *int
 	DoneMaxItems *int
+	// Economy is a merge patch of the economy settings (MergeEconomy): a key replaces its value, a null removes it.
+	Economy *json.RawMessage
 }
 
 type setClause struct {
@@ -416,13 +427,22 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 		u.Color = &color
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: update project: %w", err)
 		}
 		out = cur
 		set := u.clause(cur)
+		if u.Economy != nil {
+			merged, err := MergeEconomy(cur.Economy, *u.Economy)
+			if err != nil {
+				return err
+			}
+			if !sameJSON(merged, cur.Economy) {
+				set.add("economy", []byte(merged), merged)
+			}
+		}
 		if len(set.cols) == 0 { // nothing differs from the stored row: no write, no event
 			return nil
 		}
@@ -462,7 +482,7 @@ func (q *Queries) SetCoordinatorLane(ctx context.Context, projectID, laneID stri
 // with the actor.
 func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID string, adopted bool, by Actor) error {
 	adopted = adopted && laneID != ""
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		tag, err := q.db.Exec(ctx,
 			"UPDATE projects SET coordinator_lane_id = $2, coordinator_adopted = $3, updated_at = $4 WHERE id = $1",
 			projectID, nullString(laneID), adopted, q.nowMs())
@@ -483,7 +503,7 @@ func (q *Queries) SetProjectCoordinator(ctx context.Context, projectID, laneID s
 
 // ArchiveProject archives a project; it stays readable.
 func (q *Queries) ArchiveProject(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		tag, err := q.db.Exec(ctx,
 			"UPDATE projects SET archived_at = coalesce(archived_at, $2), updated_at = $2 WHERE id = $1 AND archived_at IS NULL", id, now)
@@ -517,7 +537,7 @@ func (q *Queries) SetAutonomy(ctx context.Context, id, to, by string) (Project, 
 		return Project{}, invalid("unknown autonomy level %q", to)
 	}
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: set autonomy: %w", err)
@@ -557,7 +577,7 @@ func (q *Queries) SetAutonomy(ctx context.Context, id, to, by string) (Project, 
 // value changes nothing.
 func (q *Queries) SetPaused(ctx context.Context, id string, paused bool, by string) (Project, error) {
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: set paused: %w", err)
@@ -594,7 +614,7 @@ func (q *Queries) SetPaused(ctx context.Context, id string, paused bool, by stri
 // ends at once. It returns the lanes it asked to stop.
 func (q *Queries) StopProjectWorkers(ctx context.Context, projectID, by string) ([]string, error) {
 	var lanes []string
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.GetProject(ctx, projectID); err != nil {
 			return err
 		}
@@ -700,7 +720,7 @@ func (q *Queries) HandsOff(ctx context.Context) (bool, error) {
 // console.hands_off_changed. Turning it on cancels every pending approval.
 // Setting the current value changes nothing.
 func (q *Queries) SetHandsOff(ctx context.Context, on bool, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.HandsOff(ctx)
 		if err != nil {
 			return err
