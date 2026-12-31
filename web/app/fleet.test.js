@@ -38,10 +38,10 @@ test('the notes of a status are the reasons and then the report warnings', () =>
   assert.equal(F.notesOf(machine({ warnings: undefined })).count, 0);
 });
 
-test('the meters are CPU, memory and disk used, marked by their reasons, with load only while it has one', () => {
+test('the meters are CPU, memory and disk used, marked by their reasons, with the load always and marked only by its reason', () => {
   const ok = F.meters(machine());
   assert.equal(ok.muted, false);
-  assert.equal(ok.load, null);
+  assert.deepEqual(ok.load, { text: 'load 0.12', mark: '' });
   assert.deepEqual(ok.list.map((t) => [t.key, t.text, t.pct, t.mark]), [['cpu', '18%', 18.4, ''], ['memory', '40%', 40, ''], ['disk', '19%', 18.8, '']]);
   assert.equal(ok.list[0].title, 'CPU 18% used · load 0.12 per core');
   assert.equal(ok.list[2].title, 'Disk 19% used, 81% free on the fullest volume');
@@ -59,6 +59,7 @@ test('a reading that is null is a dash with no bar, and an unknown state mutes t
   assert.equal(m.muted, true);
   assert.deepEqual(m.list.map((t) => [t.text, t.pct]), [['—', null], ['40%', 40], ['—', null]]);
   assert.equal(m.list[0].title, 'CPU not reported');
+  assert.equal(m.load, null, 'no load reported, no load shown');
   assert.deepEqual(F.meters({}).list.map((t) => t.text), ['—', '—', '—']);
 });
 
@@ -91,13 +92,33 @@ test('a chip has the provider, the short label, the full account as its title an
     { provider: 'codex', subscription_id: 's2', name: 'dev@example.org', manual: true },
     { provider: 'codex', subscription_id: 's3', name: null, manual: false },
   ] });
-  assert.deepEqual(F.providerChips(m, windows), [
-    { provider: 'claude', label: 'example.com', full: 'Claude Code: user@example.com · weekly 61%', weekly: { pct: 61.4, atLeast: false }, kind: 'ok' },
-    { provider: 'codex', label: 'example.org', full: 'Codex: dev@example.org (manual) · weekly at least 96%', weekly: { pct: 96, atLeast: true }, kind: 'bad' },
-    { provider: 'codex', label: 'Unattributed', full: 'Codex: Unattributed', weekly: null, kind: '' },
+  assert.deepEqual(F.providerChips(m, windows).map(({ details, ...c }) => c), [
+    { provider: 'claude', label: 'example.com', use: '61%', full: 'Claude Code: user@example.com · weekly 61%', weekly: { pct: 61.4, atLeast: false }, kind: 'ok', version: '' },
+    { provider: 'codex', label: 'example.org', use: '96%', full: 'Codex: dev@example.org (manual) · weekly at least 96%', weekly: { pct: 96, atLeast: true }, kind: 'bad', version: '' },
+    { provider: 'codex', label: 'Unattributed', use: '', full: 'Codex: Unattributed', weekly: null, kind: '', version: '' },
   ]);
   assert.equal(F.weeklyOf(windows, 'claude', null), null);
   assert.deepEqual(F.providerChips(machine({ subscriptions: undefined }), []), []);
+});
+
+test('a chip carries its provider CLI version from the last report, and none when it is unknown', () => {
+  const m = machine({
+    subscriptions: [
+      { provider: 'claude', subscription_id: 's1', name: 'user@example.com', manual: false },
+      { provider: 'codex', subscription_id: 's2', name: 'dev@example.org', manual: false },
+    ],
+    providers: [
+      { provider: 'claude', present: true, version: '2.1.353', sign_in: 'signed_in' },
+      { provider: 'codex', present: true, sign_in: 'unknown' },
+    ],
+  });
+  const chips = F.providerChips(m, []);
+  assert.deepEqual(chips.map((c) => c.version), ['2.1.353', '']);
+  assert.equal(chips[0].details[2], 'CLI 2.1.353');
+  assert.equal(chips[1].details[2], 'CLI version unknown');
+  const gone = machine({ subscriptions: m.subscriptions, providers: [{ provider: 'claude', present: false, version: '2.1.353', sign_in: 'unknown' }] });
+  assert.equal(F.providerChips(gone, [])[0].version, '', 'a CLI that is not installed has no version');
+  assert.equal(F.providerChips(machine({ subscriptions: m.subscriptions }), [])[0].version, '', 'an older console sends no providers');
 });
 
 test('the system is the OS by its name and the architecture', () => {
@@ -151,4 +172,31 @@ test('the fleet line says all healthy only when every machine is reachable, repo
     machine({ health: health('critical') }), machine({ id: 'b', health: health('warning') }), machine({ id: 'c', health: health('warning') }),
     machine({ id: 'd', health: health('unknown') }), machine({ id: 'e', status: 'unreachable' }), machine({ id: 'f', status: 'revoked' }), machine({ id: 'g' }),
   ]), ['1 critical:bad', '2 warnings:warn', '1 unknown:muted', '1 unreachable:bad', '1 revoked:dim']);
+});
+
+test('a chip has the weekly limit inside it and its details: provider, account, CLI, windows with their resets, last read', () => {
+  const now = Date.UTC(2026, 11, 31, 12, 0, 0);
+  const resets = Date.UTC(2027, 0, 3, 14, 0, 0);
+  const windows = [
+    { provider: 'claude', subscription_id: 's1', window_name: 'weekly', used_pct: 6.2, at_least: false, resets_at: resets, observed_at: now - 120000 },
+    { provider: 'claude', subscription_id: 's1', window_name: 'five_hour', used_pct: 41, at_least: true, resets_at: null, observed_at: now - 60000 },
+    { provider: 'claude', subscription_id: 's9', window_name: 'weekly', used_pct: 90, observed_at: now },
+  ];
+  const m = machine({
+    subscriptions: [{ provider: 'claude', subscription_id: 's1', name: 'user@example.com', manual: true }, { provider: 'codex', subscription_id: null, name: null, manual: false }],
+    providers: [{ provider: 'claude', present: true, version: '2.1.353', sign_in: 'signed_in' }],
+  });
+  const [claude, codex] = F.providerChips(m, windows, now);
+  assert.equal(claude.use, '6%');
+  assert.equal(claude.kind, 'ok');
+  const d = claude.details;
+  assert.deepEqual(d.slice(0, 3), ['Claude Code', 'Account: user@example.com (manual)', 'CLI 2.1.353']);
+  assert.match(d[3], /^Weekly limit 6% · resets .+/);
+  assert.ok(d[3].includes(new Date(resets).toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })), d[3] + ' names the reset time');
+  assert.equal(d[4], '5-hour session at least 41%');
+  assert.equal(d[5], 'Read 1m ago');
+  assert.equal(d.length, 6, 'another subscription\'s window is not this chip\'s');
+  assert.equal(codex.use, '');
+  assert.deepEqual(codex.details, ['Codex', 'Account: Unattributed', 'CLI version unknown', 'Weekly limit unknown']);
+  assert.equal(F.windowLabel('seven_day_opus'), 'Seven day opus');
 });

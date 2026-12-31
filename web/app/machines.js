@@ -54,7 +54,7 @@
       h('button', { class: 'btn primary', type: 'button', text: 'Add a machine', onclick: function () { addMachineDialog().then(load); } })));
     host.appendChild(body);
     var Fleet = root.LabFleet;
-    var tip = Fleet.tipper();
+    var tip = Fleet.tipper(), chipTip = Fleet.chipTipper();
 
     // Each read takes the console's version afresh, so a tab left open across an upgrade of the console compares
     // each atcd with the console that runs now.
@@ -72,7 +72,7 @@
         var next = Fleet.summaryLine(machines);
         summaryHost.replaceWith(next);
         summaryHost = next;
-        body.appendChild(Fleet.listTable({ machines: machines, windows: r[3], consoleVersion: r[1], now: now }, tip));
+        body.appendChild(Fleet.listTable({ machines: machines, windows: r[3], consoleVersion: r[1], now: now }, tip, chipTip));
         if (r[2].length) {
           body.appendChild(UI.panel('Join tokens waiting to be used', UI.table([
             { label: 'Machine', cell: function (g) { return g.machine_name; } },
@@ -83,11 +83,12 @@
         }
         restore();
         tip.reopen();
+        chipTip.reopen();
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
     load();
     var stop = Live.watch({ types: ['machine.', 'join_grant.'], every: 20000 }, load);
-    return function () { stop(); tip.stop(); };
+    return function () { stop(); tip.stop(); chipTip.stop(); };
   }
 
   function terminalReason(m, count) {

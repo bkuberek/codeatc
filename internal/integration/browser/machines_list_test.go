@@ -48,23 +48,33 @@ func (w *statsWorld) enrol(name, os, arch, atcd string) store.Machine {
 
 // machineListRow is a row of the Machines list as the test reads it.
 type machineListRow struct {
-	Status  string   `json:"status"`
-	Count   string   `json:"count"`
-	Kind    string   `json:"kind"`
-	System  string   `json:"system"`
-	CPU     string   `json:"cpu"`
-	Memory  string   `json:"memory"`
-	Disk    string   `json:"disk"`
-	Marks   string   `json:"marks"`
-	Load    string   `json:"load"`
-	Workers string   `json:"workers"`
-	Chips   []string `json:"chips"`
-	Titles  []string `json:"titles"`
-	Uses    int      `json:"uses"`
-	Atcd    string   `json:"atcd"`
-	Heard   string   `json:"heard"`
-	Stale   bool     `json:"stale"`
-	Height  float64  `json:"height"`
+	Status string `json:"status"`
+	Count  string `json:"count"`
+	Kind   string `json:"kind"`
+	System string `json:"system"`
+	CPU    string `json:"cpu"`
+	Memory string `json:"memory"`
+	Disk   string `json:"disk"`
+	Marks  string `json:"marks"`
+	Load   string `json:"load"`
+	// LoadMark is the load tag's mark, "" while it has none.
+	LoadMark string   `json:"loadMark"`
+	Workers  string   `json:"workers"`
+	Chips    []string `json:"chips"`
+	// Titles is each chip's accessible name, Pcts its weekly share and the share's colour, Described its description.
+	Titles    []string `json:"titles"`
+	Pcts      []string `json:"pcts"`
+	Described []string `json:"described"`
+	Uses      int      `json:"uses"`
+	// Versions is the version line under each chip, "" for none; Below says every line is under its chip and inside
+	// its column, and Flags counts badges among the chips.
+	Versions []string `json:"versions"`
+	Below    bool     `json:"below"`
+	Flags    int      `json:"flags"`
+	Atcd     string   `json:"atcd"`
+	Heard    string   `json:"heard"`
+	Stale    bool     `json:"stale"`
+	Height   float64  `json:"height"`
 }
 
 const machineListRowsJS = `JSON.stringify(Object.fromEntries([].map.call(document.querySelectorAll('table.machine-rows tbody tr'), function (tr) {
@@ -76,20 +86,26 @@ const machineListRowsJS = `JSON.stringify(Object.fromEntries([].map.call(documen
 		kind: status.className.replace(/.*status-/, ''), system: text(cell('Machine').querySelector('.machine-sys')),
 		cpu: text(cell('CPU').querySelector('.meter-num')), memory: text(cell('Memory').querySelector('.meter-num')), disk: text(cell('Disk').querySelector('.meter-num')),
 		marks: [].map.call(tr.querySelectorAll('.meter-num.mark-warning, .meter-num.mark-critical'), function (n) { return n.closest('[data-metric]').dataset.metric + ':' + n.className.replace(/.*mark-/, ''); }).join(','),
-		load: text(tr.querySelector('.load-tag')), workers: text(cell('Workers').querySelector('.meter-num')),
-		chips: [].map.call(tr.querySelectorAll('.prov-chip-label'), text), titles: [].map.call(tr.querySelectorAll('.prov-chip'), function (c) { return c.title; }),
-		uses: tr.querySelectorAll('.prov-chip-use').length, atcd: text(cell('atcd')), heard: text(cell('Heard')),
+		load: text(tr.querySelector('.load-tag')), loadMark: (function (l) { var m = l && /mark-(\w+)/.exec(l.className); return m ? m[1] : ''; })(tr.querySelector('.load-tag')), workers: text(cell('Workers').querySelector('.meter-num')),
+		chips: [].map.call(tr.querySelectorAll('.prov-chip-label'), text), titles: [].map.call(tr.querySelectorAll('.prov-chip'), function (c) { return c.querySelector('.sr-only').textContent; }),
+		pcts: [].map.call(tr.querySelectorAll('.prov-chip-pct'), function (p) { return p.lastChild.textContent + ':' + p.className.replace(/.*use-/, ''); }),
+		described: [].map.call(tr.querySelectorAll('.prov-chip'), function (c) { var d = document.getElementById(c.getAttribute('aria-describedby')); return d ? d.textContent : ''; }),
+		uses: tr.querySelectorAll('.prov-chip-use').length,
+		versions: [].map.call(tr.querySelectorAll('.prov-item'), function (i) { return text(i.querySelector('.prov-version')); }),
+		below: [].every.call(tr.querySelectorAll('.prov-version'), function (v) { var c = v.parentNode.querySelector('.prov-chip').getBoundingClientRect(), r = v.getBoundingClientRect(); return r.top >= c.bottom - 0.5 && r.left >= c.left - 0.5 && r.width > 0; }),
+		flags: tr.querySelectorAll('.prov-chips .badge').length, atcd: text(cell('atcd')), heard: text(cell('Heard')),
 		stale: !!tr.querySelector('.heard.stale'), height: tr.getBoundingClientRect().height
 	}];
 })))`
 
 // TestTheMachinesListInABrowser proves the Machines list (console-api.md, "The Machines list") at 1440 by 900 and 390
 // by 844 in both schemes: the fleet's line, one status per machine from its reachability and health with its notes a
-// press or a hover away (and still open across a refresh), the meters with their marks and load only where it
-// matters, workers against the cap, provider chips with the account's domain and the weekly use and never an email,
+// press or a hover away (and still open across a refresh), the meters with their marks and the load under CPU marked
+// only where it matters, workers against the cap, provider chips with the account's domain and the weekly use and never
+// an email, the CLI version under each chip, each chip's details in its description and its tooltip,
 // the system, atcd flagged only when it differs from the console, a stale heard time, rows of one height on a desk, no
 // sideways scroll, and that a list read after the console's upgrade compares atcd with the new version. With
-// ATC_BROWSER_SHOTS set it keeps a screenshot of the list and of an open status.
+// ATC_BROWSER_SHOTS set it keeps a screenshot of the list, of an open status and of an open chip tooltip.
 func TestTheMachinesListInABrowser(t *testing.T) {
 	path := chromium(t)
 	old := version.Version
@@ -179,6 +195,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 		"beta": healthReport(func(r *protocol.ResourceReport) {
 			r.Machine.Cores = 12
 			r.Machine.Load5 = 21.84
+			r.Providers[0].Version = "2.1.360" // newer than alpha's: shown, not flagged
 		}),
 		"gamma": healthReport(func(r *protocol.ResourceReport) {
 			r.Machine.MemoryAvailableBytes = gibibytes(0.079 * 64)
@@ -310,7 +327,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 				a, b, g, d, z := rows["alpha"], rows["beta"], rows["gamma"], rows["delta"], rows["zeta"]
-				if a.Status != "healthy" || a.Count != "" || a.CPU != "18%" || a.Memory != "40%" || a.Disk != "19%" || a.Marks != "" || a.Load != "" ||
+				if a.Status != "healthy" || a.Count != "" || a.CPU != "18%" || a.Memory != "40%" || a.Disk != "19%" || a.Marks != "" || a.Load != "load 0.12" || a.LoadMark != "" ||
 					a.Workers != "2 / 4" || a.System != "Linux · amd64" || a.Atcd != "0.4.2" || a.Stale || a.Uses != 2 ||
 					!slices.Equal(a.Chips, []string{"example.com", "example.org"}) {
 					t.Errorf("alpha's row = %+v", a)
@@ -318,7 +335,7 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				if len(a.Titles) != 2 || a.Titles[0] != "Claude Code: user@example.com · weekly 61%" || a.Titles[1] != "Codex: dev@example.org · weekly 88%" {
 					t.Errorf("alpha's chips say %q", a.Titles)
 				}
-				if b.Status != "warning" || b.Count != "1" || b.Kind != "warn" || b.Load != "load 1.82" || b.Workers != "1 / 4" ||
+				if b.Status != "warning" || b.Count != "1" || b.Kind != "warn" || b.Load != "load 1.82" || b.LoadMark != "warning" || b.Workers != "1 / 4" ||
 					b.System != "macOS · arm64" || b.Atcd != "0.4.1update available" {
 					t.Errorf("beta's row = %+v", b)
 				}
@@ -331,6 +348,27 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 				}
 				if z.Status != "unknown" || z.Kind != "muted" || z.CPU != "—" {
 					t.Errorf("zeta's row = %+v", z)
+				}
+				// The weekly limit's share is in the chip after the account, in the bar's colours (Beacon from 80%), and a
+				// chip with no weekly reading has none. Each chip's description is its tooltip's text.
+				if !slices.Equal(a.Pcts, []string{"61%:ok", "88%:warn"}) || !slices.Equal(b.Pcts, []string{"61%:ok"}) || len(g.Pcts) != 0 {
+					t.Errorf("the shares in the chips: alpha %q, beta %q, gamma %q", a.Pcts, b.Pcts, g.Pcts)
+				}
+				if len(a.Described) != 2 || !strings.HasPrefix(a.Described[0], "Claude Code. Account: user@example.com. CLI 2.1.353. Weekly limit 61% · resets ") ||
+					!strings.Contains(a.Described[1], "CLI 0.172.0. Weekly limit 88%") || len(g.Described) != 1 || !strings.Contains(g.Described[0], "Weekly limit unknown") {
+					t.Errorf("the chips' descriptions: alpha %q, gamma %q", a.Described, g.Described)
+				}
+				// Each chip has its provider CLI's version under it, in small muted text; a version that differs from another
+				// machine's is shown as it is, with no flag.
+				if !slices.Equal(a.Versions, []string{"2.1.353", "0.172.0"}) || !slices.Equal(b.Versions, []string{"2.1.360"}) ||
+					!slices.Equal(g.Versions, []string{"0.172.0"}) || len(d.Versions) != 0 || len(z.Versions) != 0 {
+					t.Errorf("the versions under the chips: alpha %q, beta %q, gamma %q, delta %q, zeta %q", a.Versions, b.Versions, g.Versions, d.Versions, z.Versions)
+				}
+				if !a.Below || !b.Below || !g.Below || a.Flags+b.Flags+g.Flags != 0 {
+					t.Errorf("a version is not under its chip, or is flagged: alpha %+v, beta %+v, gamma %+v", a, b, g)
+				}
+				if got := read(`(function (v) { var s = getComputedStyle(v), c = getComputedStyle(v.parentNode.querySelector('.prov-chip-label')); return [parseFloat(s.fontSize) < parseFloat(c.fontSize), s.color !== c.color, v.getAttribute('aria-hidden')].join('|'); })(document.querySelector('.prov-version'))`); got != "true|true|true" {
+					t.Errorf("the version line is not small, muted text hidden from screen readers: %q", got)
 				}
 				// The full account is the chip's title and its text for screen readers only.
 				if got := read(`String([].some.call(document.querySelectorAll('table.machine-rows *'), function (e) { return !e.children.length && !e.closest('.sr-only') && e.textContent.includes('@'); }))`); got != "false" {
@@ -429,6 +467,48 @@ func TestTheMachinesListInABrowser(t *testing.T) {
 						t.Fatal(err)
 					}
 					waitFor(`!` + popOpen)
+				}
+
+				// A chip's tooltip: its details on focus (a tap focuses a chip on a touch screen) and on a press, kept across a
+				// refresh while the chip has the focus, and closed by Escape; on a desk also while the pointer rests on it.
+				const chipTip = `document.querySelector('.prov-tip:popover-open')`
+				const alphaChip = `document.querySelector('table.rows tbody tr:nth-child(1) .prov-chip')`
+				tipSays := func(want ...string) string {
+					cond := chipTip + ` && ` + chipTip + `.getAttribute('aria-hidden') === 'true'`
+					for _, w := range want {
+						cond += ` && ` + chipTip + `.textContent.includes('` + w + `')`
+					}
+					return cond
+				}
+				alphaTip := tipSays("Claude Code", "Account: user@example.com", "CLI 2.1.353", "Weekly limit 61% · resets ", "Read ")
+				if err := chromedp.Do(ctx, clickButton(`table.rows tbody tr:nth-child(1) .prov-chip`)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(alphaTip + ` && document.activeElement === ` + alphaChip)
+				if read(`String((function (p, b) { var r = p.getBoundingClientRect(), s = b.closest('.prov-item').getBoundingClientRect(); return (r.top >= s.bottom || r.bottom <= s.top) && r.left >= 0 && r.right <= innerWidth; })(`+chipTip+`, `+alphaChip+`))`) != "true" {
+					t.Error("the chip's tooltip covers the chip or its version, or leaves the window")
+				}
+				shoot("chip", false)
+				refresh()
+				waitFor(alphaTip + ` && document.activeElement === ` + alphaChip)
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`!` + chipTip)
+				read(`document.activeElement.blur(), 'ok'`)
+				if !size.mobile {
+					var xy []float64
+					if err := json.Unmarshal([]byte(read(`JSON.stringify((function (r) { return [r.left + r.width / 2, r.top + r.height / 2]; })(document.querySelectorAll('table.rows tbody tr:nth-child(1) .prov-chip')[1].getBoundingClientRect()))`)), &xy); err != nil {
+						t.Fatal(err)
+					}
+					if err := chromedp.Do(ctx, chromedp.MouseEvent("mouseMoved", xy[0], xy[1])); err != nil {
+						t.Fatal(err)
+					}
+					waitFor(tipSays("Codex", "Account: dev@example.org", "CLI 0.172.0", "Weekly limit 88%"))
+					if err := chromedp.Do(ctx, chromedp.MouseEvent("mouseMoved", 5, 5)); err != nil {
+						t.Fatal(err)
+					}
+					waitFor(`!` + chipTip)
 				}
 
 				// After the console's upgrade, the next read of the list compares each atcd with the new version.

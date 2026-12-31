@@ -62,9 +62,20 @@ type MachineView struct {
 	// Checkouts is the repositories of the registry on the machine as its last report gives them (console-api.md,
 	// "Machines"); empty when its atcd reports none.
 	Checkouts []MachineCheckout `json:"checkouts"`
+	// Providers is each provider CLI as the last report gives it (console-api.md, "Machines"); empty before one.
+	Providers []MachineProvider `json:"providers"`
 	// Report is the last heartbeat report and Manifest the last session-open manifest, as stored.
 	Report   json.RawMessage `json:"report,omitempty"`
 	Manifest json.RawMessage `json:"manifest,omitempty"`
+}
+
+// MachineProvider is one provider CLI on a machine: whether it is installed, its version ("" when unknown) and
+// whether it is signed in.
+type MachineProvider struct {
+	Provider string `json:"provider"`
+	Present  bool   `json:"present"`
+	Version  string `json:"version,omitempty"`
+	SignIn   string `json:"sign_in"`
 }
 
 // MachineCheckout is one repository's checkout on a machine, as its last report gives it.
@@ -85,7 +96,8 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 		WorkerCap: m.WorkerCap, EffectiveWorkerCap: store.EffectiveWorkerCap(m, s),
 		CapacityAvailable: m.CapacityAvailable, DesiredRev: m.DesiredRev, EventsHighWater: m.EventsHighWater,
 		LastBeatAt: m.LastBeatAt, ReportedAt: m.ReportedAt, CreatedAt: m.CreatedAt, RevokedAt: m.RevokedAt,
-		LiveSessions: live, Warnings: []string{}, Checkouts: []MachineCheckout{}, Report: m.LastReport, Manifest: m.Manifest,
+		LiveSessions: live, Warnings: []string{}, Checkouts: []MachineCheckout{}, Providers: []MachineProvider{},
+		Report: m.LastReport, Manifest: m.Manifest,
 	}
 	v.OS, v.Arch, v.LabdVersion = deref(m.OS), deref(m.Arch), deref(m.LabdVersion)
 	if m.Protocol != nil {
@@ -101,10 +113,17 @@ func machineView(m store.Machine, live int, s store.Settings) MachineView {
 	}
 	if len(m.LastReport) > 0 {
 		var report struct {
-			Warnings []string `json:"warnings"`
+			Warnings  []string                `json:"warnings"`
+			Providers []protocol.ProviderInfo `json:"providers"`
 		}
-		if json.Unmarshal(m.LastReport, &report) == nil && report.Warnings != nil {
-			v.Warnings = report.Warnings
+		if json.Unmarshal(m.LastReport, &report) == nil {
+			if report.Warnings != nil {
+				v.Warnings = report.Warnings
+			}
+			// A report stored before the console cleaned versions on receipt is cleaned here.
+			for _, p := range report.Providers {
+				v.Providers = append(v.Providers, MachineProvider{Provider: p.Provider, Present: p.Present, Version: protocol.CLIVersion(p.Version), SignIn: p.SignIn})
+			}
 		}
 	}
 	return v

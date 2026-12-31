@@ -124,6 +124,33 @@ type ProviderInfo struct {
 	CheckedAgeMs *int64 `json:"checked_age_ms,omitempty"`
 }
 
+// MaxCLIVersionLen bounds a provider CLI's version (worker-protocol.md, "Heartbeat").
+const MaxCLIVersionLen = 32
+
+// CLIVersion returns a provider CLI's version when it is one CodeATC stores and shows: at most MaxCLIVersionLen
+// bytes, a digit first, then only ASCII letters, digits, '.', '+' and '-'. Anything else is "", an unknown version.
+// The version is what the CLI printed, so it is untrusted.
+func CLIVersion(version string) string {
+	if version == "" || len(version) > MaxCLIVersionLen || version[0] < '0' || version[0] > '9' {
+		return ""
+	}
+	for i := 0; i < len(version); i++ {
+		c := version[i]
+		if (c < '0' || c > '9') && (c < 'a' || c > 'z') && (c < 'A' || c > 'Z') && c != '.' && c != '+' && c != '-' {
+			return ""
+		}
+	}
+	return version
+}
+
+// CleanProviderVersions replaces each version that CLIVersion refuses with "", in place, so that a version an atcd
+// read wrongly never reaches the store or a page.
+func CleanProviderVersions(providers []ProviderInfo) {
+	for i := range providers {
+		providers[i].Version = CLIVersion(providers[i].Version)
+	}
+}
+
 // Validate checks the enumerations.
 func (p ProviderInfo) Validate() error {
 	switch {

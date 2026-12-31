@@ -86,6 +86,7 @@ func (c *Console) openSession(w http.ResponseWriter, r *http.Request, m store.Ma
 	if req.LabdVersion == "" || len(req.LabdVersion) > 64 {
 		return protocol.Invalid("labd_version is missing or too long")
 	}
+	protocol.CleanProviderVersions(req.Manifest.Providers)
 	if err := req.Manifest.Validate(); err != nil {
 		c.log.Warn("session manifest has a value this console does not know", "machine", m.Name, "reason", err.Error())
 	}
@@ -133,6 +134,8 @@ func (c *Console) heartbeat(w http.ResponseWriter, r *http.Request, m store.Mach
 	}
 	var reportError string
 	if report != nil {
+		// A CLI version is what the CLI printed: one this console would not show is dropped, not the report.
+		protocol.CleanProviderVersions(report.Providers)
 		if err := report.Validate(); err != nil {
 			c.log.Warn("heartbeat report not kept", "machine", m.Name, "reason", err.Error())
 			reportError = "the report was not kept: " + err.Error()

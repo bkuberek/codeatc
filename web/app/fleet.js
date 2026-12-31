@@ -43,8 +43,8 @@
   function clampPct(v) { return present(v) ? Math.max(0, Math.min(100, v)) : null; }
 
   // meters are the CPU, memory and disk meters of a machine, from health.readings: {key, label, pct, text, mark,
-  // title}, pct null when the reading is. Disk is the fullest volume's use. load is the per-core load beside CPU, only
-  // while a reason has the load's metric; its number stays in CPU's title.
+  // title}, pct null when the reading is. Disk is the fullest volume's use. load is the per-core load under CPU whenever
+  // the report has it, {text, mark}, marked only while a reason has the load's metric; null when it has none.
   function meters(m) {
     var health = healthOf(m), r = health.readings || {};
     var reasons = health.reasons || [];
@@ -54,7 +54,7 @@
     var loadMark = HL.markOf(reasons, 'load');
     return {
       muted: health.state === 'unknown',
-      load: loadMark && present(r.load_per_core) ? { text: 'load ' + r.load_per_core.toFixed(2), mark: loadMark } : null,
+      load: present(r.load_per_core) ? { text: 'load ' + r.load_per_core.toFixed(2), mark: loadMark || '' } : null,
       list: [
         { key: 'cpu', label: 'CPU', pct: clampPct(cpu), text: pctText(cpu), mark: HL.markOf(reasons, 'cpu'),
           title: present(cpu) ? 'CPU ' + Math.round(cpu) + '% used' + (loadText ? ' · ' + loadText : '') : (loadText || 'CPU not reported') },
@@ -96,14 +96,64 @@
   // meterKind is the colour of a weekly use: ok, warn from 80% and bad from 95%, as the Subscriptions panel's bars.
   function useKind(pct) { return pct >= 95 ? 'bad' : pct >= 80 ? 'warn' : 'ok'; }
 
-  // providerChips are a machine's subscriptions as chips: {provider, label, full, weekly}. full is the whole account,
-  // for the chip's title and its accessible name.
-  function providerChips(m, windows) {
+  // cliVersionOf is the version of a provider's CLI as the machine's last report gives it, '' when unknown.
+  function cliVersionOf(m, provider) {
+    var p = (m.providers || []).filter(function (x) { return x.provider === provider; })[0];
+    return (p && p.present && p.version) || '';
+  }
+
+  // windowLabel names a usage window for a chip's details: "Weekly limit", "5-hour session", else its name in words.
+  function windowLabel(name) {
+    if (name === 'weekly') return 'Weekly limit';
+    if (name === 'five_hour') return '5-hour session';
+    var s = String(name || '').replace(/_/g, ' ');
+    return s.charAt(0).toUpperCase() + s.slice(1);
+  }
+
+  // resetClock is when a window resets, as a short date and time: "Sat, Jan 3 14:00".
+  function resetClock(ms) {
+    var d = new Date(ms);
+    return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' }) + ' ' +
+      d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+  }
+
+  // windowLine is one window of a chip's details: its name, its use and when it resets.
+  function windowLine(w) {
+    var use = present(w.used_pct) ? (w.at_least ? 'at least ' : '') + Math.round(w.used_pct) + '%' : 'unknown';
+    return windowLabel(w.window_name) + ' ' + use + (w.resets_at ? ' · resets ' + resetClock(w.resets_at) : '');
+  }
+
+  // chipDetails are the lines of a chip's tooltip, for its subscription s on machine m: the provider, the account, the
+  // CLI's version, the weekly limit with its reset, the subscription's other windows, and when its windows were last
+  // read. now is the time the "ago" is counted from.
+  function chipDetails(m, s, windows, now) {
+    var own = (windows || []).filter(function (x) { return s.subscription_id && x.provider === s.provider && x.subscription_id === s.subscription_id; });
+    var weekly = own.filter(function (x) { return x.window_name === 'weekly'; })[0];
+    var others = own.filter(function (x) { return x.window_name !== 'weekly'; }).sort(function (a, b) { return a.window_name < b.window_name ? -1 : 1; });
+    var version = cliVersionOf(m, s.provider);
+    var lines = [PROVIDERS[s.provider] || s.provider, 'Account: ' + (s.name || 'Unattributed') + (s.manual ? ' (manual)' : ''),
+      version ? 'CLI ' + version : 'CLI version unknown', weekly ? windowLine(weekly) : 'Weekly limit unknown'];
+    others.forEach(function (w) { lines.push(windowLine(w)); });
+    var read = own.reduce(function (t, w) { return Math.max(t, w.observed_at || 0); }, 0);
+    if (read) {
+      var ago = U.ago(read, now);
+      lines.push('Read ' + (ago === 'now' ? 'just now' : ago + ' ago'));
+    }
+    return lines;
+  }
+
+  // providerChips are a machine's subscriptions as chips: {provider, label, use, full, weekly, kind, version, details}.
+  // use is the weekly limit's share ("61%", '' when unknown), shown in the chip after the label; full is the chip's
+  // accessible name; version is the provider CLI's, '' when unknown, shown under the chip; details are the lines of its
+  // tooltip (chipDetails).
+  function providerChips(m, windows, now) {
     return (m.subscriptions || []).map(function (s) {
       var weekly = weeklyOf(windows, s.provider, s.subscription_id);
+      var version = cliVersionOf(m, s.provider);
       var full = (PROVIDERS[s.provider] || s.provider) + ': ' + (s.name || 'Unattributed') + (s.manual ? ' (manual)' : '');
       if (weekly) full += ' · weekly ' + (weekly.atLeast ? 'at least ' : '') + Math.round(weekly.pct) + '%';
-      return { provider: s.provider, label: accountLabel(s.name), full: full, weekly: weekly, kind: weekly ? useKind(weekly.pct) : '' };
+      return { provider: s.provider, label: accountLabel(s.name), use: weekly ? Math.round(weekly.pct) + '%' : '', full: full, weekly: weekly,
+        kind: weekly ? useKind(weekly.pct) : '', version: version, details: chipDetails(m, s, windows, now) };
     });
   }
 
@@ -152,7 +202,7 @@
 
   var X = {
     STALE_MS: STALE_MS, statusOf: statusOf, notesOf: notesOf, meters: meters, workersOf: workersOf, accountLabel: accountLabel,
-    weeklyOf: weeklyOf, providerChips: providerChips, systemOf: systemOf, heardOf: heardOf, atcdOf: atcdOf, summary: summary,
+    weeklyOf: weeklyOf, providerChips: providerChips, chipDetails: chipDetails, windowLabel: windowLabel, systemOf: systemOf, heardOf: heardOf, atcdOf: atcdOf, summary: summary,
   };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
@@ -223,7 +273,7 @@
   function cpuCell(m) {
     var set = meters(m);
     var cell = meterCell(set.list[0], set.muted);
-    if (set.load) cell.appendChild(h('span', { class: 'load-tag mark-' + set.load.mark, 'data-metric': 'load', text: set.load.text }));
+    if (set.load) cell.appendChild(h('span', { class: 'load-tag' + (set.load.mark ? ' mark-' + set.load.mark : ''), 'data-metric': 'load', text: set.load.text }));
     return cell;
   }
 
@@ -236,18 +286,23 @@
       h('span', { class: 'meter-sub', text: w.takes ? w.sessions : w.sessions + ' · no workers' }));
   }
 
-  function providersCell(m, windows) {
-    var chips = providerChips(m, windows);
+  // providersCell is a machine's chips: each a button with the account's label and the weekly limit's share, the CLI's
+  // version under it, and its details in a tooltip (chipTip) and, for screen readers, as its description.
+  function providersCell(m, windows, now, chipTip) {
+    var chips = providerChips(m, windows, now);
     if (!chips.length) return h('span', { class: 'note', text: 'Unattributed' });
-    return h('div', { class: 'prov-chips' }, chips.map(function (c) {
-      return h('span', { class: 'prov-chip prov-' + c.provider, title: c.full },
+    return h('div', { class: 'prov-chips' }, chips.map(function (c, i) {
+      var key = m.id + '-' + i, descID = 'prov-details-' + key;
+      var chip = h('button', { type: 'button', class: 'prov-chip prov-' + c.provider, 'aria-describedby': descID, 'data-chip': key, 'data-focus-key': 'chip-' + key },
         h('span', { class: 'sr-only', text: c.full }),
         h('span', { class: 'prov-chip-label', 'aria-hidden': 'true', text: c.label }),
+        c.use ? h('span', { class: 'prov-chip-pct use-' + c.kind, 'aria-hidden': 'true' }, h('span', { class: 'prov-chip-sep', text: '·' }), h('span', { text: c.use })) : null,
         c.weekly ? h('span', { class: 'prov-chip-use mbar-' + c.kind, 'aria-hidden': 'true' }) : null);
-    }).map(function (node, i) {
-      var c = chips[i];
-      if (c.weekly) node.lastChild.style.setProperty('--pct', c.weekly.pct + '%');
-      return node;
+      if (c.weekly) chip.lastChild.style.setProperty('--pct', c.weekly.pct + '%');
+      chipTip.bind(chip, key, c.details);
+      return h('span', { class: 'prov-item' }, chip,
+        c.version ? h('span', { class: 'prov-version', 'aria-hidden': 'true', text: c.version }) : null,
+        h('span', { class: 'sr-only', id: descID, text: c.details.join('. ') }));
     }));
   }
 
@@ -389,9 +444,79 @@
     };
   }
 
-  // listTable is the Machines list's table. data is {machines, windows, consoleVersion, now}; tip is a tipper().
-  function listTable(data, tip) {
+  // chipTipper is the list's one tooltip of a provider chip's details. It shows while the pointer rests on a chip, while
+  // a chip has the focus (a tap on a touch screen focuses it) and after a press, and hides when the pointer leaves an
+  // unfocused chip, on blur, on Escape or on a press elsewhere. It survives a refresh of the list: reopen() shows it again
+  // on the rebuilt chip of the same key. It is for the eye only: each chip's description carries the same text.
+  function chipTipper() {
+    var tip = h('div', { class: 'prov-tip', popover: 'manual', id: 'machine-chip-tip', 'aria-hidden': 'true' });
+    var openKey = null, anchor = null, chips = {};
+
+    function place() {
+      if (!anchor || !tip.isConnected) return;
+      // Under the chip's version line, so the tip never hides it.
+      var r = (anchor.closest('.prov-item') || anchor).getBoundingClientRect(), width = tip.offsetWidth, height = tip.offsetHeight;
+      var top = r.bottom + 6;
+      if (top + height > root.innerHeight - 8 && r.top - height - 6 >= 8) top = r.top - height - 6;
+      tip.style.left = Math.max(8, Math.min(r.left, root.innerWidth - width - 8)) + 'px';
+      tip.style.top = Math.max(8, top) + 'px';
+    }
+    function show(key) {
+      var c = chips[key];
+      if (!c) return;
+      if (!tip.isConnected) document.body.appendChild(tip);
+      anchor = c.button;
+      openKey = key;
+      U.clear(tip);
+      c.details.forEach(function (line, i) { tip.appendChild(h(i ? 'div' : 'strong', { class: i ? 'prov-tip-line' : 'prov-tip-head', text: line })); });
+      if (!tip.matches(':popover-open')) tip.showPopover();
+      place();
+    }
+    function hide() {
+      if (tip.isConnected && tip.matches(':popover-open')) tip.hidePopover();
+      anchor = null; openKey = null;
+    }
+    function onDocDown(e) { if (openKey && !(anchor && anchor.contains(e.target))) hide(); }
+    function onKey(e) { if (openKey && e.key === 'Escape') hide(); }
+    function onMove() { if (openKey) place(); }
+    document.addEventListener('pointerdown', onDocDown, true);
+    document.addEventListener('keydown', onKey);
+    root.addEventListener('scroll', onMove, true);
+    root.addEventListener('resize', onMove);
+
+    return {
+      node: tip,
+      bind: function (button, key, details) {
+        chips[key] = { button: button, details: details };
+        button.addEventListener('pointerenter', function (e) { if (e.pointerType === 'mouse') show(key); });
+        button.addEventListener('pointerleave', function (e) { if (e.pointerType === 'mouse' && openKey === key && document.activeElement !== button) hide(); });
+        button.addEventListener('focus', function () { show(key); });
+        // A refresh replaces a focused chip: the hide waits a turn, so the rebuilt chip with the same key keeps the tip.
+        button.addEventListener('blur', function () { setTimeout(function () { if (openKey === key && anchor === button && document.activeElement !== button) hide(); }, 0); });
+        button.addEventListener('click', function () { show(key); });
+      },
+      reset: function () { chips = {}; },
+      reopen: function () {
+        if (!openKey) return;
+        if (chips[openKey]) show(openKey); else hide();
+      },
+      openKey: function () { return openKey; },
+      stop: function () {
+        hide();
+        if (tip.isConnected) tip.remove();
+        document.removeEventListener('pointerdown', onDocDown, true);
+        document.removeEventListener('keydown', onKey);
+        root.removeEventListener('scroll', onMove, true);
+        root.removeEventListener('resize', onMove);
+      },
+    };
+  }
+
+  // listTable is the Machines list's table. data is {machines, windows, consoleVersion, now}; tip is a tipper() and
+  // chipTip a chipTipper().
+  function listTable(data, tip, chipTip) {
     tip.reset();
+    chipTip.reset();
     return UI.table([
       { label: 'Machine', cls: 'main', cell: nameCell },
       { label: 'Status', cls: 'status-col', cell: function (m) { return statusCell(m, tip); } },
@@ -399,7 +524,7 @@
       { label: 'Memory', cls: 'meter-col', cell: function (m) { var set = meters(m); return meterCell(set.list[1], set.muted); } },
       { label: 'Disk', cls: 'meter-col', cell: function (m) { var set = meters(m); return meterCell(set.list[2], set.muted); } },
       { label: 'Workers', cls: 'meter-col', cell: workersCell },
-      { label: 'Providers', cls: 'prov-col', cell: function (m) { return providersCell(m, data.windows); } },
+      { label: 'Providers', cls: 'prov-col', cell: function (m) { return providersCell(m, data.windows, data.now, chipTip); } },
       { label: 'atcd', cls: 'atcd-col', cell: function (m) { return atcdCell(m, data.consoleVersion); } },
       { label: 'Heard', cls: 'heard-col', cell: function (m) { return heardCell(m, data.now); } },
     ], data.machines, { empty: 'No machine has joined yet.', cls: 'machine-rows', rowClass: function (m) { return 'machine-row state-' + statusOf(m).key; } });
@@ -415,5 +540,5 @@
     return line;
   }
 
-  root.LabFleet = { listTable: listTable, summaryLine: summaryLine, tipper: tipper, logic: X };
+  root.LabFleet = { listTable: listTable, summaryLine: summaryLine, tipper: tipper, chipTipper: chipTipper, logic: X };
 })(typeof window !== 'undefined' ? window : globalThis);
