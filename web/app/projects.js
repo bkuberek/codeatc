@@ -989,7 +989,7 @@
     function pick(k) { return e[k] === undefined ? d[k] : e[k]; }
     function defaultText(v) { return h('span', { class: 'economy-default', text: 'Default: ' + v }); }
     var rule = h('select', { id: 'economy-escalation' },
-      [['coordinator', 'The coordinator picks a higher tier'], ['owner', 'The coordinator asks you which higher tier'], ['off', 'Off: no escalation rule in the brief']].map(function (o) {
+      [['coordinator', 'The coordinator picks a higher tier'], ['owner', 'Ask me which higher tier'], ['off', 'Off: no escalation rule in the brief']].map(function (o) {
         return h('option', { value: o[0], text: o[1], selected: o[0] === pick('escalation') });
       }));
     var rounds = h('input', { type: 'number', id: 'economy-escalate-rounds', min: '1', max: '10', value: String(pick('escalate_after_review_rounds')) });

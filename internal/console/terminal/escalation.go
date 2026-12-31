@@ -9,6 +9,9 @@ import (
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
+// errEscalationOff refuses a launch that names escalates when the project's escalation setting is off.
+var errEscalationOff = protocol.Invalid("escalates is refused: escalation is off for this project")
+
 // withEscalation checks a launch that escalates a failed attempt (coordinators.md, "Escalation") once its tier is
 // resolved: the escalated lane, by lane ID or handle, is a session of the same project, and the launch's tier is above
 // the tier that lane ran at. It links the launch to that lane, gives it the lane's issue when it names none, and puts
@@ -20,6 +23,9 @@ func (m *Module) withEscalation(ctx context.Context, req LaunchRequest, project 
 	if req.Escalates == "" || req.keepTier || req.resumedFrom != "" {
 		return req, nil
 	}
+	if project.EconomySettings().Escalation == store.EscalationOff {
+		return req, errEscalationOff
+	}
 	failed, err := m.escalatedLane(ctx, req.Escalates)
 	if err != nil {
 		return req, err
@@ -30,6 +36,10 @@ func (m *Module) withEscalation(ctx context.Context, req LaunchRequest, project 
 		return req, protocol.Invalid("escalates names %s, a session of another project", name)
 	case failed.Role == protocol.RoleCoordinator:
 		return req, protocol.Invalid("escalates names %s, a coordinator, not an attempt", name)
+	case failed.Live():
+		return req, protocol.Invalid("escalates names %s, which is still live; stop it first", name)
+	case req.IssueRef != "" && failed.IssueRef != nil && *failed.IssueRef != "" && req.IssueRef != *failed.IssueRef:
+		return req, protocol.Invalid("escalates names %s, an attempt at %s, not %s", name, *failed.IssueRef, req.IssueRef)
 	case protocol.TierRank(req.Tier) <= protocol.TierRank(failed.Tier):
 		return req, protocol.Invalid("an escalation raises the tier; %s ran at %s", name, failed.Tier)
 	}
