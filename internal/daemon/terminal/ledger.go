@@ -338,12 +338,27 @@ func (l *ledger) retire(laneID, launchID string, change func(*entry)) (bool, err
 	return true, l.save()
 }
 
-// forget drops an entry that has nothing left to do. One that holds an earlier launch's pending child cleanup stays
-// until the cleanup succeeds.
-func (l *ledger) forget(laneID string) error {
+// closeIf marks the lane's entry closed only while it is the entry of the launch: a relaunch of the lane replaces
+// the entry (put), and an upkeep pass or a stop that read the earlier launch's entry must not end the relaunch's. It
+// reports whether it changed the entry.
+func (l *ledger) closeIf(laneID, launchID string) (bool, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if e, ok := l.entries[laneID]; !ok || len(e.EarlierCleanups) > 0 {
+	e, ok := l.entries[laneID]
+	if !ok || e.LaunchID != launchID {
+		return false, nil
+	}
+	e.State = stateClosed
+	return true, l.save()
+}
+
+// forget drops the lane's entry, which has nothing left to do, while it is the entry of the launch: a relaunch's entry
+// that replaced it meanwhile stays. One that holds an earlier launch's pending child cleanup stays until the cleanup
+// succeeds.
+func (l *ledger) forget(laneID, launchID string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if e, ok := l.entries[laneID]; !ok || e.LaunchID != launchID || len(e.EarlierCleanups) > 0 {
 		return nil
 	}
 	delete(l.entries, laneID)

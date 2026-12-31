@@ -99,7 +99,7 @@ func TestPutOfANewLaunchKeepsTheEarlierPendingCleanup(t *testing.T) {
 	if got, _ := l.get("alpha"); !reflect.DeepEqual(got.EarlierCleanups, want) {
 		t.Fatalf("earlier cleanups after a third launch = %+v, want %+v", got.EarlierCleanups, want)
 	}
-	if err := l.forget("alpha"); err != nil {
+	if err := l.forget("alpha", "launch-3"); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := l.get("alpha"); !ok {

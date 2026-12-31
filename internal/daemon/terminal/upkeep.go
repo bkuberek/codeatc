@@ -207,7 +207,7 @@ func (h *Handler) flushExit(ctx context.Context, laneID string) {
 		return
 	}
 	if !e.PendingExit.WorktreeDone {
-		worktree := h.cleanWorktree(ctx, laneID)
+		worktree := h.cleanWorktree(ctx, laneID, e.LaunchID)
 		if ctx.Err() != nil {
 			// atcd is stopping: the cleanup may have been cut short, and its outcome says nothing. The next atcd
 			// runs it again.
@@ -246,7 +246,7 @@ func (h *Handler) flushExit(ctx context.Context, laneID string) {
 		return
 	}
 	if again, ok := h.ledger.get(laneID); ok && again.State == stateClosed && again.Worktree == worktreeNone {
-		_ = h.ledger.forget(laneID)
+		_ = h.ledger.forget(laneID, again.LaunchID)
 	}
 }
 
@@ -314,12 +314,17 @@ func (h *Handler) closeEntry(ctx context.Context, e entry) {
 	if !h.finishCleanup(ctx, e) {
 		return
 	}
-	if _, err := h.ledger.update(e.LaneID, func(e *entry) { e.State = stateClosed }); err != nil {
+	// e may be a copy read before a relaunch of the lane replaced its entry: only the entry of e's launch is closed,
+	// cleaned and forgotten, never the relaunch's (terminal.md, "Exit reports").
+	closed, err := h.ledger.closeIf(e.LaneID, e.LaunchID)
+	if err != nil {
 		h.cfg.Logger.Error("launches.json could not be written", "error", err)
+	} else if !closed {
+		return
 	}
-	h.cleanWorktree(ctx, e.LaneID)
+	h.cleanWorktree(ctx, e.LaneID, e.LaunchID)
 	if again, ok := h.ledger.get(e.LaneID); ok && again.Worktree == worktreeNone && again.PendingExit == nil {
-		_ = h.ledger.forget(e.LaneID)
+		_ = h.ledger.forget(e.LaneID, e.LaunchID)
 	}
 }
 
@@ -336,9 +341,9 @@ func (h *Handler) sweepWorktrees(ctx context.Context) {
 		if !h.finishCleanup(ctx, e) {
 			continue
 		}
-		h.cleanWorktree(ctx, e.LaneID)
+		h.cleanWorktree(ctx, e.LaneID, e.LaunchID)
 		if again, ok := h.ledger.get(e.LaneID); ok && again.State == stateClosed && again.Worktree == worktreeNone && again.PendingExit == nil {
-			_ = h.ledger.forget(e.LaneID)
+			_ = h.ledger.forget(e.LaneID, e.LaunchID)
 		}
 	}
 }

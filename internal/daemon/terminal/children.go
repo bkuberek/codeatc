@@ -471,7 +471,7 @@ func (h *Handler) retryEarlierCleanups(ctx context.Context, entries []entry) (fa
 		default:
 			if again, ok := h.ledger.get(e.LaneID); ok && again.State == stateClosed && !again.CleanupPending &&
 				again.Worktree == worktreeNone && again.PendingExit == nil {
-				_ = h.ledger.forget(e.LaneID)
+				_ = h.ledger.forget(e.LaneID, again.LaunchID)
 			}
 		}
 		unlock()
