@@ -61,48 +61,99 @@ func (r *Reader) list(ctx context.Context) ([]protocol.WorkItem, int, bool, erro
 	if err != nil {
 		return nil, 0, false, err
 	}
+	// Open issues first, then the recently resolved ones, in one shared budget: work.md, "The work item".
+	open := `project = "` + r.project + `" AND statusCategory != Done ORDER BY key ASC`
+	closed := `project = "` + r.project + `" AND statusCategory = Done AND resolved >= -14d ORDER BY resolved DESC`
+	var items []protocol.WorkItem
+	seen := map[string]bool{}
+	dropped, lowerBound, err := r.readPass(ctx, auth, open, maxItems, &items, seen)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	if lowerBound && r.config.Deployment != "data_center" {
+		// Cloud already knows a minimum; the closed issues cannot lower it.
+		return items, dropped, lowerBound, nil
+	}
+	more, moreLower, err := r.readPass(ctx, auth, closed, maxItems-len(items), &items, seen)
+	if err != nil {
+		return nil, 0, false, err
+	}
+	return items, dropped + more, lowerBound || moreLower, nil
+}
+
+// readPass appends up to budget unseen issues of one JQL query to items and reports how many it left behind. With a
+// budget of zero it only probes whether the query has any issue.
+func (r *Reader) readPass(ctx context.Context, auth *remote.Client, jql string, budget int, items *[]protocol.WorkItem, seen map[string]bool) (int, bool, error) {
 	endpoint := "/rest/api/3/search/jql"
 	if r.config.Deployment == "data_center" {
 		endpoint = "/rest/api/2/search"
 	}
-	query := url.Values{"jql": {`project = "` + r.project + `" AND (statusCategory != Done OR resolved >= -14d) ORDER BY key ASC`}, "fields": {fields}}
-	var items []protocol.WorkItem
-	seenIDs, seenTokens := map[string]bool{}, map[string]bool{}
-	start := 0
+	query := url.Values{"jql": {jql}, "fields": {fields}}
+	passSeen, seenTokens := map[string]bool{}, map[string]bool{}
+	start, taken := 0, 0
 	dropped, lowerBound := 0, false
-	for len(items) < maxItems {
-		query.Set("maxResults", strconv.Itoa(min(100, maxItems-len(items))))
+	if budget <= 0 {
+		query.Set("maxResults", "1")
+		query.Set("fields", "key")
+		if r.config.Deployment == "data_center" {
+			query.Set("startAt", "0")
+		}
+		var p page
+		if err := r.get(ctx, auth, endpoint, query, &p); err != nil {
+			return 0, false, err
+		}
+		if p.Issues == nil || len(p.Issues) > 1 {
+			return 0, false, failure("parse_failed")
+		}
+		if len(p.Issues) == 0 {
+			return 0, false, nil
+		}
+		if r.config.Deployment == "data_center" {
+			if p.Total < 1 {
+				return 0, false, failure("parse_failed")
+			}
+			return p.Total, false, nil
+		}
+		return 1, true, nil
+	}
+	for taken < budget {
+		query.Set("maxResults", strconv.Itoa(min(100, budget-taken)))
 		if r.config.Deployment == "data_center" {
 			query.Set("startAt", strconv.Itoa(start))
 		}
 		var p page
 		if err := r.get(ctx, auth, endpoint, query, &p); err != nil {
-			return nil, 0, false, err
+			return 0, false, err
 		}
 		if p.Issues == nil || len(p.Issues) > 100 {
-			return nil, 0, false, failure("parse_failed")
+			return 0, false, failure("parse_failed")
 		}
 		added := 0
 		for _, issue := range p.Issues {
 			if !r.validIssue(issue.Key) {
-				return nil, 0, false, failure("parse_failed")
+				return 0, false, failure("parse_failed")
 			}
-			if seenIDs[issue.Key] {
+			if passSeen[issue.Key] {
 				continue
 			}
-			seenIDs[issue.Key] = true
-			items = append(items, issue.item(r.config.StateMap, false))
+			passSeen[issue.Key] = true
 			added++
-			if len(items) == maxItems {
+			if seen[issue.Key] {
+				continue // an issue that changed state between the two queries
+			}
+			seen[issue.Key] = true
+			*items = append(*items, issue.item(r.config.StateMap, false))
+			taken++
+			if taken == budget {
 				break
 			}
 		}
 		if len(p.Issues) > 0 && added == 0 {
-			return nil, 0, false, failure("parse_failed")
+			return 0, false, failure("parse_failed")
 		}
 		if r.config.Deployment == "data_center" {
 			if p.StartAt != start || p.Total < 0 {
-				return nil, 0, false, failure("parse_failed")
+				return 0, false, failure("parse_failed")
 			}
 			start += len(p.Issues)
 			dropped = max(0, p.Total-start)
@@ -115,17 +166,17 @@ func (r *Reader) list(ctx context.Context) ([]protocol.WorkItem, int, bool, erro
 				break
 			}
 			if seenTokens[p.NextPageToken] || len(p.NextPageToken) > 8192 {
-				return nil, 0, false, failure("parse_failed")
+				return 0, false, failure("parse_failed")
 			}
 			seenTokens[p.NextPageToken] = true
 			query.Set("nextPageToken", p.NextPageToken)
 			dropped, lowerBound = 1, true
 		}
 		if added == 0 {
-			return nil, 0, false, failure("parse_failed")
+			return 0, false, failure("parse_failed")
 		}
 	}
-	return items, dropped, lowerBound, nil
+	return dropped, lowerBound, nil
 }
 
 // Item reads one issue in this project, including its description.
