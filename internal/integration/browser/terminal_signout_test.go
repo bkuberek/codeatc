@@ -12,9 +12,9 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// socketSpy records, in sessionStorage so that it survives a navigation, every attach socket the page opens, the code
+// signoutSocketSpy records, in sessionStorage so that it survives a navigation, every attach socket the page opens, the code
 // each one closed with, and what the page fetched after the first close.
-const socketSpy = `(() => {
+const signoutSocketSpy = `(() => {
   const Native = window.WebSocket;
   const log = (k, v) => sessionStorage.setItem(k, JSON.stringify([...JSON.parse(sessionStorage.getItem(k) || '[]'), v]));
   window.WebSocket = class extends Native {
@@ -37,7 +37,7 @@ func TestTheTerminalPageGoesToSignInWhenTheOwnerSignsOut(t *testing.T) {
 	p := w.openTerminalPage(t, path, "desk", "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
 	p.prefix = "terminal-signout"
 	if err := chromedp.Do(p.ctx, chromedp.Func(func(ctx context.Context, tg *chromedp.Target) error {
-		_, err := cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: socketSpy})
+		_, err := cdp.Call(ctx, tg, page.AddScriptToEvaluateOnNewDocument, page.AddScriptToEvaluateOnNewDocumentParams{Source: signoutSocketSpy})
 		return err
 	})); err != nil {
 		t.Fatal(err)
