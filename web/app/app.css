@@ -351,6 +351,8 @@ input.narrow { width: 5.5rem; }
 .economy-default { font-size: 12px; color: var(--muted); }
 .economy-classes { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin: 0; display: flex; flex-direction: column; gap: 6px; }
 .economy-classes legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+/* A coordinator's held digest on its radar card: "3 held" with Deliver now (messaging.md, "Digest"). */
+.rc-held { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
 .form .actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 14px; }
 .form-error { color: var(--bad-ink); font-size: 13px; margin: 8px 0 0; min-height: 1em; }
 .field .field-error { font-size: 12px; margin: 0; min-height: 0; }

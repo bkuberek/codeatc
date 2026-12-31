@@ -69,7 +69,7 @@ func (a *applier) tellDialog(ctx context.Context, tx *store.Tx, s store.Session,
 		switch {
 		case err == nil && coordinator.Live():
 			body := facts + " " + coordinatorAdvice(dialog, cause, s.LaneID)
-			if _, err := a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID}, body); err != nil {
+			if _, err := a.systemNotice(ctx, tx, store.NewMessage{Address: protocol.AddressLane + coordinator.LaneID, ToLaneID: coordinator.LaneID, Class: store.ClassWake}, body); err != nil {
 				return err
 			}
 		case err != nil && !errors.Is(err, store.ErrNotFound):

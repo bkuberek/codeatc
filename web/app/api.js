@@ -197,6 +197,8 @@
     // conversation reads a session's messages with the owner, newest first: {limit, cursor}. The answer is {lane_id,
     // handle, can_receive, receive_reason, messages, next}. It marks nothing read.
     conversation: function (lane, params) { return get('/v1/sessions/' + enc(lane) + '/messages', params); },
+    // deliverDigest is Deliver now (messaging.md, "Digest"): a coordinator's held messages go at once. {digest_id, held}.
+    deliverDigest: function (lane) { return post('/v1/sessions/' + enc(lane) + '/digest'); },
     // The owner's broadcasts (console-api.md, "Broadcasts"). select is {role, role_slug, project, machine, states,
     // include_nested} or {lanes}. broadcastPreview answers {recipients, skipped, count, cap, over_cap, hands_off, rate};
     // sendBroadcast takes {id, select, recipients, body, kind, expires_in_ms, attachments}.

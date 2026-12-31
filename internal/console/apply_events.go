@@ -228,7 +228,7 @@ func (a *applier) applyFact(ctx context.Context, tx *store.Tx, ev protocol.Event
 		}
 		toRequester, toOwner := UnconfirmedCommandNotices(p.Command, p.CommandID, requester, target)
 		for _, notice := range []store.NewMessage{
-			{Address: protocol.AddressLane + pending.QueuedByLaneID, ToLaneID: pending.QueuedByLaneID, Body: toRequester},
+			{Address: protocol.AddressLane + pending.QueuedByLaneID, ToLaneID: pending.QueuedByLaneID, Body: toRequester, Class: store.ClassWake},
 			{Address: protocol.AddressOwner, Body: toOwner, AboutLaneID: target.LaneID},
 		} {
 			seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)

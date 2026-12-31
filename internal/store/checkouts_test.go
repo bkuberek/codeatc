@@ -766,7 +766,7 @@ var laterProjectColumns = []struct{ name, def string }{
 	{"trust_own_worktrees", "BOOLEAN NOT NULL DEFAULT TRUE"}, // 0049
 	{"done_keep_days", "INTEGER NOT NULL DEFAULT 7"},         // 0051
 	{"done_max_items", "INTEGER NOT NULL DEFAULT 20"},        // 0051
-	{"economy", "JSONB NOT NULL DEFAULT '{}'"},             // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
+	{"economy", "JSONB NOT NULL DEFAULT '{}'"},               // 0056: JSONB on Postgres, NUMERIC affinity on SQLite, which keeps text as text
 }
 
 type rawExecer interface {
