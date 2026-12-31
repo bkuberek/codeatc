@@ -28,7 +28,12 @@ const (
 	// "hookreview" (a fake Codex stops at "Hooks need review" until Escape is pressed, as Codex does with a hook it
 	// does not trust), "trust" (a fake Claude Code stops at its trust dialog: Down and Up move the selection, Enter on
 	// "Yes" goes on, Enter on "No, exit" or Escape exits with status 1), "theme" (a fake Claude Code stops at its theme
-	// picker for good) or "daemon-child" (starts a stubborn child in a new session, which writes its record to the
+	// picker for good), "automode" (a fake Claude Code stops at "Make auto mode your default permission mode?",
+	// selection on "Yes": Down and Up move it, Enter goes on, printing "auto mode set as the default" after "Yes";
+	// fakeTrustStuckEnv makes Enter on "No" leave it as it is), "trustauto" (the trust dialog, then the auto mode dialog),
+	// "bypass" (the Bypass Permissions warning, selection on "No, exit": Down and Up move it, Enter on "Yes, I accept" goes
+	// on, Enter on "No, exit" exits with status 1)
+	// or "daemon-child" (starts a stubborn child in a new session, which writes its record to the
 	// record file with ".child" appended).
 	fakeModeEnv = "ATC_FAKE_MODE"
 	// fakeCodexEnv is how a fake Codex shows its thread: "lock" (the writer lock and the rollout, the default),
@@ -140,6 +145,15 @@ func fakeCLI(name string, args []string) int {
 		if !awaitTrust(path, os.Getenv(fakeTrustRepoEnv)) {
 			return 1
 		}
+	}
+	if mode == "bypass" && name == "claude" && !awaitBypass() {
+		return 1
+	}
+	if mode == "trustauto" && name == "claude" && !awaitTrust(cwd, os.Getenv(fakeTrustRepoEnv)) {
+		return 1
+	}
+	if (mode == "automode" || mode == "trustauto") && name == "claude" && awaitAutoMode() {
+		fmt.Print("auto mode set as the default\r\n")
 	}
 	if mode == "adddir" && name == "claude" {
 		// Claude Code 2.1.353's "Adding a new directory" dialog, which atcd does not read: it reads keys for good.
@@ -322,4 +336,77 @@ func readKeys(next func(key string) bool) {
 			return
 		}
 	}
+}
+
+// awaitAutoMode draws Claude Code 2.1.353's "Make auto mode your default permission mode?" (internal/tmux/testdata/
+// first-run) with the selection on "Yes", as Claude Code does, and reads keys one at a time: Down and Up move the
+// selection, Enter confirms it. It returns whether the answer was "Yes"; Escape declines.
+func awaitAutoMode() bool {
+	yes, stuck := true, os.Getenv(fakeTrustStuckEnv) != ""
+	draw := func() {
+		ok, no := "  ❯ Yes, set auto mode as my default permission mode", "    No, keep bypass permissions"
+		if !yes {
+			ok, no = "    Yes, set auto mode as my default permission mode", "  ❯ No, keep bypass permissions"
+		}
+		fmt.Print("\033[2J\033[H" + strings.Repeat("─", 60) + "\r\n  Make auto mode your default permission mode?\r\n\r\n" +
+			"  Auto mode lets Claude handle permission prompts automatically.\r\n\r\n" + ok + "\r\n" + no +
+			"\r\n\r\n  enter to confirm · esc to decline\r\n")
+	}
+	draw()
+	answer := false
+	readKeys(func(in string) bool {
+		switch in {
+		case "Down":
+			yes = false
+		case "Up":
+			yes = true
+		case "Enter":
+			if stuck && !yes {
+				break
+			}
+			fmt.Print("\033[2J\033[H")
+			answer = yes
+			return false
+		case "Escape":
+			fmt.Print("\033[2J\033[H")
+			return false
+		}
+		draw()
+		return true
+	})
+	return answer
+}
+
+// awaitBypass draws Claude Code 2.1.353's Bypass Permissions warning (internal/tmux/testdata/first-run) with the
+// selection on "No, exit" and reads keys one at a time. It returns whether the answer was "Yes, I accept".
+func awaitBypass() bool {
+	yes := false
+	draw := func() {
+		no, ok := "  ❯ No, exit", "    Yes, I accept"
+		if yes {
+			no, ok = "    No, exit", "  ❯ Yes, I accept"
+		}
+		fmt.Print("\033[2J\033[H" + strings.Repeat("─", 60) + "\r\n  WARNING: Claude Code running in Bypass Permissions mode\r\n\r\n" +
+			"  By proceeding, you accept all responsibility for actions taken while running in Bypass Permissions mode.\r\n\r\n" +
+			no + "\r\n" + ok + "\r\n\r\n  enter to confirm · esc to cancel\r\n")
+	}
+	draw()
+	answer := false
+	readKeys(func(in string) bool {
+		switch in {
+		case "Down":
+			yes = true
+		case "Up":
+			yes = false
+		case "Enter":
+			fmt.Print("\033[2J\033[H")
+			answer = yes
+			return false
+		case "Escape":
+			return false
+		}
+		draw()
+		return true
+	})
+	return answer
 }

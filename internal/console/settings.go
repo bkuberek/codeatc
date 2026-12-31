@@ -157,6 +157,8 @@ type SettingsValues struct {
 	DefaultCoordinatorMachine *MachineRefView `json:"default_coordinator_machine"`
 	UnreadBadge               bool            `json:"unread_badge"`
 	AutoPlacement             bool            `json:"auto_placement"`
+	DialogOwnerGraceMinutes   int             `json:"dialog_owner_grace_minutes"`
+	AnswerFirstRunDialogs     bool            `json:"answer_first_run_dialogs"`
 }
 
 // MachineRefView names a machine by ID and name.
@@ -167,12 +169,14 @@ type MachineRefView struct {
 
 // SettingDefaults are what a reset gives. time_zone has none.
 type SettingDefaults struct {
-	DefaultWorktreeRoot   string `json:"default_worktree_root"`
-	DefaultWorkerCap      int    `json:"default_worker_cap"`
-	MemoryFloorBytes      int64  `json:"memory_floor_bytes"`
-	NewMachinesRunWorkers bool   `json:"new_machines_run_workers"`
-	UnreadBadge           bool   `json:"unread_badge"`
-	AutoPlacement         bool   `json:"auto_placement"`
+	DefaultWorktreeRoot     string `json:"default_worktree_root"`
+	DefaultWorkerCap        int    `json:"default_worker_cap"`
+	MemoryFloorBytes        int64  `json:"memory_floor_bytes"`
+	NewMachinesRunWorkers   bool   `json:"new_machines_run_workers"`
+	UnreadBadge             bool   `json:"unread_badge"`
+	AutoPlacement           bool   `json:"auto_placement"`
+	DialogOwnerGraceMinutes int    `json:"dialog_owner_grace_minutes"`
+	AnswerFirstRunDialogs   bool   `json:"answer_first_run_dialogs"`
 }
 
 // BootstrapInfo is what the owner may see of the bootstrap settings: never a secret.
@@ -212,12 +216,14 @@ func (c *Console) settingsResponse(r *http.Request) (SettingsResponse, error) {
 			DefaultWorktreeRoot: s.DefaultWorktreeRoot,
 			TimeZone:            s.TimeZone, DefaultWorkerCap: s.DefaultWorkerCap, MemoryFloorBytes: s.MemoryFloorBytes,
 			NewMachinesRunWorkers: s.NewMachinesRunWorkers, UnreadBadge: s.UnreadBadge, AutoPlacement: s.AutoPlacement,
+			DialogOwnerGraceMinutes: s.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: s.AnswerFirstRunDialogs,
 		},
 		Set: set,
 		Defaults: SettingDefaults{
 			DefaultWorktreeRoot: def.DefaultWorktreeRoot,
 			DefaultWorkerCap:    def.DefaultWorkerCap, MemoryFloorBytes: def.MemoryFloorBytes,
 			NewMachinesRunWorkers: def.NewMachinesRunWorkers, UnreadBadge: def.UnreadBadge, AutoPlacement: def.AutoPlacement,
+			DialogOwnerGraceMinutes: def.DialogOwnerGraceMinutes, AnswerFirstRunDialogs: def.AnswerFirstRunDialogs,
 		},
 		Console: BootstrapInfo{Mode: c.cfg.Mode, Access: c.cfg.Access, BaseURL: base, BaseURLSet: c.cfg.BaseURL != "", Version: version.Version, Commit: version.Commit, Built: version.Date},
 	}
@@ -319,13 +325,19 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 			return nil, protocol.Invalid("%s is an integer from 0 to %d", key, store.MaxWorkerCap)
 		}
 		return int(n), nil
+	case store.SettingDialogOwnerGraceMinutes:
+		n, ok := jsonInt(raw, store.MaxDialogOwnerGraceMinutes)
+		if !ok {
+			return nil, protocol.Invalid("%s is a number of minutes from 0 to %d", key, store.MaxDialogOwnerGraceMinutes)
+		}
+		return int(n), nil
 	case store.SettingMemoryFloorBytes:
 		n, ok := jsonInt(raw, store.MaxMemoryFloorBytes)
 		if !ok {
 			return nil, protocol.Invalid("%s is a number of bytes from 0 to %d (1 TiB)", key, store.MaxMemoryFloorBytes)
 		}
 		return n, nil
-	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement:
+	case store.SettingNewMachinesRunWorkers, store.SettingUnreadBadge, store.SettingAutoPlacement, store.SettingAnswerFirstRunDialogs:
 		var b bool
 		if json.Unmarshal(raw, &b) != nil {
 			return nil, protocol.Invalid("%s is true or false", key)

@@ -159,3 +159,123 @@ func TestAClaudeLaunchReportsADialogItDoesNotKnow(t *testing.T) {
 		t.Errorf("keys reached the dialog: %q", raw)
 	}
 }
+
+// "Make auto mode your default permission mode?" starts on "Yes". With the console's answer_first_run_dialogs, atcd moves the
+// selection to "No, keep …" and confirms it, so the launch keeps its own permission mode and no default is set; the
+// session goes on, and nothing is reported. A trust dialog before it gets its own keys first.
+func TestAClaudeLaunchDeclinesTheAutoModeOffer(t *testing.T) {
+	for _, c := range []struct{ name, mode, keys string }{
+		{"the offer alone", "automode", "Down Enter"},
+		{"after the trust dialog", "trustauto", "Down Enter Down Enter"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := trustRig(t)
+			rp := r.newRepo("example")
+			keys := filepath.Join(t.TempDir(), "keys")
+			r.writeEnv(map[string]string{fakeModeEnv: c.mode, fakeKeysEnv: keys})
+			item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.TrustOwnDirs, l.AnswerFirstRunDialogs = true, true })
+			r.applyLaunch(item)
+			r.launched(item)
+			waitFor(t, "the session past the offer", func() bool { return r.screenHas(session(item.LaneID), "fake claude ready") })
+			if r.screenHas(session(item.LaneID), "auto mode set as the default") {
+				t.Fatal("atcd answered Yes")
+			}
+			if read := keysRead(t, keys, len(strings.Fields(c.keys))); strings.Join(read, " ") != c.keys {
+				t.Errorf("the dialogs read %q, want %q", read, c.keys)
+			}
+			if !strings.Contains(r.logs.String(), "declined Claude Code's offer to make auto mode the default") {
+				t.Errorf("the log does not say it declined:\n%s", r.logs.String())
+			}
+			if got := r.events.ofType(protocol.EventSessionDialogWaiting); len(got) != 0 {
+				t.Errorf("an answered dialog was reported: %+v", got)
+			}
+		})
+	}
+}
+
+// With the setting off, the offer is reported (auto_mode, answers_off) and no key reaches it; one that stays after
+// "No" gets Down once and Enter at most three times, and is reported unanswered.
+func TestAClaudeLaunchReportsAnAutoModeOfferItLeaves(t *testing.T) {
+	for _, c := range []struct {
+		name, cause, keys string
+		decline, stuck    bool
+	}{
+		{"the setting is off", protocol.DialogAnswersOff, "", false, false},
+		{"the offer stays", protocol.DialogUnanswered, "Down Enter Enter Enter", true, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := trustRig(t)
+			rp := r.newRepo("example")
+			keys := filepath.Join(t.TempDir(), "keys")
+			env := map[string]string{fakeModeEnv: "automode", fakeKeysEnv: keys}
+			if c.stuck {
+				env[fakeTrustStuckEnv] = "1"
+			}
+			r.writeEnv(env)
+			item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.AnswerFirstRunDialogs = c.decline })
+			r.applyLaunch(item)
+			r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+			got := decode[protocol.DialogWaiting](t, r.waitEvent(protocol.EventSessionDialogWaiting, 1))
+			want := protocol.DialogWaiting{LaunchID: item.LaunchID, Generation: item.Generation, Dialog: protocol.DialogAutoMode, Cause: c.cause}
+			if got != want {
+				t.Fatalf("dialog_waiting = %+v, want %+v", got, want)
+			}
+			if c.keys == "" {
+				if raw, err := os.ReadFile(keys); err == nil || len(raw) != 0 {
+					t.Errorf("keys reached the dialog: %q", raw)
+				}
+				if !r.screenHas(session(item.LaneID), "❯ Yes, set auto mode") {
+					t.Error("the dialog is not where Claude Code drew it")
+				}
+				return
+			}
+			if read := keysRead(t, keys, len(strings.Fields(c.keys))); strings.Join(read, " ") != c.keys {
+				t.Errorf("the dialog read %q, want %q", read, c.keys)
+			}
+		})
+	}
+}
+
+// The Bypass Permissions warning starts on "No, exit". With answer_first_run_dialogs, atcd accepts it for a launch the
+// console runs in bypassPermissions (Down, then Enter on "Yes, I accept"), and declines it for any other (Enter on
+// "No, exit", which ends Claude Code); with the setting off it is reported (bypass, answers_off) and gets no key.
+func TestAClaudeLaunchAnswersTheBypassWarningToMatchItsMode(t *testing.T) {
+	for _, c := range []struct {
+		name, mode, keys string
+		answer, goesOn   bool
+	}{
+		{"bypass launch", "bypassPermissions", "Down Enter", true, true},
+		{"another mode", "acceptEdits", "Enter", true, false},
+		{"the setting is off", "bypassPermissions", "", false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			r := trustRig(t)
+			rp := r.newRepo("example")
+			keys := filepath.Join(t.TempDir(), "keys")
+			r.writeEnv(map[string]string{fakeModeEnv: "bypass", fakeKeysEnv: keys})
+			item := r.launchItem(rp, func(l *protocol.LaunchItem) { l.PermissionMode, l.AnswerFirstRunDialogs = c.mode, c.answer })
+			r.applyLaunch(item)
+			r.waitEvent(protocol.EventSessionLaunchStarted, 1)
+			if !c.answer {
+				got := decode[protocol.DialogWaiting](t, r.waitEvent(protocol.EventSessionDialogWaiting, 1))
+				want := protocol.DialogWaiting{LaunchID: item.LaunchID, Generation: item.Generation, Dialog: protocol.DialogBypass, Cause: protocol.DialogAnswersOff}
+				if got != want {
+					t.Fatalf("dialog_waiting = %+v, want %+v", got, want)
+				}
+				if raw, err := os.ReadFile(keys); err == nil || len(raw) != 0 {
+					t.Errorf("keys reached the dialog: %q", raw)
+				}
+				return
+			}
+			if read := keysRead(t, keys, len(strings.Fields(c.keys))); strings.Join(read, " ") != c.keys {
+				t.Fatalf("the warning read %q, want %q", read, c.keys)
+			}
+			if c.goesOn {
+				waitFor(t, "the session past the warning", func() bool { return r.screenHas(session(item.LaneID), "fake claude ready") })
+			}
+			if got := r.events.ofType(protocol.EventSessionDialogWaiting); len(got) != 0 {
+				t.Errorf("an answered dialog was reported: %+v", got)
+			}
+		})
+	}
+}
