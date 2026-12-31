@@ -27,11 +27,18 @@ func (darwinProcs) Read(pid int) (ProcInfo, error) {
 		return ProcInfo{}, fmt.Errorf("read process %d: %w", pid, ErrNoProcess)
 	}
 	start := kp.Proc.P_starttime
+	// kinfo_proc holds no session ID (e_sess is a kernel address), so getsid reads it. 0 when the process is gone
+	// by then, which the resolver takes as unknown and never as the owner.
+	sid, err := unix.Getsid(pid)
+	if err != nil {
+		sid = 0
+	}
 	return ProcInfo{
 		PID:         pid,
 		PPID:        int(kp.Eproc.Ppid),
 		StartedAtMs: start.Sec*1000 + int64(start.Usec)/1000,
 		// A process with no controlling terminal has e_tdev of NODEV (-1), or 0.
 		HasTTY: kp.Eproc.Tdev != 0 && kp.Eproc.Tdev != -1,
+		SID:    sid,
 	}, nil
 }

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/creack/pty"
+	"golang.org/x/sys/unix"
 
 	"github.com/bkuberek/codeatc/internal/daemon/localsock"
 	"github.com/bkuberek/codeatc/internal/localapi"
@@ -373,6 +374,9 @@ func TestSystemProcsReadsThisProcess(t *testing.T) {
 	}
 	if info.PID != os.Getpid() || info.PPID != os.Getppid() {
 		t.Fatalf("read %+v, want pid %d and parent %d", info, os.Getpid(), os.Getppid())
+	}
+	if sid, err := unix.Getsid(0); err != nil || info.SID != sid {
+		t.Fatalf("read session %d, want %d (%v)", info.SID, sid, err)
 	}
 	started := time.UnixMilli(info.StartedAtMs)
 	if started.After(time.Now()) || time.Since(started) > time.Hour {
