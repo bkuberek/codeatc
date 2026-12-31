@@ -17,7 +17,8 @@ type book struct {
 	sessions []store.Session
 	// roles are the roles of the live projects, for <role>:<project> (roles.md, "Addresses").
 	roles []store.Role
-	// streams are the streams of the live projects, read for the directory only.
+	// streams are the streams of the live projects, read for the directory, and otherwise only the streams that a
+	// live stream's coordinator coordinates, for its address.
 	streams  []store.Stream
 	machines map[string]store.Machine
 	projects map[string]store.Project
@@ -64,10 +65,27 @@ func loadBook(ctx context.Context, q *store.Queries) (*book, error) {
 	for _, p := range projects {
 		b.projects[p.ID] = p
 	}
+	var coordinated []string
 	for _, s := range sessions {
 		if name := title(s); name != "" {
 			b.byName[name]++
 			b.byNameOnMachine[[2]string{name, s.MachineID}]++
+		}
+		if s.ProjectID != nil {
+			if id := s.CoordinatedStream(b.projects[*s.ProjectID]); id != "" {
+				coordinated = append(coordinated, id)
+			}
+		}
+	}
+	// A stream's coordinator is reached at its stream's address, which names the stream's slug: a project without one
+	// reads no stream here.
+	if len(coordinated) > 0 {
+		byID, err := q.StreamsByID(ctx, coordinated)
+		if err != nil {
+			return nil, err
+		}
+		for _, s := range byID {
+			b.streams = append(b.streams, s)
 		}
 	}
 	return b, nil
@@ -91,9 +109,10 @@ func (b *book) projectSlug(s store.Session) string {
 }
 
 // addresses lists the addresses that reach the session and no other, best first: coordinator:<project> for the
-// project's coordinator, then handle:<handle>, which always works, then name:<name> when no other live session has
-// the name and it does not read as name:<prefix>@<machine>, then name:<name>@<machine> when no other session of the
-// machine has it, and lane:<id>, which always works.
+// project's coordinator, or coordinator:<project>/<stream> for a stream's (coordinators.md, "Streams"), then
+// handle:<handle>, which always works, then name:<name> when no other live session has the name and it does not read
+// as name:<prefix>@<machine>, then name:<name>@<machine> when no other session of the machine has it, and lane:<id>,
+// which always works.
 func (b *book) addresses(s store.Session) []string {
 	return b.addressesOf(s, true)
 }
@@ -102,8 +121,8 @@ func (b *book) addresses(s store.Session) []string {
 func (b *book) addressesOf(s store.Session, withHandle bool) []string {
 	var out []string
 	if s.Role == store.RoleCoordinator {
-		if slug := b.projectSlug(s); slug != "" && b.coordinators(s) == 1 {
-			out = append(out, protocol.AddressCoordinator+slug)
+		if address := b.coordinatorAddress(s); address != "" {
+			out = append(out, address)
 		}
 	} else if !protocol.BuiltinRole(s.Role) {
 		// The only live session of a project role is reached at <role>:<project>.
@@ -138,15 +157,52 @@ func (b *book) ofRole(s store.Session) int {
 	return n
 }
 
-// coordinators counts the live coordinators of the session's project.
-func (b *book) coordinators(s store.Session) int {
-	n := 0
-	for _, o := range b.sessions {
-		if o.Role == store.RoleCoordinator && o.ProjectID != nil && s.ProjectID != nil && *o.ProjectID == *s.ProjectID {
-			n++
+// coordinatorAddress is the coordinator: address of a live coordinator when it is the only live coordinator of what
+// it coordinates: coordinator:<project> for its project, coordinator:<project>/<stream> for a stream. It is "" otherwise.
+func (b *book) coordinatorAddress(s store.Session) string {
+	if s.ProjectID == nil {
+		return ""
+	}
+	p, ok := b.projects[*s.ProjectID]
+	if !ok || p.Slug == "" {
+		return ""
+	}
+	stream := s.CoordinatedStream(p)
+	if len(b.liveCoordinators(p, stream, "")) != 1 {
+		return ""
+	}
+	if stream == "" {
+		return protocol.AddressCoordinator + p.Slug
+	}
+	if slug := b.streamSlug(stream); slug != "" {
+		return protocol.StreamCoordinatorAddress(p.Slug, slug)
+	}
+	return ""
+}
+
+// liveCoordinators lists the live coordinators of the project p (stream "") or of its stream (an ID), oldest first,
+// but the session except: a stream's coordinator is never the project's (coordinators.md, "Streams").
+func (b *book) liveCoordinators(p store.Project, stream, except string) []store.Session {
+	var out []store.Session
+	for _, s := range b.sessions {
+		if s.Role == store.RoleCoordinator && s.ProjectID != nil && *s.ProjectID == p.ID && s.LaneID != except && s.CoordinatedStream(p) == stream {
+			out = append(out, s)
 		}
 	}
-	return n
+	return out
+}
+
+// namedCoordinator is the one of the live coordinators found that named names, else the only one; false when none is.
+func namedCoordinator(found []store.Session, named *string) (store.Session, bool) {
+	if len(found) == 1 {
+		return found[0], true
+	}
+	for _, s := range found {
+		if named != nil && s.LaneID == *named {
+			return s, true
+		}
+	}
+	return store.Session{}, false
 }
 
 // bestAddress is the session's best address, as the console's own views show it.
@@ -245,7 +301,7 @@ func (b *book) directory() protocol.Directory {
 		entry := protocol.DirectoryProject{
 			Slug: p.Slug, Broadcast: protocol.AddressProject + p.Slug, Live: live[p.ID], Paused: p.Paused,
 		}
-		if b.hasCoordinator(p.ID) {
+		if len(b.liveCoordinators(p, "", "")) > 0 {
 			entry.Coordinator = protocol.AddressCoordinator + p.Slug
 		}
 		for _, r := range b.roles {
@@ -269,7 +325,7 @@ func (b *book) directory() protocol.Directory {
 			stream := protocol.DirectoryStream{
 				Slug: st.Slug, Name: st.Name, Broadcast: protocol.StreamProjectAddress(p.Slug, st.Slug),
 			}
-			if entry.Coordinator != "" || st.CoordinatorLaneID != nil {
+			if entry.Coordinator != "" || st.CoordinatorLaneID != nil || len(b.liveCoordinators(p, st.ID, "")) > 0 {
 				stream.Coordinator = protocol.StreamCoordinatorAddress(p.Slug, st.Slug)
 			}
 			for _, s := range b.sessions {
@@ -285,15 +341,6 @@ func (b *book) directory() protocol.Directory {
 		out.Projects = []protocol.DirectoryProject{}
 	}
 	return out
-}
-
-func (b *book) hasCoordinator(projectID string) bool {
-	for _, s := range b.sessions {
-		if s.Role == store.RoleCoordinator && s.ProjectID != nil && *s.ProjectID == projectID {
-			return true
-		}
-	}
-	return false
 }
 
 // stringOf is the text a nullable column holds, empty for null.

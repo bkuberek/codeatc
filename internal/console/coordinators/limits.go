@@ -97,19 +97,20 @@ func (m *Module) machineBlocksWith(ctx context.Context, q *store.Queries, machin
 	return blocks, nil
 }
 
-// checkLimits refuses a coordinator's launch of a worker of a provider on a machine that one of the project's limits
-// forbids, with limit_reached and a reason the coordinator can act on (coordinators.md, "Limits").
-func (m *Module) checkLimits(ctx context.Context, p store.Project, machine store.Machine, provider string, launch guardLaunch) error {
-	return m.checkLimitsOf(ctx, p, nil, machine, provider, launch)
+// checkLimits refuses a coordinator's launch of a worker of a provider on a machine, into a stream (its ID or slug, ""
+// for none), that one of the project's limits or the stream's cap forbids, with limit_reached and a reason the
+// coordinator can act on (coordinators.md, "Limits").
+func (m *Module) checkLimits(ctx context.Context, p store.Project, machine store.Machine, provider, stream string, launch guardLaunch) error {
+	return m.checkLimitsWith(ctx, m.st.Queries, p, nil, machine, provider, stream, launch)
 }
 
 // checkLimitsOf is checkLimits for a worker (role nil) or a session of an on-demand role, which max_sessions bounds in
 // place of max_workers (roles.md, "Limits").
 func (m *Module) checkLimitsOf(ctx context.Context, p store.Project, role *store.Role, machine store.Machine, provider string, launch guardLaunch) error {
-	return m.checkLimitsWith(ctx, m.st.Queries, p, role, machine, provider, launch)
+	return m.checkLimitsWith(ctx, m.st.Queries, p, role, machine, provider, "", launch)
 }
 
-func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string, launch guardLaunch) error {
+func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider, stream string, launch guardLaunch) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
@@ -135,22 +136,21 @@ func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.
 	if len(blocks) > 0 {
 		return refuse("%s takes no worker now: %s", machine.Name, strings.Join(blocks, "; "))
 	}
-	return m.projectLimitsOf(ctx, q, p, role, machine, provider, launch)
+	return m.projectLimitsOf(ctx, q, p, role, machine, provider, stream, launch)
 }
 
 // ProjectLimits is the part of the limits a schedule's launch and its resume of a worker are bound by (schedules.md,
 // "Gates", step 4), read on the firing's transaction: the project's live managed workers against max_workers, its
 // worker launches of the last hour against launches_per_hour, and the subscription ceiling of the provider on the
-// machine. A failure is limit_reached; the machine policy is not checked, since the owner named the machine.
-func (m *Module) ProjectLimits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider string) error {
-	return m.projectLimits(ctx, tx.Queries, p, machine, provider)
+// machine, and the cap of the worker's stream (its ID, "" for none). A failure is limit_reached; the machine policy
+// is not checked, since the owner named the machine.
+func (m *Module) ProjectLimits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider, stream string) error {
+	return m.projectLimitsOf(ctx, tx.Queries, p, nil, machine, provider, stream, guardLaunch{})
 }
 
-func (m *Module) projectLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, provider string) error {
-	return m.projectLimitsOf(ctx, q, p, nil, machine, provider, guardLaunch{})
-}
-
-func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string, launch guardLaunch) error {
+// projectLimitsOf is the project's policy for a worker (role nil) into a stream (its ID or slug, "" for none), or for a
+// session of an on-demand role, which max_sessions bounds in place of max_workers and the stream's cap.
+func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider, stream string, launch guardLaunch) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
@@ -169,6 +169,9 @@ func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.
 		}
 		if workers >= p.MaxWorkers {
 			return refuse("%d workers of the project are live, its limit is %d; stop a finished one or wait", workers, p.MaxWorkers)
+		}
+		if err := streamCap(ctx, q, p, stream); err != nil {
+			return err
 		}
 	}
 	launched, err := q.CountWorkerLaunchesSince(ctx, p.ID, m.nowMs()-time.Hour.Milliseconds())
@@ -229,9 +232,10 @@ func orNone(names []string) string {
 	return strings.Join(names, ", ")
 }
 
-// launchLimits is the final check under the launch transaction's write lock. A coordinator's launch first checks the
-// project's autonomy level and the kill switches as the transaction reads them, then the limits.
-func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider, issueRef string, coordinator bool) error {
+// launchLimits is the final check under the launch transaction's write lock; stream is the ID of the launch's stream,
+// "" for none. A coordinator's launch first checks the project's autonomy level and the kill switches as the transaction
+// reads them, then the limits.
+func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider, issueRef, stream string, coordinator bool) error {
 	if coordinator {
 		if err := gateWith(ctx, q, p); err != nil {
 			return err
@@ -253,7 +257,7 @@ func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Pro
 		}
 	}
 	if coordinator {
-		return m.checkLimitsWith(ctx, q, p, role, machine, provider, guardLaunch{IssueRef: issueRef})
+		return m.checkLimitsWith(ctx, q, p, role, machine, provider, stream, guardLaunch{IssueRef: issueRef})
 	}
 	return nil
 }

@@ -353,7 +353,7 @@ type DirectorySession struct {
 	CanReceive bool   `json:"can_receive"`
 	Route      string `json:"route,omitempty"`
 	// Addresses are the addresses that reach this session alone, best first: coordinator:<project> for a
-	// coordinator, handle:<handle>, name:<name>[@<machine>] when the name is unique among live sessions, and lane:<id>.
+	// coordinator (coordinator:<project>/<stream> for a stream's), handle:<handle>, name:<name>[@<machine>] when the name is unique among live sessions, and lane:<id>.
 	Addresses []string `json:"addresses"`
 	// Tier is the tier the session was launched at (coordinators.md, "Tiers"); empty when it named or resolved none.
 	Tier string `json:"tier,omitempty"`

@@ -370,7 +370,7 @@ func (m *Module) actLaunch(ctx context.Context, tx *store.Tx, s store.Schedule, 
 	if err != nil {
 		return outcome{}, err
 	}
-	if blocked, ok, err := m.limits(ctx, tx, p, machine, a.str("provider")); err != nil || ok {
+	if blocked, ok, err := m.limits(ctx, tx, p, machine, a.str("provider"), ""); err != nil || ok {
 		return blocked, err
 	}
 	session, err := m.term.LaunchScheduled(ctx, tx, s.Action, s.ID)
@@ -382,10 +382,10 @@ func (m *Module) actLaunch(ctx context.Context, tx *store.Tx, s store.Schedule, 
 	return out, nil
 }
 
-// limits is the gate of the project limits: a skip with limit_reached and the limit in the detail, and true when
-// one blocks.
-func (m *Module) limits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider string) (outcome, bool, error) {
-	err := m.coord.ProjectLimits(ctx, tx, p, machine, provider)
+// limits is the gate of the project limits, with the cap of the stream (its ID, "" for none) of the lane it resumes: a
+// skip with limit_reached and the limit in the detail, and true when one blocks.
+func (m *Module) limits(ctx context.Context, tx *store.Tx, p store.Project, machine store.Machine, provider, stream string) (outcome, bool, error) {
+	err := m.coord.ProjectLimits(ctx, tx, p, machine, provider, stream)
 	var pe *protocol.Error
 	switch {
 	case err == nil:
@@ -458,7 +458,7 @@ func (m *Module) actResume(ctx context.Context, tx *store.Tx, s store.Schedule, 
 		if err != nil {
 			return outcome{}, err
 		}
-		if blocked, ok, err := m.limits(ctx, tx, p, machine, lane.Provider); err != nil || ok {
+		if blocked, ok, err := m.limits(ctx, tx, p, machine, lane.Provider, deref(lane.StreamID)); err != nil || ok {
 			return blocked, err
 		}
 	}

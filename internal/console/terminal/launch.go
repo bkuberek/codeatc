@@ -668,7 +668,7 @@ func (m *Module) launchCheck(safety Safety, coordinator bool) func(context.Conte
 			return err
 		}
 		if m.launchLimits != nil {
-			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, r.IssueRef, coordinator); err != nil {
+			if err := m.launchLimits(ctx, q, project, machine, r.Role, r.Provider, r.IssueRef, r.StreamID, coordinator); err != nil {
 				return err
 			}
 		}
