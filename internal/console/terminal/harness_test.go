@@ -253,6 +253,21 @@ func (b *browser) dial(path string, mutate ...func(http.Header)) (*websocket.Con
 	return nil, refused
 }
 
+// dialRefused dials an attach the test expects the console to refuse, and returns the refusal. A socket that was
+// admitted, or a dial that failed without an answer, fails the test and says which: the reply of either has no
+// response, and reading its status would panic.
+func (b *browser) dialRefused(what, path string, mutate ...func(http.Header)) reply {
+	b.e.t.Helper()
+	conn, refused := b.dial(path, mutate...)
+	if conn != nil {
+		b.e.t.Fatalf("%s was admitted, not refused", what)
+	}
+	if refused.Response == nil {
+		b.e.t.Fatalf("%s failed without an answer from the console", what)
+	}
+	return refused
+}
+
 // attachPath is the route of an attach with its query.
 func attachPath(laneID string, p protocol.AttachParams) string {
 	return "/v1/sessions/" + laneID + "/attach?" + p.Query()

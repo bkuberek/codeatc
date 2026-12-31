@@ -3,6 +3,7 @@ package tmux
 import (
 	"context"
 	"errors"
+	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -116,6 +117,12 @@ func commandReadComposer(screen string, framed bool) (commandDraft, bool) {
 	if commandRunning(screen) || commandHistorySearch(screen) {
 		return commandDraft{}, false
 	}
+	return commandReadRows(screen, framed)
+}
+
+// commandReadRows reads the lowest composer of a screen, whatever its footer says: commandReadComposer for a screen
+// known to be neither a running turn nor history search, and CommandRunningEmpty for a running turn.
+func commandReadRows(screen string, framed bool) (commandDraft, bool) {
 	lines := strings.Split(screen, "\n")
 	for i := len(lines) - 1; i >= 0; i-- {
 		// A scrolled composer hides part of its input, and any prompt above it is
@@ -285,7 +292,7 @@ func SendCommand(ctx context.Context, screen func(context.Context) (string, erro
 		return err
 	}
 	if !EmptyCommandPrompt(view) {
-		return ErrCommandInput
+		return fmt.Errorf("%w (%s)", ErrCommandInput, CommandPromptState(view))
 	}
 	idleSeen = commandIdleFooter(view)
 	// Give the CLI individual keystrokes for the command name. Some CLIs classify a
@@ -421,6 +428,92 @@ func submitCommand(ctx context.Context, screen func(context.Context) (string, er
 			return ErrCommandSubmit
 		}
 	}
+}
+
+// CommandPromptState says, without the input's text, why a screen is not an empty prompt a command can be typed
+// at: a running turn, an open history search, unsent input, or a layout that is not recognized. A refusal carries
+// it, so a log says which it was.
+func CommandPromptState(screen string) string {
+	switch {
+	case commandRunning(screen):
+		return "a turn is running"
+	case commandHistorySearch(screen):
+		return "history search is open"
+	case EmptyCommandPrompt(screen):
+		return "the prompt is empty"
+	case commandScrolledFrame(screen):
+		return "the input holds text"
+	}
+	if draft, ok := commandComposer(screen); ok && draft.text != "" {
+		return "the input holds text"
+	}
+	return "the prompt is not recognized"
+}
+
+// CommandScreenSubmitted says a screen shows what follows a submitted command: a running turn (compaction
+// included) or an empty recognized prompt. It is the check the daemon makes after its Enter.
+func CommandScreenSubmitted(screen string) bool {
+	return commandRunning(screen) || EmptyCommandPrompt(screen)
+}
+
+// CommandAwaitsEnter says a screen shows exactly the command text, unsent, in a recognized composer above an idle
+// footer, where one Enter submits it and nothing else: the same exact match the daemon requires before its own
+// Enter, Codex's complete slash-command popup included. Anything less, a cut-short command or other text among
+// it, says no.
+func CommandAwaitsEnter(screen, text string) bool {
+	draft, ok := commandComposer(screen)
+	if !ok || commandCompare(draft.lines, text) != commandExact {
+		return false
+	}
+	if draft.marker == "›" {
+		name, _, _ := strings.Cut(text, " ")
+		return codexPopupConfirms(screen, name)
+	}
+	return commandIdleFooter(screen)
+}
+
+// CommandRunningEmpty says a screen shows a running turn (compaction included) above a composer that reads empty. A
+// running turn with anything in its composer, or one whose composer cannot be read, says no: a command still in the
+// input while another turn runs was not submitted.
+func CommandRunningEmpty(screen string) bool {
+	if !commandRunning(screen) || commandHistorySearch(screen) {
+		return false
+	}
+	draft, ok := commandReadRows(screen, false)
+	return ok && draft.text == ""
+}
+
+// ErrCommandNoEnter refuses a guarded Enter (EnterCommand): the screen did not show exactly the command, unsent,
+// above an idle prompt, in two captures in a row, so no key was sent.
+var ErrCommandNoEnter = errors.New("the input does not hold exactly the command above an idle prompt: no key was sent")
+
+// EnterCommand presses Enter on a command left unsent in the input, only while the screen still shows it: it
+// captures the pane twice, 50 milliseconds apart, and needs both captures to be the same and to hold exactly the
+// command in a recognized composer above an idle footer (CommandAwaitsEnter). It then sends one Enter and observes
+// the screen read-only, as SendCommand does after its own: nil once a running turn or an empty prompt shows,
+// ErrCommandSubmit otherwise. Anything short of that sends no key and answers ErrCommandNoEnter.
+func EnterCommand(ctx context.Context, screen func(context.Context) (string, error), keys func(context.Context, ...string) error, text string) error {
+	if !utf8.ValidString(text) || !strings.HasPrefix(text, "/") || strings.ContainsFunc(text, unicode.IsControl) {
+		return errors.New("a command must be one slash-command line")
+	}
+	first, err := screen(ctx)
+	if err != nil {
+		return errors.Join(ErrCommandNoEnter, err)
+	}
+	if !CommandAwaitsEnter(first, text) {
+		return ErrCommandNoEnter
+	}
+	if err := commandPause(ctx, 50*time.Millisecond); err != nil {
+		return errors.Join(ErrCommandNoEnter, err)
+	}
+	second, err := screen(ctx)
+	if err != nil {
+		return errors.Join(ErrCommandNoEnter, err)
+	}
+	if second != first || !CommandAwaitsEnter(second, text) {
+		return ErrCommandNoEnter
+	}
+	return submitCommand(ctx, screen, keys)
 }
 
 // A working turn must never receive Escape: it would cancel the agent's work.

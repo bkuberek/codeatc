@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"errors"
+	"fmt"
 	"strings"
 	"time"
 
@@ -155,6 +156,8 @@ func (h *Handler) readPaneFrames(ctx context.Context, conn *websocket.Conn, requ
 				reqID = f.ReqID
 			case protocol.Scrollback:
 				reqID = f.ReqID
+			case protocol.CommandEnter:
+				reqID = f.ReqID
 			}
 			if reqID != "" {
 				_ = sendFrame(ctx, conn, protocol.NewErrorFrame(reqID, "busy", "atcd has too many requests for this pane waiting"))
@@ -173,6 +176,10 @@ func (h *Handler) servePaneRequests(ctx context.Context, conn *websocket.Conn, t
 			switch f := frame.(type) {
 			case protocol.Input:
 				if err := h.invalidateIdle(term.lane, term.generation); err != nil {
+					if f.Command {
+						// Nothing was typed: the console may try the command again.
+						err = commandNotTyped{err}
+					}
 					h.answer(ctx, conn, f.ReqID, err)
 					continue
 				}
@@ -196,6 +203,8 @@ func (h *Handler) servePaneRequests(ctx context.Context, conn *websocket.Conn, t
 				}
 			case protocol.Scrollback:
 				h.sendScrollback(ctx, conn, term, f)
+			case protocol.CommandEnter:
+				h.answer(ctx, conn, f.ReqID, h.enterCommand(ctx, term, f))
 			}
 		}
 	}
@@ -209,6 +218,11 @@ func (h *Handler) answer(ctx context.Context, conn *websocket.Conn, reqID string
 		frame = protocol.NewAck(reqID)
 	case errors.Is(err, tmux.ErrNotFound):
 		frame = protocol.NewErrorFrame(reqID, "not_found", "the pane is gone")
+	case errors.As(err, new(commandNotTyped)):
+		// Nothing reached the pane: the console may try again (worker-protocol.md, "Pane relay frames").
+		frame = protocol.NewErrorFrame(reqID, protocol.PaneCodeCommandNotTyped, err.Error())
+	case errors.Is(err, tmux.ErrCommandNoEnter):
+		frame = protocol.NewErrorFrame(reqID, protocol.PaneCodeCommandNoEnter, err.Error())
 	case errors.Is(err, tmux.ErrCommandSubmit):
 		frame = protocol.NewErrorFrame(reqID, "command_submit", tmux.ErrCommandSubmit.Error())
 	case errors.Is(err, tmux.ErrCommandInput):
@@ -228,7 +242,16 @@ func (h *Handler) answer(ctx context.Context, conn *websocket.Conn, reqID string
 // typing and not as a paste, and then presses the keys.
 func (h *Handler) typeInto(ctx context.Context, term paneTerm, in protocol.Input) error {
 	if in.Command {
-		return tmux.SendCommand(ctx, term.screen, term.typing, term.keys, in.Text, h.cfg.Timing.EnterDelay)
+		typed := false
+		typing := func(ctx context.Context, text string) error {
+			typed = true
+			return term.typing(ctx, text)
+		}
+		err := tmux.SendCommand(ctx, term.screen, typing, term.keys, in.Text, h.cfg.Timing.EnterDelay)
+		if err != nil && !typed {
+			return commandNotTyped{err}
+		}
+		return err
 	}
 	if in.Text != "" {
 		if err := term.typing(ctx, in.Text); err != nil {
@@ -270,4 +293,24 @@ func fitMessage(text string, limit int) string {
 		return text[cut+nl+1:]
 	}
 	return ""
+}
+
+// commandNotTyped is a command refusal from before its first keystroke: the pane holds nothing of it, so the
+// console may try it again. A refusal after typing began keeps its own code: the text may be in the input.
+type commandNotTyped struct{ err error }
+
+func (e commandNotTyped) Error() string { return "nothing was typed: " + e.err.Error() }
+func (e commandNotTyped) Unwrap() error { return e.err }
+
+// enterCommand carries out a guarded Enter (command_enter): one Enter on a command left unsent, only in the relay's
+// own generation and only while the screen shows exactly the command above an idle prompt (tmux.EnterCommand).
+// Anything else answers tmux.ErrCommandNoEnter, and no key is sent.
+func (h *Handler) enterCommand(ctx context.Context, term paneTerm, f protocol.CommandEnter) error {
+	if f.Generation != term.generation {
+		return fmt.Errorf("%w (the session is in generation %d, not %d)", tmux.ErrCommandNoEnter, term.generation, f.Generation)
+	}
+	if err := h.invalidateIdle(term.lane, term.generation); err != nil {
+		return errors.Join(tmux.ErrCommandNoEnter, err)
+	}
+	return tmux.EnterCommand(ctx, term.screen, term.keys, f.Text)
 }

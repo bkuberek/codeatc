@@ -62,7 +62,7 @@ func newRigWithStore(t *testing.T, storeOpts []store.Option, opts ...coordinator
 	if err != nil {
 		t.Fatal(err)
 	}
-	term := terminal.New()
+	term := terminal.New(terminal.WithCommandCheck(100*time.Millisecond, 3*time.Second))
 	coord := coordinators.New(term, append([]coordinators.Option{coordinators.WithTick(50 * time.Millisecond)}, opts...)...)
 	logs := &bytes.Buffer{}
 	con, err := console.New(cfg, st, console.WithLogger(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelWarn}))),
@@ -579,6 +579,51 @@ func TestHostsNameTheSubscriptionByItsEmail(t *testing.T) {
 	}
 	if got := subscriptionOf("alpha"); got != "Personal" {
 		t.Errorf("alpha's subscription after a rename = %q", got)
+	}
+}
+
+// A machine that signs in to an account other machines already report for shows the account's windows in atc_hosts
+// before it reports any of its own.
+func TestHostsShowTheAccountsWindowsOnAMachineThatJoinsIt(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	beta := r.machine("beta")
+	key := strings.Repeat("ab", 32)
+	for _, m := range []string{alpha.id, beta.id} {
+		if err := r.st.DetectSubscription(t.Context(), m, protocol.ProviderClaude, key, "max", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub, err := r.st.ResolveSubscription(t.Context(), alpha.id, protocol.ProviderClaude, key, "max")
+	if err != nil || sub == nil {
+		t.Fatal("missing subscription", err)
+	}
+	reset := r.clock.Now().Add(72 * time.Hour).UnixMilli()
+	if _, err := r.st.RecordProviderWindow(t.Context(), store.ProviderWindow{
+		MachineID: alpha.id, SubscriptionID: sub, Provider: protocol.ProviderClaude, WindowName: "weekly", UsedPct: 61,
+		ObservedAt: r.clock.Now().UnixMilli(), ResetsAt: &reset, Source: store.SourceStatusline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := alpha.client.Hosts(t.Context(), alpha.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, h := range hosts.Hosts {
+		for _, cli := range h.Providers {
+			if cli.Provider != protocol.ProviderClaude {
+				continue
+			}
+			seen++
+			if cli.SubscriptionID != *sub || len(cli.Windows) != 1 || cli.Windows[0].Window != "weekly" ||
+				cli.Windows[0].UsedPct == nil || *cli.Windows[0].UsedPct != 61 {
+				t.Errorf("%s: claude = %+v, want the account's weekly 61%%", h.Name, cli)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("claude on %d machines in %+v", seen, hosts.Hosts)
 	}
 }
 

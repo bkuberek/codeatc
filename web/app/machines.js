@@ -6,12 +6,6 @@
   var h = U.h;
 
   var STATUS_KIND = { reachable: 'ok', unreachable: 'bad', revoked: 'dim' };
-  // atcdCell is a machine's atcd version, with a subtle badge when it differs from the console's.
-  function atcdCell(m, consoleVersion) {
-    var b = flagBadge(U.atcdFlag(consoleVersion, m.labd_version));
-    return h('span', null, m.labd_version || '', b ? ' ' : null, b);
-  }
-
   function flagBadge(flag) {
     if (!flag) return null;
     var b = UI.badge(flag.text, flag.kind);
@@ -55,25 +49,30 @@
 
   function machinesView(host) {
     var body = h('div', null, UI.loading());
-    host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Machines' }),
+    var summaryHost = h('p', { class: 'fleet-summary' });
+    host.appendChild(h('div', { class: 'page-head machines-head' }, h('h1', { text: 'Machines' }), summaryHost,
       h('button', { class: 'btn primary', type: 'button', text: 'Add a machine', onclick: function () { addMachineDialog().then(load); } })));
     host.appendChild(body);
+    var Fleet = root.LabFleet;
+    var tip = Fleet.tipper();
 
+    // Each read takes the console's version afresh, so a tab left open across an upgrade of the console compares
+    // each atcd with the console that runs now.
     function load() {
-      return Promise.all([API.machines(false), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.joinTokens().then(function (r) { return r.join_tokens || []; }, function () { return []; })]).then(function (r) {
+      return Promise.all([
+        API.machines(false),
+        API.consoleInfo(true).then(function (c) { return c.version || ''; }, function () { return ''; }),
+        API.joinTokens().then(function (r) { return r.join_tokens || []; }, function () { return []; }),
+        API.usageWindows().then(function (r) { return r.windows || []; }, function () { return []; }),
+      ]).then(function (r) {
+        var restore = UI.captureState(body);
+        var machines = r[0].machines || [];
         U.clear(body);
         var now = Date.now();
-        body.appendChild(UI.table([
-          { label: 'Name', cls: 'main', cell: function (m) { return UI.link('#/machines/' + m.id, m.name); } },
-          { label: 'Status', cell: function (m) { return h('span', null, statusBadge(m), (m.warnings || []).length ? UI.badge((m.warnings || []).length + ' warning' + (m.warnings.length > 1 ? 's' : ''), 'warn') : null); } },
-          { label: 'Health', cell: function (m) { return root.LabHealth.healthCell(m); } },
-          { label: 'Resources', cell: function (m) { return root.LabHealth.resourcesCell(m); } },
-          { label: 'Sessions', cell: function (m) { return m.live_sessions; } },
-          { label: 'Subscriptions', cell: function (m) { return (m.subscriptions || []).map(function (s) { return s.provider + ': ' + (s.name || 'Unattributed') + (s.manual ? ' (manual)' : ''); }).join(' · ') || 'Unattributed'; } },
-          { label: 'System', cell: function (m) { return [m.os, m.arch].filter(Boolean).join('/'); } },
-          { label: 'atcd', cell: function (m) { return atcdCell(m, r[1]); } },
-          { label: 'Heard', cell: function (m) { return U.ago(m.last_beat_at, now); } },
-        ], r[0].machines || [], { empty: 'No machine has joined yet.' }));
+        var next = Fleet.summaryLine(machines);
+        summaryHost.replaceWith(next);
+        summaryHost = next;
+        body.appendChild(Fleet.listTable({ machines: machines, windows: r[3], consoleVersion: r[1], now: now }, tip));
         if (r[2].length) {
           body.appendChild(UI.panel('Join tokens waiting to be used', UI.table([
             { label: 'Machine', cell: function (g) { return g.machine_name; } },
@@ -82,11 +81,13 @@
             { label: '', cls: 'row-actions', cell: function (g) { return h('button', { class: 'btn small danger-text', type: 'button', text: 'Revoke', onclick: function () { UI.run(API.revokeJoinToken(g.id), 'Token revoked.').then(load); } }); } },
           ], r[2])));
         }
+        restore();
+        tip.reopen();
       }, function (e) { U.clear(body); body.appendChild(UI.errorBox(e)); });
     }
     load();
     var stop = Live.watch({ types: ['machine.', 'join_grant.'], every: 20000 }, load);
-    return stop;
+    return function () { stop(); tip.stop(); };
   }
 
   function terminalReason(m, count) {
@@ -196,7 +197,7 @@
 
     function load() {
       if (editing) return Promise.resolve();
-      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo().then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id }).catch(function () { return { entries: [] }; })]).then(function (r) {
+      return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo(true).then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id }).catch(function () { return { entries: [] }; })]).then(function (r) {
         var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
         var now = Date.now();
         U.clear(head);

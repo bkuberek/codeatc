@@ -176,10 +176,13 @@ const (
 	FeatureFiles = "files"
 	// FeatureRoles: a launch item whose role is a project role's slug (roles.md, "Role launches").
 	FeatureRoles = "roles"
+	// FeatureCommandEnter: the pane relay's command_enter frame, a guarded Enter on a command left unsent
+	// (terminal.md, "Slash command input").
+	FeatureCommandEnter = "command_enter"
 )
 
 // KnownFeatures are the features this release knows, in the order the spec lists them.
-var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin, FeatureCheckouts, FeatureAllPermissionModes}
+var KnownFeatures = []string{FeatureIdleWorkerStops, FeatureHandles, FeatureLaunchOptions, FeatureTerminals, FeatureTmuxRename, FeatureOwnerOverride, FeatureWork, FeatureFolders, FeatureFiles, FeatureRoles, FeatureTerminalFiles, FeatureLaunchEffort, FeatureProviderLogin, FeatureCheckouts, FeatureAllPermissionModes, FeatureCommandEnter}
 
 // MaxFeatures bounds the features a session open names.
 const MaxFeatures = 32

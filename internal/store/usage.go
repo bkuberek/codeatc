@@ -181,17 +181,33 @@ SELECT `+providerWindowCols+` FROM (
 ) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
 }
 
-// CurrentProviderWindows returns readings only for each machine's effective current
-// subscription. A missing detection or assignment matches only unattributed rows.
-// Historical readings stay available through LatestProviderWindows.
+// CurrentProviderWindows returns, for each machine, provider and window, the newest
+// reading of the machine's effective current subscription, whichever machine reported
+// it: a window is the account's, so a machine that reports none of its own still has
+// its account's. MachineID is the machine the reading applies to. A machine with no
+// effective subscription has only its own unattributed readings. Historical readings
+// stay available through LatestProviderWindows.
 func (q *Queries) CurrentProviderWindows(ctx context.Context) ([]ProviderWindow, error) {
 	return queryAll[ProviderWindow](ctx, q.db, `
-SELECT `+providerWindowCols+` FROM (
-  SELECT pw.*, row_number() OVER (PARTITION BY pw.provider, pw.window_name, pw.machine_id ORDER BY pw.observed_at DESC) AS rn
+WITH latest AS (
+  SELECT pw.*, row_number() OVER (
+    PARTITION BY pw.provider, pw.window_name, pw.subscription_id, CASE WHEN pw.subscription_id IS NULL THEN pw.machine_id END
+    ORDER BY pw.observed_at DESC, pw.machine_id) AS rn
   FROM provider_windows pw
-  LEFT JOIN machine_subscriptions msub ON msub.machine_id = pw.machine_id AND msub.provider = pw.provider
-  WHERE pw.subscription_id IS NOT DISTINCT FROM coalesce(msub.override_id, msub.detected_id)
-) x WHERE rn = 1 ORDER BY provider, window_name, machine_id`)
+), effective AS (
+  SELECT machine_id, provider, coalesce(override_id, detected_id) AS subscription_id FROM machine_subscriptions
+)
+SELECT `+providerWindowCols+` FROM (
+SELECT l.provider, l.window_name, l.observed_at, e.machine_id, l.used_pct, l.resets_at, l.window_minutes, l.plan_type,
+  l.source, l.subscription_id
+FROM latest l JOIN effective e ON e.provider = l.provider AND e.subscription_id = l.subscription_id
+WHERE l.rn = 1
+UNION ALL
+SELECT l.provider, l.window_name, l.observed_at, l.machine_id, l.used_pct, l.resets_at, l.window_minutes, l.plan_type,
+  l.source, l.subscription_id
+FROM latest l LEFT JOIN effective e ON e.machine_id = l.machine_id AND e.provider = l.provider
+WHERE l.rn = 1 AND l.subscription_id IS NULL AND e.subscription_id IS NULL
+) x ORDER BY provider, window_name, machine_id`)
 }
 
 // ListProviderWindows returns the readings of one provider and window since a
@@ -260,7 +276,7 @@ func (q *Queries) AddUsageMinute(ctx context.Context, u UsageMinute) error {
 	}
 	detail := jsonArg(u.Detail, "{}")
 	delta := u
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if err := q.lockUsageDay(ctx, u.MinuteAt); err != nil {
 			return err
 		}
@@ -347,7 +363,7 @@ func (q *Queries) SeedUsageMinutes(ctx context.Context, rows []UsageMinute) erro
 			return invalid("minute_at %d is not the start of a UTC minute", u.MinuteAt)
 		}
 	}
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for len(rows) > 0 {
 			batch := rows[:min(len(rows), seedUsageBatch)]
 			rows = rows[len(batch):]
@@ -708,7 +724,7 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 	}
 	previous = max(previous, firstCompleteDay)
 	for day := previous; day < cutoff; day += 86400000 {
-		run := func(tq *Queries) error {
+		run := func(ctx context.Context, tq *Queries) error {
 			if e := tq.lockUsageDay(ctx, day); e != nil {
 				return e
 			}
@@ -717,9 +733,9 @@ func (q *Queries) rollupUsageDaily(ctx context.Context) (rows int64, zone string
 			return e
 		}
 		if q.inScope {
-			err = run(q)
+			err = run(ctx, q)
 		} else {
-			err = q.begin.run(ctx, func(c conn) error { return run(q.txQueries(c, nil, 0)) })
+			err = q.begin.run(ctx, func(ctx context.Context, c conn) error { return run(ctx, q.txQueries(c, nil, 0)) })
 		}
 		if err != nil {
 			return

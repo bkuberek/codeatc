@@ -203,8 +203,6 @@ test('an unknown machine keeps its last numbers, muted', () => {
   const t = X.tiles(m);
   assert.equal(byKey(t).cpu.value, '18%');
   t.forEach((tile) => { assert.equal(tile.muted, true, tile.key); assert.equal(tile.mark, '', tile.key); });
-  assert.equal(X.isMuted(m), true);
-  assert.equal(X.isMuted(linux()), false);
 });
 
 test('an uptime is days and hours, hours and minutes, or minutes', () => {
@@ -216,23 +214,6 @@ test('an uptime is days and hours, hours and minutes, or minutes', () => {
   assert.equal(X.uptimeText(12 * DAY + 4 * 3600000), '12 d 4 h');
   assert.equal(X.uptimeText(null), '');
   assert.equal(X.uptimeText(undefined), '');
-});
-
-test('the Machines list shows the key numbers, each marked by its reason, and leaves out a null reading', () => {
-  const m = linux({ health: {
-    state: 'critical',
-    reasons: [reason('disk_free_low', 'critical', 'disk', 'Disk 4.0% free at /home/user (18.6 GiB of 465.0 GiB), below 5%.', '/home/user'), reason('memory_available_low', 'warning', 'memory', 'Memory available 7.9% (2.8 GiB of 36.0 GiB), below 10%.')],
-    readings: readings({ memory_used_pct: 92.1, disk_free_pct_min: 4.0 }),
-  } });
-  assert.deepEqual(X.listParts(m), [
-    { metric: 'cpu', text: 'CPU 18%', mark: '' },
-    { metric: 'load', text: 'load 0.12', mark: '' },
-    { metric: 'memory', text: 'mem 92%', mark: 'warning' },
-    { metric: 'disk', text: 'disk 4% free', mark: 'critical' },
-  ]);
-  assert.deepEqual(X.listParts(older()).map((p) => p.text), ['load 0.10', 'mem 50%']);
-  assert.deepEqual(X.listParts({ health: { state: 'unknown', reasons: [], readings: { cpu_used_pct: null, load_per_core: null, memory_used_pct: null, swap_used_pct: null, disk_free_pct_min: null } } }), []);
-  assert.deepEqual(X.listParts({}), []);
 });
 
 test('the charts that an answer draws', () => {

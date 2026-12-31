@@ -97,8 +97,9 @@ func manifestProviders(raw json.RawMessage) []protocol.ProviderInfo {
 	return manifest.Providers
 }
 
-// hostWindows is the newest reading of each window of a provider on a machine. A reading past its reset has no
-// use: its used and headroom percentages are null.
+// hostWindows is the newest reading of each window of a provider on a machine's subscription, whichever machine
+// reported it (CurrentProviderWindows). A reading past its reset has no use: its used and headroom percentages are
+// null.
 func hostWindows(windows []store.ProviderWindow, machineID, provider string, now int64) []protocol.HostWindow {
 	out := []protocol.HostWindow{}
 	latest := map[string]store.ProviderWindow{}

@@ -89,7 +89,7 @@ func SlugFromURL(repoURL string) string {
 // repositories) and writes project.updated with the repository. A project with no home repository takes this one.
 func (q *Queries) CreateRepository(ctx context.Context, projectID string, r NewRepository, by string) (Repository, error) {
 	var out Repository
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		p, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", projectID)
 		if err != nil {
 			return fmt.Errorf("store: create repository: %w", err)
@@ -184,7 +184,7 @@ func (q *Queries) HomeRepository(ctx context.Context, p Project) (Repository, er
 // columns.
 func (q *Queries) UpdateRepository(ctx context.Context, id string, u RepositoryUpdate, by string) (Repository, error) {
 	var out Repository
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Repository](ctx, q.db, "SELECT "+repositoryCols+" FROM repositories WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: update repository: %w", err)
@@ -222,7 +222,7 @@ func (q *Queries) UpdateRepository(ctx context.Context, id string, u RepositoryU
 // oldest one left becomes the home, or none when none is left. Sessions keep running in it; only new launches and the
 // registry change.
 func (q *Queries) DeleteRepository(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := queryOne[Repository](ctx, q.db, "SELECT "+repositoryCols+" FROM repositories WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: delete repository: %w", err)
@@ -261,7 +261,7 @@ func (q *Queries) DeleteRepository(ctx context.Context, id, by string) error {
 // launch that names no repository takes. Setting the current one changes nothing.
 func (q *Queries) SetHomeRepository(ctx context.Context, projectID, repositoryID, by string) (Project, error) {
 	var out Project
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		p, err := queryOne[Project](ctx, q.db, "SELECT "+projectCols+" FROM projects WHERE id = $1 FOR UPDATE", projectID)
 		if err != nil {
 			return fmt.Errorf("store: set home repository: %w", err)
@@ -324,7 +324,7 @@ func (q *Queries) SetRepositoryCheckout(ctx context.Context, repositoryID, machi
 	if !strings.HasPrefix(path, "/") {
 		return invalid("checkout path %q is not absolute", path)
 	}
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := q.GetRepository(ctx, repositoryID)
 		if err != nil {
 			return fmt.Errorf("store: set repository checkout: %w", err)
@@ -344,7 +344,7 @@ ON CONFLICT (repository_id, machine_id) DO UPDATE SET path = EXCLUDED.path`, rep
 // DeleteRepositoryCheckout removes the explicit checkout path, so the default applies again. Removing a path that is
 // not there changes nothing.
 func (q *Queries) DeleteRepositoryCheckout(ctx context.Context, repositoryID, machineID, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		r, err := q.GetRepository(ctx, repositoryID)
 		if err != nil {
 			return fmt.Errorf("store: delete repository checkout: %w", err)

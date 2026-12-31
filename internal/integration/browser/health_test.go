@@ -20,6 +20,7 @@ import (
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/cdproto/runtime"
 	"github.com/chromedp/chromedp"
+	"github.com/chromedp/chromedp/kb"
 
 	"github.com/bkuberek/codeatc/internal/console/logins"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -246,39 +247,49 @@ func TestTheMachineHealthInABrowser(t *testing.T) {
 					t.Fatal(err)
 				}
 
-				// The Machines list: a badge and the key numbers of each machine.
-				waitFor(`document.querySelectorAll('.machine-health .badge').length === 3 && document.querySelectorAll('.machine-resources').length === 3`)
+				// The Machines list: each machine's status and meters, and the reasons of a status a press away.
+				waitFor(`document.querySelectorAll('table.machine-rows .machine-status').length === 3 && document.querySelectorAll('table.machine-rows .meter-cell[data-metric="cpu"]').length === 3`)
 				type row struct {
-					Badge     string `json:"badge"`
-					Title     string `json:"title"`
-					Note      string `json:"note"`
-					Resources string `json:"resources"`
-					Marked    string `json:"marked"`
+					Status string `json:"status"`
+					Meters string `json:"meters"`
+					Load   string `json:"load"`
+					Marked string `json:"marked"`
 				}
-				rowsJSON := read(`JSON.stringify(Object.fromEntries([].map.call(document.querySelectorAll('table.rows tbody tr'), function (tr) {
-					var cell = function (label) { return tr.querySelector('td[data-label="' + label + '"]'); };
-					var health = cell('Health').querySelector('.machine-health'), note = health.querySelector('.machine-health-note');
-					return [cell('Name').textContent, {
-						badge: health.querySelector('.badge').textContent, title: health.title, note: note ? note.textContent : '',
-						resources: cell('Resources').textContent,
-						marked: [].map.call(cell('Resources').querySelectorAll('.mark-warning, .mark-critical'), function (p) { return p.dataset.metric + ':' + p.className.replace(/.*mark-/, ''); }).join(',')
+				rowsJSON := read(`JSON.stringify(Object.fromEntries([].map.call(document.querySelectorAll('table.machine-rows tbody tr'), function (tr) {
+					var load = tr.querySelector('.load-tag');
+					return [tr.querySelector('td.main a').textContent, {
+						status: tr.querySelector('.machine-status .status-word').textContent,
+						meters: [].map.call(tr.querySelectorAll('.meter-cell[data-metric]'), function (c) { return c.dataset.metric + ' ' + c.querySelector('.meter-num').textContent; }).join(' · '),
+						load: load ? load.className.replace(/.*mark-/, '') + ' ' + load.textContent : '',
+						marked: [].map.call(tr.querySelectorAll('.meter-num.mark-warning, .meter-num.mark-critical'), function (p) { return p.parentNode.dataset.metric + ':' + p.className.replace(/.*mark-/, ''); }).join(',')
 					}];
 				})))`)
 				var rows map[string]row
 				if err := json.Unmarshal([]byte(rowsJSON), &rows); err != nil {
 					t.Fatal(err)
 				}
-				if got := rows["alpha"]; got.Badge != "healthy" || got.Resources != "CPU 18% · load 0.12 · mem 40% · disk 81% free" || got.Note != "" || got.Marked != "" {
+				if got := rows["alpha"]; got.Status != "healthy" || got.Meters != "cpu 18% · memory 40% · disk 19%" || got.Load != "" || got.Marked != "" {
 					t.Errorf("alpha's row = %+v", got)
 				}
-				if got := rows["beta"]; got.Badge != "warning" || got.Marked != "load:warning" || !strings.Contains(got.Note, "per core over 5 minutes") {
+				if got := rows["beta"]; got.Status != "warning" || got.Load != "warning load 1.82" || got.Marked != "" {
 					t.Errorf("beta's row = %+v", got)
 				}
-				got := rows["gamma"]
-				disk, mem := strings.Index(got.Title, "Disk 4.0% free at /home/user"), strings.Index(got.Title, "Memory available 7.9%")
-				if got.Badge != "critical" || disk < 0 || mem < 0 || disk > mem || got.Marked != "memory:warning,disk:critical" {
+				if got := rows["gamma"]; got.Status != "critical" || got.Marked != "memory:warning,disk:critical" {
 					t.Errorf("gamma's row = %+v", got)
 				}
+				if err := chromedp.Do(ctx, clickButton(`table.machine-rows tbody tr:nth-child(3) .machine-status`)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`document.querySelector('.status-pop:popover-open')`)
+				notes := read(`document.querySelector('.status-pop').textContent`)
+				disk, mem := strings.Index(notes, "Disk 4.0% free at /home/user"), strings.Index(notes, "Memory available 7.9%")
+				if disk < 0 || mem < 0 || disk > mem {
+					t.Errorf("gamma's notes = %q", notes)
+				}
+				if err := chromedp.Do(ctx, chromedp.KeyEvent(kb.Escape)); err != nil {
+					t.Fatal(err)
+				}
+				waitFor(`!document.querySelector('.status-pop:popover-open')`)
 				noSideways("the Machines list")
 				shoot("machines")
 

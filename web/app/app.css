@@ -694,21 +694,124 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .health-panel .stats-grid > .chart { margin: 0; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel-2); }
 .health-panel .chart-title { font-size: 13px; color: var(--muted); font-weight: 600; margin: 0 0 8px; }
 .health-loading { margin: 10px 0 0; }
-.machine-health { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 2px; }
-.machine-health-note { max-width: 36ch; white-space: normal; }
-.machine-resources .part { white-space: nowrap; }
-.machine-resources { font-variant-numeric: tabular-nums; white-space: nowrap; }
-.machine-resources .mark-warning { color: var(--warn-ink); }
-.machine-resources .mark-critical { color: var(--bad-ink); }
-.machine-resources.muted { color: var(--muted); }
-.machine-resources.muted .part { color: inherit; }
 @media (max-width: 720px) {
   .health-panel .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .health-panel .stat-value { font-size: 18px; }
   .health-panel .stats-grid > .chart { padding: 10px; }
-  .machine-health { align-items: flex-end; }
-  .machine-health-note { max-width: none; text-align: right; }
-  .machine-resources { white-space: normal; }
+}
+
+/* The Machines list (console-api.md, "The Machines list"): a fleet line under the title; one row a machine, of one
+   height, with the name and system, one status, meters for CPU, memory, disk and workers, provider chips, atcd and when
+   it was heard. On a phone each machine is a card: name and status, then the meters side by side, then the rest. */
+.machines-head h1 { flex: 0 0 auto; }
+.machines-head .btn.primary { margin-left: auto; }
+.fleet-summary { order: 3; flex: 1 0 100%; margin: -6px 0 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
+  color: var(--muted); font-size: 14px; font-variant-numeric: tabular-nums; }
+.fleet-summary:empty { display: none; }
+.fleet-sep { color: var(--line-strong); }
+.fleet-ok { color: var(--ok-ink); font-weight: 600; }
+.fleet-warn { color: var(--warn-ink); font-weight: 600; }
+.fleet-bad { color: var(--bad-ink); font-weight: 600; }
+.fleet-muted { color: var(--ink-2); font-weight: 600; }
+.fleet-dim { color: var(--muted); }
+table.machine-rows { width: 100%; border-collapse: collapse; }
+table.machine-rows td { white-space: nowrap; }
+table.machine-rows td.main { min-width: 10rem; }
+.machine-name { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.machine-name .title-link { font-size: 15px; line-height: 1.3; }
+.machine-sys { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: 12px; line-height: 1.3; }
+.machine-sys .os-glyph { width: 13px; height: 13px; flex: none; fill: currentColor; }
+.machine-sys .icon { width: 14px; height: 14px; stroke-width: 1.6; }
+.machine-status { display: inline-flex; align-items: center; gap: 7px; min-height: 30px; padding: 3px 10px 3px 8px; border: 1px solid transparent;
+  border-radius: 999px; background: transparent; color: var(--ink); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+  --kind: var(--dim); --kind-ink: var(--ink-2); }
+.machine-status:hover, .machine-status[aria-expanded="true"] { background: color-mix(in srgb, var(--kind) 12%, var(--panel)); border-color: color-mix(in srgb, var(--kind) 35%, transparent); }
+.machine-status:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.machine-status .status-word { color: var(--kind-ink); }
+.status-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: var(--kind); }
+.status-ok { --kind: var(--ok); --kind-ink: var(--ok-ink); }
+.status-warn { --kind: var(--warn); --kind-ink: var(--warn-ink); }
+.status-bad { --kind: var(--bad); --kind-ink: var(--bad-ink); }
+.status-muted, .status-dim { --kind: var(--dim); --kind-ink: var(--muted); }
+.status-ok .status-dot { box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 22%, transparent); }
+.status-count { min-width: 18px; padding: 0 5px; border-radius: 9px; background: var(--panel-2); color: var(--ink-2); font-size: 11px; line-height: 18px;
+  text-align: center; font-variant-numeric: tabular-nums; }
+.meter-cell { display: grid; grid-template-columns: auto 1fr; align-items: center; column-gap: 8px; row-gap: 3px; min-width: 6.25rem;
+  font-variant-numeric: tabular-nums; }
+.meter-num { min-width: 3.2ch; font-size: 13px; font-weight: 600; color: var(--ink); text-align: right; }
+.meter-cell .mbar { width: 100%; min-width: 3rem; max-width: 4.5rem; }
+.meter-sub, .load-tag { grid-column: 1 / -1; font-size: 11.5px; line-height: 1.2; color: var(--muted); }
+.load-tag { font-weight: 600; }
+.meter-num.mark-warning, .load-tag.mark-warning { color: var(--warn-ink); }
+.meter-num.mark-critical, .load-tag.mark-critical { color: var(--bad-ink); }
+.meter-cell.muted .meter-num { color: var(--muted); }
+.meter-cell.muted .mbar-fill { background: var(--dim); }
+.meter-cell.none .meter-num { color: var(--muted); font-weight: 400; }
+.workers-cell { grid-template-columns: auto 1fr; }
+.workers-cell .meter-num { min-width: 5ch; }
+.mbar { position: relative; display: block; height: 6px; border-radius: 3px; overflow: hidden; background: var(--panel-2);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--line-strong) 45%, transparent); }
+.mbar-fill { position: absolute; inset: 0 auto 0 0; width: var(--pct, 0%); border-radius: inherit; background: var(--ink-400); }
+.mbar-info .mbar-fill { background: var(--info); }
+.mbar-warn .mbar-fill { background: var(--warn); }
+.mbar-bad .mbar-fill { background: var(--bad); }
+@media (prefers-color-scheme: dark) { .mbar-fill { background: var(--ink-300); } }
+.prov-chips { display: flex; flex-wrap: nowrap; gap: 6px; min-width: 0; }
+.prov-chip { position: relative; display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 9.5rem; padding: 3px 9px 5px 8px; overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--prov, var(--muted)) 28%, var(--line)); border-radius: 8px;
+  background: color-mix(in srgb, var(--prov, var(--muted)) 8%, var(--panel)); color: var(--prov-ink, var(--ink)); font-size: 12px; font-weight: 600; line-height: 1.3; }
+.prov-chip::before { content: ""; width: 7px; height: 7px; border-radius: 50%; flex: none; background: var(--prov, var(--muted)); }
+.prov-chip-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.prov-chip::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 3px; background: color-mix(in srgb, var(--prov, var(--muted)) 14%, transparent); }
+.prov-chip:not(:has(.prov-chip-use))::after { display: none; }
+.prov-chip-use { position: absolute; z-index: 1; left: 0; bottom: 0; height: 3px; width: var(--pct, 0%); background: var(--prov, var(--muted)); }
+.prov-chip-use.mbar-warn { background: var(--warn); }
+.prov-chip-use.mbar-bad { background: var(--bad); }
+.atcd-cell { display: inline-flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 12.5px; }
+.atcd-cell.same .atcd-version { color: var(--muted); }
+.atcd-cell .badge { font-family: var(--font-body); }
+.heard { font-size: 13px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.heard.stale { color: var(--bad-ink); font-weight: 600; }
+table.machine-rows tr.state-unreachable .machine-name .title-link { color: var(--ink-2); }
+.status-pop { inset: auto; margin: 0; position: fixed; width: max-content; max-width: min(26rem, calc(100vw - 16px)); padding: 12px 14px;
+  border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--panel); color: var(--ink); box-shadow: var(--pop-shadow);
+  font-size: 13px; line-height: 1.45; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); overflow-y: auto; overscroll-behavior: contain; }
+.status-pop-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; font-size: 14px; }
+.status-pop .note { margin: 0; }
+.status-pop-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.status-pop-reason { display: flex; gap: 8px; align-items: baseline; }
+.status-pop-reason .status-dot { width: 7px; height: 7px; transform: translateY(-1px); }
+.reason-warning { --kind: var(--warn); }
+.reason-critical { --kind: var(--bad); }
+.status-pop-sub { margin: 10px 0 4px; font-size: 11.5px; font-weight: 600; letter-spacing: .03em; text-transform: uppercase; color: var(--muted); }
+.status-pop-warning code { font-family: var(--font-mono); font-size: 12px; color: var(--ink-2); }
+@media (min-width: 721px) {
+  table.machine-rows td { padding-top: 12px; padding-bottom: 12px; }
+}
+@media (max-width: 720px) {
+  .fleet-summary { margin: 0 0 4px; font-size: 13px; }
+  table.machine-rows tr { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-areas:
+    "head head head" "cpu mem disk" "work work heard" "prov prov prov" "atcd atcd atcd"; gap: 10px 12px; padding: 12px 14px; }
+  table.machine-rows td { display: block; width: auto; min-width: 0; padding: 0; text-align: left; }
+  table.machine-rows td::before { display: none; }
+  table.machine-rows td.main { grid-area: head; align-self: center; padding-right: 10rem; }
+  table.machine-rows td.status-col { grid-area: head; justify-self: end; align-self: center; }
+  table.machine-rows td.meter-col:nth-child(3) { grid-area: cpu; }
+  table.machine-rows td.meter-col:nth-child(4) { grid-area: mem; }
+  table.machine-rows td.meter-col:nth-child(5) { grid-area: disk; }
+  table.machine-rows td.meter-col:nth-child(6) { grid-area: work; }
+  table.machine-rows td.prov-col { grid-area: prov; }
+  .prov-chips { flex-wrap: wrap; }
+  table.machine-rows td.atcd-col { grid-area: atcd; }
+  table.machine-rows td.heard-col { grid-area: heard; justify-self: end; text-align: right; }
+  table.machine-rows td.meter-col::before, table.machine-rows td.heard-col::before { display: block; content: attr(data-label); flex: none;
+    margin-bottom: 3px; font-size: 11.5px; color: var(--muted); }
+  table.machine-rows td.heard-col::before { text-align: right; }
+  .meter-cell { min-width: 0; grid-template-columns: auto 1fr; }
+  .meter-num, .workers-cell .meter-num { min-width: 0; text-align: left; }
+  .meter-cell .mbar { max-width: none; }
+  .workers-cell .mbar { max-width: 8rem; }
+  .machine-status { min-height: 36px; }
 }
 
 /* The Work view (work.md, "The Work view"): a project's Sessions and Files tabs with the Work page's link, the tracker's header, the ready queue,
@@ -749,6 +852,10 @@ dialog.modal.schedule-form { width: min(44rem, calc(100vw - 24px)); }
 .work-ready[open] > summary { margin-bottom: 6px; }
 .work-col-body { display: flex; flex-direction: column; gap: 6px; max-height: max(360px, calc(100dvh - 300px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
 .work-more { align-self: center; margin: 4px 0; }
+/* The archive line, "N archived · Show" (work.md, "The Work page", Archived done items). */
+.work-archived { display: flex; align-items: center; gap: 2px; margin: 6px 0; color: var(--muted); font-size: 13px; }
+.work-archived[hidden] { display: none; }
+.radar-panel-action .work-archived { margin: 0; }
 .work-ready h3, .work-col h3 { font-size: 13px; margin: 4px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .work-ready-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .work-ready-list li { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
