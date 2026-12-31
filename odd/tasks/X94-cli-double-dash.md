@@ -20,3 +20,9 @@ An agent that quotes a command after `--` could redirect its own message: `atc s
 
 - `cmd/atc/doubledash_test.go`: the three hunt proofs (send retargeting, a negative number, `progress --state` in the body) failed on `origin/main` and pass; `TestParseInterspersedDoubleDash` covers the terminator, boolean flags and `--` as a flag value.
 - `go test -race ./cmd/atc/` passes. The tests use the package's fake `atcd` and no timing, so they need no stress run.
+
+## Review fix
+
+- `endedAtTerminator` looked only at the word before `--`, so `send --to --kind -- x --to b` still parsed the words after `--` as flags. It now walks the consumed words forward, skipping each non-bool flag and its value, and treats `--` as the terminator only when the walk reaches it as the last consumed word. `--to --kind --`, `--to -reply --` and `--to --to --` are in `TestParseInterspersedDoubleDash`.
+- Decision: a lone `-` after `--` still reads standard input. messaging.md "Sending" now says so.
+- The test FlagSet discards its usage output.

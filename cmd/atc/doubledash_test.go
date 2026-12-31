@@ -2,6 +2,7 @@ package main
 
 import (
 	"flag"
+	"io"
 	"reflect"
 	"strings"
 	"testing"
@@ -55,10 +56,16 @@ func TestParseInterspersedDoubleDash(t *testing.T) {
 		{"terminator after a boolean flag", []string{"--json", "--", "x", "-5"}, "", true, []string{"x", "-5"}},
 		{"-- as a flag value", []string{"--to", "--", "hello", "--json"}, "--", true, []string{"hello"}},
 		{"-- as an =value", []string{"--to=--", "hello", "--json"}, "--", true, []string{"hello"}},
+		{"-- after a flag value that spells a flag", []string{"--to", "--kind", "--", "x", "--to", "b"}, "--kind", false, []string{"x", "--to", "b"}},
+		{"-- after a flag value that spells a flag with one dash", []string{"--to", "-reply", "--", "x", "--to", "b"}, "-reply", false, []string{"x", "--to", "b"}},
+		{"-- after a flag value that spells the same flag", []string{"--to", "--to", "--", "x", "--to", "b"}, "--to", false, []string{"x", "--to", "b"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			flags := flag.NewFlagSet("t", flag.ContinueOnError)
+			flags.SetOutput(io.Discard)
 			to := flags.String("to", "", "")
+			flags.String("kind", "", "")
+			flags.String("reply", "", "")
 			j := flags.Bool("json", false, "")
 			got, err := parseInterspersed(flags, tc.args)
 			if err != nil {

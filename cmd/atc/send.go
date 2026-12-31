@@ -213,21 +213,22 @@ func describeError(client *localapi.Client, err error) string {
 }
 
 // endedAtTerminator says whether the arguments a Parse call consumed end with the "--" that terminates the flags, and
-// not with a "--" that is the value of a flag such as --to.
+// not with a "--" that is the value of a flag such as --to. It walks the words forward, because the word before the
+// "--" may itself be the value of an earlier flag (--to --kind --).
 func endedAtTerminator(flags *flag.FlagSet, consumed []string) bool {
-	n := len(consumed)
-	if n == 0 || consumed[n-1] != "--" {
-		return false
-	}
-	if n >= 2 {
-		prev := consumed[n-2]
-		if strings.HasPrefix(prev, "-") && !strings.Contains(prev, "=") {
-			if f := flags.Lookup(strings.TrimLeft(prev, "-")); f != nil {
-				if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
-					return false
-				}
+	for i := 0; i < len(consumed); i++ {
+		word := consumed[i]
+		if word == "--" {
+			return i == len(consumed)-1
+		}
+		if !strings.HasPrefix(word, "-") || strings.Contains(word, "=") {
+			continue
+		}
+		if f := flags.Lookup(strings.TrimLeft(word, "-")); f != nil {
+			if b, ok := f.Value.(interface{ IsBoolFlag() bool }); !ok || !b.IsBoolFlag() {
+				i++ // the next word is this flag's value, whatever it spells
 			}
 		}
 	}
-	return true
+	return false
 }
