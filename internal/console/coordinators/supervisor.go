@@ -42,8 +42,8 @@ func (m *Module) loop(ctx context.Context) {
 			}
 		case <-queueFire:
 			queueFire = nil
-			m.superviseIdleWorkers(ctx)
-			m.runLaunchQueue(ctx)
+			m.stage(ctx, stageIdleWorkers, m.superviseIdleWorkers)
+			m.stage(ctx, stageLaunchQueue, m.runLaunchQueue)
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
@@ -51,23 +51,72 @@ func (m *Module) loop(ctx context.Context) {
 		case <-m.wake:
 			m.superviseAll(ctx)
 		case <-m.commandFire:
-			m.expireCommands(ctx)
+			m.stage(ctx, stageExpireCommands, m.expireCommands)
 			continue
 		}
+	}
+}
+
+// The stages of one tick. A panic in one is logged and the tick goes on with the next (coordinators.md, "The tick").
+const (
+	stageIdleWorkers     = "idle workers"
+	stageLaunchQueue     = "launch queue"
+	stageSelfCommands    = "self commands"
+	stageLoadCommands    = "load commands"
+	stageExpireApprovals = "expire approvals"
+	stageSettleNotices   = "settle notices"
+	stageSupervise       = "supervise"
+	stageExpireCommands  = "expire commands"
+)
+
+// stage runs one stage of the loop and turns its panic into a log line, so a bug in one stage, or in the rows it reads,
+// neither crashes the console nor stops the stages after it. A panic repeated every tick is logged once, as a failing
+// project is.
+func (m *Module) stage(ctx context.Context, name string, f func(context.Context)) {
+	err := console.Guard(ctx, func(ctx context.Context) error {
+		m.hookStage(ctx, name)
+		f(ctx)
+		return nil
+	})
+	key := "stage:" + name
+	m.mu.Lock()
+	last := m.warned[key]
+	if err == nil {
+		delete(m.warned, key)
+	} else {
+		m.warned[key] = err.Error()
+	}
+	m.mu.Unlock()
+	if err != nil && err.Error() != last {
+		var p *console.PanicError
+		stack := ""
+		if errors.As(err, &p) {
+			stack = string(p.Stack)
+		}
+		m.log.Error("a supervisor stage panicked", "stage", name, "error", err, "stack", stack)
+	}
+}
+
+// hookStage tells the tests' hook (WithStageHook) a stage begins.
+func (m *Module) hookStage(ctx context.Context, name string) {
+	if m.stageHook != nil {
+		m.stageHook(ctx, name)
 	}
 }
 
 // superviseAll settles the approvals that expired, then brings each project's coordinator to what the project
 // wants. A failure is logged and tried again on the next tick.
 func (m *Module) superviseAll(ctx context.Context) {
-	m.superviseIdleWorkers(ctx)
-	m.runLaunchQueue(ctx)
-	m.typeSelfCommands(ctx)
-	m.loadCommands(ctx)
-	if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {
-		m.log.Warn("pending approvals could not be expired", "error", err)
-	}
-	m.settleNotices(ctx)
+	m.stage(ctx, stageIdleWorkers, m.superviseIdleWorkers)
+	m.stage(ctx, stageLaunchQueue, m.runLaunchQueue)
+	m.stage(ctx, stageSelfCommands, m.typeSelfCommands)
+	m.stage(ctx, stageLoadCommands, m.loadCommands)
+	m.stage(ctx, stageExpireApprovals, func(ctx context.Context) {
+		if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {
+			m.log.Warn("pending approvals could not be expired", "error", err)
+		}
+	})
+	m.stage(ctx, stageSettleNotices, m.settleNotices)
 	handsOff, err := m.st.HandsOff(ctx)
 	if err != nil {
 		if ctx.Err() == nil {
@@ -91,7 +140,10 @@ func (m *Module) superviseAll(ctx context.Context) {
 		return
 	}
 	for _, p := range projects {
-		err := m.supervise(ctx, p, handsOff, roles)
+		err := console.Guard(ctx, func(ctx context.Context) error {
+			m.hookStage(ctx, stageSupervise)
+			return m.supervise(ctx, p, handsOff, roles)
+		})
 		if ctx.Err() != nil {
 			return
 		}

@@ -79,3 +79,12 @@ func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 
 // WithPlaced tells f each machine an automatic placement chooses, after placing and before the launch is made.
 func WithPlaced(f func(store.Machine)) Option { return func(m *Module) { m.placed = f } }
+
+// WithStageHook sets a function called as each stage of the loop begins, inside the stage's guard, so a test can
+// make a stage panic.
+func WithStageHook(f func(ctx context.Context, stage string)) Option {
+	return func(m *Module) { m.stageHook = f }
+}
+
+// SuperviseAll runs one tick.
+func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
