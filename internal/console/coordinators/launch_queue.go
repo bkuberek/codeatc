@@ -280,7 +280,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 	if approval != nil {
 		approvalID = approval.ID
 	}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		// Resolve again under the events lock so a settings or policy change cannot slip between checks and storage.
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
@@ -456,7 +456,7 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 	prepared.ApprovalID, prepared.QueueID = deref(entry.ApprovalID), entry.ID
 	var held bool
 	var scope queueHold
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
 			return err
@@ -502,7 +502,9 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 }
 
 func (m *Module) endQueued(ctx context.Context, entry store.QueuedLaunch, state, lane string, reasons []protocol.LaunchBlock, by store.Actor) error {
-	err := m.st.InTx(ctx, func(tx *store.Tx) error { return m.finishQueued(ctx, tx, entry, state, lane, reasons, by) })
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+		return m.finishQueued(ctx, tx, entry, state, lane, reasons, by)
+	})
 	if err == nil {
 		m.hub.Poke()
 	}

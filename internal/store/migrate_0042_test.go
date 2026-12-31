@@ -36,10 +36,8 @@ func TestMigration0042LinksUnrequestedEndNoticesToTheirWorker(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN worktree_root TEXT"); err != nil {
 		t.Fatal(err)
 	}
-	// A column a later migration adds, which the project queries read (0049).
-	if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN trust_own_worktrees BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
-		t.Fatal(err)
-	}
+	// The columns later migrations add, which the project queries read (0049, 0051).
+	addLaterProjectColumns(t, st)
 	f := &fixture{Store: st, clock: clock, ctx: t.Context()}
 	m := f.machine(t, "alpha")
 	p := f.project(t, "example")
@@ -77,9 +75,7 @@ VALUES ($1, 1, 1, 1, 1, 1, $2)`, worker.LaneID, rows[4].id); err != nil {
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN worktree_root"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN trust_own_worktrees"); err != nil {
-		t.Fatal(err)
-	}
+	dropLaterProjectColumns(t, st)
 	if err := st.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}

@@ -78,7 +78,7 @@ func Copy(ctx context.Context, src, dst *Store) (map[string]int64, error) {
 	defer func() { _ = srcTx.Rollback() }()
 	from := conn{r: srcTx, d: src.dialect}
 	counts := map[string]int64{}
-	err = dst.begin.run(ctx, func(to conn) error {
+	err = dst.begin.run(ctx, func(ctx context.Context, to conn) error {
 		later := map[string][][]any{} // table to (key, values...) rows to set at the end
 		for _, table := range copyOrder {
 			n, rest, err := copyTable(ctx, from, to, table)

@@ -109,7 +109,7 @@ func (q *Queries) CreateJoinGrant(ctx context.Context, g JoinGrant) (JoinGrant, 
 		return JoinGrant{}, invalid("machine name %q does not match %s", g.MachineName, machineNameRE)
 	}
 	var out JoinGrant
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		if g.ExpiresAt <= now {
 			return invalid("join grant expires in the past")
@@ -144,7 +144,7 @@ func (q *Queries) ListOpenJoinGrants(ctx context.Context) ([]JoinGrant, error) {
 // RevokeJoinGrant revokes an unused grant. A used grant returns
 // ErrJoinTokenUsed; revoking twice is a no-op.
 func (q *Queries) RevokeJoinGrant(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		g, err := queryOne[JoinGrant](ctx, q.db, "SELECT "+joinGrantCols+" FROM join_grants WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: revoke join grant: %w", err)
@@ -190,7 +190,7 @@ func (q *Queries) RegisterMachine(ctx context.Context, r Registration) (Machine,
 		return Machine{}, invalid("machine name %q does not match %s", r.Name, machineNameRE)
 	}
 	var out Machine
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		g, err := queryOne[JoinGrant](ctx, q.db, "SELECT "+joinGrantCols+" FROM join_grants WHERE id = $1 FOR UPDATE", r.GrantID)
 		if errors.Is(err, ErrNotFound) {
@@ -374,7 +374,7 @@ type SessionOpen struct {
 // becomes stale at commit, and records the manifest.
 func (q *Queries) OpenMachineSession(ctx context.Context, machineID string, s SessionOpen) (Machine, error) {
 	var out Machine
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.lockLiveMachine(ctx, machineID)
 		if err != nil {
 			return err
@@ -529,7 +529,7 @@ func (s *Store) RecordHeartbeat(ctx context.Context, machineID string, h Heartbe
 	if !needsWrite(cur) {
 		res.Machine = prepare(cur)
 	} else {
-		err = s.atomic(ctx, func(q *Queries) error {
+		err = s.atomic(ctx, func(ctx context.Context, q *Queries) error {
 			locked, err := q.heartbeatMachine(ctx, machineID, h.Epoch, true)
 			if err != nil {
 				return err
@@ -651,7 +651,7 @@ func (s *Store) MarkUnreachable(ctx context.Context, staleAfter time.Duration) (
 		return nil, nil
 	}
 	var ids []string
-	err := s.atomic(ctx, func(q *Queries) error {
+	err := s.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for _, id := range stale {
 			value, _ := s.beats.Load(id)
 			beat := value.(heartbeatState)
@@ -694,7 +694,7 @@ func (q *Queries) RevokeMachine(ctx context.Context, machineID, by string) error
 }
 
 func (q *Queries) revokeMachine(ctx context.Context, machineID, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := queryOne[Machine](ctx, q.db, "SELECT "+machineCols+" FROM machines WHERE id = $1 FOR UPDATE", machineID)
 		if err != nil {
 			return fmt.Errorf("store: revoke machine: %w", err)
@@ -738,7 +738,7 @@ type laneRef struct {
 
 // SetAllowWorkers sets whether coordinators may launch workers on the machine.
 func (q *Queries) SetAllowWorkers(ctx context.Context, machineID string, allow bool, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.lockLiveMachine(ctx, machineID); err != nil {
 			return err
 		}
@@ -762,7 +762,7 @@ func (q *Queries) SetWorkerCap(ctx context.Context, machineID string, workerCap 
 		return Machine{}, invalid("worker_cap is an integer from 0 to %d", MaxWorkerCap)
 	}
 	var out Machine
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := q.lockLiveMachine(ctx, machineID)
 		if errors.Is(err, ErrMachineRevoked) {
 			return invalid("machine %s is revoked", machineID)

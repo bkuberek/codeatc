@@ -85,7 +85,7 @@ func (q *Queries) CreateApproval(ctx context.Context, a NewApproval) (Approval, 
 	}
 	var out Approval
 	var created bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		id := a.ID
 		if id == "" {
@@ -212,7 +212,7 @@ func (q *Queries) DecideApproval(ctx context.Context, id string, d Decision) (Ap
 	var out Approval
 	var launched *Session
 	var expired, laneChanged bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		a, err := queryOne[Approval](ctx, q.db, "SELECT "+approvalCols+" FROM approvals WHERE id = $1 FOR UPDATE", id)
 		if err != nil {
 			return fmt.Errorf("store: decide approval: %w", err)
@@ -327,7 +327,7 @@ WHERE id = $1 RETURNING `+approvalCols,
 // reason for each. It returns how many it canceled.
 func (q *Queries) CancelPendingApprovals(ctx context.Context, projectID, reason string) (int, error) {
 	var n int
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var err error
 		n, err = q.cancelPendingApprovals(ctx, projectID, reason)
 		return err
@@ -345,7 +345,7 @@ func (q *Queries) cancelPendingApprovals(ctx context.Context, projectID, reason 
 // more often. It returns how many it expired.
 func (q *Queries) ExpireApprovals(ctx context.Context) (int, error) {
 	var n int
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var err error
 		n, err = q.closePending(ctx, ApprovalExpired, "approval.expired", "expired",
 			"state = 'pending' AND expires_at <= $2", q.nowMs())
