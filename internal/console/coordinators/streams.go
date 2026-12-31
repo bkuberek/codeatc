@@ -13,7 +13,7 @@ import (
 )
 
 // The owner's routes of a project's workstreams (work.md, "Owner routes"). {stream} is a stream's ID or its slug
-// within the project. Starting, adopting and releasing a stream's coordinator come with W3.
+// within the project. Starting, adopting and releasing a stream's coordinator are in stream_coordinators.go.
 const (
 	PathStreams = "/v1/projects/{project}/streams"
 	PathStream  = "/v1/projects/{project}/streams/{stream}"
@@ -40,6 +40,8 @@ type StreamView struct {
 	Broadcast string `json:"broadcast"`
 	// LiveCoordinator is the handle that answers Address now: the stream's live coordinator, else the project's; empty
 	// while neither is live. Sessions are the stream's live sessions, oldest first.
+	// State is the state of the coordinator session the stream names, ended once it ended; empty when it names none.
+	State           string              `json:"state"`
 	LiveCoordinator string              `json:"live_coordinator"`
 	Sessions        []StreamSessionView `json:"sessions"`
 	CreatedAt       int64               `json:"created_at"`
@@ -99,6 +101,14 @@ func streamView(p store.Project, s store.Stream, live []store.Session) StreamVie
 		}
 	}
 	v.LiveCoordinator = cmp.Or(v.LiveCoordinator, own, project)
+	if s.CoordinatorLaneID != nil {
+		v.State = store.StateEnded
+		for _, session := range live {
+			if session.LaneID == *s.CoordinatorLaneID {
+				v.State = session.State
+			}
+		}
+	}
 	return v
 }
 

@@ -169,3 +169,29 @@ func (q *Queries) RoleRestartsSince(ctx context.Context, projectID, role string,
  AND g.start_reason IN ('relaunch', 'resume') AND g.started_at >= $3`, projectID, role, since).Scan(&n)
 	return n, mapErr(err)
 }
+
+// SetSessionStreamCoordinator makes a session a stream's coordinator: its role coordinator and its stream the
+// stream, in one write, with session.role_changed naming the stream (coordinators.md, "Streams"). The owner's
+// adoption of a session into a standing stream's coordinator calls it; a session that holds both already changes
+// nothing.
+func (q *Queries) SetSessionStreamCoordinator(ctx context.Context, laneID, projectID, streamID string, by Actor) (Session, error) {
+	var out Session
+	err := q.atomic(ctx, func(q *Queries) error {
+		cur, err := q.lockSession(ctx, laneID)
+		if err != nil {
+			return err
+		}
+		out = cur
+		if cur.Role == RoleCoordinator && deref(cur.StreamID) == streamID {
+			return nil
+		}
+		out, err = queryOne[Session](ctx, q.db, "UPDATE sessions SET role = $2, stream_id = $3, updated_at = $4 WHERE lane_id = $1 RETURNING "+sessionCols,
+			laneID, RoleCoordinator, streamID, q.nowMs())
+		if err != nil {
+			return fmt.Errorf("store: set stream coordinator session: %w", err)
+		}
+		return q.emit(ctx, by, "session.role_changed", Subject{SubjectSession, laneID},
+			map[string]any{"from": cur.Role, "to": RoleCoordinator, "project_id": nullString(projectID), "stream_id": streamID})
+	})
+	return out, err
+}

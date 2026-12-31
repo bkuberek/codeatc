@@ -76,3 +76,6 @@ func (unknownScreen) ReadCommandScreen(context.Context, string, int, string) (te
 func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 	return terminal.ErrCommandNotEntered
 }
+
+// SuperviseAll runs one pass of the supervisor, for a test that stopped the loop and checks what a pass does not do.
+func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }

@@ -59,3 +59,113 @@ func TestTheBriefListsStreams(t *testing.T) {
 		t.Error("a project without streams reads of streams")
 	}
 }
+
+// streamsBriefData is a project with a Linear stream that has a standing coordinator, a label stream after an earlier
+// label stream, and a paths-only stream.
+func streamsBriefData(tracker string) briefData {
+	two := 2
+	d := briefData{Name: "Shop", Slug: "shop", Machine: "alpha", Home: "shop", DefaultBranch: "main", Generation: 1,
+		Tracker: briefTool{Kind: tracker, Ref: "ENG"}, Memory: briefTool{Kind: "none"}, Autonomy: "autonomous",
+		AutonomyText: "Your launches proceed within the limits below.", MergePolicy: "owner", MergeText: "The owner merges.", CycleMerge: "Report to owner.",
+		Machines: "alpha", MachineCaps: "alpha 3", MaxWorkers: 3, LaunchesPerHour: 12, Ceiling: 90, MemoryFloor: "4 GiB",
+		Repositories: []briefRepository{{Slug: "shop", Home: true, RepoURL: "https://github.com/example/repo", Path: "/home/user/development/example/repo", DefaultBranch: "main"}},
+		Streams: []briefStream{
+			{Slug: "billing", Name: "Billing", ScopeKind: "tracker_project", ScopeRef: "0b6f3c1e-1111-4a2b-9c3d-000000000001", ScopeName: "Billing",
+				Paths: []string{"services/api/billing/"}, Notes: "docs/streams/billing.md in shop", Lead: "standing", Address: "coordinator:shop/billing", MaxWorkers: &two},
+			{Slug: "infra", Name: "Infra", ScopeKind: "label", ScopeRef: "infra", Paths: []string{"deploy/"}, Lead: "none", Address: "coordinator:shop/infra"},
+			{Slug: "search", Name: "Search", ScopeKind: "label", ScopeRef: "search", Paths: []string{"services/search/"}, Lead: "standing", Address: "coordinator:shop/search"},
+			{Slug: "web", Name: "Web", ScopeKind: "none", Paths: []string{"services/web/"}, Lead: "none", Address: "coordinator:shop/web"},
+		}}
+	d.StreamsOwnPaths = true
+	setReviewPolicy(&d)
+	return d
+}
+
+// A stream's coordinator gets the core with its stream: its stream first, its address, the Linear fragment narrowed to
+// its project, a label stream's earlier labels, and its rules; the project's coordinator names each stream's lead; a
+// project without streams renders as before (coordinators.md, "The brief").
+func TestTheStreamCoordinatorsBrief(t *testing.T) {
+	linear := streamsBriefData("linear")
+	if err := forStream(&linear, "billing"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := executeBrief("", linear)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "stream_linear", got)
+	for _, text := range []string{
+		"You are the coordinator of the stream Billing (billing) of the project Shop (shop)",
+		"Other sessions reach you at coordinator:shop/billing",
+		"- Scope: the Linear project Billing (UUID 0b6f3c1e-1111-4a2b-9c3d-000000000001).",
+		"Restrict the issues to your stream's Linear project, UUID 0b6f3c1e-1111-4a2b-9c3d-000000000001.",
+		"- At most 2 workers of your stream at a time.",
+		"the worker sends answer to coordinator:shop/billing",
+		"Tell the reviewer to answer coordinator:shop/billing in the same thread",
+		"- Billing (billing), your stream: Linear project Billing; owns the paths services/api/billing/; address coordinator:shop/billing.",
+		"- Work only on this stream's items and paths, and agree with the owning coordinator before touching another stream's paths.",
+	} {
+		if !strings.Contains(got, text) {
+			t.Errorf("the Linear stream's brief lacks %q", text)
+		}
+	}
+
+	label := streamsBriefData("github")
+	if err := forStream(&label, "search"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = executeBrief("", label); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "stream_label", got)
+	for _, text := range []string{
+		"- Scope: the items with the label search, without the labels of earlier streams (infra).",
+		"Take only your stream's items: the items with the label search and none of the labels of earlier streams (infra).",
+	} {
+		if !strings.Contains(got, text) {
+			t.Errorf("the label stream's brief lacks %q", text)
+		}
+	}
+
+	project := streamsBriefData("linear")
+	if got, err = executeBrief("", project); err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "streams_led", got)
+	if want := "address coordinator:shop/search; it has a coordinator of its own at that address, which handles its items while it is live: you handle them while it is not."; !strings.Contains(got, want) {
+		t.Errorf("the project coordinator's brief lacks %q", want)
+	}
+	if strings.Contains(got, "## Your stream") || strings.Contains(got, "address coordinator:shop/web; it has a coordinator") {
+		t.Error("the project coordinator's brief reads as a stream's")
+	}
+}
+
+// The reviewer of a project whose streams own paths lists the files outside the work's stream and answers
+// [review changes] without an agreement (roles.md, "The brief").
+func TestTheReviewersBriefChecksStreamPaths(t *testing.T) {
+	d := streamsBriefData("none")
+	d.Role = briefRole{Slug: "reviewer", Name: "Reviewer", Address: "reviewer:shop", Lifecycle: "on_demand", HomeKind: "repository", Home: "shop",
+		Mode: "worktree", Path: "/home/user/development/example/repo", AnswersTo: "coordinator:shop", Reviews: true}
+	got, err := executeBrief(roleCoreTemplate, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	golden(t, "role_reviewer_streams", got)
+	for _, text := range []string{
+		"List the files the change touches (git diff --name-only base..head)",
+		"- Billing (billing): services/api/billing/; address coordinator:shop/billing",
+		"answer [review changes] and name those files.",
+	} {
+		if !strings.Contains(got, text) {
+			t.Errorf("the reviewer's brief lacks %q", text)
+		}
+	}
+	d.Streams, d.StreamsOwnPaths = nil, false
+	plain, err := executeBrief(roleCoreTemplate, d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(plain, "stream") {
+		t.Error("a reviewer without streams reads of streams")
+	}
+}

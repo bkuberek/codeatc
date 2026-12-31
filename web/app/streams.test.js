@@ -37,3 +37,14 @@ test('Make a stream posts the tracker project as the scope, named by it', () => 
   assert.equal(S.scopeText({ scope: { kind: 'label', ref: 'search' } }), 'label search');
   assert.equal(S.scopeText({ scope: { kind: 'none' } }), 'paths only');
 });
+
+test('a stream takes a standing lead only while the project allows it, or keeps the one it has', () => {
+  assert.deepEqual(S.leadOptions({ standing_leads_allowed: true }, null).map((o) => o[0]), ['none', 'standing']);
+  assert.deepEqual(S.leadOptions({ standing_leads_allowed: false }, null).map((o) => o[0]), ['none']);
+  assert.deepEqual(S.leadOptions({ standing_leads_allowed: false }, { lead: 'standing' }).map((o) => o[0]), ['none', 'standing']);
+  assert.equal(S.streamBody({ name: 'x', paths: 'a/', lead: 'standing' }, null).lead, 'standing');
+  assert.equal(S.streamBody({ name: 'x', paths: 'a/', lead: 'none' }, null).lead, undefined);
+  const s = { name: 'x', paths: ['a/'], scope: { kind: 'none' }, lead: 'standing' };
+  assert.deepEqual(S.streamBody({ name: 'x', paths: 'a/', lead: 'standing' }, s), {});
+  assert.deepEqual(S.streamBody({ name: 'x', paths: 'a/', lead: 'none' }, s), { lead: 'none' });
+});

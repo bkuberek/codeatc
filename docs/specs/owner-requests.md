@@ -188,7 +188,7 @@ The console escalates by itself (`escalated_by` `system`) every request `at_coor
 | Reason | When |
 |---|---|
 | `coordinator_ended` | A generation of the coordinator's lane ends (an end, a stop, a `/clear`, a restart by the console): a message it had not read is refused with `generation_ended`, and a fresh conversation does not know the request |
-| `coordinator_changed` | The coordinator is released, the project adopts another, or the project goes to `manual` |
+| `coordinator_changed` | The coordinator is released, the project adopts another, or the project goes to `manual`; for a stream's coordinator (slice W3b of [proposal 0012](../proposals/0012-workstreams.md)), the stream's coordinator is released, replaced or let go. A change of the project's coordinator leaves the requests at a stream's coordinator alone |
 | `undelivered` | The request's message to the coordinator is `refused` (the coordinator never had it) |
 
 The owner's copy reads `Escalated by the console: the coordinator ended before answering.`, `… the project's coordinator changed.` or `… the request could not be delivered to the coordinator.`

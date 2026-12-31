@@ -95,7 +95,7 @@ func TestAStreamRefusesWhatTheSpecDoesNotTake(t *testing.T) {
 		"no scope and no paths":        {p.ID, store.NewStream{Name: "Empty"}},
 		"a reserved slug":              {p.ID, store.NewStream{Slug: "owner", Name: "Owner", Paths: []string{"a/"}}},
 		"a slug of the wrong shape":    {p.ID, store.NewStream{Slug: "Billing", Name: "Billing", Paths: []string{"a/"}}},
-		"a lead before W3":             {p.ID, store.NewStream{Name: "Lead", Paths: []string{"a/"}, Lead: protocol.StreamLeadStanding}},
+		"an on-demand lead before W4":  {p.ID, store.NewStream{Name: "Lead", Paths: []string{"a/"}, Lead: protocol.StreamLeadOnDemand}},
 		"a name on two lines":          {p.ID, store.NewStream{Name: "a\nb", Paths: []string{"a/"}}},
 		"a tracker project not UUID":   {p.ID, store.NewStream{Name: "X", ScopeKind: protocol.StreamScopeTrackerProject, ScopeRef: "billing"}},
 		"a tracker project, no Linear": {plain.ID, store.NewStream{Name: "X", ScopeKind: protocol.StreamScopeTrackerProject, ScopeRef: billingUUID}},

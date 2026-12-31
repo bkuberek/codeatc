@@ -873,6 +873,9 @@ func (m *Module) removeProject(w http.ResponseWriter, r *http.Request, owner con
 	} else if err := m.stopCoordinator(ctx, p, store.OwnerActor(owner.Login)); err != nil {
 		return err
 	}
+	if err := m.endStreamCoordinators(ctx, p, store.OwnerActor(owner.Login)); err != nil {
+		return err
+	}
 	m.settleNotices(ctx)
 	m.hub.Poke()
 	protocol.WriteJSON(w, http.StatusOK, map[string]string{"id": p.ID})

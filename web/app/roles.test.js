@@ -110,3 +110,29 @@ test('machine choice is independent of provider choice and round trips edits', (
   assert.deepEqual(R.roleBody({ ...v, machine: '' }, stored, project), { machine_choice: 'configured' });
   assert.match(R.summary({ ...stored, home_kind: 'repository' }), /coordinator chooses the machine/);
 });
+
+test('a standing stream coordinator card offers start, adopt, release and message as its state allows', () => {
+  const streams = [{ slug: 'billing', lead: 'standing' }, { slug: 'web', lead: 'none' }, { slug: 'search', lead: 'standing' }];
+  assert.deepEqual(R.standingStreams({ streams }).map((s) => s.slug), ['billing', 'search']);
+  assert.deepEqual(R.standingStreams({}), []);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: null, state: '' }, true), ['start', 'adopt']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'idle' }, true), ['release', 'message']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'pending' }, true), ['release', 'message']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'ended' }, true), ['restart', 'adopt', 'release']);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', coordinator_adopted: true, state: 'ended' }, true), ['start', 'adopt', 'release']);
+  // With standing_leads_allowed off the stream keeps the one it has and gets no new one.
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: null, state: '' }, false), []);
+  assert.deepEqual(R.streamActions({ lead: 'standing', coordinator_lane_id: 'L1', state: 'working' }, false), ['release', 'message']);
+});
+
+test('a stream adopts a live worker or session of the owner, of the stream or of none', () => {
+  const sessions = [
+    { lane_id: 'a', state: 'idle', role: 'worker' },
+    { lane_id: 'b', state: 'idle', role: 'driven', stream: { slug: 'billing' } },
+    { lane_id: 'c', state: 'idle', role: 'worker', stream: { slug: 'web' } },
+    { lane_id: 'd', state: 'idle', role: 'coordinator' },
+    { lane_id: 'e', state: 'pending', role: 'worker' },
+    { lane_id: 'f', state: 'ended', role: 'worker' },
+  ];
+  assert.deepEqual(R.streamCandidates({ slug: 'billing' }, sessions).map((s) => s.lane_id), ['a', 'b']);
+});

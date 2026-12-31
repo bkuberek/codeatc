@@ -90,8 +90,16 @@ func (m *Module) superviseAll(ctx context.Context) {
 		}
 		return
 	}
+	// The streams that name a coordinator, in one read beside them (coordinators.md, "Streams").
+	streams, err := m.st.ListCoordinatedStreams(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			m.log.Warn("the streams could not be read", "error", err)
+		}
+		return
+	}
 	for _, p := range projects {
-		err := m.supervise(ctx, p, handsOff, roles)
+		err := m.supervise(ctx, p, handsOff, roles, streams)
 		if ctx.Err() != nil {
 			return
 		}
@@ -110,12 +118,18 @@ func (m *Module) superviseAll(ctx context.Context) {
 }
 
 // supervise looks after the standing sessions a project has: its coordinator, and each of its standing roles
-// (roles.md, "Standing and on demand"), through one loop body, superviseStanding.
-func (m *Module) supervise(ctx context.Context, p store.Project, handsOff bool, roles []store.Role) error {
+// (roles.md, "Standing and on demand"), and each of its streams' coordinators (coordinators.md, "Streams"), through one
+// loop body, superviseStanding.
+func (m *Module) supervise(ctx context.Context, p store.Project, handsOff bool, roles []store.Role, streams []store.Stream) error {
 	err := m.superviseStanding(ctx, p, coordinatorSpec{p: p}, handsOff)
 	for _, r := range roles {
 		if r.ProjectID == p.ID && r.Standing() {
 			err = errors.Join(err, m.superviseStanding(ctx, p, roleSpec{p: p, r: r}, handsOff))
+		}
+	}
+	for _, s := range streams {
+		if s.ProjectID == p.ID {
+			err = errors.Join(err, m.superviseStanding(ctx, p, streamSpec{p: p, s: s}, handsOff))
 		}
 	}
 	return err
