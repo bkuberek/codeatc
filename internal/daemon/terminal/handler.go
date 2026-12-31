@@ -82,6 +82,9 @@ type Handler struct {
 	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
 	// cleanup lock and before it checks whether the launch is still its to report.
 	watchLocked func(laneID string)
+	// watchReports, when set by a test, runs in a start watch that holds the lane's cleanup lock and has found the
+	// launch still its to report, right before it reports the CLI dead.
+	watchReports func(laneID string)
 	// removalLocking, when set by a test, runs in an owner's worktree removal before it takes the removal locks.
 	removalLocking func(laneID string)
 	// worktreeReused, when set by a test, runs in a launch that found its worktree already there, once it decided to
