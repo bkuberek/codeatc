@@ -9,6 +9,7 @@
   var status = 'connecting';
   var statusListeners = [];
   var retry = null;
+  var backoff = 5000; // the next wait before asking again: 5 s doubling to 60 s, back to 5 s once a stream opens
 
   function setStatus(next) {
     if (next === status) return;
@@ -26,27 +27,31 @@
       try { ev = JSON.parse(e.data); } catch (err) { return; }
       listeners.slice().forEach(function (fn) { fn(ev); });
     });
-    source.onopen = function () { setStatus('live'); };
+    source.onopen = function () { backoff = 5000; setStatus('live'); };
     source.onerror = function () {
       if (source.readyState !== root.EventSource.CLOSED) { setStatus('reconnecting'); return; }
       // The browser gave up: the session may be over. Ask, which sends a signed-out browser to sign in.
       setStatus('closed');
       source = null;
-      check(5000);
+      check();
     };
   }
 
-  // check asks for the session after `wait` milliseconds and opens the feed again when it answers. A signed-out browser
-  // is on its way to sign in (LabAPI sends it); any other failure (the console restarting behind its proxy) asks again,
-  // the wait doubling up to a minute, so a page left open reconnects once the console is back.
-  function check(wait) {
+  // check asks for the session after a wait and opens the feed again when it answers. The wait starts at 5 seconds and
+  // doubles up to a minute, with 20 % of jitter either way so tabs left open through a console restart do not retry
+  // together. It is not reset by an answer, only by a stream that opens, so a console that answers but whose stream
+  // keeps closing (a proxy that refuses SSE) is asked less and less often. A signed-out browser is on its way to sign
+  // in (LabAPI sends it); any other failure asks again.
+  function check() {
+    var wait = backoff;
+    backoff = Math.min(backoff * 2, 60000);
     root.clearTimeout(retry);
     retry = root.setTimeout(function () {
       root.LabAPI.session().then(start, function (e) {
         if (source || (e && e.status === 401 && e.code === 'session_required')) return;
-        check(Math.min(wait * 2, 60000));
+        check();
       });
-    }, wait);
+    }, Math.round(wait * (0.8 + 0.4 * root.Math.random())));
   }
 
   // watch calls fn (debounced) when an event whose type starts with one of the prefixes arrives, when the feed comes
