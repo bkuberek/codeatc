@@ -390,6 +390,9 @@ func (h *Handler) finishCleanup(ctx context.Context, e entry) bool {
 // of the lock finished since e was read is not run again: it works from the launch's current entry, and a lane with
 // no entry has nothing pending, because an entry is forgotten only after its cleanup finished. The pending cleanups
 // of the lane's earlier launches run first: their children may run in the worktree this launch's end would remove.
+// When e is a stale copy of a launch that a new launch of the lane replaced since, its own cleanup is not run from it:
+// a cleanup pending at the replacement was carried into the new entry and has just run as an earlier one, under the
+// guards that apply to it there, and one that was not pending has nothing to do.
 func (h *Handler) finishCleanupLocked(ctx context.Context, e entry) bool {
 	cur, ok := h.ledger.get(e.LaneID)
 	if !ok {
@@ -398,9 +401,10 @@ func (h *Handler) finishCleanupLocked(ctx context.Context, e entry) bool {
 	if !h.finishEarlierLocked(ctx, cur) {
 		return false
 	}
-	if cur.LaunchID == e.LaunchID {
-		e = cur
+	if cur.LaunchID != e.LaunchID {
+		return true
 	}
+	e = cur
 	if !e.CleanupPending {
 		return true
 	}
@@ -449,15 +453,22 @@ func (h *Handler) finishEarlierLocked(ctx context.Context, cur entry) bool {
 
 // retryEarlierCleanups is the upkeep's retry of the earlier launches' pending child cleanups, whatever the state of
 // the lane's current launch: a relaunch can run for hours, and the children of the launch it replaced must not run
-// that long. A closed entry kept only for them leaves once they succeed.
-func (h *Handler) retryEarlierCleanups(ctx context.Context, entries []entry) {
+// that long. A closed entry kept only for them leaves once they succeed. A lane being stopped is skipped: the stop
+// holds the lane's cleanup lock for its whole run, and its end runs the earlier cleanups itself. It returns the lanes
+// whose earlier cleanups failed in this pass, which the rest of the pass leaves alone rather than try them again.
+func (h *Handler) retryEarlierCleanups(ctx context.Context, entries []entry) (failed map[string]bool) {
+	failed = map[string]bool{}
 	for _, e := range entries {
-		if len(e.EarlierCleanups) == 0 || ctx.Err() != nil {
+		if len(e.EarlierCleanups) == 0 || ctx.Err() != nil || h.stopping(e.LaneID) {
 			continue
 		}
 		unlock := h.laneCleanups.lock(e.LaneID)
 		cur, ok := h.ledger.get(e.LaneID)
-		if ok && h.finishEarlierLocked(ctx, cur) {
+		switch {
+		case !ok:
+		case !h.finishEarlierLocked(ctx, cur):
+			failed[e.LaneID] = true
+		default:
 			if again, ok := h.ledger.get(e.LaneID); ok && again.State == stateClosed && !again.CleanupPending &&
 				again.Worktree == worktreeNone && again.PendingExit == nil {
 				_ = h.ledger.forget(e.LaneID)
@@ -465,4 +476,5 @@ func (h *Handler) retryEarlierCleanups(ctx context.Context, entries []entry) {
 		}
 		unlock()
 	}
+	return failed
 }

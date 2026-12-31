@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"slices"
@@ -91,6 +92,10 @@ type earlierCleanup struct {
 	Children         []protocol.ProcessKey `json:"children,omitempty"`
 }
 
+// maxEarlierCleanups bounds the earlier launches' pending cleanups an entry keeps; put drops the oldest beyond it, and
+// logs them (terminal.md, "Stop").
+const maxEarlierCleanups = 8
+
 // entry is the earlier launch's cleanup as the lane's entry it was, with the cleanup pending.
 func (c earlierCleanup) entry(laneID string) entry {
 	return entry{
@@ -111,6 +116,8 @@ type ledgerFile struct {
 // before it is reported and an entry leaves when nothing is left to do for it. It is safe for concurrent use.
 type ledger struct {
 	path string
+	// logger, when set, hears of the earlier cleanups put drops beyond maxEarlierCleanups.
+	logger *slog.Logger
 
 	mu      sync.Mutex
 	entries map[string]*entry
@@ -191,7 +198,12 @@ func (l *ledger) put(e entry) error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if old, ok := l.entries[e.LaneID]; ok {
-		keepUnfinished(old, &e)
+		for _, c := range keepUnfinished(old, &e) {
+			if l.logger != nil {
+				l.logger.Error("the lane holds too many earlier launches' pending child cleanups; the oldest is dropped",
+					"lane", e.LaneID, "launch", c.LaunchID, "kept", maxEarlierCleanups)
+			}
+		}
 	}
 	l.entries[e.LaneID] = &e
 	return l.save()
@@ -200,7 +212,9 @@ func (l *ledger) put(e entry) error {
 // keepUnfinished carries into e, the lane's new entry, what its old entry has not finished: an exit report not yet
 // journaled, and a child cleanup that is pending. A rewrite of the same launch keeps its scope, its retained children
 // and its pending mark; a new launch keeps the old launch's pending cleanup in EarlierCleanups (terminal.md, "Stop").
-func keepUnfinished(old *entry, e *entry) {
+// EarlierCleanups runs from the oldest launch to the newest, and keeps at most maxEarlierCleanups: it returns those it
+// dropped, the oldest.
+func keepUnfinished(old *entry, e *entry) (dropped []earlierCleanup) {
 	if old.PendingExit != nil && e.PendingExit == nil {
 		pending := *old.PendingExit
 		e.PendingExit = &pending
@@ -216,9 +230,13 @@ func keepUnfinished(old *entry, e *entry) {
 		}
 		earlier = append(earlier, c)
 	}
+	for _, c := range old.EarlierCleanups {
+		c.Children = slices.Clone(c.Children)
+		carry(c)
+	}
 	if old.LaunchID == e.LaunchID {
 		e.Scope = cmp.Or(e.Scope, old.Scope)
-		e.Children = mergeChildren(e.Children, old.Children)
+		e.Children = mergeChildren(old.Children, e.Children)
 		e.CleanupPending = e.CleanupPending || old.CleanupPending
 	} else if old.CleanupPending {
 		carry(earlierCleanup{
@@ -226,17 +244,20 @@ func keepUnfinished(old *entry, e *entry) {
 			Scope: old.Scope, Children: slices.Clone(old.Children),
 		})
 	}
-	for _, c := range old.EarlierCleanups {
-		c.Children = slices.Clone(c.Children)
-		carry(c)
+	if over := len(earlier) - maxEarlierCleanups; over > 0 {
+		dropped = slices.Clone(earlier[:over])
+		earlier = earlier[over:]
 	}
 	e.EarlierCleanups = earlier
 	if len(e.EarlierCleanups) == 0 {
 		e.EarlierCleanups = nil
 	}
+	return dropped
 }
 
 // mergeChildren is the retained children of a launch from two records of it, each once, at most maxRecordedChildren.
+// a, the older record, comes first: its children may have been reparented, so ancestry cannot find them again, and
+// they are the last ones the bound drops.
 func mergeChildren(a, b []protocol.ProcessKey) []protocol.ProcessKey {
 	out := slices.Clone(a)
 	for _, child := range b {
