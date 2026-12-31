@@ -116,6 +116,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 	}
 	var req terminal.LaunchRequest
 	var target store.Machine
+	placement := ""
 	if in.Role != "" {
 		if in.Folder != "" {
 			return protocol.LabLaunchReply{}, protocol.Invalid("a role's session runs in its role's home")
@@ -133,13 +134,18 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 			return protocol.LabLaunchReply{}, err
 		}
 	} else {
-		target, err = m.machine(ctx, in.Machine)
-		if err != nil {
-			return protocol.LabLaunchReply{}, err
-		}
 		lane := ""
 		if !c.owner {
 			lane = c.session.LaneID
+		}
+		if protocol.AutoMachine(in.Machine) {
+			// Placed once, when accepted: the entry queues on the machine placed (coordinators.md, "Launch queue").
+			target, placement, err = m.placeWorker(ctx, p, in, lane)
+		} else {
+			target, err = m.machine(ctx, in.Machine)
+		}
+		if err != nil {
+			return protocol.LabLaunchReply{}, err
 		}
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner
@@ -151,9 +157,13 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 	}
 	if !c.owner && p.Autonomy == store.AutonomySupervised {
 		in.Machine, in.Provider, in.Model = target.Name, req.Provider, req.Model
-		return m.requestApproval(ctx, p, target, c.session, in, &queued)
+		reply, err := m.requestApproval(ctx, p, target, c.session, in, &queued)
+		reply.Placement = placement
+		return reply, err
 	}
-	return m.submitQueue(ctx, queued, by, nil, "", "")
+	reply, err := m.submitQueue(ctx, queued, by, nil, "", "")
+	reply.Placement = placement
+	return reply, err
 }
 
 func (m *Module) repeatQueued(ctx context.Context, launchID string, input json.RawMessage, by store.Actor) (protocol.LabLaunchReply, bool, error) {
@@ -182,7 +192,7 @@ func (m *Module) prepareQueued(ctx context.Context, req queueRequest, by store.A
 		return store.LaunchRequest{}, store.Project{}, store.Machine{}, protocol.Invalid("expires_in_ms is positive and at most 24h")
 	}
 	if launch.Machine == "any" {
-		return store.LaunchRequest{}, store.Project{}, store.Machine{}, protocol.Invalid("machine any is not supported yet; name a machine")
+		return store.LaunchRequest{}, store.Project{}, store.Machine{}, protocol.Invalid("machine any is not supported; name a machine, or auto to let the console place the worker")
 	}
 	p, err := m.liveProject(ctx, launch.Project)
 	if err != nil {
@@ -280,7 +290,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 	if approval != nil {
 		approvalID = approval.ID
 	}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		// Resolve again under the events lock so a settings or policy change cannot slip between checks and storage.
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
@@ -456,7 +466,7 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 	prepared.ApprovalID, prepared.QueueID = deref(entry.ApprovalID), entry.ID
 	var held bool
 	var scope queueHold
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		prepared, p, target, err = m.prepareQueued(ctx, req, by)
 		if err != nil {
 			return err
@@ -502,7 +512,9 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 }
 
 func (m *Module) endQueued(ctx context.Context, entry store.QueuedLaunch, state, lane string, reasons []protocol.LaunchBlock, by store.Actor) error {
-	err := m.st.InTx(ctx, func(tx *store.Tx) error { return m.finishQueued(ctx, tx, entry, state, lane, reasons, by) })
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+		return m.finishQueued(ctx, tx, entry, state, lane, reasons, by)
+	})
 	if err == nil {
 		m.hub.Poke()
 	}

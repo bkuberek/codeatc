@@ -48,6 +48,8 @@ func TestCreateJoinGrantValidates(t *testing.T) {
 		grant store.JoinGrant
 	}{
 		{"bad name", store.JoinGrant{ID: "g", SecretDigest: "s", MachineName: "Bad_Name", ExpiresAt: f.ms() + 1000}},
+		{"reserved name auto", store.JoinGrant{ID: "g", SecretDigest: "s", MachineName: "auto", ExpiresAt: f.ms() + 1000}},
+		{"reserved name any", store.JoinGrant{ID: "g", SecretDigest: "s", MachineName: "any", ExpiresAt: f.ms() + 1000}},
 		{"expired", store.JoinGrant{ID: "g", SecretDigest: "s", MachineName: "alpha", ExpiresAt: f.ms() - 1}},
 		{"no digest", store.JoinGrant{ID: "g", MachineName: "alpha", ExpiresAt: f.ms() + 1000}},
 	}

@@ -112,6 +112,10 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 		req.LaunchID = protocol.NewULID()
 	}
 	req.LabLaunch = req.WithIssueAliases()
+	if req.Role != "" && req.Machine == protocol.MachineAuto {
+		// A role's launch keeps its own rule: auto is the same as no machine (coordinators.md, "Automatic placement").
+		req.Machine = ""
+	}
 	var reply protocol.LabLaunchReply
 	if req.Queue {
 		reply, err = m.labQueueLaunch(ctx, c, req.LabLaunch)
@@ -143,6 +147,25 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	if in.Role != "" {
 		return m.ownerRoleLaunch(ctx, in)
 	}
+	placement := ""
+	if protocol.AutoMachine(in.Machine) {
+		if s, err := m.st.GetSessionByLaunchID(ctx, in.LaunchID); err == nil {
+			// A retry of a placed launch answers the session it made, wherever it was placed.
+			return m.launchedReply(ctx, s, false)
+		} else if !errors.Is(err, store.ErrNotFound) {
+			return protocol.LabLaunchReply{}, err
+		}
+		p, err := m.liveProject(ctx, in.Project)
+		if err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+		// Placed once: the owner's launch is not held to the limits when it is made, so no race for a last place refuses it.
+		target, line, err := m.placeWorker(ctx, p, in, "")
+		if err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+		in.Machine, placement = target.ID, line
+	}
 	launched, err := m.term.Launch(ctx, terminal.LaunchRequest{
 		LaunchID: in.LaunchID, Machine: in.Machine, Project: in.Project, Repository: in.Repository, Provider: in.Provider,
 		Mode: in.Mode, Directory: in.Directory, Branch: in.Branch, Name: in.Name, IssueRef: in.IssueRef, BeadsIssue: in.BeadsIssue, Prompt: in.Prompt, Model: in.Model, Effort: in.Effort, PermissionMode: in.PermissionMode,
@@ -151,7 +174,9 @@ func (m *Module) ownerLaunch(ctx context.Context, in protocol.LabLaunch) (protoc
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
-	return m.launchedReply(ctx, launched.Session, launched.Created)
+	reply, err := m.launchedReply(ctx, launched.Session, launched.Created)
+	reply.Placement = placement
+	return reply, err
 }
 
 // coordinatorLaunch is atc_launch of a coordinator: its project's autonomy level and switches, then the limits,
@@ -170,10 +195,30 @@ func (m *Module) coordinatorLaunch(ctx context.Context, c caller, in protocol.La
 	if in.Role != "" {
 		return m.coordinatorRoleLaunch(ctx, c, p, in)
 	}
-	target, err := m.machine(ctx, in.Machine)
+	if !protocol.AutoMachine(in.Machine) {
+		target, err := m.machine(ctx, in.Machine)
+		if err != nil {
+			return protocol.LabLaunchReply{}, err
+		}
+		return m.coordinatorLaunchOn(ctx, c, p, target, in)
+	}
+	var reply protocol.LabLaunchReply
+	placement, err := m.placeAndLaunch(ctx, p, in, c.session.LaneID, func(target store.Machine) error {
+		in.Machine = target.ID
+		var err error
+		reply, err = m.coordinatorLaunchOn(ctx, c, p, target, in)
+		return err
+	})
 	if err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
+	reply.Placement = placement
+	return reply, nil
+}
+
+// coordinatorLaunchOn is the rest of a coordinator's launch once its machine is known: the checks, then the limits,
+// then a launch (autonomous) or an approval request (supervised).
+func (m *Module) coordinatorLaunchOn(ctx context.Context, c caller, p store.Project, target store.Machine, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
 	if in.Repository != "" {
 		if _, err := m.repository(ctx, p, in.Repository); err != nil {
 			return protocol.LabLaunchReply{}, err

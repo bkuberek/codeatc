@@ -9,7 +9,7 @@ Thank you for helping. This guide covers the toolchain, the checks a change must
 | Go | 1.26.12, pinned in `go.mod` and `mise.toml` | Everything. `mise install` in the repository installs it |
 | tmux | Any recent release | The tests of the tmux adapter, launching and attaching, which run against real tmux on a disposable socket |
 | Git and Perl | As shipped by macOS or your Linux distribution | `make hygiene` |
-| golangci-lint | v2.15, the version CI runs | `make lint` and `make fmt` |
+| golangci-lint | v2.15, the version CI runs | `make lint` (it builds the `browser` tag too) and `make fmt` |
 | Node.js | A release with the built-in test runner (`node --test`) | The web UI's unit tests |
 | Postgres server binaries (`initdb`, `pg_ctl`) | 16 or later | Optional: the suite on Postgres without a running server |
 | Chromium or Chrome | Any recent release | Optional: the browser tests |
@@ -62,6 +62,8 @@ In CI each test job runs `go test -json` through `scripts/testreport`, which pri
 
 A new package needs nothing: it is a unit package, on the backends when its tests use `internal/store/storetest`. One whose tests start real processes belongs in the `system` list of `scripts/test-packages.sh`.
 
+Every night the soak (`.github/workflows/soak.yml`) runs the `system` and `browser` jobs three times each on both backends against `main`, to catch the flakes a single run misses; its failures go to the same ledger ([deployment.md, "Nightly soak"](docs/specs/deployment.md#nightly-soak)). Run it by hand with `gh workflow run soak.yml`, or `--ref <branch>` for a branch.
+
 ### Quarantining a flake
 
 Only a triaged issue labeled `flake` (never `bug`) permits quarantine. Add one line to `scripts/quarantine.txt`: `package TestName issue-number owner YYYY-MM-DD`. Use a module-relative package, an exact top-level test name, a repository issue number and a GitHub login. The UTC expiry is inclusive, at most seven days ahead; never quarantine a package. Reviewers check the issue's evidence and owner. CI checks its labels with the default read token.
@@ -73,6 +75,8 @@ The stdlib-only Go helper `scripts/quarantine` needs only the existing Go toolch
 ### Stress gate
 
 A test that touches real processes, tmux, a browser, timers or concurrency must pass many times in a row on a loaded machine before it merges. A test that waits waits on a condition, never on a fixed sleep; a longer sleep or a bigger timeout is never the fix for a flaky test.
+
+`make lint` refuses `time.Sleep` in a test file (`forbidigo`). Poll with `testwait.Until(guard, interval, condition)` from `internal/testwait`; to show that something did not happen, wait for the code under test to go round its loop (the delivery tests count the passes that read the sessions) rather than for time to pass; for a timer, inject the clock or run the test in a `testing/synctest` bubble. The files `.golangci.yml` still exempts are the remaining debt: take a file's line out when you remove its last sleep, and never add one. A JavaScript test under `web/` bounds work the same way: it counts operations through a hook (`scanStep` in `markdown.js`), never elapsed time.
 
 ```bash
 make stress                                  # the tests this branch added or changed, 20 times each
@@ -107,7 +111,7 @@ The browser tests drive headless Chromium and sit behind the build tag `browser`
 go test -tags browser ./internal/integration/browser/
 ```
 
-They find Chromium through `ATC_BROWSER_PATH`, then a Chromium or Chrome on your `PATH`, then Playwright's headless shell in its cache. Without a browser they are skipped; `ATC_BROWSER_TESTS=1` makes a missing browser fail the run.
+They find Chromium through `ATC_BROWSER_PATH`, then a Chromium or Chrome on your `PATH`, then Playwright's headless shell in its cache. Without a browser they are skipped; `ATC_BROWSER_TESTS=1` makes a missing browser fail the run. `ATC_BROWSER_BUDGET=1` enforces the performance budgets of `TestTheRadarDrawsAThousandBlips`, which otherwise only records its timings; the nightly soak sets it.
 
 ### Setup against real services
 

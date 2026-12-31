@@ -77,7 +77,7 @@ func (m *Module) fireSchedule(ctx context.Context, due store.Schedule) error {
 		return err
 	}
 	var f fired
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		s, err := tx.LockSchedule(ctx, due.ID)
 		if err != nil {
 			return err
@@ -512,7 +512,7 @@ func joinAfter(fs []func(context.Context)) func(context.Context) {
 // second request in the same millisecond answers the first run.
 func (m *Module) runNow(ctx context.Context, id string, by store.Actor) (store.ScheduleRun, error) {
 	var f fired
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		s, err := tx.LockSchedule(ctx, id)
 		if err != nil {
 			return err

@@ -50,6 +50,9 @@ const (
 // selfPath is the path atc-tower was started as, which its unit runs. Tests replace it.
 var selfPath = func() (string, error) { return setup.Executable(os.Args[0]) }
 
+// newHost is the machine setup and teardown install on. Tests replace it to choose the service manager.
+var newHost = setup.NewHost
+
 // livenessWindow is how long a running console takes to mark unreachable a machine whose atcd stopped: the stale
 // interval and two of its sweeps. Tests shorten it.
 var livenessWindow = protocol.MachineStaleAfter + 2*consoleSweep
@@ -124,6 +127,9 @@ func parseSetup(args []string, stdout, stderr io.Writer) (setupOptions, error) {
 	} else if !protocol.ValidMachineName(o.machine) {
 		return o, setup.Usagef("--machine %q is no machine name: a lowercase letter, then up to 31 letters, digits or hyphens", o.machine)
 	}
+	if protocol.ReservedMachineName(o.machine) {
+		return o, setup.Usagef("--machine %q: %s", o.machine, protocol.ReservedMachineNameMessage)
+	}
 	if o.dataDir != "" {
 		abs, err := filepath.Abs(o.dataDir)
 		if err != nil {
@@ -195,7 +201,7 @@ func replaceOld(ctx context.Context, host *setup.Host, s deploy.Service, stdout,
 
 // runSetup runs the steps of deployment.md, "atc-tower setup local", in order, each failure ending it.
 func runSetup(ctx context.Context, o setupOptions, stdout, stderr io.Writer) (err error) {
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		return err
 	}
@@ -764,7 +770,7 @@ func teardownCommand(ctx context.Context, args []string, stdout, stderr io.Write
 	if migrate() != nil {
 		return setup.ExitFailure
 	}
-	host, err := setup.NewHost()
+	host, err := newHost()
 	if err != nil {
 		fmt.Fprintf(stderr, "atc-tower: teardown: %v\n", err)
 		return setup.Code(err)

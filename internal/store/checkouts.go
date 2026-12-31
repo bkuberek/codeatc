@@ -248,7 +248,7 @@ func (q *Queries) SetRepositoryCheckoutPath(ctx context.Context, repositoryID, p
 		}
 	}
 	var out Repository
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := queryOne[Repository](ctx, q.db, "SELECT "+repositoryCols+" FROM repositories WHERE id = $1 FOR UPDATE", repositoryID)
 		if err != nil {
 			return fmt.Errorf("store: set checkout path: %w", err)
@@ -442,7 +442,7 @@ func (s *Store) PinReadyCheckouts(ctx context.Context, m Machine) error {
 		if now, ok := ExpandCheckoutPath(byRepo[c.RepositoryID].Path, m.Home()); !ok || now != c.Path {
 			continue // the registry the machine checked is older than the layout: the next report says
 		}
-		if err := s.atomic(ctx, func(q *Queries) error {
+		if err := s.atomic(ctx, func(ctx context.Context, q *Queries) error {
 			_, err := q.pinCheckout(ctx, c.RepositoryID, m.ID, c.Path)
 			return err
 		}); err != nil {

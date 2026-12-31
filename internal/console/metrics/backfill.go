@@ -1,6 +1,7 @@
 package metrics
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 
@@ -24,9 +25,9 @@ func (m *Module) postBackfill(st *store.Store, log *slog.Logger) console.Machine
 			return protocol.Invalid("%s", err)
 		}
 		version := req.CcusageVersion
-		err := st.InTx(r.Context(), func(tx *store.Tx) error {
+		err := st.InTx(r.Context(), func(ctx context.Context, tx *store.Tx) error {
 			for _, row := range req.Daily {
-				if err := tx.UpsertUsageDaily(r.Context(), store.UsageDaily{
+				if err := tx.UpsertUsageDaily(ctx, store.UsageDaily{
 					MachineID: machine.ID, Provider: row.Provider, Day: row.Day, Model: row.Model, Source: store.SourceCcusage,
 					InputTokens: row.InputTokens, OutputTokens: row.OutputTokens, CacheReadTokens: row.CacheReadTokens,
 					CacheCreationTokens: row.CacheCreationTokens, CostEstimateUSD: row.CostEstimateUSD, CcusageVersion: &version,

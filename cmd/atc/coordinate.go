@@ -20,12 +20,14 @@ import (
 // and the owner's kill switches.
 const coordinateUsage = `usage:
   atc hosts [--json]                                          the machines, their state and subscription headroom
-  atc launch --machine <m> --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
+  atc launch [--machine <m>|auto] --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
              [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--permission-mode <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
              [--role <slug> [--for-lane <session>]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
-                                                              project's home repository, by default); --folder runs it
+                                                              project's home repository, by default) on the machine
+                                                              named, or with --machine auto or none on the allowed
+                                                              machine with the most room; --folder runs it
                                                               in a folder of the project, --folders gives it one,
                                                               --add-dir gives the CLI an extra directory, --codex-config
                                                               an allowlisted Codex setting (project_root_markers=.git,go.mod),
@@ -142,7 +144,7 @@ func hostsText(h protocol.Hosts) string {
 		b.WriteString("hands-off is on: every coordinator is paused\n")
 	}
 	table := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "MACHINE\tSTATUS\tWORKERS\tSESSIONS\tMEMORY\tPROVIDERS")
+	_, _ = fmt.Fprintln(table, "MACHINE\tSTATUS\tWORKERS\tSESSIONS\tMEMORY\tWORKTREES\tPROVIDERS")
 	for _, host := range h.Hosts {
 		memory := host.MemoryPressure
 		if host.MemoryAvailableBytes > 0 {
@@ -161,8 +163,8 @@ func hostsText(h protocol.Hosts) string {
 			}
 			providers = append(providers, text)
 		}
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%d/%d\t%d\t%s\t%s\n", host.Name, host.Status, host.Workers, host.WorkerCap,
-			host.LiveSessions, memory, strings.Join(providers, "; "))
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%d/%d\t%d\t%s\t%s\t%s\n", host.Name, host.Status, host.Workers, host.WorkerCap,
+			host.LiveSessions, memory, worktreesText(host.Worktrees), strings.Join(providers, "; "))
 	}
 	_ = table.Flush()
 	for _, host := range h.Hosts {
@@ -170,7 +172,26 @@ func hostsText(h protocol.Hosts) string {
 			fmt.Fprintf(&b, "%s takes no worker: %s\n", host.Name, strings.Join(host.Blocked, "; "))
 		}
 	}
+	for _, host := range h.Hosts {
+		if host.OverFairShare {
+			fmt.Fprintf(&b, "%s is over its fair share: %d sessions against a share of %.1f; launch with --machine auto\n",
+				host.Name, host.CapCounted, host.FairShare)
+		}
+	}
 	return b.String()
+}
+
+// worktreesText is the WORKTREES cell of atc hosts: how many worktrees the machine keeps and their size, "at least"
+// when the count ran out of time, and "-" before the machine reported one.
+func worktreesText(w *protocol.WorktreeUsage) string {
+	if w == nil {
+		return "-"
+	}
+	text := fmt.Sprintf("%d, %.1f GiB", w.Count, float64(w.Bytes)/(1<<30))
+	if w.Partial {
+		text = "at least " + text
+	}
+	return text
 }
 
 // launchCommand is `atc launch`.
@@ -180,7 +201,7 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	var req protocol.LabLaunch
 	flags.BoolVar(&req.Queue, "queue", false, "queue if temporarily blocked")
 	flags.StringVar(&req.TTL, "ttl", "", "with --queue: 1m to 24h, default 30m")
-	flags.StringVar(&req.Machine, "machine", "", "the machine; omit for automatic selection when the role lets the coordinator choose (hosts shows capacity, sign-in and windows)")
+	flags.StringVar(&req.Machine, "machine", "", "the machine, or auto (the default) for the allowed machine with the most room; a role keeps its own machine unless named (hosts shows capacity, sign-in and windows)")
 	flags.StringVar(&req.Provider, "provider", "", "claude or codex")
 	flags.StringVar(&req.Project, "project", "", "the project's slug")
 	flags.StringVar(&req.Repository, "repository", "", "the repository's slug; the project's home repository when absent")
