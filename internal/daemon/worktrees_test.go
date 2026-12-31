@@ -71,6 +71,25 @@ func TestACountThatRunsOutOfTimeIsPartial(t *testing.T) {
 	}
 }
 
+// Sizing runs after the search, so worktrees too large to size in time still count: only the bytes fall short.
+func TestASizeThatRunsOutOfTimeStillCountsEveryWorktree(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"L1", "L2", "L3"} {
+		worktreeAt(t, filepath.Join(root, "example", name), 1)
+	}
+	sized := 0
+	saved := sizeWorktree
+	t.Cleanup(func() { sizeWorktree = saved })
+	sizeWorktree = func(context.Context, string) (int64, bool) {
+		sized++
+		return 4096, false // the first worktree alone uses up the time
+	}
+	got := countWorktrees(context.Background(), root, time.Minute)
+	if got.Count != 3 || !got.Partial || got.Bytes != 4096 || sized != 1 {
+		t.Errorf("usage = %+v after %d sizes, want 3 worktrees, partial, 4096 bytes after 1 size", got, sized)
+	}
+}
+
 func TestTheReportCarriesTheWorktreeCount(t *testing.T) {
 	now := time.Date(2026, 12, 30, 12, 0, 0, 0, time.UTC)
 	m := newTestMachine(t, &staticSampler{healthySample()}, &now)

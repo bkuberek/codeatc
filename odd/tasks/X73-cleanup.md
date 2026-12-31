@@ -36,3 +36,7 @@ The machine page does not show the count; `atc hosts` does.
 
 - `TestATestServersPanesCarryTheTestRunMarker` fails on macOS on `main` as well: the pane's environment is not readable there in time. It is unrelated to this task.
 - The test tmux servers that leaked before this change keep running on the machine until someone stops them by their socket path.
+
+## Review fix
+
+The review found that a size walk running out of time stopped the whole count, so a root of a few large worktrees reported only those (for example "at least 5" of 40). `countWorktrees` now finds every worktree first and sizes them after, within what is left of the 30 seconds; `partial` then usually means only the bytes fall short. `TestASizeThatRunsOutOfTimeStillCountsEveryWorktree` proves it.

@@ -51,7 +51,9 @@ func (d *daemon) watchWorktrees(ctx context.Context) {
 
 // countWorktrees counts the Git worktrees below root, the directories whose .git is a file, at most worktreesDepth
 // levels down, and adds up the disk space of their files. Links are not followed, and a directory that cannot be read
-// is skipped. A root that does not exist holds none. A count that runs past limit stops there and is partial.
+// is skipped. A root that does not exist holds none. It finds every worktree first and sizes them after, so a few
+// large worktrees cannot hide the others from the count. A count that runs past limit stops there and is partial:
+// usually only the bytes are then short, the count too only when the search itself ran out.
 func countWorktrees(ctx context.Context, root string, limit time.Duration) protocol.WorktreeUsage {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
@@ -61,6 +63,7 @@ func countWorktrees(ctx context.Context, root string, limit time.Duration) proto
 	if resolved, err := filepath.EvalSymlinks(root); err == nil {
 		root = resolved
 	}
+	var found []string
 	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if ctx.Err() != nil {
 			return errStop
@@ -78,12 +81,7 @@ func countWorktrees(ctx context.Context, root string, limit time.Duration) proto
 		}
 		if depth > 0 {
 			if info, err := os.Lstat(filepath.Join(path, ".git")); err == nil && info.Mode().IsRegular() {
-				usage.Count++
-				bytes, complete := diskUsage(ctx, path)
-				usage.Bytes += bytes
-				if !complete {
-					return errStop
-				}
+				found = append(found, path)
 				return filepath.SkipDir
 			}
 		}
@@ -92,11 +90,23 @@ func countWorktrees(ctx context.Context, root string, limit time.Duration) proto
 		}
 		return nil
 	})
+	usage.Count = len(found)
 	if errors.Is(err, errStop) {
 		usage.Partial = true
 	}
+	for _, path := range found {
+		bytes, complete := sizeWorktree(ctx, path)
+		usage.Bytes += bytes
+		if !complete {
+			usage.Partial = true
+			break
+		}
+	}
 	return usage
 }
+
+// sizeWorktree is diskUsage; a test replaces it to run out of time while sizing.
+var sizeWorktree = diskUsage
 
 // diskUsage adds up the disk space of the files below dir, links not followed, and says whether it finished before
 // ctx ended.
