@@ -25,7 +25,7 @@ const coordinateUsage = `usage:
   atc launch [--machine <m>|auto] --provider claude|codex [--project <slug>] [--repository <slug>] [--issue <id>]
              [--branch <b>] [--name <n>] [--model <m>] [--effort <value>] [--permission-mode <value>] [--mode worktree|checkout|directory] [--dir <path>]
              [--folder <slug>] [--folders <slug>]... [--add-dir <path>]... [--codex-config <key>=<value>]...
-             [--role <slug> [--for-lane <session>]] [--stream <slug>] [--json] <prompt> | -
+             [--role <slug> [--for-lane <session>]] [--stream <slug> [--lead]] [--json] <prompt> | -
                                                               start a worker (a coordinator's own project, and the
                                                               project's home repository, by default) on the machine
                                                               named, or with --machine auto or none on the allowed
@@ -40,6 +40,7 @@ const coordinateUsage = `usage:
                                                               Coordinator chooses roles select an eligible machine when omitted;
                                                               --for-lane naming the session whose work it serves;
                                                               --stream launches into one of the project's streams;
+                                                              --lead starts the stream's on-demand lead instead;
                                                               --queue waits for room, --ttl 30m bounds the wait
   atc relaunch [--json] [--resume] [--launch-id <id>] <session> [<prompt>...]
                                                               relaunch an ended worker you launched (atc relaunch -h)
@@ -230,6 +231,7 @@ func launchCommand(args []string, in io.Reader, stdout, stderr io.Writer) int {
 	flags.StringVar(&req.Role, "role", "", "an on-demand role of the project, by slug: launch a session of it instead of a worker")
 	flags.StringVar(&req.ForLane, "for-lane", "", "with --role: the session (handle or lane ID) whose work it serves")
 	flags.StringVar(&req.Stream, "stream", "", "a stream of the project, by slug: the session works for it and reports to its address")
+	flags.BoolVar(&req.Lead, "lead", false, "with --stream: launch the stream's on-demand lead instead of a worker")
 	options := launchOptionFlags(flags)
 	asJSON := flags.Bool("json", false, "print the answer as JSON")
 	words, err := parseInterspersed(flags, args)

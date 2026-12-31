@@ -301,7 +301,7 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		}
 		return blocks, nil
 	}
-	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider, req.Stream, guardLaunch{IssueRef: req.IssueRef}); err != nil {
+	if err := m.projectLimitsOf(ctx, q, p, role, notLead, target, req.Provider, req.Stream, guardLaunch{IssueRef: req.IssueRef}); err != nil {
 		if hold := asGuardHold(err); hold != nil {
 			if hold.refuse {
 				return nil, hold

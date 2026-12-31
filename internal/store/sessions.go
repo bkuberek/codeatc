@@ -148,6 +148,9 @@ type Session struct {
 	// EscalatedFromLaneID is the lane of the failed attempt this launch escalated to a higher tier (migration 0058;
 	// coordinators.md, "Escalation"), or nil. A relaunch keeps it.
 	EscalatedFromLaneID *string `db:"escalated_from_lane_id"`
+	// Lead is 1 for an on-demand lead and 2 for a sub-lead, 0 for any other session (coordinators.md, "Leads"): a
+	// session with the coordinator role that counts on its machine's cap and in its project's launch rate (migration 0059).
+	Lead int `db:"lead"`
 }
 
 const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, provider, kind, role, state, state_reason, state_source,
@@ -156,7 +159,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, stream_id, tier, tier_reason, escalated_from_lane_id`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list, stream_id, tier, tier_reason, escalated_from_lane_id, lead`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -268,8 +271,11 @@ type SessionFilter struct {
 	Provider  string
 	Role      string
 	// CapCounted keeps the sessions a machine's worker cap counts: every one that is neither a coordinator nor
-	// driven, workers and role sessions alike (roles.md, "Limits").
-	CapCounted   bool
+	// driven, workers and role sessions alike (roles.md, "Limits"), and on-demand leads, which hold the coordinator role
+	// (coordinators.md, "Leads").
+	CapCounted bool
+	// Leads keeps on-demand leads and sub-leads.
+	Leads        bool
 	Kind         string
 	States       []string
 	Live         bool  // state <> 'ended'
@@ -300,7 +306,10 @@ func (f SessionFilter) where() (string, []any) {
 		add("role = ?", f.Role)
 	}
 	if f.CapCounted {
-		conds = append(conds, "role NOT IN ('coordinator', 'driven')", "parent_lane_id IS NULL")
+		conds = append(conds, "(role NOT IN ('coordinator', 'driven') OR lead > 0)", "parent_lane_id IS NULL")
+	}
+	if f.Leads {
+		conds = append(conds, "lead > 0")
 	}
 	if f.Kind != "" {
 		add("kind = ?", f.Kind)
@@ -497,7 +506,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.StreamID, &s.Tier, &s.TierReason, &s.EscalatedFromLaneID); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList, &s.StreamID, &s.Tier, &s.TierReason, &s.EscalatedFromLaneID, &s.Lead); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -530,7 +539,9 @@ type LaunchRequest struct {
 	CoordinatorLaneID string
 	ApprovalID        string
 	// StreamID is the workstream of the project the session works for, "" for none (data-model.md, "Workstreams").
-	StreamID    string
+	StreamID string
+	// Lead marks the launch of an on-demand lead (1) or a sub-lead (2) (coordinators.md, "Leads").
+	Lead        int
 	IssueRef    string
 	Branch      string
 	Mode        string // checkout or worktree, for the event
@@ -647,13 +658,13 @@ func (q *Queries) CreateLaunch(ctx context.Context, r LaunchRequest) (Session, b
 		rows, err := q.db.Query(ctx, `
 INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, state, state_source, state_at,
   launch_id, launch_spec, launch_expires_at, approval_id, coordinator_lane_id, issue_ref, branch, title,
-  created_at, updated_at, handle, handle_set_at, resumed_from_lane_id, stream_id, tier, tier_reason, escalated_from_lane_id)
-VALUES ($1, $2, $3, $4, 'managed', $5, 'pending', 'console', $6, $7, $8, $9, $10, $11, $12, $13, $14, $6, $6, $15, $6, $16, $17, $18, $19, $20)
+  created_at, updated_at, handle, handle_set_at, resumed_from_lane_id, stream_id, tier, tier_reason, escalated_from_lane_id, lead)
+VALUES ($1, $2, $3, $4, 'managed', $5, 'pending', 'console', $6, $7, $8, $9, $10, $11, $12, $13, $14, $6, $6, $15, $6, $16, $17, $18, $19, $20, $21)
 ON CONFLICT (launch_id) DO NOTHING
 RETURNING `+sessionCols,
 			laneID, r.MachineID, nullString(r.ProjectID), r.Provider, r.Role, now, r.LaunchID,
 			nullJSON(r.Spec), expires, nullString(r.ApprovalID), nullString(r.CoordinatorLaneID),
-			nullString(r.IssueRef), nullString(r.Branch), title, handle, nullString(r.ResumedFromLaneID), nullString(r.StreamID), r.Tier, r.TierReason, nullString(r.EscalatedFromLaneID))
+			nullString(r.IssueRef), nullString(r.Branch), title, handle, nullString(r.ResumedFromLaneID), nullString(r.StreamID), r.Tier, r.TierReason, nullString(r.EscalatedFromLaneID), r.Lead)
 		if err != nil {
 			return fmt.Errorf("store: create launch: %w", mapErr(err))
 		}
@@ -721,6 +732,9 @@ func launchRequestedData(r LaunchRequest, handle string) map[string]any {
 	}
 	if r.StreamID != "" {
 		data["stream_id"] = r.StreamID
+	}
+	if r.Lead > 0 {
+		data["lead"] = r.Lead
 	}
 	addOverride(data, r.Override, r.Overridden)
 	return data

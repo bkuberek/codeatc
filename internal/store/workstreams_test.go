@@ -95,7 +95,7 @@ func TestAStreamRefusesWhatTheSpecDoesNotTake(t *testing.T) {
 		"no scope and no paths":        {p.ID, store.NewStream{Name: "Empty"}},
 		"a reserved slug":              {p.ID, store.NewStream{Slug: "owner", Name: "Owner", Paths: []string{"a/"}}},
 		"a slug of the wrong shape":    {p.ID, store.NewStream{Slug: "Billing", Name: "Billing", Paths: []string{"a/"}}},
-		"an on-demand lead before W4":  {p.ID, store.NewStream{Name: "Lead", Paths: []string{"a/"}, Lead: protocol.StreamLeadOnDemand}},
+		"an unknown lead":              {p.ID, store.NewStream{Name: "Lead", Paths: []string{"a/"}, Lead: "sometimes"}},
 		"a name on two lines":          {p.ID, store.NewStream{Name: "a\nb", Paths: []string{"a/"}}},
 		"a tracker project not UUID":   {p.ID, store.NewStream{Name: "X", ScopeKind: protocol.StreamScopeTrackerProject, ScopeRef: "billing"}},
 		"a tracker project, no Linear": {plain.ID, store.NewStream{Name: "X", ScopeKind: protocol.StreamScopeTrackerProject, ScopeRef: billingUUID}},
@@ -329,10 +329,11 @@ func streamColumns(st *store.Store, add bool) []string {
 		}
 	}
 	// The session queries read sessions.stream_id, which launches write from slice W2.
+	// They read sessions.lead too, which launches write from slice W4 (migration 0059).
 	if add {
-		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT")
+		out = append(out, "ALTER TABLE sessions ADD COLUMN stream_id TEXT", "ALTER TABLE sessions ADD COLUMN lead SMALLINT NOT NULL DEFAULT 0")
 	} else {
-		out = append(out, "ALTER TABLE sessions DROP COLUMN stream_id")
+		out = append(out, "ALTER TABLE sessions DROP COLUMN stream_id", "ALTER TABLE sessions DROP COLUMN lead")
 	}
 	return out
 }
