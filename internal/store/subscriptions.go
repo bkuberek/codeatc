@@ -195,6 +195,11 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan,
 		}
 	}
 	if plan != "" {
+		// An event time has no upper bound, so a machine whose clock runs ahead would pin the plan until real time
+		// caught up: the observation never counts as later than the store's own clock.
+		if now := q.nowMs(); observedAt > now {
+			observedAt = now
+		}
 		// The plan belongs to the account, not to the machine that reported it: a report replaces it only when it
 		// is not older than the stored observation, so an offline machine's backlog never rewinds it.
 		if _, err := q.exec(ctx, `UPDATE subscriptions SET plan_type=$2, plan_observed_at=$3
@@ -216,9 +221,9 @@ func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key
 	return q.DetectSubscriptionAt(ctx, machine, provider, key, plan, email, q.nowMs())
 }
 
-// DetectSubscription records the latest machine login, with the email of its account when the machine reported
+// DetectSubscriptionAt records the latest machine login, with the email of its account when the machine reported
 // one, without changing manual overrides.
-// The plan it carries counts as observed at observedAt (epoch ms, the event's occurred_at).
+// The plan it carries counts as observed at observedAt (epoch ms, the event's occurred_at, capped at the store's now).
 func (q *Queries) DetectSubscriptionAt(ctx context.Context, machine, provider, key, plan, email string, observedAt int64) error {
 	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		id, err := q.detectedSubscription(ctx, provider, key, plan, email, observedAt)
@@ -236,9 +241,9 @@ func (q *Queries) ResolveSubscription(ctx context.Context, machine, provider, ke
 	return q.ResolveSubscriptionAt(ctx, machine, provider, key, plan, q.nowMs())
 }
 
-// ResolveSubscription attributes one new row. It never retroactively labels old usage, and it never changes a
+// ResolveSubscriptionAt attributes one new row. It never retroactively labels old usage, and it never changes a
 // stored email.
-// The plan it carries counts as observed at observedAt (epoch ms, the event's occurred_at).
+// The plan it carries counts as observed at observedAt (epoch ms, the event's occurred_at, capped at the store's now).
 func (q *Queries) ResolveSubscriptionAt(ctx context.Context, machine, provider, key, plan string, observedAt int64) (*string, error) {
 	var result *string
 	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {

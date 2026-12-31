@@ -20,6 +20,14 @@ The fix stores when the plan was observed and replaces it only with a report tha
 - `TestLateUsageEventDoesNotRewindThePlan` (`internal/store/subscription_plan_test.go`) failed on `origin/main` (SQLite): the backlog event set `max` back to `pro`. It also covers a late detection, a newer downgrade and a plan-less report.
 - Both engines and the packages that call the changed functions: see the task report.
 
+## Review fix
+
+A review asked for changes:
+
+- **Future-dated observations (MUST).** `occurred_at` has no upper bound (the protocol only requires at least 1), so a machine whose clock ran ahead (`max` at now plus a year, then `pro` at now) pinned the plan until real time caught up. The store now records min(`occurred_at`, its own now) as `plan_observed_at`; data-model.md says so. `TestPlanObservationIsCappedAtTheStoreClock` failed before the fix. `TestLateUsageEventDoesNotRewindThePlan` now advances the store clock instead of using future times.
+- **Console wiring (SHOULD).** `TestUsageEventsCarryTheirOccurredAtToThePlan` (`internal/console/subscription_plan_test.go`) uploads an older plan after a newer one through `usage.subscription`, `usage.session`, `usage.window` and `usage.minute`; it fails if any of the four calls goes back to the method that observes at the store clock.
+- **Doc comments (SHOULD).** The comments of `DetectSubscriptionAt` and `ResolveSubscriptionAt` start with their own names.
+
 ## Not done
 
 Nothing else in the Q3 findings. A merge of two subscriptions still keeps the target's plan; the spec does not say otherwise.
