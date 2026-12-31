@@ -126,6 +126,9 @@ type LaunchRequest struct {
 	// openingPrompt is the task a relaunch carries from the lane's earlier launches, kept in the stored spec when this
 	// launch brings no prompt of its own (storedSpec).
 	openingPrompt string
+	// streamBlock is the stream block the prompt holds, kept in the stored spec so that a relaunch can swap it for the
+	// stream's as it is then (restream).
+	streamBlock string
 	// promptIsNotice says the prompt is the console's resume notice, not a task: the opening prompt is kept.
 	promptIsNotice bool
 	// storeOnly checks a launch a schedule stores, to run later: what the machine's atcd can apply is checked when
@@ -144,6 +147,8 @@ type storedSpec struct {
 	protocol.LaunchItem
 	OpeningPrompt string `json:"opening_prompt,omitempty"`
 	ForLane       string `json:"for_lane,omitempty"`
+	// StreamBlock is the stream block the opening prompt holds (LaunchRequest.streamBlock).
+	StreamBlock string `json:"stream_block,omitempty"`
 }
 
 // Options are the launch options the request names.
@@ -258,7 +263,12 @@ func (m *Module) storeRequest(req LaunchRequest, item protocol.LaunchItem, machi
 	if item.Prompt != "" && !req.promptIsNotice {
 		opening = item.Prompt
 	}
-	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID})
+	// A new worker's prompt holds its stream's block (workerPrompt); a relaunch's holds the one restream left.
+	block := req.streamBlock
+	if req.repeat == nil && cmpOr(req.Role, protocol.RoleWorker) == protocol.RoleWorker {
+		block = StreamBlock(project, req.stream)
+	}
+	spec, err := json.Marshal(storedSpec{LaunchItem: item, OpeningPrompt: opening, ForLane: req.ServedLaneID, StreamBlock: block})
 	if err != nil {
 		return store.LaunchRequest{}, err
 	}

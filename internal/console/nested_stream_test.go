@@ -3,12 +3,14 @@ package console_test
 import (
 	"testing"
 
+	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
 )
 
-// A nested session takes its parent's stream with its parent's project, at discovery and at a later heartbeat once
-// the parent has one, and the owner's view names it (session-discovery.md, "Nested sessions").
+// A nested session takes its parent's stream with its parent's project, at discovery (checked alone, without the
+// heartbeat's patch that follows it) and at a later heartbeat once the parent has one, a nested coordinator takes
+// none, and the owner's view names it (session-discovery.md, "Nested sessions").
 func TestNestedSessionTakesItsParentsStream(t *testing.T) {
 	h := newHarness(t)
 	d := h.joined("alpha")
@@ -36,6 +38,22 @@ func TestNestedSessionTakesItsParentsStream(t *testing.T) {
 	if s, _ := h.st.GetSession(h.ctx(), earlyLane); s.StreamID != nil {
 		t.Fatalf("a child of a parent without a stream has %v", s.StreamID)
 	}
+	// A second early child the owner makes a coordinator: a coordinator nested under another session takes none.
+	nestedCoord := h.row(5002)
+	nestedCoord.ParentLaneID, nestedCoord.CWD = parent.LaneID, "/tmp/disposable"
+	reply = d.upload(d.event(protocol.EventSessionUpdated, "", 0, nestedCoord))
+	coordLane := ""
+	for _, l := range reply.Lanes {
+		if l.PID == 5002 {
+			coordLane = l.LaneID
+		}
+	}
+	if len(reply.Rejected) != 0 || coordLane == "" {
+		t.Fatalf("the nested coordinator was not accepted: %+v", reply)
+	}
+	if err := h.st.RawExec(h.ctx(), "UPDATE sessions SET role = $2 WHERE lane_id = $1", coordLane, store.RoleCoordinator); err != nil {
+		t.Fatal(err)
+	}
 
 	if err := h.st.RawExec(h.ctx(), "UPDATE sessions SET stream_id = $2 WHERE lane_id = $1", parent.LaneID, billing.ID); err != nil {
 		t.Fatal(err)
@@ -55,6 +73,13 @@ func TestNestedSessionTakesItsParentsStream(t *testing.T) {
 	if s, _ := h.st.GetSession(h.ctx(), lateLane); deref(s.StreamID) != billing.ID || deref(s.ProjectID) != project.ID {
 		t.Fatalf("a child discovered under a parent with a stream = stream %v project %v", s.StreamID, s.ProjectID)
 	}
+	// Discovery alone, without the heartbeat's patch that follows it in an upload, stores the parent's stream.
+	alone := h.row(5003)
+	alone.ParentLaneID, alone.CWD = parent.LaneID, "/tmp/disposable"
+	discovered, err := console.DiscoverRow(h.ctx(), h.con, d.machineID, alone)
+	if err != nil || deref(discovered.StreamID) != billing.ID || deref(discovered.ProjectID) != project.ID {
+		t.Fatalf("discovery alone = stream %v project %v, %v", discovered.StreamID, discovered.ProjectID, err)
+	}
 
 	// The earlier child takes the stream at its next heartbeat.
 	early.LaneID, early.ParentLaneID = protocol.NullString(earlyLane), ""
@@ -62,6 +87,12 @@ func TestNestedSessionTakesItsParentsStream(t *testing.T) {
 	d.mustBeat(nil, []protocol.SessionRow{early})
 	if s, _ := h.st.GetSession(h.ctx(), earlyLane); deref(s.StreamID) != billing.ID {
 		t.Fatalf("the earlier child after a heartbeat = %v", s.StreamID)
+	}
+	nestedCoord.LaneID, nestedCoord.ParentLaneID = protocol.NullString(coordLane), ""
+	nestedCoord.StateSource, nestedCoord.StateAt = protocol.SourceRegistry, h.nowMs()+10
+	d.mustBeat(nil, []protocol.SessionRow{nestedCoord})
+	if s, _ := h.st.GetSession(h.ctx(), coordLane); s.StreamID != nil {
+		t.Fatalf("the nested coordinator after a heartbeat = %v", s.StreamID)
 	}
 	var body struct {
 		Session struct {

@@ -1015,7 +1015,8 @@ func validStateMove(from, to string) bool {
 // as it is.
 type SessionUpdate struct {
 	ParentLaneID *string
-	// StreamID is set from a nested session's parent, with its project.
+	// StreamID is set from a nested session's parent, with its project. A ProjectID that moves the session to another
+	// project clears the stream it had, unless StreamID names the new one's (data-model.md, "Workstreams").
 	StreamID         *string
 	PID              *int
 	ProcessStartedAt *int64
@@ -1070,7 +1071,7 @@ UPDATE sessions SET
   messaging = coalesce($20::jsonb, messaging), warnings = coalesce($21::text[], warnings),
   last_activity_at = coalesce($22, last_activity_at), coordinator_lane_id = coalesce($23, coordinator_lane_id),
   updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at), parent_lane_id = coalesce($27, parent_lane_id),
-  stream_id = coalesce($28, stream_id)
+  stream_id = coalesce($28, CASE WHEN $2 IS NOT NULL AND (project_id IS NULL OR $2 <> project_id) THEN NULL ELSE stream_id END)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			laneID, u.ProjectID, u.IssueRef, u.TerminalKind, u.TTY, u.TmuxSocket, u.TmuxConsole, u.TmuxTarget,
 			u.ClientPID, u.CWD, u.WorktreePath, u.WorktreeState, u.Branch, u.Title, u.Model, u.Effort, u.CLIVersion,

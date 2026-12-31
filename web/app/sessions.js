@@ -54,7 +54,8 @@
   // launchFields are the fields of the launch form, which the Launch dialog and a schedule's Launch tab share:
   // machine, project, repository, provider, role, name, directory, branch, issue, model, permission mode, opening
   // prompt, and the Options section. prefill holds the values to start from. opts.role false leaves the role out,
-  // since a schedule launches workers only.
+  // since a schedule launches workers only, and opts.stream false the stream, which a schedule's launch does not take
+  // (schedules.md, "Actions").
   function launchFields(ctx, prefill, opts) {
     prefill = prefill || {};
     opts = opts || {};
@@ -82,7 +83,7 @@
       { name: 'machine', label: 'Machine', type: 'select', required: true, value: prefill.machine, options: machineOptions },
       projectField,
       { name: 'repository', label: 'Repository', type: 'select', value: prefill.repository || '', options: repoOptions },
-      streamOptions.length > 1 ? { name: 'stream', label: 'Stream', type: 'select', value: prefill.stream || '', options: streamOptions, help: 'The session works for the stream: its opening prompt names the stream, its paths and notes, and the address to report to.' } : null,
+      opts.stream !== false && streamOptions.length > 1 ? { name: 'stream', label: 'Stream', type: 'select', value: prefill.stream || '', options: streamOptions, help: 'The session works for the stream: its opening prompt names the stream, its paths and notes, and the address to report to.' } : null,
       { name: 'provider', label: 'Provider', type: 'select', value: prefill.provider || 'claude', options: [['claude', 'Claude Code'], ['codex', 'Codex']] },
       opts.role === false ? null : { name: 'role', label: 'Role', type: 'select', value: prefill.role || 'worker', options: [['worker', 'Worker'], ['coordinator', 'Coordinator']] },
       { name: 'name', label: 'Session name', value: prefill.name || '', help: 'Claude Code shows it, and Remote Control uses it. Blank: the session’s handle, such as <project>-<role>-<n>.' },

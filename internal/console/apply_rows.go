@@ -350,7 +350,9 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		handle = ended.Handle
 	}
 	// A nested session works for its parent's stream, and the process of a launch the console ended keeps that
-	// launch's, as it keeps its role, while the project is the one the stream belongs to.
+	// launch's, as it keeps its role, while the project is the one the stream belongs to. Discovery never makes a
+	// coordinator (launchedOwnership answers a worker, driven or an on-demand role), so the rule that a nested
+	// coordinator takes none is patch's, for a session the owner adopts as one.
 	var stream string
 	switch {
 	case parent != nil && parent.ProjectID != nil:

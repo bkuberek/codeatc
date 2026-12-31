@@ -64,17 +64,55 @@ func StreamBlock(project store.Project, stream *store.Stream) string {
 	if stream == nil {
 		return ""
 	}
-	var b strings.Builder
-	b.WriteString("You work for the stream " + oneLine(stream.Name, protocol.MaxStreamName) + " (" + stream.Slug + ") of the project " + project.Slug + ". ")
-	b.WriteString("Report to " + protocol.StreamCoordinatorAddress(project.Slug, stream.Slug) + ".")
+	head := cut("You work for the stream "+oneLine(stream.Name, protocol.MaxStreamName)+" ("+stream.Slug+") of the project "+project.Slug+". "+
+		"Report to "+protocol.StreamCoordinatorAddress(project.Slug, stream.Slug)+".", maxStreamBlock)
+	// The notes sentence goes whole or not at all: a cut one would name a wrong file and lose "never write them".
 	if stream.NotesPath != nil && stream.NotesRoot != nil {
-		b.WriteString(" Read the stream's notes first: " + *stream.NotesPath + " in " + *stream.NotesRoot + " (atc_project lists where it is); read them, never write them.")
+		notes := " Read the stream's notes first: " + *stream.NotesPath + " in " + *stream.NotesRoot + " (atc_project lists where it is); read them, never write them."
+		if len(head)+len(notes) <= maxStreamBlock {
+			head += notes
+		}
 	}
-	head := cut(b.String(), maxStreamBlock)
 	if len(stream.Paths) == 0 {
 		return head
 	}
 	return head + "\nThe stream owns these paths; agree with its coordinator before you change a file outside them:\n- " + strings.Join(stream.Paths, "\n- ")
+}
+
+// restream swaps the stream block a relaunch's prompt holds, old, for block, the one of the session's stream as it is
+// now: the stream's name, notes or paths may have changed since, or the stream was deleted, and then block is "" and
+// the old one goes with the blank line that set it apart (coordinators.md, "Opening prompts"). It answers the prompt
+// and the block it now holds: "" when the prompt held no old block, which a relaunch with a prompt of its own replaces.
+func restream(prompt, old, block string) (string, string) {
+	if old == "" || !strings.Contains(prompt, old) {
+		return prompt, ""
+	}
+	if block != "" {
+		return strings.Replace(prompt, old, block, 1), block
+	}
+	for _, part := range []string{"\n\n" + old, old + "\n\n", old} {
+		if strings.Contains(prompt, part) {
+			return strings.Replace(prompt, part, "", 1), ""
+		}
+	}
+	return prompt, ""
+}
+
+// relaunchStreamBlock is the stream block of a relaunched worker: its stream's as the stream is now, "" for a session
+// with no stream or a stream deleted since its launch, which cleared the session's stream_id.
+func (m *Module) relaunchStreamBlock(ctx context.Context, s store.Session, project store.Project) (string, error) {
+	if s.StreamID == nil || cmpOr(s.Role, protocol.RoleWorker) != protocol.RoleWorker {
+		return "", nil
+	}
+	streams, err := m.routes.Store().StreamsByID(ctx, []string{*s.StreamID})
+	if err != nil {
+		return "", err
+	}
+	stream, ok := streams[*s.StreamID]
+	if !ok || stream.ProjectID != project.ID {
+		return "", nil
+	}
+	return StreamBlock(project, &stream), nil
 }
 
 // oneLine is s on one line, at most n bytes.

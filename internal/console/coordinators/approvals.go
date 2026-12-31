@@ -38,6 +38,10 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 	if len(queued) > 0 {
 		queuedRequest = queued[0]
 	}
+	in, stream, err := m.approvalStream(ctx, p, in)
+	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
 	raw, err := json.Marshal(approvalRequest{
 		QueuedRequest: queuedRequest,
 		LabLaunch:     in, MachineID: target.ID, MachineName: target.Name, ProjectID: p.ID, CoordinatorLaneID: lane.LaneID,
@@ -61,7 +65,7 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 		}
 		_, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			ID: a.ID, Address: protocol.AddressOwner, FromKind: store.FromSession, FromID: lane.LaneID, SenderSeq: seq,
-			Kind: store.MsgInstruction, Body: approvalText(p, target, a, in) + queueApprovalText(in),
+			Kind: store.MsgInstruction, Body: approvalText(p, target, a, in, stream) + queueApprovalText(in),
 		})
 		return err
 	})
@@ -71,8 +75,9 @@ func (m *Module) requestApproval(ctx context.Context, p store.Project, target st
 	return m.approvalReply(ctx, a, created)
 }
 
-// approvalText is the inbox message that asks the owner to decide.
-func approvalText(p store.Project, target store.Machine, a store.Approval, in protocol.LabLaunch) string {
+// approvalText is the inbox message that asks the owner to decide. stream is the stream the launch works for, named or inherited
+// from the lane it serves, nil for none.
+func approvalText(p store.Project, target store.Machine, a store.Approval, in protocol.LabLaunch, stream *store.Stream) string {
 	prompt := in.Prompt
 	if len(prompt) > promptExcerpt {
 		cut := promptExcerpt
@@ -99,9 +104,12 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 	if in.Directory != "" {
 		repository, branch = "the directory "+in.Directory, "its own branch"
 	}
-	stream := ""
-	if in.Stream != "" {
-		stream = ", for the stream " + in.Stream
+	forStream := ""
+	switch {
+	case stream != nil && in.Stream == "":
+		forStream = ", for the stream " + stream.Name + " (" + stream.Slug + ") of the session it serves"
+	case stream != nil:
+		forStream = ", for the stream " + stream.Name + " (" + stream.Slug + ")"
 	}
 	opts := in.Options()
 	if in.Role != "" {
@@ -111,13 +119,51 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 		}
 		return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s session of the role %s on %s%s%s, in the role's home%s.\n"+
 			"Approve or deny it in the console (POST /v1/approvals/%s/approve or /deny); it expires at %s.\n\nOpening prompt:\n%s",
-			a.ID, p.Slug, in.Provider, in.Role, target.Name, serves, named, stream+describeOptions(&opts), a.ID,
+			a.ID, p.Slug, in.Provider, in.Role, target.Name, serves, named, forStream+describeOptions(&opts), a.ID,
 			time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), cmpOr(prompt, "(the role's brief)"))
 	}
 	return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s worker on %s for %s%s, in %s on %s%s%s.\n"+
 		"Approve or deny it in the console (POST /v1/approvals/%s/approve or /deny); it expires at %s.\n\nOpening prompt:\n%s",
-		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describePermission(p, in), stream+describeOptions(&opts), a.ID,
+		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describePermission(p, in), forStream+describeOptions(&opts), a.ID,
 		time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), prompt)
+}
+
+// approvalStream is the stream of a launch the owner is asked to approve: the one it names, which the stored request
+// then names by its slug, never its ID, since a slug never changes and the approval card and the inbox show it; or, for
+// a role launch that serves a lane, that lane's, which the launch inherits and only the inbox text names. nil for none.
+func (m *Module) approvalStream(ctx context.Context, p store.Project, in protocol.LabLaunch) (protocol.LabLaunch, *store.Stream, error) {
+	id := ""
+	switch {
+	case in.Stream != "":
+		s, err := m.st.FindStream(ctx, p.ID, in.Stream)
+		if errors.Is(err, store.ErrNotFound) {
+			return in, nil, protocol.NewError(protocol.CodeNotFound, "the project %s has no stream %s", p.Slug, in.Stream)
+		}
+		if err != nil {
+			return in, nil, err
+		}
+		in.Stream = s.Slug
+		return in, &s, nil
+	case in.ForLane != "":
+		served, err := m.forLane(ctx, p, in.ForLane)
+		if err != nil {
+			return in, nil, err
+		}
+		if served != nil {
+			id = deref(served.StreamID)
+		}
+	}
+	if id == "" {
+		return in, nil, nil
+	}
+	streams, err := m.st.StreamsByID(ctx, []string{id})
+	if err != nil {
+		return in, nil, err
+	}
+	if s, ok := streams[id]; ok && s.ProjectID == p.ID {
+		return in, &s, nil
+	}
+	return in, nil, nil
 }
 
 // describePermission is what the approval's message says of a permission mode the launch names, beside the project's

@@ -67,3 +67,42 @@ func TestALaunchCarriesItsStream(t *testing.T) {
 		t.Fatalf("streams by ID = %+v, %v", byID, err)
 	}
 }
+
+// A session that moves to another project loses the stream it had, unless the update names the new project's; an
+// update that keeps the project keeps the stream (data-model.md, "Workstreams").
+func TestAProjectChangeClearsTheSessionsStream(t *testing.T) {
+	f := newFixture(t)
+	alpha := f.machine(t, "alpha")
+	shop, docs := f.project(t, "shop"), f.project(t, "docs")
+	billing, err := f.CreateStream(f.ctx, shop.ID, store.NewStream{Name: "Billing", Paths: []string{"services/api/billing/"}}, store.OwnerActor(owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	guides, err := f.CreateStream(f.ctx, docs.ID, store.NewStream{Name: "Guides", Paths: []string{"guides/"}}, store.OwnerActor(owner))
+	if err != nil {
+		t.Fatal(err)
+	}
+	launch := func() store.Session {
+		s, _, err := f.CreateLaunch(f.ctx, store.LaunchRequest{
+			LaunchID: f.NewID(), MachineID: alpha.ID, ProjectID: shop.ID, Provider: store.ProviderCodex, Role: store.RoleWorker,
+			Spec: json.RawMessage(`{"prompt":"hi"}`), RequestedBy: store.OwnerActor(owner), StreamID: billing.ID,
+		})
+		if err != nil || deref(s.StreamID) != billing.ID {
+			t.Fatalf("launch into billing = %v, %v", s.StreamID, err)
+		}
+		return s
+	}
+
+	s := launch()
+	title := "renamed"
+	if got, err := f.UpdateSession(f.ctx, s.LaneID, store.SessionUpdate{ProjectID: &shop.ID, Title: &title}); err != nil || deref(got.StreamID) != billing.ID {
+		t.Fatalf("an update in the same project = stream %v, %v", got.StreamID, err)
+	}
+	if got, err := f.UpdateSession(f.ctx, s.LaneID, store.SessionUpdate{ProjectID: &docs.ID}); err != nil || got.StreamID != nil || deref(got.ProjectID) != docs.ID {
+		t.Fatalf("a move to another project = stream %v project %v, %v", got.StreamID, got.ProjectID, err)
+	}
+	moved := launch()
+	if got, err := f.UpdateSession(f.ctx, moved.LaneID, store.SessionUpdate{ProjectID: &docs.ID, StreamID: &guides.ID}); err != nil || deref(got.StreamID) != guides.ID {
+		t.Fatalf("a move that names the new project's stream = %v, %v", got.StreamID, err)
+	}
+}

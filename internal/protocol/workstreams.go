@@ -156,9 +156,9 @@ func StreamProjectAddress(project, stream string) string {
 	return AddressProject + project + "/" + stream
 }
 
-// SplitStreamTarget splits the value of a coordinator: or project: address into the project and the stream, "" for an
-// address of the whole project.
-func SplitStreamTarget(value string) (project, stream string) {
-	project, stream, _ = strings.Cut(value, "/")
-	return project, stream
+// SplitStreamTarget splits the value of a coordinator: or project: address into the project and the stream. scoped
+// says the value holds a "/": the address names a stream, and an empty stream after the "/" names none, never the
+// whole project (messaging.md, "Addressing").
+func SplitStreamTarget(value string) (project, stream string, scoped bool) {
+	return strings.Cut(value, "/")
 }

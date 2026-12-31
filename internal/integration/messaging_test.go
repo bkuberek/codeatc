@@ -3,6 +3,7 @@ package integration
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -25,6 +26,8 @@ import (
 	"github.com/bkuberek/codeatc/internal/discovery"
 	"github.com/bkuberek/codeatc/internal/discovery/claude"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/store/storetest"
 )
 
 // newDelivery is the message delivery of the machine's atcd: the real routes, over the machine's home, with the
@@ -665,7 +668,27 @@ func TestLabMCPSendsAsTheSessionItRunsIn(t *testing.T) {
 	if refused["isError"] != true || !strings.Contains(refused["content"].([]any)[0].(map[string]any)["text"].(string), "not_found") {
 		t.Errorf("a send to a name that is nobody's = %v", refused)
 	}
-	_ = charlieLane
+
+	// An address with a "/" names a stream: an empty one after it reaches nobody, never the whole project
+	// (messaging.md, "Addressing"), though the project has a live coordinator and sessions outside any stream.
+	ctx := context.Background()
+	p, err := s.console.st.CreateProject(ctx, store.NewProject{
+		Slug: "shop", Name: "shop", Repositories: []store.NewRepository{{Slug: "shop", RepoURL: "git@github.com:example/repo.git"}},
+		AllowedMachineIDs: []string{s.id},
+	}, ownerLogin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for lane, role := range map[string]string{charlieLane: store.RoleCoordinator, gammaLane: store.RoleWorker} {
+		storetest.Exec(t, s.console.dbURL, "UPDATE sessions SET project_id = $2, role = $3 WHERE lane_id = $1", lane, p.ID, role)
+	}
+	for i, to := range []string{"project:shop/", "coordinator:shop/"} {
+		call(5+i, "atc_send", map[string]any{"to": to, "body": "hi"})
+		refused := answer(5 + i)["result"].(map[string]any)
+		if refused["isError"] != true || !strings.Contains(refused["content"].([]any)[0].(map[string]any)["text"].(string), "not_found") {
+			t.Errorf("a send to %s = %v", to, refused)
+		}
+	}
 }
 
 // A Claude Code session with no socket is reached through its pane, and only while it is idle.
