@@ -41,6 +41,9 @@ type Economy struct {
 	DigestMaxItems int `json:"digest_max_items"`
 	// DigestClasses are the Digest classes the console holds; the rest wake. Every class by default.
 	DigestClasses []string `json:"digest_classes"`
+	// ReviewSizing sizes reviews to the work they review (slice E3, economy_review.go): the reviewer at the work's
+	// tier, CI first, fix-range reviews. Off by default.
+	ReviewSizing bool `json:"review_sizing"`
 	// Tiering is slice E1's tier settings and order of work (economy_tiers.go).
 	Tiering
 	// BudgetGuard is the budget guard's settings (coordinators.md, "Budget guard"), off by default.
@@ -95,6 +98,7 @@ func ParseEconomy(raw json.RawMessage) Economy {
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
 	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses), BudgetGuard: parseBudgetGuard(doc)}
 	e.Tiering = parseTiering(doc)
+	e.ReviewSizing = parseReviewSizing(doc)
 	e.Escalating = parseEscalating(doc)
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)

@@ -142,7 +142,27 @@
     return line.charAt(0).toUpperCase() + line.slice(1);
   }
 
+  var TIER_NAMES = { light: 'Light', standard: 'Standard', deep: 'Deep' };
+
+  // reviewTier says at what tier a launch of the role for the session lane runs when the owner names no tier
+  // (coordinators.md, "Review sizing"): sized is the lane's tier when the project sizes reviews and the role is its
+  // reviewer at a tier (one the coordinator chooses for, or bound to a tier), and text is the start dialog's hint.
+  function reviewTier(p, r, lane) {
+    var sizing = !!(p && p.economy && p.economy.review_sizing) && !!r.reviews;
+    if (sizing && !r.coordinator_chooses && !r.tier) {
+      return { sized: '', text: 'It binds its own model and effort, so it keeps them whatever the work\u2019s tier.' };
+    }
+    if (sizing && lane && TIER_NAMES[lane.tier]) {
+      return { sized: lane.tier, text: 'Reviews are sized to the work: it runs at ' + TIER_NAMES[lane.tier] + ', the tier of ' + (lane.handle || lane.lane_id) + ', unless you pick a tier here.' };
+    }
+    if (sizing) {
+      return { sized: '', text: 'Reviews are sized to the work: for a session that ran at a tier, it runs at that session\u2019s tier unless you pick one here.' + (r.tier ? ' Otherwise its own tier, ' + (TIER_NAMES[r.tier] || r.tier) + '.' : '') };
+    }
+    return { sized: '', text: r.tier ? 'Blank: its own tier, ' + (TIER_NAMES[r.tier] || r.tier) + '.' : 'Blank: its own model and effort.' };
+  }
+
   var X = {
+    reviewTier: reviewTier,
     templates: templates, homeOptions: homeOptions, homeKind: homeKind, roleBody: roleBody, liveSessions: liveSessions,
     actions: actions, summary: summary, providerChoice: providerChoice, CHOOSES: CHOOSES, RESERVED: RESERVED,
   };
@@ -199,7 +219,8 @@
       root.LabLaunch.modelField(providerChoice(v), v.model),
       root.LabLaunch.effortField(providerChoice(v), v.effort),
       { name: 'tier', label: 'Tier', type: 'select', value: v.tier || '', options: [['', 'None: its own model and effort'], ['light', 'Light'], ['standard', 'Standard'], ['deep', 'Deep']],
-        help: 'A tier gives it the project\u2019s model and effort for that tier (Settings, Economy); a model or effort above wins.' },
+        help: 'A tier gives it the project\u2019s model and effort for that tier (Settings, Economy); a model or effort above wins.' +
+          (p.economy && p.economy.review_sizing ? ' The project\u2019s reviewer at a tier, or one the coordinator chooses for, runs at the tier of the work it reviews instead (Settings, Economy, Reviews), unless its launch names one.' : '') },
       { name: 'machine', label: 'Machine', type: 'select', value: v.machine_choice === 'choose' ? 'choose' : (v.machine_id || ''), options: [['', 'The coordinator’s machine'], ['choose', 'Coordinator chooses']].concat(machines.map(function (m) { return [m.id, m.name]; })) },
       { name: 'max_sessions', label: 'Sessions at once (on demand)', type: 'number', min: 1, max: 5, value: v.max_sessions || 1 },
       { name: 'coordinator_may_start', label: 'The coordinator may launch it (on demand)', type: 'checkbox', value: v.coordinator_may_start === undefined ? true : v.coordinator_may_start },
@@ -261,8 +282,26 @@
     if (r.lifecycle === 'on_demand') {
       fields.push(root.LabLaunch.queueSection());
       var others = (sessions || []).filter(function (s) { return s.state !== 'ended' && s.role !== r.slug; });
-      fields.push({ name: 'for_lane', label: 'For the session', type: 'select', value: '', options: [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })),
+      var laneOf = function (v) { return others.filter(function (s) { return (s.handle || s.lane_id) === v; })[0] || null; };
+      var forLane = h('select', { name: 'for_lane' }, [['', 'None']].concat(others.map(function (s) { return [s.handle || s.lane_id, U.sessionName(s) + ' · ' + s.provider]; })).map(function (o) {
+        return h('option', { value: o[0], text: o[1] });
+      }));
+      var tierHint = h('span', { class: 'help', 'data-review-tier': '' });
+      var tier = h('select', { name: 'tier' });
+      var syncTier = function () {
+        var at = reviewTier(p, r, laneOf(forLane.value));
+        var keep = tier.value;
+        tier.replaceChildren.apply(tier, [['', at.sized ? 'The work\u2019s tier: ' + TIER_NAMES[at.sized] : (r.tier ? 'Its own: ' + (TIER_NAMES[r.tier] || r.tier) : 'Its own model and effort')]]
+          .concat([['light', 'Light'], ['standard', 'Standard'], ['deep', 'Deep']]).map(function (o) { return h('option', { value: o[0], text: o[1] }); }));
+        tier.value = keep;
+        tierHint.textContent = at.text;
+        tierHint.dataset.reviewTier = at.sized;
+      };
+      forLane.addEventListener('change', syncTier);
+      syncTier();
+      fields.push({ name: 'for_lane', label: 'For the session', type: 'custom', node: forLane, labelFor: forLane, get: function () { return forLane.value; },
         help: 'The session whose work it serves, such as the worker whose review target it reviews. The provider other is the one that session is not.' });
+      fields.push({ name: 'tier', label: 'Tier', type: 'custom', node: h('div', { class: 'field-stack' }, tier, tierHint), labelFor: tier, get: function () { return tier.value; } });
     }
     var verb = r.lifecycle === 'standing' ? (restart ? 'Restart' : 'Start') : 'Launch';
     return UI.form({
@@ -275,6 +314,7 @@
         if (v.prompt.trim()) body.prompt = v.prompt;
         if (v.name.trim()) body.name = v.name.trim();
         if (v.for_lane) body.for_lane = v.for_lane;
+        if (v.tier) body.tier = v.tier;
         if (v.launch_queue && v.launch_queue.queue) { body.queue = true; body.ttl = v.launch_queue.ttl; }
         return root.LabOverride.attempt(function (override) {
           var req = Object.assign({}, body);

@@ -123,3 +123,21 @@ test('roleBody refuses a name, description or instructions over the store’s by
   assert.throws(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(22000) }), null, project), /64 KiB/);
   assert.doesNotThrow(() => R.roleBody(Object.assign({}, v, { instructions: '€'.repeat(21845) }), null, project));
 });
+
+test('the start dialog says when a review is sized to the work, and which tier it takes', () => {
+  const on = { economy: { review_sizing: true } }, off = { economy: { review_sizing: false } };
+  const lane = { handle: 'example-worker-1', tier: 'light' };
+  const chooses = { reviews: true, coordinator_chooses: true, tier: '' };
+  const deep = { reviews: true, coordinator_chooses: false, tier: 'deep' };
+  const own = { reviews: true, coordinator_chooses: false, tier: '', model: 'sonnet' };
+  assert.equal(R.reviewTier(on, chooses, lane).sized, 'light');
+  assert.match(R.reviewTier(on, deep, lane).text, /runs at Light, the tier of example-worker-1, unless you pick a tier/);
+  assert.equal(R.reviewTier(on, own, lane).sized, '');
+  assert.match(R.reviewTier(on, own, lane).text, /keeps them/);
+  assert.equal(R.reviewTier(on, deep, null).sized, '');
+  assert.match(R.reviewTier(on, deep, null).text, /Otherwise its own tier, Deep/);
+  assert.equal(R.reviewTier(on, deep, { handle: 'example', tier: 'coordinator' }).sized, '');
+  assert.equal(R.reviewTier(off, deep, lane).sized, '');
+  assert.equal(R.reviewTier(off, deep, lane).text, 'Blank: its own tier, Deep.');
+  assert.equal(R.reviewTier(on, { ...deep, reviews: false }, lane).sized, '');
+});

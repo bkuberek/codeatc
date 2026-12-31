@@ -530,3 +530,87 @@ func TestEscalatesIsRefusedWhenEscalationIsOff(t *testing.T) {
 		t.Errorf("the owner's escalates with escalation off: %v", err)
 	}
 }
+
+// With review_sizing on, a review launched for_lane of a light lane runs at light when the coordinator chooses the
+// reviewer's model, keeps its binding when the role binds its own, and takes the lane's tier in place of its own when
+// the role is bound to a tier; with it off nothing changes (coordinators.md, "Review sizing").
+func TestReviewSizingFollowsTheReviewedLanesTier(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	alpha := r.machine("alpha", protocol.FeatureRoles, protocol.FeatureLaunchEffort)
+	p := roleProject(r, "example", "autonomous", nil)
+	tierPatch(t, r, "example", map[string]any{"tiers": map[string]any{
+		"light":    map[string]any{"claude": map[string]any{"model": "haiku", "effort": "low"}},
+		"standard": map[string]any{"claude": map[string]any{"model": "sonnet", "effort": "high"}},
+		"deep":     map[string]any{"claude": map[string]any{"model": "opus", "effort": "high"}},
+	}})
+	r.role(p.ID, map[string]any{"slug": "reviewer", "name": "Reviewer", "home": p.HomeRepository, "lifecycle": "on_demand",
+		"provider": "claude", "coordinator_chooses": true, "reviews": true, "max_sessions": 5})
+	coord := r.coordinator(alpha, p.ID)
+	launch := func(in protocol.LabLaunch) (store.Session, protocol.LaunchItem, error) {
+		t.Helper()
+		got, err := alpha.launch(coord.LaneID, in)
+		if err != nil {
+			return store.Session{}, protocol.LaunchItem{}, err
+		}
+		s, err := r.st.GetSession(t.Context(), got.LaneID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, itemOf(t, s), nil
+	}
+	author, _, err := launch(protocol.LabLaunch{Machine: "alpha", Provider: protocol.ProviderClaude, Prompt: "Fix the typo.", Tier: protocol.TierLight})
+	if err != nil || author.Tier != protocol.TierLight {
+		t.Fatalf("the light author: %v, tier %q", err, author.Tier)
+	}
+	review := func() (store.Session, protocol.LaunchItem) {
+		t.Helper()
+		s, item, err := launch(protocol.LabLaunch{Role: "reviewer", ForLane: author.LaneID, Prompt: "Review it."})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s, item
+	}
+	patchRole := func(body map[string]any) {
+		t.Helper()
+		if got := r.do(http.MethodPatch, "/v1/projects/example/roles/reviewer", body); got.status != http.StatusOK {
+			t.Fatalf("patch the reviewer: %d %s", got.status, got.body)
+		}
+	}
+
+	// Off, the default: the reviewer runs at its own binding, as before the setting.
+	s, item := review()
+	if s.Tier != "" || s.TierReason != "" || item.Model != "" || item.Effort != "" {
+		t.Fatalf("off: tier %q %q, item %s/%s", s.Tier, s.TierReason, item.Model, item.Effort)
+	}
+
+	tierPatch(t, r, "example", map[string]any{"review_sizing": true})
+	s, item = review()
+	if s.Tier != protocol.TierLight || item.Model != "haiku" || item.Effort != "low" || !strings.Contains(s.TierReason, "review sizing") {
+		t.Fatalf("unbound role: tier %q %q, item %s/%s", s.Tier, s.TierReason, item.Model, item.Effort)
+	}
+
+	// A role bound to its own model keeps it, and a tier that differs from it is still refused as before.
+	patchRole(map[string]any{"coordinator_chooses": false, "model": "sonnet", "effort": "medium"})
+	s, item = review()
+	if s.Tier != "" || item.Model != "sonnet" || item.Effort != "medium" {
+		t.Fatalf("bound role: tier %q, item %s/%s", s.Tier, item.Model, item.Effort)
+	}
+	if _, _, err := launch(protocol.LabLaunch{Role: "reviewer", ForLane: author.LaneID, Tier: protocol.TierLight, Prompt: "Review it."}); codeOf(err) != protocol.CodeInvalid ||
+		!strings.Contains(err.Error(), "role reviewer binds claude to model sonnet and effort medium; tier light is model haiku and effort low; coordinator_chooses is false") {
+		t.Fatalf("a bound role at a tier that differs: %v", err)
+	}
+
+	// A role bound to a tier takes the work's tier in place of its own.
+	patchRole(map[string]any{"model": "", "effort": "", "tier": "deep"})
+	s, item = review()
+	if s.Tier != protocol.TierLight || item.Model != "haiku" || item.Effort != "low" {
+		t.Fatalf("role bound to a tier: tier %q, item %s/%s", s.Tier, item.Model, item.Effort)
+	}
+
+	// Off again: the role bound to deep runs at deep.
+	tierPatch(t, r, "example", map[string]any{"review_sizing": false})
+	s, item = review()
+	if s.Tier != protocol.TierDeep || s.TierReason != "" || item.Model != "opus" || item.Effort != "high" {
+		t.Fatalf("off, bound to deep: tier %q %q, item %s/%s", s.Tier, s.TierReason, item.Model, item.Effort)
+	}
+}

@@ -551,6 +551,18 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			return terminal.LaunchRequest{}, machine, err
 		}
 	}
+	// Review sizing comes first (coordinators.md, "Review sizing"): a role bound to a tier is checked against the
+	// work's tier, so an approval that holds the sized model and effort passes its own check again.
+	tier := in.Tier
+	sized, isSized := reviewSizedTier(p, r, served, in.Tier, in.Model)
+	if isSized {
+		if r.CoordinatorChooses {
+			tier = sized
+		} else {
+			// A role bound to a tier runs at the work's in place of its own, as its binding.
+			r.Tier, tier = sized, ""
+		}
+	}
 	provider := ""
 	if in.coordinatorLane != "" {
 		if in.Provider != "" && !protocol.ValidProvider(in.Provider) {
@@ -603,7 +615,12 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: in.coordinatorLane != "", Safety: in.safety,
 		Stream: in.Stream,
 	}
-	resolved := resolveRoleTier(p, r, machine, provider, in.Tier, in.Model, in.Effort)
+	if isSized {
+		if req.TierReason == "" {
+			req.TierReason = "review sizing: the tier of " + served.Handle
+		}
+	}
+	resolved := resolveRoleTier(p, r, machine, provider, tier, in.Model, in.Effort)
 	req.Tier, req.Model, req.Effort, req.TierOverride, req.TierEffortDropped = resolved.tier, resolved.model, resolved.effort, resolved.override, resolved.dropped
 	all, err := m.st.ListFolders(ctx, p.ID)
 	if err != nil {
@@ -1085,6 +1102,11 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 			return protocol.LabLaunchReply{}, err
 		}
 		in.Machine, in.Provider, in.Model, in.Effort = target.Name, req.Provider, req.Model, req.Effort
+		if req.ServedLaneID != "" && in.Tier == "" && req.Tier != r.Tier {
+			// A sized review (coordinators.md, "Review sizing"): the approval holds the work's tier beside the sized
+			// model and effort, so approving it sizes it the same way.
+			in.Tier = req.Tier
+		}
 		return m.requestApproval(ctx, p, target, c.session, in)
 	}
 	launched, err := m.term.Launch(ctx, req, c.actor(m.owner))
@@ -1149,6 +1171,24 @@ type resolvedTier struct {
 	tier, model, effort string
 	override            []string
 	dropped             bool
+}
+
+// reviewSizedTier is the tier a launch of the reviewer role takes from the work it reviews, with review_sizing on
+// (coordinators.md, "Review sizing"): the for_lane session's tier, when the role runs at a tier at all and the launch
+// names neither another tier nor, without a tier, a model (a named model wins). A launch that names the work's own
+// tier is sized as well: that is how an approval holds a sized launch. A role bound to its own model and effort keeps
+// them, so it takes none.
+func reviewSizedTier(p store.Project, r store.Role, served *store.Session, tier, model string) (string, bool) {
+	if served == nil || !r.Reviews || !p.EconomySettings().ReviewSizing {
+		return "", false
+	}
+	if !slices.Contains(protocol.LaunchTiers, served.Tier) || (!r.CoordinatorChooses && r.Tier == "") {
+		return "", false
+	}
+	if (tier != "" && tier != served.Tier) || (tier == "" && model != "") {
+		return "", false
+	}
+	return served.Tier, true
 }
 
 func orCLIDefault(s string) string { return cmpOr(s, "(the CLI's default)") }

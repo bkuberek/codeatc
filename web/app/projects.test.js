@@ -115,6 +115,13 @@ test('the Economy group patches only the economy settings that changed', () => {
   assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
 });
 
+test('the Reviews group patches review_sizing only when it changed', () => {
+  assert.equal(P.reviewsPatch({ review_sizing: false }, { review_sizing: false }), null);
+  assert.equal(P.reviewsPatch({}, { review_sizing: false }), null);
+  assert.deepEqual(P.reviewsPatch({ review_sizing: false }, { review_sizing: true }), { review_sizing: true });
+  assert.deepEqual(P.reviewsPatch({ review_sizing: true }, { review_sizing: false }), { review_sizing: false });
+});
+
 test('the Escalation group patches only the escalation keys that changed', () => {
   const current = { escalation: 'coordinator', escalate_after_review_rounds: 2 };
   assert.equal(P.escalationPatch(current, { escalation: 'coordinator', escalate_after_review_rounds: '2' }), null);
