@@ -460,6 +460,7 @@ jobs:
       - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.15
+          args: --build-tags browser
       # Each package of the module is in exactly one group of the test jobs above.
       - run: scripts/test-packages.sh check
       - name: quarantine issues are triaged flakes

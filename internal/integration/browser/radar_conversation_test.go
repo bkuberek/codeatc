@@ -5,9 +5,11 @@ package browser
 import (
 	"encoding/json"
 	"fmt"
-	"github.com/bkuberek/codeatc/internal/store"
-	"github.com/chromedp/chromedp"
 	"testing"
+
+	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestRadarConversationDisclosure(t *testing.T) {

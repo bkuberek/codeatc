@@ -5,8 +5,9 @@ package browser
 import (
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/network"
+
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestNestedSessionsListAndRadar(t *testing.T) {
