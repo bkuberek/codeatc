@@ -677,7 +677,7 @@ func (m *Module) createProject(w http.ResponseWriter, r *http.Request, owner con
 		return protocol.NewError(protocol.CodeInvalid, "a project with the slug %s exists", p.Slug)
 	}
 	var created store.Project
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var e error
 		created, e = tx.CreateProject(ctx, p, owner.Login)
 		if e != nil {
@@ -796,7 +796,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		}
 		u.AllowedMachineIDs = &ids
 	}
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		if p, err = tx.UpdateProject(ctx, p.ID, u, owner.Login); err != nil {
 			return err
 		}

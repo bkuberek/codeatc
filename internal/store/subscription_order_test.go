@@ -26,7 +26,7 @@ func TestSubscriptionKeysCannotPrecedeTheConsoleSecret(t *testing.T) {
 			}
 			var err error
 			if strings.HasPrefix(mode, "uploaded_") {
-				err = f.InTx(f.ctx, func(tx *store.Tx) error { return record(tx.Queries) })
+				err = f.InTx(f.ctx, func(_ context.Context, tx *store.Tx) error { return record(tx.Queries) })
 			} else {
 				err = record(f.Queries)
 			}
@@ -108,7 +108,7 @@ func TestMissingSubscriptionSecretRefusesNewKeys(t *testing.T) {
 			}
 			var err error
 			if strings.HasPrefix(mode, "uploaded_") {
-				err = f.InTx(f.ctx, func(tx *store.Tx) error { return record(tx.Queries) })
+				err = f.InTx(f.ctx, func(_ context.Context, tx *store.Tx) error { return record(tx.Queries) })
 			} else {
 				err = record(f.Queries)
 			}

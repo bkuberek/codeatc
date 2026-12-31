@@ -10,7 +10,7 @@ import (
 // desired state, and a kill switch changes which messages and launches each
 // machine is offered.
 func (q *Queries) BumpAllDesiredRevs(ctx context.Context) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		return q.bumpAllDesiredRevs(ctx)
 	})
 }
@@ -52,7 +52,7 @@ func (q *Queries) RelaunchesSince(ctx context.Context, laneID string, since int6
 // changes it back. Setting the current role changes nothing.
 func (q *Queries) SetSessionRole(ctx context.Context, laneID, role, projectID string, by Actor) (Session, error) {
 	var out Session
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if err := q.checkSessionRole(ctx, role, projectID); err != nil {
 			return err
 		}
@@ -79,7 +79,7 @@ func (q *Queries) SetSessionRole(ctx context.Context, laneID, role, projectID st
 // command at its worker's prompt (atc_command). It records the command and the
 // size of its instructions, never their text.
 func (q *Queries) RecordCommandSent(ctx context.Context, laneID string, generation int, command string, instructionsBytes int, by Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if err := q.InvalidateIdleWorker(ctx, laneID); err != nil {
 			return err
 		}

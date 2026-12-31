@@ -117,7 +117,7 @@ func (q *Queries) RenameSubscription(ctx context.Context, id, name string) error
 // clearSubscriptionName gives a subscription back to detection: its name is generated again, as for a new
 // detection, and its email shows when it has one. A subscription the owner has not named stays as it is.
 func (q *Queries) clearSubscriptionName(ctx context.Context, id string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var provider string
 		var ownerNamed bool
 		if err := q.db.QueryRow(ctx, `SELECT provider, owner_named FROM subscriptions WHERE id=$1`, id).Scan(&provider, &ownerNamed); err != nil {
@@ -211,7 +211,7 @@ func (q *Queries) detectedSubscription(ctx context.Context, provider, key, plan,
 // DetectSubscription records the latest machine login, with the email of its account when the machine reported
 // one, without changing manual overrides.
 func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key, plan, email string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		id, err := q.detectedSubscription(ctx, provider, key, plan, email)
 		if err != nil {
 			return err
@@ -226,7 +226,7 @@ func (q *Queries) DetectSubscription(ctx context.Context, machine, provider, key
 // stored email.
 func (q *Queries) ResolveSubscription(ctx context.Context, machine, provider, key, plan string) (*string, error) {
 	var result *string
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		id, err := q.detectedSubscription(ctx, provider, key, plan, "")
 		if err != nil {
 			return err
@@ -250,7 +250,7 @@ func (q *Queries) AssignSubscription(ctx context.Context, machine, provider, id 
 	if !protocol.ValidProvider(provider) {
 		return invalid("unknown provider")
 	}
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if id != "" {
 			var matches bool
 			if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id=$1 AND provider=$2)`, id, provider).Scan(&matches); err != nil {
@@ -286,7 +286,7 @@ func (q *Queries) MergeSubscriptions(ctx context.Context, source, target string)
 	if source == target {
 		return invalid("choose a different target")
 	}
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var matches bool
 		if err := q.db.QueryRow(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions a JOIN subscriptions b ON a.provider=b.provider WHERE a.id=$1 AND b.id=$2)`, source, target).Scan(&matches); err != nil {
 			return mapErr(err)
