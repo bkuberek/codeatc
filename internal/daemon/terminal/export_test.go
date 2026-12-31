@@ -56,3 +56,10 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
+
+// StopInFlight says whether the stop of one generation of the lane is still being carried out.
+func (h *Handler) StopInFlight(laneID string, generation int) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.inflight[stopKey(laneID, generation)]
+}

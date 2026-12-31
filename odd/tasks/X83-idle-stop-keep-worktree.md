@@ -12,7 +12,7 @@ This task changes only the stop path in `internal/daemon/terminal/stop.go`. It d
 
 - The retention is still written before the stop does anything, as the spec requires ("persists it in `launches.json` before signalling"). When the stop ends with the guard's refusal (`errIdleStopChanged`), the stop takes the mark back. That error is only returned before the first signal: once a signal has gone out, later signals skip the guard. So taking the mark back never undoes the retention of a worker that was actually stopped. The alternative, writing the mark inside the guard's callback just before the signal, would also have to cover the paths where the provider is already gone and no signal is sent. Those must still retain, so that version would be a larger change.
 - A stop takes back only a mark it set itself, for the launch it set it on. If the entry was already retained (an earlier idle stop of the same launch signaled the worker and its cleanup is being retried), or the lane was relaunched in the meantime, the entry is left as it is.
-- Other failures of a stop (a process table that cannot be read, a guard that answers with an error) leave the mark in place, as they leave the cleanup mark. The next snapshot retries the same stop.
+- Superseded by the review fix below: other failures before the signal do not leave the mark either.
 
 ## Tests
 
@@ -20,3 +20,14 @@ This task changes only the stop path in `internal/daemon/terminal/stop.go`. It d
 - `TestARefusedIdleStopKeepsARetentionItDidNotSet`: when the entry is already retained, a refused idle stop leaves the retention in place.
 - `go test -race ./internal/daemon/terminal/`, and `golangci-lint run ./internal/daemon/terminal/...` (0 issues).
 - Stress: see the report. On the macOS worker machine the load from other jobs made graceful stops under `-race` run past the rig's 10-second waits, untouched tests included (`TestAGracefulStopEndsTheProcessThenTheSession`), so the gate is rerun on Linux.
+
+## Review fix
+
+A review asked for changes. The third decision above was wrong: the console withdraws `stop_idle_state_at` and `stop_keep_worktree` once work reaches the worker, so a stop that failed is not retried.
+
+- **Any failure before a signal takes the mark back.** The stop tracks whether a signal went out (or was about to, or the pane was already dead or gone, which retains by design) instead of matching on the error type. A failing process table, a tmux error, a write that fails, or a canceled context at shutdown no longer leaves a stale mark. The guard's refusal is one case of this.
+- **A concurrent stop of another generation keeps its retention.** Two stops of one lane at once (after a `/clear` raises the generation): the stop that gets refused skips the unmark while another `stop:<lane>:` key is in flight. Residual: if both are refused, the mark stays, because the second stop never set it.
+- **Crash window (chosen: recorded as a residual, not fixed).** A crash between recording the mark and the signal or the unmark leaves the mark on the entry. At startup `atcd` cannot tell whether a stop is still wanted (desired state has not arrived), so clearing marks there would be a guess and is not contained. The spec says so.
+- **Third-check refusal test** added, for the refusal inside the signal guard.
+
+Tests: `TestAnIdleStopThatFailsBeforeAnySignalLeavesNoWorktreeRetention` and `TestARefusedIdleStopLeavesTheRetentionOfAConcurrentStop` fail against the previous `stop.go`; `TestAnIdleStopRefusedAtTheSignalGuardLeavesNoWorktreeRetention` covers the third check.

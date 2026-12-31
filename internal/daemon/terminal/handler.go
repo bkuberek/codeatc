@@ -332,3 +332,16 @@ func (h *Handler) idleStopAllowed(item protocol.StopItem) bool {
 	})
 	return ok && guard.IdleStopAllowed(h.ctx, item.LaneID, item.Generation, item.IdleStateAt)
 }
+
+// stoppingBesides says whether a stop of the lane other than the one under key is being carried out.
+func (h *Handler) stoppingBesides(laneID, own string) bool {
+	prefix := "stop:" + laneID + ":"
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for key, running := range h.inflight {
+		if running && key != own && strings.HasPrefix(key, prefix) {
+			return true
+		}
+	}
+	return false
+}

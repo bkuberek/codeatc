@@ -1,6 +1,8 @@
 package terminal_test
 
 import (
+	"context"
+	"errors"
 	"os"
 	"sync/atomic"
 	"syscall"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon/terminal"
+	"github.com/bkuberek/codeatc/internal/discovery/proc"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -100,4 +103,142 @@ func TestARefusedIdleStopKeepsARetentionItDidNotSet(t *testing.T) {
 	if e, _ := r.handler.LedgerOf(item.LaneID); !e.KeepWorktree {
 		t.Errorf("a refused idle stop cleared a retention it did not set")
 	}
+}
+
+// failOnceProcs is a process source whose next table read fails once after arm.
+type failOnceProcs struct {
+	proc.Source
+	armed atomic.Bool
+	fails atomic.Int32
+}
+
+func (s *failOnceProcs) Table(ctx context.Context) (*proc.Table, error) {
+	if s.armed.CompareAndSwap(true, false) {
+		s.fails.Add(1)
+		return nil, errors.New("the process table could not be read")
+	}
+	return s.Source.Table(ctx)
+}
+
+// An idle stop that fails before any signal for another reason than the guard's refusal takes its retention back too:
+// the console withdraws the stop once work arrives, so nothing retries it (review of X83, finding 1).
+func TestAnIdleStopThatFailsBeforeAnySignalLeavesNoWorktreeRetention(t *testing.T) {
+	procs := &failOnceProcs{Source: proc.System()}
+	r := newRig(t, fastStart(), func(o *rigOptions) { o.procs = procs })
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/x83-table")
+	started := r.launched(item)
+	r.settled(item)
+
+	r.host.idleGuard = func() bool { return true }
+	procs.armed.Store(true)
+	idle := stopItem(item, started, protocol.StopGraceful)
+	idle.IdleStateAt, idle.KeepWorktree = 1, true
+	r.applyStop(idle)
+	waitFor(t, "the idle stop to fail", func() bool {
+		return procs.fails.Load() == 1 && !r.handler.Stopping(item.LaneID, item.Generation)
+	})
+	if err := syscall.Kill(started.PID, 0); err != nil {
+		t.Fatalf("the failed idle stop signaled the worker: %v", err)
+	}
+	if e, _ := r.handler.LedgerOf(item.LaneID); e.KeepWorktree {
+		t.Errorf("an idle stop that failed before any signal left keep_worktree set on the running launch")
+	}
+
+	// Work arrived and the console withdrew the stop; the owner's ordinary stop removes the clean, pushed worktree.
+	r.host.idleGuard = nil
+	r.applyStop(stopItem(item, started, protocol.StopGraceful))
+	r.waitEvent(protocol.EventSessionStopped, 1)
+	waitFor(t, "a worktree outcome", func() bool {
+		return len(r.events.ofType(protocol.EventSessionWorktreeKept))+len(r.events.ofType(protocol.EventSessionWorktreeRemoved)) > 0
+	})
+	if kept := r.events.ofType(protocol.EventSessionWorktreeKept); len(kept) > 0 {
+		k := decode[protocol.WorktreeKept](t, kept[0])
+		t.Fatalf("an ordinary stop kept the worktree: reason=%s", k.Reason)
+	}
+}
+
+// The guard that refuses at its last check, inside WithIdleStop, where work really races the signal, takes the
+// retention back as well (review of X83, finding 4).
+func TestAnIdleStopRefusedAtTheSignalGuardLeavesNoWorktreeRetention(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/x83-third")
+	started := r.launched(item)
+	r.settled(item)
+
+	var checks atomic.Int32
+	r.host.idleGuard = func() bool { return checks.Add(1) <= 2 } // the third check, the signal's own, refuses
+	idle := stopItem(item, started, protocol.StopGraceful)
+	idle.IdleStateAt, idle.KeepWorktree = 1, true
+	r.applyStop(idle)
+	waitFor(t, "the idle stop to be refused at the signal", func() bool {
+		return checks.Load() >= 3 && !r.handler.Stopping(item.LaneID, item.Generation)
+	})
+	if err := syscall.Kill(started.PID, 0); err != nil {
+		t.Fatalf("the refused idle stop signaled the worker: %v", err)
+	}
+	if e, _ := r.handler.LedgerOf(item.LaneID); e.KeepWorktree {
+		t.Errorf("an idle stop refused at the signal guard left keep_worktree set")
+	}
+}
+
+// Two stops of one lane at once (a /clear raised the generation): the refused one leaves the retention to the one that
+// signals, so the idle-stopped worker's worktree is kept (review of X83, finding 2).
+func TestARefusedIdleStopLeavesTheRetentionOfAConcurrentStop(t *testing.T) {
+	r := newRig(t, fastStart())
+	rp := r.newRepo("demo")
+	item := r.launchItem(rp)
+	r.worktreeOf(&item, "lab/x83-concurrent")
+	started := r.launched(item)
+	r.settled(item)
+
+	var checks atomic.Int32
+	atA, bAtSignal, aDone := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	r.host.idleGuard = func() bool {
+		switch checks.Add(1) {
+		case 1: // stop A's first check: it marks the retention
+			return true
+		case 2: // stop A's early check: held until stop B is at its signal guard, then refused
+			close(atA)
+			<-bAtSignal
+			return false
+		case 5: // stop B's guard before its signal: held until stop A has ended
+			close(bAtSignal)
+			<-aDone
+			return true
+		default:
+			return true
+		}
+	}
+	a := stopItem(item, started, protocol.StopGraceful)
+	a.IdleStateAt, a.KeepWorktree = 1, true
+	r.applyStop(a)
+	waitChan(t, atA, "stop A to reach its early check")
+	b := a
+	b.Generation = item.Generation + 1
+	r.apply(protocol.DesiredState{Rev: 3, Stops: []protocol.StopItem{b}})
+	waitChan(t, bAtSignal, "stop B to reach its signal guard")
+	waitFor(t, "stop A to end", func() bool { return checks.Load() >= 5 && !r.handler.StopInFlight(item.LaneID, item.Generation) })
+	close(aDone)
+
+	r.waitEvent(protocol.EventSessionStopped, 1)
+	k := decode[protocol.WorktreeKept](t, r.waitEvent(protocol.EventSessionWorktreeKept, 1))
+	if k.Reason != protocol.KeptRetained {
+		t.Fatalf("reason=%s", k.Reason)
+	}
+}
+
+func waitChan(t *testing.T, c <-chan struct{}, what string) {
+	t.Helper()
+	waitFor(t, what, func() bool {
+		select {
+		case <-c:
+			return true
+		default:
+			return false
+		}
+	})
 }
