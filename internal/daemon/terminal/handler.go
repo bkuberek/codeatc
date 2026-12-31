@@ -21,6 +21,17 @@ const maxLaunches = 2
 
 // The keys under which desired-state items are recorded in the journal (worker-protocol.md, "Desired state").
 func launchKey(launchID string) string { return "launch:" + launchID }
+
+// worktreeAddedKey records that a launch added its worktree, with addedWithBranch when it made the branch too and
+// addedOnBranch when the branch was there, so a retry after an atcd restart knows the worktree is its own
+// (terminal.md, "Launch flow").
+func worktreeAddedKey(launchID string) string { return "worktree_added:" + launchID }
+
+const (
+	addedWithBranch = "new_branch"
+	addedOnBranch   = "branch"
+)
+
 func stopKey(laneID string, generation int) string {
 	return fmt.Sprintf("stop:%s:%d", laneID, generation)
 }
@@ -61,7 +72,13 @@ type Handler struct {
 	// ask for the same one.
 	worktreeMu sync.Mutex
 	// worktreePaths serializes what runs against the worktree at one path: a removal, and the add of a launch.
-	worktreePaths pathLocks
+	worktreePaths keyLocks
+	// laneCleanups serializes, for each lane, a managed stop, a start watch that reports the CLI dead, and a retry of
+	// a pending child cleanup, so a lane's cleanup never runs twice at once.
+	laneCleanups keyLocks
+	// watchLocked, when set by a test, runs in a start watch that found the pane dead, once it holds the lane's
+	// cleanup lock and before it checks whether the launch is still its to report.
+	watchLocked func(laneID string)
 	// childSignal replaces the signal a child cleanup sends, for tests that must not signal real processes.
 	childSignal func(int, syscall.Signal) error
 	// exitFailing holds the lanes whose exit report the journal refused, so a refusal that lasts is logged once.

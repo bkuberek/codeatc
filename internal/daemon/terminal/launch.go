@@ -217,13 +217,13 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	case item.Provider == protocol.ProviderClaude:
 		var err error
 		if sessionID, err = uuid4(rand.Read); err != nil {
-			h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "no random session ID: %v", err))
+			h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "no random session ID: %v", err))
 			return
 		}
 	}
 	prompt, err := h.promptArgument(item.LaunchID, item.Prompt)
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
 	var notice []string
@@ -240,7 +240,7 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 	}
 	args, err := launchArguments(item, sessionID, prompt, ws.dir, addDirs, notice)
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "%v", err))
+		h.failSpawn(ctx, item, ws, fail(protocol.LaunchSpawnFailed, "%v", err))
 		return
 	}
 	spec := tmux.PaneSpec{
@@ -261,7 +261,9 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 		err = open()
 	}
 	if err != nil {
-		h.failLaunch(item, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
+		// tmux may have made the session before the error (a set-option after new-session failed), so the worktree
+		// goes only when no session of the launch is there.
+		h.failOpened(ctx, item, ws, spec.Name, fail(protocol.LaunchSpawnFailed, "tmux could not start the session: %s", scrub(err.Error())))
 		return
 	}
 	name = spec.Name
@@ -269,8 +271,12 @@ func (h *Handler) openAndReport(ctx context.Context, item protocol.LaunchItem, n
 
 	facts, failed := h.paneFacts(ctx, name)
 	if failed != nil {
-		_ = h.console.Close(ctx, name)
-		h.failLaunch(item, failed)
+		if err := h.console.Close(ctx, name); err != nil {
+			h.cfg.Logger.Warn("the session of a failed launch could not be closed", "lane", item.LaneID, "error", err)
+			h.failOpened(ctx, item, ws, name, failed)
+			return
+		}
+		h.failSpawn(ctx, item, ws, failed)
 		return
 	}
 	// From here the session is addressed by its ID, which a rename of its name does not change.
@@ -469,15 +475,45 @@ func (h *Handler) watchStart(ctx context.Context, item protocol.LaunchItem, ws w
 		case err != nil:
 			continue
 		case pane.Dead:
-			h.reportDeadAtStart(ctx, item, ws, facts, cliVersion)
+			h.watchFoundDead(ctx, item, ws, facts, cliVersion)
 			return
 		}
 	}
 }
 
+// watchFoundDead reports the dead pane the start watch found, unless a stop of the lane is running or has ended it:
+// the stop signaled the process and reports how it ended (terminal.md, "Stop"). The lane's cleanup lock makes the
+// watch wait for a stop that holds it, and the checks under the lock see that stop. A stop releases the lock before
+// it closes the session and the entry, so a watch that wakes after the stop returned finds the entry no longer this
+// launch's live one, or the session gone, and reports nothing.
+func (h *Handler) watchFoundDead(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
+	unlock := h.laneCleanups.lock(item.LaneID)
+	defer unlock()
+	if h.watchLocked != nil {
+		h.watchLocked(item.LaneID)
+	}
+	if h.stopping(item.LaneID) {
+		return
+	}
+	if e, ok := h.ledger.get(item.LaneID); !ok || e.LaunchID != item.LaunchID || e.State != stateLive {
+		return
+	}
+	if _, err := h.console.Pane(ctx, facts.session); errors.Is(err, tmux.ErrNotFound) {
+		return
+	}
+	h.reportDeadAtStartLocked(ctx, item, ws, facts, cliVersion)
+}
+
 // reportDeadAtStart reports a CLI that exited at once: its exit status and the last lines of its screen. The dead
 // pane stays for DeadPaneKept so the owner can read it in the pane view, and then atcd closes the session.
 func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
+	unlock := h.laneCleanups.lock(item.LaneID)
+	defer unlock()
+	h.reportDeadAtStartLocked(ctx, item, ws, facts, cliVersion)
+}
+
+// reportDeadAtStartLocked is reportDeadAtStart for a caller that holds the lane's cleanup lock.
+func (h *Handler) reportDeadAtStartLocked(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
 	failed := protocol.LaunchFailed{LaunchID: item.LaunchID, Code: protocol.LaunchExitedAtStart}
 	if pane, err := h.console.Pane(ctx, facts.session); err == nil {
 		switch {
@@ -506,7 +542,7 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 	}
 	h.cfg.Logger.Warn("the CLI exited at start", "lane", item.LaneID, "provider", item.Provider)
 	// A child cleanup a failed stop left pending holds the worktree; the upkeep retries it (terminal.md, "Stop").
-	if h.finishCleanup(ctx, e) {
+	if h.finishCleanupLocked(ctx, e) {
 		h.cleanWorktree(ctx, item.LaneID)
 	}
 }
