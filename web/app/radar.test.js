@@ -1181,3 +1181,34 @@ test("a turned glyph's box holds its turned corners", () => {
   const slant = R.glyphBox(0, 0, 10, 10, Math.PI / 4);
   assert.ok(Math.abs(slant.w - 10 * Math.SQRT2) < 1e-9 && Math.abs(slant.x + 5 * Math.SQRT2) < 1e-9);
 });
+
+test('the zoom steps through 1x to 4x, and its view is a clamped transform of the scope', () => {
+  assert.deepStrictEqual(R.ZOOM_STEPS, [1, 1.5, 2, 3, 4]);
+  assert.strictEqual(R.zoomStep(1, 1), 1.5);
+  assert.strictEqual(R.zoomStep(1.7, 1), 2);
+  assert.strictEqual(R.zoomStep(4, 1), 4);
+  assert.strictEqual(R.zoomStep(2.5, -1), 2);
+  assert.strictEqual(R.zoomStep(1.5, -1), 1);
+  assert.strictEqual(R.zoomStep(1, -1), 1);
+  // The pan keeps the zoomed square over the square: at most side/2 × (z − 1) either way, none at 1x.
+  assert.deepStrictEqual(R.clampView({ z: 2, x: 500, y: -500 }, 400), { z: 2, x: 200, y: -200 });
+  assert.deepStrictEqual(R.clampView({ z: 1, x: 30, y: 30 }, 400), { z: 1, x: 0, y: 0 });
+  assert.deepStrictEqual(R.clampView({ z: 9, x: 0, y: 0 }, 400), { z: 4, x: 0, y: 0 });
+  assert.deepStrictEqual(R.clampView({ z: 0.5, x: 0, y: 0 }, 400), { z: 1, x: 0, y: 0 });
+  // Zooming about a point keeps that point of the scope where it is on the screen.
+  const side = 400, view = R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 2, 300, 120);
+  const under = R.scopePoint(view, side, 300, 120);
+  assert.ok(Math.abs(under.x - 300) < 1e-9 && Math.abs(under.y - 120) < 1e-9);
+  const back = R.viewPoint(view, side, under.x, under.y);
+  assert.ok(Math.abs(back.x - 300) < 1e-9 && Math.abs(back.y - 120) < 1e-9);
+  // The centre of a view zoomed about the centre stays the centre.
+  assert.deepStrictEqual(R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 3, 200, 200), { z: 3, x: 0, y: 0 });
+  // A zoom near an edge is clamped so that the scope does not leave the square.
+  const edge = R.zoomAbout({ z: 1, x: 0, y: 0 }, side, 4, 0, 0);
+  assert.deepStrictEqual(edge, { z: 4, x: 600, y: 600 });
+  // The controls: a column in the bottom-left corner, 10 px in, of three buttons while zoomed and two at 1x.
+  assert.deepStrictEqual(R.zoomRect(400, false, 3), { x: 10, y: 400 - 10 - 108, w: 40, h: 108 });
+  assert.deepStrictEqual(R.zoomRect(400, true, 3), { x: 10, y: 400 - 10 - 132, w: 48, h: 132 });
+  assert.deepStrictEqual(R.zoomRect(400, false, 2), { x: 10, y: 400 - 10 - 74, w: 40, h: 74 });
+  assert.deepStrictEqual(R.zoomRect(400, true, 2), { x: 10, y: 400 - 10 - 90, w: 48, h: 90 });
+});
