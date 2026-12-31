@@ -33,6 +33,14 @@ func (darwinProcs) Read(pid int) (ProcInfo, error) {
 	if err != nil {
 		sid = 0
 	}
+	// getsid is a second call: the PID may have been reused since the sysctl read, which would pair this start time
+	// with another process's session. Read the record again and take the session ID as unknown when it changed.
+	if sid != 0 {
+		again, err := unix.SysctlKinfoProc("kern.proc.pid", pid)
+		if err != nil || int(again.Proc.P_pid) != pid || again.Proc.P_starttime != start {
+			sid = 0
+		}
+	}
 	return ProcInfo{
 		PID:         pid,
 		PPID:        int(kp.Eproc.Ppid),

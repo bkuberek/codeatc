@@ -25,6 +25,15 @@ It leaves alone the escape security.md already accepts: a process that gets a te
 
 Validation with Go 1.26.12 and `-race` under a temporary home: `go test -race ./internal/daemon/localsock/ ./internal/daemon/` (the package touches no store); `scripts/stress.sh -c 0` on the changed real-process tests (20 runs each under load, all passed); `golangci-lint` on Linux and with `GOOS=darwin`; `make hygiene`.
 
+## Review fix
+
+A security review on macOS approved the change with two SHOULDs, fixed here, and some nits.
+
+- **An orphan of an ended session no longer takes a later session's identity.** The match skips a row whose `ProcessStartedAt` is later than the caller's own start plus the 2-second tolerance, since a descendant cannot start before its ancestor. It is refused when no row remains. `TestResolverDoesNotMapAnOrphanOfAnEndedSessionToALaterSession` (session A ended, B started later in the same terminal session, the caller started under A) failed before the fix. The existing fake tables gave the caller an earlier start than its session; they now start it later.
+- **security.md, Local socket step 3** says the owner's own double fork from a shell that also runs a suspended session resolves as that session (its privilege only drops), says that a session that started after the caller is skipped, and says that SID 0 is refused.
+- **Nit: PID-1 leader.** `TestResolverRefusesACallerWhoseTerminalLeaderIsPID1`.
+- **Nit: darwin PID reuse.** The sysctl read and `getsid` are two calls, so a PID reused between them could pair one process's start time with another's session ID. The darwin reader now reads the record again after `getsid` and takes the session ID as unknown (refused) when the PID or start time changed. A reuse in the instant after that second read remains, as for any reader of the table; the peer PID itself is read with no start-time check, which predates this change.
+
 ## Not done
 
-The macOS `getsid` path is built and linted (`GOOS=darwin`) but not run: this change was tested on Linux, and CI runs Linux only.
+The macOS `getsid` path was first run by the reviewer, on macOS 12: the tests and the stress run passed there. CI runs Linux only.

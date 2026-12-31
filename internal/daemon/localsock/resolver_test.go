@@ -158,7 +158,7 @@ func TestResolverMapsADoubleForkedChildToTheSessionOfItsTerminal(t *testing.T) {
 	// The session 200 runs in terminal session 100 (a pane's shell); 600 is its descendant that a double fork
 	// re-parented to a subreaper (50), keeping the terminal and the session ID.
 	procs := table{
-		600: {PID: 600, PPID: 50, StartedAtMs: 6, HasTTY: true, SID: 100},
+		600: {PID: 600, PPID: 50, StartedAtMs: 6_000, HasTTY: true, SID: 100},
 		50:  {PID: 50, PPID: 1, StartedAtMs: 1},
 		200: {PID: 200, PPID: 100, StartedAtMs: 2_000, HasTTY: true, SID: 100},
 		100: {PID: 100, PPID: 1, StartedAtMs: 1_000, HasTTY: true, SID: 100},
@@ -189,6 +189,38 @@ func TestResolverMapsADoubleForkedChildToTheSessionOfItsTerminal(t *testing.T) {
 	procs[250] = localsock.ProcInfo{PID: 250, PPID: 100, StartedAtMs: 2_500, HasTTY: true, SID: 100}
 	refused("two sessions", []protocol.SessionRow{session, row(250, 2_500, protocol.StateWorking)})
 	// An unknown session ID is never the owner.
-	procs[600] = localsock.ProcInfo{PID: 600, PPID: 50, StartedAtMs: 6, HasTTY: true}
+	procs[600] = localsock.ProcInfo{PID: 600, PPID: 50, StartedAtMs: 6_000, HasTTY: true}
 	refused("an unknown session ID", nil)
+}
+
+func TestResolverDoesNotMapAnOrphanOfAnEndedSessionToALaterSession(t *testing.T) {
+	// Session A (200) ended; its child 600 outlived it. Session B (250) started later in the same terminal session.
+	procs := table{
+		600: {PID: 600, PPID: 50, StartedAtMs: 10_000, HasTTY: true, SID: 100},
+		50:  {PID: 50, PPID: 1, StartedAtMs: 1},
+		250: {PID: 250, PPID: 100, StartedAtMs: 60_000, HasTTY: true, SID: 100},
+		100: {PID: 100, PPID: 1, StartedAtMs: 1_000, HasTTY: true, SID: 100},
+	}
+	rows := []protocol.SessionRow{row(200, 2_000, protocol.StateEnded), row(250, 60_000, protocol.StateWorking)}
+	r := &localsock.Resolver{Procs: procs, Sessions: func() []protocol.SessionRow { return rows }}
+	if got := r.Resolve(localsock.Peer{PID: 600}); got.Kind != localapi.CallerRefused {
+		t.Fatalf("an orphan of an ended session resolved as %+v, want a refusal", got)
+	}
+	// A session that started within the clock tolerance of the caller still counts.
+	rows = []protocol.SessionRow{row(250, 11_000, protocol.StateWorking)}
+	procs[250] = localsock.ProcInfo{PID: 250, PPID: 100, StartedAtMs: 11_000, HasTTY: true, SID: 100}
+	if got := r.Resolve(localsock.Peer{PID: 600}); got.Kind != localapi.CallerSession || got.SessionPID != 250 {
+		t.Fatalf("a session within the tolerance resolved as %+v, want the session", got)
+	}
+}
+
+func TestResolverRefusesACallerWhoseTerminalLeaderIsPID1(t *testing.T) {
+	// The leader is a container's init: the walk never reads PID 1, so it is never among the ancestors.
+	procs := table{
+		400: {PID: 400, PPID: 1, StartedAtMs: 4, HasTTY: true, SID: 1},
+	}
+	r := &localsock.Resolver{Procs: procs}
+	if got := r.Resolve(localsock.Peer{PID: 400}); got.Kind != localapi.CallerRefused {
+		t.Fatalf("a caller led by PID 1 resolved as %+v, want a refusal", got)
+	}
 }

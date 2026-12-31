@@ -114,6 +114,11 @@ func (r *Resolver) Resolve(peer Peer) localapi.Caller {
 			if row.State == protocol.StateEnded {
 				continue
 			}
+			if row.ProcessStartedAt-own.StartedAtMs > tolerance.Milliseconds() {
+				// A descendant cannot start before its ancestor: a session that began after the caller is not the
+				// one the caller came from, as when the caller outlived its own session and a later one took the shell.
+				continue
+			}
 			info, err := r.Procs.Read(row.PID)
 			if err != nil || info.SID != own.SID {
 				continue
