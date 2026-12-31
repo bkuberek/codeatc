@@ -17,18 +17,20 @@ The low-severity bugs a web UI hunt found in the notification, Settings, request
 | The Work page never reads the project again | `workView` read it once and nothing called `work.update` | it watches `project.` events and updates the panel; an autonomy change redraws the page, as an archive-limit change redraws the items | `TestSmallWebFixesInBrowser` |
 | The Work stream opens in a hidden tab | `open()` never checked `document.hidden` | it returns when the tab is hidden; `onVisibility` opens it when shown | `TestSmallWebFixesInBrowser` |
 | A failed badge read zeroes the Inbox badge | the failure handler had no staleness check and set 0 | a failed read keeps the count the page shows | `TestSmallWebFixesInBrowser` |
-| Client checks accept what the console refuses | the role description was counted in UTF-16 units, and the send-if-running prompt limit was 64 KiB | UTF-8 byte lengths; `MAX_SENT_PROMPT` is `8 * (8192 - 14)` | `web/app/small-fixes.test.js` |
 | The offline page's logo never loads offline | the worker cached `/ui/brand/` at install but never answered from it | `brand` joins the directories the worker answers (network first, kept copy on failure) | `web/app/small-fixes.test.js` |
 
 ## Decisions
 
 - The offline logo is served from the kept `/ui/brand/` files, not inlined: the offline page's content-security policy allows only `'self'` images, so a `data:` logo would need a looser policy. The spec's list of directories the worker keeps gains `/ui/brand/`.
 - A failed inbox read keeps the count the page shows instead of showing 0; the hunt's fix offered both, and 0 on a failed read told the owner nothing was waiting.
-- The role instructions limit is also counted in bytes, as the description's (same bug, same line).
-- The hunt's items 18 (Escape on the radar closes the broadcast composer), 19 (Files), 27 and 28 (radar) and 29 (pane) belong to other tasks and are not touched here.
+- The hunt's items 18 (Escape on the radar closes the broadcast composer), 19 (Files), 27 and 28 (radar) and 29 (pane) belong to other tasks and are not touched here. Item 30 (the byte limits of a role description and a sent prompt) is done in X105, which ports the console's part rule.
 
 ## Tests
 
 - `node --test web/app/*.test.js` passes.
 - `TestSmallWebFixesInBrowser` fails on `origin/main` at each of its checks and passes with the fixes, at desk (1440x1000) and phone (390x844) sizes.
 - The existing browser tests of the Work page, the tracker settings, Settings, roles, notifications and the unread badge pass at both sizes.
+
+## Review fix
+
+A review found that item 30's `MAX_SENT_PROMPT` counted bytes, which is not the console's rule (it cuts a part after a newline in the second half of the part): 14 lines of 4089 `a` and a newline, then 2000 `a` (59,260 bytes, `if_running` `send`) passed the check, and the console split it into 14 parts and answered `413`. X105 (`fix/x105-pane-double-send`) fixes item 30 with the console's own rule (`promptPartCount`), so X109 drops it entirely to avoid a conflict: the hunks in `web/app/schedules.js` and `web/app/roles.js`, the wording in `docs/specs/schedules.md`, and the two node tests (`MAX_SENT_PROMPT`, the `roleBody` byte test). Every other item is unchanged.

@@ -119,28 +119,6 @@ test('List leaves a canceled item out with no state choice, as Columns and Radar
   assert.deepEqual(Wk.listShown(items, withCanceled, NOW, null).map((i) => i.id), ['c']);
 });
 
-// 30. The browser refuses what the console refuses: bytes, not UTF-16 units.
-test('roleBody refuses a description or instructions over the console\'s byte limits', () => {
-  const R = require(path.join(W, 'roles.js'));
-  const p = { repositories: [{ slug: 'app', home: true }], folders: [] };
-  const base = { slug: 'planner', name: 'Planner', home: 'app', max_sessions: 1 };
-  assert.equal(Buffer.byteLength('é'.repeat(300)), 600);
-  assert.throws(() => R.roleBody(Object.assign({}, base, { description: 'é'.repeat(300) }), null, p), /500 bytes/);
-  assert.doesNotThrow(() => R.roleBody(Object.assign({}, base, { description: 'é'.repeat(250) }), null, p));
-  assert.throws(() => R.roleBody(Object.assign({}, base, { instructions: 'é'.repeat(33000) }), null, p));
-});
-
-test('checkAction refuses a send-if-running prompt the console refuses', () => {
-  const S = require(path.join(W, 'schedules.js'));
-  const limit = 8 * (8192 - 14);
-  assert.equal(S.MAX_SENT_PROMPT, limit);
-  const send = (prompt) => () => S.checkAction('coordinator', { project: 'p', if_running: 'send', prompt });
-  assert.throws(send('a'.repeat(65500)));
-  assert.throws(send('a'.repeat(limit + 1)));
-  assert.doesNotThrow(send('a'.repeat(limit)));
-  assert.doesNotThrow(() => S.checkAction('coordinator', { project: 'p', if_running: 'skip', prompt: 'a'.repeat(65500) }));
-});
-
 // 21. A card drawn again while its answer is on its way stays locked, and answers with the sender.
 function requestsUI(answerRequest) {
   const { document, ctx, run } = ui(['util.js', 'ui.js', 'launch.js', 'markdown.js', 'files.js']);

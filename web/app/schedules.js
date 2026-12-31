@@ -14,9 +14,7 @@
   var KB = 1024;
   var MAX_BODY = 8 * KB;           // a send's body
   var MAX_PROMPT = 256 * KB;       // a launch's, coordinator's or resume's prompt
-  // A prompt that may go as a message (if_running send) must fit 8 parts of a message's 8 KiB less the 14-byte
-  // "(part i of n)\n" header, which is what the console accepts (schedules.md, "Actions").
-  var MAX_SENT_PROMPT = 8 * (8 * KB - 14);
+  var MAX_SENT_PROMPT = 64 * KB;   // a prompt that may go as a message (if_running send)
   var MAX_CRON = 128;
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
   var KINDS = [['send', 'Send'], ['launch', 'Launch'], ['coordinator', 'Coordinator'], ['resume', 'Resume']];
@@ -244,7 +242,7 @@
 
   // checkAction throws what is wrong with an action's request (its fields as the form builds them, without the kind).
   function checkAction(kind, r) {
-    function size(label, text, max) { if (utf8Length(text) > max) throw new Error(label + ' is longer than ' + (max === MAX_SENT_PROMPT ? 'a sent prompt allows (just under 64 KiB)' : (max / KB) + ' KiB') + '.'); }
+    function size(label, text, max) { if (utf8Length(text) > max) throw new Error(label + ' is longer than ' + (max / KB) + ' KiB.'); }
     if (kind === 'send') {
       if (!r.to) throw new Error('Say who the message is for.');
       if (r.to === 'owner' || /^project:/.test(r.to)) throw new Error('A schedule sends to a session or a coordinator, not to ' + (r.to === 'owner' ? 'the owner' : 'a project') + '.');
