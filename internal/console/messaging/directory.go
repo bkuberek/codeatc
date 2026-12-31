@@ -16,7 +16,9 @@ import (
 type book struct {
 	sessions []store.Session
 	// roles are the roles of the live projects, for <role>:<project> (roles.md, "Addresses").
-	roles    []store.Role
+	roles []store.Role
+	// streams are the streams of the live projects, read for the directory only.
+	streams  []store.Stream
 	machines map[string]store.Machine
 	projects map[string]store.Project
 	// byName counts the live sessions of each name, and byNameOnMachine those of each name on each machine.
@@ -221,6 +223,9 @@ func (b *book) directory() protocol.Directory {
 			LaneID: s.LaneID, Handle: s.Handle, Name: title(s), Provider: s.Provider, Machine: b.machineName(s), Project: b.projectSlug(s),
 			Role: s.Role, Kind: s.Kind, State: s.State, StateReason: stringOf(s.StateReason), CanReceive: r.OK, Route: r.Route, Addresses: b.addresses(s),
 		})
+		if s.StreamID != nil {
+			out.Sessions[len(out.Sessions)-1].Stream = b.streamSlug(*s.StreamID)
+		}
 		if s.ProjectID != nil && s.State != store.StatePending {
 			live[*s.ProjectID]++
 		}
@@ -253,6 +258,23 @@ func (b *book) directory() protocol.Directory {
 			}
 			entry.Roles = append(entry.Roles, role)
 		}
+		for _, st := range b.streams {
+			if st.ProjectID != p.ID {
+				continue
+			}
+			stream := protocol.DirectoryStream{
+				Slug: st.Slug, Name: st.Name, Broadcast: protocol.StreamProjectAddress(p.Slug, st.Slug),
+			}
+			if entry.Coordinator != "" || st.CoordinatorLaneID != nil {
+				stream.Coordinator = protocol.StreamCoordinatorAddress(p.Slug, st.Slug)
+			}
+			for _, s := range b.sessions {
+				if s.StreamID != nil && *s.StreamID == st.ID && s.State != store.StatePending {
+					stream.Live++
+				}
+			}
+			entry.Streams = append(entry.Streams, stream)
+		}
 		out.Projects = append(out.Projects, entry)
 	}
 	if out.Projects == nil {
@@ -276,4 +298,25 @@ func stringOf(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+// streamSlug is the slug of a stream the book read, "" when it read none.
+func (b *book) streamSlug(id string) string {
+	for _, s := range b.streams {
+		if s.ID == id {
+			return s.Slug
+		}
+	}
+	return ""
+}
+
+// liveProjectIDs are the IDs of the projects the book holds that are not archived.
+func liveProjectIDs(b *book) []string {
+	ids := make([]string, 0, len(b.projects))
+	for id, p := range b.projects {
+		if p.ArchivedAt == nil {
+			ids = append(ids, id)
+		}
+	}
+	return ids
 }

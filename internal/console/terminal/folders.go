@@ -222,6 +222,6 @@ func (m *Module) itemFolders(ctx context.Context, req *LaunchRequest, machine st
 			}
 		}
 	}
-	req.Prompt = WorkerPrompt(project, req.Role, prompt)
+	req.Prompt = workerPrompt(project, req.Role, req.stream, prompt)
 	return folders, nil
 }

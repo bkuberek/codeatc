@@ -53,6 +53,14 @@ func resolveSelection(ctx context.Context, q *store.Queries, b *book, sel protoc
 		}
 		projectID, res.record.ProjectID, res.record.Project = p.ID, p.ID, p.Slug
 	}
+	var streamID string
+	if sel.Stream != "" {
+		stream, err := streamNamed(ctx, q, store.Project{ID: projectID, Slug: res.record.Project}, sel.Stream)
+		if err != nil {
+			return resolved{}, err
+		}
+		streamID, res.record.StreamID, res.record.Stream = stream.ID, stream.ID, stream.Slug
+	}
 	if sel.Machine != "" {
 		machine, ok := b.machineNamed(sel.Machine)
 		if !ok {
@@ -65,6 +73,7 @@ func resolveSelection(ctx context.Context, q *store.Queries, b *book, sel protoc
 		switch {
 		case !roleMatches(s, sel.Role, sel.RoleSlug),
 			projectID != "" && (s.ProjectID == nil || *s.ProjectID != projectID),
+			streamID != "" && (s.StreamID == nil || *s.StreamID != streamID),
 			machineID != "" && s.MachineID != machineID,
 			len(sel.States) > 0 && !slices.Contains(sel.States, s.State),
 			!sel.IncludeNested && s.ParentLaneID != nil:

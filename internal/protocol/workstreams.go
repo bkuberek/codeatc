@@ -144,3 +144,21 @@ const CodeStreamInUse = "stream_in_use"
 // deleting a tracker project stream, moving its scope off the tracker project, or dismissing a proposal. The owner
 // clears the list first.
 const CodeStreamSkipFull = "stream_skip_full"
+
+// StreamCoordinatorAddress is the address of a stream's coordinator, coordinator:<project>/<stream> (messaging.md,
+// "Addressing"): the stream's live coordinator, else the project's.
+func StreamCoordinatorAddress(project, stream string) string {
+	return AddressCoordinator + project + "/" + stream
+}
+
+// StreamProjectAddress is the address of every live session of a stream, project:<project>/<stream>.
+func StreamProjectAddress(project, stream string) string {
+	return AddressProject + project + "/" + stream
+}
+
+// SplitStreamTarget splits the value of a coordinator: or project: address into the project and the stream, "" for an
+// address of the whole project.
+func SplitStreamTarget(value string) (project, stream string) {
+	project, stream, _ = strings.Cut(value, "/")
+	return project, stream
+}

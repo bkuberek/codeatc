@@ -77,6 +77,9 @@ type briefData struct {
 	Roles    []briefRoleEntry
 	Reviewer string
 	Role     briefRole
+	// Streams are the project's streams, for the coordinator's Streams section, in their order (data-model.md,
+	// "Workstreams"); empty in a role's brief and in a project without streams.
+	Streams []briefStream
 }
 
 // briefRoleEntry is one role of the project as the coordinator's brief lists it.
@@ -84,6 +87,14 @@ type briefRoleEntry struct {
 	Slug, Name, Description, Address, Lifecycle, Provider, Model string
 	MachineChooses                                               bool
 	CoordinatorMayStart, CoordinatorChooses, Reviews             bool
+}
+
+// briefStream is one stream of the project as the coordinator's brief lists it. ScopeName is the tracker project's name
+// when the console knows it, Notes the notes file as "<path> in <root>", and MaxWorkers nil without a cap of its own.
+type briefStream struct {
+	Slug, Name, ScopeKind, ScopeRef, ScopeName, Notes, Lead, Address string
+	Paths                                                            []string
+	MaxWorkers                                                       *int
 }
 
 // briefRole is the role a role brief is for: who it is, where it runs, and to whom it answers.
@@ -282,6 +293,7 @@ func (m *Module) renderBrief(ctx context.Context, q *store.Queries, p store.Proj
 		return "", err
 	}
 	m.nameLinearProjects(p, &d.Tracker)
+	m.nameStreamScopes(p, d.Streams)
 	return executeBrief(p.BriefTemplate, d)
 }
 
@@ -344,6 +356,11 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		d.Roles = append(d.Roles, entry)
 		if r.Reviews {
 			d.Reviewer = entry.Address
+		}
+	}
+	if roleID == "" {
+		if d.Streams, err = briefStreams(ctx, q, p); err != nil {
+			return briefData{}, err
 		}
 	}
 	switch p.Autonomy {

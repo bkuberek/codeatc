@@ -447,6 +447,8 @@ type roleStart struct {
 	Name string `json:"name"`
 	// ForLane is the session (lane ID or handle) whose work the launch serves; it resolves the provider other.
 	ForLane string `json:"for_lane"`
+	// Stream is the stream of the project the session works for; with ForLane, the served lane's.
+	Stream string `json:"-"`
 	// Machine, Provider and Model name others than the role's.
 	Machine  string `json:"machine"`
 	Provider string `json:"-"`
@@ -568,6 +570,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		LaunchID: cmpOr(in.LaunchID, protocol.NewULID()), Machine: machine.ID, Project: p.ID, Provider: provider,
 		Role: r.Slug, Name: in.Name, Model: cmpOr(in.Model, r.Model), Effort: cmpOr(in.Effort, r.Effort), CoordinatorLaneID: in.coordinatorLane,
 		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, CoordinatorScope: in.coordinatorLane != "", Safety: in.safety,
+		Stream: in.Stream,
 	}
 	all, err := m.st.ListFolders(ctx, p.ID)
 	if err != nil {
@@ -603,6 +606,15 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	}
 	if served != nil {
 		req.ServedLaneID = served.LaneID
+		if served.StreamID != nil {
+			// The session works for the served lane's stream, carried by ID so a queued launch keeps it.
+			if in.Stream != "" && in.Stream != *served.StreamID {
+				if named, err := m.st.FindStream(ctx, p.ID, in.Stream); err != nil || named.ID != *served.StreamID {
+					return req, machine, protocol.Invalid("a role session that serves a lane works for that lane's stream: name no other stream")
+				}
+			}
+			req.Stream = *served.StreamID
+		}
 		serves := fmt.Sprintf("This session serves %s (lane:%s), a %s session of %s.", served.Handle, served.LaneID, providerName(served.Provider), p.Slug)
 		req.Prompt = strings.TrimSpace(req.Prompt + "\n\n" + serves)
 	}
@@ -969,7 +981,7 @@ func (m *Module) roleForLaunch(ctx context.Context, p store.Project, slug string
 func labRoleStart(in protocol.LabLaunch) roleStart {
 	s := roleStart{
 		Name: in.Name, ForLane: in.ForLane, Machine: in.Machine, Provider: in.Provider, Model: in.Model, Effort: in.Effort, Folders: in.Folders,
-		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, LaunchID: in.LaunchID,
+		AddDirs: in.AddDirs, CodexConfig: in.CodexConfig, LaunchID: in.LaunchID, Stream: in.Stream,
 	}
 	// The coordinator's prompt is the session's task, after the role's brief.
 	s.Task = in.Prompt
@@ -1009,6 +1021,9 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 	}
 	r, err := m.roleForLaunch(ctx, p, in.Role, true)
 	if err != nil {
+		return protocol.LabLaunchReply{}, err
+	}
+	if err := m.checkLaunchStream(ctx, p, in.Stream); err != nil {
 		return protocol.LabLaunchReply{}, err
 	}
 	start := labRoleStart(in)

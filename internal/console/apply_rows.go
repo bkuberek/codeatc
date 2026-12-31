@@ -349,6 +349,15 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		}
 		handle = ended.Handle
 	}
+	// A nested session works for its parent's stream, and the process of a launch the console ended keeps that
+	// launch's, as it keeps its role, while the project is the one the stream belongs to.
+	var stream string
+	switch {
+	case parent != nil && parent.ProjectID != nil:
+		stream = deref(parent.StreamID)
+	case ended != nil && ended.ProjectID != nil && *ended.ProjectID == project:
+		stream = deref(ended.StreamID)
+	}
 	pid, started := row.PID, row.ProcessStartedAt
 	d := store.Discovered{
 		MachineID: a.machine.ID, ProjectID: project, Provider: row.Provider, State: row.State,
@@ -363,6 +372,7 @@ func (a *applier) discover(ctx context.Context, tx *store.Tx, row protocol.Sessi
 		StartedAt:      positive(row.StartedAt),
 		HandleName:     handle,
 		Role:           role, CoordinatorLaneID: coordinator,
+		StreamID: stream,
 	}
 	if parent != nil {
 		d.ParentLaneID = parent.LaneID
@@ -464,6 +474,9 @@ func (a *applier) patch(ctx context.Context, tx *store.Tx, s store.Session, row 
 		if parent != nil {
 			if parent.ProjectID != nil {
 				project = *parent.ProjectID
+				if s.Role != store.RoleCoordinator {
+					set(&u.StreamID, s.StreamID, deref(parent.StreamID))
+				}
 			}
 			set(&u.ParentLaneID, s.ParentLaneID, parent.LaneID)
 		}

@@ -158,6 +158,34 @@
     return Array.from(groups.values()).sort(function (a, b) { return a.name.localeCompare(b.name) || a.key.localeCompare(b.key); });
   }
 
+  // streamSectors is the Sessions radar's Streams mode (console-api.md, "The radar"): a sector per project and stream
+  // the sessions show, the project's streams in their order and then its sessions without a stream in a sector named
+  // by the project; sessions of no project last. A key is the project's ID, or "<project ID>/<stream ID>".
+  function streamSectors(projects, sessions) {
+    var byId = new Map((projects || []).map(function (p) { return [p.id, p]; }));
+    var groups = new Map();
+    (sessions || []).forEach(function (session) {
+      var project = session.project_id || '';
+      var stream = project && session.stream ? session.stream : null;
+      var key = !project ? 'no-project' : stream ? project + '/' + stream.id : project;
+      if (!groups.has(key)) {
+        var p = byId.get(project);
+        var slug = project ? (p && p.slug) || project : '';
+        var position = -1;
+        if (stream) {
+          position = ((p && p.streams) || []).findIndex(function (s) { return s.id === stream.id; });
+          if (position < 0) position = 1e6;
+        }
+        groups.set(key, { key: key, project: project, stream: stream ? stream.slug : '', name: !project ? 'No project' : stream ? slug + ' · ' + stream.slug : slug, slug: slug, position: stream ? position : 1e9, count: 0 });
+      }
+      groups.get(key).count++;
+    });
+    return Array.from(groups.values()).sort(function (a, b) {
+      if (!a.project !== !b.project) return a.project ? -1 : 1;
+      return a.slug.localeCompare(b.slug) || a.project.localeCompare(b.project) || a.position - b.position || a.stream.localeCompare(b.stream);
+    }).map(function (g) { return { key: g.key, project: g.project, stream: g.stream, name: g.name, count: g.count }; });
+  }
+
   function contextFill(session) {
     var pct = session.context_pct;
     if (typeof pct !== 'number' || !Number.isFinite(pct)) return null;
@@ -2922,7 +2950,7 @@
     sessionRadius: sessionRadius, sessionDrifts: sessionDrifts, sessionTone: sessionTone, itemRadius: itemRadius, itemTone: itemTone,
     fitLabel: fitLabel, layoutHeight: layoutHeight, layoutFrame: layoutFrame, drawerSpan: drawerSpan, barModel: barModel, railHolds: railHolds, readoutLine: readoutLine, cornerRects: cornerRects, cornersHold: cornersHold, rimOf: rimOf, barThickness: barThickness, BAR_RETURN: BAR_RETURN,
     READOUT: READOUT, readoutNames: readoutNames, spotlit: spotlit, lightSet: lightSet, lightIndex: lightIndex, BAR_OVER: BAR_OVER, blipKind: blipKind, blipSize: blipSize, blipReach: blipReach, drawBlip: drawBlip, orbit: orbitOf, GAP: GAP,
-    rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
+    rankLabels: rankLabels, extentOf: extentOf, glyphScale: glyphScale, glyph: glyph, spread: spread, sectors: sectors, angleIn: angleIn, machineSectors: machineSectors, projectSectors: projectSectors, streamSectors: streamSectors, displayPrefs: displayPrefs, hoverSkips: hoverSkips, groupBlips: groupBlips, scope: scope,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = Radar; else root.LabRadar = Radar;
 })(typeof window !== 'undefined' ? window : globalThis);

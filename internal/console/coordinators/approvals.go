@@ -99,6 +99,10 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 	if in.Directory != "" {
 		repository, branch = "the directory "+in.Directory, "its own branch"
 	}
+	stream := ""
+	if in.Stream != "" {
+		stream = ", for the stream " + in.Stream
+	}
 	opts := in.Options()
 	if in.Role != "" {
 		serves := ""
@@ -107,12 +111,12 @@ func approvalText(p store.Project, target store.Machine, a store.Approval, in pr
 		}
 		return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s session of the role %s on %s%s%s, in the role's home%s.\n"+
 			"Approve or deny it in the console (POST /v1/approvals/%s/approve or /deny); it expires at %s.\n\nOpening prompt:\n%s",
-			a.ID, p.Slug, in.Provider, in.Role, target.Name, serves, named, describeOptions(&opts), a.ID,
+			a.ID, p.Slug, in.Provider, in.Role, target.Name, serves, named, stream+describeOptions(&opts), a.ID,
 			time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), cmpOr(prompt, "(the role's brief)"))
 	}
 	return fmt.Sprintf("Launch approval %s for %s: the coordinator asks to start a %s worker on %s for %s%s, in %s on %s%s%s.\n"+
 		"Approve or deny it in the console (POST /v1/approvals/%s/approve or /deny); it expires at %s.\n\nOpening prompt:\n%s",
-		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describePermission(p, in), describeOptions(&opts), a.ID,
+		a.ID, p.Slug, in.Provider, target.Name, issue, named, repository, branch, describePermission(p, in), stream+describeOptions(&opts), a.ID,
 		time.UnixMilli(a.ExpiresAt).UTC().Format(time.RFC3339), prompt)
 }
 

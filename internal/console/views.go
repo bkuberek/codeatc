@@ -198,10 +198,19 @@ type SessionView struct {
 	WorkAt    *int64  `json:"work_at"`
 	WorkDone  *int    `json:"work_done"`
 	WorkTotal *int    `json:"work_total"`
+	// Stream is the stream of the project the session works for, null for none (data-model.md, "Workstreams").
+	Stream *SessionStream `json:"stream"`
 
 	// placeIn is the directory of a directory launch whose repository placeDirectoryLaunches still has to work out,
 	// and launchRepository the repository its launch item names.
 	placeIn, launchRepository string
+}
+
+// SessionStream names a session's stream in its view.
+type SessionStream struct {
+	ID   string `json:"id"`
+	Slug string `json:"slug"`
+	Name string `json:"name"`
 }
 
 // withContext sets the context use of the view from the store's reading, when there is one.

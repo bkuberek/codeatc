@@ -94,6 +94,8 @@ type SessionLaunchRequested struct {
 	// Folder and Folders are the launch's folders by slug, the attached ones included (folders.md, "Launches").
 	Folder  string   `json:"folder,omitempty"`
 	Folders []string `json:"folders,omitempty"`
+	// StreamID is the stream of the project the session works for (data-model.md, "Workstreams"), absent for none.
+	StreamID string `json:"stream_id,omitempty"`
 	// Override is true for the owner's launch over the machine's safeties, and Overridden names the safeties it
 	// launched over (terminal.md, "Owner override").
 	Override   bool          `json:"override,omitempty"`
