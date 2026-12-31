@@ -727,6 +727,8 @@ On detected wake, `atcd` drops the watch stream, resets the backoff, heartbeats 
 
 A refused credential (`401 bad_credential`) parks the link: no call goes to the console, the local socket and the receiver keep running, and `atcd` looks every 10 seconds at `identity.json` and `credential`. When either differs from what `atcd` started with, the owner joined again, and `atcd` exits with status 0, so that its service manager starts it with the new identity; a journal of the old machine is moved aside then (see [Open a session](#open-a-session-and-negotiate)).
 
+Tests drive these waits with a fake clock, never with real time: `atcd`'s timing takes an injected timer for the waits of the link (the backoff of each loop, the heartbeat interval and the poll for a new credential), and its configuration an injected clock, which the stale-epoch window reads. Production uses the real timer and `time.Now`.
+
 ## Revocation
 
 `POST /v1/machines/{id}/revoke` (owner session required) clears the machine's credential digest, sets `revoked_at`, closes its relays and watch stream, and answers `200 {"id": "..."}`. Every later call from that machine answers `401 bad_credential`. Sessions on the machine keep running; you join it again with a new token after removing `~/.local/state/atcd/identity.json` and `~/.local/state/atcd/credential`.
