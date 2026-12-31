@@ -1,6 +1,8 @@
 package console_test
 
 import (
+	"encoding/json"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -562,5 +564,39 @@ func TestRevokingAMachine(t *testing.T) {
 	again := h.register("beta", h.joinToken(o, "beta"))
 	if again.machineID == d.machineID {
 		t.Error("the new machine has the old ID")
+	}
+}
+
+// A database that does not answer is 503 whatever its error says: a closed pool, a bad path or a refused
+// credential are not in the store's list of unavailable errors, and a supervisor still has to see them.
+func TestHealthzAnswers503ForAnyDatabaseFailure(t *testing.T) {
+	h := newHarness(t)
+	h.st.Close()
+	resp, err := http.Get(h.srv.URL + "/healthz")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.StatusCode != http.StatusServiceUnavailable || resp.Header.Get("Content-Type") != protocol.MediaJSON {
+		t.Fatalf("healthz = %d %s %s", resp.StatusCode, resp.Header.Get("Content-Type"), body)
+	}
+	var got struct {
+		Error struct{ Code, Message string }
+	}
+	if err := json.Unmarshal(body, &got); err != nil || got.Error.Code != protocol.CodeUnavailable {
+		t.Errorf("envelope = %s (%v)", body, err)
+	}
+	if strings.Contains(strings.ToLower(string(body)), "closed") || strings.Contains(string(body), "sql:") {
+		t.Errorf("the answer carries the error text: %s", body)
+	}
+	if resp.Header.Get("Retry-After") == "" {
+		t.Error("no Retry-After")
+	}
+	if !strings.Contains(h.log.String(), "healthz") {
+		t.Errorf("the failure was not logged: %s", h.log.String())
 	}
 }

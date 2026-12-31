@@ -31,6 +31,14 @@
             "started_at": 1762620403762,
             "last_activity_at": 1762620445383,
             "subagents": 1,
+            "subagent_list": [
+              {
+                "id": "9bcf9ef5-83c3-4a25-8b06-f0a8da807b61",
+                "started_at": 1762620443122,
+                "last_activity_at": 1762620443985,
+                "active": true
+              }
+            ],
             "messaging": {
               "socket_path": "/tmp/cc-socks/5155.sock",
               "peer_protocol": 1,
@@ -76,6 +84,14 @@
             "started_at": 1762620403762,
             "last_activity_at": 1762620445383,
             "subagents": 1,
+            "subagent_list": [
+              {
+                "id": "9bcf9ef5-83c3-4a25-8b06-f0a8da807b61",
+                "started_at": 1762620443122,
+                "last_activity_at": 1762620443985,
+                "active": true
+              }
+            ],
             "messaging": {
               "socket_path": "/tmp/cc-socks/5155.sock",
               "peer_protocol": 1,
@@ -104,6 +120,7 @@
           "lane_id": "01HF7YAT000000000000000513",
           "generation": 1,
           "data": {
+            "provider": "claude",
             "generation": 1,
             "model": "claude-haiku-5-5",
             "input_tokens": 10,

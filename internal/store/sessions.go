@@ -118,6 +118,7 @@ type Session struct {
 	Entrypoint            *string         `db:"entrypoint"`
 	Subagents             int             `db:"subagents"`
 	Messaging             json.RawMessage `db:"messaging"`
+	SubagentList          json.RawMessage `db:"subagent_list"` // migration 0053; session-discovery.md, "Subagents"
 	Warnings              []string        `db:"warnings"`
 	LastActivityAt        *int64          `db:"last_activity_at"`
 	StopRequestedAt       *int64          `db:"stop_requested_at"`
@@ -145,7 +146,7 @@ const sessionCols = `lane_id, handle, handle_set_at, machine_id, project_id, pro
   client_pid, cwd, worktree_path, worktree_state, branch, issue_ref, title, model, effort, cli_version,
   entrypoint, subagents, messaging, warnings, last_activity_at, stop_requested_at, stop_requested_by,
   stop_mode, started_at, ended_at, end_reason, created_at, updated_at, resumed_from_lane_id, work_state, work_note, work_at,
-  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree`
+  work_done, work_total, parent_lane_id, idle_stop_invalidated_at, stop_idle_state_at, stop_keep_worktree, subagent_list`
 
 // Live reports whether the session has not ended.
 func (s Session) Live() bool { return s.State != StateEnded }
@@ -354,6 +355,7 @@ type Discovered struct {
 	CLIVersion        string
 	Entrypoint        string
 	Subagents         int
+	SubagentList      json.RawMessage
 	Messaging         json.RawMessage
 	Warnings          []string
 	LastActivityAt    *int64
@@ -417,9 +419,9 @@ INSERT INTO sessions (lane_id, machine_id, project_id, provider, kind, role, sta
   state_at, provider_session_id, terminal_kind, tty, tmux_socket, tmux_console, tmux_target, pid,
   process_started_at, client_pid, cwd, branch, title, model, effort, cli_version, entrypoint, subagents,
   messaging, warnings, last_activity_at, started_at, created_at, updated_at, handle, handle_set_at, parent_lane_id,
-  coordinator_lane_id)
+  coordinator_lane_id, subagent_list)
 VALUES ($1, $2, $3, $4, 'observed', $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21,
-  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33, $34)
+  $22, $23, $24, $25, $26, $27, $28, $29, $30, $31, $31, $32, $31, $33, $34, $35)
 ON CONFLICT (machine_id, pid, process_started_at) WHERE state <> 'ended' AND pid IS NOT NULL DO NOTHING
 RETURNING `+sessionCols,
 			laneID, d.MachineID, nullString(d.ProjectID), d.Provider, role, d.State, nullString(d.StateReason),
@@ -428,7 +430,7 @@ RETURNING `+sessionCols,
 			d.ProcessStartedAt, d.ClientPID, nullString(d.CWD), nullString(d.Branch), nullString(d.Title),
 			nullString(d.Model), nullString(d.Effort), nullString(d.CLIVersion), nullString(d.Entrypoint),
 			d.Subagents, jsonArg(d.Messaging, "{}"), nonNil(d.Warnings), d.LastActivityAt, *startedAt, now, handle, nullString(d.ParentLaneID),
-			nullString(d.CoordinatorLaneID))
+			nullString(d.CoordinatorLaneID), jsonArg(d.SubagentList, "[]"))
 		if err != nil {
 			return fmt.Errorf("store: discover session: %w", mapErr(err))
 		}
@@ -479,7 +481,7 @@ func collectSessions(rows interface {
 			&s.CLIVersion, &s.Entrypoint, &s.Subagents, &s.Messaging, &s.Warnings, &s.LastActivityAt,
 			&s.StopRequestedAt, &s.StopRequestedBy, &s.StopMode, &s.StartedAt, &s.EndedAt, &s.EndReason,
 			&s.CreatedAt, &s.UpdatedAt, &s.ResumedFromLaneID, &s.WorkState, &s.WorkNote, &s.WorkAt,
-			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree); err != nil {
+			&s.WorkDone, &s.WorkTotal, &s.ParentLaneID, &s.IdleStopInvalidatedAt, &s.StopIdleStateAt, &s.StopKeepWorktree, &s.SubagentList); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -1018,6 +1020,7 @@ type SessionUpdate struct {
 	CLIVersion       *string
 	Entrypoint       *string
 	Subagents        *int
+	SubagentList     json.RawMessage
 	Messaging        json.RawMessage
 	Warnings         *[]string
 	LastActivityAt   *int64
@@ -1050,12 +1053,13 @@ UPDATE sessions SET
   entrypoint = coalesce($18, entrypoint), subagents = coalesce($19, subagents),
   messaging = coalesce($20::jsonb, messaging), warnings = coalesce($21::text[], warnings),
   last_activity_at = coalesce($22, last_activity_at), coordinator_lane_id = coalesce($23, coordinator_lane_id),
-  updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at), parent_lane_id = coalesce($27, parent_lane_id)
+  updated_at = $24, pid = coalesce($25, pid), process_started_at = coalesce($26, process_started_at), parent_lane_id = coalesce($27, parent_lane_id),
+  subagent_list = coalesce($28::jsonb, subagent_list)
 WHERE lane_id = $1 RETURNING `+sessionCols,
 			laneID, u.ProjectID, u.IssueRef, u.TerminalKind, u.TTY, u.TmuxSocket, u.TmuxConsole, u.TmuxTarget,
 			u.ClientPID, u.CWD, u.WorktreePath, u.WorktreeState, u.Branch, u.Title, u.Model, u.Effort, u.CLIVersion,
 			u.Entrypoint, u.Subagents, nullJSON(u.Messaging), warningsArg(u.Warnings, warnings), u.LastActivityAt,
-			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt, u.ParentLaneID)
+			u.CoordinatorLane, now, u.PID, u.ProcessStartedAt, u.ParentLaneID, nullJSON(u.SubagentList))
 		if err != nil {
 			return fmt.Errorf("store: update session: %w", err)
 		}

@@ -1,5 +1,5 @@
 {
-  "as_of": "2026-12-13",
+  "as_of": "2026-12-30",
   "unit": "USD per million tokens",
   "sources": [
     "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -35,6 +35,14 @@
     {"provider": "claude", "id": "claude-haiku-5-5",   "input": 0.1,  "cache_read": 0.01,  "cache_creation": 0.125, "output": 0.5},
     {"provider": "claude", "id": "claude-haiku-4-5",   "input": 1,    "cache_read": 0.1,   "cache_creation": 1.25,  "output": 5},
 
+    {"provider": "codex", "id": "gpt-6.3-astra", "input": 8,    "cache_read": 0.4,   "output": 40},
+    {"provider": "codex", "id": "gpt-6.2-astra", "input": 8,    "cache_read": 0.4,   "output": 40},
+    {"provider": "codex", "id": "gpt-6-astra",   "input": 10,   "cache_read": 1,     "output": 50},
+    {"provider": "codex", "id": "gpt-6.2-sol",   "input": 2,    "cache_read": 0.1,   "output": 10},
+    {"provider": "codex", "id": "gpt-6.1-sol",   "input": 2,    "cache_read": 0.1,   "output": 10},
+    {"provider": "codex", "id": "gpt-6-sol",     "input": 2,    "cache_read": 0.2,   "output": 10},
+    {"provider": "codex", "id": "gpt-6.1-terra", "input": 1,    "cache_read": 0.05,  "output": 5},
+    {"provider": "codex", "id": "gpt-6-luna",    "input": 0.1,  "cache_read": 0.01,  "output": 0.5},
     {"provider": "codex", "id": "gpt-5.6-sol",   "input": 5,    "cache_read": 0.5,   "output": 30},
     {"provider": "codex", "id": "gpt-5.6-terra", "input": 2,    "cache_read": 0.2,   "output": 12},
     {"provider": "codex", "id": "gpt-5.6-luna",  "input": 0.2,  "cache_read": 0.02,  "output": 1.2},
