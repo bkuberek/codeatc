@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -105,6 +106,16 @@ func TestRedactionRules(t *testing.T) {
 		if again := r.Path("/Users/user/a"); first != again || first == r.Path("/Users/user/b") {
 			t.Error("a path component has one token")
 		}
+		long := r.Path("/private/tmp/claude-501/s/123456789012/x/12345678.sock")
+		if strings.Contains(long, "123456789012") || strings.Contains(long, "12345678") || !regexp.MustCompile(`^/private/tmp/p[0-9a-f]{6}/p[0-9a-f]{6}/[1-9][0-9]{11}/p[0-9a-f]{6}/[1-9][0-9]{7}\.sock$`).MatchString(long) {
+			t.Errorf("a long number becomes a fake of the same length: %s", long)
+		}
+		if again := r.Path("/tmp/x/123456789012"); !strings.HasSuffix(again, strings.Split(long, "/")[5]) {
+			t.Errorf("a long number has one fake: %s and %s", long, again)
+		}
+		if kept := r.Path("/run/user/1000/cc-socks/4165270/207.sock"); !strings.HasSuffix(kept, "/run/user/1000/cc-socks/4165270/207.sock") {
+			t.Errorf("a PID, a UID and a numbered file stay: %s", kept)
+		}
 		if r.Path("/Users/user") != "/home/user" {
 			t.Errorf("home itself = %s", r.Path("/Users/user"))
 		}
@@ -127,6 +138,16 @@ func TestRedactionRules(t *testing.T) {
 		after := redact(`{"sessionSince":1797185412000,"formerNames":[{"name":"x","until":1797185412500}]}`)
 		if !strings.Contains(after, fmt.Sprintf(`"sessionSince":%d`, 1797185412000-400*day)) || !strings.Contains(after, fmt.Sprintf(`"until":%d`, 1797185412500-400*day)) {
 			t.Errorf("registry times after a clear: %s", after)
+		}
+		// Codex writes create_time as fractional epoch seconds next to the record's ISO timestamp, and Claude Code
+		// writes sentAtMs in milliseconds: both shift with it, digit for digit, or they give away the capture date.
+		codex := redact(`{"timestamp":"2026-12-13T14:30:12.345Z","payload":{"metadata":{"create_time":1797172212.3451235,"whole":{"create_time":1797172212}}}}`)
+		if want := `{"timestamp":"2025-11-08T14:30:12.345Z","payload":{"metadata":{"create_time":1762612212.3451235,"whole":{"create_time":1762612212}}}}`; codex != want {
+			t.Errorf("fractional epoch seconds:\n got %s\nwant %s", codex, want)
+		}
+		claude := redact(`{"sentAtMs":1797172212345,"fine":{"sentAtMs":1797172212345.25}}`)
+		if want := `{"sentAtMs":1762612212345,"fine":{"sentAtMs":1762612212345.25}}`; claude != want {
+			t.Errorf("epoch milliseconds, whole and fractional:\n got %s\nwant %s", claude, want)
 		}
 		// The timestamp of a record, under no kept key, is not a short token and shifts as an ISO time.
 		if !strings.Contains(redact(`{"timestamp":"2026-12-13T14:30:12.345Z"}`), `"timestamp":"2025-11-08T14:30:12.345Z"`) {
@@ -539,14 +560,17 @@ func TestCheckFindsWhatRedactionMustRemove(t *testing.T) {
 	write("207.abc.key", "secret")
 	write("clean.jsonl", `{"message":{"content":[{"type":"text"},{"type":"tool_use"}]},"text":"<redacted>","output":3}`+"\n")
 	write("account.txt", "owned by alice")
+	write("times.jsonl", `{"payload":{"meta":{"sent_at":1797172212.345}},"create_time":1762612212.5,"sentAtMs":1762612212345,"tokens":1200000}`+"\n")
+	write("expected.json", `{"cycles":[{"events":[{"occurred_at":1762612212345}]}]}`)
 	problems := strings.Join(capture.Check(dir, "/Users/user", "alice"), "\n")
 	for _, want := range []string{"home.json: holds the real home directory", "email.jsonl: holds an email address", "text.jsonl:2: key text", "prompt.json: key prompt",
-		"prompt.json: key arguments", "207.abc.key: a .key file", "account.txt: holds the account name"} {
+		"prompt.json: key arguments", "207.abc.key: a .key file", "account.txt: holds the account name",
+		"times.jsonl:1: key sent_at holds a number that looks like an epoch time"} {
 		if !strings.Contains(problems, want) {
 			t.Errorf("no problem %q in:\n%s", want, problems)
 		}
 	}
-	for _, clean := range []string{"clean.jsonl", "key output", "key base_instructions"} {
+	for _, clean := range []string{"clean.jsonl", "key output", "key base_instructions", "key create_time", "key sentAtMs", "key tokens", "expected.json"} {
 		if strings.Contains(problems, clean) {
 			t.Errorf("%q was flagged:\n%s", clean, problems)
 		}
@@ -563,5 +587,25 @@ func TestFixturesAreRedacted(t *testing.T) {
 	home, _ := os.UserHomeDir()
 	if problems := capture.Check(root, home, os.Getenv("USER")); len(problems) != 0 {
 		t.Errorf("the fixtures are not redacted:\n%s", strings.Join(problems, "\n"))
+	}
+}
+
+// TestShiftNumber shifts a JSON number digit for digit: a fraction keeps every digit it was written with.
+func TestShiftNumber(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		delta int64
+		want  string
+	}{
+		{"1797172212", -34_560_000, "1762612212"},
+		{"1797172212.3451235", -34_560_000, "1762612212.3451235"},
+		{"1797172212345.25", -34_560_000_000, "1762612212345.25"},
+		{"1797172212.000", -34_560_000, "1762612212.000"},
+		{"1.797172212e9", -34_560_000, "1762612212"},
+		{"-1.5", 1, "-0.5"},
+	} {
+		if got := capture.ShiftNumber(json.Number(tc.in), tc.delta); string(got) != tc.want {
+			t.Errorf("ShiftNumber(%s, %d) = %s, want %s", tc.in, tc.delta, got, tc.want)
+		}
 	}
 }

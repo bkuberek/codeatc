@@ -13,6 +13,14 @@ Every machine showed `untested_version`. The fleet runs Claude Code 2.1.353, and
 - **Redaction fix.** After a `/clear`, Claude Code 2.1.353 writes `sessionSince` and `formerNames[].until` into the registry. The capture tool did not shift them as times, so they kept the real capture date while every other time moved. Both are now epoch-millisecond time keys. `TestRedactionRules` checks them; it failed on the base.
 - **Integration helper.** `fixtureOn` in `internal/integration` required exactly one version per system, so a second Linux set broke 20 tests ("fixture claude/working-tool for linux: [2.1.346 … 2.1.353 …]"). It now takes the newest version that has the case, so the integration tests run on the new captures on both systems.
 
+## Review fixes
+
+The review found two redaction gaps, fixed before publication.
+
+- **Numeric times.** The capture tool shifted only the epoch times it listed, and only whole ones. Codex writes `create_time` (fractional epoch seconds) in the metadata of each message, and Claude Code writes `sentAtMs` on a queued message; both kept the real capture date next to ISO times 400 days earlier, which gave away the date and the shift. The redactor now shifts both, with `ShiftNumber`, which moves the integer part and keeps the fraction digit for digit. An audit of every fixture set against its records' ISO times found more of the same in older sets: `create_time` in every Codex set (0.172.0, 0.177.3, 0.180.0), `started_at` and `completed_at` in 0.172.0 and 0.177.3 (captured before the tool shifted them), `sentAtMs` in the Claude subagent transcripts of 2.1.332, 2.1.346 and 2.1.353 (copied from 2.1.332), and `sessionSince` in the 2.1.346 `after-clear` registry. A one-off program, not committed, applied the same transform (`ShiftNumber`, minus 400 days, the shift every set used) to each such value later than May 2026; every shifted value was earlier. It changed only number tokens: 646 values in 56 files. Afterwards every numeric time of a record sits at its ISO time, save `resets_at`, which is ahead by the window. No golden changed, because discovery reads the ISO times.
+- **A check for the next one.** The redaction check, which runs at the end of every capture and in `TestFixturesAreRedacted`, now refuses a number that reads as an epoch time under a key the redactor does not shift (`expected.json` excepted), so a new time field stops a capture instead of leaking.
+- **A long number in a path.** The macOS sets kept the 12-digit session number of a Claude Code scratch directory (`/private/tmp/claude-501/s/<digits>/`). The capture tool now fakes every path component of eight digits or more with a number of the same length from the capture's HMAC; PIDs, UIDs and numbered sockets are shorter and stay. In the committed fixtures the number was replaced by one random 12-digit value, the same in every file, goldens included.
+
 ## Decisions
 
 - Each set's Codex lock holder is captured with effort `low`. Codex 0.180.0 writes `effort` in `turn_context` only when a session sets one; a session on the model's default has none. `TestEveryCapturedRolloutParsesWithoutDrift` needs an effort, as the 0.172.0 capture had one.
@@ -24,6 +32,8 @@ Every machine showed `untested_version`. The fleet runs Claude Code 2.1.353, and
 - On macOS: the same packages, without `./internal/daemon/delivery/`, all pass on the new darwin sets.
 - `make stress`: the 20 integration tests that reach `fixtureOn`, and `TestRedactionRules`, 20 times each under CPU load with `-race`.
 - `golangci-lint` 2.15.0 and `make hygiene` (with the private denylist).
+
+- Review fixes: `go test -race` of `./internal/fixtures/...`, `./internal/discovery/...` and `./internal/integration`; `-update` changed no golden beyond the path number. A search of all fixtures finds no epoch time in seconds or milliseconds from June 2026 on, and no ISO or `lstart` time in 2026 or 2027.
 
 ## Not done
 

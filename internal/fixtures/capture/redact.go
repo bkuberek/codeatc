@@ -13,6 +13,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"regexp"
 	"strconv"
 	"strings"
@@ -44,13 +45,16 @@ var idKeys = set(
 
 var pathKeys = set("cwd", "messagingSocketPath", "path", "file_path", "transcript_path", "agent_path", "workdir", "rollout_path", "cwd_path")
 
-// timeMsKeys and timeSecKeys hold numbers that are times, in epoch milliseconds and seconds. They shift by
-// the one constant of a capture. Claude Code 2.1.353 added sessionSince and formerNames[].until to the
-// registry after a /clear. started_at and completed_at are the seconds of a Codex task; the interim tool
-// left them as they were, which put them years from every other time of the same record.
+// timeMsKeys and timeSecKeys hold numbers that are times, in epoch milliseconds and seconds, whole or
+// fractional. They shift by the one constant of a capture, digit for digit (shiftNumber): a time left as it was
+// gives away the capture date and, next to a shifted ISO time, the shift. Claude Code 2.1.353 added
+// sessionSince and formerNames[].until to the registry after a /clear, and a transcript's queued messages
+// carry sentAtMs. started_at and completed_at are the seconds of a Codex task, and create_time the fractional
+// seconds of a Codex message's metadata; the interim tool left them as they were. The redaction check refuses
+// a number that looks like an epoch time under any other key (check.go).
 var (
-	timeMsKeys  = set("startedAt", "updatedAt", "statusUpdatedAt", "nameSince", "sessionSince", "until", "completed_at_ms", "started_at_ms")
-	timeSecKeys = set("resets_at", "started_at", "completed_at")
+	timeMsKeys  = set("startedAt", "updatedAt", "statusUpdatedAt", "nameSince", "sessionSince", "until", "completed_at_ms", "started_at_ms", "sentAtMs")
+	timeSecKeys = set("resets_at", "started_at", "completed_at", "create_time")
 )
 
 var (
@@ -130,7 +134,8 @@ func (r *Redactor) pathToken(component string) string {
 }
 
 // Path redacts a path: the home directory becomes /home/user, a path component becomes a token of its own,
-// and the names of system directories and numbered files stay.
+// and the names of system directories and numbered files stay. A number of eight digits or more, such as the
+// session number of a scratch directory, becomes a fake number of the same length.
 func (r *Redactor) Path(value string) string {
 	switch {
 	case r.home != "" && (value == r.home || strings.HasPrefix(value, r.home+"/")):
@@ -145,16 +150,41 @@ func (r *Redactor) Path(value string) string {
 	case strings.HasPrefix(value, "/"):
 		var out []string
 		for _, c := range strings.Split(value, "/")[1:] {
-			stem, _, hasExt := strings.Cut(c, ".")
-			if systemDirs[c] || isDigits(c) || (hasExt && isDigits(stem)) {
+			stem, ext, hasExt := strings.Cut(c, ".")
+			switch {
+			case isDigits(stem) && len(stem) >= longNumber:
+				if hasExt {
+					out = append(out, r.fakeDigits(stem)+"."+ext)
+				} else {
+					out = append(out, r.fakeDigits(stem))
+				}
+			case systemDirs[c] || isDigits(c) || (hasExt && isDigits(stem)):
 				out = append(out, c)
-			} else {
+			default:
 				out = append(out, r.pathToken(c))
 			}
 		}
 		return "/" + strings.Join(out, "/")
 	}
 	return Placeholder
+}
+
+// longNumber is the length from which an all-digit path component is a number of its own, such as the session
+// number of a scratch directory under /tmp, rather than a PID, a UID or a terminal: those have at most seven digits
+// and stay, because discovery reads them.
+const longNumber = 8
+
+// fakeDigits returns the deterministic fake of a long number: as many digits, the first not zero.
+func (r *Redactor) fakeDigits(digits string) string {
+	sum := r.mac("digits:" + digits)
+	out := make([]byte, len(digits))
+	for i := range out {
+		out[i] = '0' + byte(int(sum[i%len(sum)])%10)
+	}
+	if out[0] == '0' {
+		out[0] = '1'
+	}
+	return string(out)
 }
 
 func isDigits(s string) bool {
@@ -302,13 +332,9 @@ func (r *Redactor) Redact(v any, key string, keep bool) any {
 	case json.Number:
 		switch {
 		case timeMsKeys[key]:
-			if n, err := x.Int64(); err == nil {
-				return json.Number(strconv.FormatInt(n+r.shiftMs, 10))
-			}
+			return ShiftNumber(x, r.shiftMs)
 		case timeSecKeys[key]:
-			if n, err := x.Int64(); err == nil {
-				return json.Number(strconv.FormatInt(n+r.shiftMs/1000, 10))
-			}
+			return ShiftNumber(x, r.shiftMs/1000)
 		}
 		return x
 	case string:
@@ -384,4 +410,28 @@ func ProcComm(comm string) string {
 		return comm
 	}
 	return Placeholder
+}
+
+// ShiftNumber adds delta to a JSON number in place, digit for digit: the integer part moves and a fraction stays
+// as it was written, so fractional seconds keep their precision and a whole number stays whole. A number written
+// with an exponent goes through exact rational arithmetic instead.
+func ShiftNumber(n json.Number, delta int64) json.Number {
+	s := n.String()
+	if !strings.ContainsAny(s, "eE") {
+		whole, frac, hasFrac := strings.Cut(s, ".")
+		if i, err := strconv.ParseInt(whole, 10, 64); err == nil && !strings.HasPrefix(whole, "-") {
+			out := strconv.FormatInt(i+delta, 10)
+			if hasFrac {
+				out += "." + frac
+			}
+			return json.Number(out)
+		}
+	}
+	v, ok := new(big.Rat).SetString(s)
+	if !ok {
+		return n
+	}
+	out := v.Add(v, new(big.Rat).SetInt64(delta)).FloatString(9)
+	out = strings.TrimRight(strings.TrimRight(out, "0"), ".")
+	return json.Number(out)
 }
