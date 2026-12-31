@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"runtime"
 
+	"github.com/bkuberek/codeatc/internal/daemon/attachpath"
 	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
@@ -114,6 +115,10 @@ func (h *Handler) resolveDir(dir, what string, rule func(p, home string, fold bo
 	}
 	if why, ok := refused(resolved); ok {
 		return "", fail(protocol.LaunchAddDirRefused, "%s %s leads to %s, which is %s, which no launch may name", what, dir, resolved, why)
+	}
+	// Another name for a refused directory, such as the Data volume's firmlink on macOS, is refused by what it is.
+	if why := attachpath.PlaceRefusal(resolved, h.cfg.Home); why != "" {
+		return "", fail(protocol.LaunchAddDirRefused, "%s %s is %s, which no launch may name", what, dir, why)
 	}
 	return resolved, nil
 }
