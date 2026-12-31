@@ -469,15 +469,34 @@ func (h *Handler) watchStart(ctx context.Context, item protocol.LaunchItem, ws w
 		case err != nil:
 			continue
 		case pane.Dead:
-			h.reportDeadAtStart(ctx, item, ws, facts, cliVersion)
+			h.watchFoundDead(ctx, item, ws, facts, cliVersion)
 			return
 		}
 	}
 }
 
+// watchFoundDead reports the dead pane the start watch found, unless a stop of the lane is running: the stop signaled
+// the process and reports how it ended (terminal.md, "Stop"). The lane's cleanup lock makes the watch wait for a stop
+// that holds it, and the check under the lock sees that stop.
+func (h *Handler) watchFoundDead(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
+	unlock := h.laneCleanups.lock(item.LaneID)
+	defer unlock()
+	if h.stopping(item.LaneID) {
+		return
+	}
+	h.reportDeadAtStartLocked(ctx, item, ws, facts, cliVersion)
+}
+
 // reportDeadAtStart reports a CLI that exited at once: its exit status and the last lines of its screen. The dead
 // pane stays for DeadPaneKept so the owner can read it in the pane view, and then atcd closes the session.
 func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
+	unlock := h.laneCleanups.lock(item.LaneID)
+	defer unlock()
+	h.reportDeadAtStartLocked(ctx, item, ws, facts, cliVersion)
+}
+
+// reportDeadAtStartLocked is reportDeadAtStart for a caller that holds the lane's cleanup lock.
+func (h *Handler) reportDeadAtStartLocked(ctx context.Context, item protocol.LaunchItem, ws workspace, facts paneInfo, cliVersion string) {
 	failed := protocol.LaunchFailed{LaunchID: item.LaunchID, Code: protocol.LaunchExitedAtStart}
 	if pane, err := h.console.Pane(ctx, facts.session); err == nil {
 		switch {
@@ -506,7 +525,7 @@ func (h *Handler) reportDeadAtStart(ctx context.Context, item protocol.LaunchIte
 	}
 	h.cfg.Logger.Warn("the CLI exited at start", "lane", item.LaneID, "provider", item.Provider)
 	// A child cleanup a failed stop left pending holds the worktree; the upkeep retries it (terminal.md, "Stop").
-	if h.finishCleanup(ctx, e) {
+	if h.finishCleanupLocked(ctx, e) {
 		h.cleanWorktree(ctx, item.LaneID)
 	}
 }

@@ -56,3 +56,13 @@ func (h *Handler) LedgerOf(laneID string) (LedgerEntry, bool) { return h.ledger.
 
 // LedgerPendingExit is the exit report an entry holds until it is journaled.
 type LedgerPendingExit = pendingExit
+
+// CleanupLockUsers is how many callers hold or wait for the lane's cleanup lock.
+func (h *Handler) CleanupLockUsers(laneID string) int {
+	h.laneCleanups.mu.Lock()
+	defer h.laneCleanups.mu.Unlock()
+	if l := h.laneCleanups.held[laneID]; l != nil {
+		return l.users
+	}
+	return 0
+}

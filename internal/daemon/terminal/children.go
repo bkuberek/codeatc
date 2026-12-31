@@ -375,8 +375,23 @@ func (h *Handler) setCleanupPending(laneID, launchID string, pending bool) error
 }
 
 // finishCleanup retries the child cleanup a failed stop left pending, for a launch whose process has ended. It
-// reports whether the launch may now be reported ended and its worktree cleaned.
+// reports whether the launch may now be reported ended and its worktree cleaned. It waits for the lane's cleanup lock,
+// so it never runs beside a stop of the lane or another retry.
 func (h *Handler) finishCleanup(ctx context.Context, e entry) bool {
+	if !e.CleanupPending {
+		return true
+	}
+	unlock := h.laneCleanups.lock(e.LaneID)
+	defer unlock()
+	return h.finishCleanupLocked(ctx, e)
+}
+
+// finishCleanupLocked is finishCleanup for a caller that holds the lane's cleanup lock. A cleanup that another holder
+// of the lock finished since e was read is not run again: it works from the launch's current entry.
+func (h *Handler) finishCleanupLocked(ctx context.Context, e entry) bool {
+	if cur, ok := h.ledger.get(e.LaneID); ok && cur.LaunchID == e.LaunchID {
+		e = cur
+	}
 	if !e.CleanupPending {
 		return true
 	}
