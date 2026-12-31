@@ -125,7 +125,7 @@ func (m *Module) postLabLaunch(w http.ResponseWriter, r *http.Request, machine s
 			// The budget guard queues what it holds, though the launch did not ask to (coordinators.md, "Budget guard").
 			queued := req.LabLaunch
 			queued.Queue, queued.TTL = true, queueTTLFor(hold, m.nowMs()).String()
-			reply, err = m.labQueueLaunch(ctx, c, queued)
+			reply, err = m.queueLabLaunch(ctx, c, queued, true)
 		}
 	}
 	if err != nil {

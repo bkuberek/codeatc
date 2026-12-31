@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -310,4 +311,171 @@ func TestTheBudgetGuardPicksTheProviderBehindPace(t *testing.T) {
 func asRefusal(err error, into **protocol.Error) bool {
 	*into = &protocol.Error{}
 	return errors.As(err, into)
+}
+
+// A relaunch takes no queue, so one the guard holds is refused, and its message says so rather than promising a wait.
+func TestTheBudgetGuardRefusesAHeldRelaunch(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := guardProject(t, r, map[string]any{"budget_guard": true})
+	launched, err := alpha.launch(coord.LaneID, worker(""))
+	if err != nil || launched.Queued {
+		t.Fatalf("launch = %+v, %v", launched, err)
+	}
+	ended := r.endWith(launched, "")
+	r.reading(alpha.id, "claude", 95, 2*time.Hour)
+	_, err = alpha.relaunch(coord.LaneID, protocol.LabRelaunch{LaneID: ended.LaneID})
+	if codeOf(err) != protocol.CodeLimitReached || !strings.Contains(err.Error(), "the hold ends in 2h0m0s, and this launch is refused, not queued") ||
+		strings.Contains(err.Error(), "waits") {
+		t.Fatalf("held relaunch = %v", err)
+	}
+	if entries, _ := r.st.ListLaunchQueue(t.Context(), p.ID, ""); len(entries) != 0 {
+		t.Fatalf("a relaunch queued %d entries", len(entries))
+	}
+}
+
+// guardRoleProject is an autonomous project on alpha with its coordinator, the budget guard on, and an on-demand
+// reviewer role whose machine the coordinator leaves to the console (machine_choice: choose).
+func guardRoleProject(t *testing.T, r *rig, economy map[string]any) (coordinators.ProjectView, *machine, store.Session) {
+	t.Helper()
+	alpha := r.machine("alpha", protocol.FeatureRoles)
+	p := roleProject(r, "example", "autonomous", map[string]any{"launches_per_hour": 0})
+	if got := r.do(http.MethodPatch, "/v1/projects/example", map[string]any{"economy": economy}); got.status != http.StatusOK {
+		t.Fatalf("economy: %d %s", got.status, got.body)
+	}
+	r.role("example", map[string]any{"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "example", "machine_choice": "choose", "max_sessions": 5})
+	return p, alpha, r.coordinator(alpha, p.ID)
+}
+
+// A coordinator's launch of a role whose machine the console chooses is queued when the guard holds every machine,
+// as any held coordinator launch is, not refused.
+func TestTheBudgetGuardQueuesAChosenRoleLaunch(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := guardRoleProject(t, r, map[string]any{"budget_guard": true})
+	reset := r.reading(alpha.id, "claude", 95, 2*time.Hour)
+	for _, queue := range []bool{false, true} {
+		in := protocol.LabLaunch{LaunchID: protocol.NewULID(), Role: "reviewer", Prompt: "Review."}
+		if queue {
+			in.Queue, in.TTL = true, "1m"
+		}
+		held, err := alpha.launch(coord.LaneID, in)
+		if err != nil || !held.Queued || held.MachineID != alpha.id || len(held.Reasons) != 1 || held.Reasons[0].Code != protocol.BlockSubscriptionPace || held.Reasons[0].Until != reset {
+			t.Fatalf("queue %t: held = %+v, %v", queue, held, err)
+		}
+	}
+	if entries, _ := r.st.ListLaunchQueue(t.Context(), p.ID, ""); len(entries) != 2 {
+		t.Fatalf("queued %d, want 2", len(entries))
+	}
+}
+
+// The owner's own role start is bound by none of the guard: neither its thresholds nor its daily cap.
+func TestTheBudgetGuardLeavesTheOwnersRoleStartsAlone(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, _ := guardRoleProject(t, r, map[string]any{"budget_guard": true, "soft_pct": 50, "hard_pct": 70, "daily_spend_cap_usd": 1})
+	// Past the guard's hard threshold, under the project's ceiling of 80%, and past the day's cap.
+	r.reading(alpha.id, "claude", 75, 2*time.Hour)
+	slot := r.clock.Now().UnixMilli() / 900000 * 900000
+	if err := r.st.RawExec(t.Context(), `INSERT INTO usage_slot (machine_id, provider, provider_session_id, model, project_id,
+  slot_at, from_ms, to_ms, input_tokens, cost_usd, updated_at) VALUES ($1, 'claude', 'psid-1', 'claude-opus-5-5', $2, $3, $3, $4, 100, 6, $3)`,
+		alpha.id, p.ID, slot, slot+900000); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.do(http.MethodPost, "/v1/projects/example/roles/reviewer/start", map[string]any{}); got.status != http.StatusCreated {
+		t.Fatalf("the owner's start = %d %s", got.status, got.body)
+	}
+}
+
+// A recheck that finds the hold ending later moves the entry's expiry with it: rising use puts a pace hold's end off.
+func TestTheBudgetGuardMovesAQueuedExpiryWithItsHold(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour), coordinators.WithWork(priorities{"E-1": 3}))
+	_, alpha, coord := guardProject(t, r, map[string]any{"budget_guard": true})
+	// 40% an hour into a five-hour window: ahead of pace until even use reaches 30%, 30 minutes on.
+	reset := r.readingOf(alpha.id, "claude", "five_hour", 300, 40, 4*time.Hour)
+	held, err := alpha.launch(coord.LaneID, worker("E-1"))
+	if err != nil || !held.Queued || held.ExpiresAt != r.clock.Now().Add(31*time.Minute).UnixMilli() {
+		t.Fatalf("held = %+v, %v", held, err)
+	}
+	// Use rises to 60%: even use reaches 50% 2.5 hours into the window, 1.5 hours from the first reading.
+	r.clock.Advance(time.Minute)
+	r.readingOf(alpha.id, "claude", "five_hour", 300, 60, time.Duration(reset-r.clock.Now().UnixMilli())*time.Millisecond)
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	entry, err := r.st.GetQueuedLaunch(t.Context(), held.QueueID)
+	until := reset - 150*time.Minute.Milliseconds()
+	if err != nil || entry.State != "queued" || entry.ExpiresAt != until+time.Minute.Milliseconds() {
+		t.Fatalf("after use rose = %+v, %v; want it to expire at %d", entry, err, until+time.Minute.Milliseconds())
+	}
+	// Past the first expiry the entry is still queued, waiting for the later end.
+	r.clock.Advance(45 * time.Minute)
+	coordinators.RunLaunchQueue(t.Context(), r.coord)
+	if entry, err := r.st.GetQueuedLaunch(t.Context(), held.QueueID); err != nil || entry.State != "queued" {
+		t.Fatalf("past the first expiry = %+v, %v", entry, err)
+	}
+}
+
+// A launch the guard queued on its own is repeated by a retry that asks to queue, whatever TTL it names.
+func TestTheBudgetGuardsRetryThatAsksToQueueRepeatsIt(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	_, alpha, coord := guardProject(t, r, map[string]any{"budget_guard": true})
+	r.reading(alpha.id, "claude", 95, 2*time.Hour)
+	in := worker("")
+	held, err := alpha.launch(coord.LaneID, in)
+	if err != nil || !held.Queued {
+		t.Fatalf("held = %+v, %v", held, err)
+	}
+	asked := in
+	asked.Queue, asked.TTL = true, "5m"
+	if again, err := alpha.launch(coord.LaneID, asked); err != nil || again.QueueID != held.QueueID {
+		t.Fatalf("a retry that asks to queue = %+v, %v", again, err)
+	}
+	changed := asked
+	changed.Prompt = "Another change"
+	if _, err := alpha.launch(coord.LaneID, changed); codeOf(err) != protocol.CodeLaunchIDConflict {
+		t.Fatalf("a changed retry = %v", err)
+	}
+}
+
+// With the guard off, a retry without queue of a launch that asked to queue is answered as without the guard: its
+// launch ID is reserved by the queued launch, not repeated by it.
+func TestTheBudgetGuardOffLeavesQueuedRetriesAlone(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, coord := queueProject(r, 1)
+	if first, err := alpha.launch(coord.LaneID, worker("")); err != nil || first.Queued {
+		t.Fatalf("first = %+v, %v", first, err)
+	}
+	asked := queueInput()
+	queued, err := alpha.launch(coord.LaneID, asked)
+	if err != nil || !queued.Queued {
+		t.Fatalf("queued = %+v, %v", queued, err)
+	}
+	retry := asked
+	retry.Queue, retry.TTL = false, ""
+	if reply, err := alpha.launch(coord.LaneID, retry); codeOf(err) != protocol.CodeLaunchIDConflict {
+		t.Fatalf("a retry without queue = %+v, %v; want the queued launch to reserve its ID", reply, err)
+	}
+	if entries, _ := r.st.ListLaunchQueue(t.Context(), p.ID, ""); len(entries) != 1 {
+		t.Fatalf("queued %d", len(entries))
+	}
+}
+
+// Concurrent launch checks of a new module measure a launch's expected cost and read the cache of what they measured
+// under its mutex (go test -race). The store's own lock orders these calls, so -race did not catch the earlier read
+// of the cache outside the mutex here; the test guards the path.
+func TestTheGuardsEstimatesAreReadUnderTheirLock(t *testing.T) {
+	r := newRig(t, coordinators.WithTick(time.Hour))
+	p, alpha, _ := guardProject(t, r, map[string]any{"budget_guard": true})
+	project, err := r.st.GetProject(t.Context(), p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	subscription := "subscription-1"
+	reset := r.clock.Now().Add(time.Hour).UnixMilli()
+	w := store.ProviderWindow{MachineID: alpha.id, Provider: "claude", WindowName: "weekly", SubscriptionID: &subscription, ResetsAt: &reset}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Go(func() {
+			if _, err := coordinators.ExpectedPoints(t.Context(), r.coord, project, w); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
 }

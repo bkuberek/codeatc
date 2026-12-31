@@ -88,3 +88,8 @@ func ForgetGuardNotices(m *Module) {
 	defer m.estimates.mu.Unlock()
 	m.estimates.notified, m.estimates.noticedAt = nil, 0
 }
+
+// ExpectedPoints is the budget guard's expected cost of a launch of the project on the window.
+func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.ProviderWindow) (float64, error) {
+	return m.expectedPoints(ctx, m.st.Queries, p, w, m.nowMs())
+}

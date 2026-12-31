@@ -195,6 +195,12 @@ func (m *Module) checkCeiling(ctx context.Context, q *store.Queries, p store.Pro
 	if g := p.EconomySettings().BudgetGuard; g.Enabled {
 		return m.checkGuard(ctx, q, p, g, machine, provider, launch)
 	}
+	return m.subscriptionCeiling(ctx, q, p, machine, provider)
+}
+
+// subscriptionCeiling is the ceiling alone, whether or not the budget guard is on: what a role start that is not a
+// coordinator's (the owner's or the console's own) checks when it chooses a machine (roles.md, "Machine choice").
+func (m *Module) subscriptionCeiling(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, provider string) error {
 	windows, err := q.CurrentProviderWindows(ctx)
 	if err != nil {
 		return err

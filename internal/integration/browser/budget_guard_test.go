@@ -127,6 +127,11 @@ func TestTheBudgetGuardInABrowser(t *testing.T) {
 			eval(`__browserClick(document.querySelector('.seg-btn[data-view="radar"]'))`)
 			wait(`(() => { const row = document.querySelector('.radar-attention-owner[data-owner="guard:alpha:claude:weekly"]'); return !!row && /Claude weekly window on alpha is past the soft threshold at 75%/.test(row.textContent); })()`)
 			eval(`document.querySelector('.radar-attention-owner[data-owner="guard:alpha:claude:weekly"]').scrollIntoView({block:'center',behavior:'instant'});''`)
+			// What shows, not only the text: the sentence wraps rather than being cut, so a phone shows the level and the
+			// use, and the row stays inside the viewport.
+			wait(`(() => { const row = document.querySelector('.radar-attention-owner[data-owner="guard:alpha:claude:weekly"]'); const name = row.querySelector('.radar-attention-name');
+				const r = row.getBoundingClientRect(), n = name.getBoundingClientRect();
+				return name.scrollWidth <= name.clientWidth && name.scrollHeight <= name.clientHeight + 1 && n.right <= r.right && r.left >= 0 && r.right <= innerWidth; })()`)
 			shoot("radar", false)
 		})
 	}

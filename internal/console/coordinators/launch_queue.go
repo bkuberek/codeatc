@@ -22,6 +22,9 @@ type queueRequest struct {
 	Launch terminal.LaunchRequest `json:"launch"`
 	Input  json.RawMessage        `json:"input"`
 	TTL    string                 `json:"ttl"`
+	// Guard says the budget guard queued the launch on its own, though it did not ask to queue: a repeat of its
+	// launch ID answers the entry whatever its queue and TTL say (sameRetry).
+	Guard bool `json:"guard,omitempty"`
 }
 
 func queueableBlock(code string) bool {
@@ -68,6 +71,11 @@ func (m *Module) browserQueueLaunch(ctx context.Context, req terminal.LaunchRequ
 }
 
 func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLaunch) (protocol.LabLaunchReply, error) {
+	return m.queueLabLaunch(ctx, c, in, false)
+}
+
+// queueLabLaunch queues a launch of atc_launch; guard is set when the budget guard queues it on its own.
+func (m *Module) queueLabLaunch(ctx context.Context, c caller, in protocol.LabLaunch, guard bool) (protocol.LabLaunchReply, error) {
 	m.queueMu.Lock()
 	defer m.queueMu.Unlock()
 	raw, err := json.Marshal(in)
@@ -91,7 +99,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		if err := json.Unmarshal(a.Request, &stored); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
-		if stored.QueuedRequest == nil || !sameQueueInput(stored.QueuedRequest.Input, raw) || deref(a.RequestedByLaneID) != by.ID || c.owner {
+		if stored.QueuedRequest == nil || !sameRetry(*stored.QueuedRequest, raw) || deref(a.RequestedByLaneID) != by.ID || c.owner {
 			return protocol.LabLaunchReply{}, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 		}
 		return m.approvalReply(ctx, a, false)
@@ -145,7 +153,7 @@ func (m *Module) labQueueLaunch(ctx context.Context, c caller, in protocol.LabLa
 		req = workerRequest(p, target, lane, in)
 		req.CoordinatorScope = !c.owner
 	}
-	queued := queueRequest{Launch: req, Input: raw, TTL: in.TTL}
+	queued := queueRequest{Launch: req, Input: raw, TTL: in.TTL, Guard: guard}
 	// Validate the full launch before a limit can cause it to be queued or approved.
 	if _, _, _, err := m.prepareQueued(ctx, queued, by); err != nil {
 		return protocol.LabLaunchReply{}, err
@@ -169,7 +177,7 @@ func (m *Module) repeatQueued(ctx context.Context, launchID string, input json.R
 	if err := json.Unmarshal(entry.Request, &req); err != nil {
 		return protocol.LabLaunchReply{}, true, err
 	}
-	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameQueueInput(req.Input, input) {
+	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameRetry(req, input) {
 		return protocol.LabLaunchReply{}, true, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 	}
 	reply, err := m.queuedReply(ctx, entry)
@@ -491,6 +499,9 @@ func (m *Module) retryQueued(ctx context.Context, entry store.QueuedLaunch) (que
 		if len(blocks) > 0 {
 			held = true
 			scope = holdForQueueBlocks(blocks)
+			if err := extendGuardHold(ctx, tx.Queries, entry, blocks); err != nil {
+				return err
+			}
 			return checkQueuedReasons(ctx, tx.Queries, entry, blocks)
 		}
 		if entry.ExpiresAt <= m.nowMs() {

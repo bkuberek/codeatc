@@ -63,22 +63,27 @@ func asGuardHold(err error) *guardHold {
 }
 
 // newGuardHold makes the hold of a launch with a reason at now: the hold ends at until, and the window resets at
-// resetsAt (0 when unknown or, for the spend cap, none).
+// resetsAt (0 when unknown or, for the spend cap, none). Its block, which only a queue entry carries, says the launch
+// waits; its error, which a path that queues nothing returns (a relaunch, a schedule), says the launch is refused.
 func newGuardHold(slug, code, reason string, until, resetsAt, now int64) *guardHold {
 	msg := slug + ": " + reason
 	if resetsAt > 0 && resetsAt != until {
 		msg += fmt.Sprintf("; the window resets in %s", waitText(resetsAt-now))
 	}
 	refuse := until > 0 && until-now > maxQueueWait.Milliseconds()
+	queued, refused := msg, msg
 	switch {
-	case until <= 0:
 	case refuse:
-		msg += fmt.Sprintf("; the hold ends in %s, beyond the queue's 24 hours, so the launch is refused: tell the owner rather than retry", waitText(until-now))
+		queued += fmt.Sprintf("; the hold ends in %s, beyond the queue's 24 hours, so the launch is refused: tell the owner rather than retry", waitText(until-now))
+		refused = queued
+	case until > 0:
+		queued += fmt.Sprintf("; the hold ends in %s, and the launch waits for it", waitText(until-now))
+		refused += fmt.Sprintf("; the hold ends in %s, and this launch is refused, not queued", waitText(until-now))
 	default:
-		msg += fmt.Sprintf("; the hold ends in %s, and the launch waits for it", waitText(until-now))
+		refused += "; this launch is refused, not queued"
 	}
-	block := protocol.LaunchBlock{Code: code, Message: msg, Until: max(until, 0), ResetsAt: max(resetsAt, 0)}
-	err := protocol.NewError(protocol.CodeLimitReached, "%s", msg)
+	block := protocol.LaunchBlock{Code: code, Message: queued, Until: max(until, 0), ResetsAt: max(resetsAt, 0)}
+	err := protocol.NewError(protocol.CodeLimitReached, "%s", refused)
 	if refuse {
 		err.Detail.Blocks = []protocol.LaunchBlock{block}
 	}
@@ -107,10 +112,13 @@ type guardLaunch struct {
 }
 
 // windowLevel is a window's level under the guard at now: hard past hard_pct, soft past soft_pct or, with pace on,
-// ahead of pace; expected is the points the launch is expected to take, added to its use for the hard threshold.
+// ahead of pace; expected is the points the launch is expected to take, added to its use for the hard threshold. The
+// expected points count at most hard_pct − soft_pct, so a launch's own cost makes a window hard only from soft: a
+// rate measured from little spend cannot hold every launch at 0% used.
 func windowLevel(g store.BudgetGuard, w store.ProviderWindow, expected float64, now int64) (level, why string, until int64) {
 	until = deref(w.ResetsAt)
 	used := w.UsedPct
+	expected = min(max(expected, 0), float64(max(g.HardPct-g.SoftPct, 0)))
 	switch {
 	case used+expected > float64(g.HardPct):
 		if expected > 0 {
@@ -234,10 +242,11 @@ func (e *guardEstimates) remember(source string) {
 	e.notified[source] = true
 }
 
-func (e *guardEstimates) get(cache map[string]estimate, key string, now int64) (estimate, bool) {
+// get reads a measurement; cache names one of e's maps, which it reads under the mutex, as put writes it.
+func (e *guardEstimates) get(cache *map[string]estimate, key string, now int64) (estimate, bool) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	v, ok := cache[key]
+	v, ok := (*cache)[key]
 	return v, ok && now-v.at < estimateTTL.Milliseconds()
 }
 
@@ -258,7 +267,7 @@ func (m *Module) expectedPoints(ctx context.Context, q *store.Queries, p store.P
 		return 0, nil
 	}
 	from := now - estimateRange.Milliseconds()
-	median, ok := m.estimates.get(m.estimates.medians, p.ID, now)
+	median, ok := m.estimates.get(&m.estimates.medians, p.ID, now)
 	if !ok {
 		cost, found, err := metrics.MedianAttemptCostUSD(ctx, q, p.ID, from, now)
 		if err != nil {
@@ -274,7 +283,7 @@ func (m *Module) expectedPoints(ctx context.Context, q *store.Queries, p store.P
 		return 0, nil
 	}
 	key := strings.Join([]string{*w.SubscriptionID, w.Provider, w.WindowName}, "\x00")
-	rate, ok := m.estimates.get(m.estimates.rates, key, now)
+	rate, ok := m.estimates.get(&m.estimates.rates, key, now)
 	if !ok {
 		v, err := metrics.PointsPerUSD(ctx, q, *w.SubscriptionID, w.Provider, w.WindowName, from, now)
 		if err != nil {
@@ -340,8 +349,28 @@ func guardTTL(blocks []protocol.LaunchBlock, ttl time.Duration, now int64) time.
 	return ttl
 }
 
-// guardQueued answers a repeated launch ID that the budget guard queued: its entry, when the actor and the launch,
-// without its queue and TTL, are the same; else launch_id_conflict. found is false when the ID queued nothing.
+// extendGuardHold moves a queued entry's expiry to the end of the latest budget guard hold among its blocks and a
+// minute, when that is later, within the queue's 24 hours from when the entry was queued: a recheck that finds a later
+// end keeps the launch queued until the hold ends (coordinators.md, "Budget guard").
+func extendGuardHold(ctx context.Context, q *store.Queries, entry store.QueuedLaunch, blocks []protocol.LaunchBlock) error {
+	want := entry.ExpiresAt
+	for _, b := range blocks {
+		if (b.Code == protocol.BlockSubscriptionPace || b.Code == protocol.BlockDailySpendCap) && b.Until > 0 {
+			want = max(want, b.Until+time.Minute.Milliseconds())
+		}
+	}
+	want = min(want, entry.CreatedAt+maxQueueWait.Milliseconds())
+	if want <= entry.ExpiresAt {
+		return nil
+	}
+	_, err := q.ExtendQueuedLaunch(ctx, entry.ID, want)
+	return err
+}
+
+// guardQueued answers a repeated launch ID of an entry the budget guard queued on its own (queueRequest.Guard): its
+// entry, when the actor and the launch, without its queue and TTL, are the same; else launch_id_conflict. found is
+// false when the ID names no such entry, so with the guard off, which queues nothing on its own, a launch goes on as
+// it would without the guard.
 func (m *Module) guardQueued(ctx context.Context, c caller, in protocol.LabLaunch) (protocol.LabLaunchReply, bool, error) {
 	entry, err := m.st.GetQueuedLaunchByLaunchID(ctx, in.LaunchID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -351,22 +380,35 @@ func (m *Module) guardQueued(ctx context.Context, c caller, in protocol.LabLaunc
 		return protocol.LabLaunchReply{}, true, err
 	}
 	var stored queueRequest
-	var first protocol.LabLaunch
 	if err := json.Unmarshal(entry.Request, &stored); err != nil {
 		return protocol.LabLaunchReply{}, true, err
 	}
-	if err := json.Unmarshal(stored.Input, &first); err != nil {
-		return protocol.LabLaunchReply{}, true, err
+	if !stored.Guard {
+		return protocol.LabLaunchReply{}, false, nil
 	}
-	first.Queue, first.TTL = false, ""
 	again, _ := json.Marshal(in)
-	was, _ := json.Marshal(first)
 	by := c.actor(m.owner)
-	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameQueueInput(was, again) {
+	if entry.RequestedByKind != by.Kind || entry.RequestedByID != by.ID || !sameRetry(stored, again) {
 		return protocol.LabLaunchReply{}, true, protocol.NewError(protocol.CodeLaunchIDConflict, "launch_id was used for a different request or actor")
 	}
 	reply, err := m.queuedReply(ctx, entry)
 	return reply, true, err
+}
+
+// sameRetry says whether input repeats the launch a queue request stored. A launch the budget guard queued on its own
+// repeats it whatever its queue and TTL say, since the guard chose both (coordinators.md, "Budget guard").
+func sameRetry(stored queueRequest, input json.RawMessage) bool {
+	if !stored.Guard {
+		return sameQueueInput(stored.Input, input)
+	}
+	var was, again protocol.LabLaunch
+	if json.Unmarshal(stored.Input, &was) != nil || json.Unmarshal(input, &again) != nil {
+		return false
+	}
+	was.Queue, was.TTL, again.Queue, again.TTL = false, "", false, ""
+	left, _ := json.Marshal(was)
+	right, _ := json.Marshal(again)
+	return sameQueueInput(left, right)
 }
 
 // guardNoticeEvery is how often the supervisor looks for windows that crossed a guard's threshold.
@@ -511,6 +553,11 @@ func (m *Module) getGuardAlerts(w http.ResponseWriter, r *http.Request, _ consol
 	slices.SortFunc(out, func(a, b GuardAlertView) int {
 		return strings.Compare(a.Machine+"\x00"+a.Provider+"\x00"+a.Window, b.Machine+"\x00"+b.Provider+"\x00"+b.Window)
 	})
-	protocol.WriteJSON(w, http.StatusOK, map[string]any{"alerts": out})
+	// pace_guard: some live project's guard is on, so a page reloads these alerts when a window changes.
+	guard := slices.ContainsFunc(projects, func(p store.Project) bool {
+		g := p.EconomySettings().BudgetGuard
+		return p.ArchivedAt == nil && g.Enabled
+	})
+	protocol.WriteJSON(w, http.StatusOK, map[string]any{"alerts": out, "pace_guard": guard})
 	return nil
 }
