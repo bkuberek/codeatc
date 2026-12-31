@@ -17,6 +17,10 @@ type RelaunchRequest struct {
 	// Resume passes the provider's resume flag with the session ID of the lane's last generation, so the new process
 	// continues that conversation (start reason resume). Without it the lane starts afresh (start reason relaunch).
 	Resume bool
+	// ResumeAttempted lets a resume continue, when the last generation bound no provider session ID, the conversation
+	// its launch tried to resume (its launch item's resume_provider_session_id): a resumed generation whose launch
+	// expired or failed bound none. Only the console's own restart of a coordinator sets it (coordinators.md, Restart).
+	ResumeAttempted bool
 	// Prompt replaces the opening prompt. Nil sends none for a resume, whose conversation holds its task already, and
 	// repeats the one of the lane's last launch otherwise (terminal.md, "Resuming a conversation").
 	Prompt *string
@@ -48,6 +52,9 @@ type RelaunchRequest struct {
 	// the owner's browser routes only. The console's own restarts of a coordinator, approvals and schedules check
 	// nothing.
 	Safety Safety
+	// Guard, when not nil, runs first in the transaction that stores the relaunch, after the events lock (data-model.md): a
+	// caller reads again there what it decided the relaunch on, and refuses it with an error when that changed.
+	Guard func(context.Context, *store.Queries) error
 }
 
 // PreparedRelaunch is a relaunch the console has worked out and not stored yet: the lane as it was read, and the
@@ -189,13 +196,17 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 	}
 	reason := store.StartRelaunch
 	if req.Resume {
-		if deref(s.ProviderSessionID) == "" {
+		conversation := deref(s.ProviderSessionID)
+		if conversation == "" && req.ResumeAttempted {
+			conversation = last.ResumeProviderSessionID
+		}
+		if conversation == "" {
 			return out, protocol.Invalid("the last generation has no provider session ID to resume")
 		}
-		if err := m.CheckConversation(ctx, s.Provider, *s.ProviderSessionID); err != nil {
+		if err := m.CheckConversation(ctx, s.Provider, conversation); err != nil {
 			return out, err
 		}
-		next.ResumeProviderSessionID, reason = *s.ProviderSessionID, store.StartResume
+		next.ResumeProviderSessionID, reason = conversation, store.StartResume
 	}
 	machine, project, err := m.resolve(ctx, next)
 	if err != nil {
@@ -225,6 +236,11 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		Override: stored.Override, Overridden: stored.Overridden,
 	}
 	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
+		if req.Guard != nil {
+			if err := req.Guard(ctx, q); err != nil {
+				return err
+			}
+		}
 		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec}
 		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
 			return err
