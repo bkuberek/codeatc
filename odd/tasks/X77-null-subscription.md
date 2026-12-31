@@ -36,3 +36,18 @@ The change:
 ## Not done
 
 - `session_usage` rows from transcripts are all unattributed too (the same 7-day sample: every Claude and Codex transcript row). Discovery's `usage.session` payload carries no provider, so `TagUsage` cannot pick a key for it. This is a separate fix, reported to the coordinator.
+
+## Review fixes
+
+A Claude review asked for one fix and four smaller changes.
+
+- **Held readings survive a stop.** A held reading lived only in memory, and `Collector.Run`'s graceful stop flushed open minutes but not held windows. A restart within the hold dropped them, while session discovery had already moved its offsets past them; before X77 they were journaled, unattributed. On stop, `Run` now journals every held reading with the flush context (`releaseHeld`), tagged with whatever detection knows, and holds nothing after it. metrics.md and data-model.md say so.
+- **The Codex keep after a sign-in.** metrics.md now states the keep's cost: when the login changes outside CodeATC and the reads then fail, rollout readings of the new login carry the old key for up to 10 minutes. After a provider sign-in through CodeATC (`WakeSubscriptions`), the next failed read keeps nothing and reports an empty key. The wake flag is taken before the read, so a wake during a read stands for the next pass.
+- **Bounds in the spec.** The fallback fires on the first detection tick after the 5 minutes (up to about 6 minutes, plus the Codex read's timeout); past 256 held readings a newer one is journaled at once, ahead of the held ones; a release whose journal write fails is logged and dropped, not retried. Retrying would keep a reading in memory past the wait with nothing to bound it.
+
+Tests added:
+
+- `TestAStopJournalsTheHeldWindows` (`internal/daemon/usage`): `Run` with a held reading and an ended context journals it, and holds nothing after.
+- `TestAFailedCodexReadAfterASignInClearsTheDetection`: after `WakeSubscriptions`, a failed read reports an empty key and rollout windows carry none.
+- `TestACodexAnswerWithNoAccountClearsTheDetectionAtOnce`: the poll path, with a key detected, then an answer with no `accountId` inside the keep, reports an empty key on that pass.
+- `TestHostEmitHoldsAWindowAndTagsItsRelease` (`internal/daemon`): a fake `Metrics` with `HoldUsage` and `TagUsage` behind a real `atcd`; the host holds before tagging, journals nothing for the held reading, and tags its release. Checked to fail with the hold dropped and with tagging moved before the hold; the stop and sign-in tests fail without their fixes.

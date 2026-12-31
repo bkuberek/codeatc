@@ -638,7 +638,7 @@ func mergeDetail(into, from map[string]any) {
 
 // Run runs the collector beside the rest of atcd until the context ends: it closes minutes, reads the
 // subscription windows, forwards, runs the backfill, and checks the Claude settings for content logging. A graceful
-// stop flushes every open minute to the journal first.
+// stop flushes every open minute, and every window reading still waiting for detection, to the journal first.
 func (c *Collector) Run(ctx context.Context, host daemon.Host, sessions daemon.SessionSource) error {
 	c.Attach(host, sessions)
 	var wg sync.WaitGroup
@@ -669,6 +669,7 @@ loop:
 	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
 	defer cancel()
 	c.Flush(flushCtx)
+	c.releaseHeld(flushCtx)
 	wg.Wait()
 	return nil
 }

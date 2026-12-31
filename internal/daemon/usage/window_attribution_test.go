@@ -140,3 +140,64 @@ func TestHeldWindowsGoOutAfterTheWait(t *testing.T) {
 		t.Fatal("a window after the wait was held")
 	}
 }
+
+// X77 review: a held reading lives only in memory, and its source already counts it journaled, so a graceful stop
+// journals it, unattributed when no detection came, and holds nothing after it.
+func TestAStopJournalsTheHeldWindows(t *testing.T) {
+	r := newRig(t)
+	if !r.c.HoldUsage(rolloutWindow(t, r.clock.Now())) {
+		t.Fatal("not held")
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := r.c.Run(ctx, r.host, r.sessions); err != nil {
+		t.Fatal(err)
+	}
+	got := r.host.ofType(protocol.EventUsageWindow)
+	if len(got) != 1 {
+		t.Fatalf("journaled %d held windows on stop, want 1", len(got))
+	}
+	if r.c.HoldUsage(rolloutWindow(t, r.clock.Now())) {
+		t.Fatal("a window after the stop was held")
+	}
+}
+
+// X77 review: after a sign-in through CodeATC the account may have changed, so a failed Codex read clears detection
+// instead of keeping the old key.
+func TestAFailedCodexReadAfterASignInClearsTheDetection(t *testing.T) {
+	e := newEmailRig(t)
+	e.codex.set(codexAnswers{RateLimits: json.RawMessage(rateLimitsBeta)}, nil)
+	e.poll()
+	if e.c.subscription(protocol.ProviderCodex).SubscriptionKey == "" {
+		t.Fatal("no Codex detection")
+	}
+	e.c.WakeSubscriptions()
+	e.codex.set(codexAnswers{}, errors.New("the app-server did not answer"))
+	e.clock.Advance(time.Minute)
+	e.poll()
+	got := e.reports(t, protocol.ProviderCodex)
+	if len(got) != 2 || got[1].SubscriptionKey != "" {
+		t.Fatalf("a failed read after a sign-in reported %+v, want an empty key", got)
+	}
+	if key := windowKey(t, e.c.TagUsage(rolloutWindow(t, e.clock.Now()))); key != "" {
+		t.Fatalf("after a failed read following a sign-in the window key = %q, want none", key)
+	}
+}
+
+// X77 review: the keep is for a read that failed; an answer naming no account (a sign-out) clears detection on that
+// very pass.
+func TestACodexAnswerWithNoAccountClearsTheDetectionAtOnce(t *testing.T) {
+	e := newEmailRig(t)
+	e.codex.set(codexAnswers{RateLimits: json.RawMessage(rateLimitsBeta)}, nil)
+	e.poll()
+	if e.c.subscription(protocol.ProviderCodex).SubscriptionKey == "" {
+		t.Fatal("no Codex detection")
+	}
+	e.codex.set(codexAnswers{RateLimits: json.RawMessage(`{"rateLimits":{"planType":"pro"}}`)}, nil)
+	e.clock.Advance(time.Minute)
+	e.poll()
+	got := e.reports(t, protocol.ProviderCodex)
+	if len(got) != 2 || got[1].SubscriptionKey != "" {
+		t.Fatalf("an answer with no account reported %+v, want an empty key on that pass", got)
+	}
+}

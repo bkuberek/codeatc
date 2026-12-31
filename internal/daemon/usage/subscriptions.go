@@ -38,6 +38,8 @@ type subscriptionDetector struct {
 	started       time.Time          // when the collector was made: windows are held at most detectionWait after it
 	held          []daemon.EventSpec // usage.window events waiting for their provider's first detection
 	codexAnswered time.Time          // the last Codex read that answered; zero when none has
+	codexWoken    bool               // a provider sign-in woke detection and no Codex read has run since
+	stopping      bool               // Run is stopping: windows are journaled at once, and the held ones go out
 
 	// Test hooks: nil runs the real CLI.
 	claudeStatus func(ctx context.Context, env []string) ([]byte, error)
@@ -104,15 +106,23 @@ func (c *Collector) HoldUsage(event daemon.EventSpec) bool {
 	d := c.subscriptions
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if len(d.held) >= maxHeldWindows || !d.pending(w.Provider, c.now()) {
+	if d.stopping || len(d.held) >= maxHeldWindows || !d.pending(w.Provider, c.now()) {
 		return false
 	}
 	d.held = append(d.held, event)
 	return true
 }
 
-// releaseWindows journals the held readings whose provider no longer waits, in the order they came.
-func (c *Collector) releaseWindows(ctx context.Context) {
+// releaseWindows journals the held readings whose provider no longer waits, in the order they came. A reading whose
+// Emit fails is logged and dropped, not held again: it would otherwise wait past detectionWait.
+func (c *Collector) releaseWindows(ctx context.Context) { c.release(ctx, false) }
+
+// releaseHeld journals every held reading, waiting or not, with whatever detection knows (none when no pass has
+// run), and holds no reading after it. Run calls it on a graceful stop: a held reading lives only in memory, and its
+// source (session discovery's offsets, for one) already counts it journaled.
+func (c *Collector) releaseHeld(ctx context.Context) { c.release(ctx, true) }
+
+func (c *Collector) release(ctx context.Context, stop bool) {
 	h := c.host.Load()
 	if h == nil {
 		return
@@ -120,10 +130,13 @@ func (c *Collector) releaseWindows(ctx context.Context) {
 	d := c.subscriptions
 	now := c.now()
 	d.mu.Lock()
+	if stop {
+		d.stopping = true
+	}
 	var ready, wait []daemon.EventSpec
 	for _, event := range d.held {
 		w, _ := usageWindow(event)
-		if d.pending(w.Provider, now) {
+		if !stop && d.pending(w.Provider, now) {
 			wait = append(wait, event)
 		} else {
 			ready = append(ready, event)
@@ -193,11 +206,13 @@ func (c *Collector) Apply(_ context.Context, d protocol.DesiredState) error {
 }
 
 // WakeSubscriptions runs subscription detection now, after a provider sign-in changed an account (terminal.md,
-// "Provider sign-in"), and has it ask the Claude CLI who is signed in again whatever the age of the last answer. A
-// wake already pending stands for this one.
+// "Provider sign-in"), and has it ask the Claude CLI who is signed in again whatever the age of the last answer. The
+// next Codex read that fails clears Codex detection instead of keeping it, since the account may have changed. A wake
+// already pending stands for this one.
 func (c *Collector) WakeSubscriptions() {
 	c.subscriptions.mu.Lock()
 	c.subscriptions.refresh = true
+	c.subscriptions.codexWoken = true
 	c.subscriptions.mu.Unlock()
 	select {
 	case c.subscriptions.wake <- struct{}{}:
@@ -340,6 +355,11 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 	skipCodex := false
 	command, _ := toolpath.Look(daemon.ToolDirs(c.opts.Home), "codex")
 	if session := c.subscriptions.codexSession; session != nil || command != "" {
+		// A wake that comes during the read stands for the next pass.
+		c.subscriptions.mu.Lock()
+		woken := c.subscriptions.codexWoken
+		c.subscriptions.codexWoken = false
+		c.subscriptions.mu.Unlock()
 		probeCtx, cancel := context.WithTimeout(ctx, codexProbeTimeout)
 		var answers codexAnswers
 		var err error
@@ -349,9 +369,10 @@ func (c *Collector) pollSubscriptions(ctx context.Context) {
 			answers, err = callSubscriptionAppServer(probeCtx, command, env)
 		}
 		cancel()
-		if err != nil && c.keepCodex() {
+		if err != nil && !woken && c.keepCodex() {
 			// A read that failed (a timeout, or an app-server that did not answer) says nothing about who is signed
-			// in: the last answer's detection stands, so this pass reports nothing for Codex.
+			// in: the last answer's detection stands, so this pass reports nothing for Codex. Not after a sign-in
+			// through CodeATC, which may have changed the account: then the pass reports no key.
 			c.log().Debug("the Codex subscription read failed; the last detection stands")
 			skipCodex = true
 		}
