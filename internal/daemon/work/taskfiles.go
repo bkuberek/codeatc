@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io/fs"
+	"strconv"
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/daemon/work/files"
@@ -68,12 +69,12 @@ func (r *filesReader) read() ([]record, error) {
 	}
 	entries, refused, err := r.files.Glob(r.ref)
 	switch {
-	case errors.Is(err, files.ErrTooManyFiles):
+	case errors.Is(err, files.ErrTooManyFiles), errors.Is(err, files.ErrTooManyBytes):
 		return nil, readErr(protocol.WorkErrTooManyFiles, err.Error())
 	case err != nil:
 		return nil, readErr(protocol.WorkErrParseFailed, err.Error())
 	case len(entries) == 0 && len(refused) > 0:
-		return nil, readErr(protocol.WorkErrFileRefused, refused[0].Rel+" is refused: "+refused[0].Why)
+		return nil, readErr(protocol.WorkErrFileRefused, shownPath(refused[0].Rel)+" is refused: "+refused[0].Why)
 	case len(entries) == 0:
 		return nil, readErr(protocol.WorkErrNothingMatched, "no file matches "+r.ref+" in the checkout")
 	}
@@ -87,6 +88,9 @@ func (r *filesReader) read() ([]record, error) {
 		}
 		data, err := r.files.Read(e)
 		if err != nil {
+			if errors.Is(err, files.ErrTooManyBytes) {
+				return nil, readErr(protocol.WorkErrTooManyFiles, err.Error())
+			}
 			return nil, readErr(protocol.WorkErrParseFailed, e.Rel+": "+err.Error())
 		}
 		rec := parseRecord(e.Rel, data, r.states)
@@ -100,6 +104,14 @@ func (r *filesReader) read() ([]record, error) {
 		}
 	}
 	return out, nil
+}
+
+// shownPath is a path as an error message shows it: quoted, with its escapes, when the wire would refuse it as a path.
+func shownPath(rel string) string {
+	if protocol.ValidBrowsePath(rel) != nil {
+		return strconv.Quote(rel)
+	}
+	return rel
 }
 
 // Snapshot reads every record, without bodies, and computes ready from what each depends on.

@@ -330,7 +330,9 @@ func (s *server) readerLocked() (Reader, error) {
 	return r, nil
 }
 
-// read reads the tracker once and sends what changed. It says whether the read is settled: a snapshot or an error.
+// read reads the tracker once and sends what changed. It says whether the read is settled: a snapshot or an error. An
+// item that does not validate is left out and counted in dropped; a snapshot that still does not validate is a
+// parse_failed error, so the relay never stays silent.
 func (s *server) read(ctx context.Context) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -349,16 +351,16 @@ func (s *server) read(ctx context.Context) bool {
 		if code == protocol.WorkErrCheckoutMissing || code == protocol.WorkErrBdMissing {
 			s.reader = nil
 		}
-		key := code + "\x00" + message
-		if key != s.lastErr {
-			s.lastErr = key
-			s.sent = false // a good read after the error is sent again, so the console sees it cleared
-			s.send(ctx, protocol.NewErrorFrame("", code, message))
-		}
+		s.fail(ctx, code, message)
+		return true
+	}
+	invalid := snap.dropInvalid()
+	frame := snap.frame(s.now().UnixMilli())
+	if err := frame.Validate(); err != nil {
+		s.fail(ctx, protocol.WorkErrParseFailed, "the read does not make a valid snapshot: "+err.Error())
 		return true
 	}
 	s.lastErr = ""
-	frame := snap.frame(s.now().UnixMilli())
 	hashed, _ := json.Marshal(struct {
 		Items   []protocol.WorkItem
 		Dropped int
@@ -368,10 +370,24 @@ func (s *server) read(ctx context.Context) bool {
 	if s.sent && sum == s.lastHash {
 		return true
 	}
+	if invalid != nil {
+		slog.Default().Warn("a work item does not validate and is left out", "error", invalid)
+	}
 	if s.send(ctx, frame) {
 		s.lastHash, s.sent = sum, true
 	}
 	return true
+}
+
+// fail sends a failed read's error frame when it differs from the last one sent. The caller holds mu.
+func (s *server) fail(ctx context.Context, code, message string) {
+	key := code + "\x00" + message
+	if key == s.lastErr {
+		return
+	}
+	s.lastErr = key
+	s.sent = false // a good read after the error is sent again, so the console sees it cleared
+	s.send(ctx, protocol.NewErrorFrame("", code, message))
 }
 
 // item answers one item request.
@@ -388,6 +404,10 @@ func (s *server) item(ctx context.Context, req protocol.ItemRequest) {
 	if err != nil {
 		code, message := codeOf(err)
 		s.send(ctx, protocol.NewErrorFrame(req.ReqID, code, message))
+		return
+	}
+	if err := item.Validate(); err != nil {
+		s.send(ctx, protocol.NewErrorFrame(req.ReqID, protocol.WorkErrParseFailed, "the item does not validate: "+err.Error()))
 		return
 	}
 	s.send(ctx, protocol.NewItemResult(req.ReqID, item))
