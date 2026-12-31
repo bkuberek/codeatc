@@ -218,7 +218,7 @@ func (m *Module) directory(ctx context.Context) (protocol.Directory, error) {
 	}
 	for i := range d.Sessions {
 		if u, ok := use[d.Sessions[i].LaneID]; ok {
-			d.Sessions[i].ContextPct = u.Pct
+			d.Sessions[i].ContextPct, d.Sessions[i].ContextUsedTokens = u.Pct, u.UsedTokens
 		}
 	}
 	return d, nil

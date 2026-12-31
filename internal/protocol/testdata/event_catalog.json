@@ -25,6 +25,7 @@
   {"type": "session.stop_requested", "lane": true, "data": {"mode": "graceful", "observed_confirmed": false}},
   {"type": "session.role_changed", "lane": true, "data": {"from": "driven", "to": "coordinator", "project_id": "01JF1PR0JECT00000000000000"}},
   {"type": "session.command_sent", "lane": true, "data": {"command": "/compact", "generation": 2, "instructions_bytes": 38}},
+  {"type": "session.compaction_queued", "lane": true, "data": {"command": "/compact", "generation": 2, "instructions_bytes": 263, "context_used_tokens": 162000, "threshold_tokens": 150000, "trigger_lane_id": "01JFALANE00000000000000002", "trigger_reason": "done"}},
   {"type": "session.command_queued", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2, "instructions_bytes": 38, "expires_at": 1765691805000, "replaced_command_id": "01JFACMD000000000000000001"}},
   {"type": "session.command_replaced", "lane": true, "data": {"command_id": "01JFACMD000000000000000001", "command": "/clear", "replaced_by": "01JFACMD000000000000000000"}},
   {"type": "session.command_failed", "lane": true, "data": {"command_id": "01JFACMD000000000000000000", "command": "/compact", "generation": 2}},

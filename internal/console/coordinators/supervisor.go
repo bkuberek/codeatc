@@ -64,6 +64,7 @@ func (m *Module) superviseAll(ctx context.Context) {
 	defer m.sweeps.Add(1)
 	m.superviseIdleWorkers(ctx)
 	m.runLaunchQueue(ctx)
+	m.queueCompactions(ctx)
 	m.typeSelfCommands(ctx)
 	m.loadCommands(ctx)
 	if _, err := m.st.ExpireApprovals(ctx); err != nil && ctx.Err() == nil {

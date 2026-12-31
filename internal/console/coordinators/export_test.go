@@ -124,3 +124,6 @@ func ForgetGuardNotices(m *Module) {
 func ExpectedPoints(ctx context.Context, m *Module, p store.Project, w store.ProviderWindow) (float64, error) {
 	return m.expectedPoints(ctx, m.st.Queries, p, w, m.nowMs())
 }
+
+// QueueCompactions runs one tick of the compaction of coordinators between tasks.
+func QueueCompactions(ctx context.Context, m *Module) { m.queueCompactions(ctx) }

@@ -79,6 +79,9 @@ type briefData struct {
 	// AutoPlacement is the auto_placement setting: the work cycle launches with machine auto (coordinators.md,
 	// "Automatic placement").
 	AutoPlacement bool
+	// ReuseBelowTokens and CompactAboveTokens are the project's reuse_below_tokens and coordinator_compact_above_tokens
+	// (coordinators.md, "Rules in the coordinator brief"); 0 is off.
+	ReuseBelowTokens, CompactAboveTokens int64
 	// Roles are the project's roles, for the coordinator's Roles section, and Reviewer the reviewer role's address,
 	// empty without one (roles.md, "The brief"). Role is the role a role brief is for.
 	Roles    []briefRoleEntry
@@ -365,7 +368,8 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		BudgetGuard: guard.Enabled, SoftPct: guard.SoftPct, HardPct: guard.HardPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
 		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, AutoPlacement: settings.AutoPlacement, Tiers: briefTiersOf(p, roles), Escalation: briefEscalationOf(p),
-		ReviewSizing: p.EconomySettings().ReviewSizing,
+		ReviewSizing:     p.EconomySettings().ReviewSizing,
+		ReuseBelowTokens: p.EconomySettings().ReuseBelowTokens, CompactAboveTokens: p.EconomySettings().CoordinatorCompactAboveTokens,
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{
