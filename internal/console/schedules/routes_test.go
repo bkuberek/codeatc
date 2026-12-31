@@ -337,7 +337,7 @@ func TestPatchChecksNoChangeOnTheLockedRow(t *testing.T) {
 	r.sched.beforePatchTx = func() {
 		// Another owner request commits first: the schedule now runs at 09:30.
 		next := time.UnixMilli(*r.schedule(r.byName("nine")).NextRunAt).Add(30 * time.Minute).UnixMilli()
-		if _, err := r.st.UpdateSchedule(t.Context(), r.byName("nine"), store.ScheduleUpdate{Timing: true, Cron: "30 9 * * *", SetNext: true, Next: &next},
+		if _, err := r.st.UpdateSchedule(t.Context(), r.byName("nine"), store.ScheduleUpdate{Timing: true, Cron: "30 9 * * *", Next: func(store.Schedule, *time.Location) (*int64, error) { return &next, nil }},
 			map[string]any{"cron": "30 9 * * *"}, store.OwnerActor(ownerLogin)); err != nil {
 			t.Error(err)
 		}

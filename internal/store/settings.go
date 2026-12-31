@@ -417,20 +417,12 @@ func (q *Queries) storedSettings(ctx context.Context, keys []string) (map[string
 // a transaction that took the events lock after it. Every settings write holds the events lock, so inside a
 // transaction the row cannot change under the caller. A console with no stored row has the memory copy's zone.
 func (q *Queries) TimeZoneNow(ctx context.Context) (string, error) {
-	var raw json.RawMessage
-	err := q.db.QueryRow(ctx, "SELECT value FROM console_settings WHERE key = $1", SettingTimeZone).Scan(&raw)
-	if errors.Is(mapErr(err), ErrNotFound) {
+	zone, err := q.storedTimeZone(ctx)
+	if errors.Is(err, ErrNoTimeZone) {
 		s, err := q.GetSettings(ctx)
 		return s.TimeZone, err
 	}
-	if err != nil {
-		return "", fmt.Errorf("store: read time zone: %w", mapErr(err))
-	}
-	var zone string
-	if err := json.Unmarshal(raw, &zone); err != nil {
-		return "", fmt.Errorf("store: the stored time zone: %w", err)
-	}
-	return zone, nil
+	return zone, err
 }
 
 // CheckTimeZone checks a zone for time_zone: time.LoadLocation loads it from the embedded zone data and it is not ""
