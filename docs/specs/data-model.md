@@ -520,9 +520,11 @@ CREATE TABLE provider_windows (
   PRIMARY KEY (provider, window_name, observed_at, machine_id)
 );
 CREATE INDEX provider_windows_latest ON provider_windows (provider, window_name, observed_at DESC);
+CREATE INDEX provider_windows_unattributed ON provider_windows (machine_id, provider, window_name, observed_at)
+  WHERE subscription_id IS NULL;                     -- migration 0052
 ```
 
-Counters are cumulative within a generation. `atcd` uploads a `usage.session` event for a generation at most once every 60 seconds while its counters change, and once when the generation ends; the console writes one `session_usage` row per event. The console writes at most one `provider_windows` row per minute per `(provider, window_name, machine_id, subscription_id)`, as the [metrics spec](./metrics.md) requires, and drops readings that arrive sooner. "Sooner" means within 60 seconds of a stored row of the same key, before or after it. Each machine has its own provider logins, so the current window is the newest row per `(provider, window_name, machine_id, subscription_id)`; the console shows it as stale when `observed_at` is older than 15 minutes.
+Counters are cumulative within a generation. `atcd` uploads a `usage.session` event for a generation at most once every 60 seconds while its counters change, and once when the generation ends; the console writes one `session_usage` row per event. The console writes at most one `provider_windows` row per minute per `(provider, window_name, machine_id, subscription_id)`, as the [metrics spec](./metrics.md) requires, and drops readings that arrive sooner. "Sooner" means within 60 seconds of a stored row of the same key, before or after it. Each machine has its own provider logins, so the current window is the newest row per `(provider, window_name, machine_id, subscription_id)`; the console shows it as stale when `observed_at` is older than 15 minutes. The current windows of each machine ([metrics.md](./metrics.md#subscription-detection-and-assignment)) never rank the history, which keeps 400 days: the console lists the groups of readings that apply, each account a machine is on and each machine on no account of a provider, then for each group seeks its window names one at a time and the newest reading of each, through `provider_windows_subscription` for an account and `provider_windows_unattributed` for a machine. Of readings of a group observed at the same instant, the one of the lowest machine ID counts.
 
 Per-minute rollups feed the console's charts. `atcd` aggregates the CLIs' telemetry into one `usage.minute` event per session, model and minute ([metrics spec](./metrics.md#rollups)), and the console adds each event to its row without storing the event in `events`.
 
@@ -936,7 +938,7 @@ The console opens the file with `journal_mode=WAL`, `busy_timeout` 5 s, `foreign
 
 ### Moving between backends
 
-`atc-tower db copy --from URL --to URL` copies a database to another backend, or to another database of the same backend ([deployment.md](./deployment.md#the-other-commands)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///path` for a file.
+`atc-tower db copy --from SOURCE --to DEST` copies a database to another backend, or to another database of the same backend ([deployment.md](./deployment.md#the-other-commands)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///path` for a file, and comes from the console's secrets file, an environment variable or standard input, so that no password is on the command line: a URL with one there is refused.
 
 1. It migrates the destination, and refuses unless the source holds exactly the migrations this binary has: an older source is migrated first by starting the console on it.
 2. It refuses a destination with any row in a table other than `schema_migrations`.
@@ -1147,6 +1149,8 @@ Migration `0037_idle_stop_evidence.sql` adds nullable `sessions.idle_stop_invali
 Migration `0050_dialog_notice.sql` adds `sessions.dialog_noticed_generation` (integer, null until set), on SQLite and Postgres, rewriting no row. The console sets it to the session's generation when it tells the owner and the coordinator about a dialog the worker waits on before its first prompt, from `session.dialog_waiting` or from discovery's `awaiting_dialog`, in one conditional update, and tells only when that update changes the row: once per generation ([terminal.md](./terminal.md#first-run-dialogs)).
 
 Migration `0051_done_archive.sql` adds `projects.done_keep_days` (integer, default 7, range 0–3650) and `projects.done_max_items` (integer, default 20, range 0–1000), on SQLite and Postgres, rewriting no row ([work.md](./work.md#the-work-page), Archived done items).
+
+Migration `0052_provider_windows_unattributed.sql` adds the partial index `provider_windows_unattributed` on `provider_windows (machine_id, provider, window_name, observed_at) WHERE subscription_id IS NULL`, on SQLite and Postgres, rewriting no row. The current windows of a machine on no account seek its unattributed readings through it instead of ranking every reading.
 
 Migration `0038_idle_stop_retention.sql` adds `sessions.stop_keep_worktree` (boolean, default false). Automatic idle-stop requests set it; cancellation or relaunch clears it. The daemon persists `keep_worktree` on its ledger entry before stopping and exempts that entry from automatic cleanup, including after restarts. Explicit removals remain available. `session.worktree_kept` accepts reason `retained` for this policy.
 
