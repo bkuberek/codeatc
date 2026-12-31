@@ -136,11 +136,18 @@ func (m *Module) pendingRemovals(ctx context.Context, machineID string) ([]proto
 	m.mu.Unlock()
 	var items []protocol.WorktreeRemoval
 	for _, req := range asked {
-		answered, err := m.answered(ctx, req)
+		drop, err := m.answered(ctx, req)
 		if err != nil {
 			return nil, err
 		}
-		if answered {
+		if !drop {
+			// A lane relaunched since the request (or gone) drops it: the relaunch reuses the worktree, which a
+			// removal must never reach while it runs (terminal.md, "Worktrees").
+			if drop, err = m.relaunchedSince(ctx, req); err != nil {
+				return nil, err
+			}
+		}
+		if drop {
 			m.mu.Lock()
 			if m.removals[req.laneID] == req {
 				delete(m.removals, req.laneID)
@@ -154,6 +161,19 @@ func (m *Module) pendingRemovals(ctx context.Context, machineID string) ([]proto
 	}
 	slices.SortFunc(items, func(a, b protocol.WorktreeRemoval) int { return int(a.RequestedAt - b.RequestedAt) })
 	return items, nil
+}
+
+// relaunchedSince says whether the lane of a removal request has moved on from the ended generation the owner asked
+// about: it is no longer ended, or is at a later generation, or the console no longer knows it.
+func (m *Module) relaunchedSince(ctx context.Context, req *removalRequest) (bool, error) {
+	s, err := m.routes.Store().GetSession(ctx, req.laneID)
+	if errors.Is(err, store.ErrNotFound) {
+		return true, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return s.State != store.StateEnded || s.Generation != req.generation, nil
 }
 
 func (m *Module) answered(ctx context.Context, req *removalRequest) (bool, error) {

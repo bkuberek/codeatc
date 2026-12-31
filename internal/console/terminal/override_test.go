@@ -6,7 +6,6 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -151,10 +150,7 @@ func TestAnUnreachableMachineRefusesEvenTheOwnersOverride(t *testing.T) {
 	m := e.join("beta", newHome(t))
 	m.project("demo")
 	owner := e.owner()
-	time.Sleep(10 * time.Millisecond)
-	if _, err := e.st.MarkUnreachable(e.ctx(), time.Millisecond); err != nil {
-		t.Fatal(err)
-	}
+	markUnreachable(t, e)
 	for _, override := range []bool{false, true} {
 		r := owner.post(terminal.PathLaunches, map[string]any{"machine": "beta", "project": "demo", "provider": "claude", "override": override})
 		codes, overridable, _ := blocked(t, r)

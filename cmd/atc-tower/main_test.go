@@ -3,11 +3,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -243,6 +247,37 @@ func TestServeExitsOneOnASchemaNewerThanTheBinary(t *testing.T) {
 // stops with status 0 when it is asked to.
 func TestServeRunsAndStopsCleanly(t *testing.T) { runAndStop(t, storetest.DatabaseURL(t)) }
 
+// awaitServing polls addr's /healthz until it answers 200, and returns an error as soon as the run ends first (its exit
+// code comes back) or ctx ends. How long the start takes is not its business: applying the migrations alone is seconds
+// under -race on a loaded machine, so no fixed bound can tell a slow start from a stuck one.
+func awaitServing(ctx context.Context, addr string, done <-chan int) (int, error) {
+	for {
+		select {
+		case code := <-done:
+			return code, errors.New("the console exited before it answered")
+		case <-ctx.Done():
+			return 0, fmt.Errorf("the console never answered: %w", context.Cause(ctx))
+		default:
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/healthz", nil)
+		if err != nil {
+			return 0, err
+		}
+		if resp, err := http.DefaultClient.Do(req); err == nil {
+			resp.Body.Close()
+			if resp.StatusCode == http.StatusOK {
+				return 0, nil
+			}
+		}
+		select {
+		case code := <-done:
+			return code, errors.New("the console exited before it answered")
+		case <-ctx.Done():
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+}
+
 // runAndStop starts a console on dbURL from the environment alone, waits until it answers, and stops it.
 func runAndStop(t *testing.T, dbURL string) {
 	t.Helper()
@@ -260,28 +295,13 @@ func runAndStop(t *testing.T, dbURL string) {
 	go func() {
 		done <- run(ctx, []string{"serve"}, environ(map[string]string{console.EnvDatabaseURL: dbURL, console.EnvListen: addr, console.EnvDataDir: dataDir}), strings.NewReader(""), &bytes.Buffer{}, &stderr)
 	}()
-	deadline := time.Now().Add(10 * time.Second)
-	for {
-		resp, err := http.Get("http://" + addr + "/healthz")
-		if err == nil {
-			resp.Body.Close()
-			if resp.StatusCode == http.StatusOK {
-				break
-			}
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("the console never answered; stderr: %s", stderr.String())
-		}
-		time.Sleep(20 * time.Millisecond)
+	if code, err := awaitServing(t.Context(), addr, done); err != nil {
+		t.Fatalf("%v (exit %d); stderr: %s", err, code, stderr.String())
 	}
 	cancel()
-	select {
-	case code := <-done:
-		if code != 0 {
-			t.Errorf("exit %d after a requested stop; stderr: %s", code, stderr.String())
-		}
-	case <-time.After(15 * time.Second):
-		t.Fatal("the console did not stop")
+	// The stop is awaited on the exit itself: a hang is the test binary's timeout, never a guess at how long it takes.
+	if code := <-done; code != 0 {
+		t.Errorf("exit %d after a requested stop; stderr: %s", code, stderr.String())
 	}
 	if strings.Contains(stderr.String(), password) || strings.Contains(stderr.String(), ownerToken) {
 		t.Errorf("the log holds a secret: %s", stderr.String())
@@ -329,5 +349,42 @@ func TestDBCopyToSQLiteStartsAConsole(t *testing.T) {
 	defer dst.Close()
 	if p, err := dst.GetProjectBySlug(t.Context(), "moved"); err != nil || p.Name != "Moved" {
 		t.Fatalf("the copy's project = %+v, %v", p, err)
+	}
+}
+
+// A console that is slow to answer is waited for, however many polls that takes: it is the run's exit, not a clock,
+// that ends the wait (X139: applying the migrations took the old 10 s guard's time under -race on a loaded machine).
+func TestAwaitServingWaitsForASlowStart(t *testing.T) {
+	var polls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if polls.Add(1) < 50 {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+		}
+	}))
+	defer srv.Close()
+	if _, err := awaitServing(t.Context(), strings.TrimPrefix(srv.URL, "http://"), make(chan int)); err != nil {
+		t.Fatalf("awaitServing: %v", err)
+	}
+	if got := polls.Load(); got != 50 {
+		t.Errorf("answered after %d polls, want 50", got)
+	}
+}
+
+// A run that ends before it answers fails the wait at once, with its exit code.
+func TestAwaitServingFailsWhenTheRunEnds(t *testing.T) {
+	done := make(chan int, 1)
+	done <- 3
+	code, err := awaitServing(t.Context(), "127.0.0.1:1", done)
+	if err == nil || code != 3 {
+		t.Errorf("awaitServing = %d, %v; want exit 3 and an error", code, err)
+	}
+}
+
+// A cancelled context ends the wait with its cause.
+func TestAwaitServingStopsWithItsContext(t *testing.T) {
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(errors.New("enough"))
+	if _, err := awaitServing(ctx, "127.0.0.1:1", make(chan int)); err == nil || !strings.Contains(err.Error(), "enough") {
+		t.Errorf("awaitServing = %v, want the context's cause", err)
 	}
 }

@@ -119,12 +119,17 @@ func (h *Handler) startShell(name, id, cwd, shell string) string {
 	}
 	vars.setSession("ATC_MACHINE", h.host.MachineName())
 	vars.setSession("ATC_TERMINAL_ID", id)
+	command, removeEnv, err := paneCommand(h.host.Paths().Dir, vars, shell, []string{"-l"})
+	if err != nil {
+		return protocol.TerminalSpawnFailed
+	}
 	_, err = h.console.Open(h.ctx, tmux.PaneSpec{
 		Name: name, Window: "shell", Dir: cwd, Width: 200, Height: 50, CloseOnExit: true,
-		Command: paneCommand(vars, shell, []string{"-l"}),
+		Command: command,
 		Options: []tmux.Option{{Key: "@lab_terminal", Value: id}},
 	})
 	if err != nil {
+		removeEnv()
 		return protocol.TerminalSpawnFailed
 	}
 	return ""

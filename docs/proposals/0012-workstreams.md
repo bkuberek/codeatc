@@ -1,6 +1,7 @@
 # Proposal 0012: workstreams
 
 - **Status:** accepted on 2026-12-28, with the decisions below
+- **Built:** slice W1 on 2026-12-30, now in [data-model.md, "Workstreams"](../specs/data-model.md#workstreams) and [work.md, "Streams"](../specs/work.md#streams); W2 to W4 follow
 - **Date:** 2026-12-28
 - **Builds on:** coordinators ([coordinators.md](../specs/coordinators.md)), roles and the standing-session supervisor ([roles.md](../specs/roles.md#standing-and-on-demand)), trackers and the Work page ([work.md](../specs/work.md)), addressing ([messaging.md](../specs/messaging.md#addressing)), nested sessions ([session-discovery.md](../specs/session-discovery.md#nested-sessions)), the radar ([console-api.md](../specs/console-api.md#the-radar))
 - **Affects:** [data-model.md](../specs/data-model.md), [coordinators.md](../specs/coordinators.md), [roles.md](../specs/roles.md), [work.md](../specs/work.md), [messaging.md](../specs/messaging.md), [owner-requests.md](../specs/owner-requests.md), [session-discovery.md](../specs/session-discovery.md), [console-api.md](../specs/console-api.md), and requirement R13 of the [PRD](../PRD.md)

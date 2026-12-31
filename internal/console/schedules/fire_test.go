@@ -255,3 +255,49 @@ func TestFiringReadsTheZoneInsideItsTransaction(t *testing.T) {
 		t.Errorf("next = %v, want %v", deref(got.NextRunAt), want.UnixMilli())
 	}
 }
+
+// A firing in a fall-back interval advances a dense cron past the repeated interval, never to no next run (X140).
+func TestFiringAtFallBackKeepsADenseScheduleRunning(t *testing.T) {
+	for _, c := range []struct{ zone, expr, now, next string }{
+		{"America/New_York", "* */1 * * *", "2026-11-01T05:59:00Z", "2026-11-01T07:00:00Z"},
+		{"America/New_York", "*/5 1 * * *", "2026-11-01T05:55:00Z", "2026-11-02T06:00:00Z"},
+		{"Australia/Lord_Howe", "* 1 * * *", "2026-04-04T14:59:00Z", "2026-04-05T14:30:00Z"},
+		{"Australia/Lord_Howe", "45 1 * * *", "2026-04-04T14:45:00Z", "2026-04-05T15:15:00Z"},
+	} {
+		t.Run(c.zone+" "+c.expr, func(t *testing.T) {
+			r := newRig(t)
+			storetest.SetTimeZone(t, r.st, c.zone)
+			now, _ := time.Parse(time.RFC3339, c.now)
+			r.clock.Set(now.Add(-time.Minute))
+			s, _ := r.sendSchedule("dense", c.expr)
+			if s.NextRunAt == nil || *s.NextRunAt != now.UnixMilli() {
+				t.Fatalf("control: next run %v, want %s", s.NextRunAt, c.now)
+			}
+			r.clock.Set(now)
+			if runs := r.mustFire(s.ID); len(runs) != 1 || runs[0].Outcome != "done" {
+				t.Fatalf("runs = %+v", runs)
+			}
+			got := r.schedule(s.ID)
+			want, _ := time.Parse(time.RFC3339, c.next)
+			if got.Paused || got.NextRunAt == nil || *got.NextRunAt != want.UnixMilli() {
+				t.Fatalf("after the firing: paused %t, next %v; want %s", got.Paused, got.NextRunAt, c.next)
+			}
+		})
+	}
+}
+
+// A once-schedule at a wall time a half-hour fall-back repeats is stored at its first occurrence (X140).
+func TestOnceScheduleAtHalfHourFallBackTakesTheFirstOccurrence(t *testing.T) {
+	r := newRig(t)
+	storetest.SetTimeZone(t, r.st, "Australia/Lord_Howe")
+	r.clock.Set(time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC))
+	beta := r.machine("beta")
+	p := r.project("lyra", nil)
+	w := r.launched(beta, p.ID, store.RoleWorker, "w")
+	s := r.create(map[string]any{"name": "once", "at": "2026-04-05T01:45",
+		"action": map[string]any{"kind": "send", "to": w.Handle, "body": "hello"}})
+	first := time.Date(2026, 4, 4, 14, 45, 0, 0, time.UTC).UnixMilli()
+	if s.At == nil || *s.At != first || s.NextRunAt == nil || *s.NextRunAt != first {
+		t.Fatalf("once at %v next %v; want the first occurrence %d", s.At, s.NextRunAt, first)
+	}
+}

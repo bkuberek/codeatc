@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/fakeagent"
+	"github.com/bkuberek/codeatc/internal/gobuild"
 	"github.com/bkuberek/codeatc/internal/setup/setuptest"
 )
 
@@ -187,17 +188,12 @@ var (
 	hex64      = regexp.MustCompile(`[0-9a-f]{64}`)
 )
 
-func goTool() string {
-	if path, err := exec.LookPath("go"); err == nil {
-		return path
-	}
-	return filepath.Join(os.Getenv("GOROOT"), "bin", "go")
-}
-
 func build(t *testing.T, out, pkg string) {
 	t.Helper()
-	cmd := exec.Command(goTool(), "build", "-o", out, pkg)
-	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	cmd := gobuild.Command(out, pkg, "")
+	if cmd == nil {
+		t.Fatal("the go tool is not on the path")
+	}
 	if raw, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("build %s: %v\n%s", pkg, err, raw)
 	}
