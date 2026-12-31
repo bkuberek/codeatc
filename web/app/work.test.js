@@ -488,3 +488,44 @@ test('Hide done is the state filter without done: one choice, never out of step'
   assert.deepEqual(W.filterItems(items, { ...f, state: hidden }, NOW).map((x) => x.id), ['b']);
   assert.equal(W.filterCount({ ...f, state: hidden }), 1, 'Hide done is the state filter, counted once');
 });
+
+test('with streams, lanes and radar sectors go by stream in the owner’s order, and the stream filter applies', () => {
+  const streams = [{ slug: 'web', name: 'Web' }, { slug: 'billing', name: 'Billing' }, { slug: 'empty', name: 'Empty' }];
+  const items = [
+    item('a', { stream: 'billing', project_id: 'p1', project_name: 'Billing', state: 'in_progress' }),
+    item('b', { stream: 'web' }),
+    item('c', { project_id: 'p2', project_name: 'Search' }),
+    item('d', { assignee: 'alpha' }),
+  ];
+  const groups = W.lanes(items, items, [], streams);
+  assert.deepEqual(groups.map((g) => g.name), ['Web', 'Billing', 'Empty', 'Search', 'No stream']);
+  assert.deepEqual(groups.map((g) => g.items.length), [1, 1, 0, 1, 1]);
+  assert.equal(groups[1].counts.in_progress, 1);
+  assert.deepEqual(groups[3].proposal, { id: 'p2', name: 'Search' });
+  assert.equal(W.laneKey(items[3], streams), 'stream:~none');
+  assert.equal(W.laneKey(items[3]), 'assigned:alpha', 'without streams the lanes stay by assignee');
+
+  const f = W.loadPrefs(null);
+  assert.equal(W.groupStreams({ streams }, f), streams, 'stream is the default grouping when the project has streams');
+  assert.equal(W.groupStreams({ streams }, { ...f, group: 'assignee' }), null);
+  assert.equal(W.groupStreams({ streams: [] }, f), null);
+  assert.equal(W.sectorStreams({ streams }, { ...f, sectors: 'labels' }), null);
+
+  const shown = W.filterItems(items, { ...f, stream: ['billing', W.NO_STREAM] }, NOW).map((x) => x.id).sort();
+  assert.deepEqual(shown, ['a', 'c', 'd']);
+  assert.deepEqual(W.filterItems(items, { ...f, lane: ['stream:web'], _streams: streams }, NOW).map((x) => x.id), ['b']);
+
+  const sectors = W.radarGroups(items, streams);
+  assert.deepEqual(sectors.sectors.map((s) => s.name + ' · ' + s.count), ['Web · 1', 'Billing · 1', 'No stream · 2']);
+  assert.equal(sectors.keyOf(items[2]), 'stream:~none');
+});
+
+test('the page’s own state is never saved with the preferences', () => {
+  const saved = {};
+  const storage = { getItem: (k) => saved[k] || null, setItem: (k, v) => { saved[k] = v; } };
+  W.savePrefs(storage, { ...W.loadPrefs(null), group: 'assignee', _streams: [{ slug: 'x' }] });
+  const back = JSON.parse(saved[W.PREFS_KEY]);
+  assert.equal(back.group, 'assignee');
+  assert.ok(!('_streams' in back));
+  assert.equal(W.loadPrefs(storage).group, 'assignee');
+});

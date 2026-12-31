@@ -126,6 +126,7 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN trust_own_worktrees BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
 		t.Fatal(err)
 	}
+	laterStreamColumns(t, st, true)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +188,7 @@ func TestMigration0039BackfillsTheOwnershipOfOlderAdoptions(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN trust_own_worktrees"); err != nil {
 		t.Fatal(err)
 	}
+	laterStreamColumns(t, st, false)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}

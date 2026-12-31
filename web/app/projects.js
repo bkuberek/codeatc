@@ -846,6 +846,9 @@
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
       trustOwnField(p),
+      { name: 'streams_from_tracker', label: 'Linear projects without a stream', type: 'select', value: p.streams_from_tracker || 'propose',
+        options: [['propose', 'Propose them: the Work page shows Make a stream'], ['create', 'Make a stream for each automatically']],
+        help: 'What happens to a Linear project among the Work page’s items that no stream claims. The tracker is never changed.' },
       colorField(p),
     ]);
     return fields;
@@ -879,6 +882,7 @@
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
+      ['streams', 'Streams', 'Split the project’s work into streams by Linear project, label or paths. A project with no stream works as one.', ['streams_from_tracker']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
@@ -1029,6 +1033,8 @@
           if (section[0] === 'notifications' && root.LabNotifications) {
             panel = root.LabNotifications.render(form, p.id, { help: section[2] });
             ready.push(panel.atcReady);
+          } else if (section[0] === 'streams' && root.LabStreams) {
+            panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node, root.LabStreams.panel(p)));
           } else panel = section[0] === 'repositories' || section[0] === 'folders'
             ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
             : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));

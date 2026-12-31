@@ -12,6 +12,8 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/bkuberek/codeatc/internal/protocol"
 )
 
 // Autonomy levels and merge policies from the projects table.
@@ -79,13 +81,23 @@ type Project struct {
 	CoordinatorRestartResume bool `db:"coordinator_restart_resume"`
 	// TrustOwnWorktrees is "Trust the project's own worktrees automatically" (terminal.md, "First-run dialogs").
 	TrustOwnWorktrees bool `db:"trust_own_worktrees"`
+	// The stream settings (data-model.md, "Workstreams"): what happens to a tracker project no stream claims, the
+	// tracker projects `create` leaves alone, and the delegation settings W3 and W4 read.
+	StreamsFromTracker   string   `db:"streams_from_tracker"`
+	StreamSkip           []string `db:"stream_skip"`
+	LeadsAllowed         bool     `db:"leads_allowed"`
+	LeadDepth            int      `db:"lead_depth"`
+	MaxLeads             int      `db:"max_leads"`
+	MaxLeadsPerStream    int      `db:"max_leads_per_stream"`
+	StandingLeadsAllowed bool     `db:"standing_leads_allowed"`
 }
 
 const projectCols = `id, slug, name, home_repository_id, tracker_kind, tracker_ref, memory_kind, memory_ref,
   brief_template, autonomy, paused,
   merge_policy, review_policy, coordinator_provider, coordinator_model, coordinator_effort, coordinator_machine_id, coordinator_brief, coordinator_prompt, worker_prompt, coordinator_lane_id, coordinator_adopted, max_workers, launches_per_hour,
   allowed_machine_ids, subscription_ceiling_pct, claude_permission_mode, codex_permission_mode, color, created_at,
-  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees`
+  updated_at, archived_at, coordinator_restart_resume, tracker_config, tracker_machine_id, stop_idle_workers_after_minutes, trust_own_worktrees,
+  streams_from_tracker, stream_skip, leads_allowed, lead_depth, max_leads, max_leads_per_stream, standing_leads_allowed`
 
 // colorPattern is the CHECK on projects.color.
 var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
@@ -304,6 +316,14 @@ type ProjectUpdate struct {
 	CoordinatorRestartResume *bool
 	// TrustOwnWorktrees: atcd answers Claude Code's trust dialog for the project's own worktrees and checkouts.
 	TrustOwnWorktrees *bool
+	// The stream settings (data-model.md, "Workstreams"). StreamSkip replaces the list.
+	StreamsFromTracker   *string
+	StreamSkip           *[]string
+	LeadsAllowed         *bool
+	LeadDepth            *int
+	MaxLeads             *int
+	MaxLeadsPerStream    *int
+	StandingLeadsAllowed *bool
 }
 
 type setClause struct {
@@ -390,6 +410,20 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 	if u.AllowedMachineIDs != nil && !slices.Equal(nonNil(*u.AllowedMachineIDs), nonNil(cur.AllowedMachineIDs)) {
 		s.add("allowed_machine_ids", nonNil(*u.AllowedMachineIDs), nonNil(*u.AllowedMachineIDs))
 	}
+	str("streams_from_tracker", u.StreamsFromTracker, cur.StreamsFromTracker)
+	if u.StreamSkip != nil && !slices.Equal(nonNil(*u.StreamSkip), nonNil(cur.StreamSkip)) {
+		s.add("stream_skip", nonNil(*u.StreamSkip), nonNil(*u.StreamSkip))
+	}
+	flag := func(col string, p *bool, stored bool) {
+		if p != nil && *p != stored {
+			s.add(col, *p, *p)
+		}
+	}
+	flag("leads_allowed", u.LeadsAllowed, cur.LeadsAllowed)
+	flag("standing_leads_allowed", u.StandingLeadsAllowed, cur.StandingLeadsAllowed)
+	num("lead_depth", u.LeadDepth, cur.LeadDepth)
+	num("max_leads", u.MaxLeads, cur.MaxLeads)
+	num("max_leads_per_stream", u.MaxLeadsPerStream, cur.MaxLeadsPerStream)
 	return s
 }
 
@@ -398,6 +432,9 @@ func (u ProjectUpdate) clause(cur Project) *setClause {
 // a patch that changes nothing writes nothing and returns the project. A change
 // of the colour alone moves no machine's desired state, which does not hold it.
 func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate, by string) (Project, error) {
+	if err := u.checkStreamSettings(); err != nil {
+		return Project{}, err
+	}
 	if u.Color != nil {
 		color, ok := NormalizeColor(*u.Color)
 		if !ok {
@@ -430,7 +467,7 @@ func (q *Queries) UpdateProject(ctx context.Context, id string, u ProjectUpdate,
 				return err
 			}
 		}
-		if _, color := set.changed["color"]; !color || len(set.changed) > 1 {
+		if desiredChange(set.changed) {
 			if err := q.bumpAllDesiredRevs(ctx); err != nil {
 				return err
 			}
@@ -732,4 +769,54 @@ func orEmptyObject(raw json.RawMessage) json.RawMessage {
 		return json.RawMessage(`{}`)
 	}
 	return raw
+}
+
+// consoleOnly are the project columns no machine's desired state holds: a change of them alone moves none.
+var consoleOnly = map[string]bool{
+	"color": true, "streams_from_tracker": true, "stream_skip": true, "leads_allowed": true, "lead_depth": true,
+	"max_leads": true, "max_leads_per_stream": true, "standing_leads_allowed": true,
+}
+
+// desiredChange says whether a patch's changed columns include one that desired state holds.
+func desiredChange(changed map[string]any) bool {
+	for col := range changed {
+		if !consoleOnly[col] {
+			return true
+		}
+	}
+	return false
+}
+
+// checkStreamSettings refuses a stream setting data-model.md, "Workstreams" does not take (400 invalid), and keeps
+// stream_skip's tracker project IDs in lowercase, each once.
+func (u *ProjectUpdate) checkStreamSettings() error {
+	if u.StreamsFromTracker != nil && *u.StreamsFromTracker != protocol.StreamsPropose && *u.StreamsFromTracker != protocol.StreamsCreate {
+		return protocol.Invalid("streams_from_tracker is propose or create")
+	}
+	if u.LeadDepth != nil && (*u.LeadDepth < 2 || *u.LeadDepth > 3) {
+		return protocol.Invalid("lead_depth is 2 or 3")
+	}
+	if u.MaxLeads != nil && (*u.MaxLeads < 1 || *u.MaxLeads > protocol.MaxStreams) {
+		return protocol.Invalid("max_leads is from 1 to %d", protocol.MaxStreams)
+	}
+	if u.MaxLeadsPerStream != nil && (*u.MaxLeadsPerStream < 1 || *u.MaxLeadsPerStream > 4) {
+		return protocol.Invalid("max_leads_per_stream is from 1 to 4")
+	}
+	if u.StreamSkip != nil {
+		skip := make([]string, 0, len(*u.StreamSkip))
+		for _, id := range *u.StreamSkip {
+			id = strings.ToLower(strings.TrimSpace(id))
+			if !protocol.ValidTrackerProjectID(id) {
+				return protocol.Invalid("stream_skip holds tracker project IDs (Linear project UUIDs)")
+			}
+			if !slices.Contains(skip, id) {
+				skip = append(skip, id)
+			}
+		}
+		if len(skip) > protocol.MaxStreamSkip {
+			return protocol.Invalid("stream_skip holds at most %d tracker projects", protocol.MaxStreamSkip)
+		}
+		u.StreamSkip = &skip
+	}
+	return nil
 }

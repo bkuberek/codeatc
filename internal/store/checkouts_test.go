@@ -324,6 +324,7 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN trust_own_worktrees BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
 		t.Fatal(err)
 	}
+	laterStreamColumns(t, st, true)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
 		t.Fatal(err)
 	}
@@ -410,6 +411,7 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN trust_own_worktrees"); err != nil {
 		t.Fatal(err)
 	}
+	laterStreamColumns(t, st, false)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}
@@ -661,6 +663,7 @@ func before0041(t *testing.T) *fixture {
 			t.Fatal(err)
 		}
 	}
+	laterStreamColumns(t, st, true)
 	return &fixture{Store: st, clock: clock, ctx: t.Context()}
 }
 
@@ -672,6 +675,7 @@ func (f *fixture) after0041(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	laterStreamColumns(t, f.Store, false)
 	if err := f.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
