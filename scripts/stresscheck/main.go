@@ -20,6 +20,10 @@ const maxChunks = 8
 
 const planTarget = 1100
 
+// chunkBudget is a chunk's execution budget in seconds (deployment.md, "Pull-request stress gate"). A chunk's estimate plus
+// the reserves of the runs it holds stays within it, so a chunk of SQLite-heavy runs fits on the slower runner (X79).
+const chunkBudget = 1320
+
 type test struct{ Package, Tags, Name string }
 type job struct {
 	Chunk   int    `json:"chunk"`
@@ -89,8 +93,10 @@ func formatChunk(selected map[test]int) string {
 	}
 	return strings.Join(lines, "\n")
 }
-func planMatrix(plan string) (matrix, error) { return measuredMatrix(plan, nil) }
-func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
+func planMatrix(plan string) (matrix, error) { return measuredMatrix(plan, nil, nil) }
+
+// measuredMatrix plans chunks from each test's estimated seconds a run and its reserve (see reserve in durations.go).
+func measuredMatrix(plan string, durations, reserves map[test]int) (matrix, error) {
 	selected, err := parsePlan(plan)
 	if err != nil {
 		return matrix{}, err
@@ -109,7 +115,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 	}
 	for count := 1; count <= maxChunks; count++ {
 		chunks := make([]map[test]int, count)
-		costs := make([]int, count)
+		costs, reserved := make([]int, count), make([]int, count)
 		for i := range chunks {
 			chunks[i] = map[test]int{}
 		}
@@ -122,8 +128,10 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 				if measured := durations[t]; measured > 0 {
 					cost = measured
 				}
+				spare := reserves[t]
 				// Each package and tag set costs a build in every chunk that runs it, so a run goes where its package
 				// is already built if it fits there, else to the fitting chunk that ends cheapest, else to the cheapest.
+				// A run fits when the chunk stays within the target and, with its runs' reserves, within the budget.
 				index, bestRank, bestTotal := 0, 3, 0
 				for i := range chunks {
 					built := false
@@ -138,7 +146,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 						total += 120
 					}
 					rank := 2
-					if total <= planTarget {
+					if total <= planTarget && total+reserved[i]+spare <= chunkBudget {
 						rank = 1
 						if built {
 							rank = 0
@@ -149,10 +157,15 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 					}
 				}
 				costs[index] = bestTotal
+				reserved[index] += spare
 				chunks[index][t]++
 			}
 		}
-		if slices.Max(costs) > planTarget {
+		over := false
+		for i := range costs {
+			over = over || costs[i] > planTarget || costs[i]+reserved[i] > chunkBudget
+		}
+		if over {
 			continue
 		}
 		m := matrix{Include: []job{}}
@@ -160,7 +173,7 @@ func measuredMatrix(plan string, durations map[test]int) (matrix, error) {
 			if len(chunk) == 0 {
 				continue
 			}
-			fmt.Fprintf(os.Stderr, "stress: chunk %d estimated %d seconds (target %d)\n", i, costs[i], planTarget)
+			fmt.Fprintf(os.Stderr, "stress: chunk %d estimated %d seconds (target %d), %d with reserves (budget %d)\n", i, costs[i], planTarget, costs[i]+reserved[i], chunkBudget)
 			for _, backend := range []string{"sqlite", "postgres"} {
 				m.Include = append(m.Include, job{i, backend, formatChunk(chunk)})
 			}
@@ -363,7 +376,8 @@ func run(args []string) error {
 		if err != nil {
 			return err
 		}
-		m, err := measuredMatrix(string(data), loadDurations(selected))
+		planned, reserves := loadDurations(selected)
+		m, err := measuredMatrix(string(data), planned, reserves)
 		if err != nil {
 			return err
 		}

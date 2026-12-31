@@ -176,7 +176,7 @@ func (q *Queries) SetHandle(ctx context.Context, laneID, handle string, by Actor
 	}
 	var out Session
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, laneID)
 		if err != nil {
 			return err

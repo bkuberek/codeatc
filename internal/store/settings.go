@@ -276,7 +276,7 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 	var changed []string
 	var next Settings
 	set := map[string]bool{}
-	err = s.InTx(ctx, func(tx *Tx) error {
+	err = s.InTx(ctx, func(ctx context.Context, tx *Tx) error {
 		changed, next = nil, old
 		stored, err := tx.storedSettings(ctx, keys)
 		if err != nil {
@@ -438,7 +438,7 @@ func (s *Store) SettleTimeZone(ctx context.Context, zone string) (string, error)
 		return "", err
 	}
 	settled := zone
-	err := s.InTx(ctx, func(tx *Tx) error {
+	err := s.InTx(ctx, func(ctx context.Context, tx *Tx) error {
 		if err := tx.lockTimeZone(ctx); err != nil {
 			return err
 		}
@@ -468,7 +468,7 @@ func (s *Store) SettleTimeZone(ctx context.Context, zone string) (string, error)
 // the zone the console has, whether this call stored it, and whether days were counted (false when it stored
 // nothing). Like SettleTimeZone it writes console.settings_changed by the system actor and runs no hook.
 func (s *Store) SettleTimeZoneByDefault(ctx context.Context, pick func(daysCounted bool) string) (zone string, stored, counted bool, err error) {
-	err = s.InTx(ctx, func(tx *Tx) error {
+	err = s.InTx(ctx, func(ctx context.Context, tx *Tx) error {
 		if err := tx.lockTimeZone(ctx); err != nil {
 			return err
 		}

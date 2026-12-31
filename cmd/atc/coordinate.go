@@ -144,7 +144,7 @@ func hostsText(h protocol.Hosts) string {
 		b.WriteString("hands-off is on: every coordinator is paused\n")
 	}
 	table := tabwriter.NewWriter(&b, 0, 4, 2, ' ', 0)
-	_, _ = fmt.Fprintln(table, "MACHINE\tSTATUS\tWORKERS\tSESSIONS\tMEMORY\tPROVIDERS")
+	_, _ = fmt.Fprintln(table, "MACHINE\tSTATUS\tWORKERS\tSESSIONS\tMEMORY\tWORKTREES\tPROVIDERS")
 	for _, host := range h.Hosts {
 		memory := host.MemoryPressure
 		if host.MemoryAvailableBytes > 0 {
@@ -163,8 +163,8 @@ func hostsText(h protocol.Hosts) string {
 			}
 			providers = append(providers, text)
 		}
-		_, _ = fmt.Fprintf(table, "%s\t%s\t%d/%d\t%d\t%s\t%s\n", host.Name, host.Status, host.Workers, host.WorkerCap,
-			host.LiveSessions, memory, strings.Join(providers, "; "))
+		_, _ = fmt.Fprintf(table, "%s\t%s\t%d/%d\t%d\t%s\t%s\t%s\n", host.Name, host.Status, host.Workers, host.WorkerCap,
+			host.LiveSessions, memory, worktreesText(host.Worktrees), strings.Join(providers, "; "))
 	}
 	_ = table.Flush()
 	for _, host := range h.Hosts {
@@ -179,6 +179,19 @@ func hostsText(h protocol.Hosts) string {
 		}
 	}
 	return b.String()
+}
+
+// worktreesText is the WORKTREES cell of atc hosts: how many worktrees the machine keeps and their size, "at least"
+// when the count ran out of time, and "-" before the machine reported one.
+func worktreesText(w *protocol.WorktreeUsage) string {
+	if w == nil {
+		return "-"
+	}
+	text := fmt.Sprintf("%d, %.1f GiB", w.Count, float64(w.Bytes)/(1<<30))
+	if w.Partial {
+		text = "at least " + text
+	}
+	return text
 }
 
 // launchCommand is `atc launch`.

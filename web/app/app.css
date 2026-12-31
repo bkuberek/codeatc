@@ -852,6 +852,10 @@ table.machine-rows tr.state-unreachable .machine-name .title-link { color: var(-
 .work-ready[open] > summary { margin-bottom: 6px; }
 .work-col-body { display: flex; flex-direction: column; gap: 6px; max-height: max(360px, calc(100dvh - 300px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding-right: 2px; }
 .work-more { align-self: center; margin: 4px 0; }
+/* The archive line, "N archived · Show" (work.md, "The Work page", Archived done items). */
+.work-archived { display: flex; align-items: center; gap: 2px; margin: 6px 0; color: var(--muted); font-size: 13px; }
+.work-archived[hidden] { display: none; }
+.radar-panel-action .work-archived { margin: 0; }
 .work-ready h3, .work-col h3 { font-size: 13px; margin: 4px 0 8px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .work-ready-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .work-ready-list li { display: flex; align-items: center; gap: 8px; justify-content: space-between; }

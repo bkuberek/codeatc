@@ -81,7 +81,7 @@ func (q *Queries) NotificationRule(ctx context.Context, project string) (Notific
 	return rule, nil
 }
 func (q *Queries) SetNotificationRule(ctx context.Context, scope string, rule *NotificationRule, actor Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if rule == nil {
 			if _, err := q.db.Exec(ctx, `DELETE FROM notification_rules WHERE scope=$1`, scope); err != nil {
 				return err
@@ -109,7 +109,7 @@ func (q *Queries) NotificationDestination(ctx context.Context, id string) (Notif
 	return queryOne[NotificationDestination](ctx, q.db, `SELECT `+notificationDestinationCols+` FROM notification_destinations WHERE id=$1`, id)
 }
 func (q *Queries) SaveNotificationDestination(ctx context.Context, d NotificationDestination, device bool, actor Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if d.Primary {
 			if _, err := q.db.Exec(ctx, `UPDATE notification_destinations SET is_primary=false WHERE is_primary=true`); err != nil {
 				return err
@@ -128,7 +128,7 @@ func (q *Queries) SaveNotificationDestination(ctx context.Context, d Notificatio
 	})
 }
 func (q *Queries) DeleteNotificationDestination(ctx context.Context, id string, actor Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if _, err := q.db.Exec(ctx, `DELETE FROM notification_destinations WHERE id=$1`, id); err != nil {
 			return err
 		}
@@ -252,7 +252,7 @@ func (q *Queries) enqueueOwnerMessage(ctx context.Context, m Message) error {
 	return q.enqueueNotification(ctx, "message", m.ID, "created", project)
 }
 func (q *Queries) AcknowledgeNotification(ctx context.Context, kind, id string, actor Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if kind != "request" && kind != "approval" {
 			return invalid("unknown attention kind")
 		}
@@ -366,7 +366,7 @@ func (q *Queries) NextNotificationDue(ctx context.Context) (int64, error) {
 }
 func (q *Queries) ClaimNotificationJobs(ctx context.Context, jobs []NotificationJob, batch string, now int64) ([]NotificationJob, error) {
 	var out []NotificationJob
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for _, j := range jobs {
 			rows, err := q.db.Query(ctx, `UPDATE notification_jobs SET lease_until=$2,batch_id=$3 WHERE id=$1 AND lease_until<=$4 RETURNING `+notificationJobCols, j.ID, now+60000, batch, now)
 			if err != nil {
@@ -383,7 +383,7 @@ func (q *Queries) ClaimNotificationJobs(ctx context.Context, jobs []Notification
 	return out, err
 }
 func (q *Queries) HoldNotificationJob(ctx context.Context, j NotificationJob, label string, due int64) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		_, err := q.db.Exec(ctx, `UPDATE notification_jobs SET due_at=$2,lease_until=0 WHERE id=$1`, j.ID, due)
 		if err != nil {
 			return err
@@ -392,7 +392,7 @@ func (q *Queries) HoldNotificationJob(ctx context.Context, j NotificationJob, la
 	})
 }
 func (q *Queries) FinishNotificationJob(ctx context.Context, j NotificationJob, label, status string, httpStatus int, code string, retryAt int64) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		if retryAt > 0 {
 			first := j.FirstAttemptAt
 			if first == 0 {
@@ -515,7 +515,7 @@ func (q *Queries) OperationalNotification(ctx context.Context, project, source, 
 
 // PrepareNotificationPayload freezes an encrypted, bounded batch until its source membership changes.
 func (q *Queries) PrepareNotificationPayload(ctx context.Context, jobs []NotificationJob, payload string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for _, j := range jobs {
 			if _, err := q.db.Exec(ctx, `UPDATE notification_jobs SET payload=$2 WHERE id=$1`, j.ID, payload); err != nil {
 				return err
@@ -540,7 +540,7 @@ func (q *Queries) ReplaceNotificationPayload(ctx context.Context, id, payload st
 
 // BeginNotificationAttempt records an attempt before the network call, so a crash cannot reset the attempt budget.
 func (q *Queries) BeginNotificationAttempt(ctx context.Context, jobs []NotificationJob, now int64) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for _, j := range jobs {
 			if _, err := q.db.Exec(ctx, `UPDATE notification_jobs SET attempts=attempts+1,first_attempt_at=CASE WHEN first_attempt_at=0 THEN $2 ELSE first_attempt_at END WHERE id=$1`, j.ID, now); err != nil {
 				return err
@@ -558,7 +558,7 @@ func (q *Queries) NotificationLastResult(ctx context.Context, id string) (Notifi
 // ResetNotificationCredentials discards encrypted configuration, cascading devices and jobs.
 // Metadata and attention acknowledgements remain, but stale destination selections do not.
 func (q *Queries) ResetNotificationCredentials(ctx context.Context, actor Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		for _, table := range []string{"notification_destinations", "notification_secrets", "notification_rules"} {
 			if _, err := q.db.Exec(ctx, "DELETE FROM "+table); err != nil {
 				return err

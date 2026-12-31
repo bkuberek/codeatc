@@ -582,6 +582,51 @@ func TestHostsNameTheSubscriptionByItsEmail(t *testing.T) {
 	}
 }
 
+// A machine that signs in to an account other machines already report for shows the account's windows in atc_hosts
+// before it reports any of its own.
+func TestHostsShowTheAccountsWindowsOnAMachineThatJoinsIt(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	beta := r.machine("beta")
+	key := strings.Repeat("ab", 32)
+	for _, m := range []string{alpha.id, beta.id} {
+		if err := r.st.DetectSubscription(t.Context(), m, protocol.ProviderClaude, key, "max", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub, err := r.st.ResolveSubscription(t.Context(), alpha.id, protocol.ProviderClaude, key, "max")
+	if err != nil || sub == nil {
+		t.Fatal("missing subscription", err)
+	}
+	reset := r.clock.Now().Add(72 * time.Hour).UnixMilli()
+	if _, err := r.st.RecordProviderWindow(t.Context(), store.ProviderWindow{
+		MachineID: alpha.id, SubscriptionID: sub, Provider: protocol.ProviderClaude, WindowName: "weekly", UsedPct: 61,
+		ObservedAt: r.clock.Now().UnixMilli(), ResetsAt: &reset, Source: store.SourceStatusline,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := alpha.client.Hosts(t.Context(), alpha.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen := 0
+	for _, h := range hosts.Hosts {
+		for _, cli := range h.Providers {
+			if cli.Provider != protocol.ProviderClaude {
+				continue
+			}
+			seen++
+			if cli.SubscriptionID != *sub || len(cli.Windows) != 1 || cli.Windows[0].Window != "weekly" ||
+				cli.Windows[0].UsedPct == nil || *cli.Windows[0].UsedPct != 61 {
+				t.Errorf("%s: claude = %+v, want the account's weekly 61%%", h.Name, cli)
+			}
+		}
+	}
+	if seen != 2 {
+		t.Fatalf("claude on %d machines in %+v", seen, hosts.Hosts)
+	}
+}
+
 // atc_project lists each repository's checkout paths, by machine, as the owner's API does; a repository with none
 // lists an empty array, never null.
 func TestTheProjectViewListsTheCheckouts(t *testing.T) {
@@ -1258,5 +1303,36 @@ func TestProjectTrackerThroughTheOwnerAPI(t *testing.T) {
 	got.json(t, &patched)
 	if patched.Project.TrackerRef != nil || string(patched.Project.TrackerConfig) != "{}" {
 		t.Fatalf("to none = %s", got.body)
+	}
+}
+
+// atc_hosts carries the worktree count of each machine's last report, and none for a machine whose report has none.
+func TestHostsCarryTheWorktreeCount(t *testing.T) {
+	r := newRig(t)
+	alpha := r.machine("alpha")
+	r.machine("beta")
+	machine, err := r.st.GetMachine(t.Context(), alpha.id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var report protocol.ResourceReport
+	if err := json.Unmarshal(machine.LastReport, &report); err != nil {
+		t.Fatal(err)
+	}
+	report.Worktrees = &protocol.WorktreeUsage{Count: 5, Bytes: 3 << 30, CheckedAgeMs: 1000}
+	if _, err := alpha.client.Heartbeat(t.Context(), protocol.HeartbeatRequest{Epoch: alpha.epoch, Protocol: protocol.Version, Nonce: protocol.NewULID(), Report: &report}); err != nil {
+		t.Fatal(err)
+	}
+	hosts, err := alpha.client.Hosts(t.Context(), alpha.epoch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range hosts.Hosts {
+		switch {
+		case h.Name == "alpha" && (h.Worktrees == nil || h.Worktrees.Count != 5 || h.Worktrees.Bytes != 3<<30):
+			t.Errorf("alpha's worktrees = %+v", h.Worktrees)
+		case h.Name == "beta" && h.Worktrees != nil:
+			t.Errorf("beta's worktrees = %+v", h.Worktrees)
+		}
 	}
 }

@@ -609,6 +609,9 @@ type Host struct {
 	FairShare     float64   `json:"fair_share"`
 	OverFairShare bool      `json:"over_fair_share"`
 	Providers     []HostCLI `json:"providers"`
+	// Worktrees is how many worktrees the machine keeps below its worktree root and their size, from its last report;
+	// absent before one carries them.
+	Worktrees *WorktreeUsage `json:"worktrees,omitempty"`
 	// Blocked lists why a coordinator's launch on this machine would be refused now, whatever the project; empty
 	// when it would pass the machine's limits. A project's own limits are in atc_project.
 	Blocked []string `json:"blocked"`

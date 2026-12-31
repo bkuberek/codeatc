@@ -619,3 +619,20 @@ func TestPlacementAndFairShareText(t *testing.T) {
 		t.Fatalf("hosts text:\n%s", text)
 	}
 }
+
+// atc hosts shows how many worktrees each machine keeps and their size, so stale ones are seen early.
+func TestHostsTextShowsTheWorktrees(t *testing.T) {
+	text := hostsText(protocol.Hosts{Hosts: []protocol.Host{
+		{Name: "alpha", Status: "reachable", Blocked: []string{}, Providers: []protocol.HostCLI{}, Worktrees: &protocol.WorktreeUsage{Count: 5, Bytes: 3 << 30}},
+		{Name: "beta", Status: "reachable", Blocked: []string{}, Providers: []protocol.HostCLI{}, Worktrees: &protocol.WorktreeUsage{Count: 2, Bytes: 1 << 29, Partial: true}},
+		{Name: "gamma", Status: "unreachable", Blocked: []string{}, Providers: []protocol.HostCLI{}},
+	}})
+	for _, want := range []string{"WORKTREES", "5, 3.0 GiB", "at least 2, 0.5 GiB"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("text has no %q:\n%s", want, text)
+		}
+	}
+	if line := strings.Split(text, "\n")[3]; !strings.Contains(line, " - ") {
+		t.Errorf("a machine with no count shows %q", line)
+	}
+}

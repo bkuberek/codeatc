@@ -154,8 +154,8 @@ func TestEventsCommitInRevOrder(t *testing.T) {
 	releaseFirst := make(chan struct{})
 	firstDone := make(chan error, 1)
 	go func() {
-		firstDone <- f.InTx(f.ctx, func(tx *store.Tx) error {
-			if _, err := tx.AppendEvent(f.ctx, consoleEvent("console.first")); err != nil {
+		firstDone <- f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+			if _, err := tx.AppendEvent(ctx, consoleEvent("console.first")); err != nil {
 				return err
 			}
 			close(firstAppended)
@@ -221,8 +221,8 @@ func TestConcurrentAppendsLeaveNoGapsOrDuplicates(t *testing.T) {
 func TestTxRollsBackWritesAndEventsTogether(t *testing.T) {
 	f := newFixture(t)
 	boom := errors.New("boom")
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
-		if _, err := tx.CreateProject(f.ctx, store.NewProject{Slug: "p", Name: "p", Repositories: []store.NewRepository{{RepoURL: "git@github.com:a/b.git"}}}, owner); err != nil {
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		if _, err := tx.CreateProject(ctx, store.NewProject{Slug: "p", Name: "p", Repositories: []store.NewRepository{{RepoURL: "git@github.com:a/b.git"}}}, owner); err != nil {
 			return err
 		}
 		return boom
