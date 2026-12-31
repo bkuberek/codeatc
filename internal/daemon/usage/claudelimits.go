@@ -111,10 +111,8 @@ type Reading struct {
 
 // Scan is what one pass over the drop directory found.
 type Scan struct {
-	// Windows holds the newest reading of each window.
+	// Windows holds every session's reading of each window, so each can be attributed to the login of its session.
 	Windows []Reading
-	// BySession holds every session's reading of each window, so each can be attributed to the login of its session.
-	BySession []Reading
 	// Costs holds the status line's cost of each session, by provider session ID, with the time of the file.
 	Costs map[string]costReading
 	// Contexts holds the context window reading of each session, by provider session ID.
@@ -161,7 +159,6 @@ func ScanDropDir(dir string, now time.Time) (Scan, error) {
 	if err != nil {
 		return scan, fmt.Errorf("read the status line drop directory: %w", err)
 	}
-	best := map[string]Reading{}
 	for _, entry := range entries {
 		name := entry.Name()
 		stem, ok := strings.CutSuffix(name, ".json")
@@ -213,14 +210,8 @@ func ScanDropDir(dir string, now time.Time) (Scan, error) {
 			if window.Validate() != nil {
 				continue
 			}
-			scan.BySession = append(scan.BySession, Reading{Window: window, ObservedAt: observed, SessionID: stem})
-			if old, seen := best[window.WindowName]; !seen || observed > old.ObservedAt {
-				best[window.WindowName] = Reading{Window: window, ObservedAt: observed, SessionID: stem}
-			}
+			scan.Windows = append(scan.Windows, Reading{Window: window, ObservedAt: observed, SessionID: stem})
 		}
-	}
-	for _, name := range sortedKeys(best) {
-		scan.Windows = append(scan.Windows, best[name])
 	}
 	return scan, nil
 }
