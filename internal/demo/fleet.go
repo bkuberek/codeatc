@@ -20,6 +20,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/demo/actor"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/protocol/link"
+	"github.com/bkuberek/codeatc/internal/version"
 )
 
 // host is one invented machine as the demo runs it (demo.md, "Machines"): its home, its atcd state directory and
@@ -84,8 +85,8 @@ func (h *host) join(ctx context.Context, joinString string) error {
 	return nil
 }
 
-// demoVersion is the atcd version the demo's machines report.
-const demoVersion = "0.3.0"
+// demoVersion is the atcd version the demo's machines report: the console's own, so that no machine shows "update available".
+var demoVersion = version.Version
 
 // tools are what the demo's machines run: the actors under their own names, tmux and git from the host.
 type tools struct {

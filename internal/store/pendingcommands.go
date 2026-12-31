@@ -52,7 +52,7 @@ func (q *Queries) QueueCommand(ctx context.Context, c NewPendingCommand) (Pendin
 	}
 	var out PendingCommand
 	var replaced *PendingCommand
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		s, err := q.lockSession(ctx, c.LaneID)
 		if err != nil {
 			return err
@@ -116,7 +116,7 @@ func (q *Queries) GetPendingCommand(ctx context.Context, laneID string) (Pending
 // already replaced or expired leaves the lane's pending one alone; it reports whether it deleted one.
 func (q *Queries) SettleTypedCommand(ctx context.Context, laneID, commandID string) (bool, error) {
 	var deleted bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		machines, err := queryAll[machineRef](ctx, q.db, `DELETE FROM pending_commands
 			WHERE lane_id = $1 AND id = $2 AND EXISTS (SELECT 1 FROM sessions s WHERE s.lane_id = pending_commands.lane_id)
 			RETURNING (SELECT s.machine_id FROM sessions s WHERE s.lane_id = pending_commands.lane_id) AS machine_id`, laneID, commandID)
@@ -159,7 +159,7 @@ ORDER BY pc.queued_at, pc.id`, q.nowMs())
 		return nil, err
 	}
 	var expired []PendingCommand
-	err = q.atomic(ctx, func(q *Queries) error {
+	err = q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		expired = expired[:0]
 		bumped := map[string]bool{}
 		for _, c := range due {

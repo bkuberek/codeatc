@@ -1,6 +1,7 @@
 package messaging_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/console/messaging"
@@ -18,12 +19,12 @@ func TestBroadcastAndNoticeRepliesStayInTheirOwnDestinations(t *testing.T) {
 	sent := r.broadcast(protocol.BroadcastSelect{Project: p.Slug}, "Report status.")
 	row := r.rows(sent.BroadcastID)[0]
 	var notice store.Message
-	err := r.st.InTx(r.ctx(), func(tx *store.Tx) error {
-		seq, err := tx.NextSenderSeq(r.ctx(), store.FromSystem, store.SystemActor.ID)
+	err := r.st.InTx(r.ctx(), func(ctx context.Context, tx *store.Tx) error {
+		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
 		}
-		notice, _, err = tx.CreateMessage(r.ctx(), store.NewMessage{
+		notice, _, err = tx.CreateMessage(ctx, store.NewMessage{
 			Address: protocol.AddressLane + s.LaneID, ToLaneID: s.LaneID,
 			FromKind: store.FromSystem, FromID: store.SystemActor.ID, SenderSeq: seq,
 			Kind: store.MsgNotice, NoticeKind: store.NoticeAcknowledgement,

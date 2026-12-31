@@ -124,7 +124,7 @@ func (q *Queries) ReportProgress(ctx context.Context, laneID string, p Progress)
 		return cur, false, nil
 	}
 	var out Session
-	err = q.atomic(ctx, func(q *Queries) error {
+	err = q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		var err error
 		out, err = queryOne[Session](ctx, q.db, `UPDATE sessions SET issue_ref = $2, work_state = $3, work_note = $4,

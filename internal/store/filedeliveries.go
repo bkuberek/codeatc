@@ -69,7 +69,7 @@ func (q *Queries) CreateFileDelivery(ctx context.Context, n NewFileDelivery) (Fi
 	}
 	var out FileDelivery
 	var created bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		m, err := q.lockLiveMachine(ctx, n.MachineID)
 		if errors.Is(err, ErrMachineRevoked) {
 			return ErrNotFound

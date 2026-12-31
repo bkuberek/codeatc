@@ -76,7 +76,7 @@ func (m *Module) postAsk(w http.ResponseWriter, r *http.Request, machine store.M
 		n.CoordinatorLaneID, n.CoordinatorGeneration, n.CoordinatorAddress = c.LaneID, c.Generation, route.address
 	}
 	var created store.CreatedRequest
-	err = m.st.InTx(ctx, func(tx *store.Tx) error {
+	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var err error
 		if created, err = tx.CreateRequest(ctx, n); err != nil {
 			return err

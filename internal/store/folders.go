@@ -125,7 +125,7 @@ func (q *Queries) CreateFolder(ctx context.Context, projectID string, f NewFolde
 		return Folder{}, err
 	}
 	var out Folder
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		p, err := q.lockProject(ctx, projectID)
 		if err != nil {
 			return err
@@ -278,7 +278,7 @@ func (q *Queries) UpdateFolder(ctx context.Context, id string, u FolderUpdate, b
 		return Folder{}, protocol.Invalid("a folder's attach is always or on_request")
 	}
 	var out Folder
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.lockFolder(ctx, id)
 		if err != nil {
 			return err
@@ -369,7 +369,7 @@ func (q *Queries) UpdateFolder(ctx context.Context, id string, u FolderUpdate, b
 // DeleteFolder removes a folder with its paths, writes folder.deleted, and moves the machines where it had a path.
 // Sessions working in it go on.
 func (q *Queries) DeleteFolder(ctx context.Context, id, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		f, err := q.lockFolder(ctx, id)
 		if err != nil {
 			return err
@@ -400,7 +400,7 @@ func (q *Queries) DeleteFolder(ctx context.Context, id, by string) error {
 // SetFolderPath sets a folder's path on a machine, which the caller checked against the machine. The same path
 // writes nothing; another writes folder.updated with the path and moves that machine.
 func (q *Queries) SetFolderPath(ctx context.Context, folderID, machineID, path, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		f, err := q.lockFolder(ctx, folderID)
 		if err != nil {
 			return err
@@ -422,7 +422,7 @@ func (q *Queries) SetFolderPath(ctx context.Context, folderID, machineID, path, 
 
 // DeleteFolderPath removes a folder's path on a machine; a path that is not there writes nothing.
 func (q *Queries) DeleteFolderPath(ctx context.Context, folderID, machineID, by string) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		f, err := q.lockFolder(ctx, folderID)
 		if err != nil {
 			return err

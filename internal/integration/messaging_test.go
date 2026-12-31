@@ -205,7 +205,7 @@ func newMessagingScene(t *testing.T, opts sceneOptions) *messagingScene {
 	}
 	m.codexBin = fakeCodex(t, s.codexDir)
 
-	alphaCase, charlieCase, gammaCase := fixtureFor(t, "claude", "working-tool"), fixtureFor(t, "claude", "idle"), fixtureFor(t, "codex", "no-daemon-idle")
+	alphaCase, charlieCase, gammaCase := workingFixture(t), fixtureFor(t, "claude", "idle"), fixtureFor(t, "codex", "no-daemon-idle")
 	var meta struct {
 		Running string `json:"running_cli_version"`
 	}

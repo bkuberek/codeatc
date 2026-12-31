@@ -8,8 +8,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/network"
+
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestWorkLanes(t *testing.T) {

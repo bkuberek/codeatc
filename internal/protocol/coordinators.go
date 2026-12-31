@@ -48,7 +48,7 @@ const (
 	SwitchHandsOff    = "hands_off"
 )
 
-// LabLaunch is what `atc_launch` asks for. Only Machine and Provider are required of a coordinator, whose project
+// LabLaunch is what `atc_launch` asks for. Only Provider is required of a coordinator, whose project
 // is its own; the owner names the project.
 type LabLaunch struct {
 	PermissionMode string `json:"permission_mode,omitempty"`
@@ -56,7 +56,8 @@ type LabLaunch struct {
 	TTL            string `json:"ttl,omitempty"`
 	// LaunchID makes the request idempotent; the tool makes one per call.
 	LaunchID string `json:"launch_id,omitempty"`
-	// Machine is a machine's name or ID.
+	// Machine is a machine's name or ID; empty or MachineAuto asks the console to place a worker
+	// (coordinators.md, "Automatic placement").
 	Machine  string `json:"machine"`
 	Provider string `json:"provider"`
 	// Project is a slug or an ID. A coordinator may leave it out, or name its own project.
@@ -108,8 +109,8 @@ func (l LabLaunch) Validate() error {
 	if _, err := QueueTTL(l.Queue, l.TTL); err != nil {
 		return err
 	}
-	if l.Machine == "any" {
-		return errors.New("machine any is not supported yet; name a machine")
+	if l.Machine == MachineAny {
+		return errors.New("machine any is not supported; name a machine, or auto to let the console place the worker")
 	}
 	if l.Queue && l.Override {
 		return errors.New("queue and override cannot be combined")
@@ -128,8 +129,6 @@ func (l LabLaunch) Validate() error {
 		return errors.New("for_lane goes with role")
 	case l.ForLane != "" && (len(l.ForLane) > 64 || strings.ContainsAny(l.ForLane, " \t\r\n\x00")):
 		return errors.New("for_lane is a lane ID or a handle")
-	case l.Role == "" && strings.TrimSpace(l.Machine) == "":
-		return errors.New("machine names the machine to launch on (atc_hosts lists them)")
 	case (l.Role == "" || l.Provider != "") && !ValidProvider(l.Provider):
 		return errors.New("provider is claude or codex")
 	case l.Role != "" && l.PermissionMode != "":
@@ -188,6 +187,9 @@ func validCaller(epoch int64, from SendFrom) error {
 
 // LabLaunchReply says what the console did with a launch request.
 type LabLaunchReply struct {
+	// Placement says which machine the console placed a launch that named no machine, or auto, on, and why
+	// (coordinators.md, "Automatic placement"); empty for a launch that named its machine.
+	Placement    string        `json:"placement,omitempty"`
 	WorktreePath string        `json:"worktree_path,omitempty"`
 	MachineID    string        `json:"machine_id,omitempty"`
 	Queued       bool          `json:"queued,omitempty"`
@@ -591,15 +593,25 @@ type Host struct {
 	Status            string `json:"status"`
 	CapacityAvailable bool   `json:"capacity_available"`
 	// AllowWorkers is the owner's mark that coordinators may launch here (laptops stay unmarked).
-	AllowWorkers         bool      `json:"allow_workers"`
-	MemoryPressure       string    `json:"memory_pressure,omitempty"`
-	MemoryAvailableBytes int64     `json:"memory_available_bytes,omitempty"`
-	Load1                float64   `json:"load_1"`
-	Cores                int       `json:"cores,omitempty"`
-	LiveSessions         int       `json:"live_sessions"`
-	Workers              int       `json:"workers"`
-	WorkerCap            int       `json:"worker_cap"`
-	Providers            []HostCLI `json:"providers"`
+	AllowWorkers         bool    `json:"allow_workers"`
+	MemoryPressure       string  `json:"memory_pressure,omitempty"`
+	MemoryAvailableBytes int64   `json:"memory_available_bytes,omitempty"`
+	Load1                float64 `json:"load_1"`
+	Cores                int     `json:"cores,omitempty"`
+	LiveSessions         int     `json:"live_sessions"`
+	Workers              int     `json:"workers"`
+	WorkerCap            int     `json:"worker_cap"`
+	// CapCounted is the machine's live managed sessions its cap counts: workers and role sessions.
+	CapCounted int `json:"cap_counted"`
+	// FairShare is the machine's share of the cap-counted sessions of the pool (the reachable machines marked for
+	// workers), in proportion to its cap; 0 outside the pool. OverFairShare is CapCounted at least one above it
+	// (coordinators.md, "Automatic placement").
+	FairShare     float64   `json:"fair_share"`
+	OverFairShare bool      `json:"over_fair_share"`
+	Providers     []HostCLI `json:"providers"`
+	// Worktrees is how many worktrees the machine keeps below its worktree root and their size, from its last report;
+	// absent before one carries them.
+	Worktrees *WorktreeUsage `json:"worktrees,omitempty"`
 	// Blocked lists why a coordinator's launch on this machine would be refused now, whatever the project; empty
 	// when it would pass the machine's limits. A project's own limits are in atc_project.
 	Blocked []string `json:"blocked"`
@@ -765,4 +777,24 @@ func (l LabLaunch) WithIssueAliases() LabLaunch {
 		l.BeadsIssue = l.IssueRef
 	}
 	return l
+}
+
+// MachineAuto is the machine of a launch that asks the console to place it (coordinators.md, "Automatic
+// placement"): the same as naming none.
+const MachineAuto = "auto"
+
+// MachineAny is the machine a launch may not name: reserved for a later any-machine mode, refused as invalid.
+const MachineAny = "any"
+
+// ReservedMachineName says whether name is a word a launch uses instead of a machine (auto, any), so no new machine
+// takes it; a machine that already has one keeps it (coordinators.md, "Automatic placement").
+func ReservedMachineName(name string) bool { return name == MachineAuto || name == MachineAny }
+
+// ReservedMachineNameMessage is the refusal of a reserved machine name.
+const ReservedMachineNameMessage = "auto and any are reserved: a launch names them to let the console choose the machine; choose another name"
+
+// AutoMachine reports whether a launch's machine asks for automatic placement.
+func AutoMachine(machine string) bool {
+	machine = strings.TrimSpace(machine)
+	return machine == "" || machine == MachineAuto
 }

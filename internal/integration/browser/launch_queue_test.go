@@ -11,10 +11,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/bkuberek/codeatc/internal/store"
 	"github.com/chromedp/cdproto/cdp"
 	"github.com/chromedp/cdproto/network"
 	"github.com/chromedp/chromedp"
+
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 func TestLaunchQueueInBrowser(t *testing.T) {

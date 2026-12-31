@@ -34,10 +34,12 @@ const (
 func newScene(t *testing.T) *scene {
 	t.Helper()
 	m := newMachine(t, "omega")
+	// The three sessions are one machine's captures, in one checkout, so the project of one is the project of all.
+	// That set is the Linux one on every operating system: only it holds a session in the middle of a turn.
 	s := &scene{machine: m, cases: map[string]fixtureCase{
-		nameWorking: fixtureFor(t, "claude", "working-tool"),
-		nameWaiting: fixtureFor(t, "claude", "waiting-permission"),
-		nameCodex:   fixtureFor(t, "codex", "no-daemon-idle"),
+		nameWorking: workingFixture(t),
+		nameWaiting: fixtureOn(t, "claude", workingFixtureOS, "waiting-permission"),
+		nameCodex:   fixtureOn(t, "codex", workingFixtureOS, "no-daemon-idle"),
 	}}
 	var meta struct {
 		Running string `json:"running_cli_version"`
