@@ -489,12 +489,12 @@ func projectNamed(ctx context.Context, q *store.Queries, name string) (store.Pro
 // resolveCoordinator names a project's live coordinator, or with coordinator:<project>/<stream> the stream's: its own
 // live coordinator, else the project's (messaging.md, "Addressing").
 func (b *book) resolveCoordinator(ctx context.Context, q *store.Queries, from sender, value string) (target, error) {
-	slug, streamSlug := protocol.SplitStreamTarget(value)
+	slug, streamSlug, scoped := protocol.SplitStreamTarget(value)
 	p, err := projectNamed(ctx, q, slug)
 	if err != nil {
 		return target{}, err
 	}
-	if streamSlug != "" {
+	if scoped {
 		stream, err := streamNamed(ctx, q, p, streamSlug)
 		if err != nil {
 			return target{}, err
@@ -573,13 +573,13 @@ func (b *book) isCoordinatorOf(lane, projectID string) bool {
 // that has no way to take a message is skipped, and named in the answer, so that one session that cannot
 // receive does not stop the others from hearing.
 func (b *book) resolveProject(ctx context.Context, q *store.Queries, from sender, value string) (target, error) {
-	slug, streamSlug := protocol.SplitStreamTarget(value)
+	slug, streamSlug, scoped := protocol.SplitStreamTarget(value)
 	p, err := projectNamed(ctx, q, slug)
 	if err != nil {
 		return target{}, err
 	}
 	t := target{broadcast: true, project: &p}
-	if streamSlug != "" {
+	if scoped {
 		stream, err := streamNamed(ctx, q, p, streamSlug)
 		if err != nil {
 			return target{}, err
@@ -608,6 +608,9 @@ func (b *book) resolveProject(ctx context.Context, q *store.Queries, from sender
 
 // streamNamed finds a stream of the project by its slug or ID; one the project lacks is not_found.
 func streamNamed(ctx context.Context, q *store.Queries, p store.Project, name string) (store.Stream, error) {
+	if name == "" {
+		return store.Stream{}, protocol.NewError(protocol.CodeNotFound, "project %s has no stream \"\": an address with a / names a stream", p.Slug)
+	}
 	s, err := q.FindStream(ctx, p.ID, name)
 	if errors.Is(err, store.ErrNotFound) {
 		return store.Stream{}, protocol.NewError(protocol.CodeNotFound, "project %s has no stream %q", p.Slug, name)

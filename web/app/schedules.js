@@ -18,6 +18,9 @@
   var MAX_CRON = 128;
   var PROVIDER_NAME = { claude: 'Claude Code', codex: 'Codex' };
   var KINDS = [['send', 'Send'], ['launch', 'Launch'], ['coordinator', 'Coordinator'], ['resume', 'Resume']];
+  // LAUNCH_FIELDS are the launch form's options for a schedule's Launch tab: a worker only, so no role, and no stream,
+  // which a schedule's launch does not take (schedules.md, "Actions").
+  var LAUNCH_FIELDS = { role: false, stream: false };
   // The words of a run's reason (schedules.md, "Gates" and "Firing"); a failed run's reason is its action's error code.
   var REASONS = {
     missed: 'missed', hands_off: 'hands-off is on', paused: 'the project is paused', limit_reached: 'a limit was reached',
@@ -381,7 +384,7 @@
   }
 
   var X = {
-    KINDS: KINDS, PROVIDER_NAME: PROVIDER_NAME, MAX_BODY: MAX_BODY, MAX_PROMPT: MAX_PROMPT, MAX_SENT_PROMPT: MAX_SENT_PROMPT,
+    KINDS: KINDS, LAUNCH_FIELDS: LAUNCH_FIELDS, PROVIDER_NAME: PROVIDER_NAME, MAX_BODY: MAX_BODY, MAX_PROMPT: MAX_PROMPT, MAX_SENT_PROMPT: MAX_SENT_PROMPT,
     formatWhen: formatWhen, onceValue: onceValue, scheduleState: scheduleState, timingLine: timingLine, nextRunText: nextRunText,
     reasonText: reasonText, outcomeKind: outcomeKind, triggerText: triggerText, lastRunText: lastRunText,
     actionParts: actionParts, actionSummary: actionSummary, actionFacts: actionFacts, runLinks: runLinks, mergeRuns: mergeRuns,
@@ -522,8 +525,8 @@
     ]);
     groups.send.node.appendChild(addrList);
 
-    // Launch: the launch form's own fields, a worker only (no role), shape-checked when sent.
-    var launchFields = S.launchFields(ctx, existing && existing.kind === 'launch' ? initial : {}, { role: false }).map(function (f) { return Object.assign({}, f, { required: false }); });
+    // Launch: the launch form's own fields, a worker only (no role) and no stream, shape-checked when sent.
+    var launchFields = S.launchFields(ctx, existing && existing.kind === 'launch' ? initial : {}, LAUNCH_FIELDS).map(function (f) { return Object.assign({}, f, { required: false }); });
     groups.launch = UI.fieldGroup(launchFields);
 
     // Coordinator

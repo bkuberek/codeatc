@@ -155,13 +155,29 @@ func TestLaunchesCarryTheirStream(t *testing.T) {
 	if s, _ := r.st.GetSession(t.Context(), worker.LaneID); s.Generation != 2 || deref(s.StreamID) != billing.ID {
 		t.Fatalf("relaunched worker = generation %d stream %v", s.Generation, s.StreamID)
 	}
+	if s, _ := r.st.GetSession(t.Context(), worker.LaneID); itemOf(t, s).Prompt != want {
+		t.Fatalf("relaunched worker's prompt =\n%s\nwant\n%s", itemOf(t, s).Prompt, want)
+	}
+	// A relaunch after its stream was deleted has no stream, and its prompt loses the stream block, which would name
+	// an address that answers not_found.
+	r.end(worker.LaneID)
+	if got := r.do(http.MethodDelete, "/v1/projects/shop/streams/billing", nil); got.status != http.StatusNoContent && got.status != http.StatusOK {
+		t.Fatalf("delete billing = %d %s", got.status, got.body)
+	}
+	if got := r.do(http.MethodPost, "/v1/sessions/"+worker.LaneID+"/relaunch", map[string]any{}); got.status != http.StatusCreated {
+		t.Fatalf("relaunch after the delete = %d %s", got.status, got.body)
+	}
+	s, _ = r.st.GetSession(t.Context(), worker.LaneID)
+	if want := "Run the tests before you report.\n\nFix the invoice total."; s.StreamID != nil || itemOf(t, s).Prompt != want {
+		t.Fatalf("relaunched after the delete = stream %v, prompt\n%s\nwant\n%s", s.StreamID, itemOf(t, s).Prompt, want)
+	}
 }
 
 // A supervised project's launch into a stream waits for the owner with the stream in its approval, which the inbox
 // message names, and the approved launch stores it.
 func TestASupervisedLaunchNamesItsStream(t *testing.T) {
 	r := newRig(t)
-	alpha := r.machine("alpha")
+	alpha := r.machine("alpha", protocol.FeatureRoles)
 	p := roleProject(r, "shop", "supervised", nil)
 	coord := r.coordinator(alpha, p.ID)
 	r.inPane(coord.LaneID, 10)
@@ -184,7 +200,7 @@ func TestASupervisedLaunchNamesItsStream(t *testing.T) {
 	if err := json.Unmarshal(a.Request, &request); err != nil || request.Stream != "billing" {
 		t.Fatalf("approval request stream = %q, %v", request.Stream, err)
 	}
-	if n := r.noticesWith(", for the stream billing"); n != 1 {
+	if n := r.noticesWith(", for the stream Billing (billing)."); n != 1 {
 		t.Fatalf("inbox messages naming the stream = %d", n)
 	}
 	if got := r.do(http.MethodPost, "/v1/approvals/"+reply.ApprovalID+"/approve", nil); got.status != http.StatusOK && got.status != http.StatusCreated {
@@ -196,5 +212,36 @@ func TestASupervisedLaunchNamesItsStream(t *testing.T) {
 	}
 	if s, _ := r.st.GetSession(t.Context(), *a.ResultingLaneID); deref(s.StreamID) != billing.ID || !strings.Contains(itemOf(t, s).Prompt, "Report to coordinator:shop/billing.") {
 		t.Fatalf("approved worker = stream %v prompt %q", s.StreamID, itemOf(t, s).Prompt)
+	}
+	worker, err := r.st.GetSession(t.Context(), *a.ResultingLaneID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// A stream named by its ID is stored by its slug, so the approval card and the inbox never show a ULID.
+	byID, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Stream: billing.ID, Prompt: "Fix the tax line."})
+	if err != nil || byID.Status != protocol.LabAwaitingApproval {
+		t.Fatalf("supervised launch by stream ID = %+v, %v", byID, err)
+	}
+	if a, err = r.st.GetApproval(t.Context(), byID.ApprovalID); err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(a.Request, &request); err != nil || request.Stream != "billing" {
+		t.Fatalf("approval request stream by ID = %q, %v", request.Stream, err)
+	}
+	if n := r.noticesWith(billing.ID); n != 0 {
+		t.Fatalf("inbox messages with the stream's ID = %d", n)
+	}
+
+	// A role session that serves the worker inherits its stream, which the inbox message names.
+	r.role("shop", map[string]any{
+		"slug": "reviewer", "name": "Reviewer", "lifecycle": "on_demand", "home": "shop", "mode": "worktree", "provider": "other", "reviews": true,
+	})
+	served, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Role: "reviewer", ForLane: worker.Handle, Prompt: "Review it."})
+	if err != nil || served.Status != protocol.LabAwaitingApproval {
+		t.Fatalf("supervised role launch = %+v, %v", served, err)
+	}
+	if n := r.noticesWith(", for the stream Billing (billing) of the session it serves"); n != 1 {
+		t.Fatalf("inbox messages naming the inherited stream = %d", n)
 	}
 }

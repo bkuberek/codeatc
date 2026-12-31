@@ -207,3 +207,13 @@ test('the Launch dialog offers a project\'s streams by ID, and leaves the field 
   assert.strictEqual(plain.node.querySelector('select[name="stream"]'), null);
   assert.ok(!('stream' in S.launchRequest(plain.values())));
 });
+
+test('a schedule\'s Launch tab offers no stream, which a schedule\'s launch does not take', () => {
+  const { S, UI } = load();
+  const X = require('./schedules.js');
+  const ctx = { machines: [{ name: 'alpha', reachable: true }], projects: [{ slug: 'shop', name: 'Shop', streams: [{ id: 'S1', slug: 'billing', name: 'Billing' }] }] };
+  const group = UI.fieldGroup(S.launchFields(ctx, { machine: 'alpha', project: 'shop', provider: 'claude' }, X.LAUNCH_FIELDS));
+  assert.strictEqual(group.node.querySelector('select[name="stream"]'), null);
+  assert.strictEqual(group.node.querySelector('select[name="role"]'), null);
+  assert.ok(!('stream' in S.launchRequest(group.values())));
+});

@@ -45,6 +45,12 @@ func TestStreamAddresses(t *testing.T) {
 	if _, err := alpha.as(first.LaneID, to("project:shop/web", "hi")); !protocol.IsCode(err, protocol.CodeNotFound) {
 		t.Fatalf("a stream with no live session: %v", err)
 	}
+	// A "/" names a stream: an empty one after it reaches nobody, never the whole project.
+	for _, address := range []string{"project:shop/", "coordinator:shop/"} {
+		if got, err := alpha.as(first.LaneID, to(address, "hi")); !protocol.IsCode(err, protocol.CodeNotFound) {
+			t.Errorf("%s = %+v, %v; want not_found", address, got, err)
+		}
+	}
 
 	dir, err := alpha.client.Directory(r.ctx(), alpha.epoch)
 	if err != nil {
