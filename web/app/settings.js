@@ -17,23 +17,36 @@
 
   function gib(bytes) { return Math.round((bytes / GiB) * 10) / 10; }
 
+  // newProjectsHold keeps the Defaults for new projects panel across a refresh while it holds unsaved changes: pick
+  // answers the panel node it already drew then, and builds a fresh one otherwise. The rest of the page is redrawn.
+  function newProjectsHold() {
+    var hold = { unsaved: false, node: null };
+    hold.pick = function (build) {
+      if (hold.unsaved && hold.node) return hold.node;
+      hold.node = build();
+      return hold.node;
+    };
+    hold.discard = function () { hold.unsaved = false; hold.node = null; };
+    return hold;
+  }
+
   function settingsView(host) {
     var body = h('div', null, UI.loading());
     host.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Settings' })));
     host.appendChild(body);
     var editing = false;
-    // unsaved says the Defaults for new projects panel holds changes not saved yet, which a refresh must not wipe.
-    var unsaved = false;
+    // hold keeps the Defaults for new projects panel's unsaved changes across a refresh; the rest of the page redraws.
+    var hold = newProjectsHold(), myHash = root.location.hash;
 
     function load() {
-      if (editing || unsaved || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
+      if (editing || body.querySelector(".notification-editor") || (root.document.activeElement && root.document.activeElement.closest(".notifications"))) return Promise.resolve();
       var P = root.LabProjects;
       return Promise.all([API.settings(), API.machines()]).then(function (r) {
         var restore = UI.captureState(body);
         U.clear(body);
         var live = (r[1].machines || []).filter(function (m) { return !m.revoked_at; });
         body.appendChild(consolePanel(r[0], live));
-        if (P) body.appendChild(newProjectsPanel(r[0], r[0].economy_presets));
+        if (P) body.appendChild(hold.pick(function () { return newProjectsPanel(r[0], r[0].economy_presets); }));
         body.appendChild(machinesPanel(r[0], live));
         body.appendChild(thisConsolePanel(r[0]));
         if (root.LabNotifications) root.LabNotifications.render(body);
@@ -160,6 +173,7 @@
       var error = h('p', { class: 'form-error', role: 'alert' });
       var count = h('span', { class: 'help', role: 'status', 'data-unsaved-count': '' });
       var saveButton = h('button', { class: 'btn primary', type: 'button', text: 'Save', 'data-save-defaults': '' });
+      var discardButton = h('button', { class: 'btn', type: 'button', text: 'Discard', 'data-discard-defaults': '', onclick: function () { hold.discard(); load(); } });
       function changes() {
         var patch = {}, body = {};
         fields.forEach(function (f) { f.update(patch); });
@@ -171,15 +185,16 @@
       function changed() {
         fields.forEach(function (f) { if (f.refresh) f.refresh(); });
         var n = Object.keys(changes().new_project_economy || {}).length + (changes().new_project_stop_idle_workers_after_minutes !== undefined ? 1 : 0);
-        unsaved = n > 0;
+        hold.unsaved = n > 0;
         count.textContent = n ? n + ' unsaved change' + (n === 1 ? '' : 's') : '';
-        saveButton.disabled = !unsaved;
+        saveButton.disabled = !hold.unsaved;
+        discardButton.disabled = !hold.unsaved;
       }
       saveButton.addEventListener('click', function () {
         error.textContent = '';
         saveButton.disabled = true;
         API.updateSettings(changes()).then(function () {
-          unsaved = false;
+          hold.discard();
           UI.toast('Defaults for new projects saved.');
           load();
         }, function (err) { error.textContent = UI.messageOf(err); changed(); });
@@ -190,7 +205,7 @@
         h('div', { class: 'field' }, h('label', { for: 'new-project-idle', text: 'Stop idle workers after' }), idle,
           h('span', { class: 'economy-default', text: 'Default: ' + d.new_project_stop_idle_workers_after_minutes }),
           h('span', { class: 'help', text: 'Minutes idle before warning the coordinator, then stopping the worker after a five-minute grace period. 0: off.' })),
-        error, h('div', { class: 'btn-row' }, count, saveButton));
+        error, h('div', { class: 'btn-row' }, count, discardButton, saveButton));
       form.addEventListener('input', changed);
       form.addEventListener('change', changed);
       changed();
@@ -236,9 +251,18 @@
         h('p', { class: 'note', text: 'These are set in the console\'s environment, and change only when it restarts.' })));
     }
 
+    // Leaving the page with unsaved defaults asks first, as the project's Settings page does.
+    function beforeUnload(e) { if (hold.unsaved) { e.preventDefault(); e.returnValue = ''; } }
+    host.atcBeforeLeave = function () {
+      if (!hold.unsaved || root.confirm('Discard unsaved defaults for new projects?')) return true;
+      root.history.replaceState(root.history.state, '', myHash);
+      return false;
+    };
+    root.addEventListener('beforeunload', beforeUnload);
     load();
-    return Live.watch({ types: ['console.settings_changed', 'machine.'], every: 30000 }, load);
+    var stop = Live.watch({ types: ['console.settings_changed', 'machine.'], every: 30000 }, load);
+    return function () { stop(); root.removeEventListener('beforeunload', beforeUnload); delete host.atcBeforeLeave; };
   }
 
-  root.LabSettings = { settingsView: settingsView };
-})(window);
+  root.LabSettings = { settingsView: settingsView, newProjectsHold: newProjectsHold };
+})(typeof window !== 'undefined' ? window : globalThis);

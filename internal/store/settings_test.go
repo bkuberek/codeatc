@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"slices"
+	"sync"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/store"
@@ -451,5 +452,41 @@ func TestNewProjectDefaultsSettings(t *testing.T) {
 	}
 	if s, _, _ := f.SettingsState(f.ctx); s.NewProjectEconomy != "" || s.NewProjectStopIdleMinutes != 30 {
 		t.Fatalf("after reset = %+v", s)
+	}
+}
+
+// A merge patch of new_project_economy merges with the stored object inside the transaction that writes it, so
+// patches that race each lose no key (review of G30-E6).
+func TestNewProjectEconomyMergePatchesDoNotLoseKeys(t *testing.T) {
+	f := newFixture(t)
+	patches := []string{`{"digest_hold_minutes":30}`, `{"digest_max_items":4}`, `{"reuse_below_tokens":50000}`, `{"coordinator_compact_above_tokens":150000}`}
+	var wg sync.WaitGroup
+	errs := make([]error, len(patches))
+	for i, p := range patches {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = f.ChangeSettings(f.ctx, map[string]any{store.SettingNewProjectEconomy: store.EconomyMergePatch(p)}, owner, nil)
+		}()
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("patch %s: %v", patches[i], err)
+		}
+	}
+	s, _, _ := f.SettingsState(f.ctx)
+	if e := store.ParseEconomy(json.RawMessage(s.NewProjectEconomy)); e.DigestHoldMinutes != 30 || e.DigestMaxItems != 4 || e.ReuseBelowTokens != 50000 || e.CoordinatorCompactAboveTokens != 150000 {
+		t.Fatalf("after the merges = %s", s.NewProjectEconomy)
+	}
+	// Nulls return every key to its default, and an object left empty is no row.
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingNewProjectEconomy: store.EconomyMergePatch(`{"digest_hold_minutes":null,"digest_max_items":null,"reuse_below_tokens":null,"coordinator_compact_above_tokens":null}`)}, owner, nil); err != nil {
+		t.Fatal(err)
+	}
+	if s, set, _ := f.SettingsState(f.ctx); s.NewProjectEconomy != "" || slices.Contains(set, store.SettingNewProjectEconomy) {
+		t.Fatalf("after the nulls = %q, set %v", s.NewProjectEconomy, set)
+	}
+	if _, err := f.ChangeSettings(f.ctx, map[string]any{store.SettingNewProjectEconomy: store.EconomyMergePatch(`{"nope":1}`)}, owner, nil); !errors.Is(err, store.ErrInvalid) {
+		t.Fatalf("an unknown key = %v, want invalid", err)
 	}
 }

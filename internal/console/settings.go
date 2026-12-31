@@ -358,17 +358,15 @@ func (c *Console) settingValue(ctx context.Context, key string, raw json.RawMess
 		if err != nil {
 			return nil, err
 		}
-		merged, err := store.MergeEconomy(json.RawMessage(s.NewProjectEconomy), raw)
+		_, err = store.MergeEconomy(json.RawMessage(s.NewProjectEconomy), raw)
 		if errors.Is(err, store.ErrInvalid) {
 			return nil, protocol.Invalid("%s: %s", key, invalidDetail(err))
 		}
 		if err != nil {
 			return nil, err
 		}
-		if string(merged) == "{}" {
-			return nil, nil
-		}
-		return merged, nil
+		// The merge is tried here for a clear refusal; ChangeSettings merges the patch inside its transaction.
+		return store.EconomyMergePatch(raw), nil
 	case store.SettingDefaultCoordinatorMachine:
 		var ref string
 		if json.Unmarshal(raw, &ref) != nil || strings.TrimSpace(ref) == "" {

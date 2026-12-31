@@ -159,6 +159,17 @@ func TestModelsAndTiersPresets(t *testing.T) {
 				t.Fatalf("the defaults for new projects = %s, idle %d", s.NewProjectEconomy, s.NewProjectStopIdleMinutes)
 			}
 			wait(`document.documentElement.scrollWidth<=innerWidth`)
+
+			// Unsaved defaults survive a refresh of the page, which still redraws the rest; Discard returns them.
+			eval(`__browserClick(` + panel + `.querySelector('[data-preset="defaults"]'))`)
+			wait(panel + `.querySelector('[data-preset-status]').textContent==='Defaults' && ` + panel + `.querySelector('[data-unsaved-count]').textContent!==''`)
+			eval(`window.__capBefore=document.querySelector('[data-focus-key="cap"]');window.__panelBefore=` + panel + `;var c=window.__capBefore;c.value='5';c.dispatchEvent(new Event('input',{bubbles:true}));__browserClick(c.closest('.settings-form').querySelector('.btn.primary'))`)
+			wait(`document.querySelector('[data-focus-key="cap"]')!==window.__capBefore && document.querySelector('[data-focus-key="cap"]').value==='5'`)
+			wait(panel + `===window.__panelBefore && ` + panel + `.querySelector('[data-preset-status]').textContent==='Defaults' && ` + panel + `.querySelector('[data-unsaved-count]').textContent!==''`)
+			shoot("new-projects-unsaved", "[data-new-project-defaults]")
+			eval(`__browserClick(` + panel + `.querySelector('[data-discard-defaults]'))`)
+			wait(panel + `.querySelector('[data-preset-status]').textContent==='Economy' && ` + panel + `.querySelector('[data-unsaved-count]').textContent==='' && ` + panel + `.querySelector('[data-save-defaults]').disabled && ` + panel + `.querySelector('[data-discard-defaults]').disabled`)
+			wait(`document.documentElement.scrollWidth<=innerWidth`)
 		})
 	}
 }

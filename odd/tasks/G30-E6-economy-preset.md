@@ -34,3 +34,12 @@ The launch branch was reset to `origin/feat/economy-e3a` and then merged with `o
 - The Usage "Per task" tab's break-even: a later slice, once E0's ledger has a week of data.
 - `lean_profile`: not merged yet, so it is in neither the panel nor the presets.
 - `TestTheWorkViewInABrowser` fails on this base as it does on E4 and its base. It counts 11 settings panels, though E2 added the twelfth, and its board overflows. This change does not touch either.
+
+## Review fix
+
+A review of the branch asked for two changes and two nits:
+
+- The spec's "Tier: coordinator" example said "Codex the CLI's default, low"; the page and the browser test say "the CLI’s default model". The spec now gives the page's wording and says the Economy preset's coordinator entry for Codex is the CLI's default model at low effort.
+- While Defaults for new projects held unsaved changes, `load()` returned early, so the whole Settings page stopped refreshing (a saved machine cap, a Reset or a live event left the effective cap, the marks and the machine list stale). Now only that panel is held across a refresh (`newProjectsHold`), the rest is redrawn, the panel has a Discard button, and leaving the page asks for confirmation as the project Settings page does. Tests: `web/app/settings.test.js` (the hold) and the browser test `TestModelsAndTiersPresets` (a refresh with unsaved defaults, then Discard, on desk and phone).
+- `new_project_economy` is now merged with the stored object inside the transaction that writes it (`store.EconomyMergePatch`); the console still tries the merge first for a clear refusal. Test: `TestNewProjectEconomyMergePatchesDoNotLoseKeys` (racing patches lose no key).
+- `TestAnInvalidEconomyCreatesNoProject`: `POST /v1/projects` with an invalid `economy` answers 400 and creates no project.

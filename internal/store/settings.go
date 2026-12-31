@@ -245,6 +245,10 @@ func (q *Queries) DefaultCoordinatorMachine(ctx context.Context) (Machine, error
 // transaction, the settings before and after, and the keys that changed. Its error rolls the change back.
 type SettingsHookFunc func(ctx context.Context, tx *Tx, old, next Settings, changed []string) error
 
+// EconomyMergePatch is a merge patch for new_project_economy. ChangeSettings merges it with the stored object inside
+// its transaction, so two concurrent patches cannot lose one merge; a plain json.RawMessage replaces the object.
+type EconomyMergePatch json.RawMessage
+
 // ChangeSettings changes the runtime settings the patch names, in one transaction (data-model.md, "Settings"): a
 // value is the setting's own (a string, an int, an int64 or a bool), and nil resets it to its default, which
 // deletes its row. Only the keys whose value differs from the stored one are written; the hook then runs, and one
@@ -285,8 +289,10 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 	var changed []string
 	var next Settings
 	set := map[string]bool{}
+	final := map[string]any{}
 	err = s.InTx(ctx, func(ctx context.Context, tx *Tx) error {
 		changed, next = nil, old
+		clear(final)
 		stored, err := tx.storedSettings(ctx, keys)
 		if err != nil {
 			return err
@@ -295,6 +301,17 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 		for _, k := range keys {
 			v := patch[k]
 			raw, has := stored[k]
+			if mp, ok := v.(EconomyMergePatch); ok {
+				merged, err := MergeEconomy(raw, json.RawMessage(mp))
+				if err != nil {
+					return err
+				}
+				v = json.RawMessage(merged)
+				if string(merged) == "{}" {
+					v = nil
+				}
+			}
+			final[k] = v
 			if v == nil {
 				if !has {
 					continue
@@ -347,7 +364,7 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 	if len(changed) > 0 {
 		s.storeSettings(func(v *Settings) {
 			for _, k := range changed {
-				applySetting(v, k, patch[k], local)
+				applySetting(v, k, final[k], local)
 			}
 		}, set)
 	}
@@ -584,6 +601,13 @@ func validateSetting(key string, v any) error {
 			return invalid("%s is a machine", key)
 		}
 	case SettingNewProjectEconomy:
+		if mp, ok := v.(EconomyMergePatch); ok {
+			var patchDoc map[string]json.RawMessage
+			if json.Unmarshal(mp, &patchDoc) != nil || patchDoc == nil {
+				return invalid("%s is an object of economy settings", key)
+			}
+			return nil
+		}
 		raw, ok := v.(json.RawMessage)
 		var doc map[string]json.RawMessage
 		if !ok || json.Unmarshal(raw, &doc) != nil || doc == nil {

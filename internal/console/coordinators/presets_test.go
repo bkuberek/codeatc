@@ -3,6 +3,7 @@ package coordinators_test
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/bkuberek/codeatc/internal/console"
@@ -101,5 +102,20 @@ func TestANewProjectTakesTheConsoleDefaults(t *testing.T) {
 	}
 	if p := r.project(map[string]any{"slug": "alpha-after", "name": "After"}); p.Economy.Preset != "" || p.StopIdleWorkersAfterMinutes != 30 {
 		t.Fatalf("a project after the reset = %+v", p.Economy)
+	}
+}
+
+// A project created with an economy the console refuses answers 400 and creates nothing (review of G30-E6).
+func TestAnInvalidEconomyCreatesNoProject(t *testing.T) {
+	r := newRig(t)
+	for _, bad := range []json.RawMessage{json.RawMessage(`{"nope": 1}`), json.RawMessage(`{"soft_pct": 0}`), json.RawMessage(`[1]`)} {
+		got := r.do(http.MethodPost, "/v1/projects", map[string]any{"slug": "alpha-bad", "name": "Bad", "economy": bad})
+		if got.status != http.StatusBadRequest {
+			t.Errorf("economy %s: %d %s, want 400", bad, got.status, got.body)
+		}
+	}
+	list := r.do(http.MethodGet, "/v1/projects", nil)
+	if list.status != http.StatusOK || strings.Contains(string(list.body), "alpha-bad") {
+		t.Fatalf("projects after refusals: %d %s", list.status, list.body)
 	}
 }
