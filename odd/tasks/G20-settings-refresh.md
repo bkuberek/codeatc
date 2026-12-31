@@ -14,3 +14,7 @@ The project Settings view rebuilt its entire form on any `project.*` event, a re
 ## Test
 
 `TestTheWorkViewInABrowser` in `internal/integration/browser` runs Test connection, triggers the page's project refresh, waits for the project read to complete, and asserts that the same result node is still in the page.
+
+## Coordinator fix
+
+The first version compared the whole of what the page read, the machines' live reports included, so on a real console (where each heartbeat changes a machine's load, memory and last-seen time) nearly every refresh still rebuilt the form. `settingsSignature` now compares only what the form shows: the project without its coordinator's live state, and each machine's ID, name, status, workers mark and home. A node test pins both sides.
