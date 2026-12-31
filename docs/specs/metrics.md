@@ -351,6 +351,8 @@ How `atcd` reads the directory (`internal/daemon/usage`):
 - **Silent status line.** A live Claude session that session discovery has followed, with its transcript, for 30 minutes and that has no file in the directory means the status line writes nothing for `atcd`: the step is missing, or it writes to another directory. `atcd` then logs one warning with the directory and the number of such sessions, at most once every 6 hours. The account's windows still reach the console from its other machines ([Subscription detection and assignment](#subscription-detection-and-assignment)).
 - **Cost.** `cost.total_cost_usd` of each file is the status line's cost of that session. It is `cost_usd` of the Claude session's `usage.session` (see [Cost semantics](#cost-semantics)), through the `SessionCost` hook of session discovery.
 
+A change in the selected session cost, its availability, or its source counts as a usage change even when tokens and context stay unchanged. Cost-only corrections obey the existing 60-second usage reporting gap; a final correction when the generation ends bypasses that gap. An unchanged cost and source do not cause repeated reports.
+
 The step that writes the file goes into the owner's status line script, which owns that file; CodeATC does not install it. The block is copy-ready, and a test runs it against a sample of the status line's input and reads the file it writes with the reader above. `$input` is the JSON of stdin. The step starts one `jq` process, which the script's existing jq error handling already allows for, and prints nothing:
 
 <!-- snippet:statusline-step -->
