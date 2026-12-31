@@ -343,8 +343,8 @@ func briefDataFor(ctx context.Context, q *store.Queries, p store.Project, place 
 		MergePolicy: p.MergePolicy, ReviewPolicy: p.ReviewPolicy, Machines: machines, MachineCaps: machineCapsText(live, settings), Generation: place.generation,
 		MaxWorkers: p.MaxWorkers, LaunchesPerHour: p.LaunchesPerHour, Ceiling: p.SubscriptionCeilingPct,
 		MemoryFloor: formatGiB(settings.MemoryFloorBytes), Supervised: p.Autonomy == store.AutonomySupervised,
-		ReviewSizing: p.EconomySettings().ReviewSizing,
 		Adopted: place.adopted, CWD: place.cwd, Branch: place.branch, Tiers: briefTiersOf(p, roles), Escalation: briefEscalationOf(p),
+		ReviewSizing: p.EconomySettings().ReviewSizing,
 	}
 	for _, r := range roles {
 		entry := briefRoleEntry{
@@ -426,11 +426,11 @@ func setReviewPolicy(d *briefData) {
 // reviewSizingText is the end of work cycle step 6 with review_sizing on (coordinators.md, "Review sizing"): CI first,
 // the reviewer's tier, and a fix round's range.
 func reviewSizingText(tier string) string {
-	text := "Ask for a review only once CI is green on the head you name: a red build goes back to its author first."
+	text := "Ask for a review only once CI is green on the head you name, where the repository has it: a red build goes back to its author first."
 	if tier != "" {
 		text += " " + tier
 	}
-	return text + " After [review changes], once the author has pushed the fix, have the next review cover only the fix's range (old_head..new_head, from the head the last review named to the new head) and say it is a fix round, unless the fix touched files the first review did not see; then name the whole range again."
+	return text + " After [review changes], once the author has pushed the fix, have the next review cover only the fix's range (old_head..new_head, from the head the last review named to the new head) and say it is a fix round, unless the fix touched files the first review did not see, or old_head is not an ancestor of new_head (the branch was rebased or force-pushed); then name the whole range again."
 }
 
 // reviewerTierText says at what tier the review step's reviewer runs with review_sizing on: a reviewer role launched
@@ -450,7 +450,7 @@ func reviewerTierText(d *briefData, policy string) string {
 		case role.boundToModel:
 			return "The reviewer role binds its own model and effort, so it reviews at them whatever the work's tier."
 		default:
-			return "It runs at the tier of the work it reviews (the for_lane worker's), unless the launch names another."
+			return "It runs at the tier of the work it reviews (the for_lane worker's), unless the launch names another tier, or a model without a tier."
 		}
 	}
 	return worker
