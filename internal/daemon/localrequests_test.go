@@ -143,14 +143,15 @@ func (l *reqLink) uploaded() [][]upload {
 	return append([][]upload(nil), l.uploads...)
 }
 
-// ownerProcs reads the real process table, and says this test process has a terminal: so atcd takes it for the
-// owner at a shell when no session is above it.
+// ownerProcs reads the real process table, and says this test process has a terminal and leads its terminal session,
+// as a command with a terminal of its own does: so atcd takes it for the owner at a shell when no session is above it.
 type ownerProcs struct{ localsock.ProcReader }
 
 func (p ownerProcs) Read(pid int) (localsock.ProcInfo, error) {
 	info, err := p.ProcReader.Read(pid)
 	if pid == os.Getpid() {
 		info.HasTTY = true
+		info.SID = pid
 	}
 	return info, err
 }
