@@ -35,3 +35,7 @@ A done item past either limit is archived. A line **N archived · Show** ends ea
 ## Not done
 
 The new browser test was run with headless Chromium only; this machine has no Chrome stable, so CI's Chrome run covers it.
+
+## Review fix
+
+The review (Codex, APPROVE) noted that a change to the archive limits from another tab left an open board stale until its next redraw. The panel now redraws its items when update() receives a project whose done_keep_days or done_max_items changed.

@@ -1216,7 +1216,14 @@
       node: node,
       headerControls: headerControls,
       setContext: function (c) { ctx = c; },
-      update: function (project) { p = project || p; if (shown && !view) header(); },
+      // update takes the project as read again: a change to its archive limits (G36) redraws the items at once.
+      update: function (project) {
+        var before = p;
+        p = project || p;
+        if (!shown) return;
+        if (!view) { header(); return; }
+        if (before && (before.done_keep_days !== p.done_keep_days || before.done_max_items !== p.done_max_items)) drawItems();
+      },
       show: function () { shown = true; draw(); open(); },
       hide: function () { shown = false; close(); },
       stop: function () { shown = false; close(); document.removeEventListener('visibilitychange', onVisibility); if (radar) radar.stop(); },
