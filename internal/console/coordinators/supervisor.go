@@ -299,7 +299,7 @@ func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Pr
 	}
 	prepared.ScheduleID = body.ScheduleID
 	var s store.Session
-	save := func(tx *store.Tx) error {
+	save := func(ctx context.Context, tx *store.Tx) error {
 		var err error
 		if s, _, err = tx.CreateLaunch(ctx, prepared); err != nil {
 			return err
@@ -307,7 +307,7 @@ func (m *Module) launchCoordinator(ctx context.Context, tx *store.Tx, p store.Pr
 		return tx.SetProjectCoordinator(ctx, p.ID, s.LaneID, false, by)
 	}
 	if tx != nil {
-		err = save(tx)
+		err = save(ctx, tx)
 	} else {
 		err = m.st.InTx(ctx, save)
 	}

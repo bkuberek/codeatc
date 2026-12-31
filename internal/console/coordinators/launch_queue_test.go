@@ -392,7 +392,7 @@ func TestHubWakeRunsOnlyLaunchQueue(t *testing.T) {
 	})}, coordinators.WithTick(time.Hour))
 	eventually(t, "initial supervision", func() bool { return expirations.Load() > 0 })
 	// The transaction barrier lets the initial expiry transaction complete.
-	if err := r.st.InTx(t.Context(), func(*store.Tx) error { return nil }); err != nil {
+	if err := r.st.InTx(t.Context(), func(context.Context, *store.Tx) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	baseline := expirations.Load()
@@ -447,7 +447,7 @@ func TestHubWakeDuringQueueReadIsRetained(t *testing.T) {
 		}
 	})}, coordinators.WithTick(time.Hour))
 	eventually(t, "initial supervision", func() bool { return expirations.Load() > 0 })
-	if err := r.st.InTx(t.Context(), func(*store.Tx) error { return nil }); err != nil {
+	if err := r.st.InTx(t.Context(), func(context.Context, *store.Tx) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	module = r.coord

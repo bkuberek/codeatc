@@ -33,7 +33,9 @@ func TestPauseWritesWaitForSQLiteWriter(t *testing.T) {
 			writer := make(chan error, 1)
 			var once sync.Once
 			releaseWriter := func() { once.Do(func() { close(release) }) }
-			go func() { writer <- st.InTx(ctx, func(_ *store.Tx) error { close(held); <-release; return nil }) }()
+			go func() {
+				writer <- st.InTx(ctx, func(context.Context, *store.Tx) error { close(held); <-release; return nil })
+			}()
 			<-held
 			defer func() {
 				releaseWriter()
@@ -99,7 +101,7 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 			var once sync.Once
 			releaseWriter := func() { once.Do(func() { close(release) }) }
 			go func() {
-				writer <- st.InTx(ctx, func(tx *store.Tx) error {
+				writer <- st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 					// Hold the session row on Postgres as well as SQLite's writer slot.
 					if err := tx.RawExec(ctx, "UPDATE owner_sessions SET last_seen_at = last_seen_at WHERE token_digest = $1", "digest"); err != nil {
 						return err
@@ -179,7 +181,7 @@ func TestOwnerSessionRefreshRechecksAfterWriter(t *testing.T) {
 					return
 				}
 				// A subsequent transaction is a barrier before inspecting persisted state.
-				if err := st.InTx(ctx, func(tx *store.Tx) error {
+				if err := st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 					n, err := tx.RawCount(ctx, "owner_sessions", fmt.Sprintf("last_seen_at <> %d", created.LastSeenAt))
 					if err != nil {
 						return err

@@ -84,7 +84,7 @@ type NewSchedule struct {
 // A name in use is ErrNameTaken.
 func (q *Queries) CreateSchedule(ctx context.Context, n NewSchedule, changes map[string]any, by Actor) (Schedule, error) {
 	var out Schedule
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		now := q.nowMs()
 		var err error
 		out, err = queryOne[Schedule](ctx, q.db, `
@@ -153,7 +153,7 @@ type ScheduleUpdate struct {
 // ErrNameTaken.
 func (q *Queries) UpdateSchedule(ctx context.Context, id string, u ScheduleUpdate, changes map[string]any, by Actor) (Schedule, error) {
 	var out Schedule
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.LockSchedule(ctx, id)
 		if err != nil {
 			return err
@@ -194,7 +194,7 @@ WHERE id = $1 RETURNING `+scheduleCols, id, name, cron, runAt, action, next, q.n
 func (q *Queries) SetSchedulePaused(ctx context.Context, id string, paused bool, next *int64, reason string, by Actor) (Schedule, bool, error) {
 	var out Schedule
 	var changed bool
-	err := q.atomic(ctx, func(q *Queries) error {
+	err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		cur, err := q.LockSchedule(ctx, id)
 		if err != nil {
 			return err
@@ -227,7 +227,7 @@ UPDATE schedules SET paused = $2, next_run_at = $3, updated_at = $4 WHERE id = $
 
 // DeleteSchedule deletes a schedule with its runs and writes schedule.deleted with its name.
 func (q *Queries) DeleteSchedule(ctx context.Context, id string, by Actor) error {
-	return q.atomic(ctx, func(q *Queries) error {
+	return q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 		var name string
 		err := q.db.QueryRow(ctx, "DELETE FROM schedules WHERE id = $1 RETURNING name", id).Scan(&name)
 		if err != nil {
@@ -405,7 +405,7 @@ func (q *Queries) deleteSessionsInBatches(ctx context.Context, where string, arg
 	var total int64
 	for {
 		var n int
-		err := q.atomic(ctx, func(q *Queries) error {
+		err := q.atomic(ctx, func(ctx context.Context, q *Queries) error {
 			lanes, err := queryAll[laneRef](ctx, q.db, sql, arg)
 			if err != nil {
 				return fmt.Errorf("store: retention delete from sessions: %w", err)

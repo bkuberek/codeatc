@@ -205,8 +205,8 @@ func TestUTCSlotsSurviveWholeUTCDayMinuteRetentionAndLateUsage(t *testing.T) {
 
 func TestSlotAndMinuteWritesRollbackTogether(t *testing.T) {
 	f := newFixture(t)
-	err := f.InTx(f.ctx, func(tx *store.Tx) error {
-		if err := tx.AddUsageMinute(f.ctx, store.UsageMinute{MachineID: "alpha", Provider: "claude", Model: "example", MinuteAt: t0.UnixMilli(), InputTokens: 10}); err != nil {
+	err := f.InTx(f.ctx, func(ctx context.Context, tx *store.Tx) error {
+		if err := tx.AddUsageMinute(ctx, store.UsageMinute{MachineID: "alpha", Provider: "claude", Model: "example", MinuteAt: t0.UnixMilli(), InputTokens: 10}); err != nil {
 			return err
 		}
 		return context.Canceled

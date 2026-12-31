@@ -346,7 +346,7 @@ func (m *Module) broadcast(ctx context.Context, in protocol.BroadcastRequest) (p
 	}
 	var reply protocol.BroadcastReply
 	var notes []ownerNotice
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		var err error
 		reply, notes, err = m.broadcastIn(ctx, tx, in, body, redacted)
 		return err

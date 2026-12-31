@@ -128,7 +128,7 @@ func (w *commandWorld) fromSession(s store.Session, kind, body, replyTo string) 
 	w.t.Helper()
 	ctx := w.t.Context()
 	var out store.Message
-	err := w.st.InTx(ctx, func(tx *store.Tx) error {
+	err := w.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSession, s.LaneID)
 		if err != nil {
 			return err
@@ -149,7 +149,7 @@ func (w *commandWorld) toSession(s store.Session, body string) store.Message {
 	ctx := w.t.Context()
 	var out store.Message
 	gen := s.Generation
-	err := w.st.InTx(ctx, func(tx *store.Tx) error {
+	err := w.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromOwner, "owner")
 		if err != nil {
 			return err

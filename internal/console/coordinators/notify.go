@@ -87,7 +87,7 @@ func (m *Module) notice(ctx context.Context, msg store.NewMessage, text string) 
 		text = text[:store.MaxBodyBytes]
 	}
 	ctx = context.WithoutCancel(ctx)
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
@@ -103,7 +103,7 @@ func (m *Module) notice(ctx context.Context, msg store.NewMessage, text string) 
 
 // notifyOwnerOperational keeps the restart notice and its optional alert in one transaction.
 func (m *Module) notifyOwnerOperational(ctx context.Context, s store.Session, text string) {
-	err := m.st.InTx(ctx, func(tx *store.Tx) error {
+	err := m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
 		seq, err := tx.NextSenderSeq(ctx, store.FromSystem, store.SystemActor.ID)
 		if err != nil {
 			return err
