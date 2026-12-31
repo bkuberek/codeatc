@@ -180,7 +180,13 @@ A path of the socket longer than 103 bytes cannot be bound on macOS, so `atcd` r
 These complete the commands of the console.
 
 - `atc-tower demo` runs a synthetic console with six invented machines and scripted agents, on a throwaway SQLite file and a loopback port from 18000 up, all under one directory it removes when it stops ([demo.md](./demo.md)).
-- `atc-tower db copy --from URL --to URL` copies the console's database to another backend, or to another database of the same one, with the console stopped ([data-model.md](./data-model.md#moving-between-backends)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///absolute/path` for a file. It migrates the destination, refuses a source whose migrations are not exactly the binary's and a destination that holds any row, copies every table in one transaction, prints the rows copied per table, and exits 0. It exits 1 with nothing copied on any failure, and 2 for a wrong command line. It prints no URL, because a URL can hold a password.
+- `atc-tower db copy --from SOURCE --to DEST` copies the console's database to another backend, or to another database of the same one, with the console stopped ([data-model.md](./data-model.md#moving-between-backends)). Each end is a database URL in the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///absolute/path` for a file. Its command line is readable by every user of the machine (`ps`, `/proc/<pid>/cmdline`), so a password never goes there. Each flag names where its URL comes from:
+  - `secrets`: `ATC_TOWER_DATABASE_URL` in the console's secrets file (`ATC_TOWER_SECRETS_FILE`, or its default), read with the rules of `serve`, without the environment fallback.
+  - `env:NAME`: the value of the environment variable `NAME`.
+  - `-`: the first line of standard input, for a pipe from a password manager. Only one end reads it.
+  - The URL itself, when it holds no password: a SQLite URL, or a Postgres URL whose password comes from `PGPASSWORD` or a `~/.pgpass` file.
+
+  A URL on the command line that holds a password (in its user information, or in a `password` or `sslpassword` parameter), or that is not a `postgres://` or `postgresql://` URL, is deprecated: this release still copies it, after a warning on standard error that names the flag and the three other forms; the next release refuses it. It migrates the destination, refuses a source whose migrations are not exactly the binary's and a destination that holds any row, copies every table in one transaction, prints the rows copied per table, and exits 0. It exits 1 with nothing copied on any failure, and 2 for a wrong command line or an end that gives no URL: an unset or empty variable, a secrets file that `serve` would refuse or that holds no `ATC_TOWER_DATABASE_URL`, an empty first line, or `-` on both ends. It prints no URL, in its output or its errors, because a URL can hold a password; its messages name the flag and, for `env:NAME`, the variable.
 
 - Owner sign-in is a page of the web UI that asks for the owner token, a 64-hexadecimal-character string that setup printed once and the owner keeps, in a password manager for example. The console compares the SHA-256 of what it is given with `ATC_TOWER_OWNER_TOKEN_HASH` in constant time and sets the session cookie ([security.md](./security.md#access-to-the-console)).
 - A release is tagged `v<version>`: `v0.1.0` was the first, `v0.2.0` adds projects with several repositories and the context use of a session (its migrations `0002_repositories.sql` and `0003_session_context.sql` run when the console starts), and `v0.2.3` adds the files of messages and the inbox's unread count and filters (its migration `0004_attachments.sql` runs when the console starts, and the console then needs a data directory, `ATC_TOWER_DATA_DIR` or its default). The archives are those of [Releases](#releases).
@@ -510,7 +516,7 @@ Phase B of proposal 0001 changes the store, not the database server. An install 
 
 1. **Before upgrading, take a `pg_dump` of the console's database.**
 2. Install the release and restart the console. It applies the new Postgres migrations, if the release has any, and logs its schema version. Nothing else changes: no variable, no unit and no setting.
-3. To move to SQLite later, stop the console, run `atc-tower db copy --from <the postgres URL> --to sqlite:///<data dir>/atc-tower.db`, unset `ATC_TOWER_DATABASE_URL`, and start it.
+3. To move to SQLite later, stop the console, run `atc-tower db copy --from secrets --to sqlite:///<data dir>/atc-tower.db`, remove `ATC_TOWER_DATABASE_URL` from the console's secrets file, and start it.
 
 ## Visible changes on upgrade
 

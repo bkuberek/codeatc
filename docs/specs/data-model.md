@@ -932,7 +932,7 @@ The console opens the file with `journal_mode=WAL`, `busy_timeout` 5 s, `foreign
 
 ### Moving between backends
 
-`atc-tower db copy --from URL --to URL` copies a database to another backend, or to another database of the same backend ([deployment.md](./deployment.md#the-other-commands)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///path` for a file.
+`atc-tower db copy --from SOURCE --to DEST` copies a database to another backend, or to another database of the same backend ([deployment.md](./deployment.md#the-other-commands)). Each URL takes the forms of `ATC_TOWER_DATABASE_URL`, with `sqlite:///path` for a file, and comes from the console's secrets file, an environment variable or standard input, so that no password is on the command line.
 
 1. It migrates the destination, and refuses unless the source holds exactly the migrations this binary has: an older source is migrated first by starting the console on it.
 2. It refuses a destination with any row in a table other than `schema_migrations`.
