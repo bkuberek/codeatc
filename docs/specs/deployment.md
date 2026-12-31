@@ -101,7 +101,7 @@ With `tailscale` access and no `ATC_TOWER_BASE_URL`, nothing names the console's
 
 `local` access always has a base URL, its default when the variable is unset, because its Host check compares with it. `atc-tower setup console` without `--base-url` writes none, prints no join string for the first machine, and says to make one in the Machines page.
 
-`GET /healthz` answers `200 {"status":"ok"}` while the database answers, and `503` when it does not. It takes no credential and shows nothing else, so a supervisor can use it.
+`GET /healthz` answers `200 {"status":"ok"}` while the database answers, and `503 unavailable` for any failure of the database, whatever its error. It takes no credential (the Host check still applies) and shows nothing else, so a supervisor can use it.
 
 The console logs to standard error in `slog` text form, which the journal collects: one line per request with the route pattern, the status and the duration, and one line per notable event. It never logs a secret, a credential, a join token, a session token, an owner token, a request header or a body.
 

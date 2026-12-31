@@ -19,7 +19,7 @@ Project settings' Coordinator section has provider, model and effort for new coo
 - Bodies are JSON of at most 1 MiB, answers are JSON, and times are UTC epoch milliseconds. The one exception is the files of messages ([Messages](#messages)): an upload is a multipart form, and a file is served as its bytes. An error is the envelope of the worker protocol, `{"error": {"code": "...", "message": "..."}}`, with these codes: `forbidden` (403), `session_required` (401), `bad_credential` (401, a wrong owner token), `invalid` (400), `not_found` (404), `join_token_used` (409), `unavailable` (503, with `Retry-After: 5`) and `internal` (500). A message never repeats a token or what the request held.
 - A wrong owner token is answered after a delay that grows with each failure, and a wrong token while too many failures wait is answered `429 too_many_attempts` at once; the right token is never delayed or refused ([security.md](./security.md#sign-in-and-sessions)).
 - Every answer carries `Cache-Control: no-store`, except the bytes of an attachment, which never change under their ID: `private, max-age=86400, immutable`, so that the inbox does not fetch a photo again at every refresh.
-- Unknown routes answer `404 not_found` as JSON. `GET /healthz` is the one route with no gate: it answers `200 {"status":"ok"}` while the database answers and `503` when it does not.
+- Unknown routes answer `404 not_found` as JSON. `GET /healthz` takes no credential and no session (the Host check of the access provider still applies): it answers `200 {"status":"ok"}` while the database answers and `503 unavailable` for any failure of the database, whatever its error; the error is logged, never returned.
 
 ## Sign-in and the pages
 
