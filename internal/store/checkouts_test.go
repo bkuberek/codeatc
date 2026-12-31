@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -320,10 +321,8 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN worktree_root TEXT"); err != nil {
 		t.Fatal(err)
 	}
-	// A column a later migration adds, which the project queries read (0049).
-	if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN trust_own_worktrees BOOLEAN NOT NULL DEFAULT TRUE"); err != nil {
-		t.Fatal(err)
-	}
+	// The columns later migrations add, which the project queries read (0049, 0051).
+	addLaterProjectColumns(t, st)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines ADD COLUMN home TEXT"); err != nil {
 		t.Fatal(err)
 	}
@@ -407,9 +406,7 @@ func TestMigration0041PinsTheCheckoutsInUse(t *testing.T) {
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN worktree_root"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN trust_own_worktrees"); err != nil {
-		t.Fatal(err)
-	}
+	dropLaterProjectColumns(t, st)
 	if err := st.RawExec(t.Context(), "ALTER TABLE machines DROP COLUMN home"); err != nil {
 		t.Fatal(err)
 	}
@@ -656,22 +653,24 @@ func before0041(t *testing.T) *fixture {
 	if err := st.MigrateWith(t.Context(), migrations[:split]); err != nil {
 		t.Fatal(err)
 	}
-	for _, q := range []string{"ALTER TABLE machines ADD COLUMN worktree_root TEXT", "ALTER TABLE repositories ADD COLUMN checkout_path TEXT", "ALTER TABLE machines ADD COLUMN home TEXT", "ALTER TABLE projects ADD COLUMN trust_own_worktrees BOOLEAN NOT NULL DEFAULT TRUE"} {
+	for _, q := range []string{"ALTER TABLE machines ADD COLUMN worktree_root TEXT", "ALTER TABLE repositories ADD COLUMN checkout_path TEXT", "ALTER TABLE machines ADD COLUMN home TEXT"} {
 		if err := st.RawExec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
 	}
+	addLaterProjectColumns(t, st)
 	return &fixture{Store: st, clock: clock, ctx: t.Context()}
 }
 
 func (f *fixture) after0041(t *testing.T) {
 	t.Helper()
 	// An older console pinned nothing at launch and had no home column: this release's store did, so both go.
-	for _, q := range []string{"ALTER TABLE machines DROP COLUMN worktree_root", "ALTER TABLE projects DROP COLUMN trust_own_worktrees", "DELETE FROM repository_checkouts", "ALTER TABLE repositories DROP COLUMN checkout_path", "ALTER TABLE machines DROP COLUMN home"} {
+	for _, q := range []string{"ALTER TABLE machines DROP COLUMN worktree_root", "DELETE FROM repository_checkouts", "ALTER TABLE repositories DROP COLUMN checkout_path", "ALTER TABLE machines DROP COLUMN home"} {
 		if err := f.RawExec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
 	}
+	dropLaterProjectColumns(t, f)
 	if err := f.Migrate(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -757,5 +756,36 @@ func TestMigration0041AcrossHomesProjectsAndWorktrees(t *testing.T) {
 	m, err := f.GetMachine(t.Context(), mac.ID)
 	if err != nil || m.HomeDir == nil || *m.HomeDir != "/Users/user" {
 		t.Errorf("beta's home after 0041 = %v, %v", m.HomeDir, err)
+	}
+}
+
+// laterProjectColumns are the project columns that migrations after the ones these tests stop at add, and that this
+// release's project queries read: a fixture written by this store before such a migration needs them, and drops them
+// again before the migrations run.
+var laterProjectColumns = []struct{ name, def string }{
+	{"trust_own_worktrees", "BOOLEAN NOT NULL DEFAULT TRUE"}, // 0049
+	{"done_keep_days", "INTEGER NOT NULL DEFAULT 7"},         // 0051
+	{"done_max_items", "INTEGER NOT NULL DEFAULT 20"},        // 0051
+}
+
+type rawExecer interface {
+	RawExec(ctx context.Context, query string, args ...any) error
+}
+
+func addLaterProjectColumns(t *testing.T, st rawExecer) {
+	t.Helper()
+	for _, c := range laterProjectColumns {
+		if err := st.RawExec(t.Context(), "ALTER TABLE projects ADD COLUMN "+c.name+" "+c.def); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func dropLaterProjectColumns(t *testing.T, st rawExecer) {
+	t.Helper()
+	for _, c := range laterProjectColumns {
+		if err := st.RawExec(t.Context(), "ALTER TABLE projects DROP COLUMN "+c.name); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

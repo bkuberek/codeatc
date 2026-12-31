@@ -58,7 +58,7 @@ func TestAnObservedSessionNeedsConfirmationForAnInteractiveAttachAndInput(t *tes
 	lane := m.observe(observedRow(7001, server.path, "byhand:@0.%0"))
 
 	// Without the confirmation only the read-only attach goes through.
-	if conn, refused := owner.dial(attachPath(lane, interactive())); conn != nil || refused.code() != protocol.CodeObservedConfirmationRequired || refused.StatusCode != http.StatusForbidden {
+	if refused := owner.dialRefused("an unconfirmed interactive attach", attachPath(lane, interactive())); refused.code() != protocol.CodeObservedConfirmationRequired || refused.StatusCode != http.StatusForbidden {
 		t.Fatalf("an unconfirmed interactive attach: %d %s", refused.StatusCode, refused.Body)
 	}
 	conn, refused := owner.dial(attachPath(lane, protocol.AttachParams{Cols: 100, Rows: 30, ReadOnly: true}))
