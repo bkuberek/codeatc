@@ -306,7 +306,7 @@ func (s *Store) ChangeSettings(ctx context.Context, patch map[string]any, by str
 				if err != nil {
 					return err
 				}
-				v = json.RawMessage(merged)
+				v = merged
 				if string(merged) == "{}" {
 					v = nil
 				}
