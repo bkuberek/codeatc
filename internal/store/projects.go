@@ -235,7 +235,7 @@ RETURNING `+projectCols,
 			"coordinator_provider": out.CoordinatorProvider, "coordinator_model": out.CoordinatorModel, "coordinator_effort": out.CoordinatorEffort,
 			"autonomy": out.Autonomy, "merge_policy": out.MergePolicy, "review_policy": out.ReviewPolicy, "max_workers": out.MaxWorkers,
 			"stop_idle_workers_after_minutes": out.StopIdleWorkersAfterMinutes,
-			"economy": out.Economy,
+			"economy":                         out.Economy,
 			"launches_per_hour":               out.LaunchesPerHour, "allowed_machine_ids": out.AllowedMachineIDs, "subscription_ceiling_pct": out.SubscriptionCeilingPct,
 		}
 		if out.Color != nil {

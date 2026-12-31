@@ -76,3 +76,15 @@ func (unknownScreen) ReadCommandScreen(context.Context, string, int, string) (te
 func (unknownScreen) EnterCommand(context.Context, string, int, string) error {
 	return terminal.ErrCommandNotEntered
 }
+
+// NoticeGuardWindows runs the budget guard's notification pass once.
+func NoticeGuardWindows(ctx context.Context, m *Module, projects []store.Project) error {
+	return m.noticeGuardWindows(ctx, projects)
+}
+
+// ForgetGuardNotices forgets the budget guard's notifications the module remembers, as a restart does.
+func ForgetGuardNotices(m *Module) {
+	m.estimates.mu.Lock()
+	defer m.estimates.mu.Unlock()
+	m.estimates.notified, m.estimates.noticedAt = nil, 0
+}

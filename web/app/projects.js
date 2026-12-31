@@ -75,13 +75,33 @@
     return any ? patch : null;
   }
 
+  // GUARD_DEFAULTS are the budget guard's defaults (coordinators.md, "Budget guard"), for a console that sends none.
+  var GUARD_DEFAULTS = { budget_guard: false, pace: true, pace_margin_pct: 10, soft_pct: 70, hard_pct: 90, provider_by_headroom: true, daily_spend_cap_usd: null };
+
+  // guardPatch is the merge patch of the budget guard's settings that the Budget guard group's values make: only the
+  // keys that differ from the settings in effect, or null when none does. An empty daily cap is no cap (null).
+  function guardPatch(current, values) {
+    var patch = {}, any = false;
+    ['budget_guard', 'pace', 'provider_by_headroom'].forEach(function (k) {
+      if (!!values[k] !== !!current[k]) { patch[k] = !!values[k]; any = true; }
+    });
+    ['pace_margin_pct', 'soft_pct', 'hard_pct'].forEach(function (k) {
+      if (Number(values[k]) !== Number(current[k])) { patch[k] = Number(values[k]); any = true; }
+    });
+    var cap = String(values.daily_spend_cap_usd === null || values.daily_spend_cap_usd === undefined ? '' : values.daily_spend_cap_usd).trim();
+    var was = current.daily_spend_cap_usd === null || current.daily_spend_cap_usd === undefined ? null : Number(current.daily_spend_cap_usd);
+    var now = cap === '' ? null : Number(cap);
+    if (now !== was) { patch.daily_spend_cap_usd = now; any = true; }
+    return any ? patch : null;
+  }
+
   function reviewPolicyText(policy) {
     return policy === 'reviewer_role' ? 'the project’s reviewer role (coordinator chooses when none is marked)'
       : policy === 'coordinator_chooses' ? 'a reviewer whose provider and model the coordinator chooses'
       : 'the other provider';
   }
 
-  var X = { settingsPatch: settingsPatch, economyPatch: economyPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  var X = { settingsPatch: settingsPatch, economyPatch: economyPatch, guardPatch: guardPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -835,6 +855,60 @@
     };
   }
 
+  // budgetGuardField is the Budget guard group of the Economy panel (coordinators.md, "Budget guard"): its switch, off
+  // by default, and behind it the thresholds, pace, the provider choice and the daily cap, each with its default. Its
+  // keys go into the same economy patch as the Quiet coordinator group's.
+  function budgetGuardField(p) {
+    var e = p.economy || {}, d = Object.assign({}, GUARD_DEFAULTS, p.economy_defaults || {});
+    function value(k) { return e[k] === undefined ? d[k] : e[k]; }
+    function check(id, k) { return h('input', { type: 'checkbox', id: id, checked: !!value(k) }); }
+    function number(id, k, min, max) { return h('input', { type: 'number', id: id, min: String(min), max: String(max), value: String(value(k)) }); }
+    function defaultText(v) { return h('span', { class: 'economy-default', text: 'Default: ' + v }); }
+    var on = check('economy-budget-guard', 'budget_guard');
+    var pace = check('economy-pace', 'pace');
+    var margin = number('economy-pace-margin', 'pace_margin_pct', 0, 100);
+    var soft = number('economy-soft', 'soft_pct', 1, 100);
+    var hard = number('economy-hard', 'hard_pct', 1, 100);
+    var headroom = check('economy-headroom', 'provider_by_headroom');
+    var capValue = value('daily_spend_cap_usd');
+    var cap = h('input', { type: 'number', id: 'economy-spend-cap', min: '0.01', step: '0.01', placeholder: 'No cap',
+      value: capValue === null || capValue === undefined ? '' : String(capValue) });
+    var current = { budget_guard: on.checked, pace: pace.checked, pace_margin_pct: Number(margin.value), soft_pct: Number(soft.value),
+      hard_pct: Number(hard.value), provider_by_headroom: headroom.checked, daily_spend_cap_usd: capValue === undefined ? null : capValue };
+    function values() {
+      return { budget_guard: on.checked, pace: pace.checked, pace_margin_pct: margin.value, soft_pct: soft.value, hard_pct: hard.value,
+        provider_by_headroom: headroom.checked, daily_spend_cap_usd: cap.value };
+    }
+    function field(input, label, def, help) {
+      // A checkbox and its label share a line; the default and the help go below them, as under a number field.
+      var control = input.type === 'checkbox' ? h('div', { class: 'field check' }, input, h('label', { for: input.id, text: label }))
+        : [h('label', { for: input.id, text: label }), input];
+      return h('div', { class: 'field' }, control, defaultText(def), h('span', { class: 'help', text: help }));
+    }
+    var behind = h('div', { class: 'economy-guard-settings', 'data-guard-settings': '' },
+      field(soft, 'Soft threshold (%)', d.soft_pct, 'Past it, launches of items of priority 2 to 4 wait; the rest go ahead.'),
+      field(hard, 'Hard threshold (%)', d.hard_pct, 'Past it, with what the launch is expected to take, every coordinator launch waits for the window’s reset.'),
+      field(pace, 'Count a window ahead of pace as past soft', 'on', 'Ahead of pace: used more than even use through the window allows, plus the margin. Such a hold ends when even use catches up.'),
+      field(margin, 'Ahead of pace by more than (points)', d.pace_margin_pct, 'Points above even use before a window counts as ahead of pace.'),
+      field(headroom, 'Pick the provider furthest behind pace', 'on', 'For a role whose provider is random, instead of a coin flip. A provider the coordinator names is kept.'),
+      field(cap, 'Daily spend cap (US dollars)', 'no cap', 'Past this API-equivalent estimate for the day, coordinator launches wait until midnight. An estimate, not a bill. Empty: no cap.'));
+    function shown() { behind.hidden = !on.checked; }
+    on.addEventListener('change', shown);
+    shown();
+    return {
+      name: 'economy_guard', label: '', type: 'custom',
+      node: h('div', { class: 'economy-field', 'data-budget-guard': '' },
+        h('h4', { text: 'Budget guard' }),
+        field(on, 'Turn on the budget guard', 'off', 'Paces the coordinator’s launches against the subscription windows: held launches queue until they can run, instead of being refused at the subscription ceiling. Off: the ceiling applies as before.'),
+        behind),
+      get: values,
+      update: function (patch) {
+        var g = guardPatch(current, values());
+        if (g) patch.economy = Object.assign(patch.economy || {}, g);
+      },
+    };
+  }
+
   // trustOwnField is the Settings checkbox of trust_own_worktrees (terminal.md, "First-run dialogs").
   function trustOwnField(p) {
     var box = h('input', { type: 'checkbox', id: 'trust-own-worktrees', checked: !!p.trust_own_worktrees });
@@ -900,6 +974,7 @@
         help: 'Put before the opening prompt of every worker launched in this project, by you or the coordinator. Blank: nothing is added.' },
       restartResumeField(p),
       economyField(p),
+      budgetGuardField(p),
       trustOwnField(p),
       // The Work page's archive of done items (work.md, "The Work page", Archived done items).
       { name: 'done_keep_days', label: 'Keep done items on the board for (days)', type: 'number', min: 0, max: 3650, value: p.done_keep_days === undefined ? 7 : p.done_keep_days,
@@ -937,7 +1012,7 @@
       ['autonomy', 'Autonomy and merging', 'Set how independently the coordinator works and who merges.', ['autonomy', 'merge_policy', 'review_policy']],
       ['limits', 'Limits and machines', 'Control worker capacity and the machines available to the coordinator.', ['allowed_machine_ids', 'max_workers', 'launches_per_hour', 'stop_idle_workers_after_minutes', 'subscription_ceiling_pct']],
       ['coordinator', 'Coordinator', 'New coordinators receive the brief: the goal, repositories, limits, tracker, memory, review policy, and rules, unless a custom opening prompt replaces it.', ['coordinator_provider', 'coordinator_model', 'coordinator_effort', 'coordinator_machine_id', 'coordinator_restart_resume', 'coordinator_prompt', 'brief_template']],
-      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy']],
+      ['economy', 'Economy', 'Spend fewer credits. Each setting shows its default; the defaults keep how CodeATC worked before.', ['economy', 'economy_guard']],
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],

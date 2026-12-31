@@ -762,8 +762,12 @@
       viewControls: modeControls,
       broadcast: broadcast,
       reload: load,
-      // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner.
-      setNotices: function (awaiting, approvals) { ownerRows = root.LabRadar.inboxRows(awaiting, approvals); if (radar) radar.setOwnerItems(ownerRows); },
+      // setNotices gives the radar's Needs attention the count of the messages and launches that wait for the owner,
+      // and the windows the budget guard flags.
+      setNotices: function (awaiting, approvals, alerts) {
+        ownerRows = root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts));
+        if (radar) radar.setOwnerItems(ownerRows);
+      },
       // setContext gives the list the machines and projects a page already read, and redraws with them.
       setContext: function (c) { ctx = c; if (loaded) draw(); },
       stop: function () { gone = true; root.document.removeEventListener('keydown', composerEscape); closeComposer(); if (stop) stop(); if (stopRadio) stopRadio(); if (radar) radar.stop(); },
@@ -785,19 +789,21 @@
     host.appendChild(sessionsList.node);
     context().then(function (c) { ctx = c; }, function () {});
 
-    function drawNotices(awaiting, approvals) {
+    function drawNotices(awaiting, approvals, alerts) {
       U.clear(notices);
-      root.LabRadar.inboxRows(awaiting, approvals).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
-      sessionsList.setNotices(awaiting, approvals);
+      root.LabRadar.inboxRows(awaiting, approvals).concat(root.LabRadar.guardRows(alerts)).forEach(function (row) { notices.appendChild(h('a', { class: 'banner', href: row.href, text: row.text + '.' })); });
+      sessionsList.setNotices(awaiting, approvals, alerts);
     }
     function loadNotices() {
       return Promise.all([
         API.inbox(1).then(function (r) { return r.awaiting || 0; }, function () { return 0; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).length; }, function () { return 0; }),
-      ]).then(function (r) { drawNotices(r[0], r[1]); });
+        // The windows the budget guard flags (coordinators.md, "Budget guard"): none while every guard is off.
+        API.budgetGuard().then(function (r) { return r.alerts || []; }, function () { return []; }),
+      ]).then(function (r) { drawNotices(r[0], r[1], r[2]); });
     }
     loadNotices();
-    var stopNotices = Live.watch({ types: ['message.', 'approval.'], every: 30000 }, loadNotices);
+    var stopNotices = Live.watch({ types: ['message.', 'approval.', 'usage.window'], every: 30000 }, loadNotices);
     return function () { sessionsList.stop(); stopNotices(); host.classList.remove('sessions-radar'); };
   }
 

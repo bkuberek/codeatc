@@ -484,10 +484,14 @@ func (m *Module) forLane(ctx context.Context, p store.Project, value string) (*s
 }
 
 // roleProvider is the provider a launch of the role runs: the one named, else the role's, with other resolved
-// against the session the launch serves (Claude Code when it serves none), and random picked uniformly.
-func (m *Module) roleProvider(r store.Role, named string, served *store.Session) string {
+// against the session the launch serves (Claude Code when it serves none), and random picked uniformly, unless the
+// budget guard picked one by headroom (providerByHeadroom).
+func (m *Module) roleProvider(r store.Role, named string, served *store.Session, headroom string) string {
 	provider := cmpOr(named, r.Provider)
 	if provider == protocol.ProviderRandom {
+		if headroom != "" {
+			return headroom
+		}
 		pick := rand.IntN
 		if m.randomIntN != nil {
 			pick = m.randomIntN
@@ -527,6 +531,12 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 	if err != nil {
 		return terminal.LaunchRequest{}, machine, err
 	}
+	headroom := ""
+	if r.Provider == protocol.ProviderRandom && !in.resolvedProvider {
+		if headroom, err = m.providerByHeadroom(ctx, p); err != nil {
+			return terminal.LaunchRequest{}, machine, err
+		}
+	}
 	provider := ""
 	if in.coordinatorLane != "" {
 		if in.Provider != "" && !protocol.ValidProvider(in.Provider) {
@@ -539,7 +549,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 			if in.resolvedProvider && r.Provider == protocol.ProviderRandom && protocol.ValidProvider(in.Provider) {
 				provider = in.Provider
 			} else {
-				provider = m.roleProvider(r, "", served)
+				provider = m.roleProvider(r, "", served, headroom)
 			}
 			if in.Provider != "" && in.Provider != provider {
 				return terminal.LaunchRequest{}, machine, protocol.Invalid("role %s binds provider to %s; coordinator_chooses is false", r.Slug, provider)
@@ -553,7 +563,7 @@ func (m *Module) roleRequest(ctx context.Context, p store.Project, r store.Role,
 		}
 	}
 	if provider == "" {
-		provider = m.roleProvider(r, in.Provider, served)
+		provider = m.roleProvider(r, in.Provider, served, headroom)
 	}
 	if r.MachineChoice == "choose" && in.Machine == "" {
 		machine, err = m.chooseRoleMachine(ctx, p, r, in, provider, "")
@@ -678,7 +688,7 @@ func (m *Module) StartRole(ctx context.Context, p store.Project, r store.Role, i
 		if err != nil {
 			return store.Session{}, err
 		}
-		if (r.Provider == protocol.ProviderRandom || current.Provider == m.roleProvider(r, "", nil)) && current.MachineID == machine.ID {
+		if (r.Provider == protocol.ProviderRandom || current.Provider == m.roleProvider(r, "", nil, "")) && current.MachineID == machine.ID {
 			s, err = m.relaunchRole(ctx, p, r, *current, in, by)
 			if err == nil {
 				m.forgetGaveUp(s.LaneID)
@@ -1032,7 +1042,7 @@ func (m *Module) coordinatorRoleLaunch(ctx context.Context, c caller, p store.Pr
 		return protocol.LabLaunchReply{}, err
 	}
 	if p.Autonomy == store.AutonomySupervised {
-		if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider); err != nil {
+		if err := m.checkLimitsOf(ctx, p, &r, target, req.Provider, guardLaunch{}); err != nil {
 			return protocol.LabLaunchReply{}, err
 		}
 		in.Machine, in.Provider, in.Model, in.Effort = target.Name, req.Provider, req.Model, req.Effort

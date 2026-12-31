@@ -82,4 +82,3 @@ func TestEconomyPatchMergesChecksAndRemoves(t *testing.T) {
 		t.Fatalf("created with an unknown setting = %v, want invalid", err)
 	}
 }
-

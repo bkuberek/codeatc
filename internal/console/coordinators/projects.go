@@ -791,7 +791,7 @@ func (m *Module) updateProject(w http.ResponseWriter, r *http.Request, owner con
 		CodexPermissionMode: in.CodexPermissionMode, Color: in.Color, CoordinatorRestartResume: in.CoordinatorRestartResume,
 		TrustOwnWorktrees: in.TrustOwnWorktrees, DoneKeepDays: in.DoneKeepDays, DoneMaxItems: in.DoneMaxItems,
 		TrackerConfig: in.TrackerConfig,
-		Economy: in.Economy,
+		Economy:       in.Economy,
 	}
 	if u.TrackerMachineID, err = m.trackerMachineID(ctx, in); err != nil {
 		return err

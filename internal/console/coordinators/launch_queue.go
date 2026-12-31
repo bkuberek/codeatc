@@ -28,7 +28,8 @@ func queueableBlock(code string) bool {
 	switch code {
 	case protocol.BlockUnreachable, protocol.BlockNoReport, protocol.BlockNoCapacity,
 		protocol.BlockMemoryLow, protocol.BlockMemoryPressure, protocol.BlockDiskLow,
-		protocol.BlockWorkerCap, "max_workers", "max_sessions", "launches_per_hour", "subscription_ceiling", protocol.CodeLimitReached:
+		protocol.BlockWorkerCap, "max_workers", "max_sessions", "launches_per_hour", "subscription_ceiling", protocol.CodeLimitReached,
+		protocol.BlockSubscriptionPace, protocol.BlockDailySpendCap:
 		return true
 	}
 	return false
@@ -249,7 +250,13 @@ func (m *Module) queueBlocks(ctx context.Context, q *store.Queries, p store.Proj
 		}
 		role = &r
 	}
-	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider); err != nil {
+	if err := m.projectLimitsOf(ctx, q, p, role, target, req.Provider, guardLaunch{IssueRef: req.IssueRef}); err != nil {
+		if hold := asGuardHold(err); hold != nil {
+			if hold.refuse {
+				return nil, hold
+			}
+			return append(blocks, hold.block), nil
+		}
 		var refusal *protocol.Error
 		if !errors.As(err, &refusal) || refusal.Code() != protocol.CodeLimitReached {
 			return nil, err
@@ -299,7 +306,7 @@ func (m *Module) submitQueue(ctx context.Context, req queueRequest, by store.Act
 				return err
 			}
 			queued := store.QueuedLaunch{ID: m.st.NewID(), LaunchID: req.Launch.LaunchID, ProjectID: p.ID, MachineID: &target.ID,
-				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + ttl.Milliseconds(), LastReasons: reasons}
+				Request: raw, RequestedByKind: by.Kind, RequestedByID: by.ID, ExpiresAt: m.nowMs() + guardTTL(blocks, ttl, m.nowMs()).Milliseconds(), LastReasons: reasons}
 			if approval != nil {
 				_, _, err = tx.DecideApproval(ctx, approval.ID, store.Decision{Approve: true, By: decider, Note: note, Queue: &queued})
 			} else {
@@ -771,7 +778,8 @@ func holdForQueueBlocks(blocks []protocol.LaunchBlock) queueHold {
 	var hold queueHold
 	for _, block := range blocks {
 		switch block.Code {
-		case protocol.BlockApprovalRequired:
+		// The budget guard holds one launch: it checks each entry with its own item, so a younger entry may proceed.
+		case protocol.BlockApprovalRequired, protocol.BlockSubscriptionPace, protocol.BlockDailySpendCap:
 		case protocol.BlockProjectPolicy, protocol.CodeLimitReached:
 			hold.project = true
 		default:

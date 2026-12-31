@@ -1059,3 +1059,17 @@ test('a coordinator lights a reverse-ordered chain of 1,000 nested sessions in l
   oldLightSet(blips, 'c');
   assert.ok(reads > 100 * n, 'the first light read ' + reads + ': the bound would catch it');
 });
+
+test('the budget guard flags windows as owner rows after the inbox and approvals, linked to Usage', () => {
+  assert.deepStrictEqual(R.guardRows(null), []);
+  const rows = R.guardRows([
+    { provider: 'claude', window: 'weekly', machine: 'alpha', level: 'hard', ahead: false, used_pct: 95.4, even_pct: 60 },
+    { provider: 'codex', window: 'five_hour', machine: 'beta', level: 'soft', ahead: false, used_pct: 75, even_pct: 90 },
+    { provider: 'claude', window: 'five_hour', machine: 'alpha', level: 'soft', ahead: true, used_pct: 40, even_pct: 20.4 },
+  ]);
+  assert.deepStrictEqual(rows.map(r => [r.key, r.badge, r.href, r.text]), [
+    ['guard:alpha:claude:weekly', 'Budget', '#/usage', 'Claude weekly window on alpha is past the hard threshold at 95%'],
+    ['guard:beta:codex:five_hour', 'Budget', '#/usage', 'Codex five hour window on beta is past the soft threshold at 75%'],
+    ['guard:alpha:claude:five_hour', 'Budget', '#/usage', 'Claude five hour window on alpha is ahead of pace at 40% (pace 20%)'],
+  ]);
+});

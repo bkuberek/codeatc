@@ -60,10 +60,10 @@ func (m *Module) chooseRoleMachine(ctx context.Context, p store.Project, r store
 			_, err = m.term.Prepare(ctx, req, store.SystemActor)
 		}
 		if err == nil {
-			err = m.checkCeiling(ctx, m.st.Queries, p, machine, provider)
+			err = m.checkCeiling(ctx, m.st.Queries, p, machine, provider, guardLaunch{})
 		}
 		if err == nil && in.coordinatorLane != "" {
-			err = m.checkLimitsOf(ctx, p, &r, machine, provider)
+			err = m.checkLimitsOf(ctx, p, &r, machine, provider, guardLaunch{})
 		}
 		if err != nil {
 			if refusal == nil {

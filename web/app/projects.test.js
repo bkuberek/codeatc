@@ -77,3 +77,13 @@ test('the Economy group patches only the economy settings that changed', () => {
     { digest_max_items: 5, digest_classes: ['peer_notice', 'console_notice'] });
   assert.deepEqual(P.economyPatch(current, { digest_hold_minutes: '0', digest_max_items: '10', digest_classes: [] }), { digest_classes: [] });
 });
+
+test('the Budget guard group patches only the guard settings that changed, an empty cap as no cap', () => {
+  const current = { budget_guard: false, pace: true, pace_margin_pct: 10, soft_pct: 70, hard_pct: 90, provider_by_headroom: true, daily_spend_cap_usd: null };
+  const same = { budget_guard: false, pace: true, pace_margin_pct: '10', soft_pct: '70', hard_pct: '90', provider_by_headroom: true, daily_spend_cap_usd: '' };
+  assert.equal(P.guardPatch(current, same), null);
+  assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { budget_guard: true, soft_pct: '60' })), { budget_guard: true, soft_pct: 60 });
+  assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { daily_spend_cap_usd: ' 12.5 ' })), { daily_spend_cap_usd: 12.5 });
+  assert.deepEqual(P.guardPatch(Object.assign({}, current, { daily_spend_cap_usd: 12.5 }), same), { daily_spend_cap_usd: null });
+  assert.deepEqual(P.guardPatch(current, Object.assign({}, same, { pace: false, provider_by_headroom: false })), { pace: false, provider_by_headroom: false });
+});

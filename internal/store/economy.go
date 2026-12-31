@@ -41,6 +41,8 @@ type Economy struct {
 	DigestMaxItems int `json:"digest_max_items"`
 	// DigestClasses are the Digest classes the console holds; the rest wake. Every class by default.
 	DigestClasses []string `json:"digest_classes"`
+	// BudgetGuard is the budget guard's settings (coordinators.md, "Budget guard"), off by default.
+	BudgetGuard
 }
 
 // Holds says whether the console holds a message of this Digest class for the project's coordinator.
@@ -87,7 +89,7 @@ func (p Project) EconomySettings() Economy { return ParseEconomy(p.Economy) }
 func ParseEconomy(raw json.RawMessage) Economy {
 	var doc map[string]json.RawMessage
 	_ = json.Unmarshal(orEmptyObject(raw), &doc)
-	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses)}
+	e := Economy{DigestMaxItems: DefaultDigestMaxItems, DigestClasses: slices.Clone(AllDigestClasses), BudgetGuard: parseBudgetGuard(doc)}
 	if v, ok := doc["digest_hold_minutes"]; ok {
 		_ = json.Unmarshal(v, &e.DigestHoldMinutes)
 	}
@@ -145,5 +147,5 @@ func ValidateEconomy(doc map[string]json.RawMessage) error {
 			return err
 		}
 	}
-	return nil
+	return validateBudgetGuard(doc)
 }

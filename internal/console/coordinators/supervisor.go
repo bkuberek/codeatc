@@ -90,6 +90,9 @@ func (m *Module) superviseAll(ctx context.Context) {
 		}
 		return
 	}
+	if err := m.noticeGuardWindows(ctx, projects); err != nil && ctx.Err() == nil {
+		m.log.Warn("the budget guard's notifications could not be sent", "error", err)
+	}
 	for _, p := range projects {
 		err := m.supervise(ctx, p, handsOff, roles)
 		if ctx.Err() != nil {

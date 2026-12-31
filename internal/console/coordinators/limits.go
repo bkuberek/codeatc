@@ -99,17 +99,17 @@ func (m *Module) machineBlocksWith(ctx context.Context, q *store.Queries, machin
 
 // checkLimits refuses a coordinator's launch of a worker of a provider on a machine that one of the project's limits
 // forbids, with limit_reached and a reason the coordinator can act on (coordinators.md, "Limits").
-func (m *Module) checkLimits(ctx context.Context, p store.Project, machine store.Machine, provider string) error {
-	return m.checkLimitsOf(ctx, p, nil, machine, provider)
+func (m *Module) checkLimits(ctx context.Context, p store.Project, machine store.Machine, provider string, launch guardLaunch) error {
+	return m.checkLimitsOf(ctx, p, nil, machine, provider, launch)
 }
 
 // checkLimitsOf is checkLimits for a worker (role nil) or a session of an on-demand role, which max_sessions bounds in
 // place of max_workers (roles.md, "Limits").
-func (m *Module) checkLimitsOf(ctx context.Context, p store.Project, role *store.Role, machine store.Machine, provider string) error {
-	return m.checkLimitsWith(ctx, m.st.Queries, p, role, machine, provider)
+func (m *Module) checkLimitsOf(ctx context.Context, p store.Project, role *store.Role, machine store.Machine, provider string, launch guardLaunch) error {
+	return m.checkLimitsWith(ctx, m.st.Queries, p, role, machine, provider, launch)
 }
 
-func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string) error {
+func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string, launch guardLaunch) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
@@ -135,7 +135,7 @@ func (m *Module) checkLimitsWith(ctx context.Context, q *store.Queries, p store.
 	if len(blocks) > 0 {
 		return refuse("%s takes no worker now: %s", machine.Name, strings.Join(blocks, "; "))
 	}
-	return m.projectLimitsOf(ctx, q, p, role, machine, provider)
+	return m.projectLimitsOf(ctx, q, p, role, machine, provider, launch)
 }
 
 // ProjectLimits is the part of the limits a schedule's launch and its resume of a worker are bound by (schedules.md,
@@ -147,10 +147,10 @@ func (m *Module) ProjectLimits(ctx context.Context, tx *store.Tx, p store.Projec
 }
 
 func (m *Module) projectLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, provider string) error {
-	return m.projectLimitsOf(ctx, q, p, nil, machine, provider)
+	return m.projectLimitsOf(ctx, q, p, nil, machine, provider, guardLaunch{})
 }
 
-func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string) error {
+func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.Project, role *store.Role, machine store.Machine, provider string, launch guardLaunch) error {
 	refuse := func(format string, args ...any) error {
 		return protocol.NewError(protocol.CodeLimitReached, "%s: "+format, append([]any{p.Slug}, args...)...)
 	}
@@ -178,7 +178,7 @@ func (m *Module) projectLimitsOf(ctx context.Context, q *store.Queries, p store.
 	if p.LaunchesPerHour > 0 && launched >= p.LaunchesPerHour {
 		return refuse("the project launched %d workers in the last hour, its limit is %d (the owner sets launches_per_hour)", launched, p.LaunchesPerHour)
 	}
-	return m.checkCeiling(ctx, q, p, machine, provider)
+	return m.checkCeiling(ctx, q, p, machine, provider, launch)
 }
 
 // launchesLastHour counts the generations of the project's managed workers that a launch or a relaunch started in
@@ -187,10 +187,14 @@ func (m *Module) launchesLastHour(ctx context.Context, projectID string) (int, e
 	return m.st.CountWorkerLaunchesSince(ctx, projectID, m.nowMs()-time.Hour.Milliseconds())
 }
 
-// checkCeiling refuses a launch when a subscription window of the provider on the machine's login is above the
+// checkCeiling refuses a launch when the project's budget guard is off, and the guard decides when it is on
+// (guard.go). Off, it refuses one when a subscription window of the provider on the machine's login is above the
 // project's ceiling, whichever machine of that login reported it (CurrentProviderWindows). A reading past its reset
 // is unknown, and does not refuse; no reading does not either.
-func (m *Module) checkCeiling(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, provider string) error {
+func (m *Module) checkCeiling(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, provider string, launch guardLaunch) error {
+	if g := p.EconomySettings().BudgetGuard; g.Enabled {
+		return m.checkGuard(ctx, q, p, g, machine, provider, launch)
+	}
 	windows, err := q.CurrentProviderWindows(ctx)
 	if err != nil {
 		return err
@@ -220,7 +224,7 @@ func orNone(names []string) string {
 }
 
 // launchLimits is the final check under the launch transaction's write lock.
-func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider string, coordinator bool) error {
+func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Project, machine store.Machine, slug, provider, issueRef string, coordinator bool) error {
 	var role *store.Role
 	if slug != "" && slug != store.RoleWorker && slug != store.RoleCoordinator && slug != store.RoleDriven {
 		r, err := q.FindRole(ctx, p.ID, slug)
@@ -237,7 +241,7 @@ func (m *Module) launchLimits(ctx context.Context, q *store.Queries, p store.Pro
 		}
 	}
 	if coordinator {
-		return m.checkLimitsWith(ctx, q, p, role, machine, provider)
+		return m.checkLimitsWith(ctx, q, p, role, machine, provider, guardLaunch{IssueRef: issueRef})
 	}
 	return nil
 }
