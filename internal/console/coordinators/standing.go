@@ -2,6 +2,7 @@ package coordinators
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/bkuberek/codeatc/internal/console/terminal"
@@ -99,12 +100,21 @@ func (s roleSpec) endedNotice(lane store.Session) string {
 // (roles.md, "Autonomy and kill switches").
 func (s roleSpec) atManual(context.Context, *Module, store.Session) error { return nil }
 
+// restart relaunches the role's ended lane, or launches a new one on another machine, once stillRestarts has read the
+// role and its project again in the restart's transaction; a restart the owner superseded meanwhile is skipped.
 func (s roleSpec) restart(ctx context.Context, m *Module, current store.Session) error {
+	in := roleStart{still: func(ctx context.Context, q *store.Queries) error {
+		return stillRestarts(ctx, q, s, current.LaneID)
+	}}
+	var err error
 	if s.r.MachineChoice == "choose" {
-		_, err := m.restartChosenRole(ctx, s.p, s.r, current, roleStart{}, store.SystemActor)
-		return err
+		_, err = m.restartChosenRole(ctx, s.p, s.r, current, in, store.SystemActor)
+	} else {
+		_, err = m.relaunchRole(ctx, s.p, s.r, current, in, store.SystemActor)
 	}
-	_, err := m.relaunchRole(ctx, s.p, s.r, current, roleStart{}, store.SystemActor)
+	if errors.Is(err, errSuperseded) {
+		return nil
+	}
 	return err
 }
 

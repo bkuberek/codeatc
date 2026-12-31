@@ -695,11 +695,15 @@
           owner_heading: columns.owner_heading.value.trim() },
         stateMap: stateMap(), machine: machine.value, apiConfig: apiGroups[kind.value] ? apiGroups[kind.value].config() : {} };
     }
+    // Only the latest test's answer is shown: an earlier, slower one would report settings the form no longer holds.
+    var testSeq = 0;
     function test() {
+      var mine = ++testSeq;
       var f = form();
       var whole = W.trackerPatch({ tracker_kind: 'none' }, f);
       U.clear(result).appendChild(h('p', { class: 'note', text: 'Reading the tracker on its machine…' }));
       API.workTest(p.id, { tracker_kind: f.kind, tracker_ref: whole.tracker_ref || '', tracker_config: whole.tracker_config || {}, tracker_machine_id: f.machine }).then(function (r) {
+        if (mine !== testSeq) return;
         U.clear(result);
         if (!r.ok) {
           var e = r.error || {};
@@ -715,7 +719,7 @@
               h('button', { class: 'btn small', type: 'button', text: 'Map', onclick: function () { addMapping(st.label.toLowerCase(), st.state === 'unknown' ? 'todo' : st.state); } }));
           })));
         }
-      }, function (e) { U.clear(result).appendChild(UI.errorBox(e)); });
+      }, function (e) { if (mine === testSeq) U.clear(result).appendChild(UI.errorBox(e)); });
     }
     var testBtn = h('button', { class: 'btn small', type: 'button', text: 'Test connection', onclick: test });
     var details = h('div', { class: 'tracker-details' }, beads, files, Object.keys(apiGroups).map(function (k) { return apiGroups[k].node; }), h('label', null, 'Tracker machine', machine), states, h('div', { class: 'btn-row' }, testBtn), result);
@@ -885,6 +889,9 @@
         help: 'Days from when an item was closed (or last changed). Older done items are archived: left out of Columns, List and Radar until you show them. 0: archive every done item. Nothing changes in the tracker or the task files.' },
       { name: 'done_max_items', label: 'Show at most this many done items', type: 'number', min: 0, max: 1000, value: p.done_max_items === undefined ? 20 : p.done_max_items,
         help: 'The newest first, in each lane of Columns and List, and in total on the radar. The rest are archived as well.' },
+      { name: 'streams_from_tracker', label: 'Linear projects without a stream', type: 'select', value: p.streams_from_tracker || 'propose',
+        options: [['propose', 'Propose them: the Work page shows Make a stream'], ['create', 'Make a stream for each automatically']],
+        help: 'What happens to a Linear project among the Work page’s items that no stream claims. The tracker is never changed.' },
       colorField(p),
     ]);
     return fields;
@@ -919,6 +926,7 @@
       ['workers', 'Workers', 'Set shared worker instructions, provider permission modes, and folder trust.', ['worker_prompt', 'claude_permission_mode', 'codex_permission_mode', 'trust_own_worktrees']],
       ['tracker', 'Tracker', 'Connect the project’s work tracker and map its states.', ['tracker_kind']],
       ['work', 'Work', 'Choose which done items the Work page keeps in view; the rest are archived, filtered out but never removed.', ['done_keep_days', 'done_max_items']],
+      ['streams', 'Streams', 'Split the project’s work into streams by Linear project, label or paths. A project with no stream works as one.', ['streams_from_tracker']],
       ['memory', 'Memory', 'Choose the project memory available to sessions.', ['memory_kind']],
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
@@ -1074,6 +1082,8 @@
           if (section[0] === 'notifications' && root.LabNotifications) {
             panel = root.LabNotifications.render(form, p.id, { help: section[2] });
             ready.push(panel.atcReady);
+          } else if (section[0] === 'streams' && root.LabStreams) {
+            panel = UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node, root.LabStreams.panel(p)));
           } else panel = section[0] === 'repositories' || section[0] === 'folders'
             ? resourcePanel(section, p, r[1].machines.filter(function (m) { return m.status !== 'revoked'; }))
             : UI.panel(section[1], h('div', null, h('p', { class: 'help', text: section[2] }), group.node));
@@ -1324,6 +1334,8 @@
         API.eventsFor('project', id).catch(function () { return []; }),
         API.launchQueue({ project: id }).catch(function () { return { entries: [] }; }),
       ]).then(function (r) {
+        // A read that answers after the page was left draws nothing and builds no panel (console-api.md, "Leaving a page").
+        if (gone) return;
         var p = r[0].project || r[0], ctx = r[1], sessions = r[2], approvals = r[3], events = r[4];
         // A refresh rebuilds the page: the page's scroll, open details and focus come back once it is refilled.
         var restore = UI.captureState(host);
@@ -1381,14 +1393,16 @@
         ], events.slice(-20).reverse(), { empty: 'No events.' })));
         restore();
       }, function (e) {
+        if (gone) return;
         U.clear(body); U.clear(head);
         head.appendChild(h('h1', { text: 'Project' }));
         body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
       });
     }
+    var gone = false;
     load();
     var stop = Live.watch({ types: ['project.', 'approval.', 'session.', 'launch.'], every: 30000 }, load);
-    return function () { stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
+    return function () { gone = true; stop(); messages.stop(); sessionsList.stop(); if (stats) stats.stop(); if (browse) browse.stop(); };
   }
 
   // workView is a project's Work page (work.md, "The Work view"): its tracker as a list, columns or a radar, at the
@@ -1399,7 +1413,7 @@
     var body = h('div', null, UI.loading());
     host.appendChild(head);
     host.appendChild(body);
-    var work = null, gone = false;
+    var work = null, gone = false, stopWatch = null;
     Promise.all([API.project(id), S.context()]).then(function (r) {
       if (gone) return;
       var p = r[0].project || r[0];
@@ -1413,11 +1427,15 @@
       work.setContext(r[1]);
       body.appendChild(h('section', { class: 'panel work-page' }, work.node));
       work.show();
+      // The page reads the project again when it changes elsewhere: its archive limits and its autonomy reach the panel.
+      stopWatch = Live.watch({ types: ['project.'], every: 30000 }, function () {
+        API.project(id).then(function (again) { if (!gone && work) work.update(again.project || again); }, function () { /* the next change reads again */ });
+      });
     }, function (e) {
       U.clear(body);
       body.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
     });
-    return function () { gone = true; if (work) work.stop(); };
+    return function () { gone = true; if (stopWatch) stopWatch(); if (work) work.stop(); };
   }
 
   root.LabProjects = { projectsView: projectsView, projectView: projectView, workView: workView, settingsView: settingsView };

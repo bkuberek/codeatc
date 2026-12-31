@@ -11,6 +11,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/console"
 	"github.com/bkuberek/codeatc/internal/protocol"
 	"github.com/bkuberek/codeatc/internal/store"
+	"github.com/bkuberek/codeatc/internal/testwait"
 )
 
 // socketModule has what the relay of the terminal task needs of the console: a machine route that upgrades with
@@ -120,11 +121,7 @@ func TestModulesCanUpgradeToWebSockets(t *testing.T) {
 	})
 
 	// The log line of an upgrade says what happened to it, not zero.
-	deadline := time.Now().Add(3 * time.Second)
-	for !strings.Contains(h.log.String(), "status=101") {
-		if time.Now().After(deadline) {
-			t.Fatalf("the log does not show an upgrade: %s", h.log.String())
-		}
-		time.Sleep(10 * time.Millisecond)
+	if !testwait.Until(3*time.Second, 5*time.Millisecond, func() bool { return strings.Contains(h.log.String(), "status=101") }) {
+		t.Fatalf("the log does not show an upgrade: %s", h.log.String())
 	}
 }

@@ -173,6 +173,8 @@
       input.addEventListener('focus', function () { editing = true; });
       input.addEventListener('blur', function () { editing = false; });
       function save() {
+        // A number field holding text it cannot parse reads as empty, which would clear the cap: refuse it instead.
+        if (input.validity && input.validity.badInput) { UI.toast('The cap is a whole number from 0 to 100, or empty for the default.', 'error'); return; }
         var value = input.value === '' ? null : Number(input.value);
         editing = false;
         UI.run(API.setWorkerCap(m.id, value), value === null ? m.name + ' takes the default cap.' : m.name + ' takes ' + value + ' workers.').then(load);
@@ -200,6 +202,7 @@
     function load() {
       if (editing) return Promise.resolve();
       return Promise.all([API.machine(id), API.sessions({ machine: id, live: '1', limit: 1000 }), S.context(), API.terminals(id), API.consoleInfo(true).then(function (c) { return c.version || ''; }, function () { return ''; }), API.launchQueue({ machine: id }).catch(function () { return { entries: [] }; })]).then(function (r) {
+        if (gone) return;
         var m = r[0], sessions = r[1].sessions || [], ctx = r[2];
         var now = Date.now();
         U.clear(head);
@@ -255,15 +258,19 @@
         U.setText(reportText, text);
         reportPanel.classList.toggle('hidden', !text);
       }, function (e) {
+        if (gone) return;
         U.clear(rows); U.clear(head);
         reportPanel.classList.add('hidden');
         head.appendChild(h('h1', { text: 'Machine' }));
         rows.appendChild(UI.errorBox(e.status === 404 ? 'This machine is not known to the console.' : e));
       });
     }
+    // A page left before its first read answers builds no panel: the Stats and Health panels start timers, listeners and
+    // a live watch when they are made (console-api.md, "Leaving a page").
+    var gone = false;
     load();
     var stop = Live.watch({ types: ['machine.', 'session.', 'terminal.', 'launch.', 'provider.'], every: 30000 }, load);
-    return function () { stop(); if (stats) stats.stop(); if (health) health.stop(); };
+    return function () { gone = true; stop(); if (stats) stats.stop(); if (health) health.stop(); };
   }
 
   root.LabMachines = { terminalPanel: terminalPanel, machinesView: machinesView, machineView: machineView };

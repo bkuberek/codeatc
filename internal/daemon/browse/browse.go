@@ -547,9 +547,14 @@ func headBranch(gitDir string) string {
 	return branch
 }
 
-// readSmall reads a regular file of at most 4 KiB, as Git's pointer files are.
+// readSmall reads a regular file of at most 4 KiB, as Git's pointer files are. ReadRegular takes a real path: the
+// links of the file's directory are resolved first, the file's own never.
 func readSmall(p string) (string, error) {
-	data, _, err := attachpath.ReadRegular(p, 4<<10)
+	dir, err := filepath.EvalSymlinks(filepath.Dir(p))
+	if err != nil {
+		return "", err
+	}
+	data, _, err := attachpath.ReadRegular(filepath.Join(dir, filepath.Base(p)), 4<<10)
 	return string(data), err
 }
 
