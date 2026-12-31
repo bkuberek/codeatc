@@ -136,6 +136,10 @@ func (c *Console) heartbeat(w http.ResponseWriter, r *http.Request, m store.Mach
 	if report != nil {
 		// A CLI version is what the CLI printed: one this console would not show is dropped, not the report.
 		protocol.CleanProviderVersions(report.Providers)
+		// Likewise a busiest-process entry that is out of bounds is dropped, not the report.
+		if report.Machine.CleanTopProcesses() {
+			c.log.Warn("heartbeat top processes cleaned", "machine", m.Name)
+		}
 		if err := report.Validate(); err != nil {
 			c.log.Warn("heartbeat report not kept", "machine", m.Name, "reason", err.Error())
 			reportError = "the report was not kept: " + err.Error()

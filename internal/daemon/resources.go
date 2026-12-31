@@ -285,8 +285,6 @@ func parseMeminfo(text string) (meminfo, error) {
 	return out, nil
 }
 
-// pressureSome is the "some" line of a /proc/pressure file: the share of time at least one task stalled, over 10 and
-// 60 seconds.
 // pressureSome is the "some" line of a pressure file; Avg300 is absent (HasAvg300 false) from a line without it.
 type pressureSome struct {
 	Avg10, Avg60, Avg300 float64

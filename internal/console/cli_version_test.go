@@ -79,3 +79,24 @@ func TestTheManifestKeepsNoUnreadableCLIVersion(t *testing.T) {
 		t.Fatalf("manifest providers = %+v", manifest.Providers)
 	}
 }
+
+// A busiest-process entry out of bounds is dropped; the report, and the other entries, are kept.
+func TestABadTopProcessEntryDropsTheEntryNotTheReport(t *testing.T) {
+	h := newHarness(t)
+	o := h.owner()
+	beta := h.joined("beta")
+	rep := report()
+	rep.Machine.TopProcesses = []protocol.TopProcess{
+		{Name: "node", CPUPct: 180},
+		{Name: "runaway", CPUPct: 1e9},
+		{Name: "go", CPUPct: 40},
+	}
+	if beat := beta.mustBeat(rep, nil); beat.ReportError != "" {
+		t.Fatalf("report_error = %q: a bad entry drops the entry, not the report", beat.ReportError)
+	}
+	var one console.MachineView
+	o.get("/v1/machines/"+beta.machineID).json(t, &one)
+	if !strings.Contains(string(one.Report), `"node"`) || !strings.Contains(string(one.Report), `"go"`) || strings.Contains(string(one.Report), "runaway") {
+		t.Fatalf("the stored report = %s", one.Report)
+	}
+}

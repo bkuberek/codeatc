@@ -29,3 +29,10 @@ No migration: the readings travel in the report's JSON.
 - `internal/daemon` with a fake `/proc` and `/sys`: a `stat` line whose name holds spaces and parentheses; the busiest names summed per name, a reused pid counted as new, names cleaned, below 1% left out; the model of x86 and Arm `cpuinfo`; the detail of a fake tree read twice and more: the model read once, the busiest names from the second read, throttling when a counter rose, nothing without counters, and nothing of a process's `cmdline`. The PSI parser reads `avg300` and a line without it.
 - `node --test web/app/*.test.js`: the levels at their boundaries on the larger of the two loads, the tooltip lines on Linux and macOS, the plain sentence of each level and of a disk-bound machine, the fair share and each placement sentence, the warning sentences, and descriptions with one full stop per line.
 - `TestTheMachinesListInABrowser`: "0.2× ok" on alpha and "1.8× overloaded" on beta (a Mac, per core), alpha's Linux readings in its load's description, beta's load tooltip on a press and closed by Escape, gamma's warning sentence and its Placement, one row height and nothing cut off at 1440 by 900, cards at 390 by 844. `TestTheMachineHealthInABrowser` reads the new load.
+
+## Review fixes
+
+- A pid whose start time changed counts as a new process, from its start (all its ticks, bounded by the interval); so does a pid the previous pass did not see, which used to count its whole lifetime. The code, its comment and worker-protocol.md now agree.
+- `atcd` drops a name whose sum is above `protocol.MaxProcessCPUPct`; the console drops a bad top-process entry (`CleanTopProcesses`) instead of the whole report.
+- The scan reuses its map and read buffer across heartbeats; a duplicate comment is gone.
+- The load tooltip says the level reads the larger of the 1 and 5 minute load and the status word reads the 5 minute load.

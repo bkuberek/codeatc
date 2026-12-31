@@ -221,6 +221,7 @@ test('the load is per thread, on the larger of the 1- and 5-minute load, with a 
   assert.deepEqual(linux.details, [
     'CPU load: overloaded, 1.6× (13.1 / 8 threads)',
     'CPU-bound: work waits for the CPU 22% of the time; fewer workers would run faster.',
+    'The level reads the larger of the 1 and 5 min load; the status word reads the 5 min load',
     'Load 13.10 · 9.80 · 7.20 (1, 5, 15 min)',
     'Load per thread 1.64 · 1.23 · 0.90',
     '8 threads · Example CPU 9000',
@@ -236,6 +237,7 @@ test('the load is per thread, on the larger of the 1- and 5-minute load, with a 
   assert.deepEqual(mac.details, [
     'CPU load: ok, 0.4× (4.0 / 10 cores (8 performance, 2 efficiency))',
     'Plenty of room.',
+    'The level reads the larger of the 1 and 5 min load; the status word reads the 5 min load',
     'Load 4.00 · 3.00 · 2.00 (1, 5, 15 min)',
     'Load per core 0.40 · 0.30 · 0.20',
     '10 cores (8 performance, 2 efficiency) · Apple M1 Pro',

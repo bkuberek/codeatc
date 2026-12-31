@@ -1,6 +1,8 @@
 package protocol_test
 
 import (
+	"math"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -58,5 +60,31 @@ func TestTheCPUReadingsValidate(t *testing.T) {
 		if r.Validate() == nil {
 			t.Errorf("%s: validates", name)
 		}
+	}
+}
+
+func TestCleanTopProcessesDropsOnlyTheBadEntries(t *testing.T) {
+	r := protocol.MachineReadings{TopProcesses: []protocol.TopProcess{
+		{Name: "node", CPUPct: 180},
+		{Name: "huge", CPUPct: protocol.MaxProcessCPUPct + 1},
+		{Name: "neg", CPUPct: -1},
+		{Name: "nan", CPUPct: math.NaN()},
+		{Name: "bad\x1b", CPUPct: 5},
+		{Name: "go", CPUPct: 40},
+	}}
+	if !r.CleanTopProcesses() {
+		t.Fatal("CleanTopProcesses dropped nothing")
+	}
+	want := []protocol.TopProcess{{Name: "node", CPUPct: 180}, {Name: "go", CPUPct: 40}}
+	if !reflect.DeepEqual(r.TopProcesses, want) {
+		t.Fatalf("TopProcesses = %+v, want %+v", r.TopProcesses, want)
+	}
+	if err := r.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	only := protocol.MachineReadings{TopProcesses: []protocol.TopProcess{{Name: "x", CPUPct: 1e9}}}
+	only.CleanTopProcesses()
+	if only.TopProcesses != nil {
+		t.Fatalf("all bad left %+v", only.TopProcesses)
 	}
 }

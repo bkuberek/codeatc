@@ -15,6 +15,8 @@ const (
 	MaxTopProcesses = 3
 	// maxCoreCount bounds a count of cores.
 	maxCoreCount = 4096
+	// MaxProcessCPUPct bounds a top process's cpu_pct: every one of the most cores a report holds, fully busy.
+	MaxProcessCPUPct = 100 * maxCoreCount
 )
 
 // TopProcess is one of the busiest process names of a machine and its CPU since the previous report, as a share of
@@ -56,6 +58,24 @@ func CPUModel(s string) string { return printable(s, MaxCPUModelLen) }
 // MaxProcessNameLen bytes. "" means the name has nothing to show.
 func ProcessName(s string) string { return printable(s, MaxProcessNameLen) }
 
+// CleanTopProcesses drops, in place, each top process a report may not carry (an empty or unclean name, a cpu_pct
+// outside 0 to MaxProcessCPUPct or not a number) and the entries past MaxTopProcesses, so that one bad entry an atcd
+// measured wrongly never costs the whole report. It reports whether it dropped any.
+func (r *MachineReadings) CleanTopProcesses() bool {
+	kept := r.TopProcesses[:0]
+	for _, p := range r.TopProcesses {
+		if p.Name != "" && p.Name == ProcessName(p.Name) && p.CPUPct >= 0 && p.CPUPct <= MaxProcessCPUPct && len(kept) < MaxTopProcesses {
+			kept = append(kept, p)
+		}
+	}
+	dropped := len(kept) != len(r.TopProcesses)
+	if len(kept) == 0 {
+		kept = nil
+	}
+	r.TopProcesses = kept
+	return dropped
+}
+
 func (r MachineReadings) validateCPU() error {
 	if r.CPUModel != CPUModel(r.CPUModel) {
 		return errors.New("cpu_model is printable ASCII of at most 96 bytes")
@@ -72,7 +92,7 @@ func (r MachineReadings) validateCPU() error {
 		if p.Name == "" || p.Name != ProcessName(p.Name) {
 			return errors.New("a top process name is printable ASCII of 1 to 32 bytes")
 		}
-		if !(p.CPUPct >= 0 && p.CPUPct <= 100*maxCoreCount) {
+		if !(p.CPUPct >= 0 && p.CPUPct <= MaxProcessCPUPct) {
 			return errors.New("a top process cpu_pct is from 0 to 100 per thread")
 		}
 	}

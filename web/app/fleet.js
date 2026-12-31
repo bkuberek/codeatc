@@ -100,6 +100,7 @@
     var details = [
       'CPU load: ' + l.level + ', ' + fixed1(ratio) + '× (' + fixed1(load) + ' / ' + counts + ')',
       loadReading(l.level, ratio, r.cpu_pressure_some_avg60, r.io_pressure_some_avg60),
+      'The level reads the larger of the 1 and 5 min load; the status word reads the 5 min load',
       'Load ' + trio(r.load_1, r.load_5, r.load_15, fixed2) + ' (1, 5, 15 min)',
       'Load ' + per + ' ' + trio(r.load_1 / cores, r.load_5 / cores, r.load_15 / cores, fixed2),
       counts + (r.cpu_model ? ' · ' + r.cpu_model : ''),

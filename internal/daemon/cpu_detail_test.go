@@ -77,6 +77,57 @@ func TestTopProcessesSumsANameAndKeepsTheThreeBusiest(t *testing.T) {
 	}
 }
 
+// A pid reused inside the interval is a new process: all its ticks since its start count, where the old process's
+// ticks would have given nothing (and a delta from them would have been wrong).
+func TestTopProcessesCountsAReusedPidFromItsStart(t *testing.T) {
+	prev := map[int]procTicks{5: {name: "old", ticks: 9000, start: 10}}
+	cur := map[int]procTicks{5: {name: "fresh", ticks: 400, start: 99}}
+	got := topProcesses(prev, cur, 10*time.Second)
+	if want := []protocol.TopProcess{{Name: "fresh", CPUPct: 40}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("topProcesses = %+v, want %+v", got, want)
+	}
+}
+
+// A pid the previous pass did not see counts only the ticks the interval can hold, whatever its lifetime total.
+func TestTopProcessesBoundsAProcessNewToThePass(t *testing.T) {
+	cur := map[int]procTicks{
+		7: {name: "long", ticks: 5_000_000, start: 1}, // missed by the previous pass: 50000 s of CPU in 10 s is not real
+		8: {name: "young", ticks: 300, start: 2},
+	}
+	got := topProcesses(map[int]procTicks{}, cur, 10*time.Second)
+	want := []protocol.TopProcess{{Name: "long", CPUPct: 100}, {Name: "young", CPUPct: 30}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("topProcesses = %+v, want %+v", got, want)
+	}
+	// Many processes of one name each fit the interval, yet their sum can pass what a report may carry: it is dropped.
+	many := map[int]procTicks{}
+	for pid := 1; pid <= 5000; pid++ {
+		many[pid] = procTicks{name: "fork", ticks: 1000, start: uint64(pid)}
+	}
+	if got := topProcesses(map[int]procTicks{}, many, 10*time.Second); got != nil {
+		t.Fatalf("a sum above the bound gave %+v", got)
+	}
+}
+
+func TestReadProcTicksReusesItsMapAndBuffer(t *testing.T) {
+	proc := t.TempDir()
+	putFile(t, filepath.Join(proc, "100", "stat"), statLine(100, "node", 10, 5, 3))
+	var buf []byte
+	first, err := readProcTicks(proc, nil, &buf)
+	if err != nil || first[100].ticks != 15 {
+		t.Fatalf("first = %+v %v", first, err)
+	}
+	putFile(t, filepath.Join(proc, "100", "stat"), statLine(100, "node", 20, 5, 3))
+	if err := os.RemoveAll(filepath.Join(proc, "100")); err != nil {
+		t.Fatal(err)
+	}
+	putFile(t, filepath.Join(proc, "200", "stat"), statLine(200, "go", 1, 1, 4))
+	second, err := readProcTicks(proc, first, &buf)
+	if err != nil || len(second) != 1 || second[200].ticks != 2 {
+		t.Fatalf("second = %+v %v: the gone process must not linger in the reused map", second, err)
+	}
+}
+
 func TestParseCPUInfoFindsTheModel(t *testing.T) {
 	for text, want := range map[string]string{
 		"processor\t: 0\nmodel name\t: AMD Ryzen 7 5800X 8-Core Processor\nprocessor\t: 1\nmodel name\t: other\n": "AMD Ryzen 7 5800X 8-Core Processor",

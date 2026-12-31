@@ -3,6 +3,8 @@ package daemon
 import (
 	"cmp"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
@@ -32,6 +34,8 @@ type cpuDetail struct {
 	model     *string
 	cores     *coreKinds
 	procs     map[int]procTicks
+	spare     map[int]procTicks // the previous pass's map, reused for the next read
+	buf       []byte            // the read buffer of /proc/<pid>/stat, reused
 	procsAt   time.Time
 	throttled *uint64
 }
@@ -88,7 +92,7 @@ func (d *cpuDetail) readProcesses(r *protocol.MachineReadings) {
 	if !hasProcFS {
 		return
 	}
-	cur, err := readProcTicks(d.root(false))
+	cur, err := readProcTicks(d.root(false), d.spare, &d.buf)
 	at := d.now()
 	if err != nil {
 		d.procs = nil
@@ -97,7 +101,7 @@ func (d *cpuDetail) readProcesses(r *protocol.MachineReadings) {
 	if d.procs != nil {
 		r.TopProcesses = topProcesses(d.procs, cur, at.Sub(d.procsAt))
 	}
-	d.procs, d.procsAt = cur, at
+	d.spare, d.procs, d.procsAt = d.procs, cur, at
 }
 
 // readThrottle says whether a thermal throttle counter of any CPU went up since the previous read. A system with no
@@ -117,19 +121,24 @@ func (d *cpuDetail) readThrottle(r *protocol.MachineReadings) {
 	d.throttled = &count
 }
 
-// readProcTicks reads /proc/<pid>/stat of every process. A process that ends while it is read is left out.
-func readProcTicks(proc string) (map[int]procTicks, error) {
+// readProcTicks reads /proc/<pid>/stat of every process into out (cleared first; nil makes a new map), reading
+// through *buf, which it grows as needed and keeps for the next call. A process that ends while it is read is left out.
+func readProcTicks(proc string, out map[int]procTicks, buf *[]byte) (map[int]procTicks, error) {
 	entries, err := os.ReadDir(proc)
 	if err != nil {
 		return nil, err
 	}
-	out := make(map[int]procTicks, len(entries))
+	if out == nil {
+		out = make(map[int]procTicks, len(entries))
+	} else {
+		clear(out)
+	}
 	for _, e := range entries {
 		pid, err := strconv.Atoi(e.Name())
 		if err != nil || pid <= 0 {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(proc, e.Name(), "stat"))
+		raw, err := readStat(filepath.Join(proc, e.Name(), "stat"), buf)
 		if err != nil {
 			continue
 		}
@@ -138,6 +147,24 @@ func readProcTicks(proc string) (map[int]procTicks, error) {
 		}
 	}
 	return out, nil
+}
+
+// readStat reads a small file into *buf (up to 4 KiB, more than any stat line) and answers the bytes read.
+func readStat(path string, buf *[]byte) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if cap(*buf) < 4096 {
+		*buf = make([]byte, 4096)
+	}
+	b := (*buf)[:cap(*buf)]
+	n, err := io.ReadFull(f, b)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, err
+	}
+	return b[:n], nil
 }
 
 // parsePidStat reads the short name (field 2, in parentheses, which may hold spaces and parentheses), utime and stime
@@ -161,29 +188,29 @@ func parsePidStat(line string) (procTicks, bool) {
 }
 
 // topProcesses sums the CPU each process name used between two reads, as a share of one thread, and answers the
-// MaxTopProcesses busiest with at least 1%, busiest first. A process that started since the previous read counts
-// from its start; one whose pid was reused counts as new.
+// MaxTopProcesses busiest with at least 1%, busiest first. A process that is new since the previous read (its pid
+// was not there, or was reused by a process with another start time) started inside the interval, so all its ticks
+// belong to it, counted from its start and bounded by the interval; a name above protocol.MaxProcessCPUPct is dropped.
 func topProcesses(prev, cur map[int]procTicks, elapsed time.Duration) []protocol.TopProcess {
 	if elapsed <= 0 {
 		return nil
 	}
+	seconds := elapsed.Seconds()
+	window := uint64(seconds*clockTicks + 0.5) // the clock ticks of the interval
 	byName := map[string]uint64{}
 	for pid, p := range cur {
-		used := p.ticks
+		used := min(p.ticks, window) // new: its ticks since its start, which is inside the interval
 		if old, ok := prev[pid]; ok && old.start == p.start && old.ticks <= p.ticks {
 			used = p.ticks - old.ticks
-		} else if ok {
-			used = 0 // the pid was reused within one interval: its first ticks are not this interval's alone
 		}
 		if name := protocol.ProcessName(p.name); name != "" && used > 0 {
 			byName[name] += used
 		}
 	}
 	out := make([]protocol.TopProcess, 0, len(byName))
-	seconds := elapsed.Seconds()
 	for name, ticks := range byName {
 		pct := float64(ticks) / clockTicks / seconds * 100
-		if pct >= 1 {
+		if pct >= 1 && pct <= protocol.MaxProcessCPUPct {
 			out = append(out, protocol.TopProcess{Name: name, CPUPct: float64(int(pct*10+0.5)) / 10})
 		}
 	}
