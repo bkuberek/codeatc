@@ -74,7 +74,7 @@ func (c *Console) authenticateOwner(r *http.Request, needSession bool) (Owner, e
 	if !sameLogin(session.Login, login) {
 		return Owner{}, sessionRequired()
 	}
-	owner.sessionDigest = digest
+	owner.sessionDigest, owner.sessionExpiresAt = digest, session.ExpiresAt
 	return owner, nil
 }
 

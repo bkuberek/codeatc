@@ -27,6 +27,48 @@ func (f linearFixtureTransport) RoundTrip(r *http.Request) (*http.Response, erro
 
 func TestLinearWorkGroupsProjects(t *testing.T) {
 	binary := chromium(t)
+	client, token := linearFixtureClient(t)
+	for _, size := range []string{"desk", "phone"} {
+		t.Run(size, func(t *testing.T) {
+			w := newWorkWorld(t)
+			w.seed(t.TempDir())
+			kind, ref := "linear", ""
+			rawConfig, _ := json.Marshal(map[string]any{"scope": "mine", "assigned_to_me": true, "token_file": token})
+			config := json.RawMessage(rawConfig)
+
+			var err error
+			w.project, err = w.st.UpdateProject(t.Context(), w.project.ID, store.ProjectUpdate{TrackerKind: &kind, TrackerRef: &ref, TrackerConfig: &config}, "owner")
+			if err != nil {
+				t.Fatal(err)
+			}
+			ctx, stop := context.WithCancel(t.Context())
+			t.Cleanup(stop)
+			w.labd(ctx, daemonwork.Env{HTTP: client, Now: func() time.Time { return time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC) }})
+			cookie := w.signIn()
+			p := (&terminalWorld{world: w.world}).openTerminalPage(t, binary, size, "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
+			p.prefix = "e6-linear-projects-" + size
+			p.navigate(w.base + "/#/projects/" + w.project.ID + "/work")
+			for _, mode := range []string{"board", "list"} {
+				p.waitFor(`document.querySelector('[data-mode="` + mode + `"]')`)
+				p.read(`String(__browserClick(document.querySelector('[data-mode="` + mode + `"]')))`)
+				p.waitFor(`document.querySelectorAll('.work-lane').length===2 && Array.from(document.querySelectorAll('.work-lane h2')).map(n=>n.textContent).join(',')==='Alpha service,Beta service'`)
+				p.waitFor(`document.querySelector('[data-lane="project:00000000-0000-4000-8000-000000000002"]').textContent.includes('OPS-1')`)
+				p.shoot(mode)
+			}
+			p.read(`String(__browserClick(document.querySelector('[data-mode="radar"]')))`)
+			p.waitFor(`document.querySelectorAll('.radar-scope [role=option]').length===2 && document.querySelector('.work figcaption')?.textContent.includes('2 items in 2 groups')`)
+			p.shoot("radar")
+			if errs := p.errs(); len(errs) > 0 {
+				t.Fatal(errs)
+			}
+		})
+	}
+}
+
+// linearFixtureClient is a Linear API on the recorded fixtures of the Linear reader, in scope mine, and the key file
+// that names it: the two projects Alpha service and Beta service, an item in each.
+func linearFixtureClient(t *testing.T) (*http.Client, string) {
+	t.Helper()
 	fixtures := map[string][]byte{}
 	for _, name := range []string{"viewer", "projects-first", "projects-last", "mine-issues", "mine-detail"} {
 		b, err := os.ReadFile("../../daemon/work/linear/testdata/" + name + ".json")
@@ -78,39 +120,5 @@ func TestLinearWorkGroupsProjects(t *testing.T) {
 		body = append(body, '}')
 		return &http.Response{StatusCode: 200, Header: http.Header{}, Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}
-	for _, size := range []string{"desk", "phone"} {
-		t.Run(size, func(t *testing.T) {
-			w := newWorkWorld(t)
-			w.seed(t.TempDir())
-			kind, ref := "linear", ""
-			rawConfig, _ := json.Marshal(map[string]any{"scope": "mine", "assigned_to_me": true, "token_file": token})
-			config := json.RawMessage(rawConfig)
-
-			var err error
-			w.project, err = w.st.UpdateProject(t.Context(), w.project.ID, store.ProjectUpdate{TrackerKind: &kind, TrackerRef: &ref, TrackerConfig: &config}, "owner")
-			if err != nil {
-				t.Fatal(err)
-			}
-			ctx, stop := context.WithCancel(t.Context())
-			t.Cleanup(stop)
-			w.labd(ctx, daemonwork.Env{HTTP: client, Now: func() time.Time { return time.Date(2026, 12, 25, 0, 0, 0, 0, time.UTC) }})
-			cookie := w.signIn()
-			p := (&terminalWorld{world: w.world}).openTerminalPage(t, binary, size, "light", &network.Cookie{Name: cookie.Name, Value: cookie.Value})
-			p.prefix = "e6-linear-projects-" + size
-			p.navigate(w.base + "/#/projects/" + w.project.ID + "/work")
-			for _, mode := range []string{"board", "list"} {
-				p.waitFor(`document.querySelector('[data-mode="` + mode + `"]')`)
-				p.read(`String(__browserClick(document.querySelector('[data-mode="` + mode + `"]')))`)
-				p.waitFor(`document.querySelectorAll('.work-lane').length===2 && Array.from(document.querySelectorAll('.work-lane h2')).map(n=>n.textContent).join(',')==='Alpha service,Beta service'`)
-				p.waitFor(`document.querySelector('[data-lane="project:00000000-0000-4000-8000-000000000002"]').textContent.includes('OPS-1')`)
-				p.shoot(mode)
-			}
-			p.read(`String(__browserClick(document.querySelector('[data-mode="radar"]')))`)
-			p.waitFor(`document.querySelectorAll('.radar-scope [role=option]').length===2 && document.querySelector('.work figcaption')?.textContent.includes('2 items in 2 groups')`)
-			p.shoot("radar")
-			if errs := p.errs(); len(errs) > 0 {
-				t.Fatal(errs)
-			}
-		})
-	}
+	return client, token
 }

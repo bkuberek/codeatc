@@ -48,6 +48,8 @@ type Console struct {
 	lanes    *laneBook
 	register *failureLimiter
 	owners   *ownerCache
+	// holds are the open streams and sockets of the owner sessions, which end with their session.
+	holds *sessionHolds
 	// access is the access provider: who may use the console (security.md, "Access to the console").
 	access access.Provider
 	// signIn is the growing delay of wrong owner tokens (security.md, "Sign-in and sessions").
@@ -88,6 +90,10 @@ type options struct {
 	signInFirst time.Duration
 	signInMax   time.Duration
 	signInWait  func(context.Context, time.Duration) error
+	// recheckEvery is how often a hold looks for its session in the store; zero is OwnerCacheFor. afterAuth is a
+	// test hook that runs between a streaming route's authentication and its hold.
+	recheckEvery time.Duration
+	afterAuth    func()
 }
 
 // Option adjusts a Console or the process Serve runs.
@@ -164,6 +170,7 @@ func New(cfg Config, st *store.Store, opts ...Option) (*Console, error) {
 		mux:    http.NewServeMux(), hub: newHub(), lanes: newLaneBook(),
 		register:    newFailureLimiter(protocol.FailedRegisterLimit, protocol.FailedRegisterWindow),
 		owners:      newOwnerCache(),
+		holds:       newSessionHolds(),
 		closing:     make(chan struct{}),
 		zoneChanged: make(chan struct{}, 1),
 	}

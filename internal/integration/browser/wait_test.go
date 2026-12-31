@@ -25,7 +25,12 @@ var pollSequence atomic.Uint64
 // poll waits for an app signal, when supplied, before the DOM predicate. One
 // guard covers both phases and every execution-context replacement.
 func poll(expression string, signals ...string) chromedp.Action[chromedp.Void] {
-	return chromedp.Func(func(parent context.Context, _ *chromedp.Target) error {
+	return chromedp.Func(func(parent context.Context, target *chromedp.Target) error {
+		// The trace explains a wait that times out; a page opener may have started it before the first navigation.
+		trace, err := traceTarget(parent, target)
+		if err != nil {
+			return err
+		}
 		ctx, cancel := context.WithTimeout(parent, 30*time.Second)
 		defer cancel()
 		key := fmt.Sprintf("poll%d", pollSequence.Add(1))
@@ -62,7 +67,7 @@ func poll(expression string, signals ...string) chromedp.Action[chromedp.Void] {
 				if stateErr != nil {
 					state = fmt.Sprintf("%s (diagnostic unavailable: %s)", state, stateErr.Error())
 				}
-				return fmt.Errorf("condition %s (target %s): %w; page: %s", condition, expression, err, state)
+				return fmt.Errorf("condition %s (target %s): %w; page: %s; %s; %s", condition, expression, err, state, browserSide(parent), trace)
 			}
 			// Signals observed in the previous document do not establish readiness
 			// in the replacement document. Start both phases again.

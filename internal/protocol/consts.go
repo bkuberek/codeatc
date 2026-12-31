@@ -101,6 +101,7 @@ const (
 const (
 	CloseNormal             = 1000
 	CloseRelayFailed        = 4000
+	CloseSignedOut          = 4401
 	CloseSessionEnded       = 4409
 	CloseMachineUnreachable = 4504
 )

@@ -52,6 +52,9 @@ type RelaunchRequest struct {
 	// the owner's browser routes only. The console's own restarts of a coordinator, approvals and schedules check
 	// nothing.
 	Safety Safety
+	// Guard, when not nil, runs first in the transaction that stores the relaunch, after the events lock (data-model.md): a
+	// caller reads again there what it decided the relaunch on, and refuses it with an error when that changed.
+	Guard func(context.Context, *store.Queries) error
 }
 
 // PreparedRelaunch is a relaunch the console has worked out and not stored yet: the lane as it was read, and the
@@ -233,6 +236,11 @@ func (m *Module) PrepareRelaunch(ctx context.Context, laneID string, req Relaunc
 		Override: stored.Override, Overridden: stored.Overridden,
 	}
 	out.Relaunch.Check = func(ctx context.Context, q *store.Queries, r *store.Relaunch) error {
+		if req.Guard != nil {
+			if err := req.Guard(ctx, q); err != nil {
+				return err
+			}
+		}
 		check := store.LaunchRequest{MachineID: s.MachineID, ProjectID: last.Project.ID, Provider: s.Provider, Role: s.Role, Spec: r.Spec}
 		if err := m.launchCheck(req.Safety, req.CoordinatorScope)(ctx, q, &check); err != nil {
 			return err

@@ -140,6 +140,11 @@ func (m *Module) restartChosenRole(ctx context.Context, p store.Project, r store
 	prepared.StartReason = store.StartRelaunch
 	var session store.Session
 	err = m.st.InTx(ctx, func(ctx context.Context, tx *store.Tx) error {
+		if in.still != nil {
+			if err := in.still(ctx, tx.Queries); err != nil {
+				return err
+			}
+		}
 		var err error
 		session, _, err = tx.CreateLaunch(ctx, prepared)
 		if err != nil {
