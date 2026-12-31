@@ -74,6 +74,9 @@ func decodeJSON(r io.Reader, v any) error {
 	case err != nil:
 		return Invalid("the body could not be read")
 	}
+	if hasNULEscape(raw) {
+		return Invalid("the body holds a null character (\\u0000), which no field takes")
+	}
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	if err := decoder.Decode(v); err != nil {
 		return Invalid("the body is not valid JSON for this route")
@@ -82,4 +85,27 @@ func decodeJSON(r io.Reader, v any) error {
 		return Invalid("the body holds more than one JSON value")
 	}
 	return nil
+}
+
+// hasNULEscape says whether a JSON text holds the escape \u0000 inside a string (a key or a value). Postgres
+// refuses a null character in text and in jsonb, so a field that reached the store with one answered 500 and
+// the sender, told to retry, retried for ever. Refusing it here covers every route that reads a body, whatever
+// field the request adds later. A backslash that is itself escaped (\\u0000) is a backslash and four characters,
+// not a null. A raw 0x00 byte is not valid JSON and the decoder refuses it already.
+func hasNULEscape(raw []byte) bool {
+	inString := false
+	for i := 0; i < len(raw); i++ {
+		switch c := raw[i]; {
+		case !inString:
+			inString = c == '"'
+		case c == '"':
+			inString = false
+		case c == '\\' && i+1 < len(raw):
+			if raw[i+1] == 'u' && i+5 < len(raw) && string(raw[i+2:i+6]) == "0000" {
+				return true
+			}
+			i++
+		}
+	}
+	return false
 }

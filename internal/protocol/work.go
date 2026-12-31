@@ -649,6 +649,8 @@ func (b ProgressBody) Check() *Error {
 		return Invalid("note is one line")
 	case b.Item != "" && (len(b.Item) > 256 || strings.IndexFunc(b.Item, unicode.IsControl) >= 0):
 		return Invalid("item is an item ID of the project's tracker")
+	case strings.IndexFunc(b.Note, unicode.IsControl) >= 0 || strings.ContainsAny(b.Note, "\u2028\u2029"):
+		return Invalid("note is one line of text with no control character and no line or paragraph separator")
 	}
 	return nil
 }
