@@ -59,6 +59,7 @@ func (h *Handler) reap(ctx context.Context) {
 	h.flushExits(ctx)
 	entries := h.ledger.all()
 	h.rememberAllChildren(ctx, entries)
+	h.retryEarlierCleanups(ctx, entries)
 	watching := false
 	for _, e := range entries {
 		if e.State == stateLive || e.State == stateDead {
