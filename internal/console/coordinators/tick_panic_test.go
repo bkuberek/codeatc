@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/bkuberek/codeatc/internal/console/coordinators"
+	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/store"
 )
 
 type tickMark struct{}
@@ -71,4 +73,45 @@ func TestAPanicInTheExpireCommandsStageDoesNotEndTheLoop(t *testing.T) {
 			t.Fatalf("the loop never ran the expire commands stage the %d. time", i+1)
 		}
 	}
+}
+
+// A panic in the expire commands stage, after the one-shot timer has fired, must not leave the timer unarmed: the
+// command waiting then stays untyped past its expiry until another command is queued. The test never fires the timer
+// by hand; the stage retries in a tick's time and the waiting command expires.
+func TestAPanicInTheExpireCommandsStageStillExpiresTheWaitingCommand(t *testing.T) {
+	var armed, panicOnce atomic.Bool
+	panicked := make(chan struct{}, 1)
+	r := newRig(t, coordinators.WithStageHook(func(_ context.Context, stage string) {
+		if stage == "expire commands" && armed.Load() && panicOnce.CompareAndSwap(false, true) {
+			panicked <- struct{}{}
+			panic("bad row in " + stage)
+		}
+	}))
+	alpha := r.machine("alpha")
+	p := r.project(map[string]any{"slug": "zeta", "name": "Zeta", "repositories": []map[string]any{{"repo_url": "https://github.com/example/zeta"}},
+		"autonomy": "autonomous", "max_workers": 6})
+	coord := r.coordinator(alpha, p.ID)
+	launched, err := alpha.launch(coord.LaneID, protocol.LabLaunch{Machine: "alpha", Provider: "claude", Prompt: "work"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := r.started(launched, store.StateWorking, "")
+	alpha.servePanes()
+	if _, err := alpha.command(coord.LaneID, protocol.LabCommand{LaneID: worker.LaneID, Command: "/compact", WhenIdle: true, TimeoutMs: time.Minute.Milliseconds()}); err != nil {
+		t.Fatal(err)
+	}
+
+	// The expiry is reached: the timer fires by itself, the stage panics once, and nothing else arms the timer.
+	r.clock.Advance(time.Minute)
+	armed.Store(true)
+	coordinators.ArmCommandTimer(r.coord)
+	select {
+	case <-panicked:
+	case <-time.After(30 * time.Second):
+		t.Fatal("the loop never ran the expire commands stage")
+	}
+	eventually(t, "the command expires after the stage panicked", func() bool {
+		evs, _ := r.st.EventsOfType(t.Context(), protocol.EventSessionCommandExpired, 0, 10)
+		return len(evs) == 1
+	})
 }

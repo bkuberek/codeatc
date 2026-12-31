@@ -3,6 +3,7 @@ package coordinators
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 
 	"github.com/bkuberek/codeatc/internal/console/terminal"
 	"github.com/bkuberek/codeatc/internal/protocol"
@@ -88,3 +89,23 @@ func WithStageHook(f func(ctx context.Context, stage string)) Option {
 
 // SuperviseAll runs one tick.
 func SuperviseAll(ctx context.Context, m *Module) { m.superviseAll(ctx) }
+
+// SuperviseProject runs the supervisor's step for one project with the project and hands-off given, as superviseAll
+// read them. A panic is returned as an error, so a test reports it instead of crashing.
+func SuperviseProject(ctx context.Context, m *Module, p store.Project, handsOff bool) (err error) {
+	defer func() {
+		if v := recover(); v != nil {
+			err = fmt.Errorf("the supervisor panicked: %v", v)
+		}
+	}()
+	return m.supervise(ctx, p, handsOff, nil)
+}
+
+
+// ArmCommandTimer arms the pending commands' timer for the earliest expiry held, as a queued, replaced or typed
+// command does, so a test that moved the clock lets the timer itself fire instead of firing it by hand.
+func ArmCommandTimer(m *Module) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.armCommandTimerLocked()
+}

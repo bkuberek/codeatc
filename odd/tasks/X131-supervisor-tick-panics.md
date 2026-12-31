@@ -8,6 +8,8 @@ Each stage of the coordinators supervisor's tick now runs inside its own guard: 
 
 `console.Guard` is the exported form of the console's own job guard (`Console.guard` now calls it); a panic comes back as a `*console.PanicError` that carries the stack.
 
+The stage that expires pending commands runs when the one-shot command timer has fired, and only it, queueing and typing re-arm that timer. A panic there now re-arms the timer to try again in a tick's time (`retryCommandTimer`, also used by the store-error path), so a waiting command still expires (review fix). A project's panic is logged with its stack as a stage's is, by the project loop (review fix; merged with X117, whose `recovered` and `supervisePanic` give way to `console.Guard` and `*console.PanicError`).
+
 ## Decisions
 
 - One shared guard rather than a second recover helper. Stage names are internal; only the tests see them, through a hook.
@@ -17,6 +19,8 @@ Each stage of the coordinators supervisor's tick now runs inside its own guard: 
 
 - `TestAPanicInOneStageOfATickDoesNotStopTheTick` makes each stage of `superviseAll` panic in turn (two projects) and checks that every later stage still begins. It covers `superviseAll`, which had no test. Run against the same code with the guards removed, it fails with the panic reaching the test.
 - `TestAPanicInTheExpireCommandsStageDoesNotEndTheLoop` panics twice in the loop's expiry stage and checks that the loop still runs it.
+
+- `TestAPanicInTheExpireCommandsStageStillExpiresTheWaitingCommand` panics once in the expiry stage after the timer fired by itself (no hand firing) and checks the waiting command still expires. It fails without the re-arm.
 
 ## Not done
 

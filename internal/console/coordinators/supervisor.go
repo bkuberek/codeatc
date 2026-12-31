@@ -51,7 +51,10 @@ func (m *Module) loop(ctx context.Context) {
 		case <-m.wake:
 			m.superviseAll(ctx)
 		case <-m.commandFire:
-			m.stage(ctx, stageExpireCommands, m.expireCommands)
+			if m.stage(ctx, stageExpireCommands, m.expireCommands) {
+				// The one-shot timer has fired and the stage died before it re-armed it: try again in a tick's time.
+				m.retryCommandTimer()
+			}
 			continue
 		}
 	}
@@ -71,8 +74,8 @@ const (
 
 // stage runs one stage of the loop and turns its panic into a log line, so a bug in one stage, or in the rows it reads,
 // neither crashes the console nor stops the stages after it. A panic repeated every tick is logged once, as a failing
-// project is.
-func (m *Module) stage(ctx context.Context, name string, f func(context.Context)) {
+// project is. It reports whether the stage panicked.
+func (m *Module) stage(ctx context.Context, name string, f func(context.Context)) (panicked bool) {
 	err := console.Guard(ctx, func(ctx context.Context) error {
 		m.hookStage(ctx, name)
 		f(ctx)
@@ -95,6 +98,7 @@ func (m *Module) stage(ctx context.Context, name string, f func(context.Context)
 		}
 		m.log.Error("a supervisor stage panicked", "stage", name, "error", err, "stack", stack)
 	}
+	return err != nil
 }
 
 // hookStage tells the tests' hook (WithStageHook) a stage begins.
@@ -156,7 +160,11 @@ func (m *Module) superviseAll(ctx context.Context) {
 		}
 		m.mu.Unlock()
 		if err != nil && err.Error() != last {
-			m.log.Warn("a project's coordinator could not be looked after", "project", p.Slug, "error", err)
+			if panicked := (*console.PanicError)(nil); errors.As(err, &panicked) {
+				m.log.Error("a project's coordinator could not be looked after: the step panicked", "project", p.Slug, "error", err, "stack", string(panicked.Stack))
+			} else {
+				m.log.Warn("a project's coordinator could not be looked after", "project", p.Slug, "error", err)
+			}
 		}
 	}
 }
@@ -242,7 +250,7 @@ func (m *Module) restartEndedCoordinator(ctx context.Context, p store.Project, c
 	if err != nil {
 		return err
 	}
-	body := StartRequest{Resume: resume}
+	body := StartRequest{Resume: resume, resumeAttempted: resume}
 	if resume {
 		notice := ResumeNotice(current.Generation+1, deref(current.EndReason))
 		body.Prompt, body.notice = &notice, true
@@ -397,7 +405,8 @@ func (m *Module) restart(ctx context.Context, tx *store.Tx, p store.Project, cur
 	}
 	req := terminal.RelaunchRequest{
 		Resume: body.Resume, Prompt: prompt, Model: body.Model, Effort: body.Effort, Repository: home.ID, Directory: directory, Name: body.Name,
-		ResumeSkipped: verdict.skipped, ContextPct: verdict.contextPct, ScheduleID: body.ScheduleID, PromptIsNotice: body.notice,
+		ResumeAttempted: body.resumeAttempted,
+		ResumeSkipped:   verdict.skipped, ContextPct: verdict.contextPct, ScheduleID: body.ScheduleID, PromptIsNotice: body.notice,
 		Safety: body.safety,
 	}
 	if body.AddDirs != nil || body.CodexConfig != nil {
@@ -720,6 +729,9 @@ type StartRequest struct {
 	// Override starts or restarts it over the machine's safeties that a first request was refused for: the owner's
 	// route only, never a schedule's start.
 	Override bool `json:"override"`
+	// resumeAttempted lets the console's restart resume the conversation a resumed generation that bound no provider
+	// session ID tried to resume (terminal.RelaunchRequest.ResumeAttempted).
+	resumeAttempted bool
 	// notice says Prompt is the console's resume notice, which the lane does not keep as its task.
 	notice bool
 	// safety is the route's: checked, or over the safeties. The console's own restarts and a schedule's start check
