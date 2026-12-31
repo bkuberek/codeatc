@@ -167,14 +167,34 @@ func TestDurationPackageIdentity(t *testing.T) {
 	}
 }
 
-// Browser runs plan at 2.5 times their unloaded duration and Go runs at 1.0 (X54).
+// Browser runs plan at 2.5 times their unloaded duration (X54). Go runs plan their first two seconds at 1.0 and the
+// rest at 3.0 (X79).
 func TestLoadFactorsByKind(t *testing.T) {
-	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}, {"./internal/alpha", "-", "TestBeta"}}
+	selected := []test{{"./internal/alpha", "browser", "TestAlpha"}, {"./internal/alpha", "-", "TestBeta"}, {"./internal/alpha", "-", "TestGamma"}}
 	data := []byte(`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":10}
-{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestBeta","Elapsed":10}`)
+{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestBeta","Elapsed":10}
+{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestGamma","Elapsed":1.5}`)
 	got, err := parseDurations(data, selected)
-	if err != nil || got[selected[0]] != 25 || got[selected[1]] != 10 {
+	if err != nil || got[selected[0]] != 25 || got[selected[1]] != 26 || got[selected[2]] != 2 {
 		t.Fatalf("durations %v: %v", got, err)
+	}
+}
+
+// X79: a Go test measured at 14.21 seconds in the unit job planned 14 runs at 15 seconds into one chunk, and took 54
+// seconds a run there under load. It now plans at 39 seconds a run: twenty runs and a build, 900 estimated seconds,
+// fill a chunk that 54 seconds a run still finishes within the 1320-second budget.
+func TestLongGoTestPlansForItsLoadedDuration(t *testing.T) {
+	item := test{"./internal/alpha", "-", "TestAlpha"}
+	got, err := parseDurations([]byte(`{"Action":"pass","Package":"github.com/bkuberek/codeatc/internal/alpha","Test":"TestAlpha","Elapsed":14.21}`), []test{item})
+	if err != nil || got[item] != 39 {
+		t.Fatalf("durations %v: %v", got, err)
+	}
+	m, err := measuredMatrix("./internal/alpha\t-\t^(TestAlpha)$", got)
+	if err != nil || len(m.Include) != 2 {
+		t.Fatalf("plan = %+v, %v", m, err)
+	}
+	if want := "./internal/alpha\t-\t^(TestAlpha)$\t20"; m.Include[0].Plan != want {
+		t.Fatalf("chunk plan = %q, want %q", m.Include[0].Plan, want)
 	}
 }
 

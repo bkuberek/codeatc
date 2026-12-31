@@ -60,7 +60,7 @@ func parseDurations(data []byte, selected []test) (map[test]int, error) {
 		}
 		for _, t := range selected {
 			if e.Test == t.Name && e.Package == "github.com/bkuberek/codeatc"+strings.TrimPrefix(t.Package, ".") {
-				result[t] = max(result[t], int(math.Ceil(e.Elapsed*loadFactor(t))))
+				result[t] = max(result[t], int(math.Ceil(estimate(t, e.Elapsed))))
 			}
 		}
 	}
@@ -204,13 +204,18 @@ func mainDurations(selected []test) map[test]int {
 	return result
 }
 
-// loadFactor turns an unloaded CI duration into a planning estimate for a run under the stress gate's CPU load and
-// race detector. Browser tests slow down most: on SQLite they took about twice their unloaded time (X54), so they
-// plan at 2.5. Go tests finished at 15 to 75% of 1.5 times their duration from CI jobs where packages already
-// compete for the CPU, so they plan at 1.0.
-func loadFactor(t test) float64 {
+// estimate turns an unloaded CI duration into a planning estimate for a run under the stress gate's CPU load and race
+// detector. Browser tests slow down most: on SQLite they took about twice their unloaded time (X54), so they plan at
+// 2.5 times it. Short Go tests finished at 15 to 75% of 1.5 times their duration from CI jobs where packages already
+// compete for the CPU, so their first two seconds plan at 1.0. Time beyond that plans at 3.0: a long Go test is
+// usually CPU-bound, and the stress gate's two loaded CPUs slowed one that spent 14 seconds in SQLite migrations 1.7 to
+// 3.8 times (X79).
+func estimate(t test, elapsed float64) float64 {
 	if browser(t.Tags) {
-		return 2.5
+		return elapsed * 2.5
 	}
-	return 1
+	return elapsed + 2*max(0, elapsed-goSteadySeconds)
 }
+
+// goSteadySeconds is how much of a Go test's unloaded duration plans at its measured time (X79).
+const goSteadySeconds = 2
