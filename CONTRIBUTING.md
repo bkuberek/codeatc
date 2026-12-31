@@ -74,6 +74,8 @@ The stdlib-only Go helper `scripts/quarantine` needs only the existing Go toolch
 
 A test that touches real processes, tmux, a browser, timers or concurrency must pass many times in a row on a loaded machine before it merges. A test that waits waits on a condition, never on a fixed sleep; a longer sleep or a bigger timeout is never the fix for a flaky test.
 
+`make lint` refuses `time.Sleep` in a test file (`forbidigo`). Poll with `testwait.Until(guard, interval, condition)` from `internal/testwait`; to show that something did not happen, wait for the code under test to go round its loop (the delivery tests count the passes that read the sessions) rather than for time to pass; for a timer, inject the clock or run the test in a `testing/synctest` bubble. The files `.golangci.yml` still exempts are the remaining debt: take a file's line out when you remove its last sleep, and never add one. A JavaScript test under `web/` bounds work the same way: it counts operations through a hook (`scanStep` in `markdown.js`), never elapsed time.
+
 ```bash
 make stress                                  # the tests this branch added or changed, 20 times each
 STRESS_COUNT=50 make stress                  # 50 times each

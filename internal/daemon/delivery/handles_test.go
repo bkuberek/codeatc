@@ -64,7 +64,7 @@ func TestAMessageForABusyManagedSessionCostsNoTmuxCall(t *testing.T) {
 	e.start()
 	e.apply(msg)
 	eventually(t, "at_worker", func() bool { _, ok := e.report(msg.ID, "at_worker"); return ok })
-	time.Sleep(60 * time.Millisecond)
+	e.passes(60)
 	if n := e.panes.listed(); n != 0 || len(e.panes.all()) != 0 {
 		t.Fatalf("a busy session cost %d listings and %q", n, e.panes.all())
 	}

@@ -21,6 +21,7 @@ import (
 	"github.com/bkuberek/codeatc/internal/daemon/delivery"
 	"github.com/bkuberek/codeatc/internal/daemon/journal"
 	"github.com/bkuberek/codeatc/internal/protocol"
+	"github.com/bkuberek/codeatc/internal/testwait"
 	"github.com/bkuberek/codeatc/internal/tmux"
 )
 
@@ -32,14 +33,20 @@ const wait = 10 * time.Second
 
 func eventually(t *testing.T, what string, condition func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(wait)
-	for time.Now().Before(deadline) {
-		if condition() {
-			return
-		}
-		time.Sleep(2 * time.Millisecond)
+	if !testwait.Until(wait, 2*time.Millisecond, condition) {
+		t.Fatalf("timed out waiting for %s", what)
 	}
-	t.Fatalf("timed out waiting for %s", what)
+}
+
+// passes waits until the delivery has begun n more passes over what it holds, so that the n-1 passes between ran
+// whole after the test changed something. A test that asserts that something did not happen waits on this, not on a
+// sleep: under load a sleep can end before a single pass ran, and the assertion then proves nothing.
+func (e *env) passes(n int64) {
+	e.t.Helper()
+	want := e.source.reads.Load() + n
+	if !testwait.Until(wait, time.Millisecond, func() bool { return e.source.reads.Load() >= want }) {
+		e.t.Fatalf("the delivery made %d of %d passes", n-(want-e.source.reads.Load()), n)
+	}
 }
 
 // host is what atcd gives a delivery: the real queue and the real journal, so every event is checked as the
@@ -104,15 +111,22 @@ func (h *host) Logger() *slog.Logger            { return h.log }
 type source struct {
 	mu   sync.Mutex
 	rows []protocol.SessionRow
+	// reads counts the delivery's snapshots: it takes one at the start of every pass.
+	reads atomic.Int64
 }
 
 func (s *source) Run(ctx context.Context, _ daemon.Host) error { <-ctx.Done(); return nil }
 func (s *source) Summary() []protocol.SummarySession           { return nil }
 func (s *source) AssignLanes([]protocol.LaneAssignment)        {}
 func (s *source) Snapshot() ([]protocol.SessionRow, bool) {
+	s.reads.Add(1)
+	return s.current(), true
+}
+
+func (s *source) current() []protocol.SessionRow {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return append([]protocol.SessionRow(nil), s.rows...), true
+	return append([]protocol.SessionRow(nil), s.rows...)
 }
 
 func (s *source) set(rows ...protocol.SessionRow) {
@@ -402,7 +416,7 @@ func (e *env) claude(name string, mutate ...func(*protocol.SessionRow)) *claudeS
 	return s
 }
 
-func rowsOf(s *source) []protocol.SessionRow { rows, _ := s.Snapshot(); return rows }
+func rowsOf(s *source) []protocol.SessionRow { return s.current() }
 
 type codexSession struct {
 	lane, thread, rollout string
@@ -554,7 +568,7 @@ func TestClaudeMessageGoesThroughTheSocketAndIsAdmittedByTheTranscript(t *testin
 	}
 
 	// The session starts a turn on the message: its transcript has the user's record.
-	time.Sleep(20 * time.Millisecond)
+	e.passes(20)
 	if _, ok := e.report(msg.ID, "admitted"); ok {
 		t.Fatal("admitted before the transcript shows the message")
 	}
@@ -569,7 +583,7 @@ func TestClaudeMessageGoesThroughTheSocketAndIsAdmittedByTheTranscript(t *testin
 	}
 	// It is done: a snapshot that still lists it delivers nothing again.
 	e.apply(msg)
-	time.Sleep(30 * time.Millisecond)
+	e.passes(30)
 	if n := len(s.socket.lines()); n != 1 {
 		t.Fatalf("the message was written %d times", n)
 	}
@@ -620,14 +634,14 @@ func TestOnlyWhatIsWrittenAfterTheDeliveryAdmits(t *testing.T) {
 	e.start()
 	e.apply(msg)
 	eventually(t, "handed_off", func() bool { _, ok := e.report(msg.ID, "handed_off"); return ok })
-	time.Sleep(30 * time.Millisecond)
+	e.passes(30)
 	if _, ok := e.report(msg.ID, "admitted"); ok {
 		t.Fatal("a line that was there before the delivery admitted the message")
 	}
 	appendLine(t, s.transcript, mustJSON(t, map[string]any{
 		"type": "assistant", "message": map[string]any{"role": "assistant", "content": "I will answer " + msg.ID},
 	}))
-	time.Sleep(30 * time.Millisecond)
+	e.passes(30)
 	if _, ok := e.report(msg.ID, "admitted"); ok {
 		t.Fatal("an assistant record admitted the message")
 	}
@@ -679,7 +693,7 @@ func TestPaneTypesOnlyIntoAnIdleSession(t *testing.T) {
 	eventually(t, "at_worker", func() bool { _, ok := e.report(msg.ID, "at_worker"); return ok })
 	for _, state := range []string{protocol.StateWorking, protocol.StateWaitingForInput} {
 		e.source.change(s.lane, func(r *protocol.SessionRow) { r.State = state })
-		time.Sleep(40 * time.Millisecond)
+		e.passes(40)
 		if calls := e.panes.all(); len(calls) != 0 {
 			t.Fatalf("text was typed into a session that is %s: %q", state, calls)
 		}
@@ -807,7 +821,7 @@ func TestMessageWaitsForASessionDiscoveryHasNotFoundYet(t *testing.T) {
 	e.start()
 	e.apply(msg)
 	eventually(t, "at_worker", func() bool { _, ok := e.report(msg.ID, "at_worker"); return ok })
-	time.Sleep(30 * time.Millisecond)
+	e.passes(30)
 	if _, ok := e.report(msg.ID, "refused"); ok {
 		t.Fatal("a message to a session that is not known yet was refused")
 	}
@@ -825,7 +839,7 @@ func TestExpiredMessageIsNotDelivered(t *testing.T) {
 	e.start()
 	e.apply(msg)
 	eventually(t, "at_worker", func() bool { _, ok := e.report(msg.ID, "at_worker"); return ok })
-	time.Sleep(30 * time.Millisecond)
+	e.passes(30)
 	if len(s.socket.lines()) != 0 {
 		t.Fatal("an expired message was delivered")
 	}
@@ -848,7 +862,7 @@ func TestAMessageTheConsoleNoLongerListsIsNotDelivered(t *testing.T) {
 	eventually(t, "at_worker", func() bool { _, ok := e.report(msg.ID, "at_worker"); return ok })
 	e.apply() // the console expired it
 	e.source.change(s.lane, func(r *protocol.SessionRow) { r.State = protocol.StateIdle })
-	time.Sleep(40 * time.Millisecond)
+	e.passes(40)
 	if len(e.panes.all()) != 0 {
 		t.Fatalf("a message the console let go was typed: %q", e.panes.all())
 	}
@@ -867,7 +881,7 @@ func TestAMessageIsDeliveredOnceAcrossSnapshotsAndRestarts(t *testing.T) {
 	e.apply(msg)
 	e.restart()
 	e.apply(msg) // the console has not heard of the handoff yet, and lists it again
-	time.Sleep(50 * time.Millisecond)
+	e.passes(50)
 	if n := len(s.socket.lines()); n != 1 {
 		t.Fatalf("the message was written %d times", n)
 	}
@@ -916,7 +930,7 @@ func TestAReportThatCouldNotBeJournaledIsMadeLater(t *testing.T) {
 			if got := e.states(msg.ID); strings.Join(got, ",") != "at_worker,handed_off" {
 				t.Fatalf("states = %v", got)
 			}
-			time.Sleep(30 * time.Millisecond)
+			e.passes(30)
 			if n := len(s.socket.lines()); n != 1 {
 				t.Fatalf("the message was written %d times", n)
 			}
@@ -1051,7 +1065,7 @@ func TestPaneNeverJoinsAMessageToUnsentInput(t *testing.T) {
 
 	eventually(t, "message.waiting", func() bool { return len(e.waitings(msg.ID)) > 0 && len(e.waitings(other.ID)) > 0 })
 	// Several retries pass: the messages are tried again and again, and each is reported once.
-	time.Sleep(200 * time.Millisecond)
+	e.passes(200)
 	if calls := e.panes.all(); len(calls) != 0 {
 		t.Fatalf("text was typed after unsent input: %q", calls)
 	}
