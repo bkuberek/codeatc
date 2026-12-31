@@ -73,7 +73,29 @@
     return JSON.stringify([p, rows]);
   }
 
-  var X = { settingsSignature: settingsSignature, settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
+  // projectResolver answers a function that reads a project until it resolves: found(project, reply) on the read's
+  // answer, failed(error) on a 404 (final: it reads no more) or on any other failure (each call reads again). One read
+  // at a time.
+  function projectResolver(read, on) {
+    var done = false, busy = false;
+    return function () {
+      if (done || busy) return Promise.resolve();
+      busy = true;
+      return read().then(function (r) {
+        busy = false;
+        if (done) return;
+        done = true;
+        on.found(r.project || r, r);
+      }, function (e) {
+        busy = false;
+        if (done) return;
+        if (e && e.status === 404) done = true;
+        on.failed(e);
+      });
+    };
+  }
+
+  var X = { projectResolver: projectResolver, settingsSignature: settingsSignature, settingsPatch: settingsPatch, reviewPolicyText: reviewPolicyText, machineHome: machineHome, defaultCheckoutPath: defaultCheckoutPath, checkoutPrefill: checkoutPrefill, checkoutMachine: checkoutMachine };
   if (typeof module !== 'undefined' && module.exports) { module.exports = X; return; }
 
   var U = root.LabUtil, UI = root.LabUI, API = root.LabAPI, Live = root.LabLive, S = root.LabSessions, LL = root.LabLaunch;
@@ -1207,21 +1229,29 @@
   // link and Open in Files write the slug), but the sessions, approvals, events, messages and launch queue it reads
   // are filtered by the project's ID: it reads the project first, and builds the page on its ID.
   function projectView(host, params) {
-    var page = null, gone = false;
+    var page = null, gone = false, stopWatch = null;
     var wait = h('div', null, UI.loading());
     host.appendChild(wait);
-    API.project(params.id).then(function (r) {
-      if (gone) return;
-      var p = r.project || r;
-      host.removeChild(wait);
-      page = projectPage(host, { id: p.id, query: params.query });
-    }, function (e) {
-      if (gone) return;
+    function show(e) {
       U.clear(wait);
       wait.appendChild(h('div', { class: 'page-head' }, h('h1', { text: 'Project' })));
-      wait.appendChild(UI.errorBox(e.status === 404 ? 'This project is not known to the console.' : e));
+      wait.appendChild(UI.errorBox(e && e.status === 404 ? 'This project is not known to the console.' : e));
+    }
+    // A failed read other than a 404 (a 502 while atc-tower restarts, a network not yet up) is tried again with the
+    // page's other reads: on the feed's events, when it reconnects, and every 30 seconds. A 404 is final.
+    var attempt = projectResolver(function () { return API.project(params.id); }, {
+      found: function (p, r) {
+        if (stopWatch) stopWatch();
+        stopWatch = null;
+        if (gone) return;
+        host.removeChild(wait);
+        page = projectPage(host, { id: p.id, query: params.query, project: r });
+      },
+      failed: function (e) { if (!gone) show(e); },
     });
-    return function () { gone = true; if (page) page(); };
+    stopWatch = Live.watch({ types: ['project.'], every: 30000 }, attempt);
+    attempt();
+    return function () { gone = true; if (stopWatch) stopWatch(); if (page) page(); };
   }
 
   // projectPage draws the page of the project whose ID is params.id.
@@ -1282,9 +1312,13 @@
       }).then(function (res) { if (res) UI.toast('Workers are being stopped.'); return res; });
     }
 
+    // The first read is the one projectView made to resolve the address; later refreshes read the project again.
+    var first = params.project || null;
     function load() {
+      var fresh = first ? Promise.resolve(first) : API.project(id);
+      first = null;
       return Promise.all([
-        API.project(id), S.context(),
+        fresh, S.context(),
         API.sessions({ project: id, live: '1', limit: 1000 }).then(function (r) { return r.sessions || []; }),
         API.approvals('pending').then(function (r) { return (r.approvals || []).filter(function (a) { return a.project_id === id; }); }, function () { return []; }),
         API.eventsFor('project', id).catch(function () { return []; }),
