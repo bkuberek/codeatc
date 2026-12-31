@@ -236,3 +236,32 @@ func TestBeadsRunsAFixedReadOnlyCommand(t *testing.T) {
 		}
 	}
 }
+
+// work.md, "The work item": blocked_by lists only blockers that are not done or canceled, in the detail as in the
+// snapshot.
+func TestBeadsDetailListsOnlyOpenBlockers(t *testing.T) {
+	w := newBeadsWorld(t)
+	first := w.create("First task")
+	second := w.create("Second task")
+	third := w.create("Third task")
+	w.bd("dep", "add", second, first)
+	w.bd("dep", "add", third, first)
+	w.bd("dep", "add", third, second)
+	w.bd("close", first, "--reason", "PR #4")
+
+	r := w.reader()
+	item, err := r.Item(t.Context(), second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(item.BlockedBy) != 0 {
+		t.Errorf("detail of %s: blocked_by = %v, but %s is closed", second, item.BlockedBy, first)
+	}
+	item, err = r.Item(t.Context(), third)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(item.BlockedBy) != 1 || item.BlockedBy[0] != second {
+		t.Errorf("detail of %s: blocked_by = %v, want only the open %s", third, item.BlockedBy, second)
+	}
+}

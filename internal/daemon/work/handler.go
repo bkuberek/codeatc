@@ -360,10 +360,11 @@ func (s *server) read(ctx context.Context) bool {
 	s.lastErr = ""
 	frame := snap.frame(s.now().UnixMilli())
 	hashed, _ := json.Marshal(struct {
-		Items   []protocol.WorkItem
-		Dropped int
-		States  []protocol.WorkStateSeen
-	}{frame.Items, frame.Dropped, frame.States})
+		Items      []protocol.WorkItem
+		Dropped    int
+		LowerBound bool
+		States     []protocol.WorkStateSeen
+	}{frame.Items, frame.Dropped, frame.DroppedLowerBound, frame.States})
 	sum := sha256.Sum256(hashed)
 	if s.sent && sum == s.lastHash {
 		return true

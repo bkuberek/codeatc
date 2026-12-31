@@ -212,7 +212,7 @@ func (r *Reader) readPages(ctx context.Context, closed bool, items *[]protocol.W
 	var after any
 	cursors := map[string]bool{}
 	for pages := 0; ; pages++ {
-		if pages >= MaxItems {
+		if pages > MaxItems/pageSize {
 			return false, errors.New("linear pagination exceeded read budget")
 		}
 		var data struct {
@@ -228,6 +228,7 @@ func (r *Reader) readPages(ctx context.Context, closed bool, items *[]protocol.W
 		if data.Issues == nil || len(data.Issues.Nodes) > pageSize {
 			return false, errors.New("invalid Linear issues response")
 		}
+		added := 0
 		for _, node := range data.Issues.Nodes {
 			item, err := r.normalize(node, false)
 			if err != nil {
@@ -238,6 +239,7 @@ func (r *Reader) readPages(ctx context.Context, closed bool, items *[]protocol.W
 			}
 			seen[item.ID] = true
 			*items = append(*items, item)
+			added++
 			if len(*items) == MaxItems {
 				return data.Issues.PageInfo.HasNextPage, nil
 			}
@@ -245,6 +247,10 @@ func (r *Reader) readPages(ctx context.Context, closed bool, items *[]protocol.W
 		page := data.Issues.PageInfo
 		if !page.HasNextPage {
 			return false, nil
+		}
+		// A page that promises another and adds no issue would page on without end: fail closed.
+		if added == 0 {
+			return false, errors.New("invalid Linear pagination: a page added no issue")
 		}
 		if page.EndCursor == "" || cursors[page.EndCursor] {
 			return false, errors.New("invalid Linear pagination cursor")
