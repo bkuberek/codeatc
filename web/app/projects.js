@@ -889,7 +889,7 @@
       ['notifications', 'Notifications', 'Choose which project alerts override global notification defaults.', []],
     ];
     var fields, form, count, save, discard, error, panels, links, saveBar, sectionScrollVersion = 0, activeSection = 'general';
-    var positioning = true, positionFrame = null;
+    var positioning = true, positionFrame = null, shown = null;
     // pendingSection is the section the owner asked for, by opening a deep link or a section link, until the page is
     // positioned there. A rebuild before that positions it; a later one (a live event, the fallback poll, Save, Discard)
     // keeps the owner's scroll and highlighted section.
@@ -1008,6 +1008,11 @@
       return Promise.all([API.project(params.id), S.context()]).then(function (r) {
         if (gone || dirty && !force) return;
         var p = r[0].project || r[0];
+        // A refresh that reads what is already on the page (a reconnect, the poll, an event for another field) leaves
+        // the form alone, so a Test connection result, focus and scroll survive; Discard and Save always rebuild.
+        var signature = JSON.stringify(r);
+        if (!force && signature === shown && form && form.isConnected) return;
+        shown = signature;
         positioning = true;
         var keptScroll = root.scrollY;
         sectionScrollVersion += 1;
